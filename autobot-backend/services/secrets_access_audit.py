@@ -44,7 +44,7 @@ async def _members_of(session, ref) -> list[str]:
     from autobot_shared.secrets_vault import VaultKind
 
     if ref.kind == VaultKind.USER:
-        return [ref.id]
+        return [str(_as_uuid(ref.id) or ref.id)]  # one spelling of an id, as the membership tables give it
     if ref.kind == VaultKind.TEAM:
         from user_management.models.team import TeamMembership
 
@@ -106,7 +106,7 @@ async def describe_secret_access(session, secret_id) -> SecretAccessReport | Non
         try:
             ref = VaultRef.parse(grant.grantee)
         except ValueError:
-            logger.warning("Skipping unparseable grantee %r on secret %s", grant.grantee, secret_id)
+            logger.warning("Skipping an unparseable grantee (grant %s)", grant.id)
             continue
         members = await _members_of(session, ref)
         report.grants.append(VaultAccess(vault=grant.grantee, kind=ref.kind.value, id=ref.id, members=members))
@@ -125,13 +125,15 @@ async def describe_secret_access(session, secret_id) -> SecretAccessReport | Non
 
 
 async def _inactive_users(session, ids: set[str]) -> set[str]:
-    """Subset of *ids* that are known, deactivated/soft-deleted users (``is_active = False``)."""
-    from sqlalchemy import select
+    """Subset of *ids* that are known user rows whose account is not usable (deactivated or soft-deleted)."""
+    from sqlalchemy import and_, not_, select
 
+    from autobot_shared.user_management.login_eligibility import usable_account_criteria
     from user_management.models.user import User
 
     uuids = [u for u in (_as_uuid(i) for i in ids) if u is not None]
     if not uuids:
         return set()
-    rows = await session.execute(select(User.id).where(User.id.in_(uuids), User.is_active.is_(False)))
+    unusable = not_(and_(*usable_account_criteria(User)))
+    rows = await session.execute(select(User.id).where(User.id.in_(uuids), unusable))
     return {str(u) for u in rows.scalars()}

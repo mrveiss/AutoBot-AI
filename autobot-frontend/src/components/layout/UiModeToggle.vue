@@ -11,6 +11,7 @@
   <BaseTooltip :text="$t('nav.uiMode.tip')" placement="bottom">
     <template #default="{ describedby }">
       <BaseButton
+        ref="buttonRef"
         variant="ghost"
         class="h-10"
         :aria-label="$t('nav.uiMode.label')"
@@ -33,16 +34,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, type ComponentPublicInstance } from 'vue'
 import { BaseButton, BaseTooltip } from '@autobot/ui'
 import { useUiMode, useUiModeAnnouncer } from '@/composables/useUiMode'
 
 const { uiMode, toggle } = useUiMode()
 const announceMode = useUiModeAnnouncer()
+const buttonRef = ref<ComponentPublicInstance | null>(null)
 const isMinimal = computed(() => uiMode.value === 'minimal')
 
 function onToggle(): void {
   toggle()
   announceMode(uiMode.value)
 }
+
+defineExpose({ focus: () => (buttonRef.value?.$el as HTMLElement | undefined)?.focus() })
 </script>

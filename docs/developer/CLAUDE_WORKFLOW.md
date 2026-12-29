@@ -209,7 +209,7 @@ Subagents cannot autonomously acquire Bash permission. Run batch file-manipulati
 ## GitHub Workflow
 
 **Issue Labels — always apply:**
-- **Type:** `bug`, `enhancement`, `technical-debt`, `refactoring`, `security`, `performance`, `testing`, `documentation`
+- **Type:** `bug`, `enhancement`, `tech-debt`, `refactoring`, `security`, `performance`, `testing`, `docs`
 - **Area:** `backend`, `frontend`, `devops`, `database`, `mcp`, `rag`, `deployment`
 - **Priority:** `priority: critical`, `priority: high`, `priority: medium`, `priority: low`
   — these four are the **complete** set; the repo defines no other `priority:` label, so a
@@ -251,13 +251,13 @@ comment body is literal markdown, never raw JSON or a file path.
 
 **GitHub CLI Workarounds:**
 
-- **`gh pr edit --body` silently fails** when the repo has classic Projects attached. The command exits non-zero and leaves the body unchanged. Error output:
+- **`gh pr edit --body` and `--body-file` silently fail** when the repo has classic Projects attached. The body stays unchanged, and the exit code can be 0 (#14493), so it proves nothing. The only sign is this output:
 
   ```text
   GraphQL: Projects (classic) is being deprecated in favor of the new Projects experience
   ```
 
-  Affected flags: `--body`, `--title`, `--assignee`, `--label`, `--milestone`, `--reviewer`.
+  Affected flags: `--body`, `--body-file`, `--base`, `--title`, `--assignee`, `--label`, `--milestone`, `--reviewer`.
   Use the REST API instead — it succeeds even with classic Projects attached:
 
   ```bash
@@ -281,11 +281,16 @@ comment body is literal markdown, never raw JSON or a file path.
   EOF
   )"
 
+  # Body from a file
+  gh api repos/mrveiss/AutoBot-AI/pulls/$PR_NUMBER -X PATCH -F body=@body.md
+
   # Update title
   gh api repos/mrveiss/AutoBot-AI/pulls/$PR_NUMBER -X PATCH -f title="new title"
   ```
 
-  A convenience wrapper is available at `scripts/gh-pr-update-body.sh`:
+  After writing, read the body back and look for a text you put in; do not trust the exit code.
+  A convenience wrapper is available at `scripts/gh-pr-update-body.sh`. It reads the body back itself and fails
+  when it is not the one that was sent:
 
   ```bash
   scripts/gh-pr-update-body.sh $PR_NUMBER "new body text"

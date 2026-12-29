@@ -15,13 +15,17 @@ injection, so all this module does is bind them. Every existing
 working unchanged — including the error classes, which are re-exported here.
 """
 
+import uuid
+
 from autobot_shared.user_management import organization_service as shared_organization_service
 from autobot_shared.user_management.organization_service import (  # noqa: F401
     DuplicateOrganizationError,
+    OrganizationDeletionRefusedError,
     OrganizationLimitError,
     OrganizationNotFoundError,
     OrganizationServiceError,
 )
+from module_connections import ORGANIZATION_DELETION, connections
 from user_management.models import Organization, User
 
 
@@ -31,11 +35,23 @@ class OrganizationService(shared_organization_service.OrganizationService):
     organization_model = Organization
     user_model = User
 
+    async def before_deletion(self, org_id: uuid.UUID) -> None:
+        """The installed package's part (#24103). With none installed there is nothing to do, but one that is there
+        and cannot be loaded refuses the deletion."""
+        if not connections.declared(ORGANIZATION_DELETION):
+            return
+        package_part = connections.provider(ORGANIZATION_DELETION)
+        if package_part is None:
+            raise OrganizationDeletionRefusedError(f"{ORGANIZATION_DELETION} cannot be loaded")
+        actor = str(self.context.user_id) if self.context.user_id else None
+        await package_part(self.session, org_id, actor)
+
 
 __all__ = [
     "OrganizationService",
     "OrganizationServiceError",
     "OrganizationNotFoundError",
     "DuplicateOrganizationError",
+    "OrganizationDeletionRefusedError",
     "OrganizationLimitError",
 ]

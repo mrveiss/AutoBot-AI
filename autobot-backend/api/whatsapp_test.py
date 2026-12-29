@@ -259,6 +259,7 @@ class TestWebhookRouteSignatureRejection18464:
         app = FastAPI()
         app.include_router(whatsapp.router)
         client = TestClient(app, raise_server_exceptions=False)
+        # A test value, not a credential.
         with patch.object(whatsapp, "get_whatsapp_app_secret", AsyncMock(return_value="app-secret")):  # nosec B105
             resp = client.post(
                 "/whatsapp/webhook",
@@ -322,6 +323,7 @@ class TestVerifyTokenUsesSecureCompare20761:
 
         path = "/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=sent&hub.challenge=42"
         with (
+            # A test value, not a credential.
             patch.object(whatsapp, "get_whatsapp_verify_token", AsyncMock(return_value="stored")),  # nosec B105
             patch.object(whatsapp, "secure_compare", return_value=True) as compare,
         ):
@@ -335,6 +337,7 @@ class TestVerifyTokenUsesSecureCompare20761:
         from api import whatsapp
 
         path = "/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=%C3%A9&hub.challenge=1"
+        # A test value, not a credential.
         with patch.object(whatsapp, "get_whatsapp_verify_token", AsyncMock(return_value="stored")):  # nosec B105
             assert self._client().get(path).status_code == 403
 
@@ -351,6 +354,7 @@ class TestVerifyTokenUsesSecureCompare20761:
 
         from api import whatsapp
 
+        # A test value, not a credential.
         with patch.object(whatsapp, "get_whatsapp_verify_token", AsyncMock(return_value="stored")):  # nosec B105
             resp = self._client().get(f"/whatsapp/webhook?{query}")
         assert resp.status_code == 403 and "42" not in resp.text

@@ -56,7 +56,7 @@ from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, LOGS_DIR_DEFAULT, resolve_
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
-from autobot_shared.ssot_checked_values import LowerCase, PositiveSecondsSettings
+from autobot_shared.ssot_checked_values import LowerCase, PortNumberSettings, PositiveSecondsSettings
 from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
@@ -179,7 +179,7 @@ class VMConfig(RedactedSettings):
     _blank_ollama_host = model_validator(mode="before")(without_blank_ollama_host)  # blank is unset (#18357)
 
 
-class PortConfig(RedactedSettings):
+class PortConfig(RedactedSettings, PortNumberSettings):
     """Service port configuration."""
 
     model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
@@ -913,7 +913,7 @@ class CacheL2Config(RedactedSettings):
         alias="AUTOBOT_KB_DEDUP_THRESHOLD",
         description=(
             "Cosine similarity threshold for KB fact deduplication (0.5-1.0). "
-            "Facts whose nearest ChromaDB neighbour exceeds this score are skipped."
+            "Applies where a caller asks for it: a single fact whose nearest neighbour exceeds this score is skipped."
         ),
     )
 
@@ -1071,7 +1071,7 @@ class PermissionMode(str, Enum):
     - ACCEPT_EDITS: Auto-approve file edit operations for session
     - PLAN: Read-only mode - no modifications allowed
     - DONT_ASK: Auto-approve all commands (ADMIN ONLY - dangerous)
-    - BYPASS: Skip all security checks (ADMIN ONLY - very dangerous)
+    - BYPASS: Skip every question; deny rules still refuse (ADMIN ONLY)
     """
 
     DEFAULT = "default"
@@ -1142,9 +1142,9 @@ class PermissionConfig(RedactedSettings):
 
     # Permission rules file path (relative to project root)
     rules_file: str = Field(
-        default="config/permission_rules.yaml",
+        default="",
         alias="AUTOBOT_PERMISSION_RULES_FILE",
-        description="Path to permission rules YAML file",
+        description="Extra permission rules YAML file, added to the base ruleset",
     )
 
     # Admin-only modes - users without admin role cannot use these
@@ -1792,7 +1792,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     nous_api_base_url: str = Field(default="", alias="NOUS_API_BASE_URL")
     nous_api_key: str = Field(default="", alias="NOUS_API_KEY")
     nous_default_model: str = Field(default="", alias="NOUS_DEFAULT_MODEL")
-    ollama_url: str = Field(default="", alias="OLLAMA_URL")  # GH#7105
     openai_api_base_url: str = Field(default="", alias="OPENAI_API_BASE_URL")
     openrouter_api_base_url: str = Field(default="", alias="OPENROUTER_API_BASE_URL")
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")

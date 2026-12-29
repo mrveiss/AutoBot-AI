@@ -153,7 +153,7 @@ const sectionTabs = computed(() =>
 
 .notice-icon {
   font-size: var(--text-lg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   flex-shrink: 0;
   margin-top: var(--spacing-0-5);
 }
@@ -165,13 +165,13 @@ const sectionTabs = computed(() =>
 .notice-title {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin: 0 0 var(--spacing-xs) 0;
 }
 
 .notice-text {
   font-size: var(--text-sm);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin: var(--spacing-0);
 }
 

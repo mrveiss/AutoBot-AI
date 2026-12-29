@@ -111,6 +111,34 @@ Their values can be replaced but never shown again.
 
 <!-- Screenshot: Secrets Manager with an example entry -->
 
+### Integration secrets and their host
+
+A CI/CD integration secret is used only for the host it was saved for. Its value
+is a JSON object holding the credential fields and `allowed_host`:
+
+```json
+{"username": "ci-user", "password": "...", "allowed_host": "ci.example.com"}
+```
+
+- Write `allowed_host` as a host name, or `host:port` for a port other than the
+  default. It then allows `https` only. Do not include a path. Subdomains are not
+  included.
+- For a server that only speaks plain `http`, write the scheme:
+  `http://ci.example.com` or `http://ci.example.com:8080`. It then allows `http`
+  only.
+- Set it when the secret is created, and change it by saving a new value. Only
+  someone who may write the secret can do either.
+- A secret without `allowed_host` is refused until you add it.
+- Cloud secrets (AWS, Azure, GCP) need no `allowed_host`: those hosts are fixed.
+  A cloud secret may also carry `"provider": "aws"` (or `azure`, `gcp`); it is
+  then refused for any other provider.
+
+Integration secrets are company secrets tagged `integration:cicd` or
+`integration:cloud`. The Secrets Manager page does not create them yet; their
+value is written through the company secrets store API
+(`/api/v2/secrets`), which does not set the tag. Creating them on the page is
+planned in issue #22637.
+
 ## Plugins
 
 The **Plugin Manager** (`/plugins`) lets you extend AutoBot's capabilities:

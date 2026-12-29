@@ -55,7 +55,7 @@ async def issue_run_key(agent_id: str, company_id: str) -> tuple[Any, Optional[s
         raise RunKeyIssueFailed(agent_id) from exc
 
 
-async def revoke_run_key(agent_id: str, key_id: uuid.UUID, company_id: Optional[str] = None) -> None:
+async def revoke_run_key(agent_id: str, key_id: uuid.UUID, company_id: str) -> None:
     """Revoke an ephemeral run-scoped key, company-scoped (#13771, #15930). Unaudited: plumbing, no feed row."""
     factory = get_async_session_factory()
     try:

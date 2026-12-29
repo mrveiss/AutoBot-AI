@@ -14,7 +14,7 @@ This guide provides detailed instructions for AutoBot's distributed, role-based 
 
 **Key Location**: `~/.ssh/autobot_key` (4096-bit RSA)
 
-**Configured for all 5 VMs**:
+**Configured on every machine that carries a role**, for example:
 
 - `frontend` (<frontend-ip>)
 - `npu-worker` (<npu-ip>)
@@ -224,6 +224,22 @@ vim /home/autobot/autobot-user-autobot-backend/api/chat.py  # PERMANENT WORK LOS
 - **Pre-commit checks**: Verify no unsynced changes exist
 - **Code review**: Check for evidence of direct VM edits
 - **Periodic VM reinstalls**: Prove resilience (all work is local)
+
+---
+
+## Ansible: Shared Tasks Declare Their Own Privilege
+
+Every task in `ansible/_shared/tasks/`, `ansible/roles/_shared/tasks/` and `ansible/roles/slm_manager/tasks/`
+that acts on a node sets `become` itself (`true` or `false`), on the task or on a block around it in the same file.
+
+- **Why:** these files are included from several playbooks. Some escalate for a whole play, `update-all-nodes.yml`
+  does not, so a task that relies on its caller works in one and fails in the other. CI does not run Ansible against
+  a node and cannot find this out (#14693, #16020, #17185).
+- **Not on the include:** `become` on `include_tasks` or `include_role` is an error when the playbook is read. It
+  belongs on the tasks in the included file, or under `apply:`.
+- **Exceptions** are listed with their reason in `_NEEDS_NO_ROOT` in
+  `autobot-slm-backend/tests/test_service_units_self_sufficient_14693.py`, which checks all three folders. A task
+  delegated to `localhost` is exempt.
 
 ---
 

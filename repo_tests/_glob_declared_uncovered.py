@@ -74,10 +74,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/windows_install_constraints_resolve_19681_test.py"},
         "the Windows installer scripts; they live outside the python filter's paths",
     ),
-    "*.promtool-test.yml": (
-        {"repo_tests/promtool_rules_test.py"},
-        "root-relative `*.promtool-test.yml` sweep; the matching files live outside the python filter's trees",
-    ),
     "*.service": (
         {
             "repo_tests/browser_port_single_home_19324_test.py",
@@ -229,11 +225,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/_compose_files.py"},
         "the one enumeration of every tracked compose file at any depth (#17500); the stacks under "
         "autobot-infrastructure/ are outside the python filter's trees",
-    ),
-    "docker/*.yml": (
-        {"repo_tests/_compose_files.py"},
-        "the one compose-file enumeration (#17500), shared by the ChromaDB bind (#15317) and "
-        "exposure/credentials guards; `docker/` is outside the python filter's trees",
     ),
     "libs/autobot-sdk-ts/src/resources/*.ts": (
         {"repo_tests/sdk_ts_request_contract_test.py"},

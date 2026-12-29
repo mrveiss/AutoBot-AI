@@ -1713,7 +1713,7 @@ watch(() => [props.vault, props.type], () => {
 }
 
 .category-item.alert {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .category-item.alert .count.alert {
@@ -1930,12 +1930,12 @@ watch(() => [props.vault, props.type], () => {
 
 .badge.chat {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .badge.expired {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   display: flex;
   align-items: center;
   gap: var(--spacing-1);
@@ -1962,7 +1962,7 @@ watch(() => [props.vault, props.type], () => {
 }
 
 .meta-item.text-warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .card-tags {
@@ -2041,7 +2041,7 @@ watch(() => [props.vault, props.type], () => {
 
 .action-btn.delete:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Templates Section */
@@ -2240,7 +2240,7 @@ watch(() => [props.vault, props.type], () => {
 }
 
 .required {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .form-input {
@@ -2463,11 +2463,11 @@ watch(() => [props.vault, props.type], () => {
 }
 
 .text-danger {
-  color: var(--color-error) !important;
+  color: var(--alert-text) !important;
 }
 
 .text-warning {
-  color: var(--color-warning) !important;
+  color: var(--warn-fg) !important;
 }
 
 /* Transfer & Delete Modals */
@@ -2496,7 +2496,7 @@ watch(() => [props.vault, props.type], () => {
 
 .delete-icon {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .transfer-content h4,
@@ -2530,7 +2530,7 @@ watch(() => [props.vault, props.type], () => {
 
 .delete-warning {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Buttons */

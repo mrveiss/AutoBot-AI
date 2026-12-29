@@ -36,7 +36,7 @@ def test_a_differing_pin_across_an_include_is_reported(guard, tmp_path, monkeypa
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": b"sub/requirements.txt\0requirements.txt\0", "stderr": b""}
         )(),
     )
 
@@ -53,7 +53,7 @@ def test_an_identical_pin_is_not_reported(guard, tmp_path, monkeypatch):
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": b"sub/requirements.txt\0requirements.txt\0", "stderr": b""}
         )(),
     )
 
@@ -77,7 +77,7 @@ def test_all_conflicts_are_reported_not_just_the_first(guard, tmp_path, monkeypa
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": b"sub/requirements.txt\0requirements.txt\0", "stderr": b""}
         )(),
     )
 
@@ -92,7 +92,7 @@ def test_underscore_and_hyphen_are_the_same_distribution(guard, tmp_path, monkey
         subprocess,
         "run",
         lambda *a, **k: type(
-            "R", (), {"returncode": 0, "stdout": "sub/requirements.txt\nrequirements.txt\n", "stderr": ""}
+            "R", (), {"returncode": 0, "stdout": b"sub/requirements.txt\0requirements.txt\0", "stderr": b""}
         )(),
     )
 
@@ -107,7 +107,7 @@ def test_the_repository_currently_has_no_conflicts(guard):
 
 def test_an_empty_file_listing_is_fatal_not_clean(guard, monkeypatch):
     monkeypatch.setattr(
-        subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": b"", "stderr": b""})()
     )
 
     with pytest.raises(SystemExit) as excinfo:
@@ -136,7 +136,9 @@ def _stub_listing(guard, monkeypatch, tmp_path, relatives):
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda *a, **k: type("R", (), {"returncode": 0, "stdout": "\n".join(relatives), "stderr": ""})(),
+        lambda *a, **k: type(
+            "R", (), {"returncode": 0, "stdout": "\0".join(relatives).encode("utf-8"), "stderr": b""}
+        )(),
     )
 
 

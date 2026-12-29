@@ -162,13 +162,13 @@ function statusColor(status: string): string {
 
 function statusBadge(status: string): string {
   const badges: Record<string, string> = {
-    enabled: 'bg-autobot-success/20 text-autobot-success border-autobot-success/30',
-    disabled: 'bg-autobot-text-muted/20 text-autobot-text-secondary border-autobot-text-muted/30',
-    error: 'bg-autobot-error/20 text-autobot-error border-autobot-error/30',
-    missing_deps: 'bg-autobot-warning/20 text-autobot-warning border-autobot-warning/30',
-    available: 'bg-autobot-info-solid/20 text-autobot-info border-autobot-info/30',
+    enabled: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
+    disabled: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
+    error: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
+    missing_deps: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
+    available: 'bg-autobot-pill-info-bg text-autobot-pill-info-fg',
   }
-  return badges[status] || 'bg-autobot-text-muted/20 text-autobot-text-secondary border-autobot-text-muted/30'
+  return badges[status] || 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 }
 
 function categoryIcon(category: string): string {
@@ -316,7 +316,7 @@ function categoryIcon(category: string): string {
     <template v-if="activeTab === 'active'">
     <div
       v-if="error"
-      class="mb-4 p-3 bg-autobot-error/30 border border-autobot-error/30 rounded-sm text-autobot-error text-sm"
+      class="mb-4 p-3 bg-autobot-error-bg border border-autobot-error/30 rounded-sm text-autobot-error text-sm"
     >
       {{ error }}
     </div>
@@ -424,7 +424,7 @@ function categoryIcon(category: string): string {
         <!-- Status & Meta -->
         <div class="flex items-center justify-between">
           <span
-            :class="['text-xs px-2 py-0.5 rounded-sm border', statusBadge(skill.status)]"
+            :class="['text-xs px-2 py-0.5 rounded-sm', statusBadge(skill.status)]"
           >
             {{ skill.status }}
           </span>
@@ -439,7 +439,7 @@ function categoryIcon(category: string): string {
           <span
             v-for="tag in skill.tags.slice(0, 3)"
             :key="tag"
-            class="text-xs px-1.5 py-0.5 bg-autobot-bg-tertiary rounded-sm text-autobot-text-tertiary"
+            class="text-xs px-1.5 py-0.5 bg-autobot-pill-idle-bg rounded-sm text-autobot-pill-idle-fg"
           >
             {{ tag }}
           </span>

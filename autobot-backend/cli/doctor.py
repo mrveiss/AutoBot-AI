@@ -112,7 +112,7 @@ def _bootstrap_chromadb_collections(missing: set[str]) -> None:
 
 #: What ``autobot_shared.ssot_ollama_host`` reads the Ollama address from.
 _OLLAMA_ADDRESS_VARIABLES = frozenset(
-    {"AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL", "AUTOBOT_OLLAMA_HOST", "OLLAMA_HOST"}
+    {"AUTOBOT_OLLAMA_ENDPOINT", "AUTOBOT_OLLAMA_URL", "AUTOBOT_OLLAMA_HOST", "OLLAMA_HOST", "OLLAMA_URL"}
 )
 
 

@@ -5,6 +5,8 @@
 ---
 # Install autobot_shared for the SLM agent (#18611, #18606). The single implementation
 # behind enroll-slm-agent.yml and deploy-slm-agent.yml, included before the slm_agent role.
+# Also imported by deploy-hybrid-docker.yml (#19431) and by the browser role, which passes
+# code_source_dir.
 # Reads autobot.base_dir (inventory group_vars/all.yml) and optional code_source_dir,
 # slm_agent_user, slm_agent_group (default autobot).
 #
@@ -13,7 +15,7 @@
 # <tree>). The SLM backend passes no code_source_dir (services/deployment.py
 # _enrollment_var_args) and runs from settings.ansible_dir, so the playbook's own tree is
 # the one that is certainly present; it need not be under autobot.base_dir/code_source.
-# Both callers are playbooks that import this file statically, so there is no role_path:
+# The playbook callers import this file statically, so there is no role_path there:
 # playbook_dir is the only handle. #20509: the derivation is therefore PROVEN, not trusted --
 # the first task below fails unless the derived tree is the one this playbook sits in, so a playbook
 # moved to another depth stops here instead of shipping some neighbouring tree's autobot_shared.
@@ -110,6 +112,7 @@
         owner: "{{ slm_agent_user | default('autobot') }}"
         group: "{{ slm_agent_group | default('autobot') }}"
         mode: 'u=rwX,g=rX,o=rX'
+      become: true
 
     - name: Install autobot_shared for the agent (no backend/celery handlers)
       ansible.builtin.unarchive:
@@ -120,6 +123,7 @@
         group: "{{ slm_agent_group | default('autobot') }}"
         extra_opts:
           - --strip-components=1
+      become: true
 
     # #20942: the floor python_floor.py reads, from the same tree as the archive above.
     - name: Stage .python-version for the agent's Python floor (#20942)
@@ -129,6 +133,7 @@
         owner: "{{ slm_agent_user | default('autobot') }}"
         group: "{{ slm_agent_group | default('autobot') }}"
         mode: "0644"
+      become: true
   always:
     - name: Remove the controller temp archive
       ansible.builtin.file:

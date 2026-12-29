@@ -404,7 +404,7 @@ class SystemCommandAgent(StandardizedAgent):
         elif result:
             event_data["exit_code"] = result["exit_code"]
             event_data["duration"] = result["duration"]
-        await publish_event(f"chat:{chat_id}", "command_execution", event_data, persist=PersistStrategy.NONE)
+        await publish_event(f"chat:{chat_id}", "command_execution", event_data, persist=PersistStrategy.BOTH)
 
     def _build_execution_result(self, result: dict) -> Dict[str, Any]:
         """Build execution result dict (Issue #398: extracted)."""
@@ -501,7 +501,7 @@ class SystemCommandAgent(StandardizedAgent):
                 "warning": "⚠️ This command may be dangerous. Please confirm execution.",
                 "requires_confirmation": True,
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
         # Wait for user response (this would be handled by the frontend)

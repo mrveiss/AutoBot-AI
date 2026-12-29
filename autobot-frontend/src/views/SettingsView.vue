@@ -717,12 +717,12 @@ function onApiKeysSaved(): void {
 }
 
 .backend-check-status.status-ok {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg, rgba(22, 163, 74, 0.1));
 }
 
 .backend-check-status.status-fail {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-danger-bg, rgba(220, 38, 38, 0.1));
 }
 

@@ -55,6 +55,7 @@ from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.search_filters import filter_non_private_results, is_non_private, non_private_where
@@ -381,7 +382,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
 
         Token format: ``<secret>:<scope1>,<scope2>`` — the secret portion is
         the Redis lookup key under ``mcp:token:by_secret:{secret}``.  On a
-        successful lookup ``last_used`` is updated in-place.
+        successful lookup ``last_used`` is updated in-place; a token removed meanwhile is refused (#24080).
 
         This method is called as a fallback when ``_validate_token()`` rejects
         the token (i.e. the secret does not match the static env-var secret).
@@ -410,12 +411,11 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
             if not scopes:
                 return None
 
-            # Update last_used timestamp
             record["last_used"] = time.time()
-            await redis.set(key, json.dumps(record, ensure_ascii=False))
-            return scopes
+            kept = await redis.set(key, json.dumps(record, ensure_ascii=False), xx=True)
+            return scopes if kept else None
         except Exception as exc:
-            logger.warning("_validate_redis_token: unexpected error: %s", exc)
+            logger.warning("_validate_redis_token: unexpected error: %s", describe_failure(exc))
             return None
 
     @staticmethod
@@ -425,7 +425,6 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         Runs BEFORE any validation work: ahead of _validate_redis_token so a
         locked-out caller cannot drive a Redis GET per request, and ahead of the
         secret comparison so guessing the secret is metered.
-
         Returns a JSON-RPC error to send, or None to continue.
         """
         blocked, reason = get_pre_auth_throttle().check(client_ip)
@@ -471,10 +470,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
 
     @staticmethod
     def _reject_auth(client_ip: str, message: str, req_id: Any) -> Dict[str, Any]:
-        """Count one failed authentication and build its JSON-RPC error (#13268).
-
-        Never silent: every rejection is logged with its reason before returning.
-        """
+        """Count one failed authentication and build its JSON-RPC error (#13268); never silent."""
         get_pre_auth_throttle().record_failure(client_ip)
         logger.warning("mcp_auth: rejected MCP request — %s", message)
         return _err(-32001, message, req_id)
@@ -621,9 +617,12 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
     ) -> Any:
         from knowledge._composed import get_knowledge_base
+        from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 
         kb = await get_knowledge_base()
-        results = filter_non_private_results(await kb.search(query, top_k=limit, filters=non_private_where(filters)))
+        fetch = limit * VISIBILITY_OVERFETCH
+        results = filter_non_private_results(await kb.search(query, top_k=fetch, filters=non_private_where(filters)))
+        results = one_place_per_text(results, limit)
         return {"results": results, "count": len(results)}
 
     async def _kb_get_document(self, doc_id: str) -> Any:

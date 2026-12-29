@@ -21,8 +21,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 from autobot_shared.ollama_urls import ollama_chat_url  # noqa: E402
+from autobot_shared.ssot_config import config  # noqa: E402
 
 # Set up logging
 logging.basicConfig(level=logging.INFO)
@@ -127,7 +127,7 @@ async def _process_streaming_response(response, stream_timeout: float = 10.0, ma
 
 async def test_ollama_streaming():
     """Test the exact same request that hangs in the backend (Issue #315: refactored)."""
-    url = ollama_chat_url(ServiceURLs.OLLAMA_LOCAL)
+    url = ollama_chat_url(config.ollama_url)
     headers = {"Content-Type": "application/json"}
     data = _build_test_request_data()
 

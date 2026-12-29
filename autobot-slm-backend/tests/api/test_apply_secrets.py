@@ -6,7 +6,7 @@
 Unit tests for the apply-secrets propagation path (#11719).
 
 Covers:
-- services.ansible_secrets._SECRET_TO_DEPENDENT_ROLES mapping (hf_token -> tts-worker)
+- services.ansible_secrets._DEPENDENT_ROLES_BY_KEY mapping (hf_token -> tts-worker)
 - api.secrets._find_node_ids_for_roles: filters Node.roles JSON column in Python
 - api.secrets.apply_secret: 422 when the key has no propagation mapping,
   404 when no node hosts a dependent role, success path runs the playbook
@@ -92,7 +92,7 @@ def _reset_fake_executor():
 
 
 # ---------------------------------------------------------------------------
-# _SECRET_TO_DEPENDENT_ROLES mapping (services/ansible_secrets.py)
+# _DEPENDENT_ROLES_BY_KEY mapping (services/ansible_secrets.py)
 # ---------------------------------------------------------------------------
 
 
@@ -102,10 +102,10 @@ def test_secret_to_dependent_roles_maps_hf_token_to_tts_worker():
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod._SECRET_TO_DEPENDENT_ROLES == {"hf_token": ["tts-worker"]}
+    assert mod._DEPENDENT_ROLES_BY_KEY == {"hf_token": ["tts-worker"]}
     # autobot_internal_api_key is deliberately excluded (#11719 — no single
     # clean env-template+restart target across backend/nginx/agent).
-    assert "autobot_internal_api_key" not in mod._SECRET_TO_DEPENDENT_ROLES
+    assert "autobot_internal_api_key" not in mod._DEPENDENT_ROLES_BY_KEY
 
 
 # ---------------------------------------------------------------------------
@@ -419,6 +419,23 @@ def test_a_create_that_loses_a_concurrent_race_is_a_409_and_rolled_back(vault_ro
 
     assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
     assert race.await_args.kwargs["create_only"] is True
+    assert refused.value.detail["code"] == "secret_exists"
+
+
+def test_an_update_that_loses_a_concurrent_race_says_so(vault_routes, monkeypatch):
+    from fastapi import HTTPException
+
+    db = FakeAsyncSession()
+    _run(_secrets_mod.create_secret(_secrets_mod.SecretCreate(key=_KEY, value="first-value-0123"), db, _ADMIN))
+    race = AsyncMock(side_effect=vault_routes.module.SlmVaultConflict("a concurrent write won"))
+    monkeypatch.setattr(vault_routes.module, "set_secret", race)
+    db = FakeAsyncSession()
+
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod.update_secret(_KEY, _secrets_mod.SecretUpdate(value="other-value-0123"), db, _ADMIN))
+
+    assert refused.value.status_code == 409 and db.commits == 0 and db.rollbacks >= 1
+    assert refused.value.detail == {"code": "secret_changed_meanwhile", "message": "Conflict"}
 
 
 class _Refused(Exception):
@@ -503,7 +520,7 @@ def test_the_abort_route_lifts_a_marked_rotation_audits_it_and_commits(vault_rou
     assert vault_routes.module.ROTATION_MARKER not in vault_routes.rows
 
 
-def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(vault_routes):
+def test_the_abort_route_is_a_409_that_names_the_moved_entries_in_the_log_only(vault_routes, caplog):
     from fastapi import HTTPException
 
     _run(
@@ -519,26 +536,34 @@ def test_the_abort_route_is_a_409_naming_the_entries_already_under_the_new_key(v
     with pytest.raises(HTTPException) as refused:
         _run(_secrets_mod.abort_vault_rotation(_secrets_mod.RotationKey(new_root_key=new_root), db, _ADMIN))
 
-    assert refused.value.status_code == 409 and _KEY in refused.value.detail
+    assert refused.value.status_code == 409
+    assert refused.value.detail == {"code": "rotation_not_abortable", "message": "Conflict"}
+    assert _KEY in caplog.text
     db.rollback.assert_awaited()
     assert vault_routes.module.ROTATION_MARKER in vault_routes.rows
+
+
+def test_a_finish_that_entries_block_names_them_in_the_log_only(vault_routes, caplog):
+    from fastapi import HTTPException
+
+    body = _secrets_mod.RotationKey(new_root_key=_new_root())
+    step = AsyncMock(side_effect=vault_routes.module.SlmVaultRotationNotFinishable([_KEY]))
+    with pytest.raises(HTTPException) as refused:
+        _run(_secrets_mod._rotation_step(step, body, FakeAsyncSession(), _ADMIN))
+
+    assert refused.value.detail == {"code": "rotation_not_finishable", "message": "Conflict"}
+    assert _KEY in caplog.text
 
 
 def test_the_abort_route_is_a_404_when_no_rotation_is_marked_and_a_422_for_a_malformed_key(vault_routes):
     from fastapi import HTTPException
 
+    unmarked, bad = (_secrets_mod.RotationKey(new_root_key=key) for key in (_new_root(), "not-32-bytes"))
     with pytest.raises(HTTPException) as none:
-        _run(
-            _secrets_mod.abort_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.abort_vault_rotation(unmarked, FakeAsyncSession(), _ADMIN))
     with pytest.raises(HTTPException) as malformed:
-        _run(
-            _secrets_mod.abort_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key="not-32-bytes"), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.abort_vault_rotation(bad, FakeAsyncSession(), _ADMIN))
+    assert none.value.detail == {"code": "no_rotation", "message": "Not found"}
     assert none.value.status_code == 404 and malformed.value.status_code == 422
 
 
@@ -560,18 +585,11 @@ def test_the_finish_route_removes_the_marker_audits_it_and_commits(vault_routes,
 def test_the_finish_route_is_a_404_without_a_rotation_and_a_422_for_a_key_that_is_not_the_marked_one(vault_routes):
     from fastapi import HTTPException
 
+    unmarked = _secrets_mod.RotationKey(new_root_key=_new_root())
     with pytest.raises(HTTPException) as none:
-        _run(
-            _secrets_mod.finish_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.finish_vault_rotation(unmarked, FakeAsyncSession(), _ADMIN))
     _run(_slm_double.mark_rotation_unmoved(vault_routes, _new_root()))
     with pytest.raises(HTTPException) as wrong:
-        _run(
-            _secrets_mod.finish_vault_rotation(
-                _secrets_mod.RotationKey(new_root_key=_new_root()), FakeAsyncSession(), _ADMIN
-            )
-        )
+        _run(_secrets_mod.finish_vault_rotation(unmarked, FakeAsyncSession(), _ADMIN))
     assert none.value.status_code == 404 and wrong.value.status_code == 422
     assert vault_routes.module.ROTATION_MARKER in vault_routes.rows

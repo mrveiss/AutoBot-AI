@@ -97,11 +97,9 @@ SERVICES = [
         "host_attr": "main",
         "description": "Main backend API server",
     },
-    {
-        "id": "slm-backend",
-        "host_attr": "slm",
-        "description": "SLM control-plane backend (unified-secrets System-vault client, #10153)",
-    },
+    # Not here: "slm-backend". The installer and the updater create that key, and the SLM's own secrets
+    # file holds its pair (autobot_shared/slm_service_key.py, #20750). A rotation that wrote only the
+    # Redis copy would leave the SLM signing with a key the backend no longer accepts.
     {
         "id": "frontend",
         "host_attr": "frontend",
@@ -156,7 +154,7 @@ def _generate_all_keys(auth_manager):
             "description": service["description"],
             "generated_at": datetime.now().isoformat(),
         }
-        logger.info("  %s: %s***", service_id, key[:8])
+        logger.info("  %s: done", service_id)
     return generated_keys
 
 

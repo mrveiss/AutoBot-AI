@@ -218,9 +218,10 @@ function toSearchResult(result: BackendSearchResult, score: number): SearchResul
       tags: [],
       createdAt: new Date(),
       updatedAt: meta?.stored_at ? new Date(meta.stored_at) : new Date(),
-      metadata: { factType: meta?.type },
+      metadata: { factType: meta?.type, access_level: meta?.access_level },
     } as KnowledgeDocument,
     score,
+    also_in: meta?.also_in as SearchResult['also_in'],
     highlights: [result.content?.substring(0, 200) + '...' || ''],
   }
 }
@@ -249,8 +250,7 @@ export class KnowledgeRepository extends ApiRepository {
       ...(request.filters?.types && { types: request.filters.types })
     })
 
-    // Backend returns { results: [...], total_results: N, ... }
-    // Transform results to match expected SearchResult format
+    // The backend's { results: [...] } becomes the SearchResult shape
     const results = response.data.results || []
     return results.map(result => toSearchResult(result, result.score))
   }
@@ -263,7 +263,8 @@ export class KnowledgeRepository extends ApiRepository {
       enable_rag: true,
       reformulate_query: request.reformulate_query !== false
     })
-    return response.data
+    const hits = (response.data.results || []) as unknown as BackendSearchResult[]
+    return { ...response.data, results: hits.map(hit => toSearchResult(hit, hit.score)) } // #24174
   }
 
   // Legacy search method for backward compatibility
@@ -272,8 +273,7 @@ export class KnowledgeRepository extends ApiRepository {
       query,
       n_results: limit
     })
-    // Backend returns { results: [...], total_results: N, ... }
-    // Extract just the results array
+    // Backend returns { results: [...], total_results: N, ... }; extract just the array
     return response.data.results || []
   }
 
@@ -411,8 +411,7 @@ export class KnowledgeRepository extends ApiRepository {
    * `top_categories` that the backend never emits.
    */
   async getDetailedKnowledgeStats(): Promise<DetailedKnowledgeStats> {
-    const response = await this.get<DetailedKnowledgeStats>(`${getApiBase()}/knowledge_base/detailed_stats`)
-    const data = response?.data
+    const data = await apiClient.call('get', '/api/knowledge_base/detailed_stats', { maxRetries: 1 })
     return {
       status: data?.status ?? 'unknown',
       basic_stats: data?.basic_stats ?? {
@@ -435,7 +434,7 @@ export class KnowledgeRepository extends ApiRepository {
         smallest_fact_size: 0
       },
       rag_available: data?.rag_available ?? false,
-      degraded: data?.degraded ?? false
+      degraded: data?.degraded ?? true // no answer is not a healthy answer (#22356)
     }
   }
 
@@ -444,16 +443,13 @@ export class KnowledgeRepository extends ApiRepository {
    *
    * Issue #5215: backend returns `{categories: KnowledgeCategoryEntry[], total}`;
    * the previous declaration promised `string[]`. We unwrap the envelope so
-   * callers (e.g. `KnowledgeController.loadCategories`) receive real
-   * `{name, count, id}` rows instead of having to probe the unexpected shape.
+   * callers receive real `{name, count, id}` rows. `degraded` (#22356): the counts could not
+   * be read, or there was no usable answer. The client caches nothing: this is re-read after a change.
    */
-  async getCategories(): Promise<KnowledgeCategoryEntry[]> {
-    const response = await this.get<{
-      categories: KnowledgeCategoryEntry[]
-      total: number
-    }>(`${getApiBase()}/knowledge_base/categories`)
-    const list = response?.data?.categories
-    return Array.isArray(list) ? list : []
+  async getCategories(): Promise<{ rows: KnowledgeCategoryEntry[]; degraded: boolean }> {
+    const data = await apiClient.call('get', '/api/knowledge_base/categories', { maxRetries: 1 })
+    const list = data?.categories
+    return Array.isArray(list) ? { rows: list, degraded: data.degraded ?? true } : { rows: [], degraded: true }
   }
 
   /**

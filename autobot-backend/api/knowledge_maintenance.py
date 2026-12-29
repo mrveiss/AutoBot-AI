@@ -38,7 +38,7 @@ from api.schemas_knowledge import (
     ScanHostChangesRequest,
     UpdateFactRequest,
 )
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -46,6 +46,7 @@ from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
+from knowledge.organization_write import organization_checked_writes, require_writable_organization
 
 # Import Pydantic models from dedicated module
 from knowledge.schemas import (
@@ -75,13 +76,9 @@ from knowledge.schemas import (
     UpdateFactResponse,
 )
 from knowledge.search_filters import parse_fact_metadata
+from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
-from services.knowledge.contradiction_detector import (
-    ContradictionDetector,
-    generate_job_id,
-    load_report,
-    store_report,
-)
+from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
 
@@ -416,8 +413,7 @@ def _build_stats_summary(stats: dict) -> dict:
 
 
 def _build_quality_summary(quality: dict) -> dict:
-    """
-    Build quality summary dict from raw quality metrics. Issue #620.
+    """Build quality summary dict from raw quality metrics. Issue #620.
 
     Args:
         quality: Raw data quality metrics
@@ -430,6 +426,7 @@ def _build_quality_summary(quality: dict) -> dict:
         "dimensions": {dim: data.get("score", 0) for dim, data in quality.get("dimensions", {}).items()},
         "critical_issues": quality.get("summary", {}).get("critical_issues", 0),
         "warnings": quality.get("summary", {}).get("warnings", 0),
+        "private_without_owner": quality.get("summary", {}).get("private_without_owner", {}).get("total", 0),
     }
 
 
@@ -1300,11 +1297,8 @@ async def import_knowledge(
 
     Returns:
     - success: Boolean status
-    - total_facts: Total facts in import data
-    - imported: Number of facts imported
-    - skipped: Number of facts skipped
-    - overwritten: Number of facts overwritten
-    - errors: Any import errors
+    - total_facts, imported, skipped, overwritten: Numbers of facts
+    - errors: Any import errors; a fact that names an organization the caller may not write for is one (#24050)
     - validation_errors: Any validation errors
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
@@ -1316,16 +1310,15 @@ async def import_knowledge(
 
     logger.info(f"Import request: format={request.format.value}, validate_only={request.validate_only}")
 
-    result = await kb.import_facts(
-        data=data,
-        format=request.format.value,
-        validate_only=request.validate_only,
-        skip_duplicates=request.skip_duplicates,
-        overwrite_existing=request.overwrite_existing,
-        default_category=request.default_category,
-    )
-
-    return result
+    with organization_checked_writes(get_auth_middleware().get_user_from_request(req)):
+        return await kb.import_facts(
+            data=data,
+            format=request.format.value,
+            validate_only=request.validate_only,
+            skip_duplicates=request.skip_duplicates,
+            overwrite_existing=request.overwrite_existing,
+            default_category=request.default_category,
+        )
 
 
 # ===== FACT MANAGEMENT ENDPOINTS =====
@@ -1345,11 +1338,15 @@ def _validate_update_fact_request(fact_id: str, request: UpdateFactRequest) -> N
     if not fact_id or not isinstance(fact_id, str):
         raise HTTPException(status_code=400, detail="Invalid fact_id format")
 
-    if request.content is None and request.metadata is None:
-        raise HTTPException(
-            status_code=400,
-            detail="At least one field (content or metadata) must be provided",
-        )
+    if request.content is None and request.metadata is None and not request.category:
+        raise HTTPException(status_code=400, detail="At least one of content, category or metadata must be provided")
+
+
+def _metadata_update(request: UpdateFactRequest) -> dict | None:
+    """The metadata keys *request* changes, its top-level ``category`` included; None when it changes none."""
+    if not request.category:
+        return request.metadata
+    return {**(request.metadata or {}), "category": request.category}
 
 
 async def _get_kb_with_method(req: Request, method_name: str) -> object:
@@ -1384,20 +1381,8 @@ async def _get_kb_with_method(req: Request, method_name: str) -> object:
 
 
 def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
-    """
-    Handle the result from kb.update_fact and return appropriate response. Issue #620.
-
-    Args:
-        result: Result dict from kb.update_fact
-        fact_id: The fact ID that was updated
-
-    Returns:
-        Success response dict
-
-    Raises:
-        HTTPException: If update failed
-    """
-    if result.get("success"):
+    """The answer to a ``kb.update_fact`` *result*, which says ``status``; raises when the update failed (#620)."""
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,
@@ -1406,7 +1391,8 @@ def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
             "message": result.get("message", "Fact updated successfully"),
         }
 
-    raise_fact_error(result.get("message", "Unknown error"))
+    message = result.get("message", "Unknown error")
+    raise_fact_error(message, 400 if message == RESERVED_CATEGORY else 500)
 
 
 @router.put("/fact/{fact_id}", response_model=UpdateFactResponse)
@@ -1424,29 +1410,31 @@ async def update_fact(
     """
     Update an existing knowledge base fact.
 
-    Issue #744: Requires admin authentication.
-    Issue #620: Refactored using Extract Method pattern.
+    Requires admin authentication (#744).
 
     Parameters:
     - fact_id: UUID of the fact to update
     - content (optional): New text content
-    - metadata (optional): Metadata updates (title, source, category)
+    - category (optional): New category
+    - metadata (optional): Metadata updates (title, source), merged into the stored metadata: a key left out stays
 
     Returns:
-    - status: success or error
+    - status and message: success or error
     - fact_id: ID of the updated fact
     - updated_fields: List of fields that were updated
-    - message: Success or error message
     """
     _validate_update_fact_request(fact_id, request)
 
     kb = await _get_kb_with_method(req, "update_fact")
 
     content_status = "provided" if request.content else "unchanged"
-    metadata_status = "provided" if request.metadata else "unchanged"
+    metadata = _metadata_update(request)
+    metadata_status = "provided" if metadata else "unchanged"
+    if organization_id := (metadata or {}).get("organization_id"):  # #24050
+        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
     logger.info(f"Updating fact {fact_id}: content={content_status}, metadata={metadata_status}")
 
-    result = await kb.update_fact(fact_id=fact_id, content=request.content, metadata=request.metadata)
+    result = await kb.update_fact(fact_id=fact_id, content=request.content, metadata=metadata)
 
     return _handle_update_fact_result(result, fact_id)
 
@@ -1590,8 +1578,7 @@ async def bulk_update_category(
     Returns:
     - success: Boolean status
     - updated: Number of facts updated
-    - not_found: Number of facts not found
-    - errors: Any update errors
+    - errors: The ids of the facts that could not be updated
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb is None:
@@ -1937,6 +1924,7 @@ async def get_synthesis_log(
         le=200,
         description="Max log entries to return (newest first)",
     ),
+    admin_check: bool = Depends(check_admin_permission),
 ):
     """Return recent synthesis provenance log entries from Redis stream.
 

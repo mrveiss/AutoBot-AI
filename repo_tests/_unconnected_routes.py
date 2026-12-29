@@ -98,7 +98,7 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     # there is no UI for it yet. The removal itself is the backend's approved-action executor calling the SLM.
     "/api/code-sync/stale-files": "an administrator, over HTTP (no UI yet)",
     # #17219: the audit-chain verification is run by an administrator over HTTP, and by the CLI
-    # (`python -m services.audit.integrity`) through the same function. The admin-view status card is #22006.
+    # (`python -m services.audit.integrity_command`) through the same function. The admin-view status card is #22006.
     "/api/audit/integrity": "an administrator, over HTTP (the admin-view status card is #22006)",
     # #22180: the proposal that maps username-keyed workflow grants to user ids is raised by an administrator
     # over HTTP; there is no UI yet. A human approves it in the approval queue.
@@ -139,16 +139,12 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
         "an SLM administrator, over HTTP after rotating the root key: finish when every worker runs the new key, abort "
         "while no entry has moved (UI: #23277; docs/security/ENTERPRISE_SSO_ADMIN_RUNBOOK.md 5.4)"
     ),
-    # #22613: the knowledge-base backup scheduler's health (#3294) is read by an administrator over HTTP; no screen
-    # calls it. It only looked wired while the removed main-GUI `deleteBackup` (`/system/backup/${id}`) matched its
-    # shape. The SLM's backup screens use the unrelated `/stateful/backups`, so there is no SLM equivalent to rewire.
-    "/api/system/backup/status": "an administrator, over HTTP (no UI yet)",
     # #18395: the SLM backend (services/legacy_email_approval.py) reads and spends the legacy-email rewrite approval
     # with APPROVAL_PATH_TEMPLATE.format(...) and APPROVAL_CLAIM_PATH_TEMPLATE.format(...): constants, no literal.
+    "/api/internal/slm/legacy-email-approvals": "the SLM backend's rewrite service (services/legacy_email_approval.py)",
     # #23730: the shared provider switch is set and cleared by an administrator; both verbs require the admin
     # permission. No screen offers it yet (#20970).
     "/api/llm/switch": "an administrator, over HTTP (no UI yet; #20970)",
-    "/api/internal/slm/legacy-email-approvals": "the SLM backend's rewrite service (services/legacy_email_approval.py)",
 }
 
 

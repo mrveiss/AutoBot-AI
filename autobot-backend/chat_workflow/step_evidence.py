@@ -31,6 +31,7 @@ from autobot_shared.secret_redaction import (
 )
 from chat_workflow.step_outcome import exit_code_field
 from chat_workflow.tool_call_loop import stamp_call_fingerprint
+from chat_workflow.typed_values import mask_typed
 
 #: Key of the proof record on an execution result.
 STEP_KEY = "step"
@@ -178,7 +179,7 @@ class DispatchedStep:
         record = {
             "id": self.step_id,
             "tool": tool,
-            "args": safe_args(params),
+            "args": safe_args(mask_typed(tool, params).params),  # #24000
             "started_at": self.started_at,
             "ended_at": time.time(),
             "origin": step_origin(tool, params, results),

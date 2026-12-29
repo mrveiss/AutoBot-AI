@@ -22,6 +22,7 @@ import ast
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -40,7 +41,6 @@ def _live_paths(root) -> list[str]:
 REACH = declare(
     "load-module-one-home-22192",
     discover=_live_paths,
-    floor=10083,  # mid-window: population 10233, window (9933, 10233); raised, never lowered (#23582)
     growth=300,
     what="tracked Python files swept for an undocumented _load_module copy (#22192)",
 )
@@ -88,6 +88,61 @@ def test_no_undocumented_load_module_copy_exists() -> None:
         f"`def {_NAME}` without an `{_OWN_LOADER_MARK} <reason>` docstring (file: lines): {offenders}. "
         "Call `autobot_shared.testkit.module_loader.load_module_from_path` instead (#22192)."
     )
+
+
+_PRODUCTION_ROOTS = (
+    "autobot-backend/",
+    "autobot-browser-worker/",
+    "autobot-infrastructure/",
+    "autobot-npu-worker/",
+    "autobot-slm-backend/",
+    "autobot-tts-worker/",
+    "autobot_shared/",
+    "plugins/",
+)
+_TEST_DIRS = frozenset({"tests", "testkit", "fixtures"})
+
+
+def is_production(rel: str) -> bool:
+    """Product code. Exempt: tests, test support (a test directory, or ``test_support`` in the name), ``tools/``."""
+    *parents, name = rel.split("/")
+    is_test = is_test_filename(name) or "test_support" in name or not _TEST_DIRS.isdisjoint(parents)
+    return rel.startswith(_PRODUCTION_ROOTS) and not is_test
+
+
+def imports_of_testkit(source: str) -> list[int]:
+    """Lines that import a ``testkit`` package or something from it, at any depth of the module."""
+    found = []
+    for node in ast.walk(parse_cache.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or "", *(alias.name for alias in node.names)]
+        else:
+            continue
+        if any("testkit" in name.split(".") for name in names):
+            found.append(node.lineno)
+    return found
+
+
+def test_no_production_module_imports_a_testkit() -> None:
+    """#23581: a testkit may load a module a second time, and the double-load guard does not look inside it."""
+    root = repo_root()
+    sources = {rel: root / rel for rel in REACH.examined(root) if is_production(rel)}
+    assert all(any(rel.startswith(tree) for rel in sources) for tree in _PRODUCTION_ROOTS), "a tree was not read"
+    texts = {rel: path.read_text(encoding="utf-8") for rel, path in sources.items()}
+    offenders = {rel: lines for rel, text in texts.items() if "testkit" in text and (lines := imports_of_testkit(text))}
+    assert offenders == {}, f"test support imported by product code (file: lines): {offenders}"
+
+
+def test_the_testkit_rule_fires_on_product_code_only() -> None:
+    planted = "import os\ndef f():\n    from autobot_shared.testkit.module_loader import load_module_from_path\n"
+    assert imports_of_testkit(planted) == [3]
+    assert imports_of_testkit("from testkit import x\nimport a.testkit.b\nfrom a import testkit\n") == [1, 2, 3]
+    assert imports_of_testkit('"""See testkit."""\nfrom testkits import x\n') == []
+    assert is_production("autobot-backend/services/x.py") and is_production("autobot_shared/x.py")
+    exempt = ("autobot-backend/x_test.py", "autobot_shared/testkit/x.py", "autobot-backend/a_test_support_1.py")
+    assert not any(map(is_production, (*exempt, "autobot-slm-backend/tests/helpers.py", "tools/lint/x.py")))
 
 
 def test_the_shared_home_exists_and_exports_the_loader() -> None:

@@ -57,7 +57,7 @@ const deployFirst = computed({
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
         </svg>
         <div>
-          <p :class="result.success ? 'text-autobot-success-hover' : 'text-autobot-error-hover'">
+          <p :class="result.success ? 'text-autobot-success' : 'text-autobot-error'">
             {{ result.message }}
           </p>
           <details v-if="result.details" class="mt-2">
@@ -102,7 +102,7 @@ const deployFirst = computed({
                   <span
                     :class="[
                       'px-2 py-0.5 rounded-full text-xs',
-                      service.enabled ? 'bg-autobot-success-bg text-autobot-success-hover' : 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+                      service.enabled ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
                     ]"
                   >
                     {{ service.enabled ? $t('securityView.tLSEnabled') : $t('securityView.hTTP') }}

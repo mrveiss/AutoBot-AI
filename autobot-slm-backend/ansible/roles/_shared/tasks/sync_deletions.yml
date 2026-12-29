@@ -371,12 +371,23 @@
   # target-side task also gets `ignore_unreachable: true` since only it can
   # run against a since-gone-unreachable remote host (the controller-side one
   # always targets localhost).
+  #
+  # #16373: the reach of that contract. It covers THIS MODULE'S failures, and a
+  # node that is lost between the deletion and the cleanup. A node that is
+  # already unreachable inside the block above is not rescued (ansible sends
+  # only failures to `rescue:`): it leaves the play before `always:` runs, and
+  # `any_errors_fatal` then decides about the others.
+  #
+  # `failed_when: false` also turns the result's own `failed` off, so the
+  # warning below looks for `msg`: a failed or unreachable result carries one,
+  # a removed file and a skipped task do not.
   always:
     - name: "{{ sync_deletions_label }} | Deletions: remove the controller-side present-files list"
       ansible.builtin.file:
         path: "{{ _sd_present_file.path }}"
         state: absent
       delegate_to: localhost
+      register: _sd_present_file_cleanup
       when: _sd_present_file is defined and _sd_present_file.path is defined
       failed_when: false
 
@@ -385,6 +396,20 @@
         path: "{{ _sd_delete_list_file.path }}"
         state: absent
       become: true
+      register: _sd_delete_list_cleanup
       when: _sd_delete_list_file is defined and _sd_delete_list_file.path is defined
       failed_when: false
       ignore_unreachable: true
+
+    - name: "{{ sync_deletions_label }} | Deletions: warn about a temp file that could not be removed (#16373)"
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: {{ sync_deletions_label }}: the temp file {{ item.path }} is still there and can be
+          removed by hand: {{ item.result.msg }}
+      loop:
+        - { path: "{{ (_sd_present_file | default({})).path | default('') }}", result: "{{ _sd_present_file_cleanup | default({}) }}" }
+        - { path: "{{ (_sd_delete_list_file | default({})).path | default('') }}", result: "{{ _sd_delete_list_cleanup | default({}) }}" }
+      loop_control:
+        label: "{{ item.path }}"
+      when: item.result.msg is defined
+      failed_when: false

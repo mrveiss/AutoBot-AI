@@ -14,6 +14,18 @@
 # Handlers (`reload systemd`, `restart vnc`, `restart playwright`) live in the
 # role, so this file is only usable via include_role/import_role.
 
+- name: "Browser | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['browser', 'config']
+  vars:
+    redis_address_for: browser worker
+    redis_address_var: browser_redis_host
+    redis_address_files:
+      - /etc/autobot/autobot-browser-worker.env
+  tags: ['browser', 'config']
+
 - name: "Browser | Deploy /etc/autobot/autobot-browser-worker.env"
   ansible.builtin.template:
     src: autobot-browser-worker.env.j2
@@ -22,6 +34,8 @@
     owner: root
     group: "{{ browser_group }}"
   diff: false  # the file carries secrets (#20941)
+  notify: restart playwright  # the unit loads this file; the updater's own restart comes before this render
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['browser', 'config']
 
 - name: "Browser | Create VNC systemd service"

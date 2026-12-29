@@ -131,4 +131,70 @@ class SessionStore {
   }
 }
 
-module.exports = { SessionStore, DEFAULT_SESSION_ID, DEFAULT_IDLE_TIMEOUT_MS };
+/**
+ * Which of a session's two browser contexts a request works in (#16562).
+ *
+ * `access` is set by the backend, never by the page or the model: absent means untrusted and always
+ * the public context; `internal` opens a non-public address; `operator` may act on the context the
+ * session's last navigation used. The two contexts live in separate stores and share nothing.
+ */
+class SessionViews {
+  constructor() {
+    this._internal = new Set(); // sessions whose last navigation used the internal context
+    this._asked = 0;
+    this._open = new Map(); // sessionId -> { count, recorded } while navigations are under way
+  }
+
+  /** True when a non-navigating request with this access works in the internal context. */
+  internalFor(sessionId, access) {
+    return (access === 'operator' || access === 'internal') && this._internal.has(sessionId);
+  }
+
+  /** Record a navigation and return whether it uses the internal context. */
+  navigate(sessionId, access) {
+    const internal = access === 'internal';
+    if (internal) this._internal.add(sessionId);
+    else this._internal.delete(sessionId);
+    return internal;
+  }
+
+  /**
+   * `acquire(internal)` the page of a navigation, then record its view. A request that gets no page records
+   * nothing, and one that was asked before an already recorded one does not override it.
+   */
+  async navigateWith(sessionId, access, acquire) {
+    this._asked += 1;
+    const turn = this._asked;
+    const open = this._open.get(sessionId) || { count: 0, recorded: 0 };
+    this._open.set(sessionId, open);
+    open.count += 1;
+    try {
+      const page = await acquire(access === 'internal');
+      if (turn > open.recorded) {
+        open.recorded = turn;
+        this.navigate(sessionId, access);
+      }
+      return page;
+    } finally {
+      open.count -= 1;
+      if (open.count === 0) this._open.delete(sessionId);
+    }
+  }
+
+  forget(sessionId) {
+    this._internal.delete(sessionId);
+  }
+
+  /**
+   * *closeFn* for the internal store's GC: the view goes as its context is evicted, before the close
+   * is awaited, so a replacement made meanwhile keeps its own.
+   */
+  forgetting(closeFn) {
+    return (value, sessionId) => {
+      this.forget(sessionId);
+      return closeFn(value, sessionId);
+    };
+  }
+}
+
+module.exports = { SessionStore, SessionViews, DEFAULT_SESSION_ID, DEFAULT_IDLE_TIMEOUT_MS };

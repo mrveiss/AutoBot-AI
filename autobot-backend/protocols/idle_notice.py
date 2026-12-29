@@ -84,7 +84,7 @@ def notify_agent_idle(*, kind: AgentKind, tenant_id: str | None, name: str) -> N
     payload = {"kind": kind.value, "tenant_id": tenant_id, "name": name}
     channel = f"agent:{name}"
     fire_and_forget(
-        get_event_bus().publish(channel, EVT_AGENT_IDLE, payload, persist=PersistStrategy.NONE),
+        get_event_bus().publish(channel, EVT_AGENT_IDLE, payload, persist=PersistStrategy.BOTH),
         name=f"agent-idle-notice:{name}",
     )
 

@@ -14,11 +14,11 @@ import sys
 import time
 from pathlib import Path
 
-from autobot_shared.network_constants import ServiceURLs
 from autobot_shared.paths import project_root
 from autobot_shared.redis_client import require_redis_client
 from autobot_shared.redis_management.database_names import database_number
 from autobot_shared.redis_management.endpoint import resolve_redis_endpoint
+from autobot_shared.ssot_config import config
 
 # The sibling helper module lives beside this script; put its directory on the path so the import
 # resolves when the file is imported (pytest, tooling) as well as when it is run.
@@ -110,7 +110,7 @@ async def test_llamaindex_redis():
         )
 
         # Test embedding model
-        embed_model = OllamaEmbedding(model_name="nomic-embed-text:latest", base_url=ServiceURLs.OLLAMA_LOCAL)
+        embed_model = OllamaEmbedding(model_name="nomic-embed-text:latest", base_url=config.ollama_url)
 
         # Create index from existing vector store
         storage_context = StorageContext.from_defaults(vector_store=vector_store)
@@ -257,7 +257,7 @@ async def test_langchain_redis():
             logger.warning("langchain-ollama not installed, using deprecated " "langchain_community fallback")
 
         # Initialize embedding model
-        embeddings = OllamaEmbeddings(model="nomic-embed-text:latest", base_url=ServiceURLs.OLLAMA_LOCAL)
+        embeddings = OllamaEmbeddings(model="nomic-embed-text:latest", base_url=config.ollama_url)
 
         vector_store = _create_vector_store(modern_langchain, embeddings)
 

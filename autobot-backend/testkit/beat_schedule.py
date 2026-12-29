@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""``celery_app.py``'s beat schedule, read from its source for tests (#22280).
+"""``celery_app.py``'s beat schedule and task discovery, read from its source for tests (#22280, #22344).
 
 The root conftest stubs ``celery_app`` (#7766), so ``celery_app.conf.beat_schedule`` is empty under
 pytest and a test that reads it sees nothing scheduled. This reads the literal assignment by AST instead.
@@ -30,6 +30,24 @@ def _entries(schedule: ast.Dict) -> dict[str, dict[str, str]]:
         for key, entry in zip(schedule.keys, schedule.values)
         if isinstance(key, ast.Constant) and isinstance(entry, ast.Dict)
     }
+
+
+def autodiscovered_modules() -> list[str]:
+    """The modules ``celery_app.autodiscover_tasks([...], related_name=None)`` imports at worker and Beat startup.
+
+    ``related_name=None`` is part of the answer: with Celery's default it would import ``<module>.tasks`` of each,
+    which does not exist, and register nothing (GH#12318).
+    """
+    tree = ast.parse(_CELERY_APP.read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "celery_app.autodiscover_tasks"
+    ]
+    assert len(calls) == 1, f"celery_app.py calls autodiscover_tasks {len(calls)} times, expected one call"
+    keywords = {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords}
+    assert keywords == {"related_name": "None"}, f"autodiscover_tasks must be given related_name=None: {keywords}"
+    return ast.literal_eval(calls[0].args[0])
 
 
 def beat_schedule_entries() -> dict[str, dict[str, str]]:

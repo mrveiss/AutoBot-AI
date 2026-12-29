@@ -446,15 +446,15 @@ function closeWizard(): void {
 }
 
 .status-ok {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-missing {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .key-name {
@@ -570,7 +570,7 @@ function closeWizard(): void {
 .empty-state .icon {
   width: 2rem;
   height: 2rem;
-  color: var(--color-success);
+  color: var(--ok-fg);
   margin: 0 auto var(--spacing-sm);
   display: block;
 }

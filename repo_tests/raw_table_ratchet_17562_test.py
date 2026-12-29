@@ -86,7 +86,7 @@ PINS: dict[str, dict[str, int]] = {
         "views/RolesView.vue": 1,
         "views/SystemUpdatesTab.vue": 2,
         "views/monitoring/AgentLedgerMonitor.vue": 1,
-        "views/monitoring/LogViewer.vue": 2,
+        "views/monitoring/LogViewer.vue": 1,
         "views/performance/AlertRulesView.vue": 1,
         "views/performance/PerformanceOverview.vue": 1,
         "views/settings/SecuritySettings.vue": 1,

@@ -48,7 +48,7 @@
       </button>
     </div>
 
-    <div v-else-if="analysis && analysis.status === 'success'" class="section-content">
+    <div v-else-if="analysis && analysis.status === 'success'">
       <!-- View Mode Tabs -->
       <div class="ownership-tabs">
         <button
@@ -451,13 +451,15 @@ function formatFactorName(factor: string): string {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
 .ownership-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .ownership-section h3 {
@@ -474,49 +476,21 @@ function formatFactorName(factor: string): string {
   color: var(--chart-purple-light);
 }
 
-.ownership-section .loading-state,
-.ownership-section .error-state,
-.ownership-section .success-state {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-4);
-  border-radius: var(--radius-lg);
-}
-
-.ownership-section .loading-state {
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  color: var(--color-info-light);
-}
-
-.ownership-section .error-state {
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
-}
-
-.ownership-section .success-state {
-  background: rgba(34, 197, 94, 0.1);
-  border: 1px solid rgba(34, 197, 94, 0.3);
-  color: var(--color-success-light);
-}
-
 /* Ownership Tabs */
 .ownership-tabs {
   display: flex;
   gap: var(--spacing-2);
   margin-bottom: var(--spacing-5);
-  border-bottom: 1px solid rgba(71, 85, 105, 0.5);
+  border-bottom: 1px solid var(--border-default);
   padding-bottom: var(--spacing-3);
 }
 
 .ownership-tabs .tab-btn {
   padding: var(--spacing-2) var(--spacing-4);
-  background: rgba(71, 85, 105, 0.3);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--text-muted);
+  color: var(--text-primary);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -526,26 +500,27 @@ function formatFactorName(factor: string): string {
 }
 
 .ownership-tabs .tab-btn:hover {
-  background: rgba(71, 85, 105, 0.5);
-  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
 }
 
 .ownership-tabs .tab-btn.active {
-  background: rgba(167, 139, 250, 0.2);
-  border-color: rgba(167, 139, 250, 0.5);
-  color: var(--chart-purple-light);
+  background: var(--bg-tertiary);
+  border-color: var(--color-primary);
+  color: var(--text-primary);
 }
 
 .ownership-tabs .gap-badge {
-  background: rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
   padding: var(--spacing-0-5) var(--spacing-1-5);
   border-radius: var(--radius-xl);
   font-size: 0.75em;
 }
 
 .ownership-tabs .gap-badge.critical {
-  background: rgba(239, 68, 68, 0.5);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 /* Ownership Overview */
@@ -574,12 +549,12 @@ function formatFactorName(factor: string): string {
 }
 
 .ownership-metrics .metric-value.high-concentration {
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .ownership-metrics .metric-bar {
   height: var(--spacing-2);
-  background: rgba(71, 85, 105, 0.4);
+  background: var(--bar-track);
   border-radius: var(--radius-default);
   overflow: hidden;
 }
@@ -617,7 +592,7 @@ function formatFactorName(factor: string): string {
 }
 
 .top-contributors-preview h4 .icon {
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .contributor-list {
@@ -631,13 +606,13 @@ function formatFactorName(factor: string): string {
   grid-template-columns: 40px 1fr 120px 80px;
   align-items: center;
   padding: var(--spacing-2-5) var(--spacing-3-5);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .contributor-item .rank {
-  color: var(--chart-purple-light);
+  color: var(--info-fg);
   font-weight: 600;
 }
 
@@ -653,7 +628,7 @@ function formatFactorName(factor: string): string {
 }
 
 .contributor-item .score {
-  color: var(--color-success-light);
+  color: var(--ok-fg);
   font-weight: 600;
   text-align: right;
 }
@@ -686,27 +661,27 @@ function formatFactorName(factor: string): string {
 }
 
 .risk-badge.risk-low {
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--color-success-light);
-  border: 1px solid rgba(34, 197, 94, 0.4);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+  border: var(--pill-b);
 }
 
 .risk-badge.risk-medium {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: var(--info-bg);
+  color: var(--info-fg);
+  border: var(--pill-b);
 }
 
 .risk-badge.risk-high {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: var(--pill-b);
 }
 
 .risk-badge.risk-critical {
-  background: rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
-  border: 1px solid rgba(239, 68, 68, 0.6);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
+  border: var(--pill-b);
 }
 
 /* Contributors Tab */
@@ -718,9 +693,9 @@ function formatFactorName(factor: string): string {
 
 .expert-card {
   padding: var(--spacing-4);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .expert-header {
@@ -731,7 +706,7 @@ function formatFactorName(factor: string): string {
 }
 
 .expert-rank {
-  color: var(--chart-purple-light);
+  color: var(--info-fg);
   font-weight: 700;
   font-size: 1.1em;
 }
@@ -743,8 +718,8 @@ function formatFactorName(factor: string): string {
 }
 
 .expert-score {
-  background: var(--chart-purple);
-  color: var(--text-on-primary);
+  background: var(--info-bg);
+  color: var(--info-fg);
   padding: var(--spacing-1) var(--spacing-2-5);
   border-radius: var(--radius-xl);
   font-weight: 700;
@@ -790,7 +765,7 @@ function formatFactorName(factor: string): string {
 
 .score-track {
   height: var(--spacing-1-5);
-  background: rgba(71, 85, 105, 0.4);
+  background: var(--bar-track);
   border-radius: var(--radius-default);
   overflow: hidden;
 }
@@ -823,10 +798,10 @@ function formatFactorName(factor: string): string {
 
 .area-tag {
   padding: 3px var(--spacing-2);
-  background: rgba(71, 85, 105, 0.4);
+  background: var(--idle-bg);
   border-radius: var(--radius-default);
   font-size: 0.75em;
-  color: var(--text-muted);
+  color: var(--idle-fg);
 }
 
 /* Files Tab */
@@ -858,7 +833,7 @@ function formatFactorName(factor: string): string {
 .directory-item,
 .file-item {
   padding: var(--spacing-3) var(--spacing-3-5);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-lg);
   border-left: 3px solid var(--color-success-light);
 }
@@ -896,7 +871,7 @@ function formatFactorName(factor: string): string {
 
 .dir-owner,
 .file-owner {
-  color: var(--chart-purple-light);
+  color: var(--info-fg);
   font-weight: 500;
 }
 
@@ -907,12 +882,12 @@ function formatFactorName(factor: string): string {
 
 .dir-bus-factor,
 .file-bus-factor {
-  color: var(--color-success-light);
+  color: var(--ok-fg);
 }
 
 .dir-bus-factor.low,
 .file-bus-factor.low {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 .dir-lines,
@@ -929,7 +904,7 @@ function formatFactorName(factor: string): string {
 
 .gap-item {
   padding: var(--spacing-4);
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--bg-secondary);
   border-radius: var(--radius-xl);
   border-left: 4px solid var(--color-error-light);
 }
@@ -944,7 +919,6 @@ function formatFactorName(factor: string): string {
 
 .gap-item.risk-critical {
   border-left-color: var(--color-error);
-  background: rgba(239, 68, 68, 0.05);
 }
 
 .gap-header {
@@ -963,23 +937,23 @@ function formatFactorName(factor: string): string {
 }
 
 .gap-risk-badge.critical {
-  background: rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .gap-risk-badge.high {
-  background: rgba(239, 68, 68, 0.2);
-  color: var(--color-error-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
 }
 
 .gap-risk-badge.medium {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .gap-risk-badge.low {
-  background: rgba(34, 197, 94, 0.2);
-  color: var(--color-success-light);
+  background: var(--ok-bg);
+  color: var(--ok-fg);
 }
 
 .gap-type {
@@ -994,7 +968,7 @@ function formatFactorName(factor: string): string {
 }
 
 .gap-area {
-  color: var(--chart-purple-light);
+  color: var(--info-fg);
   font-family: 'Monaco', 'Menlo', monospace;
   font-size: 0.9em;
   margin-bottom: var(--spacing-2);
@@ -1015,18 +989,18 @@ function formatFactorName(factor: string): string {
 }
 
 .gap-recommendation {
-  color: var(--color-success-light);
+  color: var(--ok-fg);
   font-size: 0.85em;
   display: flex;
   align-items: flex-start;
   gap: var(--spacing-1-5);
   padding: var(--spacing-2-5);
-  background: rgba(34, 197, 94, 0.1);
+  background: var(--ok-bg);
   border-radius: var(--radius-md);
 }
 
 .gap-recommendation .icon {
-  color: var(--color-warning-light);
+  color: inherit;
   margin-top: var(--spacing-0-5);
 }
 

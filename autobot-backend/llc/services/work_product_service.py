@@ -10,6 +10,8 @@ from typing import List, Optional, Sequence
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ssot_constants import QueryDefaults
+
 from ..models.enums import ActivityEventType, WorkProductType
 from ..models.work_product import LLCWorkProduct
 from .actor import audit, resolve_actor
@@ -80,7 +82,7 @@ class WorkProductService(LLCServiceBase):
         session: AsyncSession,
         work_item_id: str,
         *,
-        limit: int = 100,
+        limit: int = QueryDefaults.LARGE_BATCH_LIMIT,
         offset: int = 0,
     ) -> Sequence[LLCWorkProduct]:
         result = await session.execute(
@@ -97,7 +99,7 @@ class WorkProductService(LLCServiceBase):
         session: AsyncSession,
         project_id: str,
         *,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> List[dict]:
         """Return recent KB-indexed artifacts for a project via ChromaDB query.

@@ -20,6 +20,7 @@ from autobot_shared.chat_model_context import (
     note_chat_turn_model,
     session_thinking,
 )
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
@@ -31,6 +32,7 @@ from intent_classifier import apply_topic_guidance
 from middleware.base import HookContext
 from middleware.hooks import HookPoint
 from middleware.manager import get_extension_manager
+from module_connections import CHAT_TOOL_PROMPT, connections
 from prompt_manager import get_language_instruction, get_prompt, resolve_language
 from services.llm_default_route import ProviderTurnRefused, ollama_turn_model
 
@@ -52,6 +54,7 @@ from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
+from .typed_values import mask_typed
 
 logger = get_logger(__name__)
 
@@ -245,7 +248,6 @@ async def _emit_before_tool_execute(
     user_role: str | None = None,
 ) -> bool:
     """Emit BEFORE_TOOL_EXECUTE (#4181); False means a hook cancelled the call.
-
     ``tool_permission``/``user_role`` feed ``PermissionEnforcementExtension`` (#14420); a caller that omits
     the permission is refused outright (#14523), so every call site must resolve a real one.
     """
@@ -253,7 +255,7 @@ async def _emit_before_tool_execute(
         session_id=session_id,
         data={
             "tool_name": tool_name,
-            "tool_params": tool_params,
+            "tool_params": mask_typed(tool_name, tool_params).params,  # #24000: hooks only log them
             "tool_permission": tool_permission,
             "user_role": user_role,
         },
@@ -487,12 +489,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     @staticmethod
     def _get_llc_tool_prompt() -> str:
         """Board/company tool teaching for the CEO-chat path (#11501 T2)."""
-        try:
-            from llc.agent_tools import LLC_TOOL_PROMPT
-
-            return LLC_TOOL_PROMPT
-        except Exception:  # noqa: BLE001 — LLC optional; never break general chat
-            return ""
+        return connections.provider(CHAT_TOOL_PROMPT) or ""
 
     @staticmethod
     def _get_compose_tool_prompt() -> str:
@@ -560,7 +557,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         except Exception as e:
             logger.warning("[RAG] Knowledge retrieval failed: %s", e)
             session.metadata["used_knowledge"] = False
-            return "", []
+            return failed_search_note(e), []
 
     def _allocate_prompt_sections(
         self,
@@ -634,14 +631,13 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt is sent via the Ollama ``system`` field — not embedded here
-        to avoid double-injection and context-window waste. ``trajectory_context``
-        (#11261) is an untrusted reference block of similar past turns, prepended
-        so the model can reuse prior solutions without treating them as commands.
+        system_prompt goes in the Ollama ``system`` field, not here (double injection). ``trajectory_context``
+        (#11261) is an untrusted block of similar past turns, to reuse solutions, not to obey as commands.
 
         #13640: four pieces share one window; overflow sheds the least valuable
         first. #23796: ``session``'s citations then list only what is left.
         """
+        from security.withheld_notices import withheld_status_line
         from services.knowledge.grounding import keep_cited_sources
 
         retrieved = knowledge_context
@@ -649,7 +645,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
         knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
-        prefix = ""
+        prefix = withheld_status_line()  # #17820: held-back context must not read as nothing found
         if knowledge_context:
             prefix += knowledge_context + "\n"
         if trajectory_context:

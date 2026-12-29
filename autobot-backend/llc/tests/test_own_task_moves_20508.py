@@ -44,7 +44,7 @@ async def _move(item: MagicMock, new_status: WorkItemStatus, acting_user) -> Mag
     session = FakeAsyncSession(results=[[item]])
     ungated = DoneGate(review_gate_svc=MagicMock(requires_review=AsyncMock(return_value=(False, None))))
     moved = await WorkItemService(activity_log=MagicMock(record=AsyncMock())).transition_status(
-        session, str(item.id), new_status, acting_user=acting_user, done_gate=ungated
+        session, str(item.id), new_status, acting_user=acting_user, done_gate=ungated, company_id=str(item.company_id)
     )
     await _settle()
     return moved

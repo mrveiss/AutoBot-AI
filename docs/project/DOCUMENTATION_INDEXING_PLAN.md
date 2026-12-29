@@ -165,7 +165,7 @@ Root Level:
 **Categories**:
 - docs/archives/* - Historical documentation from previous phases
 - docs/reports/finished/* - Completed reports and tasks
-- docs/changelog/* - Historical change tracking
+- docs/feature-records/* - Historical records of features
 
 **Indexing Decision**: OPTIONAL - Only index if historical context queries are needed
 
@@ -929,7 +929,7 @@ async def reindex_file(file_path: str):
 ### Tier 4 Files (50+ documents - optional)
 **Archives**: `docs/archives/plans/` (historical implementation plans)
 **Reports**: `docs/reports/finished/` (completed reports and tasks)
-**Changelog**: `docs/changelog/` (change history)
+**Changelog**: `changelog/` at the repository root (release notes)
 
 ---
 

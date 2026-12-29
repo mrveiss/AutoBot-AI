@@ -332,11 +332,11 @@ defineExpose({
 }
 
 .connection-status.connecting .icon {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .connection-status.connected .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .no-host-selected {
@@ -512,12 +512,12 @@ defineExpose({
 
 .capability-badge.ssh {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .capability-badge.vnc {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .empty-state,

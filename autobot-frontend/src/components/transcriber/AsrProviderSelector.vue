@@ -60,7 +60,8 @@ async function load(): Promise<void> {
 }
 
 async function onSelect(event: Event): Promise<void> {
-  const next = (event.target as HTMLSelectElement).value
+  // The empty value is "only on this computer": the backend takes null for no cloud provider.
+  const next = (event.target as HTMLSelectElement).value || null
   const previous = selected.value
   if (next === previous) return
 
@@ -108,7 +109,10 @@ onMounted(load)
         :disabled="saving"
         @change="onSelect"
       >
-        <option value="" disabled>{{ t('transcriber.asr.selectPlaceholder') }}</option>
+        <option value="">{{ t('transcriber.asr.localOnly') }}</option>
+        <option v-if="selected && !providers.some((p) => p.id === selected)" :value="selected" disabled>
+          {{ t('transcriber.asr.unlistedActive', { id: selected }) }}
+        </option>
         <option
           v-for="p in providers"
           :key="p.id"
@@ -171,7 +175,7 @@ onMounted(load)
 }
 
 .asr-selector-error {
-  color: var(--color-error, var(--color-error));
+  color: var(--alert-text);
 }
 
 .asr-selector-control {
@@ -215,7 +219,7 @@ onMounted(load)
 .asr-selector-badge {
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border: 1px solid var(--color-warning);
   border-radius: var(--radius-full, 9999px);
   padding: 0.05rem 0.5rem;

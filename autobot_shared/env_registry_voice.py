@@ -96,3 +96,140 @@ register_env_var(
         component="voice",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB",
+        type=int,
+        default=0,
+        description=(
+            "Free memory required before loading a language's own speech model (ssot_hf_models."
+            "LANGUAGE_SPEECH_MODELS); 0: the model's own estimate. The model is used only when it is already in the "
+            "model cache: fetch it with 'python -m autobot_shared.model_prefetch --language <code>' (#20110)."
+        ),
+        component="voice",
+        range=(0, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LANGUAGE_MODEL_LIVE_ON_CPU",
+        type=bool,
+        default=False,
+        description=(
+            "Whether live speech uses a language's own model on a host without a graphics card. Off: live speech "
+            "keeps the usual model there, because one inference lock serves everybody and the latency is not "
+            "measured. Recordings use the language's model either way (#20110)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LOCAL_MODEL_LOAD_SECONDS",
+        type=int,
+        default=1800,
+        description=(
+            "How long loading a speech model from the local cache may take before it is given up on. A download "
+            "is judged by AUTOBOT_WHISPER_LOAD_STALL_SECONDS instead (#20110)."
+        ),
+        component="voice",
+        range=(0, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_LANGUAGE_MODEL_LIVE_WAIT_SECONDS",
+        type=int,
+        default=30,
+        description=(
+            "How long live speech waits for a language's own speech model while it loads, before the usual model "
+            "transcribes that utterance. The load goes on. Recordings wait for the load (#20110)."
+        ),
+        component="voice",
+        range=(0, 3600),
+    )
+)
+
+#: Limits of one ffmpeg or ffprobe process over an uploaded file (#13615). 0 leaves a limit off.
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_CPU_SECONDS_BASE",
+        type=int,
+        default=600,
+        description="CPU seconds allowed for any file, before the per-MiB share.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_CPU_SECONDS_PER_MB",
+        type=int,
+        default=60,
+        description="CPU seconds added for each MiB of input, so length is not capped.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_MEMORY_MB",
+        type=int,
+        default=4096,
+        description="Address space the process may map, in MiB.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_OUTPUT_BYTES_BASE",
+        type=int,
+        default=4 * 2**30,
+        description="Bytes a written file may reach, before the per-input share.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_OUTPUT_PER_INPUT_BYTE",
+        type=int,
+        default=1000,
+        description="Bytes of output added for each byte of input.",
+        component="voice",
+        range=(0, 2**50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FFMPEG_NETWORK_ISOLATION",
+        type=bool,
+        default=True,
+        description=(
+            "Run ffmpeg in a network namespace of its own, where the host lets an unprivileged process make one "
+            "(#13615). Elsewhere it keeps the network and only its protocol list restricts it."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_GPU_COOL_DOWN_SECONDS",
+        type=int,
+        default=300,
+        description="Seconds speech recognition stays off a graphics card that failed, before trying again (#20095).",
+        component="voice",
+        range=(1, 86400),
+    )
+)

@@ -20,6 +20,8 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ssot_constants import QueryDefaults
+
 from ..models.enums import ActivityEventType, RoutineStatus
 from ..models.routine import LLCRoutine, LLCRoutineRun
 from .actor import audit, resolve_actor
@@ -119,11 +121,13 @@ class RoutineService(LLCServiceBase):
     async def list(
         self,
         session: AsyncSession,
-        company_id: Optional[uuid.UUID] = None,
+        *,
+        company_id: Optional[uuid.UUID],
         status: Optional[RoutineStatus] = None,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> list[LLCRoutine]:
+        """The company's routines. ``None`` is every company's and has to be written out: only the scheduler does."""
         stmt = select(LLCRoutine).limit(limit).offset(offset)
         if company_id is not None:
             stmt = stmt.where(LLCRoutine.company_id == company_id)
@@ -213,7 +217,7 @@ class RoutineService(LLCServiceBase):
         self,
         session: AsyncSession,
         routine_id: uuid.UUID,
-        limit: int = 50,
+        limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> list[LLCRoutineRun]:
         stmt = (
@@ -283,7 +287,7 @@ class RoutineService(LLCServiceBase):
                         logger.warning(
                             "Secret resolution error for key '%s': %s — skipping",
                             key,
-                            exc,
+                            type(exc).__name__,
                         )
                     continue
             resolved[key] = str(val)

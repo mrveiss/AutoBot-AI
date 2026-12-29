@@ -19,6 +19,7 @@ Issue #10666 B2: Migrated from services.memory.memory_manager.MemoryManager
 
 from unittest.mock import AsyncMock, create_autospec, patch
 
+import aiohttp
 import pytest
 
 from autobot_memory_graph.owner_scope import UNSCOPED_ALL_USERS, OwnerScope
@@ -28,6 +29,7 @@ from services.memory import (
     redis_provider,
 )
 from testkit.redis_standin import hand_out
+from utils.service_client import create_service_client
 
 
 def _spec_graph():
@@ -224,6 +226,30 @@ class TestRedisMemoryProvider:
         health = await provider.health_check()
 
         assert health is True
+
+
+class TestServiceClientFromRedis:
+    """``create_service_client`` read its key through the awaited synchronous client (#23954)."""
+
+    @pytest.mark.asyncio
+    async def test_the_key_is_read_from_the_main_database(self, monkeypatch):
+        redis = AsyncMock()
+        redis.get.return_value = "k" * 64
+        asked = hand_out(monkeypatch, redis)
+
+        client = await create_service_client("main-backend")
+
+        assert client.service_key == "k" * 64
+        assert client.timeout == aiohttp.client.DEFAULT_TIMEOUT.total  # a model load outlasts a normal request
+        assert asked == ["main"]
+        redis.get.assert_awaited_once_with("service:key:main-backend")
+
+    @pytest.mark.asyncio
+    async def test_without_redis_it_raises(self, monkeypatch):
+        hand_out(monkeypatch, None)
+
+        with pytest.raises(RuntimeError):
+            await create_service_client("main-backend")
 
 
 class TestMemoryManagerProvider:

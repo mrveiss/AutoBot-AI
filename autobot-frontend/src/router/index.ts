@@ -1107,8 +1107,8 @@ router.beforeEach(async (to, from) => {
       }
     }
 
-    // If user is authenticated and trying to access login page, redirect to home
-    if (to.name === 'login' && userStore.isAuthenticated) {
+    // If user is authenticated and trying to access login page, redirect to home. An expired session ends below.
+    if (to.name === 'login' && userStore.isAuthenticated && !userStore.isTokenExpired()) {
       logger.debug('User already authenticated, redirecting to home')
       return { path: '/home' }
     }
@@ -1150,7 +1150,7 @@ router.beforeEach(async (to, from) => {
     }
 
     // Check for expired tokens
-    if (userStore.isAuthenticated && userStore.isTokenExpired) {
+    if (userStore.isAuthenticated && userStore.isTokenExpired()) {
       logger.debug('Token expired, logging out user')
       userStore.logout()
 
