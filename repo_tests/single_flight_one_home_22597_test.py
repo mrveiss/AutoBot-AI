@@ -35,13 +35,14 @@ bodies were sorted once (2026-12-29) into these classes, plus the rows of ``_JUD
 A second rule covers the worst form of those (#24257): a lazy getter that stores its instance in a shared slot
 (a ``global``, ``cls.x``, ``self.x`` outside a setup method, or a module-level dict) and only then awaits its
 setup, so another caller gets the unfinished object and a failed setup stays. ``_PUBLISHES_EARLY`` is the list
-of those left; it only shrinks. Not seen: a slot filled through ``setattr`` or a helper call, and a setup whose
+of those left; it only shrinks. One kept that way on purpose is a row of
+``_JUDGED_DIFFERENT``. Not seen: a slot filled through ``setattr`` or a helper call, and a setup whose
 method name is not one of ``_SETUP``'s.
 
 ``_DEFERRED`` lists copies not migrated yet, exact in both directions; it is empty now. The detector is proven by
 the planted copies of ``test_the_detector_flags_each_planted_copy``, one per shape above, each of which it must
-report, and by the clean sources it must not. ``_JUDGED_DIFFERENT`` records sites that look alike and are not copies, so the next reader does not
-re-open them; a row whose file or name is gone fails.
+report, and by the clean sources it must not. ``_JUDGED_DIFFERENT`` records sites that look alike and are not copies, so the
+next reader does not re-open them; a row whose file or name is gone fails.
 """
 
 from __future__ import annotations
@@ -119,17 +120,35 @@ _JUDGED_DIFFERENT = {
     ("autobot-backend/knowledge/search_components/keyword_search.py", "request_refresh"): (
         "coalesced background recompute; only a flush at exit waits for it"
     ),
+    ("autobot-backend/chat_workflow/session_handler.py", "get_or_create_session"): (
+        "its lock also guards the clean-up of idle sessions and the session counts"
+    ),
+    ("autobot-backend/llm_shared/optimization/connection_pool.py", "get_client"): (
+        "its lock is also close_client's and close_all's: a client is never made while pools are closed"
+    ),
+    ("autobot-backend/knowledge_factory.py", "_try_initialize_existing_kb"): (
+        "one lock with _create_under_lock: initialising and creating the knowledge base must not overlap"
+    ),
+    ("autobot-backend/knowledge_factory.py", "_create_under_lock"): (
+        "one lock with _try_initialize_existing_kb, and the retry cooldown is read under it"
+    ),
+    ("autobot-backend/knowledge/embedding_space_binding.py", "rebind"): (
+        "serialised by generation: a call for a newer space runs after an older one, it does not join it"
+    ),
+    ("autobot-backend/utils/gpu_vector_search.py", "initialize"): "its lock also serialises writes to the index",
+    ("autobot-backend/utils/hot_reload_manager.py", "start"): (
+        "a restartable start, not a one-time build: it asks whether the observer is alive on every call"
+    ),
+    ("autobot-backend/services/slm_client.py", "init_slm_client"): (
+        "published before connect() on purpose: it answers over HTTP without it, and connect() swallows a failed "
+        "fetch, so publishing later would only hide it from a serving app"
+    ),
 }
 
 #: Getters that still publish before their setup finished: (file, function) -> why left. This table only shrinks.
 _PUBLISHES_EARLY = {
     ("autobot-backend/services/rag_service.py", "get_rag_service"): "file held by another open branch",
-    ("autobot-backend/services/gateway/gateway.py", "get_gateway"): "#24257, not moved yet",
-    ("autobot-backend/services/memory/external_provider_factory.py", "get_provider"): "#24257, not moved yet",
-    ("autobot-backend/services/slm_client.py", "init_slm_client"): "#24257, not moved yet",
     ("autobot-backend/utils/gpu_vector_search.py", "get_hybrid_vector_search"): "#24257, not moved yet",
-    ("autobot-npu-worker/core/npu_integration.py", "get_npu_client"): "NPU worker, later round",
-    ("autobot-npu-worker/core/npu_integration.py", "get_npu_pool"): "NPU worker, later round",
 }
 
 _SETUP = re.compile(r"^_?(initialize|init|start|connect|load|setup|open|check_health)(_|$)")
@@ -356,7 +375,7 @@ def test_no_getter_publishes_an_instance_before_its_setup() -> None:
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
         if "await " in text:
             found |= {(rel, name) for name in early_publishers_in(text)}
-    new = found - set(_PUBLISHES_EARLY)
+    new = found - set(_PUBLISHES_EARLY) - set(_JUDGED_DIFFERENT)
     assert (
         not new
     ), f"build and set up first, then publish: use autobot_shared.singleton_factory (#24257): {sorted(new)}"

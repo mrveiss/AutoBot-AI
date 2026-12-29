@@ -8,7 +8,6 @@ Dependency Injection Container for AutoBot
 Manages all async services with proper lifecycle and dependency resolution
 """
 
-import asyncio
 import inspect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -18,6 +17,7 @@ import redis.asyncio as async_redis
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.singleton_factory import lazy_singleton
 from config.manager import ConfigManager, get_config_manager
 from services.llm_service import LLMService, get_llm_service  # Phase 2D #3185
@@ -52,7 +52,7 @@ class AsyncServiceContainer:
         """Initialize container with empty service registry and core services."""
         self._services: Dict[str, ServiceDescriptor] = {}
         self._instances: Dict[str, Any] = {}
-        self._initialization_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[str, Any] = SingleFlight()  # one set-up per service
         self._shutdown_hooks: list = []
         self._initialized_services: set = set()
 
@@ -177,19 +177,22 @@ class AsyncServiceContainer:
         if name in self._instances:
             return self._instances[name]
 
-        # Initialize with dependency resolution
-        async with self._initialization_lock:
-            # Double-check after acquiring lock
-            if name in self._instances:
-                return self._instances[name]
+        if not descriptor.singleton:
+            return await self._build_service(name, descriptor)
+        return await self._init_flight.run(name, lambda: self._build_service(name, descriptor))
 
-            await self._resolve_dependencies(descriptor)
-            instance = await self._create_service_instance(descriptor)
-            self._store_singleton_instance(name, descriptor, instance)
-            await self._run_init_hook(descriptor, instance)
+    async def _build_service(self, name: str, descriptor: ServiceDescriptor) -> Any:
+        """Build a service; it is stored only once its init hook has run (#24257)."""
+        if name in self._instances:
+            return self._instances[name]
 
-            logger.info("Initialized service: %s", name)
-            return instance
+        await self._resolve_dependencies(descriptor)
+        instance = await self._create_service_instance(descriptor)
+        await self._run_init_hook(descriptor, instance)
+        self._store_singleton_instance(name, descriptor, instance)
+
+        logger.info("Initialized service: %s", name)
+        return instance
 
     @asynccontextmanager
     async def get_scoped_service(self, name: str) -> AsyncGenerator[Any, None]:
@@ -272,6 +275,12 @@ class AsyncServiceContainer:
                     hook()
             except Exception as e:
                 logger.warning("Shutdown hook error: %s", e)
+
+        # A build still under way is waited for: it must not store its instance after the clear below.
+        for name in list(self._services):
+            pending = self._init_flight.live(name)
+            if pending:
+                await self._init_flight.wait(pending)
 
         # Shutdown services in reverse initialization order
         for service_name in reversed(list(self._initialized_services)):

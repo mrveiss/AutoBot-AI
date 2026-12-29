@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_int_clamped
@@ -23,6 +23,8 @@ logger = get_logger(__name__)
 
 # Module-level singleton for knowledge base instance (used when no app context available)
 _knowledge_base_instance: "KnowledgeBase" | None = None  # noqa: F821
+# The instance being set up. A cancelled caller leaves its set-up running, so the next call joins it (#22597).
+_kb_under_construction: Any = None
 # #18122 / owner decision D6: this Lock is created at import and binds to the first event
 # loop that contends on it, so it cannot be used from a second loop. That is a recorded
 # exception, not an oversight: tasks/knowledge_tasks.py builds its KB inside a new loop
@@ -162,20 +164,24 @@ async def _create_new_knowledge_base(app: "FastAPI | None" = None):
     Returns:
         Initialized kb on success, None on failure
     """
-    global _last_kb_init_failure
+    global _last_kb_init_failure, _kb_under_construction
     try:
         from knowledge_base import KnowledgeBase
 
-        logger.info("Creating KnowledgeBase with ChromaDB vector store...")
-        kb = KnowledgeBase()
+        if _kb_under_construction is None:
+            logger.info("Creating KnowledgeBase with ChromaDB vector store...")
+            _kb_under_construction = KnowledgeBase()
+        kb = _kb_under_construction
         logger.info("Initializing KnowledgeBase...")
         if await kb.initialize():
+            _kb_under_construction = None
             return _accept_new_kb(kb, app)
         logger.error("❌ KnowledgeBase initialization returned False")
     except ImportError as import_error:
         logger.error("❌ CRITICAL: KnowledgeBase not available: %s", import_error, exc_info=True)
     except Exception as init_error:
         logger.error("❌ CRITICAL: KnowledgeBase initialization failed: %s", init_error, exc_info=True)
+    _kb_under_construction = None
     _last_kb_init_failure = time.monotonic()
     return None
 
@@ -195,7 +201,10 @@ async def _create_under_lock(app: "FastAPI | None" = None, force_refresh: bool =
     retry cooldown on every path (owner decision D2), then create and publish.
     ``force_refresh`` skips both, as the admin /reinit always did.
     """
+    global _kb_under_construction
     async with _knowledge_base_lock:
+        if force_refresh:
+            _kb_under_construction = None  # /reinit builds anew
         existing = peek_knowledge_base()
         if existing is not None and not force_refresh:
             logger.info("Adopting the existing knowledge base singleton")
@@ -322,5 +331,7 @@ def reset_knowledge_base(app: "FastAPI | None" = None) -> None:
     ``get_or_create_knowledge_base(app)`` cannot keep serving the instance the app-free
     path just dropped. The retry cooldown is left as it was.
     """
+    global _kb_under_construction
+    _kb_under_construction = None
     _publish_knowledge_base(None, app)
     logger.info("KnowledgeBase singleton instance reset")

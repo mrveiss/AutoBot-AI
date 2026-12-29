@@ -61,7 +61,94 @@ async def _store_getter(monkeypatch, setup):
     return store._get_collection, lambda collection: collection
 
 
-GETTERS = [_singleton_getter, _store_getter]
+async def _gateway_getter(monkeypatch, setup):
+    """The Gateway, whose setup is ``start()``."""
+    import agents.agent_orchestration as orchestration
+    from services.gateway import gateway as module
+
+    def _no_coordinator():
+        raise RuntimeError("no coordinator in this test")
+
+    async def _start(gateway):
+        gateway.ready = await setup()
+
+    monkeypatch.setattr(orchestration, "get_distributed_agent_coordinator", _no_coordinator)
+    monkeypatch.setattr(module.Gateway, "start", _start)
+    module.get_gateway.set_for_test(None)
+    return module.get_gateway, lambda gateway: gateway.ready
+
+
+async def _provider_getter(monkeypatch, setup):
+    """A classmethod getter that keeps its class attributes."""
+    from services.memory.external_provider_factory import ExternalProviderFactory, ProviderType
+
+    class _Provider:
+        ready = None
+
+        async def initialize(self):
+            self.ready = await setup()
+
+    monkeypatch.setattr(ExternalProviderFactory, "_external_provider", None)
+    monkeypatch.setattr(ExternalProviderFactory, "_provider_type", None)
+    monkeypatch.setattr(ExternalProviderFactory, "_create_provider", lambda _type: _Provider())
+    return lambda: ExternalProviderFactory.get_provider(ProviderType.REDIS), lambda provider: provider.ready
+
+
+async def _knowledge_base_getter(monkeypatch, setup):
+    """An object's own ``initialize``, which answers False on failure."""
+    from autobot_shared.single_flight import SingleFlight
+    from knowledge.base import KnowledgeBaseCore
+
+    knowledge_base = KnowledgeBaseCore.__new__(KnowledgeBaseCore)
+    knowledge_base.initialized = False
+    knowledge_base._init_flight = SingleFlight()
+
+    async def _connect():
+        knowledge_base.ready = await setup()
+
+    async def _vector_store():
+        knowledge_base.vector_store = object()
+
+    async def _nothing():
+        return None
+
+    knowledge_base._init_redis_connections = _connect
+    knowledge_base._init_vector_store = _vector_store
+    for name in ("_configure_llama_index", "_init_ownership_manager", "_cleanup_on_failure"):
+        setattr(knowledge_base, name, _nothing)
+
+    async def _get():
+        if not await knowledge_base.initialize():
+            raise RuntimeError("not set up")
+        return knowledge_base
+
+    return _get, lambda instance: instance.ready
+
+
+async def _container_getter(monkeypatch, setup):
+    """A container service whose init hook is its setup."""
+    from dependency_container import AsyncServiceContainer
+
+    class _Service:
+        ready = None
+
+    async def _hook(service):
+        service.ready = await setup()
+
+    container = AsyncServiceContainer()
+    container.register_service("probe", _Service, factory=_Service)
+    container._services["probe"].lifecycle_hooks["on_init"] = _hook
+    return lambda: container.get_service("probe"), lambda service: service.ready
+
+
+GETTERS = [
+    _singleton_getter,
+    _store_getter,
+    _gateway_getter,
+    _provider_getter,
+    _knowledge_base_getter,
+    _container_getter,
+]
 
 
 @pytest.mark.parametrize("build", GETTERS)
@@ -288,3 +375,64 @@ async def test_a_new_sqlite_pool_fills_without_deadlocking(tmp_path):
         assert pool._pool.qsize() == 2
     finally:
         await pool.close_all()
+
+
+@pytest.mark.asyncio
+async def test_a_service_with_a_dependency_does_not_wait_on_its_own_lock():
+    """One container-wide lock was taken again to build the dependency, so this never returned."""
+    from dependency_container import AsyncServiceContainer
+
+    container = AsyncServiceContainer()
+    container.register_service("base", object, factory=object)
+    container.register_service("top", object, factory=object, dependencies=["base"])
+
+    assert await asyncio.wait_for(container.get_service("top"), timeout=10) is not None
+    assert await container.get_service("base") is not None
+
+
+@pytest.mark.asyncio
+async def test_the_slm_client_is_handed_out_while_it_connects(monkeypatch):
+    """A stated exception: the client answers over HTTP before ``connect()``, which swallows a failed fetch."""
+    from services import slm_client as module
+
+    seen = []
+
+    async def _fetch(_client):
+        seen.append(module.get_slm_client())
+        raise ConnectionError("SLM down")
+
+    async def _listen(_client):
+        return None
+
+    monkeypatch.setattr(module, "_slm_client", None)
+    monkeypatch.setattr(module.SLMClient, "_fetch_all_agents", _fetch)
+    monkeypatch.setattr(module.SLMClient, "_ws_listener", _listen)
+
+    client = await module.init_slm_client("http://slm.example.test")
+
+    assert seen == [client] and module.get_slm_client() is client
+    await client.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_shutdown_does_not_leave_a_build_that_stores_its_instance_afterwards():
+    from dependency_container import AsyncServiceContainer
+
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def _hook(_service):
+        started.set()
+        await release.wait()
+
+    container = AsyncServiceContainer()
+    container.register_service("probe", object, factory=object)
+    container._services["probe"].lifecycle_hooks["on_init"] = _hook
+    build = asyncio.create_task(container.get_service("probe"))
+    await asyncio.wait_for(started.wait(), timeout=10)
+
+    shutdown = asyncio.create_task(container.shutdown_all_services())
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.wait_for(asyncio.gather(build, shutdown), timeout=10)
+
+    assert not container._instances and not container._initialized_services

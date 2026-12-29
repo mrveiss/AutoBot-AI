@@ -8,6 +8,7 @@ import threading
 from enum import Enum
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
@@ -27,6 +28,7 @@ class ExternalProviderFactory:
     _instance_lock = threading.Lock()
     _external_provider = None
     _provider_type: ProviderType | None = None
+    _setup: SingleFlight[str, None] = SingleFlight()
 
     def __new__(cls):
         # Issue #11637: double-checked locking for concurrent first access.
@@ -53,12 +55,22 @@ class ExternalProviderFactory:
             )
 
         if cls._external_provider is None:
-            cls._external_provider = cls._create_provider(provider_type)
-            cls._provider_type = provider_type
-            await cls._external_provider.initialize()
-            logger.info(f"Initialized external provider: {provider_type}")
+            cls._provider_type = provider_type  # claimed before the first await: a second type is refused
+            await cls._setup.run("external", lambda: cls._build_provider(provider_type))
 
         return cls._external_provider
+
+    @classmethod
+    async def _build_provider(cls, provider_type: ProviderType) -> None:
+        """Publish the provider only once it initialised; a failure keeps nothing (#24257)."""
+        try:
+            provider = cls._create_provider(provider_type)
+            await provider.initialize()
+        except BaseException:
+            cls._provider_type = None
+            raise
+        cls._external_provider = provider
+        logger.info("Initialized external provider: %s", provider_type)
 
     @classmethod
     def _get_configured_provider(cls) -> ProviderType | None:
@@ -88,6 +100,9 @@ class ExternalProviderFactory:
 
     @classmethod
     async def close(cls) -> None:
+        pending = cls._setup.live("external")
+        if pending:  # a provider still being set up is closed too
+            await cls._setup.wait(pending)
         if cls._external_provider:
             try:
                 await cls._external_provider.close()
@@ -99,11 +114,9 @@ class ExternalProviderFactory:
 
     @classmethod
     async def health_check(cls) -> bool:
-        provider = await cls.get_provider()
-        if provider is None:
-            return True
         try:
-            return await provider.health_check()
+            provider = await cls.get_provider()
+            return True if provider is None else await provider.health_check()
         except Exception as e:
             logger.error(f"External provider health check failed: {e}")
             return False

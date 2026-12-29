@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 import knowledge_factory as kf
+from autobot_shared.single_flight import SingleFlight
 
 
 class _Stub:
@@ -45,6 +46,7 @@ def _fresh_store(monkeypatch):
     mod.KnowledgeBase = _Stub
     monkeypatch.setitem(sys.modules, "knowledge_base", mod)
     monkeypatch.setattr(kf, "_knowledge_base_instance", None)
+    monkeypatch.setattr(kf, "_kb_under_construction", None)
     monkeypatch.setattr(kf, "_last_kb_init_failure", 0.0)
     monkeypatch.setattr(kf, "_knowledge_base_lock", asyncio.Lock())
     adopted = []
@@ -173,3 +175,35 @@ async def test_in_place_initialize_raising_is_a_failure_with_a_cooldown():
     app.state.knowledge_base = _Boom()
     assert await kf.get_or_create_knowledge_base(app) is None
     assert kf._last_kb_init_failure > 0.0
+
+
+async def test_a_call_after_a_cancelled_one_joins_the_instance_under_construction(monkeypatch):
+    """The cancelled caller's set-up runs on; a second instance would be set up beside it (#22597)."""
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class _SlowStub(_Stub):
+        def __init__(self) -> None:
+            super().__init__()
+            self._flight = SingleFlight()
+
+        async def initialize(self) -> bool:
+            return await self._flight.run(None, self._set_up)
+
+        async def _set_up(self) -> bool:
+            type(self).init_calls += 1
+            started.set()
+            await release.wait()
+            self.initialized = True
+            return True
+
+    monkeypatch.setattr(sys.modules["knowledge_base"], "KnowledgeBase", _SlowStub)
+    first = asyncio.create_task(kf.get_knowledge_base_async())
+    await asyncio.wait_for(started.wait(), timeout=10)
+    first.cancel()
+    await asyncio.wait((first,))
+
+    second = asyncio.create_task(kf.get_knowledge_base_async())
+    await asyncio.sleep(0)
+    release.set()
+    kb = await asyncio.wait_for(second, timeout=10)
+    assert kb.initialized and _SlowStub.constructed == 1 and _SlowStub.init_calls == 1
