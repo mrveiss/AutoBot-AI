@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from autobot_shared.container_hardening import CONTAINER_PIDS_LIMIT, hardening_kwargs
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from constants.ttl_constants import TTL_7_DAYS
@@ -76,12 +76,7 @@ _REDIS_KEY_PREFIX: str = "autobot:workspace:"
 #    btrfs / zfs / devicemapper honour storage_opt, so container creation falls
 #    back WITHOUT the quota (with a warning) on drivers that reject it.
 _RUN_AS_UID: str = os.environ.get("AUTOBOT_WORKSPACE_RUN_AS_UID", "").strip()
-_DISK_QUOTA_ENABLED: bool = os.environ.get("AUTOBOT_WORKSPACE_DISK_QUOTA_ENABLED", "").strip().lower() in {
-    "1",
-    "true",
-    "yes",
-    "on",
-}
+_DISK_QUOTA_ENABLED: bool = env_flag("AUTOBOT_WORKSPACE_DISK_QUOTA_ENABLED")
 
 # Commands that are never permitted inside a workspace exec (reuse from
 # SecureSandboxExecutor._is_command_blocked default_blocked list)

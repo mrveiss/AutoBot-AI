@@ -336,12 +336,13 @@ class TestErrorWords:
 
     SURFACES = " ".join(f"{name}: #ffffff;" for name in contrast.ERROR_SURFACES)
     PILL = "--bad-bg: #000000; --bad-fg: #ffffff; --color-error: #ef4444;"
+    FILLS = "--color-success: #10b981; --color-warning: #f59e0b; --color-info: #3b82f6;"
     WORDS = " ".join(f"--{status}-bg: #ffffff; --{status}-fg: #1f2937;" for status in contrast.STATUS_WORDS)
     TEXT = " ".join(f"{name}: #1f2937;" for name in contrast._BODY_TEXT_TOKENS)
 
     def _failures(self, tmp_path, declarations):
         path = tmp_path / "fx.css"
-        fixture = f"{self.TEXT} {self.PILL} {self.SURFACES} {self.WORDS} {declarations}"
+        fixture = f"{self.TEXT} {self.PILL} {self.FILLS} {self.SURFACES} {self.WORDS} {declarations}"
         path.write_text(f":root {{ {fixture} }}", encoding="utf-8")
         return contrast.check_error_text([contrast.ThemeSpec("fx", [(path, ":root", "")])])[1]
 
@@ -357,7 +358,7 @@ class TestErrorWords:
     def test_a_colour_that_reads_only_without_the_red_tint_fails(self, tmp_path):
         failures = self._failures(tmp_path, "--alert-text: #dc2626;")
 
-        assert failures and all("red tint" in f for f in failures)
+        assert failures and all("error tint" in f for f in failures)
 
     def test_one_dark_surface_is_enough_to_fail(self, tmp_path):
         failures = self._failures(tmp_path, "--alert-text: #9a3412; --bg-card: #1e293b;")
@@ -371,8 +372,14 @@ class TestErrorWords:
 
         failures = self._failures(tmp_path, words)
 
-        assert len(failures) == len(contrast.ERROR_SURFACES)
+        assert len(failures) == 2 * len(contrast.ERROR_SURFACES)
         assert all(f.startswith(f"fx: --{status}-fg on --bg-") for f in failures)
+
+    def test_a_status_word_that_reads_only_without_its_tint_fails(self, tmp_path):
+        """#24016: 5.0:1 on white, and under 4.5:1 on the same green at 20 %."""
+        failures = self._failures(tmp_path, "--alert-text: #9a3412; --ok-fg: #15803d;")
+
+        assert failures and all("success tint" in f for f in failures)
 
     @pytest.mark.parametrize("name", contrast._BODY_TEXT_TOKENS)
     def test_text_must_read_on_the_second_surface_too(self, tmp_path, name):
@@ -390,7 +397,11 @@ class TestErrorWords:
         bar = "--alert-text: #9a3412; --slm-bar: #0b2e2b;"
 
         assert any("cannot evaluate --slm-bar-alert" in f for f in self._failures(tmp_path, bar))
-        assert self._failures(tmp_path, f"{bar} --slm-bar-alert: #f5a48c;") == []
+        assert any(
+            "cannot evaluate --slm-bar-ok" in f for f in self._failures(tmp_path, f"{bar} --slm-bar-alert: #f5a48c;")
+        )
+        words = "--slm-bar-alert: #f5a48c; --slm-bar-ok: #8ee0b2; --slm-bar-warn: #f2cf7a;"
+        assert self._failures(tmp_path, f"{bar} {words}") == []
 
     def test_a_missing_token_fails_rather_than_passing_silently(self, tmp_path):
         assert any("cannot evaluate --alert-text" in f for f in self._failures(tmp_path, ""))

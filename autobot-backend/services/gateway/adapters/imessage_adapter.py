@@ -10,18 +10,18 @@ the adapter loads but outbound sends are disabled; messages can still be
 normalized (inbound webhook from a macOS relay).
 """
 
-import os
 import platform
 import sys
 from typing import Any, Dict
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 
 from .base_adapter import BaseAdapter, GatewayMessage, NormalizedResponse
 
 logger = get_logger(__name__)
 
-IMESSAGE_ENABLED = os.getenv("AUTOBOT_IMESSAGE_ENABLED", "false").lower() == "true"
+IMESSAGE_ENABLED = env_flag("AUTOBOT_IMESSAGE_ENABLED")
 _IS_MACOS = sys.platform == "darwin" or platform.system() == "Darwin"
 
 

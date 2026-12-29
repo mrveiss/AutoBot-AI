@@ -12,6 +12,7 @@ import json
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.scoping import ScopeLevel
 
 logger = get_logger(__name__)
 
@@ -87,6 +88,14 @@ def sanitize_metadata_for_chromadb(metadata: Dict[str, Any]) -> Dict[str, Any]:
             sanitized[key] = str(value)
 
     return sanitized
+
+
+def lists_not_in_force(visibility: Any) -> tuple[str, ...]:
+    """The stored share lists a fact of this visibility ignores: people count under ``shared``, teams there and
+    under ``group`` (#24137)."""
+    if visibility == ScopeLevel.SHARED:
+        return ()
+    return ("shared_with",) if visibility == ScopeLevel.GROUP else ("shared_with", "group_ids")
 
 
 def decode_id_list(value: Any) -> list[str]:
