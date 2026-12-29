@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Repair KB facts poisoned with empty vector documents (Issue #13277).
+"""Repair KB facts poisoned with empty vector documents (Issue #13277), and report leftover vectors (#23099).
 
 ``BackgroundVectorizer`` inserted ``Document(text="")`` for every fact it
 reconciled and then stamped ``vectorization_status=completed`` (#13274). The
@@ -33,6 +33,13 @@ Step 4 — confirm: re-run step 2. A repaired index reports zero unreachable
 facts and every id as ``already_clean``, which is asserted against the store,
 not inferred from an absence of findings.
 
+Leftover vectors (entries whose fact no longer exists) are a separate, two-step run::
+
+    python scripts/repair_kb_vector_index.py --leftovers                 # count only, changes nothing
+    python scripts/repair_kb_vector_index.py --request-leftover-removal  # asks an admin to approve the removal
+
+The second deletes nothing either: the backend removes the listed entries after approval, judging each again.
+
 Exit codes: 0 clean, 1 a fact could not be repaired *or* is still without a
 vector, 2 bad usage.
 """
@@ -41,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import logging
 import sys
 from pathlib import Path
@@ -79,6 +87,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="read-only survey of the whole collection; incompatible with --apply",
     )
+    leftovers = parser.add_argument_group("vectors whose fact no longer exists (#23099)")
+    leftovers.add_argument("--leftovers", action="store_true", help="count them; changes nothing")
+    leftovers.add_argument(
+        "--request-leftover-removal", action="store_true", help="file the removal for approval; deletes nothing"
+    )
     parser.add_argument("--apply", action="store_true", help="write changes (default: dry-run)")
     parser.add_argument(
         "--write-ids-to", type=Path, metavar="PATH", help="write the affected fact ids to a file for review"
@@ -105,6 +118,10 @@ def _resolve_fact_ids(args: argparse.Namespace) -> List[str] | None:
 
 def _validate(args: argparse.Namespace, fact_ids: List[str] | None) -> None:
     """Reject the argument combinations that could cause an unscoped write."""
+    if args.leftovers or args.request_leftover_removal:
+        if args.apply or args.census or fact_ids:
+            _usage_error("the leftover flags take no --apply, --census or fact ids")
+        return
     if args.census and args.apply:
         _usage_error("--census is read-only and cannot be combined with --apply")
     if args.census and fact_ids:
@@ -186,6 +203,24 @@ def _write_ids(path: Path, fact_ids: List[str]) -> None:
     logger.info("Wrote %d affected fact id(s) to %s", len(fact_ids), path)
 
 
+async def _run_leftovers(request: bool) -> int:
+    """Report the leftover vectors and, on request, file their removal for approval. Deletes nothing."""
+    from services.kb_leftover_vectors import LEFTOVER_VECTORS, leftover_census
+    from services.kb_maintenance_candidates import maintenance_selector
+    from services.kb_maintenance_delete_request import request_operator_delete
+    from user_management.database import db_session_context
+
+    census = await leftover_census(await _open_knowledge_base())
+    for name, value in census.report().items():
+        logger.info("%s: %s", name, value)
+    if request:
+        async with db_session_context() as session:
+            selector = maintenance_selector(LEFTOVER_VECTORS)
+            answer = await request_operator_delete(session, selector, census.leftovers, getpass.getuser())
+        logger.info("%s (approval %s)", answer["message"], answer.get("approval_id", "none"))
+    return EXIT_OK
+
+
 async def _run(args: argparse.Namespace, fact_ids: List[str] | None) -> int:
     from knowledge.vector_repair import SCAN_PAGE_SIZE, FactStateStore, render_report, run_repair
 
@@ -213,6 +248,8 @@ def main(argv: List[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     fact_ids = _resolve_fact_ids(args)
     _validate(args, fact_ids)
+    if args.leftovers or args.request_leftover_removal:
+        return asyncio.run(_run_leftovers(args.request_leftover_removal))
     if not args.apply:
         logger.info("DRY-RUN — no changes will be written. Re-run with --apply to write.")
     return asyncio.run(_run(args, fact_ids))

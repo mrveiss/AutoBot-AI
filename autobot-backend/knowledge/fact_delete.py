@@ -10,8 +10,9 @@ reverse order left a vector no row pointed at, still returned by search, with a 
 goes and the row delete then fails, the fact is merely unsearchable (re-vectorizable), never a stale hit. If the
 row goes and only the mapping cleanup fails, the message says the cleanup is incomplete (nothing to re-vectorize).
 
-Each failed vector delete is counted on ``kb:stats`` as ``vector_delete_failures``. The cached fact rows are
-dropped only when a store may have changed: a refused delete changed nothing, so it does not invalidate.
+Each failed vector delete is counted on ``kb:stats`` as ``vector_delete_failures``; an approved leftover repair
+sets it to what is still outstanding (#23099). The cached fact rows are dropped only when a store may have
+changed: a refused delete changed nothing, so it does not invalidate.
 """
 
 from __future__ import annotations
@@ -100,6 +101,12 @@ class FactDeleteMixin:
             logger.error("Could not delete vector for fact %s, fact kept: %s", fact_id, exc)
             await self._increment_stat(VECTOR_DELETE_FAILURES_STAT)
             return {"status": "error", "message": _VECTOR_FAILED}
+
+    async def settle_vector_delete_failures(self, outstanding: int) -> int:
+        """Set the counter to the stale vectors still stored; returns what it held before (#23099)."""
+        before = await self.redis().hget(self._stats_key, VECTOR_DELETE_FAILURES_STAT)
+        await self.redis().hset(self._stats_key, VECTOR_DELETE_FAILURES_STAT, outstanding)
+        return int(before or 0)
 
     async def _delete_row_and_projections(self, fact_id: str, content: str, metadata: Dict[str, Any]) -> bool:
         """Row first (#15663: it is the fact), then projections; ``False`` when a concurrent delete won."""

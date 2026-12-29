@@ -5,7 +5,8 @@
 """What knowledge maintenance may remove, judged the same way when proposed and when approved (#21383).
 
 A candidate is ``[kind, id, fingerprint]``. The fingerprint is a digest of the fact's stored content and metadata,
-so a fact that changed between the proposal and the approval is told apart from the one the approver saw.
+so a fact that changed between the proposal and the approval is told apart from the one the approver saw. For a
+leftover vector (``services.kb_leftover_vectors``) it is the id of the missing fact.
 Everything here is read only.
 """
 
@@ -17,6 +18,7 @@ from typing import Any
 from autobot_shared.content_digest import content_digest
 from chat_history.gone_chats import chat_is_gone, judging_chat_manager
 from knowledge.maintenance_cleanup import read_in_batches
+from services.kb_leftover_vectors import LEFTOVER_VECTORS, leftover_census
 from services.knowledge.maintenance_scans import (
     NOT_CHECKED,
     find_duplicates_in_groups,
@@ -42,6 +44,7 @@ SELECTOR_OPTIONS: dict[str, tuple[str, ...]] = {
     SESSION_ORPHANS: ("preserve_important",),
     DUPLICATES: (),
     CLEANUP: ("remove_empty", "remove_orphaned_tags", "fix_metadata"),
+    LEFTOVER_VECTORS: (),
 }
 
 
@@ -119,6 +122,8 @@ async def find_candidates(kb: Any, selector: dict) -> tuple[list[list[str]], lis
         return await _orphans(kb)
     if operation == DUPLICATES:
         return await _duplicates(kb), []
+    if operation == LEFTOVER_VECTORS:
+        return (await leftover_census(kb)).leftovers, []
     return await _cleanup(kb, selector)
 
 

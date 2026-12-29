@@ -4,11 +4,13 @@
 # Author: mrveiss
 """Knowledge maintenance removes data only through an approved proposal (#21383, #17038).
 
-``DELETE /orphans``, ``DELETE /session-orphans``, ``POST /deduplicate`` and ``POST /cleanup`` propose here. The
+``DELETE /orphans``, ``DELETE /session-orphans``, ``POST /deduplicate``, ``POST /cleanup`` and the operator's
+``scripts/repair_kb_vector_index.py --request-leftover-removal`` (#23099) propose here. The
 proposal lists every entry with a fingerprint. After a person approves it, each entry is judged again with the same
 scan (``services.kb_maintenance_candidates``): one that changed or is no longer a candidate is left and reported.
-Nothing that was not proposed is touched. The knowledge base's own ``bulk_delete`` and ``cleanup`` do the work,
-and the paper trail is the shared one (``services.kb_approved_delete``).
+Nothing that was not proposed is touched. The knowledge base's own ``bulk_delete`` and ``cleanup`` do the work
+(``services.kb_leftover_vectors`` for vectors that have no fact), and the paper trail is the shared one
+(``services.kb_approved_delete``).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from services.kb_approved_delete import (
     the_only_proposer,
     write_audit,
 )
+from services.kb_leftover_vectors import LEFTOVER_VECTORS, remove_leftover_vectors
 from services.kb_maintenance_candidates import (
     CLEANUP,
     EMPTY_FACT,
@@ -63,6 +66,7 @@ _TITLES = {
     "session_orphans": "Delete facts of deleted chats",
     "duplicates": "Delete duplicate knowledge facts",
     "cleanup": "Clean up the knowledge base (empty facts, orphaned tags, broken metadata)",
+    LEFTOVER_VECTORS: "Delete search entries whose fact no longer exists",
 }
 
 
@@ -96,11 +100,13 @@ async def undecided_maintenance_proposal(session: "AsyncSession", operation: str
     return await pending_approval(session, ACTION, _same, or_sent_back=True)
 
 
-async def propose_maintenance_delete(session: "AsyncSession", requested_by: str, owner: str, plan: dict) -> "Approval":
+async def propose_maintenance_delete(
+    session: "AsyncSession", requested_by: str, owner: str, plan: dict, *, channel: str = CHANNEL_API
+) -> "Approval":
     """Raise a proposal; the caller has made sure none is undecided. Deletes nothing."""
     from services.approval_gate_service import ApprovalGateService
 
-    context = {"action": ACTION, "requested_by": requested_by, "channel": CHANNEL_API, "plan": plan}
+    context = {"action": ACTION, "requested_by": requested_by, "channel": channel, "plan": plan}
     return await ApprovalGateService(session).create_approval(
         title=_TITLES[plan["selector"]["operation"]],
         approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
@@ -183,6 +189,9 @@ async def _apply(kb: Any, selector: dict, eligible: list[list[str]], outcome: di
 
     One that someone else removed in the meantime is neither: it is reported as gone.
     """
+    if selector["operation"] == LEFTOVER_VECTORS:  # runs with nothing eligible too: it settles the counter
+        await remove_leftover_vectors(kb, eligible, outcome)
+        return
     if not eligible:
         return
     wanted = [_label(kind, ident) for kind, ident, _ in eligible]
@@ -209,7 +218,9 @@ def _audit_fields(approved: list[list[str]], skipped: list[dict], outcome: dict)
     """What an outcome entry says: the ids that went through, and every approved one that did not."""
     done = set(outcome["done"])
     left = [_label(kind, ident) for kind, ident, _ in approved if _label(kind, ident) not in done]
+    counter = {"vector_delete_failures": outcome["counter"]} if "counter" in outcome else {}
     return {
+        **counter,
         "applied": len(done),
         "done_ids": _chunked(outcome["done"]),
         "left_ids": _chunked(left),

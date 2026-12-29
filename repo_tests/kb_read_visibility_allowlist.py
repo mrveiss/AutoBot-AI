@@ -288,6 +288,9 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "filter_for_user_id; the fact's content never leaves the function (#16665)"
     ),
     ("autobot-backend/knowledge/vector_repair.py", "scan_poisoned_rows"): _RAW_REPAIR,
+    ("autobot-backend/services/kb_leftover_vectors.py", "_read_entries"): (
+        "NOT_USER_FACING: the leftover-vector repair reads ids and metadata, and returns ids only (#23099)"
+    ),
     ("autobot-backend/knowledge/vector_repair.py", "has_reachable_vector"): _RAW_REPAIR,
     ("autobot-backend/memory/ownership_reassign.py", "_reassign_kb_facts_chroma"): _RAW_ADMIN,
     ("autobot-backend/memory/ownership_reassign.py", "_reassign_chroma_store"): _RAW_ADMIN_MEMORY,

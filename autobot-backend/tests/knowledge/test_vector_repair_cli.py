@@ -144,3 +144,14 @@ def test_ids_file_is_written_utf8(tmp_path):
     cli._write_ids(target, ["fact-a", "fact-b"])
 
     assert target.read_text(encoding="utf-8") == "fact-a\nfact-b\n"
+
+
+@pytest.mark.parametrize("flag", ["--leftovers", "--request-leftover-removal"])
+def test_the_leftover_flags_take_no_write_flag_or_scope(flag):
+    """#23099: these runs write nothing to the index, so a write flag beside them is a mistake."""
+    cli._validate(_args([flag]), None)
+    for argv in ([flag, "--apply"], [flag, "--census"], [flag, "--fact-id", "fact-a"]):
+        args = _args(argv)
+        with pytest.raises(SystemExit) as excinfo:
+            cli._validate(args, cli._resolve_fact_ids(args))
+        assert excinfo.value.code == cli.EXIT_USAGE

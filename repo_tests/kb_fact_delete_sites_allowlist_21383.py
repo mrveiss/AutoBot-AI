@@ -29,6 +29,7 @@ FACT_DELETE_SITES: dict[str, str] = {
     _B + "services/kb_collection_delete_action.py::_run_selected_delete": "GATED: approved selected facts",
     _B + "services/kb_collection_delete_action.py::selected_facts_count": "GATED: a count only (confirm=False)",
     _B + "services/kb_maintenance_delete_action.py::_apply": "GATED: approved maintenance entries",
+    _B + "services/kb_leftover_vectors.py::remove_leftover_vectors": "GATED: approved vectors that have no fact",
     _B + "services/kb_wipe_chroma.py::_empty": "GATED: the approved knowledge-base wipe",
     _B + "knowledge_sync_removal_proposals.py::_remove_one": "GATED: a fact named by an approved sync removal",
     # a person's own act
