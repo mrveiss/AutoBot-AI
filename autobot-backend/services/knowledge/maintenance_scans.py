@@ -31,6 +31,13 @@ PRESENT, GONE, UNCHECKED = "present", "gone", "unchecked"
 NOT_CHECKED = "not checked: the source file could be neither found nor ruled out"
 
 
+def _not_seen(keys: list, seen: set) -> list:
+    """The *keys* met for the first time: a Redis SCAN may return one key twice in a pass (#21383)."""
+    fresh = [key for key in dict.fromkeys(keys) if key not in seen]
+    seen.update(fresh)
+    return fresh
+
+
 def process_fact_metadata(metadata_str, fact_key, stored_at) -> dict | None:
     """Process fact metadata and extract grouping info (Issue #315: extracted).
 
@@ -79,11 +86,13 @@ async def scan_all_facts(kb) -> tuple[dict, int]:
     fact_groups: dict = {}
     cursor = 0
     total_facts = 0
+    seen: set = set()
 
     while True:
 
         def _scan_and_fetch():
             cur, scanned_keys = scan_fact_keys(kb.redis_client, cursor, 100)
+            scanned_keys = _not_seen(scanned_keys, seen)
             if not scanned_keys:
                 return cur, [], []
             pipe = kb.redis_client.pipeline()
@@ -115,7 +124,7 @@ def _kept_and_later(facts: list) -> tuple[dict | None, list]:
     """The oldest served entry of a group, and every other one; ``None`` when no entry is served."""
     ordered = sorted(facts, key=_oldest_first)
     kept = next((f for f in ordered if f["served"]), None)
-    return kept, [f for f in ordered if f is not kept]
+    return kept, [f for f in ordered if kept is None or f["fact_key"] != kept["fact_key"]]
 
 
 def find_duplicates_in_groups(fact_groups: dict) -> tuple[list, list]:
@@ -259,9 +268,11 @@ def scan_redis_for_orphans(redis_client) -> tuple:
     not_checked = []
     cursor = 0
     total_checked = 0
+    seen: set = set()
 
     while True:
         cursor, keys = scan_fact_keys(redis_client, cursor, 100)
+        keys = _not_seen(keys, seen)
         if not keys:
             if cursor == 0:
                 break
@@ -329,9 +340,11 @@ def scan_redis_for_session_orphans(redis_client, existing_session_ids: set) -> t
     cursor = 0
     total_checked = 0
     total_with_session = 0
+    seen: set = set()
 
     while True:
         cursor, keys = scan_fact_keys(redis_client, cursor, 100)
+        keys = _not_seen(keys, seen)
         if not keys:
             if cursor == 0:
                 break
