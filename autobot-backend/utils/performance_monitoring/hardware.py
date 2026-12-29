@@ -10,8 +10,8 @@ Contains hardware detection utilities for GPU, NPU, and environment detection.
 Extracted from performance_monitor.py as part of Issue #381 refactoring.
 """
 
-from autobot_shared.gpu_telemetry import query_nvidia_gpus
 from autobot_shared.logging_manager import get_logger
+from utils.hardware_presence import detected_gpus, present, usable_npus
 
 logger = get_logger(__name__)
 
@@ -20,34 +20,14 @@ class HardwareDetector:
     """Hardware detection utilities for performance monitoring."""
 
     @staticmethod
-    def check_gpu_availability() -> bool:
-        """Whether nvidia-smi reports any NVIDIA GPU (#16289).
-
-        It used to answer True only when the name contained "RTX 4070", so GPU
-        metrics were off on every other NVIDIA card.
-        """
-        return bool(query_nvidia_gpus(("name",)))
+    def check_gpu_availability() -> bool | None:
+        """Whether this host has a GPU, by the same detection as the hardware routes (#22160); None is unknown."""
+        return present(detected_gpus)
 
     @staticmethod
-    def check_npu_availability() -> bool:
-        """Check if Intel NPU is available."""
-        try:
-            # Check CPU model for Intel Ultra series
-            with open("/proc/cpuinfo", "r", encoding="utf-8") as f:
-                cpuinfo = f.read()
-                if "Intel(R) Core(TM) Ultra" in cpuinfo:
-                    # Check for OpenVINO NPU support
-                    try:
-                        from openvino.runtime import Core
-
-                        core = Core()
-                        npu_devices = [d for d in core.available_devices if "NPU" in d]
-                        return len(npu_devices) > 0
-                    except ImportError:
-                        return False
-            return False
-        except Exception:
-            return False
+    def check_npu_availability() -> bool | None:
+        """Whether this host has an NPU that can be used, by the same detection as the hardware routes."""
+        return present(usable_npus)
 
     @staticmethod
     def check_wsl_environment() -> bool:

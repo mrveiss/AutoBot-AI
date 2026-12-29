@@ -95,11 +95,11 @@ class TestKnowledgeSearchRoute:
     @pytest.mark.asyncio
     async def test_knowledge_search_drops_a_stale_doc_chunk_like_the_rag_branches(self, hash_cache):
         from api.knowledge_search import _aistack_search
+        from api.schemas_knowledge import SearchRequest
 
         kb = MagicMock()
         kb.search = AsyncMock(return_value={"results": [_doc_chunk("docs/present.md"), _doc_chunk("docs/gone.md")]})
-        request = MagicMock(uses_advanced_features=MagicMock(return_value=False))
-        request.to_legacy_params.return_value = {"query": "q"}
+        request = SearchRequest(query="q")
 
         async def readable(results, **_kwargs):
             return results

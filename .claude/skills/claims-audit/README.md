@@ -40,20 +40,20 @@ Files discovery issues for broken claims found during verification.
 
 **Usage:**
 ```bash
-# File issues for all unfiled broken claims
-python3 .claude/skills/claims-audit/file_issues.py
+# File issues for all unfiled broken claims, in the repository whose files change when they are fixed
+python3 .claude/skills/claims-audit/file_issues.py --repo mrveiss/AutoBot-AI
 
 # Dry run to see what would be filed
-python3 .claude/skills/claims-audit/file_issues.py --dry-run
+python3 .claude/skills/claims-audit/file_issues.py --repo mrveiss/AutoBot-AI --dry-run
 
 # Use custom inventory path
-python3 .claude/skills/claims-audit/file_issues.py --inventory-path /path/to/inventory.json
+python3 .claude/skills/claims-audit/file_issues.py --repo mrveiss/AutoBot-AI --inventory-path /path/to/inventory.json
 ```
 
 **Features:**
 - Loads verification inventory from `docs/verification-inventory.json`
 - For each claim with `status: "broken"` and no `discovery_issue` field:
-  - Checks GitHub for duplicate issues
+  - Checks the same repository for duplicate issues
   - Files a new discovery issue with structured body
   - Updates inventory with the filed issue URL
 - Skips claims that already have discovery issues filed

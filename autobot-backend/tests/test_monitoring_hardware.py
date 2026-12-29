@@ -8,7 +8,7 @@ Tests for api/monitoring_hardware.py — Issue #10717.
 Verifies that:
 1. get_gpu_status / get_npu_status proxy real detection results from the
    HardwareAccelerationManager (via the _detect_*_sync helpers).
-2. Both async methods fall back to available=False on any error — never raise.
+2. Both async methods answer available=None, "unknown", on any error — never raise.
 3. Backward-compatible 'available' key is always present in every response.
 """
 
@@ -34,8 +34,8 @@ NPU_DETECTED = {
 
 GPU_ABSENT = {"available": False}
 NPU_ABSENT = {"available": False}
-FALLBACK_GPU = {"available": False, "error": "Detection failed"}
-FALLBACK_NPU = {"available": False, "error": "Detection failed"}
+FALLBACK_GPU = {"available": None, "error": "Detection failed"}
+FALLBACK_NPU = {"available": None, "error": "Detection failed"}
 
 
 # ---------------------------------------------------------------------------
@@ -166,7 +166,7 @@ class TestDetectGpuSync:
         mock_accel_type = MagicMock()
         mock_gpu_key = mock_accel_type.GPU
         mock_mgr.available_devices = {
-            mock_gpu_key: {"vendor": "NVIDIA", "devices": ["RTX 4070 (12288MB)"]},
+            mock_gpu_key: {"name": "RTX 4070", "vendor": "NVIDIA", "devices": ["RTX 4070 (12288MB)"]},
         }
 
         mock_hw_module = MagicMock()
@@ -197,13 +197,13 @@ class TestDetectGpuSync:
         assert "error" not in result
 
     def test_returns_fallback_on_import_error(self):
-        """Returns available=False + error key when hardware_acceleration is missing."""
+        """Returns available=None (unknown) + error key when hardware_acceleration is missing."""
         from api.monitoring_hardware import _detect_gpu_sync
 
         with patch.dict("sys.modules", {"hardware_acceleration": None}):
             result = _detect_gpu_sync()
 
-        assert result["available"] is False
+        assert result["available"] is None
         assert "error" in result
 
 
@@ -256,11 +256,11 @@ class TestDetectNpuSync:
         assert "error" not in result
 
     def test_returns_fallback_on_import_error(self):
-        """Returns available=False + error key when hardware_acceleration is missing."""
+        """Returns available=None (unknown) + error key when hardware_acceleration is missing."""
         from api.monitoring_hardware import _detect_npu_sync
 
         with patch.dict("sys.modules", {"hardware_acceleration": None}):
             result = _detect_npu_sync()
 
-        assert result["available"] is False
+        assert result["available"] is None
         assert "error" in result

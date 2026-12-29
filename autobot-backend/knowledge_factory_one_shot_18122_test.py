@@ -24,15 +24,16 @@ def test_adoption_starts_unless_the_process_skipped_it(monkeypatch, skipped: boo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failing", range(4))
+@pytest.mark.parametrize("failing", range(5))
 async def test_one_failed_start_step_does_not_cancel_the_others(monkeypatch, failing: int) -> None:
     """#15742: a timed-out adoption also cost that start the backfill, the index rebuild and the proposals."""
-    steps = [AsyncMock() for _ in range(4)]
+    steps = [AsyncMock() for _ in range(5)]
     steps[failing].side_effect = TimeoutError()
     kb = MagicMock(adopt_legacy_facts=steps[0], backfill_document_visibility=steps[1])
     monkeypatch.setattr(kf, "rebuild_category_quarantine_index", steps[2])
     monkeypatch.setattr(kf, "propose_stale_category_ids_logged", steps[3])
+    monkeypatch.setattr(kf, "propose_key_removal", steps[4])
     with patch.object(kf, "logger") as log:
         await kf._adopt_then_backfill(kb)
-    assert [step.await_count for step in steps] == [1, 1, 1, 1]
+    assert [step.await_count for step in steps] == [1] * 5
     log.exception.assert_called_once()
