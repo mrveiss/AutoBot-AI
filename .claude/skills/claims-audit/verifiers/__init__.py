@@ -4,6 +4,7 @@
 
 from .base import (
     BaseVerifier,
+    SearchFailed,
     VerificationConfidence,
     VerificationResult,
     VerificationStatus,
@@ -15,6 +16,7 @@ from .test_verifier import TestVerifier
 
 __all__ = [
     "BaseVerifier",
+    "SearchFailed",
     "VerificationResult",
     "VerificationStatus",
     "VerificationConfidence",

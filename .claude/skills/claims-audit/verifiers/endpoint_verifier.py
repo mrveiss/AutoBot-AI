@@ -3,7 +3,6 @@
 """HTTP endpoint verifier for claims-audit system."""
 
 import re
-import subprocess
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -12,6 +11,7 @@ from .base import (
     VerificationConfidence,
     VerificationResult,
     VerificationStatus,
+    search_tracked,
 )
 
 
@@ -33,12 +33,12 @@ class EndpointVerifier(BaseVerifier):
 
     def can_verify(self, claim: dict) -> bool:
         """Check if claim mentions an HTTP endpoint."""
-        text = claim.get("text", "").lower()
+        text = claim.get("claim", "").lower()
         return any(re.search(pattern, text, re.IGNORECASE) for pattern in self.ENDPOINT_PATTERNS)
 
     def verify(self, claim: dict) -> VerificationResult:
         """Verify endpoint claim by searching codebase for router/endpoint definitions."""
-        text = claim.get("text", "")
+        text = claim.get("claim", "")
 
         # Extract endpoint path from claim
         endpoint = self._extract_endpoint(text)
@@ -60,7 +60,7 @@ class EndpointVerifier(BaseVerifier):
                 confidence=VerificationConfidence.HIGH,
                 evidence_path=search_results.get("file"),
                 evidence_content=search_results.get("match"),
-                method=f"grep -r '{endpoint}' --include='*.py'",
+                method=f"git grep of the quoted path '{endpoint}' in Python files",
                 notes=f"Endpoint {endpoint} found in router definition",
                 last_verified=datetime.now(timezone.utc),
             )
@@ -69,7 +69,7 @@ class EndpointVerifier(BaseVerifier):
             return VerificationResult(
                 status=VerificationStatus.BROKEN,
                 confidence=VerificationConfidence.HIGH,
-                method=f"grep -r '{endpoint}' --include='*.py'",
+                method=f"git grep of the quoted path '{endpoint}' in Python files",
                 notes=f"Endpoint {endpoint} not found in codebase",
                 last_verified=datetime.now(timezone.utc),
             )
@@ -88,39 +88,7 @@ class EndpointVerifier(BaseVerifier):
         return None
 
     def _search_endpoint(self, endpoint: str) -> Optional[dict]:
-        """Search for endpoint definition in codebase."""
-        try:
-            # Search in Python files for FastAPI router definitions
-            result = subprocess.run(
-                [
-                    "grep",
-                    "-r",
-                    "-n",
-                    "--include=*.py",
-                    f'"{endpoint}"',
-                    self.repo_root,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-
-            if result.returncode == 0 and result.stdout:
-                # Parse first match
-                lines = result.stdout.strip().split("\n")
-                if lines:
-                    first_match = lines[0]
-                    parts = first_match.split(":", 2)
-                    if len(parts) >= 3:
-                        file_path = parts[0].replace(self.repo_root + "/", "")
-                        line_num = parts[1]
-                        match_text = parts[2].strip()
-                        return {
-                            "file": f"{file_path}:{line_num}",
-                            "match": match_text[:200],  # Limit length
-                        }
-
-            return None
-
-        except (subprocess.TimeoutExpired, Exception):
-            return None
+        """The first quoted use of the path in Python code."""
+        for file, line, content in search_tracked(self.repo_root, f'"{endpoint}"', ["*.py"]):
+            return {"file": f"{file}:{line}", "match": content[:200]}
+        return None
