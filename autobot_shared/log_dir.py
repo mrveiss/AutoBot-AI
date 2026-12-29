@@ -48,7 +48,7 @@ DEFAULT_LOG_LEVEL = "INFO"
 UnwritableCallback = Callable[[Path, OSError], None]
 
 
-def _temp_base() -> Path:
+def temp_base() -> Path:
     """The temp directory by name only: ``tempfile.gettempdir()`` would create, write and delete a probe file."""
     named = next((v for v in (os.environ.get(n, "") for n in ("TMPDIR", "TEMP", "TMP")) if os.path.isabs(v)), "")
     return Path(named or tempfile.tempdir or os.path.join(os.sep, "tmp"))
@@ -66,7 +66,7 @@ def _state_home() -> Path:
     try:
         return Path.home() / ".local" / "state"
     except RuntimeError:  # no resolvable home (a bare container user): never raise at import
-        return _temp_base() / f"autobot-state-{os.getuid() if hasattr(os, 'getuid') else 0}"
+        return temp_base() / f"autobot-state-{os.getuid() if hasattr(os, 'getuid') else 0}"
 
 
 def _configured() -> str:
