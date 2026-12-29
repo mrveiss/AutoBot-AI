@@ -18,7 +18,7 @@ Adds the following columns:
 import logging
 import sys
 
-from migrations.utils import add_column_if_not_exists, get_connection, table_exists
+from migrations.utils import add_column_if_not_exists, defer, get_connection, table_exists
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -33,6 +33,7 @@ def migrate(db_url: str) -> None:
 
     # Check if table exists
     if not table_exists(cursor, "blue_green_deployments"):
+        defer("blue_green_deployments")  # not done: the runner tries it again (#14654)
         logger.info("Table blue_green_deployments does not exist - skipping migration")
         conn.close()
         return
