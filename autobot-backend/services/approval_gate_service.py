@@ -14,7 +14,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Callable, Dict, List
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,6 +23,8 @@ from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalComment, ApprovalStatus, TaskApprovalLink
 from services.approval_execution import (
+    action_needs_elevated_approver,
+    admin_only_actions,
     release_declined_action,
     resume_decided_approval,
     review_decision,
@@ -342,12 +344,14 @@ class ApprovalGateService:
         """WHERE clauses limiting a read to the approvals *viewer* may see (#18413).
 
         One rule for every read route: an admin sees all; anyone else sees rows whose ``owner_user``
-        is their username plus legacy unsourced rows with no owner. Company-scoped rows never reach
+        is their username plus legacy unsourced rows with no owner, unless only an admin may approve what the
+        row asks for: such a row names stored data, and a refusal stands (#24170). Company-scoped rows never reach
         this service (their reviewers use the tenant-checked ``llc`` routes).
         """
         if is_admin:
             return ()
-        legacy = and_(Approval.source.is_(None), Approval.owner_user.is_(None))
+        asked = func.coalesce(Approval.context["action"].astext, "")
+        legacy = and_(Approval.source.is_(None), Approval.owner_user.is_(None), asked.not_in(admin_only_actions()))
         return (or_(Approval.owner_user == viewer, legacy) if viewer else legacy,)
 
     async def get_visible(self, approval_id: uuid.UUID, *, viewer: str | None, is_admin: bool) -> Approval | None:
@@ -356,7 +360,9 @@ class ApprovalGateService:
         if approval is None or is_admin:
             return approval
         owned = approval.owner_user == viewer if viewer else False
-        return approval if owned or (approval.source is None and approval.owner_user is None) else None
+        legacy = approval.source is None and approval.owner_user is None
+        for_admins = action_needs_elevated_approver((approval.context or {}).get("action"))
+        return approval if owned or (legacy and not for_admins) else None
 
     async def list_pending(
         self,

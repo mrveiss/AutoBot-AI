@@ -59,6 +59,35 @@ def test_a_lambda_that_mounts_in_main_is_reported(tmp_path):
     assert paths == ["/api/a/{x}"] and any(_NOT_FOLLOWED in line for line in unresolved)
 
 
+def test_a_lambda_that_mounts_on_its_own_app_parameter_is_reported(tmp_path):
+    main = (
+        _IMPORTS
+        + "reg = lambda app: app.include_router(rb, prefix='/api')\napp.include_router(ra, prefix='/api')\nreg(app)\n"
+    )
+    paths, unresolved = _run(tmp_path, main)
+    assert paths == ["/api/a/{x}"] and any(_NOT_FOLLOWED in line for line in unresolved)
+
+
+def test_a_method_that_mounts_on_the_app_is_reported_and_one_that_does_not_is_not(tmp_path):
+    main = _IMPORTS + "class C:\n    def go(self):\n        {body}\n\napp.include_router(ra, prefix='/api')\nC().go()\n"
+    paths, unresolved = _run(tmp_path, main.format(body="app.include_router(rb, prefix='/api')"))
+    assert paths == ["/api/a/{x}"] and any(_NOT_FOLLOWED in line for line in unresolved)
+    paths, unresolved = _run(tmp_path, main.format(body="return ra"))
+    assert paths == ["/api/a/{x}"] and not unresolved
+
+
+def test_a_mount_in_the_default_of_a_method_is_followed_and_not_reported_too(tmp_path):
+    header = "class C:\n    def go(self, result=app.include_router(rb, prefix='/api')):\n        return result\n\n"
+    paths, unresolved = _run(tmp_path, _IMPORTS + header + "app.include_router(ra, prefix='/api')\n")
+    assert paths == ["/api/b/{x}", "/api/a/{x}"] and not unresolved
+
+
+def test_a_mount_in_the_default_of_a_lambda_is_followed_and_not_reported_too(tmp_path):
+    main = "reg = lambda result=app.include_router(rb, prefix='/api'): result\napp.include_router(ra, prefix='/api')\n"
+    paths, unresolved = _run(tmp_path, _IMPORTS + main)
+    assert paths == ["/api/b/{x}", "/api/a/{x}"] and not unresolved
+
+
 def test_a_lambda_with_no_mount_in_main_reports_nothing(tmp_path):
     main = _IMPORTS + "key = lambda x: x\napp.include_router(ra, prefix='/api')\n"
     paths, unresolved = _run(tmp_path, main)
