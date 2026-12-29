@@ -7,7 +7,7 @@
 ``repo_tests/_persisted_concepts.py`` states what counts as a concept and what it cannot see.
 A concept is declared when every module that persists it is a ``write_sites`` entry of
 ``autobot_shared/store_authority_durable.py`` or ``_volatile.py``, and a true cache is listed with its reason in
-``_persisted_caches.py``. The rest, as of 2026-12-28, are in ``persisted_concepts_baseline.txt``,
+``_persisted_caches.py``. The rest, as of 2026-12-29, are in ``persisted_concepts_baseline.txt``,
 which only shrinks; a moved store replaces its own line.
 """
 
@@ -38,7 +38,7 @@ REACH = declare(
     discover=product_modules,
     what="tracked product Python modules",
     growth=300,
-    floor=4506,  # mid-window: population 4656, window (4356, 4656); pins until it lands (#19676)
+    floor=4553,  # mid-window: population 4703, window (4403, 4703); pins until it lands (#19676)
 )
 
 

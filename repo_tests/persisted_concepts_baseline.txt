@@ -1,4 +1,4 @@
-# Persisted concepts with no store_authority entry, as of 2026-12-28 (#17450).
+# Persisted concepts with no store_authority entry, as of 2026-12-29 (#17450).
 #
 # RECORDS, it does not DECLARE. Shrink-only: a line leaves when a store_authority entry lists every module
 # that persists the concept among its write_sites, or when the concept is gone. A moved store replaces its
@@ -68,7 +68,6 @@ process autobot-backend/api/vnc_manager.py:_connection_settings
 process autobot-backend/api/vnc_manager.py:_macros
 process autobot-backend/api/vnc_manager.py:_recording_session
 process autobot-backend/api/vnc_manager.py:_session_states
-process autobot-backend/api/vnc_mcp.py:vnc_observations
 process autobot-backend/api/voice_bundle_helpers.py:_tool_count_cache
 process autobot-backend/api/websockets.py:_canvas_streaming_tasks
 process autobot-backend/api/websockets.py:_npu_worker_ws_clients
@@ -249,7 +248,6 @@ process autobot-backend/services/knowledge/kb_synthesizer.py:KBSynthesizer._name
 process autobot-backend/services/knowledge_sync_service.py:KnowledgeSyncService.sync_history
 process autobot-backend/services/load_balancer.py:NPULoadBalancer._workers
 process autobot-backend/services/mcp_dispatch.py:MCPDispatcher._rbac_shadow_seen
-process autobot-backend/services/mcp_dispatch.py:MCPDispatcher._tool_cache
 process autobot-backend/services/mcp_external_bridge.py:MCPExternalBridge._registry
 process autobot-backend/services/mcp_isolated_runtime.py:IsolatedBridgeRegistry._clients
 process autobot-backend/services/mcp_subscription_manager.py:MCPSubscriptionManager._file_watchers
@@ -286,6 +284,7 @@ process autobot-backend/services/wake_word_service.py:WakeWordDetector._adaptive
 process autobot-backend/services/wake_word_service.py:WakeWordDetector._callbacks
 process autobot-backend/services/wake_word_service.py:WakeWordDetector._false_positive_buffer
 process autobot-backend/services/wake_word_service.py:WakeWordDetector._recent_detections
+process autobot-backend/services/worker_call_context.py:_READERS
 process autobot-backend/services/workflow_automation/concurrent_limiter.py:ConcurrentWorkflowLimiter._queue
 process autobot-backend/services/workflow_automation/concurrent_limiter.py:ConcurrentWorkflowLimiter._running
 process autobot-backend/services/workflow_automation/versioning.py:_EVICT_PENDING
@@ -380,7 +379,9 @@ process autobot-npu-worker/resources/windows-npu-worker/app/async_compat.py:_BAC
 process autobot-npu-worker/resources/windows-npu-worker/app/utils/local_ip.py:_local_ip_cache
 process autobot-npu-worker/resources/windows-npu-worker/app/worker_caller_auth.py:_used_nonces
 process autobot-slm-backend/api/_role_sync_runs.py:_runs
-process autobot-slm-backend/api/_rsync_paths.py:_READING
+process autobot-slm-backend/api/_tree_copies.py:_IN_USE
+process autobot-slm-backend/api/_tree_copies.py:_NO_SNAPSHOT
+process autobot-slm-backend/api/_tree_copies.py:_READING
 process autobot-slm-backend/api/code_sync.py:_active_update_all
 process autobot-slm-backend/api/code_sync.py:_running_tasks
 process autobot-slm-backend/api/infrastructure.py:_executions
@@ -406,6 +407,7 @@ process autobot-slm-backend/services/replication.py:ReplicationService._running_
 process autobot-slm-backend/services/role_manifest_shape.py:_default_roles_cache
 process autobot-slm-backend/services/role_settings.py:_PROVIDERS
 process autobot-slm-backend/services/self_update_log_reader.py:_reported_runs
+process autobot-slm-backend/services/service_restart.py:_ACTION_GUARDS
 process autobot-slm-backend/services/vnc_credentials.py:_connection_tokens
 process autobot_shared/agent_attributes.py:AgentAttributeStore._values
 process autobot_shared/async_compat.py:_BACKGROUND_TASKS
@@ -432,6 +434,7 @@ process autobot_shared/monitoring/metrics/quality_gates.py:_recorders
 process autobot_shared/plugin_sdk/base.py:PluginRegistry._plugins
 process autobot_shared/plugin_sdk/file_load_guard.py:_FAILED_FILE_LOADS
 process autobot_shared/plugin_sdk/hooks.py:HookRegistry._hooks
+process autobot_shared/plugin_sdk/package_order.py:_switching_off
 process autobot_shared/retry_mechanism.py:RetryMechanism.stats
 process autobot_shared/verifier_deadline.py:_rates
 process autobot_shared/verifier_model.py:_readings
@@ -631,6 +634,7 @@ redis autobot:takeover:request_task
 redis autobot:takeover:session_history
 redis autobot:takeover:session_index
 redis autobot:telegram:poll_offset:*
+redis autobot:vnc:observations:*
 redis autobot:workflow:checkpoint:*
 redis autobot:workflow_share:*
 redis autobot:workflow_share_idx:*

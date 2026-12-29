@@ -32,7 +32,7 @@ from tools.lint._scan_helpers import tracked_paths_if_any
 
 REPO_ROOT = repo_root()
 BASELINE = "repo_tests/persisted_concepts_baseline.txt"
-_HEADER = """# Persisted concepts with no store_authority entry, as of 2026-12-28 (#17450).
+_HEADER = """# Persisted concepts with no store_authority entry, as of 2026-12-29 (#17450).
 #
 # RECORDS, it does not DECLARE. Shrink-only: a line leaves when a store_authority entry lists every module
 # that persists the concept among its write_sites, or when the concept is gone. A moved store replaces its

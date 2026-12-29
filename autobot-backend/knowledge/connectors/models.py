@@ -143,3 +143,9 @@ class SyncResult:
     sources_done: int = 0
     sources_failed: int = 0
     sources_left_out: int = 0  # refused on purpose (:class:`SourceLeftOut`); the run still counts as a success
+
+    def add_counts(self, part: "SyncResult") -> None:
+        """Add what *part*, the result of one source of this run, counted."""
+        for name in ("added", "updated", "deleted", "duplicates", "sources_done", "sources_failed", "sources_left_out"):
+            setattr(self, name, getattr(self, name) + getattr(part, name))
+        self.errors.extend(part.errors)

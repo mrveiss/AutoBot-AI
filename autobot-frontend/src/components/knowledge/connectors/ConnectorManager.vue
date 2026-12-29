@@ -332,7 +332,7 @@ onMounted(() => {
 .header-icon {
   width: 22px;
   height: 22px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -405,7 +405,7 @@ onMounted(() => {
 }
 
 .status-success {
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
@@ -415,7 +415,7 @@ onMounted(() => {
 }
 
 .status-partial {
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -443,11 +443,11 @@ onMounted(() => {
 }
 
 .stat-num.added {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-num.updated {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .stat-num.deleted {

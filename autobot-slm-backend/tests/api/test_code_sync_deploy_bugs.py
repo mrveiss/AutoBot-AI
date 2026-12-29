@@ -497,7 +497,7 @@ def test_ensure_target_python_uses_arg_list_and_target_from_map(tmp_path) -> Non
         _run(_ensure_target_python_installed("autobot-backend", steps))
 
     assert captured[0] == "sudo"
-    assert captured[1] == "ansible-playbook"
+    assert captured[1] == "timeout" and captured[4] == "ansible-playbook"  # root ends it itself (#23744)
     assert "--tags" in captured and "python314" in captured
     assert "--connection" in captured and "local" in captured
     assert str(playbook) in captured
@@ -866,7 +866,7 @@ def test_ensure_dist_writable_chowns_when_dist_exists(tmp_path) -> None:
     ):
         _run(_ensure_dist_writable(str(tmp_path), steps))
 
-    assert captured[:3] == ["sudo", "chown", "-R"], f"unexpected cmd prefix: {captured[:3]}"
+    assert captured[:2] == ["sudo", "timeout"] and captured[4:6] == ["chown", "-R"], f"unexpected cmd: {captured}"
     assert "autobot:autobot" in captured
     assert str(dist) in captured
     assert any("normalized ownership" in s for s in steps)
@@ -1481,8 +1481,8 @@ def test_provision_playbook_runs_from_ansible_dir_with_config() -> None:
     assert env.get("ANSIBLE_CONFIG") == str(_ANSIBLE_CONFIG)
     # env must be merged from os.environ, else sudo/ansible-playbook aren't on PATH
     assert "PATH" in env
-    # command args unchanged — must still match the exact NOPASSWD sudoers grant
-    assert captured["cmd"][:3] == ("sudo", "ansible-playbook", str(_PROVISION_PYTHON_PLAYBOOK))
+    # test_provision_grant_matches_command.py checks the whole command against the NOPASSWD sudoers grant
+    assert captured["cmd"][4:6] == ("ansible-playbook", str(_PROVISION_PYTHON_PLAYBOOK))
 
 
 # ---------------------------------------------------------------------------

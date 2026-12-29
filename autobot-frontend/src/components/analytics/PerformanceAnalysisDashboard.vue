@@ -947,7 +947,7 @@ onMounted(() => {
 
 .hotspot-stats .stat.high {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .hotspot-stats .stat.total {

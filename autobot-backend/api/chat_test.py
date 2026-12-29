@@ -33,7 +33,7 @@ async def test_enhance_with_knowledge_base_applies_quarantine_filter():
 
     await _enhance_with_knowledge_base(message, mock_kb)
 
-    mock_kb.search.assert_called_once_with(query="what is autobot", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with(query="what is autobot", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
 
 
 @pytest.mark.asyncio
@@ -71,7 +71,7 @@ async def test_process_chat_message_citations_apply_quarantine_filter():
             request_id="req-1",
         )
 
-    mock_kb.search.assert_called_once_with(query="what is autobot", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with(query="what is autobot", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
 
 
 # A bad role or approval category: the 400 names the valid choices (#17601).

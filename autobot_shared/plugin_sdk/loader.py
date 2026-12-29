@@ -21,89 +21,26 @@ import logging
 import os
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Tuple, Type
+from typing import Callable, Dict, List, Tuple, Type
 
 from autobot_shared.plugin_attribution import registering_for_plugin
 from autobot_shared.testfile_names import is_test_filename
 
-from .base import BasePlugin, PluginLoadError, PluginManifest, PluginRegistry, PluginStatus
+from .base import BasePlugin, PluginLoadError, PluginManifest, PluginRegistry, PluginStatus, base_version_refusal
+from .config_validation import (  # noqa: F401 -- validate_plugin_config is re-exported for the hosts
+    _validate_config_against_schema,
+    _validate_config_schema,
+    validate_plugin_config,
+)
 from .credential_binding import bound_resolver
 from .file_load_guard import _FAILED_FILE_LOADS, _entry_module_missing, record_failed_file_load
 from .hooks import validate_hook_names
 from .lifecycle import RestartRequired, initialize_attributed, reverse_registrations, rollback_failed_load
+from .manifest_reading import refusal_entry
+from .package_order import switch_off_orphans
 from .registry import get_registry
 
-if TYPE_CHECKING:
-    import jsonschema  # noqa: F401  # forward-ref for string annotations only
-
 logger = logging.getLogger(__name__)
-
-# #17138: jsonschema is imported lazily, inside the two functions below, not
-# at module level. This module is reached from api/secrets.py's import graph
-# (middleware/__init__.py -> plugin_sdk/__init__.py -> loader.py), so a
-# module-level `import jsonschema` landed on every caller of ANYTHING in
-# `middleware`, whether or not it ever loads or validates a plugin.
-
-
-def _validate_config_schema(plugin_name: str, config_schema: Dict[str, Any]) -> None:
-    """Raise PluginLoadError if config_schema is not a valid JSON Schema Draft 2020-12.
-
-    Issue #11522 — structural validation at load time.
-    """
-    import jsonschema  # noqa: F811
-
-    try:
-        jsonschema.Draft202012Validator.check_schema(config_schema)
-    except jsonschema.SchemaError as exc:
-        raise PluginLoadError(
-            f"Plugin '{plugin_name}': config_schema is not valid JSON Schema " f"(Draft 2020-12): {exc.message}"
-        ) from exc
-
-
-def _validate_config_against_schema(
-    plugin_name: str,
-    config: Dict[str, Any],
-    config_schema: Dict[str, Any],
-) -> None:
-    """Raise PluginLoadError if config does not conform to config_schema.
-
-    Issue #11522 — field-level error detail on non-conforming config.
-    """
-    import jsonschema  # noqa: F811
-
-    validator = jsonschema.Draft202012Validator(config_schema)
-    errors = list(validator.iter_errors(config))
-    if not errors:
-        return
-
-    # Value-free, field-level messages: name the field and the violated
-    # constraint but never echo the submitted value (#11522 review m-4) —
-    # these strings surface in HTTP 422 responses via validate_plugin_config.
-    def _fmt(err: "jsonschema.ValidationError") -> str:
-        path = ".".join(str(p) for p in err.path) or "<root>"
-        if err.validator == "required":
-            # 'required' messages name schema-declared fields, never submitted
-            # values — keep them for actionable diagnostics.
-            return f"  - {path}: {err.message}"
-        return f"  - {path}: violates '{err.validator}' constraint"
-
-    field_messages = [_fmt(err) for err in errors]
-    raise PluginLoadError(
-        f"Plugin '{plugin_name}': config does not conform to config_schema:\n" + "\n".join(field_messages)
-    )
-
-
-def validate_plugin_config(plugin_name: str, config: Dict[str, Any], config_schema: Dict[str, Any]) -> None:
-    """Public seam: validate a plugin *config* against its *config_schema*.
-
-    For use outside the SDK (e.g. the plugin-manager API config-update path).
-    The schema itself is already structurally validated at plugin load time,
-    so only config conformance is checked here.  Raises PluginLoadError with
-    field-level, value-free messages.
-    """
-    if not config_schema:
-        return
-    _validate_config_against_schema(plugin_name, config, config_schema)
 
 
 def _module_is_importable(module_name: str) -> bool:
@@ -222,6 +159,8 @@ class PluginLoader:
         self._manifest_dirs: Dict[str, Path] = {}
         #: Plugin names claimed by more than one directory (#13677 review).
         self.name_conflicts: List[str] = []
+        #: ``{name: reason}`` of the manifests the last discovery could not accept (#23843).
+        self.refused: Dict[str, str] = {}
 
     def discover_plugins(self) -> List[PluginManifest]:
         """
@@ -243,6 +182,7 @@ class PluginLoader:
         # endpoint calls this on a module-level singleton), re-establishing the
         # very "these two must agree" invariant this method exists to enforce.
         self._manifest_dirs = {}
+        self.refused = {}
         kept_dirs: Dict[str, Path] = {}
 
         for plugin_dir in self.plugin_dirs:
@@ -252,6 +192,7 @@ class PluginLoader:
 
             # Look for plugin.json files
             for manifest_file in plugin_dir.rglob("plugin.json"):
+                data = None
                 try:
                     with open(manifest_file, "r", encoding="utf-8") as f:
                         data = json.load(f)
@@ -311,7 +252,9 @@ class PluginLoader:
                         e,
                         exc_info=True,
                     )
+                    self.refused.update(refusal_entry(data, manifest_file.parent.name, e))
 
+        self.refused = {name: why for name, why in self.refused.items() if name not in kept_dirs}
         return manifests
 
     async def load_plugin(self, manifest: PluginManifest, config: Dict | None = None) -> BasePlugin | None:
@@ -361,7 +304,10 @@ class PluginLoader:
             return None
 
     def _preflight(self, manifest: PluginManifest, config: Dict | None) -> bool:
-        """The checks that run before any plugin code is imported; False when a dependency is missing."""
+        """The checks that run before any plugin code is imported; False when it may not load."""
+        if reason := base_version_refusal(manifest.base_version):
+            logger.error("Cannot load plugin %s: it %s", manifest.name, reason)
+            return False
         missing_deps = self._check_dependencies(manifest)
         if missing_deps:
             logger.error("Cannot load plugin %s: missing dependencies %s", manifest.name, missing_deps)
@@ -398,6 +344,7 @@ class PluginLoader:
                 finally:  # the registries are cleared even when reversal itself raises
                     self.registry.unregister(name)
                     get_registry().unregister(name)
+                    await switch_off_orphans(self.registry.get_all_plugins())  # its children go off with it
 
             logger.info("Unloaded plugin: %s", name)
             return True

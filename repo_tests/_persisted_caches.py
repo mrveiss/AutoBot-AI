@@ -9,4 +9,8 @@ time and nothing else. ``{concept: reason}``, the concept spelled as the guard p
 ``process <path>:<Class.attr>`` or ``redis <family>``. State that would be missed is not a cache.
 """
 
-TRUE_CACHES: dict[str, str] = {}
+TRUE_CACHES: dict[str, str] = {
+    "process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.detection_failed": (
+        "the detector kinds that failed at the last detection; detection at the next start writes it again"
+    ),
+}

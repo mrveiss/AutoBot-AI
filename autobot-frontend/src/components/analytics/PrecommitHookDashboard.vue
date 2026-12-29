@@ -793,7 +793,7 @@ onMounted(() => {
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-xs);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Config Panel */
@@ -924,12 +924,12 @@ onMounted(() => {
 
 .severity-indicator.warn {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-indicator.info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* History Panel */

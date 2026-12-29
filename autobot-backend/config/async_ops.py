@@ -20,13 +20,19 @@ import yaml
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
+from config.config_removal import ConfigRemovalRefused, refuse_credential_loss
 from config.loader import (
     REPAIRED_SINCE_LOAD,
     ConfigFileUnloadableError,
     deep_merge,
     require_loadable,
 )
-from config.settings_merge import apply_changes, leaf_paths, replace_chosen
+from config.settings_merge import (
+    apply_changes,
+    leaf_paths,
+    refuse_settings_credential_loss,
+    replace_chosen,
+)
 from config.sync_ops import reload_if_repaired
 
 logger = logging.getLogger(__name__)
@@ -182,8 +188,8 @@ class AsyncOperationsMixin:
         try:
             # Issue #358 - blocking file work off the event loop
             return await asyncio.to_thread(self._replace_file_locked, file_path, data, view, chosen, missed, replaced)
-        except ConfigFileUnloadableError:
-            raise  # already logged, and not a serialization failure
+        except (ConfigFileUnloadableError, ConfigRemovalRefused):
+            raise  # logged or answered by its own handler, and not a serialization failure
         except OSError as e:
             logger.error("Failed to write config file %s: %s", file_path, e)
             raise
@@ -191,8 +197,8 @@ class AsyncOperationsMixin:
             logger.error("Failed to serialize config for %s: %s", file_path, e)
             raise
 
-    @staticmethod
     def _replace_file_locked(
+        self,
         file_path: Path,
         data: Dict[str, Any],
         view: Dict[str, Any] | None,
@@ -219,6 +225,10 @@ class AsyncOperationsMixin:
                 )
             if view is not None:
                 data = held
+            if file_path == self.settings_file:  # no save or set-by-name loses a stored credential (#23908)
+                refuse_settings_credential_loss(self.base_config_file, before, data)
+            else:
+                refuse_credential_loss(before, data)
             if file_path.suffix.lower() in YAML_FILE_EXTENSIONS:  # O(1) lookup (Issue #326)
                 write_atomically(file_path, yaml.dump(data, default_flow_style=False))
             else:
@@ -330,8 +340,8 @@ class AsyncOperationsMixin:
     async def set_config_value_async(self, config_type: str, key: str, value: Any) -> None:
         """Set specific config value asynchronously with dot notation support.
 
-        A mapping replaces the one at *key*: a key left out is removed from the file, a credential too. So a caller
-        that sets a mapping holding credentials passes them, or their masks, and not a partial mapping (#17038).
+        A mapping replaces the one at *key*: a key left out is removed from the file. A stored credential is not:
+        a mapping or value that would drop or empty one raises ``ConfigRemovalRefused`` and writes nothing (#17038).
         """
         layer = {"main": self.base_config_file, "settings": self.settings_file}.get(config_type)
         if layer is not None:

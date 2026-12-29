@@ -431,7 +431,7 @@ onMounted(async () => {
             @click="handleApply"
           >
             <Icon v-if="loading" name="spinner" class="animate-spin mr-2" />
-            <span>{{ loading ? 'Applying…' : 'Apply Preset' }}</span>
+            <span>{{ $t(loading ? 'views.onboarding.applying' : 'views.onboarding.applyPreset') }}</span>
           </BaseButton>
         </div>
       </div>
@@ -518,7 +518,7 @@ onMounted(async () => {
 }
 
 .step-item.done .step-label {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .step-connector {

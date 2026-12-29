@@ -15,9 +15,10 @@ vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post }) }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }))
-vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => ({ currentUser: { username: 'u' } }) }))
+vi.mock('@/stores/useLlcCompanyStore', () => ({ useLlcCompanyStore: () => ({ companies: [], hasCompanies: true, selectCompany: vi.fn() }) }))
+vi.mock('vue-router', async (importOriginal) => ({ ...(await importOriginal<typeof import('vue-router')>()), useRouter: () => ({ push: vi.fn() }) }))
 
-import CompanySecretsView from '../CompanySecretsView.vue'
+import CompanySecrets from '../CompanySecrets.vue'
 
 const slotStub = defineComponent({ template: '<div><slot /></div>' })
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -33,13 +34,13 @@ interface Vm {
 
 function mountView() {
   get.mockResolvedValue([])
-  return mount(CompanySecretsView, {
+  return mount(CompanySecrets, {
     props: { companyId: 'c1' },
-    global: { plugins: [i18n], stubs: { BaseModal: slotStub } },
+    global: { plugins: [i18n], stubs: { BaseModal: slotStub, LlcBreadcrumb: true } },
   })
 }
 
-describe('CompanySecretsView editor session (#20770)', () => {
+describe('CompanySecrets editor session (#20770)', () => {
   beforeEach(() => {
     get.mockReset()
     post.mockReset()

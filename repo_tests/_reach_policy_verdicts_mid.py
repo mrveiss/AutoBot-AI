@@ -337,4 +337,9 @@ MID: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Product modules are a subset of tracked .py; the share of tests and tools drifts, so no fraction is stable.",
     ),
+    "config-writers-gate-23908": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under autobot-backend; the test-file share drifts.",
+    ),
 }
