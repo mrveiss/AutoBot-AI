@@ -277,7 +277,7 @@ if (props.error) {
 
 .error-icon {
   font-size: var(--text-4xl);
-  color: var(--color-warning-hover);
+  color: var(--warn-fg);
   flex-shrink: 0;
   animation: pulse 2s infinite;
 }
@@ -293,7 +293,7 @@ if (props.error) {
 
 .error-title {
   margin: 0 0 var(--spacing-3) 0;
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   font-size: var(--text-2xl);
   font-weight: var(--font-semibold);
 }
@@ -315,7 +315,7 @@ if (props.error) {
 
 .error-details-toggle {
   cursor: pointer;
-  color: var(--color-warning-hover);
+  color: var(--warn-fg);
   font-weight: var(--font-medium);
   font-size: var(--text-sm);
 }

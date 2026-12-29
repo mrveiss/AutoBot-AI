@@ -399,8 +399,8 @@ const formatDate = createDateFormatter({ emptyText: () => t('profile.never') })
   text-transform: uppercase;
 }
 
-.role-admin { background: var(--color-warning-bg); color: var(--color-warning); }
-.role-user { background: var(--color-info-bg); color: var(--color-info); }
+.role-admin { background: var(--color-warning-bg); color: var(--warn-fg); }
+.role-user { background: var(--color-info-bg); color: var(--info-fg); }
 .role-viewer { background: var(--bg-tertiary); color: var(--text-secondary); }
 
 .pref-group {

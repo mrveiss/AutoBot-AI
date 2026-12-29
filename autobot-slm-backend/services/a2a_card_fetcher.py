@@ -17,10 +17,10 @@ Public API:
 
 import asyncio
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Any, Dict
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.http_client import get_http_client
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import utc_timestamp
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 # TLS verification for A2A card fetches from internal backend nodes.
 # Set AUTOBOT_SKIP_TLS_VERIFY=true ONLY in dev/test with self-signed certs (#2852).
-_VERIFY_TLS = os.environ.get("AUTOBOT_SKIP_TLS_VERIFY", "").lower() != "true"
+_VERIFY_TLS = not env_flag("AUTOBOT_SKIP_TLS_VERIFY")
 
 # Only nodes with this role expose the A2A endpoint
 _A2A_ROLE = "backend"

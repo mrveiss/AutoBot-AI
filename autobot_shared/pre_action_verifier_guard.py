@@ -33,13 +33,12 @@ precedent).
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from autobot_shared.env_utils import env_float, env_int, env_registered
+from autobot_shared.env_utils import env_flag, env_float, env_int, env_registered
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from autobot_shared.tool_catalogue import (
@@ -88,8 +87,8 @@ THRESHOLD_EXEC: float = env_float("VERIFIER_THRESHOLD_EXEC", 0.5)
 #: Fallback threshold for any other action class.
 THRESHOLD_DEFAULT: float = env_float("VERIFIER_THRESHOLD_DEFAULT", 0.5)
 
-#: When 1, a BLOCK verdict hard-blocks without escalating to human.
-HARD_BLOCK: bool = os.environ.get("VERIFIER_HARD_BLOCK", "0") == "1"
+#: When on, a BLOCK verdict hard-blocks without escalating to human.
+HARD_BLOCK: bool = env_flag("VERIFIER_HARD_BLOCK")
 
 #: Number of verifiers dispatched for N-of-M panel (highest-stakes only).
 PANEL_SIZE: int = env_int("VERIFIER_PANEL_SIZE", 1)
@@ -98,7 +97,7 @@ PANEL_SIZE: int = env_int("VERIFIER_PANEL_SIZE", 1)
 PANEL_QUORUM: int = env_int("VERIFIER_PANEL_QUORUM", 1)
 
 #: Whether the verifier is enabled at all.
-VERIFIER_ENABLED: bool = os.environ.get("VERIFIER_ENABLED", "1") != "0"
+VERIFIER_ENABLED: bool = env_flag("VERIFIER_ENABLED", True)
 
 #: Token budget for the verifier LLM call.
 VERIFIER_MAX_TOKENS: int = env_registered("VERIFIER_MAX_TOKENS")
@@ -418,7 +417,7 @@ class PreActionVerifier:
             return VerifierResult(
                 verdict=VerifierVerdict.SKIP,
                 refutation_probability=0.0,
-                rationale="Verifier disabled via VERIFIER_ENABLED=0",
+                rationale="Verifier disabled via VERIFIER_ENABLED",
                 tool_name=tool_name,
                 task_id=task_id,
             )

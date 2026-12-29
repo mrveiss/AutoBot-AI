@@ -85,7 +85,7 @@ def _register_exception_handlers(app: FastAPI) -> None:
     register_client_disconnect_handlers(app)  # consumed in ExceptionMiddleware, not re-raised to the server (#20939)
 
     # Upload rejections carry a stable detail_code the frontend maps to i18n (#17577).
-    app.add_exception_handler(UploadRejection, upload_rejection_handler)
+    app.exception_handler(UploadRejection)(upload_rejection_handler)
 
     @app.exception_handler(Exception)
     async def _unhandled_exception_handler(request: Request, exc: Exception) -> Response | JSONResponse:
