@@ -46,6 +46,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 REPO_ROOT = repo_root()
@@ -119,7 +120,7 @@ def _delegates_to_the_base(cls: type) -> bool:
     """True if *cls* is a listed override whose every return is the base's own stored answer."""
     if f"{cls.__module__}.{cls.__qualname__}" not in _DELEGATING:
         return False
-    tree = ast.parse(textwrap.dedent(inspect.getsource(cls.__dict__["_ingest_content"])))
+    tree = parse(textwrap.dedent(inspect.getsource(cls.__dict__["_ingest_content"])))
     returned = [ast.unparse(node.value) for node in ast.walk(tree) if isinstance(node, ast.Return) and node.value]
     return bool(returned) and set(returned) == {"await super()._ingest_content(content)"}
 
