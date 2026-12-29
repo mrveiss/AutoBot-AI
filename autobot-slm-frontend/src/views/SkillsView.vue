@@ -498,7 +498,7 @@ function categoryIcon(category: string): string {
             <span
               v-for="tool in selectedSkill.tools"
               :key="tool"
-              class="px-2 py-1 bg-autobot-info-solid/30 border border-autobot-info/30
+              class="px-2 py-1 bg-autobot-info-solid/20 border border-autobot-info/30
                      rounded text-sm text-autobot-info"
             >
               {{ tool }}
@@ -528,7 +528,7 @@ function categoryIcon(category: string): string {
             <span
               v-for="dep in selectedSkill.dependencies"
               :key="dep"
-              class="px-2 py-1 bg-autobot-warning/30 border border-autobot-warning/30
+              class="px-2 py-1 bg-autobot-warning/20 border border-autobot-warning/30
                      rounded text-sm text-autobot-warning"
             >
               {{ dep }}
