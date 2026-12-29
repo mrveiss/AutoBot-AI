@@ -281,6 +281,15 @@ async def test_human_to_agent_drops_the_humans_fence_in_both_accepted_forms(redi
         assert await redis.get(_key(item_id)) is None
 
 
+async def test_a_persons_release_drops_their_fence_in_any_generation(redis):
+    """A person's release does not know a generation, so it goes by holder (``delete_if_holder``, #21644)."""
+    for release in (_unclaim, _release_human_fence):
+        item_id = str(uuid.uuid4())
+        await redis.set(_key(item_id), f"user:{_USER}#run-1")
+        await release(redis, item_id)
+        assert await redis.get(_key(item_id)) is None
+
+
 async def test_human_to_agent_keeps_a_fence_another_holder_took(redis):
     for value in (f"user:{_NEW_USER}", _NEW_USER, f"{_AGENT}#run-2"):
         item_id = str(uuid.uuid4())
