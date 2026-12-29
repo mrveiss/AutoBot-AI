@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 
@@ -219,8 +219,10 @@ def host_kept_entries(component: str) -> frozenset[str]:
 
 def rsync_host_kept_excludes(source_path: str) -> list[str]:
     """``HOST_KEPT_FILES`` under *source_path*, anchored at the root of an rsync of it."""
-    root = source_path[: source_path.rfind("/") + 1]  # "dir/" sends its contents, "dir" the directory
-    return [f"/{path[len(root):]}" for path in HOST_KEPT_FILES if path.startswith(source_path)]
+    tree = PurePosixPath(source_path)  # "./dir/" and "dir/" are one tree
+    root = tree if source_path.endswith("/") else tree.parent  # "dir/" sends its contents, "dir" the directory
+    kept = [PurePosixPath(path) for path in HOST_KEPT_FILES]
+    return [f"/{path.relative_to(root)}" for path in kept if path.is_relative_to(tree)]
 
 
 HOST_STATE_EXCLUDES: tuple[str, ...] = (

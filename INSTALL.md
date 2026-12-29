@@ -271,15 +271,24 @@ Older images saved the NPU worker list inside the backend container, where recre
 
 ```bash
 docker compose --env-file docker/.env.docker --env-file docker/.env.secrets exec -T autobot-backend \
-  cat /app/autobot-backend/config/npu_workers.yaml > npu_workers.yaml
+  cat /app/autobot-backend/config/npu_workers.yaml > npu_workers.yaml.part \
+  && mv npu_workers.yaml.part npu_workers.yaml
 ```
 
-After the upgrade, put it on the config volume and restart the backend:
+Upgrade only if that worked: `npu_workers.yaml` must be there and list your workers.
+
+After the upgrade, put it on the config volume and restart the backend. The new backend starts with an empty list; if the volume already lists workers, the command says so and changes nothing:
 
 ```bash
-docker compose --env-file docker/.env.docker --env-file docker/.env.secrets exec -T autobot-backend \
-  sh -c 'cat > /app/config/npu_workers.yaml' < npu_workers.yaml
-docker compose --env-file docker/.env.docker --env-file docker/.env.secrets restart autobot-backend
+grep -q '^workers:' npu_workers.yaml \
+  && docker compose --env-file docker/.env.docker --env-file docker/.env.secrets exec -T autobot-backend sh -c '
+    list=/app/config/npu_workers.yaml
+    if [ -s "$list" ] && ! grep -qx "workers: \[\]" "$list"; then
+      echo "The config volume already lists workers; nothing was copied." >&2
+      exit 1
+    fi
+    cat > "$list"' < npu_workers.yaml \
+  && docker compose --env-file docker/.env.docker --env-file docker/.env.secrets restart autobot-backend
 ```
 
 ### Full stack

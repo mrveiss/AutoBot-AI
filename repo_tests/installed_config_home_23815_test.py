@@ -8,6 +8,7 @@ import ast
 import importlib.util
 import re
 import stat
+import subprocess
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -68,11 +69,11 @@ def test_ansible_writes_the_file_the_manager_reads(tmp_path, monkeypatch):
     assert PurePosixPath(root.as_posix()) / config_dir == home
 
     writes = [
-        t["ansible.builtin.template"]["dest"]
+        (t["ansible.builtin.template"]["dest"], t["ansible.builtin.template"].get("force"))
         for t in _tasks(yaml.safe_load(_text(ROLE / "tasks" / "main.yml")))
         if t.get("ansible.builtin.template", {}).get("src") == "config.yaml.j2"
     ]
-    assert writes == ["{{ backend_config_home }}/" + name]
+    assert writes == [("{{ backend_config_home }}/" + name, False)]  # never over an existing file
 
 
 def test_no_deploy_overwrites_the_copy_in_the_code_folder():
@@ -152,7 +153,13 @@ def test_the_live_file_is_backed_up_and_an_earlier_backup_stays(tmp_path):
 
 @pytest.mark.parametrize(
     ("old_text", "shipped"),
-    [("key: [hidden-value\n", "a: 1\n"), ("- hidden-value\n", "a: 1\n"), ("mine: hidden-value\n", "")],
+    [
+        ("key: [hidden-value\n", "a: 1\n"),
+        ("- hidden-value\n", "a: 1\n"),
+        ("mine: hidden-value\n", ""),
+        ("[]\n", "a: 1\n"),
+        ("false\n", "a: 1\n"),
+    ],
 )
 def test_a_move_that_cannot_be_made_says_so_without_content(tmp_path, monkeypatch, capsys, old_text, shipped):
     old, home = tmp_path / "old.yaml", tmp_path / "config.yaml"
@@ -164,6 +171,58 @@ def test_a_move_that_cannot_be_made_says_so_without_content(tmp_path, monkeypatc
     said = capsys.readouterr().out
     assert said.startswith("NOT moved: ") and "hidden-value" not in said
     assert not home.exists() and not (tmp_path / "config.yaml.adopted").exists()
+
+
+@pytest.mark.parametrize(
+    ("old_mode", "home_mode", "expected"),
+    [(0o600, None, 0o600), (0o640, None, 0o640), (0o600, 0o644, 0o600), (0o644, 0o640, 0o640)],
+)
+def test_moved_values_stay_as_private_as_they_were(tmp_path, old_mode, home_mode, expected):
+    old, home = tmp_path / "old.yaml", tmp_path / "config.yaml"
+    old.write_text("mine: 3\n", encoding="utf-8")
+    old.chmod(old_mode)
+    if home_mode is not None:
+        home.write_text("only_home: 4\n", encoding="utf-8")
+        home.chmod(home_mode)
+
+    _adopt_module().adopt(old, home, "a: 1\n")
+
+    assert yaml.safe_load(_text(home))["mine"] == 3
+    assert stat.S_IMODE(home.stat().st_mode) == expected
+
+
+def test_a_failed_write_leaves_no_live_file_behind(tmp_path, monkeypatch):
+    module = _adopt_module()
+    old, home = tmp_path / "old.yaml", tmp_path / "config.yaml"
+    old.write_text("mine: 3\n", encoding="utf-8")
+
+    def full_disk(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(module, "write_atomically", full_disk)
+    with pytest.raises(OSError, match="disk full"):
+        module.adopt(old, home, "a: 1\n")
+
+    assert not home.exists()
+
+
+def test_a_marker_that_cannot_be_written_does_not_hide_the_move(tmp_path, monkeypatch):
+    module = _adopt_module()
+    old, home = tmp_path / "old.yaml", tmp_path / "config.yaml"
+    old.write_text("mine: 3\n", encoding="utf-8")
+    write = module.write_atomically
+
+    def no_marker(path, content, **options):
+        if path.name == module.MARKER_NAME:
+            raise PermissionError("marker")
+        write(path, content, **options)
+
+    monkeypatch.setattr(module, "write_atomically", no_marker)
+
+    said = module.adopt(old, home, "a: 1\n")
+
+    assert said.startswith("moved: mine;") and "PermissionError" in said  # "moved:" is what restarts the backend
+    assert yaml.safe_load(_text(home)) == {"mine": 3}
 
 
 def test_a_move_restarts_the_backend_and_workers_and_is_reported():
@@ -193,6 +252,9 @@ def test_the_role_sync_leaves_the_hosts_copy_alone():
     artifacts = _module("deploy_artifacts_23815", ROOT / "autobot-slm-backend" / "services" / "deploy_artifacts.py")
     assert "/config/config.yaml" in artifacts.rsync_artifact_excludes("autobot-backend/")
     assert "/autobot-backend/config/config.yaml" in artifacts.rsync_artifact_excludes("autobot-backend")
+    assert "/config/config.yaml" in artifacts.rsync_artifact_excludes("./autobot-backend/")
+    assert artifacts.rsync_host_kept_excludes("./") == [f"/{TRACKED}"]
+    assert artifacts.rsync_host_kept_excludes("autobot-back") == []
     assert artifacts.rsync_artifact_excludes("autobot_shared/") == artifacts.rsync_artifact_excludes()
     assert artifacts.host_kept_entries("autobot-backend") == {
         PurePosixPath(TRACKED).relative_to("autobot-backend").as_posix()
@@ -209,7 +271,18 @@ def test_the_tracked_default_still_has_the_values_hosts_were_given():
     }
 
 
-def test_the_docker_seed_is_copied_only_where_the_volume_has_no_list():
+@pytest.mark.parametrize(("on_the_volume", "expected"), [(None, "seed"), ("kept", "kept")])
+def test_the_docker_seed_is_copied_only_where_the_volume_has_no_list(tmp_path, on_the_volume, expected):
     script = _text(ROOT / "docker" / "backend" / "entrypoint.sh")
-    assert "[ ! -e /app/config/npu_workers.yaml ]" in script
+    step = re.search(r"^if \[ -f /app/npu_workers\.seed\.yaml.*?^fi$", script, re.MULTILINE | re.DOTALL)
+    volume = tmp_path / "config"
+    volume.mkdir()
+    (tmp_path / "npu_workers.seed.yaml").write_text("seed", encoding="utf-8")
+    if on_the_volume is not None:
+        (volume / "npu_workers.yaml").write_text(on_the_volume, encoding="utf-8")
+
+    subprocess.run(["sh", "-euc", step.group(0).replace("/app/", f"{tmp_path}/")], check=True)
+
+    assert _text(volume / "npu_workers.yaml") == expected
+    assert [path.name for path in volume.iterdir()] == ["npu_workers.yaml"]
     assert "/app/npu_workers.seed.yaml" in _text(ROOT / "docker" / "backend" / "Dockerfile")

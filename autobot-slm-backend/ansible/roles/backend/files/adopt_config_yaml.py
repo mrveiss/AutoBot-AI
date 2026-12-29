@@ -32,7 +32,9 @@ BACKUP_SUFFIX = ".before-adopt"
 
 
 def _mapping(text: str) -> dict:
-    loaded = yaml.safe_load(text) or {}
+    loaded = yaml.safe_load(text)
+    if loaded is None:  # an empty document; false, 0 and [] are not one
+        return {}
     if not isinstance(loaded, dict):
         raise ValueError("not a mapping")
     return loaded
@@ -86,24 +88,45 @@ def _back_up(path: Path) -> None:
         return
 
 
+def _write_home(home: Path, content: str, old_mode: int) -> None:
+    """Write *home* readable by nobody the old file kept out: its values may be secrets."""
+    fresh = not home.exists()
+    if fresh:
+        os.close(os.open(home, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        mode = old_mode
+    else:
+        _back_up(home)
+        mode = old_mode & stat.S_IMODE(home.stat().st_mode)
+    try:
+        home.chmod(mode | 0o600)  # write_atomically keeps the mode it finds
+        write_atomically(home, content, keep_owner=True)
+    except BaseException:
+        if fresh:
+            home.unlink(missing_ok=True)
+        raise
+
+
 def adopt(old: Path, home: Path, shipped: str) -> str:
     """Move *old*'s own values into *home* and say what was done."""
     marker = home.with_name(MARKER_NAME)
-    if marker.exists() or not old.exists():
-        return "nothing to move"
-    if not shipped.strip():
-        return "NOT moved: the code source has no shipped config.yaml to compare with"
+    unmarked = ""
     with exclusive_file_lock(home):  # the lock every save of the backend takes
+        if marker.exists() or not old.exists():
+            return "nothing to move"
+        if not shipped.strip():
+            return "NOT moved: the code source has no shipped config.yaml to compare with"
         current = _mapping(home.read_text(encoding="utf-8")) if home.exists() else {}
         own = _own_values(_mapping(old.read_text(encoding="utf-8")), _mapping(shipped))
         added, kept = _add_missing(current, own)
         if added:
-            if home.exists():
-                _back_up(home)
             content = yaml.safe_dump(current, default_flow_style=False, indent=2)
-            write_atomically(home, content, keep_owner=True)
-        write_atomically(marker, f"values moved from {old}\n")
-    return f"moved: {', '.join(added) or 'none'}; kept as they are, the old file differs: {', '.join(kept) or 'none'}"
+            _write_home(home, content, stat.S_IMODE(old.stat().st_mode))
+        try:
+            write_atomically(marker, f"values moved from {old}\n")
+        except OSError as exc:  # the values are in place all the same, and the restart must follow
+            unmarked = f"; {MARKER_NAME} could not be written ({type(exc).__name__}), so the next update looks again"
+    said = f"moved: {', '.join(added) or 'none'}; kept as they are, the old file differs: {', '.join(kept) or 'none'}"
+    return said + unmarked
 
 
 def main(old: str, home: str) -> None:
