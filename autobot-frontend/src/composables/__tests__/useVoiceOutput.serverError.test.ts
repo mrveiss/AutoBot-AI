@@ -5,7 +5,7 @@
 //
 // #13299: the server's error frame for one sentence used to be logged only, so the sentence was silent.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 
 const { mockUnavailable } = vi.hoisted(() => ({ mockUnavailable: vi.fn() }))
@@ -373,5 +373,73 @@ describe('useVoiceOutput — a speak beside the sentence queue, and a socket tha
 
     expect(mockUnavailable).toHaveBeenCalledTimes(1)
     expect(saidOverHttp()).toEqual([])
+  })
+})
+
+describe('useVoiceOutput — audio that is lost on an open socket (#13299)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    useVoiceOutput().stopSpeaking()
+    FakeWebSocket.last?.onclose?.() // a new socket, whose idle timer runs on the fake clock
+    vi.clearAllMocks()
+    audio.state = 'running'
+    audio.decode = () => Promise.resolve({ duration: 1 })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function ask(text: string): Promise<void> {
+    const asked = useVoiceOutput().speakStreaming(text)
+    await vi.advanceTimersByTimeAsync(1)
+    await asked
+  }
+
+  it('does not drop an awaited sentence silently when the socket stays quiet', async () => {
+    await ask('hung')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(sentencesAwaited()).toBe(true)
+    expect(mockUnavailable).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(mockUnavailable).toHaveBeenCalledTimes(1)
+    expect(sentencesAwaited()).toBe(false)
+  })
+
+  it("is still there for the server's error after the server's synthesis limit, and asks again", async () => {
+    await ask('slow')
+    await vi.advanceTimersByTimeAsync(61_000)
+
+    fails('slow', false)
+
+    await vi.waitFor(() => expect(saidOverHttp()).toEqual(['slow']))
+  })
+
+  it('says nothing when a socket with nothing awaited is closed for being idle', async () => {
+    await ask('answered')
+    spoken('answered')
+
+    await vi.advanceTimersByTimeAsync(120_000)
+
+    expect(mockUnavailable).not.toHaveBeenCalled()
+  })
+
+  it('says so when a chunk from the socket cannot be decoded, unless it was stopped', async () => {
+    audio.decode = () => Promise.reject(new Error('bad chunk'))
+    await ask('stopped')
+    const chunk = (text: string) => serverSend({ type: 'tts_audio', data: btoa('wav'), sentence_id: idOf(text) })
+    chunk('stopped')
+    useVoiceOutput().stopSpeaking()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(mockUnavailable).not.toHaveBeenCalled()
+
+    await ask('garbled')
+    chunk('garbled')
+
+    await vi.waitFor(() => expect(mockUnavailable).toHaveBeenCalledTimes(1))
   })
 })

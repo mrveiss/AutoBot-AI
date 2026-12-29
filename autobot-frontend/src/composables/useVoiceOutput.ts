@@ -652,32 +652,30 @@ async function _scheduleGaplessChunk(arrayBuffer: ArrayBuffer): Promise<void> {
 
 /** Decode base64 audio and schedule for gapless playback (#1527). */
 async function _playAudioChunkFromBase64(base64Data: string): Promise<void> {
-  let bytes: Uint8Array<ArrayBuffer>
+  const stopSeq = _stopSeq
   try {
     const binary = atob(base64Data)
-    bytes = new Uint8Array(binary.length)
+    const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i)
     }
-  } catch (e) {
-    logger.error('playAudioChunk decode error:', e)
-    return
-  }
-  try {
     // #12503: await + catch so a decode/scheduling rejection is handled, not
     // swallowed, and never leaves the "speaking" indicator stuck.
     await _scheduleGaplessChunk(bytes.buffer)
   } catch (e) {
-    logger.error('playAudioChunk playback error:', e)
+    logger.error('playAudioChunk error:', e)
+    if (stopSeq === _stopSeq) notifySpeechUnavailable() // #13299: a lost chunk is said, as over HTTP
     if (_activeChunkCount <= 0) isSpeaking.value = false
   }
 }
 
-function _resetTtsWsIdleTimer(): void {
+function _resetTtsWsIdleTimer(silent = 0): void {
   if (_ttsWsIdleTimer) clearTimeout(_ttsWsIdleTimer)
   _ttsWsIdleTimer = setTimeout(() => {
+    // #13299: an awaited sentence gets three windows, past the server's synthesis limit, so its error comes first
+    if (_ttsWs && sentencesAwaited() && silent < 2) return _resetTtsWsIdleTimer(silent + 1)
     if (_ttsWs) {
-      forgetSentences() // an idle close says nothing
+      socketClosed() // a sentence still awaited is lost, and that is said; otherwise the close says nothing
       _ttsWs.close()
       _ttsWs = null
     }

@@ -54,7 +54,7 @@ export function inArrivalOrder<T>(decoding: Promise<T>): Promise<T> {
   return turn
 }
 
-/** A stop, a new reply, speech switched off or an idle close: nothing sent before is waited for. */
+/** A stop, a new reply or speech switched off: nothing sent before is waited for. */
 export function forgetSentences(): void {
   _awaited = []
 }

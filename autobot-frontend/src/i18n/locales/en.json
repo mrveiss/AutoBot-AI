@@ -1305,6 +1305,7 @@
     "stopListening": "Stop listening",
     "speaking": "Speaking...",
     "speechUnavailable": "Speech is not available right now.",
+    "noVoicesInstalled": "Text-to-speech is not available on this deployment — no speech voices are installed.",
     "listening": "Listening...",
     "voiceName": "Voice name",
     "testVoice": "Test voice",
