@@ -80,9 +80,11 @@ async def _keep(
             await _checked(check, part)
         recording_id = await _name_and_insert(part, dest, insert, named)
     finally:
-        part.unlink(missing_ok=True)  # already gone once renamed
-        if held is not None:
-            os.close(held)  # the lock: only after the partial name is gone
+        try:
+            part.unlink(missing_ok=True)  # already gone once renamed
+        finally:
+            if held is not None:
+                os.close(held)  # the lock: only after the partial name is gone
     await start(recording_id)  # here too: a cancelled request must not leave a recording that nobody queued
     return recording_id
 

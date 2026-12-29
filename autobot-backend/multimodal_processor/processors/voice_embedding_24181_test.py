@@ -100,6 +100,42 @@ def test_a_card_failure_while_embedding_is_retried_once_on_the_processor() -> No
     model.to.assert_called_with(device="cpu", dtype="float32")
 
 
+def test_a_model_that_cannot_leave_the_card_is_built_afresh_off_it() -> None:
+    stuck, fresh = _loaded(fails=_OOM), _loaded()
+    stuck.to.side_effect = [stuck, RuntimeError("CUDA error: driver")]  # onto the card, and not off it again
+    embedder = _embedder(stuck)
+    embedder._model_class.from_pretrained.side_effect = [fresh]
+    with (
+        patch("autobot_shared.pinned_model_registry.get_pinned_revision", return_value="4" * 40),
+        patch("autobot_shared.pinned_model_registry.verify_cached_model"),
+    ):
+        assert embedder.embed(_CLIP, 16_000, 1.0).shape == (1, 4)
+    fresh.to.assert_called_once_with("cpu")
+    assert embedder.model is fresh
+
+
+def test_a_stuck_release_holds_up_one_thread_and_not_one_per_clip(monkeypatch) -> None:
+    entered, go, calls = threading.Event(), threading.Event(), []
+
+    def stuck() -> None:
+        calls.append(1)
+        entered.set()
+        go.wait(5)
+
+    monkeypatch.setattr(cpu_fallback, "lazy_torch", lambda: SimpleNamespace(cuda=SimpleNamespace(empty_cache=stuck)))
+    first = threading.Thread(target=cpu_fallback.release_cached_memory)
+    first.start()
+    try:
+        assert entered.wait(5)
+        cpu_fallback.release_cached_memory()  # returns at once
+        assert calls == [1]
+    finally:
+        go.set()
+        first.join(5)
+    cpu_fallback.release_cached_memory()  # and the next one is made again
+    assert calls == [1, 1]
+
+
 @pytest.mark.asyncio
 async def test_the_text_is_returned_when_the_embedding_fails(processor) -> None:
     processor._embedder = SimpleNamespace(embed=MagicMock(side_effect=RuntimeError("broken")), model=None)

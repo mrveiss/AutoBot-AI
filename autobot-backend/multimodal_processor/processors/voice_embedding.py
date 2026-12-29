@@ -47,18 +47,18 @@ class VoiceEmbedder:
     def _device_kwargs(self) -> dict:
         return {"device": "cuda"} if self._card else {}
 
-    def _build(self, revision: str) -> Any:
-        def build() -> _Placed:
+    def _build(self, revision: str, off_card: bool = False) -> Any:
+        def build(on_cpu: bool) -> _Placed:
             torch = lazy_torch()
-            on_card = cpu_fallback.load_kwargs(self._device_kwargs)["device"] == "cuda"
+            on_card = cpu_fallback.load_kwargs(self._device_kwargs, on_cpu)["device"] == "cuda"
             device = "cuda" if on_card else "cpu"
             dtype = torch.float16 if on_card else torch.float32
             model = self._model_class.from_pretrained(_MODEL_ID, revision=revision, torch_dtype=dtype).to(device)
             model.eval()
             return _Placed(model, torch.device(device))
 
-        again = partial(cpu_fallback.load_again, _MODEL_ID, lambda _model_id, pinned: self._build(pinned))
-        return cpu_fallback.build_with_fallback(build, again)
+        again = partial(cpu_fallback.load_again, _MODEL_ID, lambda _id, pinned: self._build(pinned, off_card=True))
+        return cpu_fallback.build_with_fallback(build, again, off_card)
 
     def _run(self, inputs: Any, placed: _Placed) -> np.ndarray:
         torch = lazy_torch()
@@ -80,6 +80,6 @@ class VoiceEmbedder:
         if left <= 0 or not self._lock.acquire(timeout=left):  # the caller has stopped waiting: leave the card alone
             raise TimeoutError("no time left for the embedding")
         try:  # one clip at a time: a fallback moves the model itself
-            return cpu_fallback.retry_on_cpu(self._placed, partial(self._run, inputs), lambda: None)
+            return cpu_fallback.retry_on_cpu(self._placed, partial(self._run, inputs), lambda _moving: None)
         finally:
             self._lock.release()
