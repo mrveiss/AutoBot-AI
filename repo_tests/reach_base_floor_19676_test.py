@@ -65,9 +65,9 @@ def test_the_unnarrowed_sweep_passes_against_the_same_floor() -> None:
     assert len(honest.examined(_reach_base.REPO_ROOT)) >= honest.floor
 
 
-def test_an_empty_tree_still_fails_the_computed_floor(tmp_path: Path) -> None:
+def test_an_empty_tree_still_fails_the_computed_floor(empty_repo: Path) -> None:
     with pytest.raises(ReachFloorError):
-        _as_real(REAL.discover).examined(tmp_path)
+        _as_real(REAL.discover).examined(empty_repo)
 
 
 def test_a_declaration_the_base_does_not_have_is_refused_not_passed() -> None:

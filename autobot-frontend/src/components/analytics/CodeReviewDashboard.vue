@@ -346,7 +346,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { BaseModal, createRecencyFormatter } from '@autobot/ui'
+import { BaseModal, createRecencyFormatter, ownValue } from '@autobot/ui'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useNotificationBus } from '@/composables/useNotificationBus'
@@ -488,9 +488,9 @@ const chartSegments = useGroupingMemo(
       documentation: '#10b981'
     }
 
-    const counts: Record<string, number> = {}
+    const counts: Record<string, number> = Object.create(null)
     issues.value.forEach(issue => {
-      counts[issue.category] = (counts[issue.category] || 0) + 1
+      counts[issue.category] = ownValue(counts, issue.category, 0) + 1
     })
 
     const total = issues.value.length || 1
@@ -502,7 +502,7 @@ const chartSegments = useGroupingMemo(
       const dashLength = circumference * percentage
       const segment = {
         category,
-        color: categoryColors[category] || '#6b7280',
+        color: ownValue(categoryColors, category, '#6b7280'),
         dashArray: `${dashLength} ${circumference - dashLength}`,
         offset: currentOffset
       }
@@ -525,15 +525,15 @@ const legendItems = useGroupingMemo(
       documentation: '#10b981'
     }
 
-    const counts: Record<string, number> = {}
+    const counts: Record<string, number> = Object.create(null)
     issues.value.forEach(issue => {
-      counts[issue.category] = (counts[issue.category] || 0) + 1
+      counts[issue.category] = ownValue(counts, issue.category, 0) + 1
     })
 
     return Object.entries(counts).map(([category, count]) => ({
       category,
       label: getCategoryName(category),
-      color: categoryColors[category] || '#6b7280',
+      color: ownValue(categoryColors, category, '#6b7280'),
       count
     }))
   },
@@ -544,7 +544,7 @@ const legendItems = useGroupingMemo(
 // Issue #4036: Memoized grouping - avoid recalculating pattern categories
 const patternsByCategory = useGroupingMemo(
   () => {
-    const grouped: Record<string, Pattern[]> = {}
+    const grouped: Record<string, Pattern[]> = Object.create(null)
     patterns.value.forEach(pattern => {
       if (!grouped[pattern.category]) {
         grouped[pattern.category] = []
@@ -584,7 +584,7 @@ function getSeverityIcon(severity: string): string {
     medium: '🟡',
     low: '🟢'
   }
-  return icons[severity] || '⚪'
+  return ownValue(icons, severity, '⚪')
 }
 
 function selectIssue(issue: ReviewIssue) {
@@ -1145,7 +1145,7 @@ onMounted(() => {
 
 .stat.high {
   background: rgba(245, 158, 11, 0.15);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat.total {

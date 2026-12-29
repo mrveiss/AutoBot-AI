@@ -98,11 +98,11 @@ class OptimizedContextMixin:
         before filtering, so passing them on would tell the caller how many facts others hold. The
         metrics object is copied first, because ``query_cache`` hands every reader the same instance.
         """
-        from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked  # lazy: it imports this module
+        from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, one_place_ranked  # lazy: cycle
 
         results, metrics = await self.advanced_search(query, max_results=max_results * VISIBILITY_OVERFETCH)
         kept = await filter_ranked(results, principal, getattr(self.kb, "ownership_manager", None))
-        kept = kept[:max_results]
+        kept = one_place_ranked(kept, max_results)  # #24060
         visible = dataclasses.replace(metrics, documents_considered=len(kept), final_results_count=len(kept))
         return kept, visible
 

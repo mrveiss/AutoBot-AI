@@ -72,7 +72,7 @@ def test_python_dash_m_docstring_must_name_the_modules_own_path(tmp_path: Path) 
     "rel,exempt",
     [
         ("autobot-backend/api/foo_benchmark.py", True),
-        ("autobot-backend/api/api_benchmarks.py", True),
+        ("autobot-backend/knowledge/rag_benchmarks.py", True),
         ("autobot-backend/benchmarks/anything.py", True),
         ("autobot-backend/api/benchmark_utils.py", False),
         ("autobot-backend/api/benchmarks_helper.py", False),
@@ -186,3 +186,9 @@ def test_a_checkout_under_a_benchmarks_directory_does_not_exempt_every_module(tm
     assert [f.file for f in findings] == ["autobot-backend/lib/plain_library.py"]
     assert audit_entry_points.is_benchmark(root / "autobot-backend/benchmarks/x.py", root)
     assert not audit_entry_points.is_benchmark(root / "autobot-backend/lib/plain_library.py", root)
+
+
+def test_the_reply_backfill_is_a_command_of_its_own() -> None:
+    """#22698: a repair that a person runs for named sessions; nothing imports it, and nothing should."""
+    module = audit.REPO_ROOT / "autobot-backend" / "chat_history" / "session_reply_backfill.py"
+    assert audit.is_launched_module(module, audit.derive_launcher_module_path(module), audit.REPO_ROOT)

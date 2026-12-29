@@ -565,7 +565,7 @@ import {
   snapToGrid,
   nextGridline,
 } from './canvasNode';
-import { useFocusTrap, useFocusRestore, useInitialFocus } from '@autobot/ui';
+import { useFocusTrap, useFocusRestore, useInitialFocus, ownValue } from '@autobot/ui';
 import type { CanvasNode, CanvasNodeType, CanvasTab } from './canvasNode';
 import { safeAreaInsets } from '@/utils/safeAreaInsets';
 import {
@@ -678,8 +678,7 @@ const nodeLabels = computed(() => ({
  * own label (the person's or unit's name) in `data.label` (GH#13939).
  */
 function nodeTitle(node: CanvasNode): string {
-  const byType = (nodeLabels.value as Record<string, string | undefined>)[node.type];
-  return byType ?? nodeText(node, 'label');
+  return ownValue(nodeLabels.value, node.type, null) ?? nodeText(node, 'label');
 }
 
 /** Read a string field off a node's untyped `data` bag. */
@@ -735,7 +734,7 @@ function nodeKindLabel(node: CanvasNode): string {
     if (facts) return ruleLabel(matchRule(OWNER_RULES, facts));
   }
   if (node.type === 'org-group') return t('llc.orgChart.canvasGroupKind');
-  return (nodeLabels.value as Record<string, string | undefined>)[node.type] ?? '';
+  return ownValue(nodeLabels.value, node.type, '');
 }
 
 /** The "state" component of a node's accessible name — '' when the node carries none. */
@@ -1512,7 +1511,7 @@ function addVisionNode(type: WorkflowNode['type']) {
     id: genId(),
     type,
     position: { x: 100 + props.nodes.length * 40, y: 100 + props.nodes.length * 30 },
-    data: defaultData[type] || {},
+    data: ownValue(defaultData, type, {}),
     connections: [],
   };
   emit('node-added', node);
@@ -2662,7 +2661,7 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
 .canvas-tab.active { background: var(--bg-tertiary); border-color: var(--color-primary); color: var(--text-primary); }
 
 .branch-labels { display: flex; justify-content: space-between; font-size: var(--text-xs); margin-top: var(--spacing-1); }
-.branch-true { color: var(--color-success); font-weight: 600; }
+.branch-true { color: var(--ok-fg); font-weight: 600; }
 .branch-false { color: var(--alert-text); font-weight: 600; }
 .switch-cases { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .switch-case-row { display: flex; gap: var(--spacing-1); align-items: center; }

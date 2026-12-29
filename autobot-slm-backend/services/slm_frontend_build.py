@@ -39,8 +39,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import AsyncIterator
 
-from autobot_shared.env_utils import env_float, env_int_clamped
-from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
+from autobot_shared.env_utils import env_float, env_float_clamped, env_int_clamped
+from autobot_shared.subprocess_reap import communicate_within, kill_and_reap, sudo_argv_within
 from services.deploy_artifacts import SLM_FRONTEND_BUILD_PREFIX as _BUILD_PREFIX
 from services.deploy_artifacts import SLM_FRONTEND_CURRENT_LINK as _CURRENT_LINK
 from services.deploy_artifacts import SLM_FRONTEND_LEGACY_DIR as _LEGACY_DIR
@@ -63,7 +63,7 @@ _SLM_FRONTEND_DIR = get_release_component_dir("autobot-slm-frontend")
 # Subprocess ceilings. Env-backed rather than magic numbers at the call site:
 # npm ci and a Vite build are the slow steps, and an install with a cold cache
 # or a slower node legitimately needs longer than this default.
-_CHOWN_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_CHOWN_TIMEOUT_SECONDS", 30)
+_CHOWN_TIMEOUT_SECONDS = env_float_clamped("SLM_FRONTEND_CHOWN_TIMEOUT_SECONDS", 30.0, min_v=10.0, positive_finite=True)
 _NPM_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_NPM_TIMEOUT_SECONDS", 300)
 _NGINX_DUMP_TIMEOUT_SECONDS = env_float("SLM_FRONTEND_NGINX_DUMP_TIMEOUT_SECONDS", 15)
 
@@ -400,15 +400,11 @@ def _remove_legacy_dist(root: Path) -> None:
 async def _chown_slm_frontend(frontend_dir: str) -> None:
     """Fix ownership before build — Ansible may have deployed as root (#1624)."""
     proc = await asyncio.create_subprocess_exec(
-        "sudo",
-        "chown",
-        "-R",
-        "autobot:autobot",
-        frontend_dir,
+        *sudo_argv_within(_CHOWN_TIMEOUT_SECONDS, "chown", "-R", "autobot:autobot", frontend_dir),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    await communicate_or_kill(proc, timeout=_CHOWN_TIMEOUT_SECONDS)
+    await communicate_within(proc, timeout=_CHOWN_TIMEOUT_SECONDS)
 
 
 async def _run_npm(argv: list[str], frontend_dir: str, timeout: float) -> tuple[int | None, str]:

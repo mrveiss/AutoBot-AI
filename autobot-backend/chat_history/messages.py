@@ -18,9 +18,10 @@ SKIP_WEBSOCKET_PERSISTENCE_TYPES in backend/type_defs/common.py
 
 import time
 import uuid
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from chat_history.manager_interface import ChatManagerInterface
 from chat_history.message_times import distinct_ordered_times, message_timestamp
 from chat_history.session_lease import SessionLeaseError
 from chat_history.session_merge import MESSAGE_STAMP_FIELD
@@ -28,33 +29,12 @@ from chat_history.session_merge import MESSAGE_STAMP_FIELD
 logger = get_logger(__name__)
 
 
-class MessagesMixin:
+class MessagesMixin(ChatManagerInterface):
     """
     Mixin providing message operations for chat history.
 
-    Requires base class to have:
-    - self.history: list
-    - self.context_manager: ContextWindowManager
-    - self.load_session(): method
-    - self.save_session(): method
-    - self._save_history(): method
-    - self._periodic_memory_check(): method
-    - self._locked_update(), self._update_redis_cache_on_save(): methods (SessionLockMixin / SessionMixin)
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
-
-    if TYPE_CHECKING:  # the host interface this mixin calls, declared like SessionLockMixin does
-
-        async def _locked_update(
-            self,
-            session_id: str,
-            operation: str,
-            mutate: Callable[[Dict[str, Any]], Optional[bool]],
-            *,
-            must_exist: bool = False,
-            after: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None,
-        ) -> Optional[Dict[str, Any]]: ...
-
-        async def _update_redis_cache_on_save(self, session_id: str, chat_data: Dict[str, Any]) -> None: ...
 
     def _build_message_dict(
         self,

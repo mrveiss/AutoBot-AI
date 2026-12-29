@@ -24,6 +24,8 @@
  * fails if either side's field name or vocabulary moves without the other.
  */
 
+import { ownValue } from '@autobot/ui'
+
 /** The field the route nests the VM's state under. */
 export const BROWSER_VM_FIELD = 'browser_vm'
 
@@ -51,7 +53,7 @@ export function readBrowserVmStatus(body: unknown): BrowserUiStatus {
   if (typeof vm !== 'object' || vm === null) return 'unknown'
   const status = (vm as Record<string, unknown>).status
   if (typeof status !== 'string') return 'unknown'
-  return BROWSER_VM_STATUS_MAP[status as BrowserVmStatus] ?? 'unknown'
+  return ownValue(BROWSER_VM_STATUS_MAP, status as BrowserVmStatus, 'unknown')
 }
 
 /** Where fleet membership came from, so a degraded answer is never shown as live. */

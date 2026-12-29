@@ -302,7 +302,6 @@ route:autobot-backend/api/memory.py:DELETE /relations
 route:autobot-backend/api/memory.py:GET /graph
 route:autobot-backend/api/memory.py:GET /search
 route:autobot-backend/api/memory.py:POST /relations
-route:autobot-backend/api/memory_lifecycle.py:GET /lifecycle
 route:autobot-backend/api/merge_conflict_resolution.py:GET /check
 route:autobot-backend/api/merge_conflict_resolution.py:GET /strategies
 route:autobot-backend/api/merge_conflict_resolution.py:POST /analyze

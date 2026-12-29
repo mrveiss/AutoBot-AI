@@ -248,9 +248,9 @@ function formatResult(result: Record<string, unknown>): string {
 .workflow-item:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .wf-status { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--text-xs); }
 .wf-status.pending { background: var(--bg-secondary); color: var(--text-secondary); }
-.wf-status.running { background: var(--color-success-bg); color: var(--color-success); }
-.wf-status.paused { background: var(--color-warning-bg); color: var(--color-warning); }
-.wf-status.completed { background: var(--color-info-bg); color: var(--color-info); }
+.wf-status.running { background: var(--color-success-bg); color: var(--ok-fg); }
+.wf-status.paused { background: var(--color-warning-bg); color: var(--warn-fg); }
+.wf-status.completed { background: var(--color-info-bg); color: var(--info-fg); }
 .wf-status.cancelled { background: var(--color-error-bg); color: var(--alert-text); }
 .wf-info { flex: 1; min-width: 0; }
 .wf-name { display: block; font-size: var(--text-sm); font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -269,10 +269,10 @@ function formatResult(result: Record<string, unknown>): string {
 .header-meta { display: flex; gap: var(--spacing-4); font-size: var(--text-xs); color: var(--text-tertiary); flex-wrap: wrap; }
 .header-meta span { display: flex; align-items: center; gap: var(--spacing-1-5); }
 .phase-badge { padding: var(--spacing-0-5) var(--spacing-2); border-radius: var(--radius-xl); font-weight: 500; background: var(--bg-tertiary); }
-.phase-badge.planning { background: var(--color-info-bg); color: var(--color-info); }
+.phase-badge.planning { background: var(--color-info-bg); color: var(--info-fg); }
 .phase-badge.executing { background: var(--color-primary-bg); color: var(--color-primary); }
-.phase-badge.validating { background: var(--color-warning-bg); color: var(--color-warning); }
-.phase-badge.complete { background: var(--color-success-bg); color: var(--color-success); }
+.phase-badge.validating { background: var(--color-warning-bg); color: var(--warn-fg); }
+.phase-badge.complete { background: var(--color-success-bg); color: var(--ok-fg); }
 .phase-badge.failed { background: var(--color-error-bg); color: var(--alert-text); }
 .service-badge { padding: var(--spacing-0-5) var(--spacing-2); border-radius: var(--radius-xl); background: var(--bg-tertiary); color: var(--text-secondary); font-family: monospace; }
 .header-actions { display: flex; gap: var(--spacing-2-5); align-items: center; }
@@ -324,10 +324,10 @@ function formatResult(result: Record<string, unknown>): string {
 .step-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--spacing-2); }
 .step-desc { font-size: var(--text-sm); font-weight: 500; color: var(--text-primary); }
 .step-status { font-size: var(--text-xs); padding: var(--spacing-0-5) var(--spacing-2); border-radius: var(--radius-xl); background: var(--bg-tertiary); color: var(--text-tertiary); }
-.step-status.completed { background: var(--color-success-bg); color: var(--color-success); }
+.step-status.completed { background: var(--color-success-bg); color: var(--ok-fg); }
 .step-status.failed { background: var(--color-error-bg); color: var(--alert-text); }
 .step-status.executing { background: var(--color-primary-bg); color: var(--color-primary); }
-.step-status.waiting_approval { background: var(--color-warning-bg); color: var(--color-warning); }
+.step-status.waiting_approval { background: var(--color-warning-bg); color: var(--warn-fg); }
 
 .step-command { display: block; padding: var(--spacing-2) var(--spacing-2-5); background: var(--bg-tertiary); border-radius: var(--radius-default); font-size: var(--text-xs); color: var(--text-secondary); margin-bottom: var(--spacing-2); overflow-x: auto; }
 .step-meta { display: flex; gap: var(--spacing-3); font-size: var(--text-xs); color: var(--text-tertiary); }

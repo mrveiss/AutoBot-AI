@@ -72,7 +72,6 @@
               required-capability="vnc"
               include-desktop-vm
               @host-selected="onVncHostSelected"
-              @open-secrets-manager="emit('open-secrets-manager')"
             />
           </div>
         </div>
@@ -109,7 +108,6 @@
           :chat-id="currentSessionId ?? undefined"
           required-capability="ssh"
           @host-selected="onSshHostSelected"
-          @open-secrets-manager="emit('open-secrets-manager')"
         />
         <span v-if="selectedSshHost" class="text-xs text-[var(--aui-color-text-muted)]">
           {{ $t('chat.tabContent.connectedTo', { name: selectedSshHost.name }) }}
@@ -241,7 +239,6 @@ watch(() => props.activeTab, (newTab) => {
 // Define emits to propagate events to parent
 const emit = defineEmits<{
   'tool-call-detected': [toolCall: ToolCall]
-  'open-secrets-manager': []  // Issue #715: Open secrets manager to add hosts
   'vision-send-to-chat': [payload: {
     filename: string
     intent: string

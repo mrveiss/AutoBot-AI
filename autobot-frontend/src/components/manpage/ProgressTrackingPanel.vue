@@ -228,10 +228,10 @@ const recentMessages = computed(() => props.state.messages.slice(-5))
 }
 
 .connection-status .connected {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .connection-status .disconnected {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 </style>

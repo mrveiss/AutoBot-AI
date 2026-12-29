@@ -89,6 +89,11 @@ DISTINCT_CONCEPTS: dict[str, str] = {
         "Shared failed-authentication lockout state for the MCP pre-auth throttle, with an owner-decided "
         "degrade-to-per-process policy documented in the module. A lockout, not a request-rate window."
     ),
+    "autobot-backend/services/worker_call_context.py": (
+        "SlotRateLimiter is the canonical RateLimiter with one override: inside a bridge worker, which has no "
+        "Redis, it answers with the slot the backend already took from the canonical limiter for that call. "
+        "It keeps no window, count or clock of its own."
+    ),
     "autobot-backend/services/workflow_automation/concurrent_limiter.py": (
         "Caps CONCURRENT in-flight workflows (acquire/release), not requests per unit time."
     ),

@@ -44,7 +44,7 @@
         success_msg: "{{ inventory_hostname }} resolves to {{ ansible_host }}"
 
   vars:
-    tls_cert_dir: "{{ lookup('env', 'AUTOBOT_TLS_REMOTE_CERT_DIR') | default('/etc/autobot/certs', true) }}"
+    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
     frontend_tls_enabled: true
     frontend_tls_port: 443
     frontend_tls_cert: "{{ tls_cert_dir }}/server-cert.pem"
@@ -180,26 +180,21 @@
         state: reloaded
         enabled: true
 
-    # #10084: VITE_* is baked into the SPA bundle at BUILD time, so the HTTPS
-    # backend URL must land in the build dir's env (was the wrong dir
-    # /opt/autobot/autobot-vue) and the frontend must be REBUILT (a reload
-    # alone cannot change the already-built bundle). .env.production.local is
-    # Vite's highest-precedence production layer, overriding .env.production.
-    - name: Update frontend build env for HTTPS backend (#10084)
+    # #16258: the web client calls /api and /ws on the origin it was loaded from, and the nginx
+    # site above proxies both, so no backend address is built into it. Earlier versions of this
+    # playbook wrote one into the build env; take that line out again and rebuild. The address
+    # may have changed since, so any https host and port with no path is that line.
+    - name: Remove the backend address an earlier run put into the frontend build env (#16258)
+      become: true
       ansible.builtin.lineinfile:
         path: "{{ autobot.base_dir }}/autobot-frontend/.env.production.local"
-        regexp: '^VITE_API_BASE_URL='
-        line: "VITE_API_BASE_URL=https://{{ backend_host }}:{{ backend_tls_port }}"
-        create: true
-        mode: "0640"
-        owner: autobot
-        group: autobot
-      when: backend_tls_enabled | default(false)
+        regexp: '^VITE_API_BASE_URL=https://[A-Za-z0-9_.:%\[\]-]+:[0-9]+$'
+        state: absent
       notify: rebuild frontend
 
   handlers:
-    # #10084: rebuild the SPA so the new VITE_API_BASE_URL is baked into
-    # dist/. #15603: staged build-then-swap (#15557, #15610's mechanism)
+    # #10084: rebuild the SPA so a changed build env reaches dist/.
+    # #15603: staged build-then-swap (#15557, #15610's mechanism)
     # — a failed rebuild here used to empty the served directory. nginx
     # serves the new build without a restart.
     - name: rebuild frontend
@@ -235,7 +230,7 @@
         success_msg: "{{ inventory_hostname }} resolves to {{ ansible_host }}"
 
   vars:
-    tls_cert_dir: "{{ lookup('env', 'AUTOBOT_TLS_REMOTE_CERT_DIR') | default('/etc/autobot/certs', true) }}"
+    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
     backend_tls_enabled: true
     backend_tls_port: 8443
 
@@ -310,7 +305,7 @@
         success_msg: "{{ inventory_hostname }} resolves to {{ ansible_host }}"
 
   vars:
-    tls_cert_dir: "{{ lookup('env', 'AUTOBOT_TLS_REMOTE_CERT_DIR') | default('/etc/autobot/certs', true) }}"
+    tls_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
     redis_tls_port: 6380
 
   tasks:

@@ -65,12 +65,14 @@ from api.user_management.dependencies import require_org_context
 from api.websockets import NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
 from auth_middleware import get_current_user
 from autobot_shared.embedding_model import failed_search_note
+from autobot_shared.env_utils import truthy
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail, user_facing_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.partial_search import PartialSearch
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import utc_timestamp
 from chat_history.deduplication import parse_message_timestamp, timestamp_sort_key
 from chat_history.message_schema import llm_role, message_text, message_type
@@ -88,6 +90,7 @@ from dependencies import provide_config_manager, provide_knowledge_base
 
 # Import shared exception classes (Issue #292 - Eliminate duplicate code)
 from exceptions import get_exceptions_lazy
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from llm_shared.run_credentials import llm_principal_scope_for
@@ -208,8 +211,7 @@ def _get_message_signature(msg: Dict) -> tuple:
     Previously, streaming messages with same content but different IDs would
     both be kept, causing duplicate "Hello there!" type issues.
 
-    For user messages, use sender + content for deduplication.
-    For assistant messages, use sender + content (truncated) for deduplication.
+    For user and assistant messages, use sender + content (truncated) for deduplication.
     For terminal/system messages, use ID if available, else timestamp + content prefix.
     """
     msg_type = message_type(msg)
@@ -217,16 +219,14 @@ def _get_message_signature(msg: Dict) -> tuple:
     text_content = msg.get("text", "") or msg.get("content", "")
 
     # For USER messages: deduplicate by sender + content
-    if sender == "user":
-        return ("user", text_content[:200])
+    if sender == CategoryDefaults.ROLE_USER:
+        return (CategoryDefaults.ROLE_USER, text_content[:200])
 
-    # Issue #716: For ASSISTANT messages, use content for deduplication
-    # This prevents duplicate messages with same content but different IDs
-    if sender == "assistant":
-        # Use first 300 chars of content - enough to identify unique messages
-        # while handling minor whitespace differences
+    # Issue #716: ASSISTANT messages by content, so one with the same content and another ID is a duplicate
+    if sender == CategoryDefaults.ROLE_ASSISTANT:
+        # The first 300 chars are enough to identify a message, whitespace at its ends aside
         normalized_content = text_content.strip()[:300]
-        return ("assistant", msg_type, normalized_content)
+        return (CategoryDefaults.ROLE_ASSISTANT, msg_type, normalized_content)
 
     # For TERMINAL/SYSTEM messages: use ID if available
     msg_id = msg.get("id") or msg.get("messageId")
@@ -320,9 +320,8 @@ def _process_streaming_groups(merged: List[Dict]) -> List[Dict]:
 # Router Configuration
 # ====================================================================
 
-# Phase 4 (#7590): feature flag — default-off; enable in staging then flip to default-on.
-# Reads env at import time (process restart required to change).
-_CHAT_SSOT_STRICT = config.chat_ssot_strict.lower() == "true"
+# Phase 4 (#7590): feature flag, off by default. Read at import: a change needs a process restart.
+_CHAT_SSOT_STRICT = truthy(config.chat_ssot_strict)
 
 router = APIRouter(tags=["chat"])
 logger = get_logger(__name__)
@@ -403,7 +402,7 @@ def _to_persisted_message(api_data: Dict[str, Any], default_type: str) -> Dict[s
         + sources ← [] (RAG citations; populated elsewhere)
         authorId → authorId (preserved for shared-session attribution, #3282)
     """
-    sender = api_data.get("role") or api_data.get("sender") or "system"
+    sender = api_data.get("role") or api_data.get("sender") or CategoryDefaults.ROLE_SYSTEM
     persisted: Dict[str, Any] = {
         "id": api_data["id"],
         "sender": sender,
@@ -500,10 +499,7 @@ async def _store_and_log_user_message(
 
 
 async def _get_chat_context(chat_history_manager, session_id: str, model_name: str | None) -> List[Dict]:
-    """
-    Get chat context from history with model-aware retrieval.
-
-    Issue #281: Extracted helper for context retrieval.
+    """Get chat context from history with model-aware retrieval (#281).
 
     Args:
         chat_history_manager: Chat history manager instance
@@ -532,10 +528,7 @@ def _build_llm_context(
     chat_history_manager,
     model_name: str | None,
 ) -> List[Dict]:
-    """
-    Build LLM context with model-aware message limits.
-
-    Issue #281: Extracted helper for LLM context building.
+    """Build LLM context with model-aware message limits (#281).
 
     Args:
         chat_context: Chat history context
@@ -635,13 +628,14 @@ async def _generate_ai_response(
             return refusal, None
         if response.error:
             logger.warning("LLM returned error for request %s: %s", request_id, response.error)
-            return {"content": user_error_text(response.error), "role": "assistant"}, None
-        return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
+            return {"content": user_error_text(response.error), "role": CategoryDefaults.ROLE_ASSISTANT}, None
+        metadata = reply_metadata_of(response)
+        return {"content": response.content, "role": CategoryDefaults.ROLE_ASSISTANT, "metadata": metadata}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
         return {
             "content": "I encountered an error processing your message. Please try again.",
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
         }, None
 
 
@@ -669,7 +663,7 @@ async def _store_and_log_ai_response(
     ai_message_data = {
         "id": ai_message_id,
         "content": ai_response.get("content", ""),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "timestamp": utc_timestamp(),
         "metadata": ai_response.get("metadata", {}),
         "session_id": session_id,
@@ -862,7 +856,7 @@ async def process_chat_message(
 
     return ChatMessageData(
         content=ai_response.get("content", ""),
-        role="assistant",
+        role=CategoryDefaults.ROLE_ASSISTANT,
         session_id=session_id,
         message_id=ai_message_id,
         timestamp=utc_timestamp(),
@@ -1863,8 +1857,10 @@ async def _enhance_with_knowledge_base(
     if message.use_knowledge_base and knowledge_base:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            kb_results = await knowledge_base.search(query=message.content, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
-            kb_results = await filter_for_user_id(kb_results, knowledge_base, author_id)  # #16665
+            fetch = 5 * VISIBILITY_OVERFETCH
+            found = await knowledge_base.search(query=message.content, top_k=fetch, filters=RESEARCH_QUARANTINE_FILTER)
+            found = await filter_for_user_id(found, knowledge_base, author_id)  # #16665
+            kb_results = one_place_per_text(found, 5)
             if kb_results:
                 knowledge_sources = kb_results
                 kb_summary = "\n".join([f"- {item.get('content', '')[:300]}..." for item in kb_results[:3]])
@@ -1930,7 +1926,7 @@ async def _generate_ai_stack_chat_response(
 
         return {
             "content": ai_stack_response.get("response", ai_stack_response.get("content", "")),
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
             "metadata": ai_stack_reply_metadata(ai_stack_response, bool(preferences and preferences.include_reasoning)),
         }
 
@@ -1941,7 +1937,7 @@ async def _generate_ai_stack_chat_response(
                 "I apologize, but I'm experiencing technical difficulties with my "
                 "enhanced AI capabilities. Please try again in a moment."
             ),
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
             "metadata": {"source": "fallback", "error": "ai_stack_unavailable"},
         }
 
@@ -1952,7 +1948,7 @@ def _create_basic_chat_response() -> Metadata:
         "content": (
             "Thank you for your message. I'm currently running in basic mode " "without enhanced AI capabilities."
         ),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "metadata": {"source": "basic_chat"},
     }
 
@@ -1987,7 +1983,7 @@ async def _store_ai_stack_ai_response(
     ai_message_data = {
         "id": ai_message_id,
         "content": ai_response.get("content", ""),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "timestamp": utc_timestamp(),
         "metadata": ai_response.get("metadata", {}),
         "session_id": session_id,
@@ -2051,7 +2047,7 @@ async def _execute_ai_stack_chat_pipeline(
 
     return ChatData(
         content=ai_response.get("content", ""),
-        role="assistant",
+        role=CategoryDefaults.ROLE_ASSISTANT,
         session_id=session_id,
         message_id=ai_message_id,
         timestamp=utc_timestamp(),

@@ -23,7 +23,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { fetchDocCategories, fetchCategoryDocs, fetchDocContent, type SystemDoc, type DocCategory } from '@/composables/knowledge/useKnowledgeSystemDocs'
-import { BaseButton, saveTextFile } from '@autobot/ui'
+import { BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -236,7 +236,7 @@ function getDocIcon(type: string): IconName {
     'tutorial': 'graduation-cap',
     'default': 'file'
   }
-  return icons[type] || icons.default
+  return ownValue(icons, type, icons.default)
 }
 
 // Handle deep-link from route query
@@ -616,7 +616,7 @@ onMounted(() => {
 
 .category-header.selected {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .category-header.child {
@@ -702,7 +702,7 @@ onMounted(() => {
   justify-content: center;
   background: var(--bg-secondary);
   border-radius: var(--radius-md);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .doc-info {
@@ -778,7 +778,7 @@ onMounted(() => {
 }
 
 .preview-actions .success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .preview-meta {

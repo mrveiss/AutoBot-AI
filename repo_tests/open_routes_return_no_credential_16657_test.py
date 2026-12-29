@@ -42,12 +42,11 @@ from repo_tests.no_secret_in_response_model_17865_test import (
     _python_files,
     _reached_paths,
 )
-from repo_tests.router_auth_enumerator import (
+from repo_tests.router_auth_enumerator import ROUTE_DECORATORS, auth_vocabulary
+from repo_tests.router_gate_resolution import (
     ACCESSOR_DECISION_METHODS,
     ACCESSOR_NOT_DECISION,
     MAX_DEPENDENCY_HOPS,
-    ROUTE_DECORATORS,
-    auth_vocabulary,
 )
 
 from autobot_shared.testfile_names import is_test_filename

@@ -32,13 +32,10 @@ runs:
         set -o pipefail
         export PYTHONPATH="$PWD:$PWD/autobot-backend:${PYTHONPATH:-}"
         mkdir -p data logs static config
-        if ! python scripts/audit_api_wiring.py --dump-openapi openapi.raw.json; then
+        if ! python scripts/audit_api_wiring.py --dump-openapi openapi.json --no-websocket-paths; then
           echo "::error::Backend app.openapi() build failed — cannot regenerate types (see startup-import-smoke)."
           exit 1
         fi
-        # Strip the audit-only x-websocket-paths extension so the schema matches
-        # exactly what verify-generated-types diffs against.
-        python -c "import json; s=json.load(open('openapi.raw.json')); s.pop('x-websocket-paths', None); json.dump(s, open('openapi.json','w'))"
 
     - name: Set up Node.js
       uses: actions/setup-node@v7
@@ -96,22 +93,12 @@ runs:
         set -o pipefail
         mkdir -p data logs static config autobot-slm-backend/data
         export PYTHONPATH="$PWD:$PWD/autobot-slm-backend:${PYTHONPATH:-}"
-        if ! .venv-slm/bin/python scripts/audit_api_wiring.py --dump-slm-openapi slm_openapi.raw.json; then
+        # The dumper writes the file `npm run gen:types:openapi` produces locally, so the two cannot disagree.
+        if ! .venv-slm/bin/python scripts/audit_api_wiring.py \
+          --dump-slm-openapi autobot-slm-frontend/openapi.json --no-websocket-paths; then
           echo "::error::SLM backend app.openapi() build failed — cannot regenerate types (see startup-import-smoke)."
           exit 1
         fi
-        # Same recipe as verify-generated-types-slm: strip the audit-only
-        # x-websocket-paths extension and write with the exact formatting
-        # (indent=2, sort_keys, trailing newline) `npm run gen:types:openapi`
-        # produces locally, so the two can never disagree on the diff.
-        .venv-slm/bin/python -c "
-        import json
-        s = json.load(open('slm_openapi.raw.json'))
-        s.pop('x-websocket-paths', None)
-        with open('autobot-slm-frontend/openapi.json', 'w', encoding='utf-8') as f:
-            json.dump(s, f, indent=2, sort_keys=True, ensure_ascii=False)
-            f.write('\n')
-        "
 
     - name: Install SLM frontend dependencies
       shell: bash
@@ -126,7 +113,7 @@ runs:
     - name: Report drift with the command that fixes it (#15362)
       shell: bash
       run: |
-        rm -f openapi.raw.json openapi.json slm_openapi.raw.json
+        rm -f openapi.json
         rm -rf .venv-slm
         GENERATED="autobot-frontend/src/types/generated/api.ts
           autobot-frontend/src/types/_generated/workflow.ts

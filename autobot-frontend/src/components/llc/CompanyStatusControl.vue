@@ -66,7 +66,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseButton, BaseModal, type BadgeVariant, type ButtonVariant } from '@autobot/ui'
+import { BaseBadge, BaseButton, BaseModal, type BadgeVariant, type ButtonVariant, ownValue } from '@autobot/ui'
 import {
   useCompanyStatusApi,
   transitionsFor,
@@ -99,7 +99,7 @@ const BADGE_VARIANTS: Record<CompanyStatus, BadgeVariant> = {
   offboarding: 'warning',
   archived: 'error',
 }
-const badgeVariant = computed<BadgeVariant>(() => BADGE_VARIANTS[status.value] ?? 'neutral')
+const badgeVariant = computed<BadgeVariant>(() => ownValue(BADGE_VARIANTS, status.value, 'neutral'))
 
 function actionVariant(action: CompanyStatusAction): ButtonVariant {
   if (action === 'activate') return 'primary'
@@ -158,7 +158,7 @@ async function apply(action: CompanyStatusAction): Promise<void> {
   flex-basis: 100%;
   margin: 0;
   font-size: var(--text-xs);
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .company-status-confirm {

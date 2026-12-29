@@ -29,6 +29,12 @@ const TEXT_PAIRS = [
   ['--aui-color-text-muted', '--aui-input-bg'],
   ['--aui-color-error-text', '--aui-color-surface'],
   ['--aui-color-error-text', '--aui-color-surface-raised'],
+  ['--aui-color-success-text', '--aui-color-surface'],
+  ['--aui-color-success-text', '--aui-color-surface-raised'],
+  ['--aui-color-warning-text', '--aui-color-surface'],
+  ['--aui-color-warning-text', '--aui-color-surface-raised'],
+  ['--aui-color-info-text', '--aui-color-surface'],
+  ['--aui-color-info-text', '--aui-color-surface-raised'],
   ['--aui-color-primary-contrast', '--aui-color-primary'],
   ['--aui-color-error-contrast', '--aui-color-error-solid'],
   ['--aui-color-text-inverse', '--aui-color-text'],
@@ -76,6 +82,57 @@ describe('the kit under the tokens of both apps (#14778, #14779)', () => {
 describe('error words use the readable error colour, not the status fill', () => {
   it.each(Object.entries(SOURCES))('%s', (_file, source) => {
     expect(source).not.toMatch(/[\s;{]color:\s*var\(--aui-color-error\)/)
+  })
+})
+
+/** *share* of *colour* over *ground*, as `color-mix(in srgb, …)` paints it. */
+function tint(colour: string, ground: string, share: number): string {
+  const [a, b] = [channels(colour), channels(ground)]
+  return `#${a.map((c, i) => Math.round((c * share + b[i] * (1 - share)) * 255).toString(16).padStart(2, '0')).join('')}`
+}
+
+describe('the words of an alert and a badge are readable on their own tint (#24016)', () => {
+  const STATUSES = ['success', 'warning', 'error', 'info']
+  /** The declarations of the rules whose selector ends in *selector*. */
+  const rule = (name: string, selector: string): string =>
+    [...SOURCES[`../${name}.vue`].matchAll(new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join('')
+  /** The share of the status colour in the background of the rule. */
+  const share = (name: string, selector: string): number =>
+    Number(/background-color:\s*color-mix\(in srgb, var\(--aui-\w+-color\) (\d+)%/.exec(rule(name, selector))?.[1]) / 100
+
+  it.each(STATUSES)('%s takes them from its own readable colour', (status) => {
+    // the error rule of the alert is shared with the critical one, which ends its selector
+    const alert = status === 'error' ? '.aui-alert--critical' : `.aui-alert--${status}`
+    expect(rule('BaseAlert', alert)).toContain(`--aui-alert-text: var(--aui-color-${status}-text);`)
+    expect(rule('BaseBadge', `.aui-badge--${status}`)).toContain(`--aui-badge-text: var(--aui-color-${status}-text);`)
+  })
+
+  it('uses them for the words', () => {
+    expect(rule('BaseAlert', '.aui-alert')).toContain('\n  color: var(--aui-alert-text);')
+    expect(rule('BaseBadge', '.aui-badge--subtle')).toContain('\n  color: var(--aui-badge-text);')
+    expect(rule('BaseBadge', '.aui-badge--outline')).toContain('\n  color: var(--aui-badge-text);')
+  })
+
+  describe.each(CASES)('$app, $theme', ({ app, attributes }) => {
+    const resolve = tokenResolver(app, attributes)
+    it.each(STATUSES)('%s', (status) => {
+      const [fill, words] = [`--aui-color-${status}`, `--aui-color-${status}-text`].map(resolve)
+      for (const part of [share('BaseAlert', '.aui-alert'), share('BaseBadge', '.aui-badge--subtle')]) {
+        for (const surface of ['--aui-color-surface', '--aui-color-surface-raised', '--aui-color-surface-sunken']) {
+          expect(contrast(words, tint(fill, resolve(surface), part)), `${part} on ${surface}`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+
+    it('critical, whose words are mixed with the plain text colour', () => {
+      const mixed = /[^-]color: color-mix\(in srgb, var\(--aui-alert-text\) (\d+)%, var\(--aui-color-text\)\)/
+      const part = Number(mixed.exec(rule('BaseAlert', '.aui-alert--critical'))?.[1]) / 100
+      const words = tint(resolve('--aui-color-error-text'), resolve('--aui-color-text'), part)
+      for (const surface of ['--aui-color-surface', '--aui-color-surface-raised', '--aui-color-surface-sunken']) {
+        const ground = tint(resolve('--aui-color-error'), resolve(surface), share('BaseAlert', '.aui-alert'))
+        expect(contrast(words, ground), surface).toBeGreaterThanOrEqual(4.5)
+      }
+    })
   })
 })
 

@@ -272,6 +272,26 @@ class TestConnectorSchedulerRedis:
         assert "c1" in new_scheduler._tasks
         assert "c2" in new_scheduler._tasks
 
+    async def test_reconcile_restarts_a_task_whose_interval_changed(self):
+        """#24171: an edit on another worker changes the stored interval; the leader's task follows it."""
+        key = _SCHEDULE_PREFIX + "c1"
+        store = {key: json.dumps({"connector_id": "c1", "interval_seconds": 300})}
+        mock_redis, _ = _make_redis_mock(store)
+
+        with patch("knowledge.connectors.scheduler.get_async_redis_client", return_value=mock_redis):
+            scheduler = ConnectorScheduler()
+            await scheduler._reconcile_schedules()
+            first = scheduler._tasks["c1"]
+            await scheduler._reconcile_schedules()
+            unchanged = scheduler._tasks["c1"]
+            store[key] = json.dumps({"connector_id": "c1", "interval_seconds": 60})
+            await scheduler._reconcile_schedules()
+            second = scheduler._tasks["c1"]
+            await scheduler.stop_all()
+
+        assert unchanged is first and second is not first and first.done()
+        assert scheduler._intervals["c1"] == 60
+
     async def test_reconcile_walks_the_keyspace_with_a_bounded_count(self):
         """#18999: one SCAN walk per tick at REDIS_SCAN_COUNT, not redis-py's default 10-key pages."""
         from autobot_shared.redis_scan import REDIS_SCAN_COUNT

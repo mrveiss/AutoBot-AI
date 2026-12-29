@@ -17,6 +17,8 @@ from agent_loop.search.registry import SearchProviderRegistry
 class _StubProvider(WebSearchProvider):
     """Configurable stub: available flag, fixed results, or raises."""
 
+    filters_adult_content = True
+
     def __init__(self, name: str, *, available: bool = True, results=None, raises: bool = False) -> None:
         super().__init__()
         self.provider_name = name

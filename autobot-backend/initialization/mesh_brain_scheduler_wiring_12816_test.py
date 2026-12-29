@@ -29,6 +29,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+_REEMBED_START = "initialization.lifespan.start_mesh_reembed_consumer"  # its own tests cover it (#20535)
+
 
 @pytest.fixture
 def app():
@@ -40,12 +42,13 @@ async def _run_init(app, enabled: bool, scheduler: MagicMock | None = None):
 
     scheduler = scheduler or MagicMock(start=AsyncMock(), stop=AsyncMock())
     cfg = SimpleNamespace(misc=SimpleNamespace(mesh_brain_scheduler_enabled=enabled))
-    with patch("autobot_shared.ssot_config.config", cfg):
+    with patch("autobot_shared.ssot_config.config", cfg), patch(_REEMBED_START, new=AsyncMock()) as reembed:
         with patch.dict(
             "sys.modules",
             {"services.mesh_brain.scheduler": MagicMock(MeshBrainScheduler=lambda: scheduler)},
         ):
             await _init_mesh_brain_scheduler(app)
+    reembed.assert_awaited_once_with(app)  # started whatever the scheduler's flag says
     return scheduler
 
 
@@ -76,7 +79,7 @@ class TestFlagGating:
 
         cfg = SimpleNamespace(misc=SimpleNamespace(mesh_brain_scheduler_enabled=True))
         boom = MagicMock(start=AsyncMock(side_effect=RuntimeError("boom")), stop=AsyncMock())
-        with patch("autobot_shared.ssot_config.config", cfg):
+        with patch("autobot_shared.ssot_config.config", cfg), patch(_REEMBED_START, new=AsyncMock()):
             with patch.dict(
                 "sys.modules",
                 {"services.mesh_brain.scheduler": MagicMock(MeshBrainScheduler=lambda: boom)},

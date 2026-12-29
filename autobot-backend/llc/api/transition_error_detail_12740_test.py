@@ -129,6 +129,7 @@ _ROUTE_REFUSALS = [
     ("work_items.py", "handoff_to_agent", "HandoffNotAuthorized", 403),
     ("work_items.py", "handoff_to_agent", "ValueError", 404),
     ("work_items.py", "handoff_to_human", "HandoffNotAllowed", 403),
+    ("work_items.py", "handoff_to_human", "InvalidTransition", 409),
     ("work_items.py", "handoff_to_human", "ValueError", 404),
     ("work_items.py", "review_approve", "HandoffNotAllowed", 403),
     ("work_items.py", "review_approve", "InvalidTransition", 409),

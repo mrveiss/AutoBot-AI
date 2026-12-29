@@ -12,8 +12,16 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 #: The ONE default for ``AUTOBOT_MESH_REEMBED_INTERVAL_S`` (#21102): seconds between drain passes.
 REEMBED_INTERVAL_DEFAULT_S = 30
 
+#: What the consumer accepts of each setting; it clamps to these (#21781). An interval, a batch or a lease of 0 would
+#: stop the drain for good.
+REEMBED_INTERVAL_BOUNDS_S = (1, 3600)
+REEMBED_BATCH_BOUNDS = (1, 10000)
+REEMBED_MAX_ATTEMPTS_BOUNDS = (1, 20)
+
 #: How many drain intervals the leader lease lives when ``AUTOBOT_MESH_REEMBED_LEASE_TTL_MS`` is unset.
 REEMBED_LEASE_INTERVALS = 4
+#: And the fewest it lives when it is set: with less, it could end before the holder comes to refresh it (#21781).
+REEMBED_LEASE_MIN_INTERVALS = 2
 
 
 def reembed_lease_ttl_default_ms(interval_s: int) -> int:
@@ -25,6 +33,15 @@ def reembed_lease_ttl_default_ms(interval_s: int) -> int:
     return interval_s * REEMBED_LEASE_INTERVALS * 1000
 
 
+def reembed_lease_ttl_min_ms(interval_s: int) -> int:
+    """The shortest lifetime the consumer gives its lease at this interval, in ms."""
+    return interval_s * REEMBED_LEASE_MIN_INTERVALS * 1000
+
+
+#: Up to the lifetime that follows from the longest interval, so that the default is always within the bounds.
+REEMBED_LEASE_TTL_BOUNDS_MS = (1000, reembed_lease_ttl_default_ms(REEMBED_INTERVAL_BOUNDS_S[1]))
+
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_MESH_REEMBED_LEASE_TTL_MS",
@@ -32,10 +49,10 @@ register_env_var(
         default=reembed_lease_ttl_default_ms(REEMBED_INTERVAL_DEFAULT_S),
         description=(
             "Lifetime of the mesh re-embed leader lease; must exceed the drain interval plus the time one "
-            "item takes, since the drain refreshes it per item. Unset: four drain intervals."
+            "item takes, since the drain refreshes it per item. Unset: four drain intervals; never less than two."
         ),
         component="mesh",
-        range=(1000, 3600000),
+        range=REEMBED_LEASE_TTL_BOUNDS_MS,
     )
 )
 
@@ -60,7 +77,7 @@ register_env_var(
         default=REEMBED_INTERVAL_DEFAULT_S,
         description="Seconds between drain passes of mesh:reembed_queue by the lease-holding worker.",
         component="mesh",
-        range=(1, 3600),
+        range=REEMBED_INTERVAL_BOUNDS_S,
     )
 )
 register_env_var(
@@ -70,7 +87,7 @@ register_env_var(
         default=100,
         description="Maximum items taken from mesh:reembed_queue in one drain pass.",
         component="mesh",
-        range=(1, 10000),
+        range=REEMBED_BATCH_BOUNDS,
     )
 )
 register_env_var(
@@ -82,6 +99,6 @@ register_env_var(
             "Attempts per mesh:reembed_queue item before it is moved to the mesh:reembed_dead dead-letter list."
         ),
         component="mesh",
-        range=(1, 20),
+        range=REEMBED_MAX_ATTEMPTS_BOUNDS,
     )
 )

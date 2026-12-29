@@ -29,6 +29,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from config import config_manager
 from services.config_manager_writer import merge_nested_and_save
+from services.config_revision_service import redact_secrets
 from services.config_service import ConfigService
 from type_defs.common import Metadata
 
@@ -125,8 +126,8 @@ async def update_developer_config(config: dict):
     current_config = merge_nested_and_save(config_manager, "developer", config)
     ConfigService.clear_cache()
 
-    logger.info("Developer configuration updated: %s", config)
-    return {"status": "success", "config": current_config}
+    logger.info("Developer configuration updated: %s", sorted(config))  # names only, never a value
+    return {"status": "success", "config": redact_secrets(current_config)}
 
 
 @router.get("/system-info", response_model=DeveloperSystemInfoResponse)
@@ -144,9 +145,9 @@ async def get_system_info(request: Request):
 
     return {
         "config_loaded": bool(config_manager.to_dict()),
-        "backend_config": config_manager.get_backend_config(),
-        "redis_config": config_manager.get_redis_config(),
-        "llm_config": config_manager.get_nested("llm_config", {}),
+        "backend_config": redact_secrets(config_manager.get_backend_config()),
+        "redis_config": redact_secrets(config_manager.get_redis_config()),
+        "llm_config": redact_secrets(config_manager.get_nested("llm_config", {})),
         "available_routers": (await runtime_endpoint_view(request.app))["routers"],
     }
 

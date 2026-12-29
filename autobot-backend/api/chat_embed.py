@@ -38,6 +38,7 @@ from pydantic import BaseModel
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
+from autobot_shared.ssot_constants import CategoryDefaults
 from security.chat_message_safety import scan_chat_message
 
 logger = get_logger(__name__)
@@ -159,7 +160,7 @@ async def _stream_embed(llm_service: Any, message: str):
                 data = json.dumps({"content": chunk.get("content", "")})
                 yield f"data: {data}\n\n"
         else:
-            response = await llm_service.chat(messages=[{"role": "user", "content": message}])
+            response = await llm_service.chat(messages=[{"role": CategoryDefaults.ROLE_USER, "content": message}])
             content = response.content if not response.error else "Sorry, something went wrong."
             data = json.dumps({"content": content})
             yield f"data: {data}\n\n"
@@ -233,7 +234,7 @@ async def embed_message(
         )
 
     try:
-        response = await llm_service.chat(messages=[{"role": "user", "content": message}])
+        response = await llm_service.chat(messages=[{"role": CategoryDefaults.ROLE_USER, "content": message}])
         content = response.content if not response.error else "Sorry, something went wrong. Please try again."
     except Exception as exc:
         logger.error("embed message error: %s", exc)

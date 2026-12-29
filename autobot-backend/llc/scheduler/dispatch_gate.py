@@ -17,7 +17,7 @@ resolved to its node before either is read.
 import uuid
 from typing import Any, Optional
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +25,9 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import delete_if_value, set_if_value
+from autobot_shared.user_management.organization_service import organization_is_on
 from models.agent_org import AgentOrgNode
+from user_management.models.organization import Organization
 
 from ..adapters import get_adapter
 from ..adapters.subprocess_base import is_subprocess_adapter
@@ -168,6 +170,16 @@ async def _pause_flag_reason(slug: Optional[str], company_id: Optional[Any]) -> 
     return None
 
 
+async def _organization_off_reason(session: AsyncSession, company_id: Any) -> Optional[str]:
+    """A deactivated or deleted organization, or one that is not there, runs nobody (#24103).
+
+    Its agents keep their own settings, so they go on when the organization is turned on again.
+    """
+    query = select(and_(*organization_is_on(Organization))).where(Organization.id == as_uuid(company_id))
+    on = (await session.execute(query)).scalar_one_or_none()
+    return None if on is True else "organization is deactivated or deleted"
+
+
 async def dispatch_block_reason(
     session: AsyncSession,
     agent_id: str,
@@ -190,6 +202,8 @@ async def dispatch_block_reason(
     if reason is None and not deliberate_only and not company_id:
         return "agent has no company, so its budget cannot be read"
     if reason is None and not deliberate_only:
+        reason = await _organization_off_reason(session, company_id)
+    if reason is None and not deliberate_only:
         _, over_limit, _ = await get_budget_service().check_budget(session, agent_id, str(company_id))
         reason = BUDGET_EXHAUSTED if over_limit else None
     return reason
@@ -207,9 +221,12 @@ async def agent_ref_block_reason(
     row = await resolve_agent(session, company_uuid, agent_ref) if agent_ref and company_uuid else None
     if row is None and agent_ref and not deliberate_only:
         return "assigned agent was not found in this company"
-    if row is None:  # no agent to judge: only the flags remain
+    if row is None:  # no agent to judge: the flags and the organization remain
         slug = str(agent_ref) if agent_ref else None
-        return await _pause_flag_reason(slug, None if deliberate_only else company_id)
+        reason = await _pause_flag_reason(slug, None if deliberate_only else company_id)
+        if reason is None and company_id and not deliberate_only:
+            reason = await _organization_off_reason(session, company_id)
+        return reason
     return await dispatch_block_reason(session, row[0], company_id, row[1], deliberate_only=deliberate_only)
 
 

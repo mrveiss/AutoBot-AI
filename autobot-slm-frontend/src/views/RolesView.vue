@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BaseAlert, BaseModal, HttpError, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, HttpError, createLogger, ownValue } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -102,11 +102,12 @@ const nodeStatusSummary = computed(() => {
 })
 const healthClass = computed(() => {
   if (!fleetHealth.value) return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
-  return {
+  const classes = {
     healthy: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg',
     degraded: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
     critical: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
-  }[fleetHealth.value.health] ?? 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+  }
+  return ownValue(classes, fleetHealth.value.health, 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg')
 })
 
 /**

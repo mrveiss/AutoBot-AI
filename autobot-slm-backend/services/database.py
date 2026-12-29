@@ -14,6 +14,7 @@ import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from autobot_shared.audit_chain_writer import require_chain_key
@@ -251,8 +252,10 @@ class DatabaseService:
             try:
                 yield session
                 await session.commit()
-            except Exception:
-                logger.exception("Database session error, rolling back")
+            except Exception as exc:
+                # A route's 4xx refusal passes through here: it is an answer, not a database error.
+                if not (isinstance(exc, HTTPException) and exc.status_code < 500):
+                    logger.exception("Database session error, rolling back")
                 await session.rollback()
                 raise
 

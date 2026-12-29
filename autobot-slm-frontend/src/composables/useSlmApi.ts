@@ -73,6 +73,7 @@ import type {
   MonitoringSystemHealth,
   DashboardOverview,
   LogsResponse,
+  AppLogServicesResponse,
   AppLogsResponse,
   BlueGreenDeploymentApi,
   BlueGreenCreate,
@@ -312,8 +313,8 @@ export function useSlmApi() {
   }
 
   // Backups
-  async function getBackups(): Promise<Backup[]> {
-    const response = await client.get<BackupsResponse>('/stateful/backups')
+  async function getBackups(params: { service_type?: string; status?: string } = {}): Promise<Backup[]> {
+    const response = await client.get<BackupsResponse>('/stateful/backups', { params })
     return response.data.backups
   }
 
@@ -768,20 +769,17 @@ export function useSlmApi() {
     q?: string
     page?: number
     per_page?: number
-    mcp_instance?: string
   }): Promise<AppLogsResponse> {
     const params = new URLSearchParams()
-    params.append('node_id', options.node_id)
-    params.append('service', options.service)
-    if (options.severity) params.append('severity', options.severity)
-    if (options.hours) params.append('hours', options.hours.toString())
-    if (options.q) params.append('q', options.q)
-    if (options.page) params.append('page', options.page.toString())
-    if (options.per_page) params.append('per_page', options.per_page.toString())
-    if (options.mcp_instance) params.append('mcp_instance', options.mcp_instance)
-    const response = await client.get<AppLogsResponse>(
-      `/monitoring/app-logs?${params.toString()}`
-    )
+    for (const [name, value] of Object.entries(options)) if (value) params.append(name, String(value))
+    const response = await client.get<AppLogsResponse>(`/monitoring/app-logs?${params}`)
+    return response.data
+  }
+
+  /** The services of a node whose application log can be read (#22159). */
+  async function getAppLogServices(nodeId: string): Promise<AppLogServicesResponse> {
+    const params = new URLSearchParams({ node_id: nodeId })
+    const response = await client.get<AppLogServicesResponse>(`/monitoring/app-logs/services?${params}`)
     return response.data
   }
 
@@ -1326,6 +1324,7 @@ export function useSlmApi() {
     getMonitoringDashboard,
     getMonitoringLogs,
     getAppLogs,
+    getAppLogServices,
     getErrorSummary,
     // Blue-Green Deployments (Issue #726)
     getBlueGreenDeployments,

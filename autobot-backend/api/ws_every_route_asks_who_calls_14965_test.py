@@ -61,8 +61,8 @@ _PUBLIC = {
     ("api.startup", "/ws"): "shows how far the start has come, before anyone can log in; its page twin is public too",
 }
 
-#: Builds sockets on a router that no registry mounts, so nobody can reach them (#24122).
-_NOT_MOUNTED = {"utils.operation_timeout_integration": 1}
+#: Module -> how many sockets it builds on a router that no registry mounts, so nobody can reach them. None today.
+_NOT_MOUNTED: dict[str, int] = {}
 
 
 def _sockets_in(source: str) -> int:
@@ -222,9 +222,22 @@ async def test_a_shipped_route_that_loses_its_check_is_seen(asked, monkeypatch) 
     (route,) = _socket_routes(process_management.router)
     assert await _refused_for_want_of_a_login(route, asked)
     service.get_process_status.assert_not_awaited()
-    monkeypatch.setattr(process_management, "enforce_ws_authentication", AsyncMock(return_value={"username": "x"}))
+    monkeypatch.setattr(process_management, "enforce_ws_admin", AsyncMock(return_value=True))
     assert not await _refused_for_want_of_a_login(route, asked)
     service.get_process_status.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_process_log_refuses_a_login_that_is_no_administrator(asked, monkeypatch) -> None:
+    """#24129: the socket asks for the same right as the routes beside it."""
+    from api import process_management
+
+    service = MagicMock(get_process_status=AsyncMock(return_value=None))
+    monkeypatch.setattr(process_management, "_process_svc", service)
+    asked.return_value = {"username": "someone", "role": "user"}
+    (route,) = _socket_routes(process_management.router)
+    assert await _refused_for_want_of_a_login(route, asked)
+    service.get_process_status.assert_not_awaited()
 
 
 @pytest.mark.asyncio

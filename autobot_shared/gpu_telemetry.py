@@ -270,17 +270,22 @@ def parse_rocm_smi_json(output: str) -> List[Dict[str, Any]]:
     return [_rocm_device(index, card) for index, card in cards]
 
 
-def sysfs_gpu_vendors(drm_root: Path = Path("/sys/class/drm")) -> List[str]:
-    """The PCI vendor id of every DRM card sysfs shows -- presence without a vendor tool."""
+def sysfs_pci_vendors(class_root: Path, device: str) -> List[str]:
+    """The PCI vendor id of every ``<device>N`` that sysfs lists under *class_root* (#22160)."""
     vendors = []
     try:
-        for card in sorted(drm_root.iterdir()):
-            vendor_file = card / "device" / "vendor"
-            if _DRM_CARD.fullmatch(card.name) and vendor_file.is_file():
+        for entry in sorted(class_root.iterdir()):
+            vendor_file = entry / "device" / "vendor"
+            if re.fullmatch(rf"{device}\d+", entry.name) and vendor_file.is_file():
                 vendors.append(vendor_file.read_text(encoding="utf-8").strip())
     except OSError as exc:
-        logger.debug("sysfs DRM scan failed: %s", exc)
+        logger.debug("sysfs scan of %s failed: %s", class_root.name, exc)
     return vendors
+
+
+def sysfs_gpu_vendors(drm_root: Path = Path("/sys/class/drm")) -> List[str]:
+    """The PCI vendor id of every DRM card sysfs shows -- presence without a vendor tool."""
+    return sysfs_pci_vendors(drm_root, "card")
 
 
 def _unmonitored(device_type: str) -> Dict[str, Any]:

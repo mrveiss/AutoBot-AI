@@ -17,7 +17,7 @@ import os
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
-from knowledge.backup_embeddings import EXPORT_BATCH_SIZE
+from knowledge.backup_embeddings import EXPORT_BATCH_SIZE, has_embedding
 
 logger = get_logger(__name__)
 
@@ -64,7 +64,7 @@ async def _batch_text(kb, batch: List[Dict[str, Any]], with_vectors: bool, first
             logger.warning("Could not retrieve the embeddings of %d facts: %s", len(batch), e)
     merged = [{**fact, **vectors.get(fact.get("fact_id"), {})} for fact in batch]
     text = await asyncio.to_thread(lambda: ",\n".join(json.dumps(f, ensure_ascii=False) for f in merged))
-    return ("\n" if first else ",\n") + text, sum("embedding" in fact for fact in merged)
+    return ("\n" if first else ",\n") + text, sum(has_embedding(fact) for fact in merged)
 
 
 async def write_backup(kb, backup_file: str, backup_data: Dict[str, Any], compression: bool) -> int:

@@ -187,7 +187,7 @@ def test_the_image_and_ansible_copy_the_base_ruleset_to_a_place_that_is_read() -
 
     assert f"COPY {SOURCE_RULESET} /app/autobot-backend/config/permission_rules.yaml" in dockerfile
     assert copy["src"] == f"{{{{ code_source_dir }}}}/{SOURCE_RULESET}"
-    assert copy["dest"] == "{{ backend_install_dir | dirname }}/config/permission_rules.yaml"
+    assert copy["dest"] == "{{ backend_config_home }}/permission_rules.yaml"
 
 
 def test_provisioning_and_the_builtin_update_both_apply_the_copy() -> None:

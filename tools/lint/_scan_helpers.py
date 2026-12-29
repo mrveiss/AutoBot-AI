@@ -205,6 +205,18 @@ def tracked_paths(repo_root: Path, *patterns: str, exclude: Sequence[str] = ()) 
     return _ls_files(repo_root, [*patterns, *excludes], " ".join(patterns) or "<all>")
 
 
+def tracked_paths_if_any(repo_root: Path, *patterns: str) -> List[str]:
+    """:func:`tracked_paths` for a question that "nothing" answers: does this pattern match, is this tree empty?
+
+    A function of its own and not an option (#15926), so that a sweep never loses the refusal of an empty listing
+    by leaving something out. A git failure still raises.
+    """
+    try:
+        return tracked_paths(repo_root, *patterns)
+    except EmptyEnumeration:
+        return []
+
+
 def tracked_modes(repo_root: Path, *patterns: str) -> List[Tuple[str, str]]:
     """``(mode, path)`` for each tracked path matching *patterns* (``git ls-files -s``).
 
@@ -220,28 +232,26 @@ def _ls_files(repo_root: Path, git_args: Sequence[str], described: str) -> List[
     """The one ``git ls-files`` call: cwd-anchored, scrubbed env, never empty.
 
     Raises :class:`GitEnumerationFailed` on a non-zero exit and
-    :class:`EmptyEnumeration` on an empty listing. Lines come back with
-    backslashes normalised to ``/``; ``-s`` lines keep their ``mode sha stage\t``
-    prefix for the caller to split.
+    :class:`EmptyEnumeration` on an empty listing. Names come back unchanged;
+    ``-s`` entries keep their ``mode sha stage\t`` prefix for the caller to split.
     """
     result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files", *git_args],
+        ["git", "ls-files", "-z", *git_args],  # NUL-separated: every name comes back as it is, never quoted
         cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+        capture_output=True,  # as bytes: text mode turns a carriage return in a name into a newline
         check=False,
         env=scrubbed_git_env(),
     )
     if result.returncode != 0:
-        raise GitEnumerationFailed(f"git ls-files {described} failed in {repo_root}: {result.stderr.strip()}")
-    lines = [line.replace("\\", "/") for line in result.stdout.splitlines() if line.strip()]
-    if not lines:
+        reason = result.stderr.decode("utf-8", "replace").strip()
+        raise GitEnumerationFailed(f"git ls-files {described} failed in {repo_root}: {reason}")
+    entries = [entry for entry in result.stdout.decode("utf-8", "surrogateescape").split("\0") if entry]
+    if not entries:
         raise EmptyEnumeration(
             f"git ls-files {described} listed nothing in {repo_root} — refusing to "
             "report an empty enumeration as a clean tree."
         )
-    return lines
+    return entries
 
 
 def enforce_reach(reached: int, floor: int, *, hook: str, full_repo: bool, unit: str = "file(s)") -> int:

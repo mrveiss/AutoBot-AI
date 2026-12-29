@@ -453,7 +453,7 @@ function selectIcon(icon: string): void {
 
 .alert-success {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
   border: 1px solid var(--color-success-border);
 }
 
@@ -483,7 +483,7 @@ function selectIcon(icon: string): void {
 .path-value {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* Form Groups */
@@ -558,7 +558,7 @@ function selectIcon(icon: string): void {
 
 .icon-option:hover {
   border-color: var(--color-info);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .icon-option.selected {

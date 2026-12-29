@@ -15,6 +15,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from constants.ttl_constants import TTL_1_HOUR
 from utils.line_index import LineIndex  # #12884
 
@@ -62,7 +63,7 @@ class APIMetrics:
     auth_pattern_consistency: float
 
 
-class APIConsistencyAnalyzer:
+class APIConsistencyAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes API endpoints for consistency and best practices"""
 
     def __init__(self, redis_client=None):
@@ -117,13 +118,6 @@ class APIConsistencyAnalyzer:
             self._compiled_framework_patterns[framework] = compiled_list
 
         logger.info("API Consistency Analyzer initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_api_consistency(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """Analyze API endpoints for consistency"""

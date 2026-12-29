@@ -7,8 +7,10 @@ edge (secret lookup, coordinator read, audit emit).
 """
 
 import json
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -19,6 +21,8 @@ from api import integration_credential_ref as ref_module
 from api.envelope_secrets import get_coordinator, principal
 from api.integration_credential_headers import HEADER_CREDENTIAL_REF, INTEGRATION_SCOPE_PREFIX, KIND_CICD, KIND_CLOUD
 from auth_middleware import check_admin_permission
+from autobot_shared.testfile_names import is_test_filename
+from integrations import cicd_integration, cloud_integration
 from llc.deps import get_session
 from models.secret import Secret
 from services.envelope_secrets_service import SecretAccessError
@@ -29,6 +33,10 @@ MY_COMPANY = "company-mine"
 OTHER_COMPANY = "company-other"
 REF = "ci-credentials"
 CICD_JSON = {"username": "u", "password": "p"}
+HOST = "ci.invalid"
+STORED_CICD = {**CICD_JSON, ref_module.ALLOWED_HOST_FIELD: HOST}
+#: The real factories, taken before the harness replaces them.
+REAL_CICD, REAL_CLOUD = integration_cicd._create_integration, integration_cloud._create_integration
 CLOUD_JSON = {"api_key": "k", "api_secret": "s", "token": "t"}
 
 
@@ -61,7 +69,7 @@ class FakeCoordinator:
 class Harness:
     def __init__(self, monkeypatch):
         self.audit: list[dict] = []
-        self.coordinator = FakeCoordinator(CICD_JSON)
+        self.coordinator = FakeCoordinator(STORED_CICD)
         self.created: list[tuple] = []
 
         async def facts(session, user_id, permissions):
@@ -90,6 +98,8 @@ class Harness:
                 raise AssertionError("not used")
 
         def make_cicd(provider, base_url, creds):
+            if not creds:  # the target probe: the real object, holding nothing
+                return REAL_CICD(provider, base_url, creds)
             self.created.append(("cicd", creds))
             return Integration()
 
@@ -114,10 +124,8 @@ class Harness:
         self.coordinator.held.append(secret)
         return secret
 
-    def cicd(self, headers=None, **kw):
-        return self.client.get(
-            "/cicd/jenkins/pipelines", params={"base_url": "http://ci.invalid"}, headers=headers, **kw
-        )
+    def cicd(self, headers=None, base_url=f"https://{HOST}", provider="jenkins"):
+        return self.client.get(f"/cicd/{provider}/pipelines", params={"base_url": base_url}, headers=headers)
 
     def cloud(self, headers=None):
         return self.client.get("/cloud/aws/resources", headers=headers)
@@ -282,3 +290,173 @@ def test_body_credentials_on_test_connection_are_rejected(h):
     h.hold(_secret(KIND_CLOUD), name="cloud-creds")
     assert h.client.post("/cloud/test-connection", json=cloud_body, headers=ref("cloud-creds")).status_code == 422
     assert h.created == []
+
+
+class RecordingHttp:
+    """Stands in for the shared HTTP client at the one call the Jenkins job list makes."""
+
+    def __init__(self):
+        self.sent: list[tuple[str, str]] = []
+
+    async def get_json(self, url, *, auth, guard_egress):
+        self.sent.append((url, auth.password))
+        return {"jobs": []}
+
+
+@pytest.fixture
+def wire(h, monkeypatch):
+    """The real integration behind the real route; only the HTTP client is recorded."""
+    http = RecordingHttp()
+    monkeypatch.setattr(cicd_integration, "get_http_client", lambda: http)
+    monkeypatch.setattr(integration_cicd, "_create_integration", REAL_CICD)
+    h.hold(_secret(KIND_CICD))
+    return http
+
+
+def test_the_stored_value_reaches_the_bound_host_and_no_other(h, wire):
+    refused = h.cicd(ref(), base_url="https://other.invalid")
+    assert (refused.status_code, refused.json()) == (403, {"detail": "Forbidden"})
+    assert wire.sent == []
+
+    assert h.cicd(ref(), base_url=f"https://{HOST}").status_code == 200
+    assert wire.sent == [(f"https://{HOST}/api/json?tree=jobs[name,url,color]", "p")]
+
+
+def test_a_secret_that_names_no_host_is_403_and_says_what_to_set(h, wire):
+    h.coordinator.stored = CICD_JSON
+    refused = h.cicd(ref())
+    assert (refused.status_code, refused.json()) == (403, {"detail": ref_module.HOST_NOT_SET})
+    assert wire.sent == []
+
+
+@pytest.mark.parametrize(
+    "method, path, kwargs",
+    [
+        ("post", "/cicd/test-connection", {"json": {"provider": "jenkins", "base_url": "https://other.invalid"}}),
+        ("get", "/cicd/jenkins/pipelines", {}),
+        ("get", "/cicd/jenkins/pipelines/1/status", {"params": {"job_name": "j"}}),
+        ("post", "/cicd/jenkins/pipelines/j/trigger", {"json": {"confirm": True}}),
+        ("get", "/cicd/jenkins/pipelines/1/logs", {"params": {"job_name": "j"}}),
+    ],
+)
+def test_every_cicd_route_refuses_an_unbound_host_before_building_the_integration(h, method, path, kwargs):
+    h.hold(_secret(KIND_CICD))
+    if "provider" not in kwargs.get("json", {}):
+        kwargs = {**kwargs, "params": {**kwargs.get("params", {}), "base_url": "https://other.invalid"}}
+    assert h.client.request(method, path, headers=ref(), **kwargs).status_code == 403
+    assert h.created == []
+
+
+@pytest.mark.parametrize(
+    "allowed_host, url",
+    [
+        ("ci.invalid", "https://ci.invalid/base"),
+        ("ci.invalid", "https://CI.Invalid."),
+        ("https://ci.invalid", "https://ci.invalid"),
+        ("http://ci.invalid", "http://ci.invalid:80"),
+        ("http://ci.invalid:8080", "http://ci.invalid:8080"),
+        ("CI.invalid.", "https://ci.invalid:443"),
+        ("ci.invalid:8443", "https://ci.invalid:8443"),
+        ("b\u00fccher.invalid", "https://xn--bcher-kva.invalid"),
+    ],
+)
+def test_the_same_host_is_bound(allowed_host, url):
+    assert ref_module.host_is_bound(allowed_host, url)
+
+
+@pytest.mark.parametrize(
+    "allowed_host, url",
+    [
+        ("ci.invalid", "https://ci.invalid.other.invalid"),
+        ("ci.invalid", "https://sub.ci.invalid"),
+        ("ci.invalid", "https://ci.invalid:8443"),
+        ("ci.invalid:8443", "https://ci.invalid"),
+        ("ci.invalid", "https://ci.invalid@other.invalid"),
+        ("ci.invalid", "https://user@ci.invalid"),
+        ("ci.invalid", "https://other.invalid#@ci.invalid"),
+        ("ci.invalid", "https://other.invalid\\@ci.invalid"),
+        ("ci.invalid", "ftp://ci.invalid"),
+        ("ci.invalid", "ci.invalid"),
+        ("ci.invalid", "https:"),
+        ("ci.invalid", "http://ci.invalid"),
+        ("ci.invalid:8443", "http://ci.invalid:8443"),
+        ("ci.invalid:443", "http://ci.invalid:443"),
+        ("https://ci.invalid", "http://ci.invalid"),
+        ("http://ci.invalid", "https://ci.invalid"),
+        ("ftp://ci.invalid", "ftp://ci.invalid"),
+        ("//ci.invalid", "https://ci.invalid"),
+        ("ci.invalid/path", "https://ci.invalid"),
+        ("ci.invalid:port", "https://ci.invalid"),
+    ],
+)
+def test_anything_else_is_not_bound(allowed_host, url):
+    assert not ref_module.host_is_bound(allowed_host, url)
+
+
+def test_circleci_without_a_base_url_is_bound_to_the_public_service(h):
+    h.coordinator.stored = {"circle_token": "t", ref_module.ALLOWED_HOST_FIELD: "circleci.com"}
+    h.hold(_secret(KIND_CICD))
+    assert h.cicd(ref(), base_url="", provider="circleci").status_code == 200
+
+    h.coordinator.stored = {**h.coordinator.stored, ref_module.ALLOWED_HOST_FIELD: HOST}
+    assert h.cicd(ref(), base_url="", provider="circleci").status_code == 403
+
+
+@pytest.mark.parametrize("region", ["other.invalid/", "other.invalid#", "a.b", "", 7])
+def test_an_aws_region_that_is_not_one_label_is_refused_before_any_request(h, monkeypatch, region):
+    monkeypatch.setattr(integration_cloud, "_create_integration", REAL_CLOUD)
+    h.coordinator.stored = CLOUD_JSON
+    h.hold(_secret(KIND_CLOUD))
+    body = {"provider": "aws", "extra": {"region": region}}
+    assert h.client.post("/cloud/test-connection", json=body, headers=ref()).status_code == 400
+
+
+def test_an_ordinary_aws_region_is_accepted():
+    integration = REAL_CLOUD("aws", {"api_key": "k"}, {"region": "eu-west-1"})
+    assert integration.region == "eu-west-1"
+
+
+def test_the_refusal_log_names_the_secret_and_the_caller_only(h, monkeypatch):
+    lines: list[str] = []
+
+    class Log:
+        def warning(self, message, *args):
+            lines.append(message % args)
+
+    monkeypatch.setattr(ref_module, "logger", Log())
+    secret = h.hold(_secret(KIND_CICD))
+    assert h.cicd(ref(), base_url="https://other.invalid").status_code == 403
+    assert len(lines) == 1 and str(secret.id) in lines[0] and str(USER) in lines[0]
+    assert HOST not in lines[0] and "other.invalid" not in lines[0]
+
+
+@pytest.mark.parametrize("named, status_code", [("azure", 400), ("aws", 200), (None, 200)])
+def test_a_cloud_secret_that_names_a_provider_serves_only_that_one(h, monkeypatch, named, status_code):
+    async def no_request(self, action, params):
+        return {}
+
+    monkeypatch.setattr(integration_cloud, "_create_integration", REAL_CLOUD)
+    monkeypatch.setattr(cloud_integration.AWSIntegration, "execute_action", no_request)
+    h.coordinator.stored = {**CLOUD_JSON, **({"provider": named} if named else {})}
+    h.hold(_secret(KIND_CLOUD))
+    assert h.cloud(ref()).status_code == status_code
+
+
+def test_only_the_resolver_reads_the_stored_value():
+    """Everyone else gets credentials through ``HostBoundCredentials.for_target`` (#23177)."""
+    backend = Path(__file__).resolve().parents[2]
+    home = "api/integration_credential_ref.py"
+    users = ("integration_credential_ref", "CicdCredentials", "HostBoundCredentials")
+    found, seen_home = [], False
+    for path in backend.rglob("*.py"):
+        name = path.relative_to(backend).as_posix()
+        if is_test_filename(name) or "/tests/" in f"/{name}":
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if name == home:
+            seen_home = True
+        elif re.search(r"\bread_credential_ref\b", text):
+            found.append(name)
+        elif any(user in text for user in users) and re.search(r"\b_stored\b", text):
+            found.append(name)
+    assert seen_home and found == []

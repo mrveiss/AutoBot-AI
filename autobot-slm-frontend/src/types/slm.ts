@@ -56,8 +56,6 @@ export type NodeHealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
 
 export type AuthMethod = 'password' | 'key' | 'pki'
 
-export type EventSeverity = 'info' | 'warning' | 'error' | 'critical'
-
 export type EventType =
   | 'state_change'
   | 'health_check'
@@ -174,7 +172,7 @@ export interface NodeEvent {
   id: string
   node_id: string
   type: EventType
-  severity: EventSeverity
+  severity: 'info' | 'warning' | 'error' | 'critical'
   message: string
   timestamp: string
   details: Record<string, unknown>
@@ -306,7 +304,7 @@ export interface ApplyUpdatesRequest {
  */
 export interface NodeEventFilters {
   type?: EventType
-  severity?: EventSeverity
+  severity?: NodeEvent['severity']
   limit?: number
   offset?: number
 }
@@ -623,7 +621,8 @@ export interface NPUNodeStatus {
   node_id: string
   capabilities: NPUCapabilities | null
   loadedModels: string[]
-  queueDepth: number
+  /** null: the worker did not report it. */
+  queueDepth: number | null
   lastHealthCheck: string | null
   detectionStatus: 'pending' | 'detected' | 'failed' | 'unavailable'
   detectionError?: string
@@ -654,22 +653,13 @@ export interface NPUModelInfo {
 // NPU Metrics & Config Types (Issue #590 - NPU Dashboard Improvements)
 
 /**
- * Per-worker NPU metrics (#13138). `temperature_celsius` and `timestamp` are
- * optional AND nullable in the contract; the hand-written declaration required
- * both to be present.
+ * Per-worker NPU metrics (#13138). A figure is null when the worker did not
+ * report it, and `online` says whether the worker answered (#24126).
  */
 export type NPUWorkerMetrics = components['schemas']['NPUWorkerMetrics']
 
-export interface NPUFleetMetrics {
-  total_nodes: number
-  online_nodes: number
-  total_inference_count: number
-  avg_utilization: number
-  avg_latency_ms: number
-  total_throughput_rps: number
-  total_queue_depth: number
-  node_metrics: NPUWorkerMetrics[]
-}
+/** Fleet sums and averages over the workers that reported the figure (#24126). */
+export type NPUFleetMetrics = components['schemas']['NPUFleetMetricsResponse']
 
 /**
  * Configuration for an individual NPU worker (models/schemas.py:2196), derived

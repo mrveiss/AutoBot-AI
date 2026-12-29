@@ -29,6 +29,7 @@ from services.ansible_utils import summarize_playbook_failure
 from services.auth import get_current_user
 from services.database import get_db
 from services.service_orchestrator import service_orchestrator
+from services.service_restart import agreed_action
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/orchestration", tags=["orchestration"])
@@ -575,15 +576,12 @@ async def _run_ssh_service_action(
         return False, f"Invalid action: {action}"
 
     try:
-        executor = get_playbook_executor()
-        result = await executor.execute_playbook(
-            playbook_name="manage-service.yml",
-            limit=[node.node_id],
-            extra_vars={
-                "service_name": service_name,
-                "service_action": action_to_state[action],
-            },
-        )
+        with agreed_action(node.ip_address, action, [service_name]):
+            result = await get_playbook_executor().execute_playbook(
+                playbook_name="manage-service.yml",
+                limit=[node.node_id],
+                extra_vars={"service_name": service_name, "service_action": action_to_state[action]},
+            )
 
         if result["success"]:
             logger.info(
@@ -611,7 +609,7 @@ async def _run_ssh_service_action(
             action,
             str(e),
         )
-        return False, "Service action failed"
+        return False, getattr(e, "operator_message", "Service action failed")
 
 
 @fleet_router.get("/services", response_model=FleetServicesResponse)

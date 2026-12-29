@@ -654,12 +654,12 @@ onUnmounted(() => {
 
 .level-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .level-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .level-debug {
@@ -723,12 +723,12 @@ onUnmounted(() => {
 
 .severity-badge.severity-medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-badge.severity-low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .anomaly-type {
@@ -789,7 +789,7 @@ onUnmounted(() => {
 }
 
 .direction-decreasing {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .direction-stable {

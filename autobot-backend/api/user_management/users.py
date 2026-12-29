@@ -38,6 +38,7 @@ from api.user_management.dependencies import (
     require_self_or_admin,
     user_management_route_marker,
 )
+from autobot_shared.http_refusal import duplicate_user_conflict
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.user_management.last_platform_admin import LastPlatformAdminError, refuse_last_platform_admin
@@ -53,6 +54,7 @@ from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
     ReservedUsernameError,
     SessionReassignError,
+    UserLimitError,
     UserNotFoundError,
 )
 from user_management.schemas import (
@@ -153,18 +155,17 @@ async def _search_users_from_db(user_service: UserService, q: str, limit: int) -
     return UserSearchResponse(users=results, available=True, message="")
 
 
-def _user_write_refusal(exc: ReservedUsernameError | DuplicateUserError) -> HTTPException:
+def _user_write_refusal(exc: ReservedUsernameError | DuplicateUserError | UserLimitError) -> HTTPException:
     """The HTTP refusal for a create or update the user service rejected.
 
     A reserved name is a 400 (the schema refuses it first; this keeps a direct caller off a 500, #22420); a
-    duplicate is a 409 naming the field, never its value (#15736).
+    duplicate is a 409 naming the field, never its value (#15736). A full organization answers as it says (#24104).
     """
+    if isinstance(exc, UserLimitError):
+        return HTTPException(status_code=exc.status_code, detail=str(exc))
     if isinstance(exc, ReservedUsernameError):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    return HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=f"A user with this {exc.field} already exists",
-    )
+    return duplicate_user_conflict(exc)
 
 
 @router.post(
@@ -198,7 +199,7 @@ async def create_user(
             user=_user_to_response(user),
         )
 
-    except (ReservedUsernameError, DuplicateUserError) as exc:  # admin-only (#15738, #15736)
+    except (ReservedUsernameError, DuplicateUserError, UserLimitError) as exc:  # admin-only (#15738, #15736)
         raise _user_write_refusal(exc)
 
 
@@ -375,6 +376,8 @@ async def activate_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"User {user_id} not found",
         )
+    except UserLimitError as exc:  # #24104
+        raise _user_write_refusal(exc)
 
 
 @router.post(

@@ -316,7 +316,7 @@ onMounted(loadConfig)
   font-weight: 500;
 }
 
-.status-row--ok { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--color-success); }
+.status-row--ok { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--ok-fg); }
 .status-row--off { background: var(--bg-tertiary); color: var(--text-tertiary); }
 
 .info-box {
@@ -338,7 +338,7 @@ onMounted(loadConfig)
   background: color-mix(in srgb, var(--color-error) 12%, transparent);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .panel-actions {

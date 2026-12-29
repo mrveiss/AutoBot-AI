@@ -7,7 +7,8 @@ import * as path from 'path';
 import { Tail } from 'tail';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
-import { NetworkConstants, HealthCheckEndpoints } from './constants/network.js';
+import { HealthCheckEndpoints } from './constants/network.js';
+import { redisClientOptions, redisDatabase } from './redis-connection.js';
 import { PathConstants } from './constants/paths.js';
 
 const execAsync = promisify(exec);
@@ -226,11 +227,10 @@ export class BackgroundMonitor {
     for (const vm of vmHealthChecks) {
       try {
         if (vm.type === 'redis') {
-          // Special Redis health check using Redis PING
           const { createClient } = await import('redis');
-          const testRedis = createClient({
-            socket: { host: NetworkConstants.REDIS_VM_IP, port: NetworkConstants.REDIS_PORT, connectTimeout: 3000 },
-          });
+          const testRedis = createClient(
+            redisClientOptions(redisDatabase('main'), { connectTimeout: 3000 }),
+          );
           await testRedis.connect();
           const pong = await testRedis.ping();
           await testRedis.quit();
@@ -502,9 +502,9 @@ export class BackgroundMonitor {
         if (vm.type === 'redis') {
           // Redis health check using PING
           const { createClient } = await import('redis');
-          const testRedis = createClient({
-            socket: { host: NetworkConstants.REDIS_VM_IP, port: NetworkConstants.REDIS_PORT, connectTimeout: 3000 },
-          });
+          const testRedis = createClient(
+            redisClientOptions(redisDatabase('main'), { connectTimeout: 3000 }),
+          );
           await testRedis.connect();
           const pong = await testRedis.ping();
           await testRedis.quit();
@@ -539,7 +539,7 @@ export class BackgroundMonitor {
 
     // Check disk space
     try {
-      // PathConstants.PROJECT_ROOT is a build-time constant derived from __dirname, not user input.
+      // PathConstants.PROJECT_ROOT comes from the installer's settings, not from user input.
       // execFile (not exec) passes arguments as an array, avoiding shell interpolation entirely.
       const { stdout } = await execFileAsync('df', ['-h', PathConstants.PROJECT_ROOT]); // codeql[js/shell-command-injection-from-environment]
       const diskInfo = stdout.split('\n')[1].split(/\s+/);

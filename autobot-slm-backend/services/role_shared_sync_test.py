@@ -6,7 +6,7 @@
 
 from types import SimpleNamespace
 
-from services.role_shared_sync import sync_sources
+from services.role_shared_sync import sync_sources, sync_targets
 
 
 def _ctx():
@@ -23,6 +23,12 @@ def test_the_browser_role_sends_the_shared_library_first_beside_the_worker():
         ("autobot-browser-worker/", "/srv/base/autobot-browser-worker"),
     ]
     assert ctx.target_path == "/srv/base/autobot-browser-worker", "the role's own target is untouched"
+
+
+def test_the_directories_a_sync_writes_are_those_of_its_sources():
+    for role_name in ("browser-service", "tts-worker"):
+        ctx = _ctx()
+        assert sync_targets(role_name, ctx.target_path) == [c.target_path for _, c in sync_sources(role_name, ctx)]
 
 
 def test_other_roles_send_only_their_own_sources():

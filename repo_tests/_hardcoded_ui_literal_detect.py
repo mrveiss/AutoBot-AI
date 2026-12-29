@@ -9,7 +9,8 @@ zero-baseline guard (#15665); this module adds only what the ratchet owns: the
 filesystem walk over both apps, the boundary predicate, and the reach
 declaration. `hardcoded_ui_literal_ratchet_12732_test.py` re-derives the
 template and attribute kinds with `repo_tests/_ui_literal_rederive.py` -- a
-different enumeration (`git ls-files`) and a different matcher (regex).
+different enumeration (`git ls-files`) and a different matcher (regex). The
+interpolation and script kinds have no second derivation.
 
 The boundary and the shrink rule are stated in
 `repo_tests/_hardcoded_ui_literal_baseline.py`.
