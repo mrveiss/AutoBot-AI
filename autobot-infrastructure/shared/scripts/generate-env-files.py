@@ -337,6 +337,9 @@ def generate_frontend_env(config):
         "# Generated from config/complete.yaml - DO NOT EDIT MANUALLY",
         "# Run 'python scripts/generate-env-files.py' to regenerate",
         "",
+        "# A build blanks every *_HOST and *_URL below except VITE_API_BASE_URL (#16258);",
+        "# the others reach the development server only.",
+        "",
         "# API Configuration - Use proxy in development",
         "# Direct URLs for production deployment",
         f"VITE_API_BASE_URL=http://"
@@ -349,11 +352,9 @@ def generate_frontend_env(config):
         "",
         "# Service Host Configuration",
         f"VITE_BACKEND_HOST={config['infrastructure']['hosts']['backend']}",
-        f"VITE_BACKEND_HOST_DOCKER={config['infrastructure']['defaults']['docker_internal']}",
         f"VITE_BACKEND_PORT={config['infrastructure']['ports']['backend']}",
         "",
         "# Frontend Configuration",
-        f"VITE_FRONTEND_HOST={config['infrastructure']['hosts']['frontend']}",
         f"VITE_FRONTEND_PORT={config['infrastructure']['ports']['frontend']}",
         "VITE_HTTP_PROTOCOL=http",
         "VITE_WS_PROTOCOL=ws",
@@ -370,9 +371,6 @@ def generate_frontend_env(config):
         f"{config['infrastructure']['hosts']['ollama']}:"
         f"{config['infrastructure']['ports']['ollama']}",
         "",
-        f"VITE_AI_STACK_URL=http://"
-        f"{config['infrastructure']['hosts']['ai_stack']}:"
-        f"{config['infrastructure']['ports']['ai_stack']}",
         f"VITE_NPU_WORKER_URL=http://"
         f"{config['infrastructure']['hosts']['npu_worker']}:"
         f"{config['infrastructure']['ports']['npu_worker']}",
