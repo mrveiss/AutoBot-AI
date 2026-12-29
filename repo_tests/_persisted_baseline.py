@@ -9,7 +9,8 @@ Regenerate the backlog, from the repository root::
     python3 -m repo_tests._persisted_baseline               # from the working tree
     python3 -m repo_tests._persisted_baseline origin/main   # that commit plus this tree's own changes
 
-Only tracked files are read: ``git add`` new files first.
+Only tracked files are read: ``git add`` new files first. A run that reads fewer modules than the
+reach floor declared here writes nothing.
 
 A regeneration is for a change to the detector. A change to product code edits single lines: the
 backlog takes no new entries.
@@ -25,6 +26,7 @@ from typing import Iterator
 from repo_tests._paths import repo_root
 from repo_tests._persisted_caches import TRUE_CACHES
 from repo_tests._persisted_concepts import concept_scope, persisted_in
+from repo_tests._reach import declare
 from repo_tests.store_authority_test import _declared_write_sites
 
 from autobot_shared.git_probe import run_git
@@ -70,6 +72,16 @@ def product_modules(root: Path) -> list[str]:
     return [path for path in tracked_paths_if_any(root, "*.py") if concept_scope(path)]
 
 
+#: On modules read, not on concepts found: a scan that stops reading reports a clean tree.
+REACH = declare(
+    "persisted-concepts-17450",
+    discover=product_modules,
+    what="tracked product Python modules",
+    growth=300,
+    floor=4553,  # mid-window: population 4703, window (4403, 4703); pins until it lands (#19676)
+)
+
+
 def sources(ref: str | None = None) -> Iterator[tuple[str, str]]:
     """``(path, text)`` of every product module: the working tree, or *ref* with this tree's changes on it."""
     if ref is None:
@@ -105,6 +117,8 @@ def undeclared(found: dict[str, frozenset[str]], declared: set[str], caches: dic
 
 def main(argv: list[str]) -> None:
     found, read = scan(sources(argv[0] if argv else None))
+    if read < REACH.floor:
+        raise SystemExit(f"read {read} modules, fewer than the floor of {REACH.floor}; {BASELINE} is left as it was")
     entries = sorted(undeclared(found, _declared_write_sites()))
     Path(REPO_ROOT / BASELINE).write_text(_HEADER + "".join(f"{e}\n" for e in entries), encoding="utf-8")
     sys.stdout.write(f"{len(entries)} entries from {read} modules\n")
