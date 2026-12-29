@@ -306,8 +306,28 @@ class Syncer:
         if held:
             return held
         if self._stack_runs is None:
-            self._stack_runs = self.gh.stack_runs()
+            self._stack_runs = self.all_stack_runs()
         return core.stack_hold_reason(self._stack_runs, lambda tip: self.git.contains(head, tip))
+
+    def all_stack_runs(self) -> List[Dict[str, Any]]:
+        """The listed stack runs, plus the run at each fetched stack tip that the listing does not carry.
+
+        A finished green run was once not held for (2026-12-28), and nothing in the log said what the listing
+        had answered. So a tip the listing omits is asked for by its SHA, and what was seen is logged.
+        """
+        runs = self.gh.stack_runs()
+        listed = {str(run.get("head_sha") or "") for run in runs}
+        for branch in self.git.branches():
+            if not branch.startswith(core.STACK_BRANCH_PREFIX):
+                continue
+            tip = self.git.out("rev-parse", "--verify", "--quiet", f"origin/{branch}") or ""
+            if tip and tip not in listed:
+                missing = self.gh.ci_runs(tip)
+                _emit(f"stack tip {tip[:10]} on {branch} is not in the run listing; {len(missing)} run(s) by its SHA")
+                runs = [*runs, *missing]
+        for line in core.stack_run_lines(runs):
+            _emit(line)
+        return runs
 
     def merge(self, target: core.SyncTarget, local: str) -> Tuple[str, str]:
         if not self.git.checkout(target.branch):

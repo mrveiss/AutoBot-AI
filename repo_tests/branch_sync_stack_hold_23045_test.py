@@ -38,7 +38,15 @@ def _git_where(contained: bool) -> Runner:
     return runner
 
 
-@pytest.mark.parametrize("run", [_stack_run("queued"), _stack_run("in_progress"), _stack_run("completed", "success")])
+@pytest.mark.parametrize(
+    "run",
+    [
+        _stack_run("queued"),
+        _stack_run("in_progress"),
+        _stack_run("completed", "success"),
+        _stack_run("completed"),  # finished, its conclusion not answered yet
+    ],
+)
 def test_a_pr_inside_a_running_or_green_stack_run_is_not_synced(run: Dict[str, Any]) -> None:
     runner = _git_where(contained=True)
     outcome, detail = _sync(runner, _api(run), _target(labels=(core.LABEL_LAND_NEXT,)))
@@ -83,3 +91,36 @@ def test_a_newer_failed_run_on_the_same_stack_is_not_masked_by_an_older_green_on
     red = dict(_stack_run("completed", "failure"), id=2, created_at="2026-12-11T02:00:00Z")
     assert not core.stack_hold_reason([green, red], lambda _tip: True)
     assert core.stack_hold_reason([red, dict(green, created_at="2026-12-11T03:00:00Z")], lambda _tip: True)
+
+
+def test_a_green_stack_run_missing_from_the_listing_is_found_by_the_stack_tip(capsys) -> None:
+    green = _stack_run("completed", "success")
+    runner = _git_where(contained=True)
+    runner.answers[:0] = [
+        (("for-each-ref",), (0, "main\nissue-1-x\nstack/20261211-0103")),
+        (("rev-parse", "--verify", "--quiet", "origin/stack/20261211-0103"), (0, TIP)),
+    ]
+    api = _api()
+    api.routes.insert(0, ("GET", f"{RUNS}?head_sha={TIP}", (200, {"workflow_runs": [green]})))
+
+    assert _sync(runner, api, _target(labels=(core.LABEL_LAND_NEXT,)))[0] == core.CI_HELD
+    assert not runner.ran("push")
+    assert f"stack run 9 on stack/20261211-0103: completed/success at {TIP[:10]}" in capsys.readouterr().out
+
+
+def test_a_listed_stack_tip_is_not_asked_for_again() -> None:
+    runner = _git_where(contained=False)
+    runner.answers[:0] = [
+        (("for-each-ref",), (0, "stack/20261211-0103")),
+        (("rev-parse", "--verify", "--quiet", "origin/stack/20261211-0103"), (0, TIP)),
+    ]
+    api = _api(_stack_run("completed", "failure"))
+    _sync(runner, api, _target(labels=(core.LABEL_LAND_NEXT,)))
+    assert not [call for call in api.calls if f"head_sha={TIP}" in call[1]]
+
+
+def test_the_log_names_the_newest_run_of_each_stack_or_says_there_is_none() -> None:
+    assert core.stack_run_lines([]) == ["no stack run is listed"]
+    many = [dict(_stack_run("queued", branch=f"stack/{n:02}"), id=n) for n in range(12)]
+    lines = core.stack_run_lines(many)
+    assert len(lines) == 10 and lines[0].startswith("stack run 11 on stack/11: queued/None")
