@@ -24,6 +24,8 @@ from autobot_shared.http_refusal import fixed_refusal
 from models.database import SlmNodeAuditLog
 from services import slm_vault
 from services.auth import require_permission
+from services.slm_approval_client import ApprovalRefused
+from services.sso_config_reseal import apply_sso_reseal, propose_sso_reseal
 from services.step_up_auth import require_step_up
 from user_management.database import get_slm_db
 from user_management.schemas.sso import (
@@ -32,6 +34,9 @@ from user_management.schemas.sso import (
     SSOProviderListResponse,
     SSOProviderResponse,
     SSOProviderUpdate,
+    SSOResealProposalResponse,
+    SSOResealResponse,
+    SSOResealRunRequest,
     SSORotateKEKRequest,
     SSORotateValueRequest,
     SSORotationResponse,
@@ -416,3 +421,60 @@ async def rotate_secret_value(
         vault_id=result["vault_id"],
         rotated_at=result["rotated_at"],
     )
+
+
+# --- Re-sealing provider config after a root-key rotation, only through a human approval (#20744, #17038) ---
+
+
+def _reseal_recorder(actor_id: str | None, approval_id: uuid.UUID):
+    """One ``slm_node_audit_logs`` row per field the re-seal touches, committed on its own session; never a value."""
+
+    async def record(provider_id: uuid.UUID, field: str, state: str) -> None:
+        from api.security import create_audit_log
+        from services.database import db_service
+
+        async with db_service.session() as audit_db:
+            await create_audit_log(
+                audit_db,
+                category="security",
+                action="reseal_sso_config",
+                user_id=actor_id,
+                resource_type="sso_provider",
+                resource_id=str(provider_id),
+                description=f"SSO provider config re-seal {state} for field {field or '(whole row)'}",
+                success=state != "failed",
+                extra_data={"field": field, "state": state, "approval_id": str(approval_id)},
+            )
+
+    return record
+
+
+@router.post("/config-reseal/proposals", response_model=SSOResealProposalResponse)
+async def propose_provider_config_reseal(
+    _step_up: dict = Depends(require_step_up),
+    current_user: dict = Depends(require_permission(Permission.SECURITY_MANAGE)),
+) -> SSOResealProposalResponse:
+    """Propose re-sealing every provider's stored credentials; a human decides it in the Approvals inbox."""
+    logger.info("SSO config re-seal proposal requested by %s", _actor_id(current_user))
+    try:
+        return SSOResealProposalResponse(**await propose_sso_reseal())
+    except ApprovalRefused as refusal:
+        raise HTTPException(refusal.status_code, refusal.reason) from refusal
+
+
+@router.post("/config-reseal/run", response_model=SSOResealResponse)
+async def run_provider_config_reseal(
+    body: SSOResealRunRequest,
+    _step_up: dict = Depends(require_step_up),
+    current_user: dict = Depends(require_permission(Permission.SECURITY_MANAGE)),
+    db: AsyncSession = Depends(get_slm_db),
+) -> SSOResealResponse:
+    """Re-seal under the approval a human gave; values that could not be re-sealed are named and left as they are."""
+    actor_id = _actor_id(current_user)
+    logger.info("SSO config re-seal run requested by %s", actor_id)
+    try:
+        outcome = await apply_sso_reseal(db, body.approval_id, _reseal_recorder(actor_id, body.approval_id))
+    except ApprovalRefused as refusal:
+        logger.warning("SSO config re-seal refused: %s", refusal.reason)
+        raise HTTPException(refusal.status_code, refusal.reason) from refusal
+    return SSOResealResponse(resealed=outcome.resealed, unchanged=outcome.unchanged, failed=outcome.failed)
