@@ -557,7 +557,8 @@ def _rag(hits: list) -> RAGService:
 
 @pytest.mark.asyncio
 async def test_every_retrieval_leg_folds_copies():
-    hits = [_hit("a"), _hit("b"), _hit("c", "second")]
+    readable = {"visibility": "system"}  # the legs are asked without a user, who reads no private entry
+    hits = [_hit("a", **readable), _hit("b", **readable), _hit("c", "second", **readable)]
     service = _rag(hits)
     docs = SimpleNamespace(_initialized=True, search=AsyncMock(return_value=[_ranked(hits[1])]))
 
