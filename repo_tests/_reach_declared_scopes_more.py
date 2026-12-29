@@ -11,6 +11,7 @@ merges this part in and refuses a name recorded in both.
 from __future__ import annotations
 
 MORE_DECLARED_SCOPES = {
+    "config-writers-gate-23908": ("autobot-backend",),
     "inline-lazy-singleton": (
         ".claude",
         "autobot-backend",

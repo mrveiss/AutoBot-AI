@@ -245,13 +245,13 @@ def _fake_code_sync(monkeypatch, node_statuses, queue_error=None):
             raise queue_error
         return job
 
-    async def _run_fleet_sync_job(run_job):
+    async def start_fleet_sync_job(run_job):
         calls.append(("run", run_job is job))
         for nid, status in node_statuses.items():
             run_job.nodes[nid].status = status
 
     fake = ModuleType("api.code_sync")
-    fake.queue_schedule_job, fake._run_fleet_sync_job = queue_schedule_job, _run_fleet_sync_job
+    fake.queue_schedule_job, fake.start_fleet_sync_job = queue_schedule_job, start_fleet_sync_job
     monkeypatch.setitem(sys.modules, "api.code_sync", fake)
     return calls
 

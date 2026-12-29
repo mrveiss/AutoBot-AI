@@ -31,9 +31,9 @@ import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from autobot_shared.env_utils import env_float
+from autobot_shared.env_utils import env_float, env_float_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.subprocess_reap import communicate_or_kill
+from autobot_shared.subprocess_reap import communicate_or_kill, sudo_argv_within
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE
 
 logger = get_logger(__name__)
@@ -59,7 +59,10 @@ _NPM_INSTALL_TIMEOUT: float = env_float("AUTOBOT_NPM_INSTALL_TIMEOUT", 300.0)
 
 # Timeout (seconds) for the interpreter-provisioning playbook run and for `pg_dump`; the enforcing
 # `wait_for` and the timeout message read the same constant, so they cannot drift (#18056).
-_PYTHON_PROVISION_TIMEOUT: float = env_float("AUTOBOT_PYTHON_PROVISION_TIMEOUT", 600.0)
+# The range is what the sudoers grant for the playbook covers (#23744).
+_PYTHON_PROVISION_TIMEOUT: float = env_float_clamped(
+    "AUTOBOT_PYTHON_PROVISION_TIMEOUT", 600.0, min_v=120.0, max_v=10000.0, positive_finite=True
+)
 _PG_DUMP_TIMEOUT: float = env_float("AUTOBOT_PG_DUMP_TIMEOUT", 300.0)
 
 # Timeout (seconds) for `npm run <build>` (vite build step) (#11351).
@@ -222,3 +225,14 @@ async def _run_alembic_upgrade_subprocess(
         _backup_ref = f" — DB backup at {display_dump}" if display_dump else ""
         steps.append(f"alembic: upgrade error: {exc}{_backup_ref}")
         return False
+
+
+def python_provision_argv(playbook: Path) -> List[str]:
+    """The command that installs an interpreter on this machine, as root.
+
+    The grant in configure-python-provision-permissions.yml names it word for word
+    (test_provision_grant_matches_command.py). An inline inventory ("localhost,"): the fleet's has no localhost,
+    so "--limit localhost" there matched nothing (#11352). The playbook is `hosts: localhost` / `connection: local`.
+    """
+    cmd = sudo_argv_within(_PYTHON_PROVISION_TIMEOUT, "ansible-playbook", str(playbook))
+    return cmd + ["--tags", "python314", "-i", "localhost,", "--connection", "local"]  # #13843: permanent alias tag

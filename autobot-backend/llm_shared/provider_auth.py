@@ -48,6 +48,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.service_secret_types import ServiceSecretType
 
 from .provider_token_response import (  # noqa: F401  # re-exported (#19241 split)
     LEGACY_FALLBACK_STOP_KEY,
@@ -64,7 +65,7 @@ from .provider_token_response import (  # noqa: F401  # re-exported (#19241 spli
 logger = get_logger(__name__)
 
 # Vault secret type tag for all provider-auth tokens stored via EnvelopeSecretsService.
-PROVIDER_AUTH_SECRET_TYPE = "provider_auth_token"  # nosec B105  # vault type tag, not a credential
+PROVIDER_AUTH_SECRET_TYPE = ServiceSecretType.PROVIDER_AUTH_TOKEN.value
 
 # Grace window before expiry at which a refresh is proactively triggered (seconds).
 _REFRESH_GRACE_SECONDS = 300

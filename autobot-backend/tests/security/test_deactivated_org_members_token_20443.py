@@ -65,6 +65,16 @@ async def _run_scoped(act, **session_kwargs):
 
 
 @pytest.fixture(autouse=True)
+def no_package_part(monkeypatch):
+    """The part of an installed package is tested in ``llc/tests/test_organization_deletion_24103.py``."""
+
+    async def nothing(_self, _org_id):
+        return None
+
+    monkeypatch.setattr(OrganizationService, "before_deletion", nothing)
+
+
+@pytest.fixture(autouse=True)
 def kb_epochs(monkeypatch):
     """The knowledge-base membership epoch store (#19670): every deactivation or delete bumps it after the commit."""
     from autobot_shared import membership_epoch  # noqa: PLC0415

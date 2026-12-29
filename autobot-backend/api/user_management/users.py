@@ -38,6 +38,7 @@ from api.user_management.dependencies import (
     require_self_or_admin,
     user_management_route_marker,
 )
+from autobot_shared.http_refusal import duplicate_user_conflict
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.user_management.last_platform_admin import LastPlatformAdminError, refuse_last_platform_admin
@@ -164,10 +165,7 @@ def _user_write_refusal(exc: ReservedUsernameError | DuplicateUserError | UserLi
         return HTTPException(status_code=exc.status_code, detail=str(exc))
     if isinstance(exc, ReservedUsernameError):
         return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    return HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=f"A user with this {exc.field} already exists",
-    )
+    return duplicate_user_conflict(exc)
 
 
 @router.post(

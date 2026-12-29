@@ -119,6 +119,16 @@ def _legacy_absolute_path(filename: str) -> Path:
     return Path(os.path.abspath(str(Path(_LEGACY_DATA_DIRNAME) / filename)))
 
 
+def secrets_db_exists(canonical_dir: Path) -> bool:
+    """Whether a secrets database is there, at the canonical or the legacy location; creates nothing (#22417).
+
+    For a caller that only asks what the store holds: constructing ``SecretsService`` creates the
+    database and the shared key, so a question would leave a store behind.
+    """
+    name = "secrets.db"
+    return (Path(canonical_dir) / name).exists() or _legacy_absolute_path(name).exists()
+
+
 @contextmanager
 def _canonical_store_lock(canonical_dir: Path) -> Iterator[None]:
     """Cross-process mutual exclusion for writes to *canonical_dir* (#14081

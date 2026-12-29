@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from chat_workflow.conversation import ConversationHandlerMixin
+from testkit.background_tasks import finish_background_tasks
 
 
 @pytest.fixture(autouse=True)
@@ -101,6 +102,7 @@ async def test_a_timed_out_cache_write_never_leaves_the_old_history_readable(mon
     assert await handler._load_conversation_history("s1") == []
     handler._project_from_chat_sessions = AsyncMock(return_value=new)
     assert await handler._load_conversation_history("s1") == new
+    await finish_background_tasks()  # the stale cache started a refill; its own time limits end it
 
 
 @pytest.mark.asyncio
@@ -119,3 +121,4 @@ async def test_a_failed_invalidation_still_loads_the_durable_history(monkeypatch
     handler = _real_handler(_FakeRedis(store, hang_set=True, hang_delete=True), HISTORY)
     await handler._save_conversation_history("s1", HISTORY)
     assert await handler._load_conversation_history("s1") == HISTORY
+    await finish_background_tasks()  # the stale cache started a refill; its own time limits end it
