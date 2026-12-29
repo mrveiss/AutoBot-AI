@@ -52,7 +52,7 @@ from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_7_DAYS, TTL_24_HOURS
 from services.plateau_detector import plateau_reached
-from services.web_search_privacy import QueryBlocked, outbound_query
+from services.web_search_privacy import outbound_query
 
 from .config import AutoResearchConfig
 from .hypothesis_helpers import _extract_themes, _summarise_prior_results, _themes_to_hyperparams
@@ -808,12 +808,11 @@ class AutoResearchAgent(AsyncRedisClientMixin):
         query: str,
         max_results_per_source: int = 3,
     ) -> List[SearchResult]:
-        """Results from arXiv and GitHub for *query* (the session topic or the user's redirect)."""
-        try:
-            query = outbound_query(query)  # anonymize_requests (#19225)
-        except QueryBlocked:
-            logger.warning("_web_search: query of %d characters may not be sent", len(query))
-            return []
+        """Results from arXiv and GitHub for *query* (the session topic or the user's redirect).
+
+        A query that may not be sent raises ``QueryBlocked``, which ends the session with the reason (#19225).
+        """
+        query = outbound_query(query)
         arxiv_task = _search_arxiv(client, query, max_results_per_source)
         github_task = _search_github(client, query, max_results_per_source)
         arxiv_results, github_results = await asyncio.gather(arxiv_task, github_task)

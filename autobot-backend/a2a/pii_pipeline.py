@@ -446,8 +446,14 @@ _SEARCH_PASSWORD_RE = re.compile(
     r"(?<![/\\$])(?:password|passwd|(?<![A-Za-z])pwd)(?:\s*(?P<sep>[=:])|\s+is\s)\s*['\"]?(?P<value>[^\s'\"]+)",
     re.IGNORECASE,
 )
-#: What stands after "password:" in an error message, a signature or a template, in place of a password.
-_NO_PASSWORD_RE = re.compile(r"[<{$\[%*].*|yes|no|none|null|true|false|required|str|string", re.IGNORECASE)
+#: A word after "password:" in an error message or a signature, in place of a password.
+_NO_PASSWORD_RE = re.compile(r"yes|no|none|null|true|false|required|str|string", re.IGNORECASE)
+#: A whole template stand-in: <password>, {{ pw }}, ${PW}, $(cmd), $PW, $1, $password, %PW%, %s, ***, [optional].
+_PASSWORD_STAND_IN_RE = re.compile(
+    r"(?:<[^<>]{1,60}>|\$?\{{1,2}[^{}]{0,60}\}{1,2}|\$\([^()]{1,60}\)|\[[^\[\]]{0,60}\]|\*+"
+    r"|\$(?:[A-Z_][A-Z0-9_]*|\d{1,2}|pass(?:word|wd)?|pwd)|%[A-Z_][A-Z0-9_]*%|%(?:\([a-z_]+\))?s)"
+    r"(?=[\s'\".,;:)&]|$)"
+)
 #: A dotted or CamelCase name, such as an API's class.
 _IDENTIFIER_RE = re.compile(r"[a-z]*(?:\.?[A-Z][a-z]{2,})+")
 #: An error class after "token:" is what somebody searches for, not the token.
@@ -483,6 +489,8 @@ def _password_value(match: re.Match) -> bool:
     """Whether a password follows: anything after "=", less after ":" or "is", where error messages go on in words."""
     value = match["value"].rstrip(".,;:)")
     if not value or _NO_PASSWORD_RE.fullmatch(value):
+        return False
+    if _PASSWORD_STAND_IN_RE.match(match.string, match.start("value")):
         return False
     digit = any(c.isdigit() for c in value)
     if match["sep"] is None:

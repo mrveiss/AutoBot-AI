@@ -38,6 +38,7 @@ class BraveSearchProvider(WebSearchProvider):
     """Search backend backed by the Brave Search API."""
 
     provider_name = "brave"
+    filters_adult_content = True
 
     # Re-resolved from the vault on every read, so a /secrets rotation applies at once (#22628).
     api_key = VaultBoundKey("BRAVE_SEARCH_API_KEY", "brave_search_api_key", explicit_wins=False)

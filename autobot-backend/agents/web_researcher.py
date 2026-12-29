@@ -16,15 +16,17 @@ import logging
 import random
 import threading
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, FrozenSet, List
+from typing import Any, AsyncIterator, Dict, FrozenSet, List
 from urllib.parse import urlparse
 
 from agents.browser.captcha_page_actions import inject_recaptcha_token
 from agents.browser_fingerprint import BrowserFingerprint
 from agents.web_research_types import _TOOL_REFERENCE_DATA, WebResearchRequest, WebResearchResponse, WebSearchHit
+from agents.web_researcher_context import create_context, open_page, own_context
 from autobot_shared.browser.egress_launch import guarded_goto, guarded_launch_options
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.env_utils import parse_int_or_default
@@ -262,7 +264,7 @@ class WebResearcher:
         self.browser = await playwright.chromium.launch(
             **await guarded_launch_options(self._get_browser_args(), headless=self.config.get("headless", True))
         )
-        await self._create_context()
+        self.context = await create_context(self.browser, self.fingerprint.get_fingerprint())
 
     def _get_browser_args(self) -> List[str]:
         """Get anti-detection browser launch args."""
@@ -287,45 +289,6 @@ class WebResearcher:
             "--hide-scrollbars",
             "--mute-audio",
         ]
-
-    async def _create_context(self):
-        """Create browser context with anti-detection."""
-        fp = self.fingerprint.get_fingerprint()
-        self.context = await self.browser.new_context(
-            user_agent=fp["user_agent"],
-            viewport=fp["viewport"],
-            timezone_id=fp["timezone"],
-            locale=fp["language"].split(",")[0],
-            extra_http_headers={
-                "Accept-Language": fp["language"],
-                "Accept-Encoding": "gzip, deflate, br",
-                "Accept": ("text/html,application/xhtml+xml," "application/xml;q=0.9,image/webp,*/*;q=0.8"),
-                "DNT": "1",
-                "Connection": "keep-alive",
-                "Upgrade-Insecure-Requests": "1",
-            },
-        )
-        await self.context.add_init_script(self._stealth_script())
-
-    def _stealth_script(self) -> str:
-        """Return JS stealth script for anti-detection."""
-        return """
-            Object.defineProperty(navigator, 'webdriver', {
-                get: () => undefined,
-            });
-            Object.defineProperty(navigator, 'plugins', {
-                get: () => [1, 2, 3, 4, 5],
-            });
-            Object.defineProperty(navigator, 'languages', {
-                get: () => ['en-US', 'en'],
-            });
-            const originalQuery = window.navigator.permissions.query;
-            window.navigator.permissions.query = (parameters) => (
-                parameters.name === 'notifications' ?
-                Promise.resolve({ state: Notification.permission }) :
-                originalQuery(parameters)
-            );
-        """
 
     async def close(self):
         """Clean up browser resources."""
@@ -360,11 +323,11 @@ class WebResearcher:
             return refusal
         logger.info("Starting web search, query of %d characters", len(outbound))
         try:
-            await self._prepare_browser()
-            all_results = await self._search_all_engines(outbound, max_results)
-            unique = self._deduplicate_results(all_results)
-            ranked = self._rank_results(unique, outbound)[:max_results]
-            enhanced = await self._enhance_results_with_content(ranked)
+            async with self._search_session():
+                all_results = await self._search_all_engines(outbound, max_results)
+                unique = self._deduplicate_results(all_results)
+                ranked = self._rank_results(unique, outbound)[:max_results]
+                enhanced = await self._enhance_results_with_content(ranked)
             kept = [r for r in enhanced if r["quality_score"] >= self.quality_threshold]
             response = self._build_search_response(query, kept, len(all_results), len(unique), 3)
         except Exception as e:
@@ -380,13 +343,17 @@ class WebResearcher:
             await self._store_in_kb(response)
         return response
 
-    async def _prepare_browser(self) -> None:
-        """Start the browser if needed; when anonymizing, drop the cookies of earlier searches."""
+    @asynccontextmanager
+    async def _search_session(self) -> AsyncIterator[None]:
+        """The browser for one search; when anonymizing, in a context that no other search shares."""
         if not self.browser:
             await self.initialize()
-        # Trade-off: this also drops consent cookies, so an engine may ask again on each anonymized search.
-        if self.context is not None and self.config.get("anonymize_requests", DEFAULTS["anonymize_requests"]):
-            await self.context.clear_cookies()
+        if self.config.get("anonymize_requests", DEFAULTS["anonymize_requests"]):
+            # Trade-off: consent cookies go too, so an engine may ask again on each anonymized search.
+            async with own_context(self.browser, self.fingerprint.get_fingerprint()):
+                yield
+        else:
+            yield
 
     async def _store_in_kb(self, response: Dict[str, Any]) -> None:
         """Save the result pages when ``store_results_in_kb`` is on and the requester may (#19225)."""
@@ -448,7 +415,7 @@ class WebResearcher:
 
     async def _search_duckduckgo(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search DuckDuckGo with anti-detection."""
-        page = await self.context.new_page()
+        page = await open_page(self.context)
         results: List[Dict[str, Any]] = []
         try:
             await guarded_goto(page, self._results_url("duckduckgo", query), wait_until="networkidle")
@@ -487,7 +454,7 @@ class WebResearcher:
 
     async def _search_bing(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search Bing with anti-detection."""
-        page = await self.context.new_page()
+        page = await open_page(self.context)
         results: List[Dict[str, Any]] = []
         try:
             await guarded_goto(page, self._results_url("bing", query), wait_until="networkidle")
@@ -556,7 +523,7 @@ class WebResearcher:
 
     async def _search_google(self, query: str, max_results: int) -> List[Dict[str, Any]]:
         """Search Google with anti-detection."""
-        page = await self.context.new_page()
+        page = await open_page(self.context)
         results: List[Dict[str, Any]] = []
         try:
             await guarded_goto(page, self._results_url("google", query), wait_until="networkidle")
@@ -686,7 +653,7 @@ class WebResearcher:
 
     async def _scrape_page_content(self, url: str) -> str | None:
         """Scrape content from a web page; None for an adult-rated page while filtering."""
-        page = await self.context.new_page()
+        page = await open_page(self.context)
         try:
             await guarded_goto(page, url, wait_until="networkidle", timeout=30000)
             if await self._detect_captcha(page):

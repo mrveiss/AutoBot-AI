@@ -50,6 +50,7 @@ class SearXNGSearchProvider(WebSearchProvider):
     """Search backend backed by a self-hosted SearXNG instance."""
 
     provider_name = "searxng"
+    filters_adult_content = True
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None) -> None:
         """Init from settings: ``instance_url`` (required), optional auth.

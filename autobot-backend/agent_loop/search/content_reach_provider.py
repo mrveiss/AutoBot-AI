@@ -30,6 +30,7 @@ class ContentReachSearchProvider(WebSearchProvider):
     """
 
     provider_name = "content_reach"
+    filters_adult_content = True
 
     async def is_available(self) -> bool:
         """Always available — the chain is keyless and self-degrading."""

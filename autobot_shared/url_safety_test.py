@@ -20,6 +20,7 @@ from unittest.mock import patch
 import pytest
 
 from autobot_shared import url_safety
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 from autobot_shared.testkit.module_loader import reimport_source
 from autobot_shared.url_safety import (
     host_matches,
@@ -497,3 +498,23 @@ async def test_url_locality_resolves_every_address_and_fails_closed(url: str, in
 async def test_url_locality_of_an_unresolvable_name_is_public() -> None:
     with patch("autobot_shared.url_safety.socket.getaddrinfo", side_effect=OSError("no such host")):
         assert await url_safety.url_locality_async("http://nowhere.example:1") == "public"
+
+
+@pytest.mark.parametrize(
+    "url,shown",
+    [
+        ("https://example.org/find?q=words#top", "https://example.org/find"),
+        ("https://user:pa" + "#ss@example.org/x", REDACTED_PLACEHOLDER),
+        ("https://user:pa" + "?ss@example.org/x", REDACTED_PLACEHOLDER),
+        ("https://a@b:pa" + "#ss@example.org/x", REDACTED_PLACEHOLDER),
+        ("https://example.org/find?from=someone@example.org", REDACTED_PLACEHOLDER),
+        ("https://example.org/@name/page?tab=1", "https://example.org/@name/page"),
+    ],
+)
+def test_url_without_query_keeps_no_part_of_a_password(url: str, shown: str) -> None:
+    assert url_safety.url_without_query(url) == shown
+
+
+def test_url_without_query_masks_a_whole_userinfo() -> None:
+    shown = url_safety.url_without_query("https://user:" + "secretpart@example.org/x?q=1")
+    assert "user" not in shown and "secretpart" not in shown and shown.endswith("@example.org/x")

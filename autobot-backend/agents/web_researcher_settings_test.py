@@ -8,6 +8,7 @@ The search engines and the pages are stand-ins at the Playwright boundary; the r
 the shared rate limiter, the PII pipeline and the role table are the real ones.
 """
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlparse
@@ -103,11 +104,22 @@ def _page(adult_urls: tuple) -> MagicMock:
     return page
 
 
+def _context(adult_urls: tuple = ()) -> MagicMock:
+    context = MagicMock(add_init_script=AsyncMock(), close=AsyncMock())
+    context.new_page = AsyncMock(side_effect=lambda: _page(adult_urls))
+    return context
+
+
 def _researcher(settings: dict | None = None, adult_urls: tuple = (), hits: list | None = None) -> WebResearcher:
     researcher = WebResearcher(None if settings is None else {"enabled": True, **settings})
-    researcher.browser = MagicMock()
-    researcher.context = MagicMock(clear_cookies=AsyncMock())
-    researcher.context.new_page = AsyncMock(side_effect=lambda: _page(adult_urls))
+    researcher.own_contexts = []  # one for each anonymized search
+
+    async def new_context(**_options):
+        researcher.own_contexts.append(_context(adult_urls))
+        return researcher.own_contexts[-1]
+
+    researcher.browser = MagicMock(new_context=new_context)
+    researcher.context = _context(adult_urls)
     researcher._random_delay = AsyncMock()
     researcher._respect_rate_limit = AsyncMock()
     researcher._extract_main_content = AsyncMock(return_value="How to lay out a page of documentation.")
@@ -130,10 +142,47 @@ async def test_anonymize_changes_what_is_sent_to_the_engines(opened, anonymize):
     assert response["query"] == query and len(opened) == 3
     if anonymize:
         assert sent == {"mail from about 192.168.0.7"}
-        researcher.context.clear_cookies.assert_awaited_once()
+        [own] = researcher.own_contexts
+        assert own.new_page.await_count == 3
+        own.close.assert_awaited_once()
+        researcher.context.new_page.assert_not_awaited()
     else:
         assert sent == {query}
-        researcher.context.clear_cookies.assert_not_awaited()
+        assert researcher.own_contexts == []
+        assert researcher.context.new_page.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_searches_that_overlap_share_no_cookies(opened):
+    """The second one starts and ends while the first waits, as on a CAPTCHA (#19225)."""
+    researcher = _researcher({"anonymize_requests": True, "store_results_in_kb": False})
+    waiting, go_on = asyncio.Event(), asyncio.Event()
+
+    async def engine(query, _count):
+        await web_researcher.open_page(researcher.context)
+        if query == "first":
+            waiting.set()
+            await go_on.wait()
+            assert not researcher.own_contexts[0].close.await_count
+            await web_researcher.open_page(researcher.context)
+        return []
+
+    researcher._search_duckduckgo = researcher._search_bing = researcher._search_google = engine
+    first = asyncio.create_task(researcher.search_web("first"))
+    await waiting.wait()
+    await researcher.search_web("second")
+    go_on.set()
+    assert (await first)["status"] == "success"
+    assert [c.new_page.await_count for c in researcher.own_contexts] == [6, 3]
+    assert [c.close.await_count for c in researcher.own_contexts] == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_an_own_context_is_closed_when_the_search_fails(opened):
+    researcher = _researcher({"anonymize_requests": True})
+    researcher._search_all_engines = AsyncMock(side_effect=RuntimeError("down"))
+    assert (await researcher.search_web("page"))["status"] == "error"
+    researcher.own_contexts[0].close.assert_awaited_once()
 
 
 @pytest.mark.asyncio

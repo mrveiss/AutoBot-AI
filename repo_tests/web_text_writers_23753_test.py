@@ -50,6 +50,11 @@ def unchecked(sources: dict[str, str]) -> set[str]:
     }
 
 
+def stale_exemptions(sources: dict[str, str], writers) -> list[str]:
+    """The exempt modules of *sources* that no longer write to the knowledge base or name no fetcher."""
+    return sorted(p for p, source in sources.items() if p not in writers or not _spelled(source, FETCHERS))
+
+
 def _read(paths) -> dict[str, str]:
     return {path: (REPO / path).read_text(encoding="utf-8") for path in paths}
 
@@ -63,10 +68,18 @@ def test_every_writer_of_web_text_names_the_check() -> None:
     )
 
 
-def test_every_exemption_still_names_a_fetcher() -> None:
-    stale = sorted(p for p, source in _read(NO_FETCHED_TEXT_STORED).items() if not _spelled(source, FETCHERS))
+def test_every_exemption_still_writes_and_names_a_fetcher() -> None:
+    stale = stale_exemptions(_read(NO_FETCHED_TEXT_STORED), WRITE_PATHS)
 
-    assert not stale, f"{stale} name no fetcher. Delete them from NO_FETCHED_TEXT_STORED."
+    assert not stale, f"{stale} no longer write or name no fetcher. Delete them from NO_FETCHED_TEXT_STORED."
+
+
+def test_an_exemption_is_stale_once_the_module_stops_writing_or_fetching() -> None:
+    fetching = {"planted.py": "page = WebFetcher.fetch(u)\n"}
+
+    assert stale_exemptions(fetching, {"planted.py"}) == []
+    assert stale_exemptions(fetching, set()) == ["planted.py"]
+    assert stale_exemptions({"planted.py": "x = 1\n"}, {"planted.py"}) == ["planted.py"]
 
 
 def test_the_detector_flags_a_planted_writer_and_passes_a_checked_one() -> None:

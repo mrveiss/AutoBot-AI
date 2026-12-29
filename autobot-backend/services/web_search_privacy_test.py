@@ -24,6 +24,7 @@ import api.playwright as playwright_api
 import config
 import content_reach.sources.web_search as reach_search
 from agent_loop.search.brave_provider import BraveSearchProvider
+from agent_loop.search.config_declared_provider import ConfigDeclaredSearchProvider, SourceDefinition
 from agent_loop.search.content_reach_provider import ContentReachSearchProvider
 from agent_loop.search.registry import SearchProviderRegistry
 from agent_loop.search.searxng_provider import SearXNGSearchProvider
@@ -38,6 +39,7 @@ from content_reach.sources import reddit as reach_reddit
 from services import captcha_human_loop as captcha_loop
 from services import web_research_config
 from services.autoresearch import auto_research_agent
+from services.autoresearch.auto_research_agent_test import _make_agent
 from services.playwright_service import PlaywrightService
 from services.research import routes as research_routes
 from services.research.models import ResearchRequest
@@ -105,6 +107,22 @@ async def test_registry_does_not_send_a_blocked_query(saved):
     with pytest.raises(QueryBlocked):
         await _registry(provider).search(_BLOCKED)
     provider.search.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on", _ON_OFF)
+async def test_registry_asks_a_source_that_cannot_filter_only_while_the_filter_is_off(saved, monkeypatch, on):
+    """A source an administrator declares in configuration has no safe search (#19225)."""
+    saved(on)
+    definition = SourceDefinition("declared", "general", "https://search.example.org", "q")
+    declared = ConfigDeclaredSearchProvider(definition)
+    declared.is_available, declared.search = AsyncMock(return_value=True), AsyncMock(return_value=["declared"])
+    registry = _registry(declared)
+    assert await registry.search("words") == ([] if on else ["declared"])
+    filtering = MagicMock(provider_name="next", is_available=AsyncMock(return_value=True))
+    filtering.search = AsyncMock(return_value=["next"])
+    registry.register(filtering)
+    assert await registry.search("words", provider="declared") == (["next"] if on else ["declared"])
 
 
 async def _reach_fetch(monkeypatch, backend, query: str) -> ContentReachResult:
@@ -259,6 +277,15 @@ _SENT_UNCHANGED = [
     "password: Optional[str] pydantic validation",
     "password=None raises TypeError",
     "--password=<password> mysqldump",
+    "password=<your password> placeholder in docs",
+    "password={{ db_password }} undefined in ansible",
+    "password=${DB_PASSWORD} empty in compose",
+    "password=$DB_PASSWORD not expanded",
+    "password=$1 in a shell script",
+    "password=$password in php",
+    "password=%s psycopg",
+    "password: [Errno 13] in getpass",
+    "password=*** in the log",
     "my password is not accepted",
     "password is 8 characters minimum",
     "secret: kubernetes.io/service-account-token",
@@ -321,6 +348,13 @@ _REFUSED = [
     "AWS_SECRET" + "_ACCESS_KEY=" + "a1B2" * 10,
     "redis://:" + "s3cretpw" + "@cache:6379/0 timeout",
     "pass" + "word=" + "correcthorsebattery",
+    "pass" + "word=" + "$uperSecret",
+    "pass" + "word=" + "%tHisIsMine now",
+    "pass" + "word=" + "[mySecret now",
+    "pass" + "word=" + "<mySecret now",
+    "pass" + "word=" + "*mySecret* now",
+    "pass" + "word=" + "$SECRETlower now",
+    "pass" + "word=" + "{mySecret",
     "pass" + "wd: " + "abc",
     "api_" + "key=" + "abcdefgh" * 3,
     "x" * 2001,
@@ -431,8 +465,19 @@ async def test_auto_research_sends_the_prepared_topic(saved, monkeypatch):
     agent = auto_research_agent.AutoResearchAgent.__new__(auto_research_agent.AutoResearchAgent)
     await agent._web_search(MagicMock(), _QUERY)
     assert (arxiv.await_args.args[1], github.await_args.args[1]) == (_MASKED, _MASKED)
-    await agent._web_search(MagicMock(), _BLOCKED)
+    with pytest.raises(QueryBlocked):
+        await agent._web_search(MagicMock(), _BLOCKED)
     assert (arxiv.await_count, github.await_count) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_query_ends_the_auto_research_session_with_the_reason():
+    """No hypothesis or experiment is made from a search that was not sent."""
+    runner = AsyncMock()
+    session = await _make_agent(runner_mock=runner).run_experiment_loop(topic="x" * 2001, max_iterations=1)
+    assert (session.status, session.error_message) == (auto_research_agent.SessionStatus.FAILED, BLOCKED_MESSAGE)
+    assert session.hypotheses == [] and session.iterations_completed == 0
+    runner.run_experiment.assert_not_awaited()
 
 
 @pytest.mark.asyncio
