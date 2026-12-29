@@ -27,7 +27,7 @@ import yaml
 from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.redis_management.database_names import database_number
 from autobot_shared.redis_management.endpoint import redis_tls_port, resolve_redis_endpoint
-from autobot_shared.redis_management.types import resolve_databases_yaml
+from autobot_shared.redis_management.types import DATABASE_MAPPING, resolve_databases_yaml
 from autobot_shared.ssot_constants import CircuitBreakerDefaults, RetryConfig
 
 logger = logging.getLogger(__name__)
@@ -208,6 +208,7 @@ class RedisConfigLoader:
             configs = {
                 db_name: RedisConfigLoader._parse_database_config(db_name, db_config, shared)
                 for db_name, db_config in databases.items()
+                if db_name in DATABASE_MAPPING  # types.py has logged the one it left out (#19751)
             }
 
             logger.info(

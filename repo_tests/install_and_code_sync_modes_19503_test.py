@@ -33,6 +33,7 @@ _SHELL_EXEMPT = {
     "autobot-infrastructure/shared/scripts/logging/collect-application-logs.sh": "pulls logs",
     "autobot-infrastructure/shared/scripts/utilities/sync-npu-worker-to-windows.sh": "Windows target",
     "autobot-slm-backend/ansible/utils/backup.sh": "pulls backups",
+    "autobot-slm-backend/ansible/utils/backup-backend-data.sh": "pulls backups",
 }
 _ARCHIVE_RSYNC = re.compile(r"\brsync\s+-[a-zA-Z]*a")
 # Carries data, certificates and logs rather than the code tree.
