@@ -81,7 +81,6 @@ range it checks (base to head) holds a matching file:
 | `env-forks` | `_gate-precommit.yml` sweep; `repo_tests/env_fork_guard_18094_test.py` |
 | `group-vars-no-shadow` | `_gate-precommit.yml` sweep; `ansible-role-facts-test.yml` |
 | `port-fallbacks-match-ssot` | `_gate-precommit.yml` sweep |
-| `workflow-path-filters` | `_gate-precommit.yml`, its own step on every run |
 | `hook-exec-bits` | `_gate-precommit.yml` sweep |
 | `no-root-clutter` | `_gate-precommit.yml`, the full-scope gating step |
 | `requirements-no-conflicting-dupes` | `_gate-precommit.yml` sweep |
@@ -89,6 +88,13 @@ range it checks (base to head) holds a matching file:
 | `no-cross-gui-duplicate` | `_gate-precommit.yml` sweep |
 
 The sweep is skipped on a docs-only change.
+
+Two hooks no longer run at commit at all (#24335); `_gate-precommit.yml` enforces them:
+
+| Hook | Where CI enforces it |
+|---|---|
+| `workflow-path-filters` | its own step, on every run of the job |
+| `ssot-config-lib-guard` | the full-scope gating step, which fails the job on a finding (skipped with the sweep) |
 
 ## What the pre-push hook does
 

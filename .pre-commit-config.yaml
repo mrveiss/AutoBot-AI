@@ -427,7 +427,8 @@ repos:
         additional_dependencies: [pyyaml]
         files: ^\.github/(workflows/.*\.yml|filters/backend-python-paths\.yml)$
         pass_filenames: false
-        stages: [pre-commit]
+        # Not at commit (#24335): _gate-precommit.yml runs the script as its own step on every run.
+        stages: [manual]
         description: "GitHub cannot include a file in an event `paths:` trigger, so those copies are policed instead: a gate that quietly stops running on a path is the failure this catches"
 
       # #14216: 14 session/audit reports accumulated at the repository root —
@@ -447,7 +448,7 @@ repos:
         # case it was written to catch.
         files: (^[^/]+$)|(^|/)MagicMock/
         pass_filenames: false
-        stages: [pre-commit]
+        stages: [pre-commit, manual]  # manual: how CI's gating step runs it (#24335)
         description: "Top-level *.md/*.txt must be allowlisted — reports belong in docs/reports/, research in docs/research/"
 
       - id: no-open-without-encoding
@@ -803,7 +804,8 @@ repos:
         language: system
         files: \.sh$
         pass_filenames: false
-        stages: [pre-commit]
+        # Not at commit (#24335): _gate-precommit.yml runs it at full scope and fails on a finding (#14878).
+        stages: [manual]
         description: "Sources lib/ssot-config.sh under every known call shape and asserts no tracked *.sh file still points at the wrong infrastructure/ path (#14041)"
 
   # Hardcoded value detection (Issue #694)
