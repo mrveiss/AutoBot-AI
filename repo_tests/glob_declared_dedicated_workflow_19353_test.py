@@ -19,8 +19,9 @@ from pathlib import Path
 import pytest
 import yaml
 from repo_tests._glob_declared_uncovered import GLOB_RUN_BY_A_DEDICATED_WORKFLOW
+from repo_tests._glob_prefix_reads import glob_probe_path
 from repo_tests._paths import repo_root
-from repo_tests.glob_declared_reads_15900_test import _declared, _probe_path
+from repo_tests.glob_declared_reads_15900_test import _declared
 from repo_tests.python_filter_covers_its_guards_test import _filter_patterns, _is_covered
 
 REPO_ROOT = repo_root()
@@ -91,7 +92,7 @@ def test_a_dedicated_workflow_entry_really_runs_that_guard() -> None:
             f"{sorted(discovered)}. A workflow verified against the wrong guard list proves "
             f"nothing about the guards actually declaring this glob"
         )
-        assert not _is_covered(_probe_path(glob), patterns), (
+        assert not _is_covered(glob_probe_path(glob), patterns), (
             f"{glob}: the python filter reaches this tree now, so the dedicated workflow is no "
             f"longer the reason it is covered -- delete this entry"
         )
@@ -110,7 +111,7 @@ def test_a_dedicated_workflow_entry_really_runs_that_guard() -> None:
             f"never runs on a pull request or runs on all of them -- neither is the targeted "
             f"trigger this entry claims"
         )
-        assert _is_covered(_probe_path(glob), paths), (
+        assert _is_covered(glob_probe_path(glob), paths), (
             f"{glob}: {workflow}'s satellite paths {paths} do not fire on that tree, so a "
             f"change confined to it runs neither the python suite nor this workflow -- which is "
             f"the exact bypass this record exists to rule out"

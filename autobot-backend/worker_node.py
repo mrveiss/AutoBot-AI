@@ -293,7 +293,7 @@ class WorkerNode:
             logger.info("Worker capabilities reported to Redis channel '%s'.", channel)
         else:
             logger.debug("Worker capabilities detected (local mode): %s", capabilities)
-            await publish_event("global", "worker_capability_report", capabilities, persist=PersistStrategy.NONE)
+            await publish_event("global", "worker_capability_report", capabilities, persist=PersistStrategy.BOTH)
 
     def _validate_user_role(self, task_type: str, task_id: str, user_role: str | None) -> Dict[str, Any] | None:
         """Validate that user_role is provided for task execution.
@@ -394,7 +394,7 @@ class WorkerNode:
             "global",
             "worker_task_start",
             {"worker_id": self.worker_id, "task_id": task_id, "type": task_type},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
         logger.info(
             "Worker %s executing task %s of type '%s' for role '%s'",
@@ -410,7 +410,7 @@ class WorkerNode:
             "global",
             "worker_task_end",
             {"worker_id": self.worker_id, "task_id": task_id, "result": result},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
         logger.info(
             "Worker %s finished task %s with status: %s",
@@ -423,15 +423,19 @@ class WorkerNode:
         """
         Listen for tasks from orchestrator and process them asynchronously.
 
-        In Redis mode: Subscribes to 'orchestrator_tasks' channel and processes
-        incoming tasks concurrently.
+        In Redis mode (legacy and unreachable, #17290): subscribes to ``LEGACY_TASK_CHANNEL``.
+        Nothing publishes to it and nothing calls ``start()``; live dispatch goes through Celery.
 
         In local mode: Runs indefinitely without external task listening.
         """
         if self.redis_client:
             pubsub = self.redis_client.pubsub()
-            pubsub.subscribe("orchestrator_tasks")
-            logger.info(f"Worker {self.worker_id} listening for tasks on " "'orchestrator_tasks' channel.")
+            pubsub.subscribe(LEGACY_TASK_CHANNEL)
+            logger.warning(
+                "Worker %s subscribed to the legacy channel '%s'; nothing publishes to it, so no task will arrive",
+                self.worker_id,
+                LEGACY_TASK_CHANNEL,
+            )
 
             for message in pubsub.listen():
                 if message["type"] == "message":
@@ -471,3 +475,7 @@ class WorkerNode:
         logger.info("Worker Node %s starting...", self.worker_id)
         await self.report_capabilities()
         await self.listen_for_tasks()
+
+
+#: Legacy Redis task channel (#17290). Nothing in this codebase publishes to it; live dispatch is Celery.
+LEGACY_TASK_CHANNEL = "orchestrator_tasks"

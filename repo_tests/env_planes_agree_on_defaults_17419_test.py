@@ -42,10 +42,13 @@ def _settings_classes() -> Iterator[type[BaseSettings]]:
 def _ssot_defaults() -> dict[str, set[str]]:
     found: dict[str, set[str]] = {}
     for cls in _settings_classes():
+        plain = {name: field.default for name, field in cls.model_fields.items()}
         for field in cls.model_fields.values():
             if not (field.alias or "").startswith("AUTOBOT_"):
                 continue
-            default = field.default_factory() if field.default_factory else field.default
+            default = field.default
+            if field.default_factory:  # one that builds on the other fields' values gets their defaults (#19772)
+                default = field.get_default(call_default_factory=True, validated_data=plain)
             if default is not PydanticUndefined:
                 found.setdefault(field.alias, set()).add(_normalized(default))
     return found

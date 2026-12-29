@@ -18,7 +18,6 @@ backlog takes no new entries.
 from __future__ import annotations
 
 import gc
-import subprocess  # nosec B404  # fixed argv, no shell
 import sys
 from pathlib import Path
 from typing import Iterator
@@ -28,8 +27,8 @@ from repo_tests._persisted_caches import TRUE_CACHES
 from repo_tests._persisted_concepts import concept_scope, persisted_in
 from repo_tests.store_authority_test import _declared_write_sites
 
-from autobot_shared.paths import scrubbed_git_env
-from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
+from autobot_shared.git_probe import run_git
+from tools.lint._scan_helpers import tracked_paths_if_any
 
 REPO_ROOT = repo_root()
 BASELINE = "repo_tests/persisted_concepts_baseline.txt"
@@ -43,9 +42,7 @@ _HEADER = """# Persisted concepts with no store_authority entry, as of 2026-12-2
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(  # nosec B603 B607  # git with fixed verbs; the ref is the operator's own
-        ["git", *args], cwd=REPO_ROOT, env=scrubbed_git_env(), capture_output=True, check=True, encoding="utf-8"
-    ).stdout
+    return run_git(args, cwd=REPO_ROOT, check=True).stdout
 
 
 def _listed(*args: str) -> list[str]:
@@ -59,14 +56,7 @@ def _read(relative: str) -> str:
 def _at(ref: str, paths: list[str]) -> Iterator[tuple[str, str]]:
     """``(path, text)`` of each of *paths* at *ref*, read by one git process."""
     asked = "".join(f"{ref}:{path}\n" for path in paths).encode()
-    answer = subprocess.run(  # nosec B603 B607  # git with a fixed verb; the object names go to stdin
-        ["git", "cat-file", "--batch"],
-        cwd=REPO_ROOT,
-        env=scrubbed_git_env(),
-        input=asked,
-        capture_output=True,
-        check=True,
-    ).stdout
+    answer = run_git(["cat-file", "--batch"], cwd=REPO_ROOT, check=True, input=asked, text=False, encoding=None).stdout
     start = 0
     for path in paths:
         body = answer.index(b"\n", start) + 1
@@ -77,10 +67,7 @@ def _at(ref: str, paths: list[str]) -> Iterator[tuple[str, str]]:
 
 def product_modules(root: Path) -> list[str]:
     """Every tracked product module under *root*; none for an empty tree, which is the guard's reach to refuse."""
-    try:
-        return [path for path in tracked_paths(root, "*.py") if concept_scope(path)]
-    except EmptyEnumeration:
-        return []
+    return [path for path in tracked_paths_if_any(root, "*.py") if concept_scope(path)]
 
 
 def sources(ref: str | None = None) -> Iterator[tuple[str, str]]:

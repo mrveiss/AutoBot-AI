@@ -54,6 +54,7 @@ from repo_tests._glob_declared_uncovered import (
     GLOB_DECLARED_UNCOVERED,
     GLOB_RUN_BY_A_DEDICATED_WORKFLOW,
 )
+from repo_tests._glob_prefix_reads import prefix_glob_files, reads_uncovered
 from repo_tests._glob_temp_roots import temp_dir_glob_patterns
 
 from tools.lint import _parse_cache as parse_cache
@@ -79,7 +80,7 @@ _SELF_AND_ITS_RECORD = frozenset(
     }
 )
 from repo_tests._paths import repo_root
-from repo_tests.python_filter_covers_its_guards_test import _filter_patterns, _is_covered
+from repo_tests.python_filter_covers_its_guards_test import _filter_patterns
 
 from tools.lint._scan_helpers import tracked_paths
 
@@ -130,8 +131,10 @@ def _is_path_like(candidate: str) -> bool:
             return False
         if any(part in {".", ".."} for part in candidate.split("/")):
             return False
-        return (REPO_ROOT / head).is_dir()
-    return bool(_SUFFIX_GLOB.match(candidate) or _NAMED_GLOB.match(candidate))
+        return (REPO_ROOT / head).is_dir() or bool(prefix_glob_files(candidate))
+    if _SUFFIX_GLOB.match(candidate) or _NAMED_GLOB.match(candidate):
+        return True
+    return bool(prefix_glob_files(candidate))  # `requirements*.txt` (#22763)
 
 
 #: The characters a pathspec is made of, and at most one path component's length (#18800). Prose
@@ -220,15 +223,6 @@ def _scanned_guards() -> Iterator[tuple[str, str]]:
             continue
 
 
-def _probe_path(glob: str) -> str:
-    """A concrete path the *glob* would match, for the filter's own matcher."""
-    # A leading `**/` matches zero directories; a mid-path one must probe a real subdirectory, or
-    # `docs/**/*.md` probes `docs/x.md` and is wrongly "covered" by a top-level `docs/*.md` (#17930).
-    head, sep, rest = glob.partition("**/")
-    probe = head + sep.replace("**/", "" if not head else "sub/") + rest
-    return probe.replace("**", "x").replace("*", "x")
-
-
 def _declared() -> tuple[dict[str, set[str]], int]:
     """Every glob declaration in `repo_tests`, and the number of guards parsed."""
     declarations: dict[str, set[str]] = {}
@@ -263,7 +257,7 @@ def test_every_uncovered_glob_declaration_is_recorded() -> None:
         "a shrunken population reports 'no uncovered globs' for the same reason a covered tree does"
     )
     patterns = _filter_patterns()
-    uncovered = {g for g in declarations if not _is_covered(_probe_path(g), patterns)}
+    uncovered = {g for g in declarations if reads_uncovered(g, patterns)}
 
     # Two records, and the difference matters: `GLOB_DECLARED_UNCOVERED` is accepted DEBT,
     # `GLOB_RUN_BY_A_DEDICATED_WORKFLOW` is coverage by the other route this guard's own rule
@@ -284,7 +278,7 @@ def test_the_record_only_shrinks() -> None:
     """A resolved entry must be deleted, so the record cannot rot into a wish list."""
     declarations, _ = _declared()
     patterns = _filter_patterns()
-    uncovered = {g for g in declarations if not _is_covered(_probe_path(g), patterns)}
+    uncovered = {g for g in declarations if reads_uncovered(g, patterns)}
 
     stale = sorted(set(GLOB_DECLARED_UNCOVERED) - uncovered)
     assert not stale, (

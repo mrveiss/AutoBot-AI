@@ -148,11 +148,10 @@ class AdaptiveRAGRefiner:
             )
 
             logger.info(
-                "RAG refine round %d: score=%.2f relevant=%s query='%s'",
+                "RAG refine round %d: score=%.2f relevant=%s",
                 i + 1,
                 evaluation.score,
                 evaluation.is_relevant,
-                current_query[:60],
             )
 
             if evaluation.is_relevant:

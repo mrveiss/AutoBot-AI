@@ -168,7 +168,7 @@ class PerformanceOptimizedDiagnostics:
                 "max_attempts": self.permission_retry_attempts,
                 "timeout_seconds": self.max_user_permission_timeout,
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
         logger.info(
             "Permission request sent for task %s (attempt %d/%d)",
@@ -199,7 +199,7 @@ class PerformanceOptimizedDiagnostics:
                         f"({self.permission_retry_attempts - attempt - 1} attempts remaining)"
                     ),
                 },
-                persist=PersistStrategy.NONE,
+                persist=PersistStrategy.BOTH,
             )
             await asyncio.sleep(RetryConfig.BACKOFF_BASE)
             return True  # Should retry
@@ -260,7 +260,7 @@ class PerformanceOptimizedDiagnostics:
                     f"This prevents system hangs. Previous timeout was 600s (10 minutes)."
                 ),
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
 
         # Log performance improvement

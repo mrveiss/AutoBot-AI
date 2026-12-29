@@ -162,6 +162,7 @@ process autobot-backend/llm_shared/provider_registry.py:ProviderRegistry._provid
 process autobot-backend/llm_shared/provider_token_refresh.py:_unusable_until
 process autobot-backend/llm_shared/quota_headroom.py:QuotaHeadroomStore._local
 process autobot-backend/llm_shared/torch_loader.py:_FAILED
+process autobot-backend/media/audio/cpu_fallback.py:_replacers
 process autobot-backend/media/audio/model_load.py:_loads
 process autobot-backend/media/audio/model_load.py:_shared_needed
 process autobot-backend/media/audio/recorded_model.py:_integrity_errors
@@ -491,6 +492,7 @@ redis ?autobot-backend/knowledge/connectors/external_adapter.py
 redis ?autobot-backend/knowledge/connectors/notion.py
 redis ?autobot-backend/knowledge/connectors/onedrive.py
 redis ?autobot-backend/knowledge/connectors/registry.py
+redis ?autobot-backend/knowledge/connectors/sync_marks.py
 redis ?autobot-backend/knowledge/fact_content_hash.py
 redis ?autobot-backend/knowledge/fact_sharing.py
 redis ?autobot-backend/knowledge/stats.py
@@ -537,6 +539,7 @@ redis ?autobot-backend/services/feature_flags.py
 redis ?autobot-backend/services/feedback_tracker.py
 redis ?autobot-backend/services/field_reseal_action.py
 redis ?autobot-backend/services/knowledge/sync_queue.py
+redis ?autobot-backend/services/knowledge/sync_queue_in_work.py
 redis ?autobot-backend/services/llm_cost_tracker.py
 redis ?autobot-backend/services/memory/redis_provider.py
 redis ?autobot-backend/services/mesh_brain/reembed_consumer.py
@@ -700,8 +703,9 @@ redis device_jwt:owner:*
 redis doc:*
 redis doc:latest_version:*
 redis doc_sync:again:*
-redis doc_sync:entry:*
 redis doc_sync:pending_paths:*
+redis doc_sync:queue:failed
+redis doc_sync:queue:in_work
 redis doc_sync:queue:pending
 redis entity:*
 redis entity:*:events

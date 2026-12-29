@@ -670,6 +670,7 @@ One count was stated four times by three sessions and was wrong three of them:
  6   counted from the top-level layout by eye
 11   partial count
 14   glob `*package.json` matched `browser-package.json` -- a name that ENDS with it
+     (retired in #19825; the browser worker's manifest is `autobot-browser-worker/package.json`)
 13   measured
 ```
 

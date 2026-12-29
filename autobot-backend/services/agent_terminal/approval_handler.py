@@ -193,7 +193,7 @@ class ApprovalHandler:
                         "comment": comment,
                         "pre_approved": pre_approved,
                     },
-                    persist=PersistStrategy.NONE,
+                    persist=PersistStrategy.BOTH,
                 )
                 logger.info(
                     f"✅ Approval status broadcast sent: "

@@ -146,6 +146,11 @@ def action_needs_elevated_approver(action: object) -> bool:
     return isinstance(action, str) and action in _ADMIN_ONLY
 
 
+def admin_only_actions() -> list[str]:
+    """Every action only an admin may approve; their requests are shown to admins only (#24170)."""
+    return sorted(_ADMIN_ONLY)
+
+
 def set_verified_decider(approval: "Approval", user_id: "uuid.UUID | None") -> None:
     """Record, for this decision only, the id of the authenticated person who decided *approval*."""
     setattr(approval, _DECIDER_ATTR, user_id)
@@ -332,7 +337,7 @@ async def _publish_completion(approval: "Approval", outcome: str, reason: str | 
             "global",
             event_type=COMPLETION_EVENT,
             payload={"approval_id": str(approval.id), "outcome": outcome, "reason": reason},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
     except Exception as exc:
         logger.warning("Failed to publish %s for approval %s: %s", COMPLETION_EVENT, approval.id, type(exc).__name__)

@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from advanced_rag_optimizer import RAGMetrics, RankedResult
+from advanced_rag_optimizer import AdvancedRAGOptimizer, RAGMetrics, RankedResult
 from knowledge.acl_epoch import ACL_EPOCH_KEY
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.search_filters import SYSTEM_SCOPE, kb_principal
@@ -170,6 +170,30 @@ async def test_a_string_that_spells_system_scope_is_not_system_scope(harness):
 
 
 # --- every leg returns the principal's view ------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("principal, sees", WHO)
+async def test_query_refinement_works_on_the_principals_view(harness, monkeypatch, principal, sees):
+    """#16654: through the service, so a filter that is not passed on to the refinement loop shows here."""
+    prompts = []
+
+    async def _answer(_refiner, prompt):
+        prompts.append(prompt)
+        return "RELEVANT: no\nSCORE: 0.1\nREFINED_QUERY: another wording\nREASON: too little"
+
+    monkeypatch.setattr("rlm.rag_refiner.AdaptiveRAGRefiner._call_llm", _answer)
+    marked = [_fact(f"[{r.content}]", **{**r.metadata, "fact_id": r.content}) for r in EVERYTHING]
+    optimizer = AdvancedRAGOptimizer()
+    optimizer.advanced_search = AsyncMock(return_value=(marked, RAGMetrics()))
+    harness.svc.optimizer, harness.svc.config.enable_rlm_refinement = optimizer, True
+
+    results = await harness.search(principal)
+
+    assert _contents(results) <= {f"[{name}]" for name in sees}
+    assert len(prompts) > 1, "every round is looked at, not only the first"
+    for prompt in prompts:
+        assert {r.content for r in EVERYTHING if f"[{r.content}]" in prompt} == sees
 
 
 @pytest.mark.asyncio

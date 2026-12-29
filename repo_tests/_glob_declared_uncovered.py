@@ -75,10 +75,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/windows_install_constraints_resolve_19681_test.py"},
         "the Windows installer scripts; they live outside the python filter's paths",
     ),
-    "*.promtool-test.yml": (
-        {"repo_tests/promtool_rules_test.py"},
-        "root-relative `*.promtool-test.yml` sweep; the matching files live outside the python filter's trees",
-    ),
     "*.service": (
         {
             "repo_tests/browser_port_single_home_19324_test.py",
@@ -458,6 +454,9 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
 #: Built patterns the resolver cannot read, each with the globs it stands for: ``(guard, expression) ->
 #: globs``. An empty tuple says the string is no pathspec. An entry whose expression is gone fails.
 EXPLICIT_GLOB_DECLARATIONS: dict[tuple[str, str], tuple[str, ...]] = {
+    # ``glob`` is a parameter: another guard's declaration, matched against the tracked files. It is recorded
+    # under the guard that declares it.
+    ("repo_tests/_glob_prefix_reads.py", "f'**/{glob}'"): (),
     # The keys of ``_ALLOWED``, a dict.
     ("repo_tests/one_static_data_copy_18556_test.py", "f'*{name}'"): (
         "*error_messages.yaml",
