@@ -138,6 +138,13 @@ describe('InstallMetrics', () => {
     expect(byId(w, 'slm-install-npu-absent').text()).toBe(L.npu.absent)
   })
 
+  it('says that a device is unknown when its detection failed, and that an NPU is there but cannot be used', async () => {
+    serve({ gpu: { available: null, error: 'Detection failed' }, npu: { available: false, hardware_detected: true } })
+    const w = await mountView()
+    expect(byId(w, 'slm-install-gpu-absent').text()).toBe(L.gpu.unknown)
+    expect(byId(w, 'slm-install-npu-absent').text()).toBe(L.npu.unusable)
+  })
+
   it('says the read is empty when every route answers with nothing, not that it failed', async () => {
     serve({
       dashboard: unmeasuredDashboard, services: { ...services, total_services: 0, healthy_services: 0, services: [] },

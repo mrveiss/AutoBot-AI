@@ -58,15 +58,25 @@ const tabs = computed(() => [
   },
 ])
 
-const avgLatency = computed(() => overview.value?.avg_latency_ms ?? 0)
-const errorRate = computed(() => overview.value?.error_rate_percent ?? 0)
-const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? 0)
+// #22160: without traces there is nothing to average, so the answer's 0 is not a figure.
+const measured = computed(() => (overview.value?.total_traces ? overview.value : null))
+const avgLatency = computed(() => measured.value?.avg_latency_ms ?? null)
+const errorRate = computed(() => measured.value?.error_rate_percent ?? null)
+const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? null)
+
+function errorRateColor(): string {
+  const pct = errorRate.value
+  if (pct === null) return 'text-autobot-text-secondary'
+  if (pct > 5) return 'text-autobot-error'
+  return pct > 1 ? 'text-autobot-warning' : 'text-autobot-success'
+}
 
 /**
  * Determine health color class from SLO compliance.
  */
 function complianceColor(): string {
   const pct = sloCompliance.value
+  if (pct === null) return 'text-autobot-text-secondary'
   if (pct >= 99) return 'text-autobot-success'
   if (pct >= 95) return 'text-autobot-warning'
   return 'text-autobot-error'
@@ -87,23 +97,20 @@ function complianceColor(): string {
       <div class="flex items-center gap-6 text-sm" role="status" :aria-label="$t('performanceView.performanceSummary')">
         <div class="flex items-center gap-2 text-autobot-text-secondary">
           <span class="text-autobot-text-tertiary">{{ $t('performanceView.avgLatency') }}</span>
-          <span class="font-semibold">{{ avgLatency.toFixed(1) }}ms</span>
+          <span class="font-semibold">
+            {{ avgLatency === null ? $t('performanceView.noData') : `${avgLatency.toFixed(1)}ms` }}
+          </span>
         </div>
         <div class="flex items-center gap-2 text-autobot-text-secondary">
           <span class="text-autobot-text-tertiary">{{ $t('performanceView.errorRate') }}</span>
-          <span
-            :class="[
-              'font-semibold',
-              errorRate > 5 ? 'text-autobot-error' : errorRate > 1 ? 'text-autobot-warning' : 'text-autobot-success'
-            ]"
-          >
-            {{ errorRate.toFixed(2) }}%
+          <span :class="['font-semibold', errorRateColor()]">
+            {{ errorRate === null ? $t('performanceView.noData') : `${errorRate.toFixed(2)}%` }}
           </span>
         </div>
         <div class="flex items-center gap-2 text-autobot-text-secondary">
           <span class="text-autobot-text-tertiary">{{ $t('performanceView.sLOCompliance') }}</span>
           <span :class="['font-semibold', complianceColor()]">
-            {{ sloCompliance.toFixed(1) }}%
+            {{ sloCompliance === null ? $t('performanceView.noData') : `${sloCompliance.toFixed(1)}%` }}
           </span>
         </div>
         <button

@@ -33,7 +33,7 @@ from services.rag_config import RAGConfig, get_rag_config
 from services.rag_derived_context import RAGDerivedContextMixin
 from services.rag_learning import RAGLearningMixin
 from services.rag_legs import RAGLegsMixin
-from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, resolve_reader
+from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, one_place_ranked, resolve_reader
 from services.retrieval_contract import DEFAULT_PLAN, RetrievalPlan, finalize_hits, require_plan
 from services.session_adaptive_reranker import get_session_adaptive_reranker, session_adapted_weights
 from type_defs.common import Metadata
@@ -292,7 +292,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         logger.info("Using NeuralMeshRetriever for query (mesh_retriever_enabled=True)")
         mesh_result = await self._mesh_retriever.retrieve(query, max_results * VISIBILITY_OVERFETCH)
         results = await self._filter_stale_chunks(mesh_result.ranked_chunks())
-        results = (await filter_ranked(results, principal, self._ownership_manager()))[:max_results]
+        results = one_place_ranked(await filter_ranked(results, principal, self._ownership_manager()), max_results)
         metrics = RAGMetrics()
         metrics.final_results_count = len(results)
 
@@ -402,7 +402,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         principal: KbPrincipal,
         plan: RetrievalPlan,
     ) -> Tuple[List[RankedResult], RAGMetrics]:
-        """The tiered search (cache, mesh, optimizer, docs, stale cut) under *plan*, then its feedback."""
+        """The tiered search (cache, mesh, optimizer, docs) under *plan*, then its feedback."""
         if not self.config.enable_advanced_rag:
             return await self._fallback_basic_search(query, max_results, categories, principal=principal)
 
@@ -467,12 +467,9 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         scope: str | None,
         plan: RetrievalPlan,
     ) -> List[RankedResult]:
-        """Docs merge, stale cut, then the semantic and topic cache stores, all inside *scope*."""
+        """Docs merge, then the semantic and topic cache stores, all inside *scope*; every leg drops stale chunks."""
         if plan.docs:
             results = await self._merge_docs_leg(query, results, categories, max_results, principal)
-
-        # Issue #4689: drop doc chunks whose file has left the doc index (knowledge.stale_filter).
-        results = await self._filter_stale_chunks(results)
 
         # Store the filtered results in the semantic + topic caches, inside this scope.
         if scope is not None:

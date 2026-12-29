@@ -4912,6 +4912,7 @@
       "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
     },
     "searchPanel": {
+      "alsoIn": "Also in: {titles}",
       "loadFailed": "Could not load the full document; showing the search excerpt only.",
       "label": "Search results",
       "searching": "Searching…",
