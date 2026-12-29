@@ -22,6 +22,7 @@ import { StreamThrottle } from './streamThrottle'
 import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
 import { readSseLines } from '@/utils/sseReader'
+import { chatFilesKept } from '@/utils/chatFilesKept'
 import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
 
 const logger = createLogger('ChatController')
@@ -775,11 +776,10 @@ export class ChatController {
     } catch (error: unknown) {
       const errStatus = (error as { status?: number }).status
       if (errStatus !== 404) {
-        // #12327: the backend rejected or never received the delete. Do NOT remove
-        // the chat locally — keep it in place and surface an unambiguous failure so
-        // the user can retry, instead of reporting a success that never happened.
+        // #12327: the delete failed, so keep the chat in place and say so; never report a success that did not
+        // happen. A refusal that names the kept files is shown by the caller, once (#24161).
         logger.error('Backend deletion failed; keeping chat locally:', error)
-        this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.deleteFailed'))
+        if (!chatFilesKept(error)) this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.deleteFailed'))
         throw error
       }
       // 404 → the chat is already gone on the backend, so reconciling local state is

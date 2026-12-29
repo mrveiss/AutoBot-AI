@@ -87,7 +87,8 @@ def _expand(value, loop, maps: list[dict], python: str) -> list[str]:
     expr = re.fullmatch(r"\{\{\s*(.*?)\s*\}\}", value.strip(), re.S)
     if not expr:  # a name with a template inside it, e.g. postgresql-{{ postgresql_version }}
         strings = {k: v for m in maps for k, v in m.items() if isinstance(v, str) and "{{" not in v}
-        return [_resolve(value, strings)]
+        name, _, version = (resolved := _resolve(value, strings)).partition("=")
+        return [name if "{{" in version else resolved]  # a pin is known by its name; its version may be a lookup
     inner = expr.group(1)
     if inner == "item":
         return _expand(loop, None, maps, python) if loop is not None else [value]
@@ -182,6 +183,18 @@ def test_every_kept_package_is_one_a_role_installs() -> None:
 
 def test_a_new_role_package_in_no_list_is_caught() -> None:
     assert uncovered_packages({"autobot-new-daemon": "x", "nginx": "y"}, _removed_or_kept()) == ["autobot-new-daemon"]
+
+
+def test_a_pin_is_known_by_its_name_when_its_version_is_a_lookup() -> None:
+    """#19329: the Grafana version is read from the image list, which no vars mapping states."""
+    task_file = _ROOT / "autobot-slm-backend/ansible/roles/contrast/tasks/main.yml"
+    tasks = [
+        {"apt": {"name": "contrast={{ contrast_version }}"}},
+        {"apt": {"name": "{{ contrast_name }}-server={{ contrast_version }}"}},
+    ]
+    found = set(_role_packages([(task_file, tasks)]))
+    assert "contrast" in found
+    assert [n for n in found if "{{" in n], "a name that is a lookup itself stays unresolved"
 
 
 def test_role_package_discovery_contrast(tmp_path) -> None:
