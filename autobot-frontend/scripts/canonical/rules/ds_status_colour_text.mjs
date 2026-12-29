@@ -22,7 +22,7 @@ export const FIX_HINT =
 //: (`--text-color-autobot-success` in both themes).
 const UTILITY = /(?<![\w-])text-autobot-(?:success|warning|info)-[a-z]+(?![\w-])/g;
 //: The same through Tailwind's arbitrary values: `text-(--color-success)`, `text-[var(--color-info-dark)]`.
-const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--(?:(?:aui-)?color-(?:success|warning|info)(?!-(?:text|contrast)\b)(?:-[a-z]+)*|(?:success|warning|info)-color)\)/g;
+const ARBITRARY = /(?<![\w-])text-(?:\(|\[(?:color:)?var\()--(?:(?:aui-)?color-(?:success|warning|info)(?!-(?:text|contrast)\b)(?:-[a-z]+)*|(?:success|warning|info)-color)[,)]/g;
 //: `color: var(--color-success)`, its shades, its older name `--success-color` and the kit's name, also in a
 //: style binding; not `background-color:` or `border-color:`, and not `-text` (the readable colour) and
 //: `-contrast` (the text on a fill).
@@ -31,7 +31,7 @@ const DECLARATION =
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-status-colour-text\b/;
 const NOT_SHIPPED = /\.(?:test|spec)\.m?[jt]s$|\/__tests__\//;
 
-/** Every use of a status colour as a text colour in `text`. */
+/** Every use of a status colour as a text colour in `text`, also one that goes over more than one line. */
 export function findHits(text) {
   return findOutsideComments(text, [UTILITY, ARBITRARY, DECLARATION], LINE_WAIVER);
 }

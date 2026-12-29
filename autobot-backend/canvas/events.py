@@ -57,7 +57,7 @@ async def publish_cell(canvas_id: Any, cell: Any) -> None:
     step would make delivery a side effect of it -- principle 4 keeps the two
     concerns separate.
 
-    `PersistStrategy.NONE` deliberately. The durable fact is the cell row, and a
+    `PersistStrategy.BOTH` deliberately. The durable fact is the cell row, and a
     client that was away re-reads it with `GET /api/canvas/{id}`; the event is
     the notification, not the record. That is what principle 2 asks -- the
     user-visible truth is recoverable from state rather than only from the
@@ -72,7 +72,7 @@ async def publish_cell(canvas_id: Any, cell: Any) -> None:
             canvas_channel(canvas_id),
             CANVAS_CELL_EVENT,
             cell_payload(canvas_id, cell),
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
     except Exception:
         logger.warning(

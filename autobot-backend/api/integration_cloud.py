@@ -10,6 +10,7 @@ Provides endpoints for testing connections, listing resources, and
 getting account information.
 """
 
+import re
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -230,6 +231,12 @@ def _create_integration(
     extra: Dict[str, Any],
 ):
     """Create integration instance for the specified provider."""
+    # The AWS region is part of the host name, so it must be one DNS label (#23177).
+    region = extra.get("region", "us-east-1")
+    if provider == "aws" and not (isinstance(region, str) and re.fullmatch(r"[a-z0-9-]+", region)):
+        raise ValueError("Invalid AWS region")
+    if creds.get("provider", provider) != provider:
+        raise ValueError("The secret is for another cloud provider")
     config = IntegrationConfig(
         name=f"{provider}_integration",
         provider=provider,

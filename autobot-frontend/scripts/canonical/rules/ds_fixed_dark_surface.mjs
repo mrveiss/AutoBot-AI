@@ -31,8 +31,10 @@ const hex = (rgb) => rgb.map((n) => n.toString(16).padStart(2, "0")).join("");
 const COLOUR = SLATE.flatMap((rgb) => [`rgba?\\(\\s*${rgb.join("[\\s,]+")}(?!\\d)`, `#${hex(rgb)}(?:[0-9a-f]{2})?(?![0-9a-f])`]).join("|");
 //: `background: …`, `background-color: …`, `backgroundColor = …`, `bg-[#1e293b]`, and a component's own
 //: property for one (`--panel-bg: …`). One line at a time: a gradient that puts its colours on lines of
-//: their own is not seen, and neither is a property whose name doesn't say it is a surface.
-const SURFACE = new RegExp(`(?:(?:background(?:-color|-image|Color)?|--[\\w-]*(?:bg|background|surface)[\\w-]*)['"]?\\s*[:=][^;]*?|(?<![\\w-])bg-\\[)(?:${COLOUR})`, "gi");
+//: their own is not seen, and neither is a property whose name doesn't say it is a surface. The value ends at
+//: `;`, `}` or the comma before the next key of an object.
+const VALUE = `(?:(?!,\\s*['"]?[\\w-]+['"]?\\s*:)[^;}])*?`;
+const SURFACE = new RegExp(`(?:(?:background(?:-color|-image|Color)?|--[\\w-]*(?:bg|background|surface)[\\w-]*)['"]?\\s*[:=]${VALUE}|(?<![\\w-])bg-\\[)(?:${COLOUR})`, "gi");
 //: A fallback is what shows when a token is missing, not what the theme paints.
 const FALLBACK = /(?:var|getCssVar)\(\s*['"]?--[\w-]+['"]?\s*,\s*(?:['"][^'"]*['"]|#[0-9a-f]+|rgba?\([^)]*\))\s*\)/gi;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-fixed-dark-surface\b/;

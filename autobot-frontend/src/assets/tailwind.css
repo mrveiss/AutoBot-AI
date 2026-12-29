@@ -202,12 +202,8 @@
 }
 
 /*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
-
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
+  Tailwind 4 draws a border without a colour class in the text's own colour.
+  Ours follow the theme's line colour (#23138).
 */
 @layer base {
   *,
@@ -215,7 +211,21 @@
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
+    border-color: var(--border-default, currentcolor);
+  }
+
+  /* The design's tick boxes are the browser's own in the primary colour; the browser picks the tick's colour,
+     so it can be seen on a pale fill as well (#24015). */
+  input[type='checkbox'],
+  input[type='radio'] {
+    appearance: auto;
+    accent-color: var(--color-primary);
+  }
+
+  /* The forms plugin's own ring is a fixed blue; the outline of base.css marks the focus in every theme. */
+  input[type='checkbox']:focus,
+  input[type='radio']:focus {
+    box-shadow: none;
   }
 
   /* The design's tick boxes are the browser's own in the primary colour; the browser picks the tick's colour,
@@ -292,12 +302,14 @@
 }
 
 /* form-group — vertical field wrapper with label/control spacing. */
+/* `form-group`, `label`, `modal-body` and `modal-footer` set no outer spacing: the views that use the names space
+   them themselves, and a BaseModal pads its own content (#23138). */
 @utility form-group {
-  @apply flex flex-col gap-1.5 mb-4;
+  @apply flex flex-col gap-1.5;
 }
 
 @utility label {
-  @apply block uppercase text-autobot-text-secondary text-xs font-bold mb-2;
+  @apply block uppercase text-autobot-text-secondary text-xs font-bold;
 }
 
 /* ============================================================================
@@ -318,11 +330,11 @@
 }
 
 @utility modal-body {
-  @apply flex-1 overflow-y-auto px-6 py-4;
+  @apply flex-1 overflow-y-auto;
 }
 
 @utility modal-footer {
-  @apply flex items-center justify-end gap-3 px-6 py-4 border-t border-autobot-border;
+  @apply flex items-center justify-end gap-3 border-t border-autobot-border;
 }
 
 @layer base {

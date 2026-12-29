@@ -85,11 +85,7 @@ class ServiceAuthLoggingMiddleware(BaseHTTPMiddleware):
                 path=request.url.path,
                 headers={
                     "X-Service-ID": request.headers.get("X-Service-ID", "missing"),
-                    "X-Service-Signature": (
-                        request.headers.get("X-Service-Signature", "missing")[:20]
-                        if request.headers.get("X-Service-Signature")
-                        else "missing"
-                    ),
+                    "X-Service-Signature": "present" if request.headers.get("X-Service-Signature") else "missing",
                     "X-Service-Timestamp": request.headers.get("X-Service-Timestamp", "missing"),
                 },
                 mode="logging_only",

@@ -38,7 +38,7 @@ const severityOf = (smell: CountableSmell): SmellSeverity => {
 }
 
 export function summarizeSmells(smells: readonly CountableSmell[]): SmellSummary {
-  const summary: SmellSummary = { total: smells.length, bySeverity: emptySeverityCounts(), byType: {} }
+  const summary: SmellSummary = { total: smells.length, bySeverity: emptySeverityCounts(), byType: Object.create(null) }
   for (const smell of smells) {
     const sev = severityOf(smell)
     const type = smell.smell_type || 'unknown'

@@ -288,7 +288,7 @@ watch(() => props.source, (source) => {
   background: var(--bg-tertiary-alpha);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  color: var(--text-on-primary);
+  color: var(--text-primary);
   font-size: var(--text-sm);
   font-family: var(--font-mono, monospace);
   resize: vertical;

@@ -178,6 +178,7 @@ class SlackConnector(AbstractConnector):
                         change_type=change_type,
                         timestamp=now_utc(),
                         details={"channel_id": channel_id, "ts": ts},
+                        version=_message_version(message),
                     )
                 )
                 if newest_ts is None or ts > newest_ts:
@@ -250,8 +251,8 @@ class SlackConnector(AbstractConnector):
         )
         body = result.get("body", {})
         if result.get("status_code") != 200 or not body.get("ok"):
-            self.logger.warning("Slack conversations.replies failed for %s/%s", channel_id, thread_ts)
-            return []
+            # Without them the message would count as read and its replies as absent (#24189).
+            raise RuntimeError("Slack conversations.replies failed for %s/%s" % (channel_id, thread_ts))
         return [m for m in body.get("messages", []) if m.get("ts") != thread_ts]
 
     async def _slack_post(self, endpoint: str, json_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -317,6 +318,11 @@ def _message_to_source_info(connector_id: str, channel_id: str, message: Dict[st
         last_modified=last_modified,
         metadata={"channel_id": channel_id, "ts": ts, "user": message.get("user", "")},
     )
+
+
+def _message_version(message: Dict[str, Any]) -> str:
+    """When the message was edited and its thread last answered; empty for one that nobody touched."""
+    return " ".join(t for t in ((message.get("edited") or {}).get("ts"), message.get("latest_reply")) if t)
 
 
 def _message_to_text(message: Dict[str, Any]) -> str:

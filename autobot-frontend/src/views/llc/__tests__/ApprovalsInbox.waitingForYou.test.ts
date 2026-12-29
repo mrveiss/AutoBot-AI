@@ -55,15 +55,16 @@ describe('ApprovalsInbox without a company (#20917)', () => {
     const section = wrapper.get('[data-testid="waiting-for-you"]')
     expect(section.text()).toContain('Restart nginx')
     expect(section.text()).toContain('systemctl restart nginx')
-    await section.findAll('button')[0].trigger('click')
+    await section.findAll('button').find((b) => b.text() === en.approvals.envelope.approve)!.trigger('click')
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/approve', {})
   })
 
   it('labels the reject of a workflow step "Skip step" and rejects through the store', async () => {
     const wrapper = await mountInbox([STEP])
-    const reject = wrapper.get('[data-testid="waiting-for-you"]').findAll('button')[1]
-    expect(reject.text()).toBe('Skip step')
-    await reject.trigger('click')
+    const buttons = wrapper.get('[data-testid="waiting-for-you"]').findAll('button')
+    const reject = buttons.find((b) => b.text() === 'Skip step')
+    expect(reject).toBeDefined()
+    await reject!.trigger('click')
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/reject', {})
   })
 

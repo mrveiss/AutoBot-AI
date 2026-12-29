@@ -112,7 +112,8 @@ export interface ExecutorRollupResponse {
 export type ExecutorRollupMatrix = Record<ExecutorClass, Partial<Record<WorkItemStatus, number>>>
 
 function emptyMatrix(): ExecutorRollupMatrix {
-  return { user: {}, agent: {}, orphaned: {}, unassigned: {} }
+  const none = (): ExecutorRollupMatrix[ExecutorClass] => Object.create(null) // a status is a name from the server
+  return { user: none(), agent: none(), orphaned: none(), unassigned: none() }
 }
 
 function isKnownExecutorClass(value: string): value is ExecutorClass {

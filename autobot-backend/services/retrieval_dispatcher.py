@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, List, Tuple
 
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import with_partial_note
 
 if TYPE_CHECKING:
     from advanced_rag_optimizer import RAGMetrics, RankedResult
@@ -105,7 +106,8 @@ async def _run_kag(
     ``owner`` is required (#18825): the graph expansion only sees what the caller may read.
     """
     results, graph_metrics = await graph_rag_service.graph_aware_search(query=query, principal=principal, owner=owner)
-    context = _build_kag_context(results)
+    degraded = getattr(graph_metrics, "degraded", False) is True  # #22373: part of the search failed
+    context = with_partial_note(_build_kag_context(results), degraded)
     graph_metrics.strategy = "kag"  # type: ignore[attr-defined]
     # graph_results_added already populated by GraphRAGMetrics; mirror defensively.
     graph_metrics.graph_results_added = getattr(graph_metrics, "graph_results_added", 0)

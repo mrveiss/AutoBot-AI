@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
-from media.audio import decode, disk_reserve, ffmpeg_service, recording_energy
+from media.audio import decode, disk_reserve, ffmpeg_service, recording_energy, speech_input
 from media.audio.disk_reserve import DiskReserveError
 from media.audio.ffmpeg_service import FFmpegService, FFmpegTimeoutError
 
@@ -59,6 +59,7 @@ def copying_ffmpeg():
     with (
         patch.object(recording_energy, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),
         patch.object(decode, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),
+        patch.object(speech_input, "get_ffmpeg_service", return_value=_CopyingFfmpeg()),  # 10 Hz is decoded
     ):
         yield
 
@@ -144,7 +145,9 @@ async def test_a_long_upload_is_transcribed_without_the_clip_timeout(copying_ffm
     assert _bounded(read_sizes)
 
 
-def test_the_local_provider_takes_a_long_recording_piece_by_piece(tmp_path, monkeypatch, fake_model, read_sizes):
+def test_the_local_provider_takes_a_long_recording_piece_by_piece(
+    tmp_path, monkeypatch, copying_ffmpeg, fake_model, read_sizes
+):
     from voice_processing.providers import whisper_provider
 
     monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "60")

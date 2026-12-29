@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""``delete_fact`` and its two projections, split out of ``facts.py`` (#21261).
+"""``delete_fact`` and its two projections, split out of ``facts.py`` (#21261); also a session's deletes.
 
 Order: the vector goes FIRST, the durable row and the Redis mappings after. A failed vector delete returns
 ``status: error`` with the row still in place, so the fact stays findable and a retry finishes the job; the
@@ -17,13 +17,15 @@ dropped only when a store may have changed: a refused delete changed nothing, so
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict
+from typing import Any, Callable, Dict, List
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
 from autobot_shared.logging_manager import get_logger
 from knowledge.category_quarantine import unindex_deleted_fact
 from knowledge.fact_aggregate import invalidate_fact_rows
+from knowledge.quarantine import not_quarantined
+from knowledge.serving import not_superseded
 
 logger = get_logger(__name__)
 
@@ -49,6 +51,7 @@ async def delete_fact_vector(vector_store: Any, fact_id: str) -> None:
 
     The inline and buffered writers key the row by the fact id and record no ``document_id``, so LlamaIndex's
     ``delete(ref_doc_id)`` alone matches nothing. Rows the reconciler wrote under fresh ids carry ``document_id``.
+    No fact writer stores a row under another id with the fact in ``fact_id`` alone.
     Those id-less rows store ``document_id="None"``, so an empty or ``"None"`` id would match every one of them.
     """
     if fact_id in _NO_FACT_IDS:
@@ -83,6 +86,8 @@ class FactDeleteMixin:
 
     async def _delete_fact_from_vector_store(self, fact_id: str) -> None:
         """Delete the fact's vector (#620). RAISES on failure: the caller must not report a delete that left it."""
+        if (buffer := getattr(self, "_write_buffer", None)) is not None:
+            await buffer.discard(fact_id)  # else the next flush would write it after the delete (#23881)
         if self.vector_store:
             await delete_fact_vector(self.vector_store, fact_id)
 
@@ -146,3 +151,91 @@ class FactDeleteMixin:
             return {"status": "error", "message": _ROW_FAILED_AFTER_VECTOR}
         finally:
             invalidate_fact_rows(self)
+
+    async def _prune_chosen_facts(
+        self, fact_ids: List[str], still_qualifies: Callable[[Dict[str, Any]], bool]
+    ) -> tuple[int, int]:
+        """Delete the facts a clean-up chose, each only if it still qualifies as it stands now (#24188).
+
+        One that is held back by now (in quarantine, or waiting for a person to approve its removal) is kept, as the
+        scan would leave it out. Returns how many were deleted, and how many were kept because they changed.
+        A fact without its Redis hash is left alone and counted as neither: its usage counters are unknown.
+        """
+        pruned = kept = 0
+        for fact_id in fact_ids:
+            try:
+                current = await asyncio.to_thread(self.get_fact, fact_id)
+                if current is None:
+                    logger.info("Clean-up: fact %s has no hash any more; left as it is", fact_id)
+                elif not (not_quarantined(current) and not_superseded(current) and still_qualifies(current)):
+                    kept += 1
+                elif (await self.delete_fact(fact_id, _skip_bm25_refresh=True)).get("status") == "success":
+                    pruned += 1
+            except Exception as exc:
+                logger.warning("Clean-up: fact %s was not deleted: %s", fact_id, exc)
+        return pruned, kept
+
+    async def _delete_single_fact_for_session(
+        self,
+        fact_id: str,
+        session_id: str,
+        important_ids: set,
+        preserve_important: bool,
+        result: Dict[str, Any],
+    ) -> None:
+        """Delete a single fact during session cleanup (Issue #665: extracted helper).
+
+        Args:
+            fact_id: Fact ID to process
+            session_id: Session ID being cleaned up
+            important_ids: Set of fact IDs to preserve
+            preserve_important: Whether to preserve important facts
+            result: Result dict to update with counts/errors
+        """
+        try:
+            # Check if fact should be preserved
+            if preserve_important and fact_id in important_ids:
+                logger.debug("Preserving important fact %s from session %s", fact_id, session_id)
+                result["preserved_count"] += 1
+                return
+
+            # Delete the fact
+            delete_result = await self.delete_fact(fact_id)
+
+            if delete_result.get("status") == "success":
+                result["deleted_count"] += 1
+            else:
+                result["errors"].append(
+                    {
+                        "fact_id": fact_id,
+                        "error": delete_result.get("message", "Unknown error"),
+                    }
+                )
+
+        except Exception as e:
+            logger.error("Failed to delete fact %s: %s", fact_id, e)
+            result["errors"].append({"fact_id": fact_id, "error": "Fact deletion failed"})
+
+    async def _process_session_facts_deletion(
+        self,
+        session_id: str,
+        fact_ids: List[str],
+        preserve_important: bool,
+        result: Dict[str, Any],
+    ) -> None:
+        """Process deletion of all facts in a session. Issue #620.
+
+        Args:
+            session_id: Session ID being cleaned up
+            fact_ids: List of fact IDs to process
+            preserve_important: Whether to preserve important facts
+            result: Result dict to update with counts
+        """
+        important_ids = set()
+        if preserve_important:
+            important_ids = await self._batch_check_important_facts(fact_ids)
+
+        for fact_id in fact_ids:
+            await self._delete_single_fact_for_session(fact_id, session_id, important_ids, preserve_important, result)
+
+        await self._cleanup_session_tracking(session_id, fact_ids)

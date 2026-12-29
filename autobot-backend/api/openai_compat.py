@@ -41,6 +41,7 @@ from api.schemas_code import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.token_count import estimate_nonzero
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
@@ -119,7 +120,7 @@ async def _get_user(request: Request) -> Dict[str, Any]:
     except HTTPException:
         raise
     except Exception as exc:
-        logger.warning("OpenAI compat auth error: %s", exc)
+        logger.warning("OpenAI compat auth error: %s", describe_failure(exc))
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 

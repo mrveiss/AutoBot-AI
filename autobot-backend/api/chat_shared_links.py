@@ -44,8 +44,9 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
+from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import now_utc
-from chat_history.message_schema import message_role, message_text
+from chat_history.message_schema import CONVERSATION_ROLES, message_role, message_text
 from models.chat_shared_link import ChatSharedLink
 from security.session_company import require_session_company
 from security.session_ownership import SessionOwnershipValidator
@@ -126,7 +127,7 @@ async def create_shared_link(
 
     password_hash: str | None = None
     if body.password:
-        password_hash = UserService.hash_password(body.password)  # nosec B106
+        password_hash = UserService.hash_password(body.password)  # nosec B106  # hashed here, never stored as typed
 
     ttl = body.expires_in_seconds or _DEFAULT_TTL_SECONDS
     expires_at = now_utc() + timedelta(seconds=ttl) if ttl > 0 else None
@@ -440,12 +441,12 @@ async def _load_session_data(link: ChatSharedLink, request: Request) -> Dict[str
         # #14259) instead of reading keys the producer never writes.
         messages = [
             SharedMessageItem(
-                role=message_role(m, default="user"),
+                role=message_role(m, default=CategoryDefaults.ROLE_USER),
                 content=message_text(m),
                 created_at=m.get("created_at") or m.get("timestamp"),
             )
             for m in (raw or [])
-            if isinstance(m, dict) and message_role(m) in {"user", "assistant"}
+            if isinstance(m, dict) and message_role(m) in CONVERSATION_ROLES
         ]
 
     return create_success_response(

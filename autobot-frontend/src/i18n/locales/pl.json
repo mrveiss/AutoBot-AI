@@ -5351,5 +5351,24 @@
     "label": "Drzewo plików piaskownicy",
     "empty": "Piaskownica jest pusta",
     "loading": "Ładowanie…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Ta prośba zmieniła się po jej otwarciu. Przeczytaj ją ponownie, a potem zdecyduj.",
+      "read": "Nowa wersja przeczytana",
+      "reload": "Przed podjęciem decyzji odśwież stronę. Ta strona nie ma aktualnej wersji prośby.",
+      "settled": "W sprawie tej prośby już zdecydowano lub ją wycofano. Lista została zaktualizowana.",
+      "reviewInInbox": "Sprawdź w skrzynce",
+      "fields": "Zmienione pola: {fields}"
+    },
+    "details": {
+      "show": "Pokaż szczegóły",
+      "hide": "Ukryj szczegóły",
+      "openToApprove": "Przed zatwierdzeniem otwórz szczegóły.",
+      "label": "Szczegóły prośby"
+    },
+    "requester": {
+      "named": "{id} (przedstawia się jako: {name})"
+    }
   }
 }

@@ -12,7 +12,7 @@ backend's own env file, so once the two differed nothing realigned them and noth
 import json
 import os
 import shutil
-import subprocess  # nosec B404 -- runs ansible-playbook on a generated local playbook
+import subprocess  # nosec B404  # runs ansible-playbook on a generated local playbook
 import sys
 import types
 from pathlib import Path
@@ -226,7 +226,6 @@ def finding(monkeypatch):
     monkeypatch.setattr(mod, "db_service", MagicMock(session=lambda: _Ctx()))
     # The conftest stubs `models` session-wide; the writer's own logic is what is under test here.
     monkeypatch.setattr(mod, "NodeEvent", _RecordedEvent)
-    monkeypatch.setattr(mod, "EventSeverity", types.SimpleNamespace(ERROR=types.SimpleNamespace(value="error")))
     monkeypatch.setattr(mod, "select", lambda *_a: MagicMock())
     # The SLM conftest stubs sqlalchemy too; a recording text() keeps the lock statement inspectable.
     monkeypatch.setattr(mod, "text", lambda sql: types.SimpleNamespace(bindparams=lambda **kw: f"{sql} {kw}"))

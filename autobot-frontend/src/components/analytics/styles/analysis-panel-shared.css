@@ -252,7 +252,8 @@
 
 .severity-badge.high { background: var(--warn-bg); color: var(--warn-fg); }
 
-.severity-badge.medium { background: var(--info-bg); color: var(--info-fg); }
+.severity-badge.medium,
+.severity-badge.info { background: var(--info-bg); color: var(--info-fg); }
 
 .severity-badge.low { background: var(--idle-bg); color: var(--idle-fg); }
 

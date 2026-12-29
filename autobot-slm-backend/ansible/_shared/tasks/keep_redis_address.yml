@@ -1,0 +1,97 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# #24030: the Redis address one service's file is rendered with, when the inventory names no `redis_host`.
+# The builtin updater's inventory names none, and each role then fell back to loopback, or to the first host
+# of a group that holds more than the Redis node. Include this right before the render.
+#
+# An address already in use is KEPT, also when it is not the fleet's Redis: what was written since stays in
+# the Redis in use, so the switch is a person's decision. The difference is reported. Only a file without an
+# address gets the one from services/fleet_redis.py. With several Redis nodes, or none, nothing is guessed.
+# The same when the inventory carries no `fleet_redis_*` facts at all, as the static one an update falls back to
+# when the node registry cannot be read: the address in use is kept.
+#
+# Parameters:
+#   redis_address_for    the service, for the report
+#   redis_address_var    the role variable the template reads
+#   redis_address_files  the service's own rendered files, the one it loads first
+# Sets that variable, `redis_address_findings` (for the update summary) and `redis_address_readable`: the
+# render is skipped when it is false, so a file whose address cannot be read is left alone.
+---
+
+- name: "Redis address | Start with nothing found for {{ redis_address_for }} (#24030)"
+  ansible.builtin.set_fact:
+    redis_address_readable: true
+  become: true  # #14693: a file that includes this may not rely on its caller
+
+- name: "Redis address | Keep the one {{ redis_address_for }} uses, or take the fleet's (#24030)"
+  when: redis_host is not defined
+  become: true
+  block:
+    # Prints only the address lines, because these files also hold secrets. No file: no output, rc 0.
+    - name: "Redis address | Read the one in use by {{ redis_address_for }} (#24030)"
+      ansible.builtin.command:
+        argv:
+          - sh
+          - -c
+          - |
+            [ -e "$1" ] || exit 0
+            sed -nE 's/^(Environment=)?"?(AUTOBOT_)?REDIS_HOST="?([^"[:space:]]*).*$/\2|\3/p' "$1"
+          - sh
+          - "{{ item }}"
+      loop: "{{ redis_address_files }}"
+      register: _redis_address_read
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # AUTOBOT_REDIS_HOST outranks REDIS_HOST, as in the shared configuration; the last line of a name counts.
+    - name: "Redis address | Compare it with the fleet's for {{ redis_address_for }} (#24030)"
+      ansible.builtin.set_fact:
+        redis_address_readable: >-
+          {{ _redis_address_read.results | rejectattr('rc', 'equalto', 0) | list | length == 0 }}
+        _redis_address_current: >-
+          {%- set found = namespace(value='') -%}
+          {%- for read in _redis_address_read.results -%}
+          {%- set lines = read.stdout_lines | default([]) -%}
+          {%- set line = (lines | select('match', '[|].') | list
+                          + lines | select('match', 'AUTOBOT_[|].') | list) | last | default('') -%}
+          {%- if not found.value and line -%}
+          {%- set found.value = line.split('|')[1] | replace("'", '') -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ found.value }}
+        _redis_address_rule: >-
+          {{ '127.0.0.1' if fleet_redis_node | default('') == inventory_hostname else fleet_redis_host | default('') }}
+
+    - name: "Redis address | Use it for {{ redis_address_for }} (#24030)"
+      ansible.builtin.set_fact:
+        "{{ redis_address_var }}": "{{ _redis_address_current or _redis_address_rule }}"
+      when:
+        - redis_address_readable | bool
+        - (_redis_address_current or _redis_address_rule or '') | length > 0
+
+    - name: "Redis address | Note a finding for {{ redis_address_for }} (#24030)"
+      ansible.builtin.set_fact:
+        redis_address_findings: "{{ (redis_address_findings | default([]) + [_finding]) | unique }}"
+      # No finding is the normal case. The template below then prints nothing, which ansible-core 2.22 gives as
+      # None and older versions as "", so its length cannot be asked directly.
+      when: _finding | default('', true) | length > 0
+      vars:
+        # The Redis node's own address and loopback are the same Redis there.
+        _same: >-
+          {{ _redis_address_current == _redis_address_rule
+             or (fleet_redis_node | default('') == inventory_hostname
+                 and _redis_address_current in ['localhost', '::1', ansible_host | default('')]) }}
+        _who: "{{ redis_address_for }} on {{ inventory_hostname }}"
+        _finding: >-
+          {%- if not redis_address_readable | bool -%}
+          {{ _who }}: its Redis address could not be read, so its file was left alone
+          {%- elif not _redis_address_current and not _redis_address_rule -%}
+          {{ _who }}: no Redis address is known, so the default of its role was used
+          {%- elif _redis_address_current and _redis_address_rule and not _same | bool -%}
+          {{ _who }}: keeps {{ _redis_address_current }}, but the fleet's Redis is at
+          {{ _redis_address_rule }}; a person decides about the switch
+          {%- endif -%}

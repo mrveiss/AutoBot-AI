@@ -194,7 +194,7 @@ const copyVideoUrl = async (url: string) => {
   padding: 0.125rem 0.5rem;
   border-radius: var(--radius-full);
   background: var(--bg-tertiary);
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-weight: 500;
 }
 

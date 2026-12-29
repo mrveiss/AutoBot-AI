@@ -17,7 +17,6 @@ Covers:
 - SSO link lookup returns None for unlinked users
 """
 
-import importlib.util
 import sys
 import time
 from pathlib import Path
@@ -32,9 +31,18 @@ _BACKEND = Path(__file__).parent.parent.parent
 _ROOT = _BACKEND.parent
 sys.path.insert(0, str(_BACKEND))
 sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _real_auth_import import load_real_auth_and_denylist  # noqa: E402
+
+_SECRET_KEY = "test-logout-secret-key-32characters"
+_EXPIRE_MINUTES = 30
+
+# The real services/auth.py and services/token_denylist.py, loaded under the real fastapi (#16988). Only the
+# exec of api/auth.py below needs the stubbed one, so it is a step of this file and no option of the loader.
+_auth_mod, _dl_mod = load_real_auth_and_denylist(_SECRET_KEY, _EXPIRE_MINUTES)
 
 # ---------------------------------------------------------------------------
-# Module stubs — config first so auth.py loads with the right secret key
+# Module stubs for the exec of api/auth.py
 # ---------------------------------------------------------------------------
 # #11478/#11794: snapshot sys.modules before the stub-heavy bootstrap.  The
 # stubs below MUST win even when the real modules are already imported (in a
@@ -45,9 +53,9 @@ sys.path.insert(0, str(_ROOT))
 #
 # #14535: the rollback below MUST be scoped to the modules THIS bootstrap
 # manages (_BOOTSTRAP_MANAGED_MODULES), not "every sys.modules key that
-# appeared during the bootstrap" — token_denylist.py and auth.py transitively
-# import real, unrelated modules (e.g. autobot_shared.redis_client) as a side
-# effect of loading for real.  Deleting those from sys.modules leaves a
+# appeared during the bootstrap" — api/auth.py transitively imports real,
+# unrelated modules (e.g. autobot_shared.redis_client) as a side effect.
+# Deleting those from sys.modules leaves a
 # dangling reference: the parent package (autobot_shared) keeps a stale
 # `.redis_client` attribute pointing at the now-orphaned module, so a later
 # monkeypatch.setattr("autobot_shared.redis_client.X", ...) — which resolves
@@ -55,9 +63,6 @@ sys.path.insert(0, str(_ROOT))
 # that orphan instead of the module Python creates fresh on the next
 # `from autobot_shared.redis_client import X`, and the patch has no effect.
 _PRE_BOOTSTRAP_MODULES = dict(sys.modules)
-
-_SECRET_KEY = "test-logout-secret-key-32characters"
-_EXPIRE_MINUTES = 30
 
 _STUB_MODULE_NAMES = (
     "models.schemas",
@@ -80,9 +85,9 @@ _STUB_MODULE_NAMES = (
     "models.database",
     "api.security",
 )
-# Loaded for REAL during this bootstrap (see below) — also bootstrap-managed,
-# so the rollback still resets them rather than leaving this file's private
-# copies cached under their real names for other test files to trip over.
+# The real modules loaded above, put in place for the exec below — also
+# bootstrap-managed, so the rollback still resets them rather than leaving this
+# file's private copies cached under their real names for other test files.
 _REAL_LOADED_MODULE_NAMES = ("services.token_denylist", "services.auth")
 _BOOTSTRAP_MANAGED_MODULES = frozenset(("config", *_STUB_MODULE_NAMES, *_REAL_LOADED_MODULE_NAMES))
 
@@ -99,23 +104,8 @@ for _mod_name in _STUB_MODULE_NAMES:
 # Ensure real jwt_core is reachable (decode_jwt_no_verify_exp used in logout impl)
 from autobot_shared.auth.jwt_core import decode_jwt_or_none  # noqa: E402
 
-# ---------------------------------------------------------------------------
-# Load real token_denylist
-# ---------------------------------------------------------------------------
-_DENYLIST_PY = _BACKEND / "services" / "token_denylist.py"
-_dl_spec = importlib.util.spec_from_file_location("services.token_denylist", _DENYLIST_PY)
-_dl_mod = importlib.util.module_from_spec(_dl_spec)  # type: ignore[arg-type]
-_dl_spec.loader.exec_module(_dl_mod)  # type: ignore[union-attr]
-sys.modules["services.token_denylist"] = _dl_mod  # type: ignore[assignment]
-
-# ---------------------------------------------------------------------------
-# Load real auth service (auth.py)
-# ---------------------------------------------------------------------------
-_AUTH_PY = _BACKEND / "services" / "auth.py"
-_auth_spec = importlib.util.spec_from_file_location("services.auth", _AUTH_PY)
-_auth_mod = importlib.util.module_from_spec(_auth_spec)  # type: ignore[arg-type]
-_auth_spec.loader.exec_module(_auth_mod)  # type: ignore[union-attr]
-sys.modules["services.auth"] = _auth_mod  # type: ignore[assignment]
+sys.modules["services.token_denylist"] = _dl_mod
+sys.modules["services.auth"] = _auth_mod
 
 # ---------------------------------------------------------------------------
 # Load api/auth.py — router.post is a MagicMock so 'logout' is overwritten.

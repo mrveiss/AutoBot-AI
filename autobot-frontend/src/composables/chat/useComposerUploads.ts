@@ -52,7 +52,7 @@ export function useComposerUploads() {
   const store = useChatStore()
   const controller = useChatController()
 
-  const filesByChat = reactive<Record<string, File[]>>({}) // chat id -> its attached files; an empty list has no key
+  const filesByChat = reactive<Record<string, File[]>>(Object.create(null)) // chat id -> its attached files; an empty list has no key
   const chatKey = (): string => store.currentSessionId ?? NO_CHAT
   function setFiles(chat: string, files: File[]): void {
     if (files.length > 0) filesByChat[chat] = files

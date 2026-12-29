@@ -15,6 +15,7 @@ import mimetypes
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import resolve_audit_actor_id
 from conversation_file_quota import UploadRefused, quota_refusal, remaining_bytes, usage
 
 logger = get_logger(__name__)
@@ -84,11 +85,13 @@ class ConversationFileRouteApi:
         description: str | None = None,
         file_hash: str | None = None,
         content_type: str | None = None,
+        quota_owner: str | None = None,
     ) -> Dict[str, Any]:
         """Store an uploaded file via ``add_file`` and return it shaped as ``ConversationFileInfo``.
 
         *file_hash* is the content's SHA-256 when the caller already has it; hashed once here (off the loop) if not.
         *content_type* is the part type the client declared; ``resolve_mime_type`` decides how far it is trusted.
+        *user_id* is recorded as the writer; *quota_owner* is who the bytes are charged to (default: the writer).
         """
         file_hash = file_hash or await self.hash_content(content)
         mime_type = resolve_mime_type(filename, content_type)
@@ -98,6 +101,7 @@ class ConversationFileRouteApi:
             filename,
             mime_type=mime_type,
             uploaded_by=user_id,
+            quota_owner=quota_owner,
             metadata={"description": description} if description else None,
             file_hash=file_hash,
         )
@@ -173,6 +177,27 @@ class ConversationFileRouteApi:
         if not still_linked:
             await self._soft_delete_file(connection, file_id)
 
+    async def _release_shared_files(self, connection, session_id: str) -> tuple[List, int]:
+        """Drop the session's links to files others use too; its other files, and how many links went (#24033).
+
+        Takes the write lock before it looks, until the caller commits: another process cannot attach one of the
+        files in between.
+        """
+        await connection.execute("BEGIN IMMEDIATE")
+        files = await self._get_session_file_ids(connection, session_id)
+        async with connection.execute(
+            """
+            SELECT DISTINCT mine.file_id FROM session_file_associations mine
+            JOIN session_file_associations others ON others.file_id = mine.file_id
+            WHERE mine.session_id = ? AND others.session_id != ?
+            """,
+            (session_id, session_id),
+        ) as cursor:
+            shared = {row["file_id"] for row in await cursor.fetchall()} & {row["file_id"] for row in files}
+        for file_id in shared:
+            await self._release_session_file(connection, session_id, file_id)
+        return [row for row in files if row["file_id"] not in shared], len(shared)
+
     async def delete_file(self, session_id: str, file_id: str, user_id: str | None = None) -> bool:
         """Remove one file from a session; soft-delete it only when no other session still links it."""
         async with self._lock:
@@ -216,7 +241,7 @@ class ConversationFileRouteApi:
         from knowledge.write_scope import caller_write_scope_for
 
         owner_id = extract_user_context_from_request(principal)[0] if principal else None
-        user_id = user_id or (principal or {}).get("username")
+        user_id = user_id or resolve_audit_actor_id(principal)
         with caller_write_scope_for(principal):
             return await self._transfer_each(
                 session_id, file_ids, destination, target_path, copy, tags, user_id, owner_id

@@ -29,5 +29,12 @@ export function useLatestLoad() {
     }
   }
 
-  return { loading, error, load }
+  /** Drops the request on its way, with its loading state and the last error: its question is gone. */
+  function cancel(): void {
+    requests.invalidate()
+    loading.value = false
+    error.value = null
+  }
+
+  return { loading, error, load, cancel }
 }

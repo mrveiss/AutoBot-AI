@@ -287,6 +287,12 @@ def _setup_dir_mocks(component="autobot-slm-backend"):
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_snapshot(monkeypatch):
+    """Every resolve copies the deployed files before its rsync; there are none here."""
+    monkeypatch.setattr(_CS, "_snapshot_component", AsyncMock(return_value=None))
+
+
 def test_resolve_drift_success_advances_node_version():
     src_patch, dep_patch = _setup_dir_mocks()
     rsync_patch = patch.object(_CS, "_rsync_component_local", AsyncMock(return_value=(True, "")))

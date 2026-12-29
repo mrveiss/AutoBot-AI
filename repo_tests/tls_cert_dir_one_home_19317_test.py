@@ -7,7 +7,7 @@
 - ``AUTOBOT_TLS_CERT_DIR``: ``env_registry_tls.DEFAULT_TLS_CERT_DIR``, the PKI tree on the CA host.
 - ``AUTOBOT_TLS_REMOTE_CERT_DIR``: ``env_registry_tls.DEFAULT_TLS_REMOTE_CERT_DIR``, the flat dir a
   fleet node serves from.
-- ``AUTOBOT_TLS_CA_CERT``: ``ssot_tls.TLSConfig.ca_cert``, derived from the first.
+- ``AUTOBOT_TLS_CA_CERT``: ``ssot_tls.TLSConfig.ca_cert``, derived from the configured first one (#19772).
 
 The registry module is the home because it must import without pydantic; ``ssot_tls`` reads it.
 
@@ -22,6 +22,11 @@ literal pydantic ``default=`` beside the alias, an Ansible ``lookup('env', ...) 
 env-file assignment, or a shell/compose ``${NAME:-...}`` -- plus, for the remote dir only, the Ansible
 fallback ``autobot_tls_remote_cert_dir | default(...)`` that a file spells once when it may run without
 ``group_vars/all.yml`` (where the Ansible home ``autobot_tls_remote_cert_dir`` lives).
+
+**One override (#19774).** Ansible takes the remote dir from ``autobot_tls_remote_cert_dir`` alone. A playbook
+that reads the environment variable as well is a second override and fails
+:func:`test_ansible_has_one_override_for_the_remote_dir`; ``backend.env.j2`` WRITES that variable from the
+Ansible one, so a templated value is not a default site.
 
 **Bare literals (#19366).** Outside those sites, the remote dir's VALUE may not appear on any code line
 of a non-test file except its home (:data:`_REMOTE_HOME_FILES`). Comment lines (``#``, ``{#``) are
@@ -48,7 +53,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 HOME: dict[str, str] = {
     "AUTOBOT_TLS_CERT_DIR": env_registry_tls.DEFAULT_TLS_CERT_DIR,
     "AUTOBOT_TLS_REMOTE_CERT_DIR": env_registry_tls.DEFAULT_TLS_REMOTE_CERT_DIR,
-    "AUTOBOT_TLS_CA_CERT": ssot_tls.TLSConfig.model_fields["ca_cert"].default,
+    "AUTOBOT_TLS_CA_CERT": f"{env_registry_tls.DEFAULT_TLS_CERT_DIR}/ca/ca-cert.pem",
 }
 
 _DIR, _REMOTE, _CA = "AUTOBOT_TLS_CERT_DIR", "AUTOBOT_TLS_REMOTE_CERT_DIR", "AUTOBOT_TLS_CA_CERT"
@@ -58,7 +63,7 @@ _SECURITY_SH = "autobot-infrastructure/shared/scripts/security"
 #: path -> the variables it may restate, each because it cannot import the home. Shrink-only:
 #: an entry whose file no longer restates the variable fails as stale.
 PINNED: dict[str, frozenset[str]] = {
-    ".env.example": frozenset({_DIR, _REMOTE, _CA}),  # template, copied to .env
+    ".env.example": frozenset({_DIR, _REMOTE}),  # template, copied to .env
     "autobot-npu-worker/resources/windows-npu-worker/app/npu_worker.py": frozenset({_DIR}),  # standalone
     "autobot-infrastructure/shared/docker/ai-stack/ai_api_server.py": frozenset({_REMOTE}),  # no autobot_shared
     "autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py": frozenset({_REMOTE}),  # ditto
@@ -104,7 +109,7 @@ _SHAPES = (
     r"""(?:getenv|environ\.get)\(\s*["']{name}["']\s*,\s*(["'])(?P<v>[^"'\n]*)\1""",
     r"""default\s*=\s*(["'])(?P<v>[^"'\n]*)\1\s*,\s*alias\s*=\s*["']{name}["']""",
     r"""lookup\(\s*['"]env['"]\s*,\s*['"]{name}['"]\s*\)\s*\|\s*default\(\s*(['"])(?P<v>[^'"\n]*)\1""",
-    r"""(?m)^[ \t]*(?:export[ \t]+)?{name}=(["']?)(?P<v>[^"'\s#]*)\1""",
+    r"""(?m)^[ \t]*(?:export[ \t]+)?{name}=(?!["']?\{{\{{)(["']?)(?P<v>[^"'\s#]*)\1""",
     r"""\$\{{{name}:?-(?P<v>[^}}\n]*)\}}""",
 )
 _PATTERNS = {name: [re.compile(shape.format(name=re.escape(name))) for shape in _SHAPES] for name in HOME}
@@ -253,7 +258,34 @@ def test_the_registry_and_the_settings_use_the_home() -> None:
 
 def test_the_two_directories_are_different_concepts() -> None:
     assert HOME[_DIR] != HOME[_REMOTE], "one default for two layouts is the fork #19317 removed"
-    assert HOME[_CA] == f"{HOME[_DIR]}/ca/ca-cert.pem"
+    assert ssot_tls.TLSConfig.model_fields["ca_cert"].default_factory({"cert_dir": HOME[_DIR]}) == HOME[_CA]
+
+
+#: An Ansible read of the environment variable: a second override beside ``autobot_tls_remote_cert_dir``.
+_ENV_OVERRIDE = re.compile(rf"""lookup\(\s*['"](?:ansible\.builtin\.)?env['"]\s*,\s*['"]{_REMOTE}['"]""")
+
+
+def second_overrides(texts: dict[str, str]) -> list[str]:
+    """Ansible files that take the remote dir from the environment (#19774)."""
+    return sorted(rel for rel, text in texts.items() if rel.startswith(f"{_ANSIBLE}/") and _ENV_OVERRIDE.search(text))
+
+
+def test_ansible_has_one_override_for_the_remote_dir() -> None:
+    found = second_overrides(_live_texts())
+    assert not found, f"use autobot_tls_remote_cert_dir, the one override (#19774): {found}"
+
+
+@pytest.mark.parametrize("lookup", ["lookup('env', 'NAME')", 'lookup("ansible.builtin.env","NAME")'])
+def test_a_second_override_is_flagged(lookup: str) -> None:
+    text = f"cert_dir: \"{{{{ {lookup.replace('NAME', _REMOTE)} | default('x', true) }}}}\""
+    assert second_overrides({f"{_ANSIBLE}/x.yml": text}) == [f"{_ANSIBLE}/x.yml"]
+    assert second_overrides({f"{_ANSIBLE}/x.yml": 'cert_dir: "{{ autobot_tls_remote_cert_dir }}"'}) == []
+
+
+def test_the_backend_env_carries_the_ansible_directory() -> None:
+    template = _live_texts()[f"{_ANSIBLE}/roles/backend/templates/backend.env.j2"]
+    assert f"\n{_REMOTE}={{{{ node_tls_dir }}}}\n" in template
+    assert "{% set node_tls_dir = autobot_tls_remote_cert_dir |" in template
 
 
 @pytest.mark.parametrize(

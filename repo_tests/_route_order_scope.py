@@ -97,17 +97,41 @@ def _mounts_on(node: ast.AST, param: str) -> bool:
     )
 
 
+def _parameters(fn: ast.AST) -> List[str]:
+    args = fn.args  # type: ignore[attr-defined]
+    return [a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]]
+
+
+def _lambda_mounts(node: ast.AST, param: str) -> bool:
+    """Whether a lambda mounts on *param*, or on an app it takes itself (``lambda app: app.include_router(...)``).
+
+    Only its body counts: its defaults run around it, where `app_mount_calls` follows them.
+    """
+    return any(_mounts_on(node.body, name) for name in {param, *_parameters(node)})  # type: ignore[attr-defined]
+
+
+def _method_mounts(cls: ast.AST, param: str) -> List[int]:
+    """Lines of the defs in a class body that mount on the *param* of the scope around the class (#23578).
+
+    Only the def's body counts: its defaults and decorators run around it, where `app_mount_calls` follows them.
+    """
+    methods = (n for n in scope_nodes(cls) if isinstance(n, FUNCS))
+    return [n.lineno for n in methods if not rebinds(n, param) and any(_mounts_on(part, param) for part in n.body)]
+
+
 def unfollowed_mounts(fn: ast.AST, param: str, defs: Dict[str, ast.AST]) -> List[int]:
     """Lines of mounts on *param* in *fn* that the call-order read cannot follow.
 
-    A lambda that mounts, and a closure that mounts but is referenced other than by being called (passed on,
-    assigned), are reported by the caller, never dropped.
+    A lambda that mounts, a method that mounts, and a closure that mounts but is referenced other than by being
+    called (passed on, assigned), are reported by the caller, never dropped.
     """
     called = {id(n.func) for n in scope_nodes(fn, enter=(ast.ClassDef,)) if isinstance(n, ast.Call)}
     lines = []
     for n in scope_nodes(fn, enter=(ast.ClassDef,)):
-        if isinstance(n, ast.Lambda) and param not in {a.arg for a in n.args.args} and _mounts_on(n, param):
+        if isinstance(n, ast.Lambda) and _lambda_mounts(n, param):
             lines.append(n.lineno)
+        elif isinstance(n, ast.ClassDef):
+            lines.extend(_method_mounts(n, param))
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in called:
             target = defs.get(n.id)
             if target is not None and not rebinds(target, param) and _mounts_on(target, param):

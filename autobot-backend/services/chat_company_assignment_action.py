@@ -22,8 +22,8 @@ import uuid
 from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
-from models.approval import ApprovalComment, ApprovalStatus
-from services.approval_execution import register_post_approval_action, verified_decider
+from models.approval import ApprovalStatus
+from services.approval_execution import add_system_comment, register_post_approval_action, verified_decider
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,11 +40,6 @@ PROPOSED_BY = "services.chat_company_proposals"
 
 #: Where the audit row says the assignment came from (there is no request, so no client address).
 _APPROVAL_QUEUE = "approval-queue"
-
-
-async def _note(approval: "Approval", session: "AsyncSession", body: str) -> None:
-    session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
-    await session.commit()
 
 
 def _actor(approval: "Approval", decider: uuid.UUID) -> dict:
@@ -99,9 +94,9 @@ async def execute_chat_company_assignment(approval: "Approval", session: "AsyncS
         )
     if stale:
         logger.info("Chat company proposal %s is stale: %s", approval.id, stale)
-        await _note(approval, session, f"Stale: {stale}; chat {session_id} was left unchanged.")
+        await add_system_comment(approval, session, f"Stale: {stale}; chat {session_id} was left unchanged.")
         return
-    await _note(approval, session, f"Chat {session_id} assigned to company {company} (audited).")
+    await add_system_comment(approval, session, f"Chat {session_id} assigned to company {company} (audited).")
     from api.session_events import publish_session_updated
 
     await publish_session_updated(session_id, {"companyId": company})

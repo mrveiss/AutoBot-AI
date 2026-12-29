@@ -42,6 +42,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Dict, List, Tuple
 
+from autobot_shared.jwt_shape import JWT_RE
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -199,11 +201,16 @@ def _build_credential_detectors() -> Tuple[re.Pattern, re.Pattern]:
     return api_key_re, pem_key_re
 
 
+# Email address: the ``email`` group. The last alternative takes a run of name characters that is no address as a
+# whole, so the search does not start again inside it (linear time, #23649); such a match has no ``email`` group.
+_MAIL_NAME = r"[A-Za-z0-9._%+\-]"
+_EMAIL_RE = re.compile(
+    rf"(?:(?!\b){_MAIL_NAME})*+(?P<email>\b{_MAIL_NAME}++@[A-Za-z0-9.\-]+\.[A-Za-z]{{2,}}\b)|{_MAIL_NAME}++"
+)
+
+
 def _build_detectors() -> List[_DetectorEntry]:
     """Construct the ordered list of regex + validator pairs."""
-    # JWT — three base64url segments (header.payload.signature)
-    jwt_re = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
-
     # Bearer token in Authorization header value
     bearer_re = re.compile(
         r"\bBearer\s+[A-Za-z0-9\-._~+/]{20,}\b",
@@ -231,9 +238,6 @@ def _build_detectors() -> List[_DetectorEntry]:
         r")\b"
     )
 
-    # Email address
-    email_re = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
-
     # Phone (E.164 / US national)
     phone_re = re.compile(r"(?<!\d)\+?1?[-.\s]?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}(?!\d)")
 
@@ -259,14 +263,14 @@ def _build_detectors() -> List[_DetectorEntry]:
     )
 
     return [
-        (PIIType.JWT, jwt_re, None),
+        (PIIType.JWT, JWT_RE, None),
         (PIIType.BEARER_TOKEN, bearer_re, None),
         (PIIType.AWS_ACCESS_KEY, aws_re, None),
         (PIIType.API_KEY, api_key_re, None),
         (PIIType.API_KEY, pem_key_re, None),
         (PIIType.SSN, ssn_re, None),
         (PIIType.CREDIT_CARD, cc_re, _luhn),
-        (PIIType.EMAIL, email_re, None),
+        (PIIType.EMAIL, _EMAIL_RE, None),
         (PIIType.PHONE, phone_re, None),
         (PIIType.PRIVATE_IP, private_ip_re, None),
         (PIIType.IP_ADDRESS, ip_re, None),
@@ -276,6 +280,11 @@ def _build_detectors() -> List[_DetectorEntry]:
 
 
 _DETECTORS: List[_DetectorEntry] = _build_detectors()
+
+
+#: The group that holds the finding, for the patterns whose match is more than the finding.
+_FINDING_GROUP: Dict[re.Pattern, str] = {JWT_RE: "jwt", _EMAIL_RE: "email"}
+
 
 # Customer ID regex loaded from env at startup (optional extension point)
 _CUSTOMER_ID_RE: re.Pattern | None = None
@@ -360,11 +369,12 @@ class PIIPipeline:
             if action is PIIAction.PASS:
                 continue
 
-            matches = list(pattern.finditer(result_text))
+            group = _FINDING_GROUP.get(pattern, 0)
+            matches = [m for m in pattern.finditer(result_text) if m.group(group) is not None]
             if not matches:
                 continue
 
-            hits = [m for m in matches if validator is None or validator(m.group())]
+            hits = [m for m in matches if validator is None or validator(m.group(group))]
             if not hits:
                 continue
 
@@ -375,7 +385,7 @@ class PIIPipeline:
 
             # Substitute from right to left so earlier offsets stay valid
             for m in reversed(hits):
-                span = m.group()
+                span = m.group(group)
                 if action is PIIAction.REDACT:
                     replacement = f"[REDACTED:{pii_type.value}]"
                     redacted_types.append(pii_type)
@@ -383,7 +393,7 @@ class PIIPipeline:
                     digest = hashlib.sha256(span.encode()).hexdigest()[:8]
                     replacement = f"[HASH-{digest}]"
                     hashed_types.append(pii_type)
-                result_text = result_text[: m.start()] + replacement + result_text[m.end() :]
+                result_text = result_text[: m.start(group)] + replacement + result_text[m.end(group) :]
 
             self._audit(pii_type, action, len(hits), peer_id, message_id)
 

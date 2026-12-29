@@ -253,6 +253,7 @@ register_env_var(
         default=9001,
         description="Port of the Playwright/browser automation service. 9001, not 3000 -- that's Grafana's (#4052).",
         component="network",
+        range=(1, 65535),
     )
 )
 
@@ -263,6 +264,7 @@ register_env_var(
         default=6080,
         description="Port of the VNC web interface (novnc), used by the desktop-control/VNC proxy surface.",
         component="network",
+        range=(1, 65535),
     )
 )
 

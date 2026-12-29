@@ -4,6 +4,7 @@
 // hands-free controls and the mode controls.
 import { describe, it, expect, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { BaseSelectMenu } from '@autobot/ui'
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
@@ -18,6 +19,7 @@ vi.mock('@/utils/ApiClient', () => ({ default: {
   },
 } }))
 
+import { browserSpeechChosen } from '@/composables/browserSpeech'
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'
 import VoiceConversationNotices from '../VoiceConversationNotices.vue'
@@ -81,6 +83,18 @@ describe('VoiceConversationNotices (#22349)', () => {
     expect(warning.attributes('role')).toBe('status')
     expect(warning.text()).toContain('chat.voice.micBlocked')
     expect(warning.text()).toContain('https://host')
+  })
+
+  it('names walkie-talkie as a way out only when the browser\'s own recogniser is chosen (#20094)', async () => {
+    const props = { error: null, showInsecureContext: true, origin: 'o' }
+    const wrapper = mount(VoiceConversationNotices, { props, global })
+    expect(wrapper.text()).not.toContain('chat.voice.walkieTalkieFallback')
+    vi.stubGlobal('SpeechRecognition', class {})
+    browserSpeechChosen.value = true
+    await nextTick()
+    expect(wrapper.text()).toContain('chat.voice.walkieTalkieFallback')
+    browserSpeechChosen.value = false
+    vi.unstubAllGlobals()
   })
 })
 

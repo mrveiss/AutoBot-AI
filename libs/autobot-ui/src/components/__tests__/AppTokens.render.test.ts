@@ -152,6 +152,16 @@ describe('the words of an alert and a badge are readable on their own tint (#240
         }
       }
     })
+
+    it('critical, whose words are mixed with the plain text colour', () => {
+      const mixed = /[^-]color: color-mix\(in srgb, var\(--aui-alert-text\) (\d+)%, var\(--aui-color-text\)\)/
+      const part = Number(mixed.exec(rule('BaseAlert', '.aui-alert--critical'))?.[1]) / 100
+      const words = tint(resolve('--aui-color-error-text'), resolve('--aui-color-text'), part)
+      for (const surface of ['--aui-color-surface', '--aui-color-surface-raised', '--aui-color-surface-sunken']) {
+        const ground = tint(resolve('--aui-color-error'), resolve(surface), share('BaseAlert', '.aui-alert'))
+        expect(contrast(words, ground), surface).toBeGreaterThanOrEqual(4.5)
+      }
+    })
   })
 })
 

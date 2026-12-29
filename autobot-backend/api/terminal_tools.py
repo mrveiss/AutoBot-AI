@@ -28,6 +28,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends
 
 from api.schemas_terminal import PackageManagersResponse, ToolInstallRequest
+from api.ws_security import require_ws_terminal
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -41,7 +42,11 @@ logger = get_logger(__name__)
 # security scopes, default use_cache=True) resolves it once per request even
 # when it appears on both routers, so declaring it here costs nothing extra
 # on that path while closing the direct, dependency-free top-level mount.
-router = APIRouter(tags=["terminal-tools"], dependencies=[Depends(check_admin_permission)])
+# The guard for WebSocket routes stands here for the same reason (#14963): the parent in terminal.py carries it, the
+# direct mount has no parent. It passes HTTP requests, which are all this router serves today.
+router = APIRouter(
+    tags=["terminal-tools"], dependencies=[Depends(check_admin_permission), Depends(require_ws_terminal)]
+)
 
 
 # Tool Management endpoints
