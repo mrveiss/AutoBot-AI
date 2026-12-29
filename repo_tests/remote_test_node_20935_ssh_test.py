@@ -56,6 +56,8 @@ def test_a_hung_cleanup_cannot_mask_the_result(monkeypatch):
         ("AUTOBOT_TEST_NODE_SLOTS", "5", "slots", 5),
         ("AUTOBOT_TEST_NODE_TIMEOUT", "1", "timeout", 600),
         ("AUTOBOT_TEST_NODE_CONNECT_TIMEOUT", "0", "connect_timeout", 10),
+        ("AUTOBOT_TEST_NODE_PORT", "70000", "port", 22),
+        ("AUTOBOT_TEST_NODE_PORT", "2222", "port", 2222),
     ],
 )
 def test_env_ints_are_validated_against_the_registered_ranges(name, value, attr, expected):

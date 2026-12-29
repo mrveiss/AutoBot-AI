@@ -16,6 +16,8 @@
 
 import { ref, computed, onMounted } from 'vue'
 import { useSlmApi } from '@/composables/useSlmApi'
+import KnowledgeBackupCard from '@/components/KnowledgeBackupCard.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
@@ -28,6 +30,7 @@ const { showToast } = useToast()
 const { t } = useI18n()
 
 const api = useSlmApi()
+const authStore = useAuthStore()
 const fleetStore = useFleetStore()
 
 // Backups state
@@ -49,7 +52,7 @@ const nodeOptions = computed(() =>
 )
 
 // Service types
-const serviceTypes = ['redis', 'chromadb', 'sqlite']
+const serviceTypes = ['redis', 'chromadb', 'sqlite', 'secrets']
 
 onMounted(async () => {
   await Promise.all([fetchBackups(), fleetStore.fetchNodes()])
@@ -77,6 +80,8 @@ async function handleCreateBackup(): Promise<void> {
     showCreateBackupDialog.value = false
     newBackup.value = { node_id: '', service_type: 'redis' }
     await fetchBackups()
+  } catch (e) {
+    showToast(`${t('backupsView.createFailed')}: ${errorText(e)}`, 'error')
   } finally {
     isCreatingBackup.value = false
   }
@@ -148,6 +153,9 @@ function getNodeHostname(nodeId: string): string {
       </div>
     </div>
 
+    <!-- #22665: the main backend's own daily backup; its route takes administrators only -->
+    <KnowledgeBackupCard v-if="authStore.isAdmin" class="mb-6" />
+
     <!-- Backups Header -->
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('backupsView.backupHistory') }}</h2>
@@ -180,7 +188,7 @@ function getNodeHostname(nodeId: string): string {
         <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
           <tr v-for="backup in backups" :key="backup.backup_id">
             <td class="px-6 py-4 whitespace-nowrap text-sm font-mono text-autobot-text-primary">
-              {{ backup.backup_id.slice(0, 8) }}...
+              {{ backup.backup_id }}
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-primary">
               {{ getNodeHostname(backup.node_id) }}
@@ -204,6 +212,7 @@ function getNodeHostname(nodeId: string): string {
               <span :class="['px-2 py-1 text-xs font-medium rounded-full', getBackupStatusClass(backup.status)]">
                 {{ backup.status }}
               </span>
+              <p v-if="backup.error" class="mt-1 max-w-xs whitespace-normal text-xs text-autobot-text-secondary">{{ backup.error }}</p>
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-autobot-text-tertiary">
               {{ formatFleetDateTime(backup.started_at, '-') }}
