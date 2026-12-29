@@ -761,6 +761,9 @@
       "deletedWithFactsMixed": "Deleted {count} chats (facts removed from some, preserved in others)",
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "گفتگو حذف نشد، زیرا برخی فایل‌ها منتقل نشدند. اگر تلاش دوباره کمک نکرد، پوشه یا گزینهٔ دیگری انتخاب کنید.",
+      "filesNotMoved": "منتقل نشدند: {files}.",
+      "filesCopiedKept": "کپی شدند، اما نسخهٔ اصلی باقی ماند: {files}.",
       "showFallbackChip": "نمایش نشان جایگزین"
     },
     "overseer": {

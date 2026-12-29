@@ -32,7 +32,13 @@ from knowledge.backup_stream import write_backup
 from knowledge.export_fields import filter_fact_fields
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.maintenance_cleanup import MaintenanceCleanupMixin
-from knowledge.quarantine import BACKUP_AUDIT_ACTOR, EXPORT_AUDIT_ACTOR, QuarantineAuditFailed, read_every_fact
+from knowledge.quarantine import (
+    BACKUP_AUDIT_ACTOR,
+    EXPORT_AUDIT_ACTOR,
+    QuarantineAuditFailed,
+    apply_quarantine,
+    read_every_fact,
+)
 from knowledge.write_scope import retention_exempt_writes
 from services.audit.taxonomy import AuditAction
 
@@ -155,8 +161,12 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
         date_to: str | None,
         audit_actor: str,
     ) -> List[Dict[str, Any]]:
-        """Get and filter facts for export (Issue #398: extracted)."""
-        facts = await self._get_facts_by_ids(fact_ids) if fact_ids else await read_every_fact(self, audit_actor)
+        """Get and filter facts for export; both reads keep quarantined facts and audit it (#19163, #24169)."""
+        if fact_ids is not None:  # an empty choice is none, not all
+            chosen = await self._get_facts_by_ids(fact_ids)
+            facts = await apply_quarantine(chosen, True, audit_actor, surface="kb.export_facts")
+        else:
+            facts = await read_every_fact(self, audit_actor)
         facts = self._apply_category_filter(facts, category)
         facts = self._apply_categories_filter(facts, categories)
         facts = self._apply_tags_filter(facts, tags)
@@ -237,20 +247,7 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
         date_from: str | None,
         date_to: str | None,
     ) -> List[Dict[str, Any]]:
-        """
-        Filter facts by date range.
-
-        Issue #415: Date filtering for export.
-        Issue #398: Refactored using extracted helpers.
-
-        Args:
-            facts: List of facts to filter
-            date_from: Start date (YYYY-MM-DD), inclusive
-            date_to: End date (YYYY-MM-DD), inclusive
-
-        Returns:
-            Filtered list of facts
-        """
+        """Those of *facts* from *date_from* to *date_to* (YYYY-MM-DD), both days included."""
         if not date_from and not date_to:
             return facts
 
@@ -391,7 +388,7 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
         """Format facts as CSV"""
         output = StringIO()
         writer = csv.writer(output)
-        writer.writerow(["fact_id", "content", "category", "tags", "timestamp"])
+        writer.writerow(["fact_id", "content", "category", "tags", "timestamp", "collection"])
 
         for fact in facts:
             metadata = fact.get("metadata", {})
@@ -402,6 +399,7 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
                     metadata.get("category", ""),
                     ", ".join(metadata.get("tags", [])),
                     fact.get("timestamp", ""),
+                    metadata.get("collection") or "",  # the quarantine marker travels with the fact (#24169)
                 ]
             )
 
@@ -422,6 +420,8 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
             lines.append(f"**ID**: {fact.get('fact_id', '')}")
             lines.append(f"**Category**: {metadata.get('category', 'N/A')}")
             lines.append(f"**Tags**: {', '.join(metadata.get('tags', []))}")
+            if metadata.get("collection"):
+                lines.append(f"**Collection**: {metadata['collection']}")
             lines.append("")
             lines.append(fact.get("content", ""))
             lines.append("")
@@ -832,16 +832,13 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
         reader = csv.DictReader(StringIO(content))
         facts = []
         for row in reader:
-            facts.append(
-                {
-                    "fact_id": row.get("fact_id"),
-                    "content": row.get("content", ""),
-                    "metadata": {
-                        "category": row.get("category", CategoryDefaults.GENERAL),
-                        "tags": [t.strip() for t in row.get("tags", "").split(",") if t.strip()],
-                    },
-                }
-            )
+            metadata = {
+                "category": row.get("category", CategoryDefaults.GENERAL),
+                "tags": [t.strip() for t in row.get("tags", "").split(",") if t.strip()],
+            }
+            if row.get("collection"):  # a quarantined fact comes back quarantined
+                metadata["collection"] = row["collection"]
+            facts.append({"fact_id": row.get("fact_id"), "content": row.get("content", ""), "metadata": metadata})
         return facts
 
     def _build_empty_duplicates_result(self, use_embeddings: bool) -> Dict[str, Any]:

@@ -20,7 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.scoping import Principal, ResourceDescriptor, ScopeLevel, is_visible
 from knowledge.acl_epoch import bump_acl_epoch
-from knowledge.utils import decode_id_list
+from knowledge.utils import decode_id_list, lists_not_in_force
 
 logger = get_logger(__name__)
 
@@ -362,16 +362,13 @@ class KnowledgeOwnership:
         return removed_groups
 
     async def drop_lists_not_in_force(self, fact_id: str, fact_metadata: Dict) -> None:
-        """Remove the stored lists the visibility does not put in force, and their index entries (#24137).
-
-        ``shared_with`` is in force under ``shared``; ``group_ids`` under ``shared`` and ``group``.
-        """
-        visibility = fact_metadata.get("visibility")
+        """Remove the stored lists the visibility does not put in force, and their index entries (#24137)."""
+        ignored = lists_not_in_force(fact_metadata.get("visibility"))
         people = set(decode_id_list(fact_metadata.get("shared_with")))
         teams = set(decode_id_list(fact_metadata.get("group_ids")))
-        if visibility != VisibilityLevel.SHARED:
+        if "shared_with" in ignored:
             await self._unshare_from_users(fact_id, list(people), people)
-        if visibility not in (VisibilityLevel.SHARED, VisibilityLevel.GROUP):
+        if "group_ids" in ignored:
             await self._unshare_from_groups(fact_id, list(teams), teams)
         fact_metadata["shared_with"], fact_metadata["group_ids"] = list(people), list(teams)
 

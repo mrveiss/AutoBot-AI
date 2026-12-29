@@ -112,7 +112,7 @@ const onDuplicates = computed(() => userStore.isAdmin && route.query.view === DU
 
 .notice-icon {
   font-size: var(--text-lg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   flex-shrink: 0;
   margin-top: var(--spacing-0-5);
 }
@@ -124,13 +124,13 @@ const onDuplicates = computed(() => userStore.isAdmin && route.query.view === DU
 .notice-title {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin: 0 0 var(--spacing-xs) 0;
 }
 
 .notice-text {
   font-size: var(--text-sm);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin: var(--spacing-0);
 }
 

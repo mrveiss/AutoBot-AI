@@ -40,7 +40,7 @@ function submitScore(variantId: string) {
     <h3 class="mb-3 text-lg font-semibold">Prompt Optimizer</h3>
 
     <!-- Start/Cancel controls -->
-    <div v-if="!session" class="mb-4 flex items-end gap-3">
+    <div v-if="!session" class="mb-4 flex flex-wrap items-end gap-3">
       <div>
         <label class="mb-1 block text-xs text-autobot-text-muted">Target Agent</label>
         <input

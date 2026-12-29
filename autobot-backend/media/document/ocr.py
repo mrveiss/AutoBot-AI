@@ -27,7 +27,7 @@ import subprocess  # nosec B404  # one fixed query to the configured program
 from dataclasses import dataclass, field
 from typing import Dict, List, Sequence, Tuple
 
-from autobot_shared.env_utils import blank_to_none
+from autobot_shared.env_utils import blank_to_none, parse_flag_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 
@@ -157,10 +157,7 @@ def ocr_enabled() -> bool:
     born-digital document rasterizes nothing and pays nothing. Turning it off
     trades scanned documents for a hard CPU ceiling.
     """
-    raw = blank_to_none(config.misc.document_ocr_enabled)
-    if raw is None:
-        return True
-    return raw.strip().lower() not in {"0", "false", "no", "off"}
+    return parse_flag_or_default("AUTOBOT_DOCUMENT_OCR_ENABLED", config.misc.document_ocr_enabled, True)
 
 
 def tesseract_cmd() -> str:

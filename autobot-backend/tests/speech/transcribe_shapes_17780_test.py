@@ -45,7 +45,7 @@ def _build(processor, text: str) -> dict:
 
 def test_the_multimodal_result_shape_is_pinned(processor) -> None:
     result = _build(processor, "hello")
-    assert set(result) == _RESULT_KEYS
+    assert set(result) == _RESULT_KEYS | {"audio_embedding_missing"}  # built here with none (#24181)
     assert (result["type"], result["transcribed_text"], result["audio_duration_seconds"]) == (
         "voice_command",
         "hello",

@@ -295,7 +295,7 @@ onMounted(() => {
 
 .copy-button:active {
   background: var(--bg-elevated);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .copy-button .icon {

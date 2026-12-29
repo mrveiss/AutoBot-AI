@@ -196,7 +196,7 @@ const {
 }
 
 .captcha-url a {
-  color: var(--color-info);
+  color: var(--info-fg);
   text-decoration: none;
   word-break: break-all;
 }

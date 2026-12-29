@@ -44,7 +44,9 @@ from services.approval_execution import context_change_violation, is_registered_
 from services.approval_gate_service import ApprovalGateService
 from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
+from services.connector_key_proposals import register_key_removal
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
+from services.env_secret_copies_action import register_env_secret_copy_removal_action
 from services.kb_cleanup_proposals import refuse_duplicate_pending
 from services.kb_collection_delete_action import register_collection_delete_actions
 from services.kb_maintenance_delete_action import register_maintenance_delete_action
@@ -66,16 +68,16 @@ register_conversation_file_cleanup_action()  # approving a pending file cleanup 
 register_source_run_record_cleanup_action()  # same, for a deleted source's run record (#21417)
 register_source_code_graph_cleanup_action()  # same, for a deleted source's orphaned code graph (#23514)
 register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk deletion after a restart needs its handler
+register_key_removal()  # #24170: approving the removal of stored private keys after a restart needs its handler
 register_collection_delete_actions()  # #21383: approving a collection delete after a restart needs its handlers
 register_maintenance_delete_action()  # #21383: same, for an approved knowledge maintenance removal
 register_legacy_email_rewrite_action()  # #18395: approving the legacy email rewrite after a restart needs its handler
 register_log_env_override_purge_action()  # #23456: approving the log purge after a restart needs its handler
+register_env_secret_copy_removal_action()  # #23716: approving the copy removal after a restart needs its handler
 register_workflow_step_resume()  # #20917: a person's approval is what releases a waiting workflow step
 
 
 # -- Helpers -----------------------------------------------------------
-
-
 def _build_comments(approval) -> List[ApprovalCommentResponse]:
     """Build comment responses from approval ORM object (#1402)."""
     comments = []
@@ -228,9 +230,6 @@ async def _require_visible(svc: ApprovalGateService, approval_id: uuid.UUID, cur
     if visible is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval {approval_id} not found")
     return visible
-
-
-# -- Endpoints ---------------------------------------------------------
 
 
 @router.post(

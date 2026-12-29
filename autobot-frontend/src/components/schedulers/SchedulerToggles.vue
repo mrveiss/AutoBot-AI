@@ -209,7 +209,7 @@ onMounted(load);
   padding: 0.1rem 0.45rem;
   border-radius: 999px;
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .scheduler-description,
@@ -221,7 +221,7 @@ onMounted(load);
 }
 
 .scheduler-inert {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .scheduler-actions {

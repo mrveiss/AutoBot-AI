@@ -20,12 +20,11 @@ Design decisions:
 """
 
 import asyncio
-import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
-from autobot_shared.env_utils import env_float
+from autobot_shared.env_utils import env_flag, env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.text_tokens import word_token_list
@@ -42,11 +41,7 @@ _DEFAULT_RETENTION_DAYS: int = 90  # override via memory.verbatim.retention_days
 # chunks in one lookup and rank them lexically, skipping the ANN embed+search on
 # the hot path. Default OFF — merged flag-on only if the micro-benchmark shows a
 # latency win with no recall regression (see benchmarks/verbatim_symbolic_benchmark.py).
-_SYMBOLIC_INDEX_ENABLED: bool = os.environ.get("AUTOBOT_VERBATIM_SYMBOLIC_INDEX", "0").lower() in (
-    "1",
-    "true",
-    "yes",
-)
+_SYMBOLIC_INDEX_ENABLED: bool = env_flag("AUTOBOT_VERBATIM_SYMBOLIC_INDEX")
 _SYM_TERM_KEY = "autobot:vsym:term:{term}"  # set of chunk_ids containing the term
 _SYM_CHUNK_KEY = "autobot:vsym:chunk:{chunk_id}"  # reverse: set of terms (for cleanup)
 _SYM_MAX_TERMS_PER_CHUNK = 32  # cap so a huge turn can't bloat the index
