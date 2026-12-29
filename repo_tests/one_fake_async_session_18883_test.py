@@ -15,9 +15,10 @@ WHAT MATCHES (syntax tree only, so a comment or string naming these is not a sit
     or an instance assignment in one of its methods (`self.commit = AsyncMock()`) -- and which does
     not extend the canonical `FakeAsyncSession` (resolved through the import of
     `testkit.fake_async_session`, so a same-named local base does not exempt it) or a non-session
-    `BaseTool` (imported from `autobot_shared.tool_sdk`, and only when `execute` is its one session-looking
-    method: that is the tool hook, #22684; a `commit` beside it is still flagged, and a qualified `sdk.BaseTool`
-    or a relative import is not resolved, so it stays flagged too). Also the
+    `BaseTool` or `BaseSkill` (imported from the module that defines it, `NON_SESSION_BASES`, and only when
+    `execute` is its one session-looking method: that is the tool or skill hook, #22684; a
+    `commit` beside it is still flagged, and a qualified `sdk.BaseTool` or a relative import is not
+    resolved, so it stays flagged too). Also the
     three-argument `type("Name", bases, {"commit": ...})` form whose dict literal has such a key
     (a factory function returning one is judged the same way: the call is the site). A nested class
     is judged on its own body. Each is keyed `path::enclosing_function::ClassName`
@@ -60,7 +61,11 @@ CANONICAL_PIPELINE = "autobot-backend/testkit/fake_redis_pipeline.py"
 CANONICAL_NAME = "FakeAsyncSession"
 CANONICAL_MODULE = "testkit.fake_async_session"
 #: A tool's `execute` is the tool hook, not a session call (#22684): a base imported from here is not a session.
-NON_SESSION_BASES = {"autobot_shared.tool_sdk": "BaseTool", "autobot_shared.tool_sdk.base": "BaseTool"}
+NON_SESSION_BASES = {
+    "autobot_shared.tool_sdk": "BaseTool",
+    "autobot_shared.tool_sdk.base": "BaseTool",
+    "skills.base_skill": "BaseSkill",
+}
 SCAN_ROOTS = ("autobot-backend", "autobot-slm-backend")
 _SESSION_METHODS = frozenset({"commit", "refresh", "flush", "execute", "add"})
 HELPER_DIRS = frozenset({"tests", "testkit"})
@@ -280,6 +285,7 @@ _LOCAL_SAME_NAME = (
 _ALIASED = "from testkit.fake_async_session import FakeAsyncSession as F\nclass S(F):\n    async def commit(self):\n        pass\n"
 _QUALIFIED = "import testkit.fake_async_session as t\nclass S(t.FakeAsyncSession):\n    async def refresh(self, o):\n        pass\n"
 _TOOL = "from autobot_shared.tool_sdk.base import BaseTool\nclass T(BaseTool):\n    async def execute(self):\n        pass\n"
+_SKILL = "from skills.base_skill import BaseSkill\nclass T(BaseSkill):\n    async def execute(self):\n        pass\n"
 _TOOL_ALIASED = (
     "from autobot_shared.tool_sdk import BaseTool as B\nclass T(B):\n    async def execute(self):\n        pass\n"
 )
@@ -319,6 +325,7 @@ _FACTORY_CLASS = "def factory():\n    class _S:\n        def add(self, o): ...\n
         ("module level", _MODULE_LEVEL, [("<module>", "Fake")]),
         ("a subclass of the canonical fake", _SUBCLASS, []),
         ("a BaseTool subclass is a tool, not a session", _TOOL, []),
+        ("a BaseSkill subclass is a skill, not a session", _SKILL, []),
         ("an aliased BaseTool import", _TOOL_ALIASED, []),
         ("a BaseTool subclass that also defines commit is still a session", _TOOL_COMMIT, [("<module>", "T")]),
         ("a qualified sdk.BaseTool base is not resolved", _TOOL_QUALIFIED, [("<module>", "T")]),

@@ -54,7 +54,7 @@ from knowledge.connectors.registry import ConnectorRegistry
 logger = get_logger(__name__)
 
 _GRAPH_API_BASE = "https://graph.microsoft.com/v1.0"
-# Issue #12659: TTL for the connector-specific _load_ts()/_store_ts()
+# Issue #12659: TTL for the connector-specific _load_ts()/_write_ts()
 # override below (key prefix now derives from AbstractConnector._ts_redis_key()).
 _REDIS_TS_TTL = 86400 * 30  # 30 days
 
@@ -106,7 +106,7 @@ def _extract_text_from_pptx(content_bytes: bytes) -> str | None:
 
 
 # Issue #12659: detect_changes()/_classify_change() live on AbstractConnector
-# (_detect_changes_via_file_listing()). _load_ts()/_store_ts() stay as overrides below:
+# (_detect_changes_via_file_listing()). _load_ts()/_write_ts() stay as overrides below:
 # this connector's `redis is None` guard and strict `isinstance(value, str)` check
 # differ from the other connectors' copies and the base would drop them.
 
@@ -230,7 +230,7 @@ class OneDriveConnector(DriveConnector):
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
             return None
 
-    async def _store_ts(self, source_id: str, ts: str) -> None:
+    async def _write_ts(self, source_id: str, ts: str) -> None:
         """Store last-modified timestamp for a source in Redis (Issue #12659 override)."""
         try:
             from autobot_shared.redis_client import get_redis_client

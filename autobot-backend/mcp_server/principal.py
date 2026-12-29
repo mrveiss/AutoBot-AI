@@ -11,7 +11,7 @@ Every memory tool reads under the scope of whoever authenticated the request:
   so each client sees only what it owns plus the shared entities;
 * the stdio transport's self-composed bearer -> no identity at all. That case FAILS
   CLOSED: memory tools refuse (``OwnerScopeRequired``) rather than reading across owners.
-  (#16727 tracks giving stdio a real identity; until then there is no unscoped read.)
+  There is no unscoped read (#16727).
 """
 
 from __future__ import annotations

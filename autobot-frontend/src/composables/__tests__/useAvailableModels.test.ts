@@ -123,6 +123,12 @@ describe('useModelPicker names the provider of each model (#23844)', () => {
     expect(picker.isUnavailable('ollama/llama3:8b')).toBe(false)
   })
 
+  it('keeps a choice of a provider that is down, though another lists a model of that whole name', async () => {
+    call.mockResolvedValue({ models: listed, providers_queried: ['openrouter'], providers_errored: ['google'] })
+    const { selected } = await pick(['google/gemma-2-9b-it'])
+    expect(selected.value).toEqual(['google/gemma-2-9b-it'])
+  })
+
   it('shows the provider only where two providers list the same name', async () => {
     const { picker } = await pick([])
     expect(picker.modelLabel('ollama/llama3:8b')).toBe('llama3:8b')

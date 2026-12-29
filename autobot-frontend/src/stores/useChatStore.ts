@@ -1,6 +1,6 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { ref, computed, watch } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { generateChatId, generateMessageId } from '@/utils/ChatIdGenerator.js'
 import { createLogger } from '@/utils/debugUtils'
@@ -10,8 +10,8 @@ import type { ChatMessage } from '@/types/api'
 import { buildVncClientUrl, type VncClientHost } from '@/config/vnc-client'
 import apiClient from '@/utils/ApiClient'
 import type { SecretType } from '@/types/secretKind'
-import { refreshExistingCompany } from './chatSessionCompany'
-import { chatStoreSerializer, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
+import { markListed, refreshExistingCompany } from './chatSessionCompany'
+import { chatStoreSerializer, closeOpenChatIfCompanyTagged, currentSurfaceKey, initialCurrentSessionId, writeSurfaceSession } from './chatSurfaceSession'
 import { usePendingApproval } from './chatPendingApproval'
 import { debugPersistenceState as debugPersistenceStateCheck } from './chatPersistenceDebug'
 
@@ -70,6 +70,7 @@ export interface ChatSession {
   folderId?: string | null
   companyId?: string // #16905 its company (Company OS lists only its own)
   unassigned?: boolean // #21997: no company yet; listed in the Unassigned group until a person assigns one
+  unlisted?: boolean // #24031: the server holds it but its chat list leaves it out, so "not listed" says nothing about it
   // Desktop automation context. DORMANT: vncUrl preserved for future VNC re-integration (#1130 → #5136)
   desktopSession?: {
     id?: string
@@ -587,8 +588,8 @@ export const useChatStore = defineStore('chat', () => {
     // Remove session from array
     sessions.value.splice(sessionIndex, 1)
 
-    // CRITICAL FIX: Reset typing indicator to prevent stuck "AI is typing..." state
-    isTyping.value = false
+    // The indicator is the open chat's: deleting another one leaves it (#24051)
+    if (currentSessionId.value === sessionId) setTyping(false)
 
     // Verify deletion occurred
     const afterCount = sessions.value.length
@@ -603,13 +604,11 @@ export const useChatStore = defineStore('chat', () => {
 
     // If deleted session was current, switch to another or clear
     if (currentSessionId.value === sessionId) {
-      if (sessions.value.length > 0) {
-        logger.debug(`🔄 Switching to first available session: ${sessions.value[0].id}`)
-        switchToSession(sessions.value[0].id)
-      } else {
-        logger.debug(`🔄 No sessions remaining, clearing current session`)
-        currentSessionId.value = null
-      }
+      // One of the page on screen: a company's chat is never opened, or saved, as the personal one (#24031)
+      const next = sessions.value.find(s => !s.unlisted && (s.companyId || '') === (activeChatContext.value.company_id ?? ''))
+      logger.debug(next ? `🔄 Switching to ${next.id}` : `🔄 No session to switch to, clearing the current one`)
+      if (next) switchToSession(next.id)
+      else currentSessionId.value = null
     }
 
     // Force reactivity trigger to ensure Pinia persistence activates
@@ -692,41 +691,34 @@ export const useChatStore = defineStore('chat', () => {
    *
    * **MVA-164 Phase 3**: Enforces strict merge-only semantics except for explicit logout.
    * - Default behavior (intentionalEmpty=false): Merge backend sessions with local, never overwrite
-   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout)
-   *
+   * - Explicit empty (intentionalEmpty=true): Clear all local sessions (logout), except the `unlisted` ones and
+   *   those not in `heldWhenAsked`, the ids held when the backend was asked: it may not know them yet (#24031)
    * This prevents accidental data loss when backend returns incomplete results.
+   * The indicator of a running answer is not decided here: only the controller knows which answers run (#24051).
    *
    * @param backendSessions - Sessions returned by the backend
    * @param intentionalEmpty - When true, backend confirmed user has 0 sessions (explicit logout).
    *   When false/undefined, treat any backend response as incomplete — add missing sessions to local
    *   store instead of removing them.
    */
-  function syncSessionsWithBackend(backendSessions: ChatSession[], intentionalEmpty = false) {
+  function syncSessionsWithBackend(backendSessions: ChatSession[], intentionalEmpty = false, heldWhenAsked?: ReadonlySet<string>) {
     // MVA-164: Enforce strict rule: only overwrite local when intentionalEmpty=true
     // All other cases merge (add backend sessions to local, never remove local)
     if (!intentionalEmpty) {
       // Merge mode: add backend sessions that don't exist locally
+      markListed(sessions.value, backendSessions)
       logger.debug(`🔄 Merge mode: Syncing sessions. Store has ${sessions.value.length}, Backend has ${backendSessions.length}`)
       const storeIds = new Set(sessions.value.map(s => s.id))
       const sessionsToAdd = backendSessions.filter(s => !storeIds.has(s.id))
-      if (sessionsToAdd.length > 0) {
-        logger.debug(`➕ Adding ${sessionsToAdd.length} backend sessions to store (merge mode)`)
-        sessions.value.push(...sessionsToAdd)
-      }
+      logger.debug(`➕ Adding ${sessionsToAdd.length} backend sessions to store (merge mode)`)
+      sessions.value.push(...sessionsToAdd)
     } else {
       // Explicit empty mode: backend confirmed 0 sessions (user deleted all)
       logger.debug(`🔄 Explicit empty mode (intentionalEmpty=true): Clearing all sessions`)
-      sessions.value = backendSessions // Replace with empty backend result
-      currentSessionId.value = null
+      sessions.value = [...backendSessions, ...sessions.value.filter(s => s.unlisted || (heldWhenAsked && !heldWhenAsked.has(s.id)))]
+      if (!currentSession.value) currentSessionId.value = null
     }
-
-    // Issue #709: Reset typing state after sync to clear any stale state
-    // Issue #820: Only reset if not actively streaming to prevent interrupting active streams
-    const isActivelyStreaming = isTyping.value && streamingPreview.value.length > 0
-    if (!hasPendingApproval.value && !isActivelyStreaming) {
-      isTyping.value = false
-      streamingPreview.value = ''
-    }
+    closeOpenChatIfCompanyTagged(reactive({ currentSessionId }), backendSessions) // #23167: a company chat is not a personal one
 
     logger.debug(`✅ Session sync complete: ${sessions.value.length} sessions in store`)
   }

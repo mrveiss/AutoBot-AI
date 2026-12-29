@@ -20,6 +20,7 @@ from autobot_shared.chat_model_context import (
     note_chat_turn_model,
     session_thinking,
 )
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
@@ -53,6 +54,7 @@ from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
+from .typed_values import mask_typed
 
 logger = get_logger(__name__)
 
@@ -246,7 +248,6 @@ async def _emit_before_tool_execute(
     user_role: str | None = None,
 ) -> bool:
     """Emit BEFORE_TOOL_EXECUTE (#4181); False means a hook cancelled the call.
-
     ``tool_permission``/``user_role`` feed ``PermissionEnforcementExtension`` (#14420); a caller that omits
     the permission is refused outright (#14523), so every call site must resolve a real one.
     """
@@ -254,7 +255,7 @@ async def _emit_before_tool_execute(
         session_id=session_id,
         data={
             "tool_name": tool_name,
-            "tool_params": tool_params,
+            "tool_params": mask_typed(tool_name, tool_params).params,  # #24000: hooks only log them
             "tool_permission": tool_permission,
             "user_role": user_role,
         },
@@ -556,7 +557,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         except Exception as e:
             logger.warning("[RAG] Knowledge retrieval failed: %s", e)
             session.metadata["used_knowledge"] = False
-            return "", []
+            return failed_search_note(e), []
 
     def _allocate_prompt_sections(
         self,
@@ -630,9 +631,8 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt goes in the Ollama ``system`` field, not here (double injection, wasted window).
-        ``trajectory_context`` (#11261) is an untrusted reference block of similar past turns, prepended so the
-        model can reuse prior solutions without treating them as commands.
+        system_prompt goes in the Ollama ``system`` field, not here (double injection). ``trajectory_context``
+        (#11261) is an untrusted block of similar past turns, to reuse solutions, not to obey as commands.
 
         #13640: four pieces share one window; overflow sheds the least valuable
         first. #23796: ``session``'s citations then list only what is left.

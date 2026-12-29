@@ -25,7 +25,6 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
-from api.secrets_failure_log import describe_failure
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.plugin_sdk import PluginLoader, PluginRegistry
@@ -41,6 +40,7 @@ from autobot_shared.plugin_sdk.package_order import (
     switching_off,
 )
 from autobot_shared.principal import resolve_audit_actor_id
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.store_authority import system_of_record
 from plugin_approvals import approved_capabilities
 from plugin_content_checksum import checksum_async
@@ -503,6 +503,10 @@ def plugin_decision_message(plugin_name: str, enabled: bool, loaded: bool, clean
     verb = "enabled" if enabled else "disabled"
     if enabled and not loaded:
         return f"Plugin {plugin_name} enabled; load it or restart to activate"
+    running = PluginRegistry().get_all_plugins()
+    if enabled and plugin_name in running and not parent_active(running[plugin_name].manifest, running):
+        parent = running[plugin_name].manifest.extends
+        return f"Plugin {plugin_name} enabled; it stays off here until its parent '{parent}' is loaded and enabled"
     message = f"Plugin {plugin_name} {verb}; other workers apply it within {PLUGIN_ENABLE_CACHE_TTL_S:g} seconds"
     if clean:
         return message

@@ -76,7 +76,7 @@ describe('NodeServicesPanel status tally ignores prototype keys (#17497)', () =>
       await flushPromises()
       expect(wrapper.text()).not.toContain('NaN')
       // b's status is no longer a known one, so it drops out of the tally rather than corrupting it.
-      expect(badge(wrapper, 'bg-autobot-bg-tertiary')).toBe('0')
+      expect(badge(wrapper, 'bg-autobot-pill-idle-bg')).toBe('0')
       expect(badge(wrapper, 'bg-autobot-pill-ok-bg')).toBe('1')
     },
   )

@@ -9,12 +9,15 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 export const useKnowledgeListStatus = defineStore('knowledgeListStatus', () => {
+  /** The server gave the list at least once. Until then an empty list is not a fact (#23994, #23995). */
+  const read = ref(false)
   const stale = ref(false)
   const truncated = ref(false)
   /** The server gave no categories, or could not count them: a 0 or an empty list is then not a fact. */
   const categoriesDegraded = ref(false)
 
   function loaded(wasTruncated: boolean) {
+    read.value = true
     stale.value = false
     truncated.value = wasTruncated
   }
@@ -24,5 +27,5 @@ export const useKnowledgeListStatus = defineStore('knowledgeListStatus', () => {
   function categoriesRead(wasDegraded: boolean) {
     categoriesDegraded.value = wasDegraded
   }
-  return { stale, truncated, categoriesDegraded, loaded, failed, categoriesRead }
+  return { read, stale, truncated, categoriesDegraded, loaded, failed, categoriesRead }
 })

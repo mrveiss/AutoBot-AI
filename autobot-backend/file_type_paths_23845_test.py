@@ -6,6 +6,8 @@
 
 import asyncio
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -15,15 +17,14 @@ from autobot_shared.file_types_contract import FileType
 from autobot_shared.plugin_sdk.connection_points import PointDeclaration
 from autobot_shared.plugin_sdk.point_catalog import KNOWLEDGE_FILE_TYPE
 from autobot_shared.ssot_config import config
-from chat_workflow import attachment_context
+from chat_workflow import attachment_context, attachment_extract
 from file_type_registry import file_types
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.content_extraction import extract_typed_text
 from knowledge.connectors.file_server import FileServerConnector
 from knowledge.connectors.gdrive import GoogleDriveConnector
-from knowledge.connectors.models import ConnectorConfig, SyncResult
+from knowledge.connectors.models import ConnectorConfig, SourceSkipped, SyncResult
 from knowledge.connectors.nextcloud import NextcloudConnector
-from knowledge.connectors.source_checks import SourceSkipped
 from llc.services.attachment_service import _extract_text
 from media.document.extraction import DocumentExtractionError, ExtractedDocument
 from services.kb_folder_events import _concerns_the_kb
@@ -93,6 +94,31 @@ async def test_a_packaged_type_is_read_through_a_chat_attachment(packaged_types,
     assert text == "rich 5"
 
 
+@pytest.mark.asyncio
+async def test_a_chat_attachment_follows_its_type_being_turned_off_and_on(monkeypatch, tmp_path) -> None:
+    """Neither the text nor the refusal of an earlier turn outlives the setting."""
+    attachment_extract.clear_text_cache()
+    path = tmp_path / "a.json"
+    await asyncio.to_thread(path.write_text, "{}", encoding="utf-8")
+    info = {"file_id": "f", "file_path": str(path), "filename": "a.json", "mime_type": "application/json"}
+    manager = SimpleNamespace(get_file_content=AsyncMock(return_value={"content": "{}"}))
+    enabled = config.misc.disabled_file_types
+
+    async def answer() -> str:
+        try:
+            return await attachment_context._read_text(manager, "s", info)
+        except attachment_context._Skip as skip:
+            return skip.code
+
+    seen = []
+    for disabled in (enabled, "json", enabled):
+        monkeypatch.setattr(config.misc, "disabled_file_types", disabled)
+        seen.append(await answer())
+    attachment_extract.clear_text_cache()
+
+    assert seen == ["{}", "unsupported", "{}"]
+
+
 def test_a_text_like_packaged_type_is_decoded_by_the_base(packaged_types) -> None:
     text = extract_typed_text(b"<p>kept</p><script>dropped()</script>", ".page")
 
@@ -142,7 +168,7 @@ async def test_a_skipped_file_is_not_failed_and_is_found_again_once_readable(mon
     async def load(source_id):
         return stored.get(source_id)
 
-    monkeypatch.setattr(connector, "_store_ts", store)
+    monkeypatch.setattr(connector, "_write_ts", store)
     monkeypatch.setattr(connector, "_load_ts", load)
     monkeypatch.setattr(config.misc, "disabled_file_types", "json")
     result = SyncResult(connector_id="c1", started_at=datetime.now(timezone.utc), completed_at=None, status="")
@@ -150,10 +176,41 @@ async def test_a_skipped_file_is_not_failed_and_is_found_again_once_readable(mon
 
     await connector._process_change(change, result)
 
-    assert (result.skipped, result.sources_failed, result.errors) == (1, 0, [])
+    assert (result.sources_left_out, result.read_again, result.sources_failed, result.errors) == (
+        1,
+        [change.source_id],
+        0,
+        [],
+    )
     monkeypatch.setattr(config.misc, "disabled_file_types", "")
     later = datetime.now(timezone.utc)
     assert [c.source_id for c in await connector.detect_changes(since=later)] == [change.source_id]
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_file_is_not_marked_as_done(monkeypatch, tmp_path) -> None:
+    for name in ("a.json", "b.txt"):
+        await asyncio.to_thread((tmp_path / name).write_text, "1", encoding="utf-8")
+    connector = _connector(FileServerConnector, base_path=str(tmp_path))
+    done: list[str] = []
+
+    async def checkpoint(source_id, version=""):
+        done.append(source_id)
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(connector, "_write_checkpoint", checkpoint)
+    for name in ("_write_ts", "_write_progress", "_ingest_content"):
+        monkeypatch.setattr(connector, name, nothing)
+    monkeypatch.setattr(config.misc, "disabled_file_types", "json")
+    result = SyncResult(connector_id="c1", started_at=datetime.now(timezone.utc), completed_at=None, status="")
+    changes = await connector.detect_changes()
+
+    await connector._process_pending(changes, result, "job", result.started_at)
+
+    assert len(changes) == 2 and len(result.read_again) == 1
+    assert done == [c.source_id for c in changes if c.source_id not in result.read_again]
 
 
 @pytest.mark.asyncio
@@ -167,7 +224,12 @@ async def test_the_drive_skips_a_disabled_type_without_failing_it(monkeypatch) -
 
     await connector._process_change(_Change(), result)
 
-    assert (result.skipped, result.sources_failed, result.errors) == (1, 0, [])
+    assert (result.sources_left_out, result.read_again, result.sources_failed, result.errors) == (
+        1,
+        [_Change.source_id],
+        0,
+        [],
+    )
 
 
 @pytest.mark.asyncio
@@ -265,7 +327,7 @@ async def test_a_file_whose_ingest_failed_is_still_found_again(monkeypatch, tmp_
     async def refuse(self, content):
         raise RuntimeError("store failed")
 
-    monkeypatch.setattr(connector, "_store_ts", store)
+    monkeypatch.setattr(connector, "_write_ts", store)
     monkeypatch.setattr(AbstractConnector, "_ingest_content", refuse)
     [change] = await connector.detect_changes()
     stored[change.source_id] = "skipped:file-type"

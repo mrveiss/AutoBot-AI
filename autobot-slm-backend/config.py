@@ -22,6 +22,7 @@ from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_v
 from pydantic_settings import BaseSettings, NoDecode
 
 from autobot_shared import postgres_identity as pg
+from autobot_shared.env_utils import env_flag
 from autobot_shared.fleet_constants import DEFAULT_HEARTBEAT_INTERVAL
 from autobot_shared.secret_file import SecretFileError, read_secret_file, write_private_file
 from autobot_shared.secret_redaction import RedactedReprMixin
@@ -569,11 +570,7 @@ class Settings(RedactedReprMixin, BaseSettings):
     # Set SLM_VERIFY_SSL=false ONLY in dev/test environments that use
     # self-signed certificates.  Production must leave this at the default
     # True value (#2852).
-    verify_ssl: bool = os.getenv("SLM_VERIFY_SSL", "true").lower() not in (
-        "false",
-        "0",
-        "no",
-    )
+    verify_ssl: bool = env_flag("SLM_VERIFY_SSL", True)
 
     model_config = ConfigDict(
         env_prefix="SLM_",

@@ -20,8 +20,8 @@ import io
 
 import pytest
 
+from knowledge.chunk_provenance import chunk_page_metadata, locate_chunks
 from media.document.extraction import PAGE_SEPARATOR, PageSpan, PageText, extract_pdf, render_pages, render_plain
-from media.document.provenance import chunk_page_map, page_for_offset, pages_for_span
 
 
 def _pdf(pages: list) -> bytes:
@@ -81,76 +81,30 @@ def test_plain_and_marker_renderings_cover_the_same_pages():
 
 
 # ---------------------------------------------------------------------------
-# Offset -> page resolution
-# ---------------------------------------------------------------------------
-
-
-def test_page_for_offset_resolves_within_each_page():
-    text, spans = render_plain((PageText(1, "aaaa"), PageText(2, "bbbb")))
-
-    assert page_for_offset(spans, 0) == 1
-    assert page_for_offset(spans, 3) == 1
-    assert page_for_offset(spans, text.index("bbbb")) == 2
-
-
-def test_offset_in_the_separator_belongs_to_no_page():
-    """A guess here would fabricate a citation; None lets the caller decide."""
-    _text, spans = render_plain((PageText(1, "aa"), PageText(2, "bb")))
-    separator_offset = spans[0].end
-    assert page_for_offset(spans, separator_offset) is None
-
-
-def test_offset_past_the_end_is_not_attributed():
-    _text, spans = render_plain((PageText(1, "aa"),))
-    assert page_for_offset(spans, 999) is None
-
-
-def test_span_crossing_a_page_break_reports_both_pages():
-    """Reporting only the first would mis-cite half the chunk's content."""
-    text, spans = render_plain((PageText(1, "first"), PageText(2, "second")))
-    assert pages_for_span(spans, 0, len(text)) == (1, 2)
-
-
-def test_empty_span_reports_nothing():
-    _text, spans = render_plain((PageText(1, "x"),))
-    assert pages_for_span(spans, 3, 3) == ()
-    assert pages_for_span(spans, 5, 2) == ()
-
-
-# ---------------------------------------------------------------------------
 # Chunk mapping
 # ---------------------------------------------------------------------------
 
 
-def test_chunks_map_back_to_their_pages():
-    text, spans = render_plain((PageText(1, "alpha"), PageText(2, "beta"), PageText(3, "gamma")))
-    chunks = ["alpha", "beta", "gamma"]
-
-    assert chunk_page_map(spans, chunks, text) == ((1,), (2,), (3,))
+def _pages_of(pages: list[str], chunks: list[str]) -> list:
+    """The pages that the ingest records for each of *chunks*; None where it records none."""
+    text, spans = render_plain([PageText(n, page) for n, page in enumerate(pages, start=1)])
+    metadata = {"page_spans": [span.as_metadata() for span in spans]}
+    recorded = [chunk_page_metadata(metadata, offsets) for offsets in locate_chunks(text, chunks)]
+    return [entry.get("pages_with_text") for entry in recorded]
 
 
 def test_identical_boilerplate_does_not_collapse_onto_the_first_page():
-    """A find() from zero attributes every recurring header to page 1.
-
-    The chunks here are byte-identical, which is the case that actually
-    distinguishes a forward-scanning cursor from a naive search — an earlier
-    version of this test used *similar* chunks and passed against the bug.
-    """
-    header = "CONFIDENTIAL"
-    text, spans = render_plain((PageText(1, header), PageText(2, header), PageText(3, header)))
-
-    assert chunk_page_map(spans, [header, header, header], text) == ((1,), (2,), (3,))
+    """A find() from zero attributes every recurring header to page 1."""
+    assert _pages_of(["CONFIDENTIAL"] * 3, ["CONFIDENTIAL"] * 3) == [[1], [2], [3]]
 
 
-def test_a_chunk_the_chunker_rewrote_reports_no_page_rather_than_a_wrong_one():
-    text, spans = render_plain((PageText(1, "original text"),))
-    assert chunk_page_map(spans, ["text the chunker invented"], text) == ((),)
+def test_a_chunk_spanning_a_break_reports_both_pages():
+    """Reporting only the first would mis-cite half the chunk's content."""
+    assert _pages_of(["aaa", "bbb"], ["aaa bbb"]) == [[1, 2]]
 
 
-def test_chunk_spanning_a_break_reports_both_pages():
-    text, spans = render_plain((PageText(1, "aaa"), PageText(2, "bbb")))
-    whole = text  # one chunk covering everything, separator included
-    assert chunk_page_map(spans, [whole], text) == ((1, 2),)
+def test_a_chunk_that_is_not_in_the_text_reports_no_page_rather_than_a_wrong_one():
+    assert _pages_of(["original text"], ["words the chunker invented"]) == [None]
 
 
 # ---------------------------------------------------------------------------

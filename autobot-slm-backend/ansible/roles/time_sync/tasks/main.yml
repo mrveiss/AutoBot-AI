@@ -224,6 +224,8 @@
   ansible.builtin.include_role:
     name: common
     tasks_from: logrotate
+    apply:
+      tags: [time_sync, logging, logrotate]
   tags: ['time_sync', 'logging', 'logrotate']
 
 - name: "Time Sync | Final status check and report"

@@ -24,24 +24,11 @@
           </svg>
         </BaseButton>
         <!-- Issue #6464: Install plugin from ZIP/Git -->
-        <BaseButton variant="info" size="sm"
+        <BaseButton variant="primary" size="sm"
           v-if="!isMarketplaceActive"
           @click="installModalOpen = true"
         >
-          <svg
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            class="install-icon"
-            aria-hidden="true"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 4v16m8-8H4"
-            />
-          </svg>
+          <template #icon-left><Icon name="plus" class="install-icon" /></template>
           {{ $t('views.plugins.install.button') }}
         </BaseButton>
       </div>
@@ -439,6 +426,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { BaseModal, BaseButton, BaseSpinner } from '@autobot/ui'
 import { usePlugins, type PluginInfo, type PluginManifest } from '@/composables/usePlugins'
+import Icon from '@/components/ui/Icon.vue'
 import PluginInstallModal from '@/components/plugins/PluginInstallModal.vue'
 import CapabilityApprovalDialog from '@/components/plugins/CapabilityApprovalDialog.vue'
 import CapabilityAuditLog from '@/components/plugins/CapabilityAuditLog.vue'
@@ -799,12 +787,12 @@ onMounted(async () => {
 
 .status-enabled {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-loaded {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .status-disabled {
@@ -819,7 +807,7 @@ onMounted(async () => {
 
 .status-error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .hooks-list,
@@ -868,7 +856,7 @@ onMounted(async () => {
 
 .action-enable {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-color: var(--color-success-border, rgba(34, 197, 94, 0.3));
 }
 
@@ -888,7 +876,7 @@ onMounted(async () => {
 
 .action-reload {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-color: var(--color-info-border, rgba(59, 130, 246, 0.3));
   padding: var(--spacing-1) var(--spacing-2);
 }
@@ -899,7 +887,7 @@ onMounted(async () => {
 
 .action-unload {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error-border);
   padding: var(--spacing-1) var(--spacing-2);
 }
@@ -1026,7 +1014,7 @@ onMounted(async () => {
 
 .config-error {
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
   padding: var(--spacing-xs) 0;
 }
 

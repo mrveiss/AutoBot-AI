@@ -378,13 +378,13 @@ const connectionStatusClass = computed(() => {
     case 'Connected':
       return 'text-green-600'
     case 'Disconnected':
-      return 'text-red-600'
+      return 'text-autobot-error'
     case 'Connecting...':
       return 'text-yellow-600'
     case 'Configuration Error':
-      return 'text-red-600'
+      return 'text-autobot-error'
     case 'Network Error':
-      return 'text-red-600'
+      return 'text-autobot-error'
     case 'Timeout':
       return 'text-orange-600'
     default:
@@ -657,7 +657,7 @@ onUnmounted(() => {
 }
 
 .control-lock-mine .control-lock-owner {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: 500;
 }
 

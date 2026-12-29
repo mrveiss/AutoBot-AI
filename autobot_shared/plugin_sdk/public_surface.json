@@ -249,8 +249,10 @@
       "point knowledge.file_type 1.0 refuse many=True",
       "point knowledge.graph_code_count 1.0 empty many=False",
       "point knowledge.graph_code_nodes 1.0 empty many=False",
+      "point knowledge.organization_write 1.0 refuse many=False",
       "point knowledge.source_access 1.0 refuse many=False",
       "point model.provider 1.0 refuse many=False",
+      "point organization.deletion 1.0 empty many=False",
       "point security.agent_controls 1.0 refuse many=False",
       "point security.agent_not_found 1.0 refuse many=False"
     ],

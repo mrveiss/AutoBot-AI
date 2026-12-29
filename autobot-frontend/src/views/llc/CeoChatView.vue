@@ -17,19 +17,31 @@
     <div v-if="!companyId" class="flex h-full items-center justify-center text-autobot-text-muted">
       {{ $t('llc.ceoChat.selectCompany') }}
     </div>
+    <!-- In place of the chat: a message sent now would start a chat outside this company -->
+    <BaseAlert v-else-if="openFailed" variant="error" class="m-5" :message="$t('llc.ceoChat.openFailed')" data-testid="ceo-chat-open-failed">
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" @click="retry">{{ $t('common.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
+    <!-- Nor before the company's chat is known: a message sent now would go to another one (#24024) -->
+    <div v-else-if="!opened" class="flex h-full items-center justify-center gap-2.5 text-autobot-text-muted" role="status" data-testid="ceo-chat-opening">
+      <BaseSpinner size="sm" />
+      {{ $t('llc.ceoChat.opening') }}
+    </div>
     <ChatInterface v-else />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { BaseAlert, BaseButton, BaseSpinner } from '@autobot/ui'
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
 import { beginCompanyVisit } from '@/models/controllers/createdSession'
+import { saysChatIsGone } from '@/models/controllers/companyRefusal'
 import { companySessionKey, PERSONAL_SESSION_KEY, readSurfaceSession, readSurfaceSessionOrUnknown } from '@/stores/chatSurfaceSession'
-import type { ChatSession } from '@/stores/useChatStore'
 import { chatRepository } from '@/models/repositories'
 import i18n from '@/i18n'
 import { createLogger } from '@/utils/debugUtils'
@@ -39,12 +51,14 @@ const route = useRoute()
 const companyId = computed(() => (route.params.companyId as string) ?? '')
 
 let scoped = false
+const openFailed = ref(false)
+// The open chat is this company's own. Loading its messages comes after: a message may already be sent to it.
+const opened = ref(false)
 const chatStore = useChatStore()
 const controller = useChatController()
 
 // Each company's CEO session id is persisted under its own key (chatSurfaceSession.ts, #23167), so it survives a
 // reload and is never mixed with the personal /chat session or another company's.
-const SESSION_GONE_STATUSES = [403, 404]
 
 /**
  * Open the saved CEO chat. The list on screen is not the authority (the general list excludes CEO chats and is
@@ -53,16 +67,24 @@ const SESSION_GONE_STATUSES = [403, 404]
  * over a saved chat. True also when the visit ended during the lookup (`isCurrent` false): nothing is applied.
  */
 async function openSavedSession(saved: string, company: string, isCurrent: () => boolean): Promise<boolean> {
-  if (!chatStore.sessions.some((s) => s.id === saved)) {
+  const held = chatStore.sessions.find((s) => s.id === saved)
+  if (held?.companyId && held.companyId !== company) return false // another company's: its messages are not shown here
+  // An `unlisted` one is asked for each time: no list could have said that it is gone.
+  if (!held || held.unlisted) {
     try {
       await chatRepository.getChatMessages(saved)
     } catch (err) {
-      if (SESSION_GONE_STATUSES.includes((err as { status?: number })?.status ?? 0)) return !isCurrent()
-      throw err
+      if (!saysChatIsGone(err)) throw err
+      if (!isCurrent()) return true // a newer visit may have the chat open, and asks for itself
+      chatStore.sessions = chatStore.sessions.filter((s) => s.id !== saved)
+      return false
     }
     if (!isCurrent()) return true
-    chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false } as ChatSession)
   }
+  // Adds it, or completes the one held. `unlisted`: the list route leaves CEO chats out, so a list without this
+  // chat must not close or copy it (#24031); a list that does hold it takes the mark away.
+  chatStore.importSession({ id: saved, title: ceoTitle(company), messages: [], isActive: false, companyId: company, unlisted: true })
+  opened.value = true
   await controller.switchToSession(saved)
   return true
 }
@@ -82,6 +104,8 @@ async function enterScope(id: string) {
   const isNewestVisit = beginCompanyVisit(id)
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
+  openFailed.value = false
+  opened.value = false
   try {
     // Throws on a failed storage read (unlike prime/leave, which have no way to report it): a replacement must
     // never be created over a saved chat that merely could not be read.
@@ -94,8 +118,10 @@ async function enterScope(id: string) {
     // surface that asked (createNewSession's origin surface); a later visit to this same company supersedes
     // the create (#23189): it is then listed but neither opened nor saved. Leaving alone does not.
     await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' }, isNewestVisit)
+    if (isCurrent()) opened.value = true
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
+    if (isCurrent()) openFailed.value = true
   }
 }
 
@@ -126,6 +152,11 @@ function primeCompanySession(id: string) {
   chatStore.currentSessionId = id ? readSurfaceSessionOrUnknown(companySessionKey(id)) : null
 }
 primeCompanySession(companyId.value)
+
+function retry() {
+  primeCompanySession(companyId.value)
+  void enterScope(companyId.value)
+}
 
 onMounted(() => enterScope(companyId.value))
 watch(companyId, async (id) => {

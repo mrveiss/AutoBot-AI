@@ -80,7 +80,7 @@ def declared_entries(declaration: PointDeclaration, value: Any) -> list[FileType
     entries = []
     for item in value if isinstance(value, tuple) else ():
         name = getattr(item, "name", None)
-        if name not in held:
+        if not isinstance(name, str) or name not in held:
             logger.error("File type %r of %s is not in its holds; ignored", name, declaration.package)
             continue
         extensions, media = held.pop(name)

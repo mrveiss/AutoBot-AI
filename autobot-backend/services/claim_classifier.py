@@ -26,7 +26,10 @@ from typing import Any, Dict, List, Set
 
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from constants.ttl_constants import TTL_7_DAYS
+from knowledge.acl_epoch import principal_scope_key, trusted_acl_epoch
+from knowledge.search_filters import SYSTEM_SCOPE, KbPrincipal, filter_for_principal
 
 from .knowledge_grounding_models import (
     Claim,
@@ -167,7 +170,7 @@ class ClaimClassifier:
             processing_time_ms=processing_time_ms,
         )
 
-    async def classify(self, claim: str) -> Claim:
+    async def classify(self, claim: str, *, principal: KbPrincipal = SYSTEM_SCOPE) -> Claim:
         """
         Classify a single claim against the knowledge base.
 
@@ -179,15 +182,16 @@ class ClaimClassifier:
 
         Args:
             claim: Claim text to classify
+            principal: Whose facts to read; without one, non-private facts only (#16654)
 
         Returns:
             Claim with classification results
         """
         await self._ensure_initialized()
 
-        # Check cache first
-        cache_key = self._make_cache_key(claim)
-        cached = await self._get_from_cache(cache_key)
+        # Check cache first. Only the no-user reading is cached: a user's sources are read afresh.
+        cache_key = await self._reading_cache_key(claim, principal)
+        cached = await self._get_from_cache(cache_key) if cache_key else None
         if cached:
             logger.debug(f"Cache hit for claim: {claim[:50]}...")
             return cached
@@ -196,10 +200,10 @@ class ClaimClassifier:
         claim_type = self._classify_claim_type(claim)
 
         # Search knowledge base
-        kb_results = await self._search_knowledge_base(claim)
+        kb_results = await self._search_knowledge_base(claim, principal)
 
         # Determine KB status and confidence
-        kb_status, confidence, sources, kb_fact = self._evaluate_kb_results(kb_results)
+        kb_status, confidence, sources, kb_fact = self._evaluate_kb_results(kb_results or [])
 
         # Create claim object
         result = Claim(
@@ -211,18 +215,20 @@ class ClaimClassifier:
             kb_fact=kb_fact,
             metadata={
                 "search_result_count": len(kb_results) if kb_results else 0,
+                "kb_search_failed": kb_results is None,
                 "extraction_method": "pattern_hybrid",
             },
         )
 
-        # Cache the result
-        await self._save_to_cache(cache_key, result)
+        # Cache the result, unless the search failed: that is no finding about the claim (#23077)
+        if cache_key and kb_results is not None:
+            await self._save_to_cache(cache_key, result)
 
         logger.debug(f"Classified claim '{claim[:50]}...' as {claim_type.value}/{kb_status.value}")
 
         return result
 
-    async def batch_classify(self, claims: List[str]) -> List[Claim]:
+    async def batch_classify(self, claims: List[str], *, principal: KbPrincipal = SYSTEM_SCOPE) -> List[Claim]:
         """
         Classify multiple claims in parallel with concurrency limits.
 
@@ -245,7 +251,7 @@ class ClaimClassifier:
         # Create tasks with semaphore protection
         async def classify_with_semaphore(claim: str) -> Claim:
             async with self._semaphore:
-                return await self.classify(claim)
+                return await self.classify(claim, principal=principal)
 
         tasks = [classify_with_semaphore(claim) for claim in claims]
         results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -361,12 +367,14 @@ class ClaimClassifier:
         # Default to factual for state/quantitative claims
         return ClaimType.FACTUAL
 
-    async def _search_knowledge_base(self, claim: str) -> List[Dict[str, Any]]:
+    async def _search_knowledge_base(
+        self, claim: str, principal: KbPrincipal = SYSTEM_SCOPE
+    ) -> List[Dict[str, Any]] | None:
         """
         Search knowledge base for claim using semantic search.
 
         Returns:
-            List of matching KB entries with relevance scores
+            List of matching KB entries with relevance scores; None when the search failed
         """
         try:
             # Use the RAGService or direct KB search interface
@@ -374,15 +382,18 @@ class ClaimClassifier:
             if hasattr(self.kb, "search_async"):
                 results = await self.kb.search_async(claim, limit=5)
             elif hasattr(self.kb, "search"):
-                results = self.kb.search(claim, limit=5)
+                results = await self.kb.search(claim, top_k=5)  # the list of hits; limit= answers a dict
             else:
                 logger.warning("Knowledge base has no search method")
-                return []
+                return None
+            if results is None:  # the search did not answer: not "nothing found" (#23077)
+                return None
 
-            return results if results else []
+            manager = getattr(self.kb, "ownership_manager", None)
+            return await filter_for_principal(results, principal, manager)
         except Exception as e:
-            logger.error(f"KB search failed for claim '{claim}': {e}")
-            return []
+            logger.error("KB search failed for a claim: %s", describe_failure(e))
+            return None
 
     def _evaluate_kb_results(self, results: List[Dict[str, Any]]) -> tuple[KBStatus, float, List[KBSource], str | None]:
         """
@@ -401,9 +412,9 @@ class ClaimClassifier:
         for result in results:
             try:
                 source = KBSource(
-                    source_id=result.get("id", "unknown"),
+                    source_id=result.get("id") or result.get("node_id") or "unknown",
                     source_type=result.get("type", "document"),
-                    text=result.get("text", ""),
+                    text=result.get("text") or result.get("content", ""),
                     confidence=float(result.get("score", 0.5)),
                     age_days=result.get("age_days", 0.0),
                     url=result.get("url"),
@@ -443,13 +454,20 @@ class ClaimClassifier:
     # Private Methods - Caching
     # =========================================================================
 
-    def _make_cache_key(self, claim: str) -> str:
-        """Generate cache key for a claim."""
+    async def _reading_cache_key(self, claim: str, principal: KbPrincipal) -> str | None:
+        """The cache key of a no-user reading at the current access epoch; ``None``: do not cache (#16654)."""
+        if principal is not SYSTEM_SCOPE:
+            return None
+        epoch = await trusted_acl_epoch()
+        return None if epoch is None else self._make_cache_key(claim, principal_scope_key(principal, epoch))
+
+    def _make_cache_key(self, claim: str, scope: str) -> str:
+        """Generate cache key for a claim read in *scope*."""
         # Use claim hash for consistent key generation
         import hashlib
 
         claim_hash = hashlib.sha256(claim.encode()).hexdigest()
-        return f"claim:classification:{claim_hash}"
+        return f"claim:classification:{scope}:{claim_hash}"
 
     async def _get_from_cache(self, cache_key: str) -> Claim | None:
         """Retrieve classification from Redis cache."""

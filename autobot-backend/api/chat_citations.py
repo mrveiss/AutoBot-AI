@@ -11,8 +11,10 @@ receives are already filtered to what the message author may read.
 from typing import Any, Dict, List
 
 from api.schemas_chat import Citation
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_logger
 from knowledge.chunk_identity import resolve_chunk_id
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 
@@ -43,19 +45,24 @@ async def retrieve_citations(message, knowledge_base, author_id: str | None, ses
     """Search the KB for *message* and build citations from the hits the author may read.
 
     Uses the knowledge_base dependency already on the chat path (no re-retrieval). #16665: hits are
-    filtered to what *author_id* may read; no author means no citations. Never raises.
+    filtered to what *author_id* may read; no author means no citations. A failed search raises
+    ``SearchFailedError`` for the caller to flag (#22373); nothing else raises.
     """
     if not (message.use_knowledge_base and knowledge_base):
         return []
     try:
         # Issue #13009: exclude quarantined research facts (#12622) -- this
         # citation path surfaces raw KB content directly in the response.
-        kb_hits = await knowledge_base.search(query=message.content, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
-        kb_hits = await filter_for_user_id(kb_hits, knowledge_base, author_id)
+        kb_hits = await knowledge_base.search(
+            query=message.content, top_k=5 * VISIBILITY_OVERFETCH, filters=RESEARCH_QUARANTINE_FILTER
+        )
+        kb_hits = one_place_per_text(await filter_for_user_id(kb_hits, knowledge_base, author_id), 5)
         citations = _build_citations_from_kb_results(kb_hits) if kb_hits else []
         if citations:
             logger.debug("[#10548] Attached %d citations to response in session %s", len(citations), session_id)
         return citations
+    except SearchFailedError:
+        raise
     except Exception as _cit_err:
         logger.warning("[#10548] Citation retrieval failed (non-fatal): %s", _cit_err)
         return []

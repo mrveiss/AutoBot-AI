@@ -16,8 +16,8 @@ never cached, so a config reload or a new discovery is seen by the very next che
 
 Every origin is shaped by :func:`autobot_shared.egress_allowlist.strict_origin`. Nothing here makes a network
 call: the config manager and the config registry are read from memory, and the discovered host is the one
-:func:`discover_ollama_url` last returned, from whichever source answered (SLM, cache or the ``OLLAMA_URL`` env
-fallback).
+:func:`discover_ollama_url` last returned (SLM or its cache). With no SLM answer it returns nothing and chat
+dials the configured address.
 """
 
 from __future__ import annotations

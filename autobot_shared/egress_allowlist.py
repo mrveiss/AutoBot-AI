@@ -49,7 +49,7 @@ import ipaddress
 import re
 import threading
 import time
-from typing import Any, Awaitable, Callable, Iterable, Optional
+from typing import Awaitable, Callable, Iterable, Optional
 from urllib.parse import urlparse
 
 from autobot_shared.env_utils import env_int
@@ -72,7 +72,9 @@ OriginSource = Callable[[], Iterable[str]]
 
 _providers: list[OriginProvider] = []
 _sources: list[OriginSource] = []  # sync, in-memory, uncached: read on every check (#23502)
-_cache: tuple[float, frozenset[str], bool] | None = None  # (expiry, provider origins, every provider answered)
+_entry_owners: dict[Callable, str] = {}  # which package added a provider or source; the base's are not in it (#23844)
+#: (expiry, provider origins, every provider answered, the providers asked)
+_cache: tuple[float, frozenset[str], bool, list[OriginProvider]] | None = None
 _generation = 0  # bumped by every registration/invalidation; a refresh that straddles a bump is not cached
 _state_lock = threading.Lock()  # guards the cache publish and every mutation; invalidation can come from any thread
 
@@ -195,8 +197,7 @@ def _server_called_urls() -> list[str]:
 
 def _source_origins() -> frozenset[str]:
     """Origins of every registered sync source, read now; a raising source loses only its own (fails closed)."""
-    with _state_lock:
-        sources = list(_sources)
+    sources = _in_force(_sources)
     found: set[str] = set()
     for source in sources:
         try:
@@ -218,7 +219,7 @@ def internal_origins_snapshot() -> frozenset[str]:
     provider refresh cannot be driven. A stale cache entry is used as-is (never refreshed here);
     an empty cache means no provider origins are known yet, so only the static set is returned.
     """
-    cache = _cache
+    cache = _cache_in_force()
     cached = cache[1] if cache is not None else frozenset()
     return static_internal_origins() | cached
 
@@ -230,7 +231,7 @@ def internal_origins_snapshot_if_complete() -> frozenset[str] | None:
     pair could straddle an invalidation). ``None`` while providers are registered and the cache is cold, or when
     the last refresh lost a provider: a caller that must not admit an unlisted destination refuses on ``None``.
     """
-    cache = _cache
+    cache = _cache_in_force()
     if cache is None and _providers:
         return None
     if cache is not None and not cache[2]:
@@ -244,28 +245,54 @@ def internal_origin_cache_warm() -> bool:
     A sync caller that needs the full internal set must refuse while this is False: the snapshot then lacks
     the provider origins and would treat them as unknown. No providers means nothing is missing (#19822).
     """
-    cache = _cache
+    cache = _cache_in_force()
     return (cache is not None and cache[2]) or (cache is None and not _providers)
 
 
-def _leave_with_package(entries: list, entry: Callable) -> None:
-    """Have *entry* leave *entries* when the package whose code is adding it is unloaded (#23844)."""
+def _in_force(entries: list) -> list:
+    """*entries* without those of a package that is not running: its origins count only while it is enabled (#23844)."""
+    with _state_lock:
+        owned = [(entry, _entry_owners.get(entry)) for entry in entries]
+    if not any(owner for _entry, owner in owned):
+        return [entry for entry, _owner in owned]
+    from autobot_shared.plugin_sdk.hooks import is_package_running  # noqa: PLC0415  (only where a package added one)
+
+    return [entry for entry, owner in owned if owner is None or is_package_running(owner)]
+
+
+def _cache_in_force() -> tuple[float, frozenset[str], bool, list[OriginProvider]] | None:
+    """The cached answers, or None once a package that adds a provider was enabled or disabled after them."""
+    cache = _cache
+    return cache if cache is None or cache[3] == _in_force(_providers) else None
+
+
+def _add_entry(entries: list, call: Callable) -> None:
+    """Add *call* to *entries* unless it is there; the caller holds ``_state_lock``.
+
+    One a package adds runs as that package and leaves when it is unloaded. It is the base's once the base adds it too.
+    """
     owner = current_plugin()
+    for at, kept in enumerate(entries):
+        if kept == call or (kept in _entry_owners and getattr(kept, "__wrapped__", None) == call):
+            if owner is None:
+                _entry_owners.pop(kept, None)
+                entries[at] = call
+            return
+    entry = attributed(owner, call)
+    entries.append(entry)
     if owner is None:
         return
+    _entry_owners[entry] = owner
 
-    def remove(_owner: str) -> None:
+    def remove(leaving: str) -> None:
         with _state_lock:
-            if entry in entries:
-                entries.remove(entry)
+            if _entry_owners.get(entry) != leaving:
+                return
+            del _entry_owners[entry]
+            entries.remove(entry)
         invalidate_internal_origin_cache()
 
     record_reversal(owner, remove)
-
-
-def _holds(entries: list[Any], call: Callable[..., Any]) -> bool:
-    """Whether *call* is in *entries*, as it is or wrapped for the package that added it."""
-    return any(kept == call or getattr(kept, "__wrapped__", None) == call for kept in entries)
 
 
 def register_internal_origin_provider(provider: OriginProvider) -> None:
@@ -276,9 +303,7 @@ def register_internal_origin_provider(provider: OriginProvider) -> None:
     global _cache, _generation
     require_capability("network:outbound", "allow an internal origin")
     with _state_lock:
-        if not _holds(_providers, provider):
-            _providers.append(attributed(current_plugin(), provider))
-            _leave_with_package(_providers, _providers[-1])
+        _add_entry(_providers, provider)
         _cache = None
         _generation += 1
 
@@ -296,9 +321,7 @@ def register_internal_origin_source(source: OriginSource) -> None:
     """
     require_capability("network:outbound", "allow an internal origin")
     with _state_lock:
-        if not _holds(_sources, source):
-            _sources.append(attributed(current_plugin(), source))
-            _leave_with_package(_sources, _sources[-1])
+        _add_entry(_sources, source)
 
 
 def invalidate_internal_origin_cache() -> None:
@@ -312,24 +335,27 @@ def invalidate_internal_origin_cache() -> None:
 async def _provider_origins() -> frozenset[str]:
     global _cache
     now = time.monotonic()
-    if _cache is not None and now < _cache[0]:
-        return _cache[1]
+    cache = _cache_in_force()
+    if cache is not None and now < cache[0]:
+        return cache[1]
     started_at = _generation
-    found: set[str] = set()
+    asked = _in_force(_providers)
+    answers: list[tuple[OriginProvider, frozenset[str]]] = []
     complete = True
-    for provider in list(_providers):
+    for provider in asked:
         try:
-            found |= _normalized(await asyncio.wait_for(provider(), EGRESS_PROVIDER_TIMEOUT_S))
+            answers.append((provider, _normalized(await asyncio.wait_for(provider(), EGRESS_PROVIDER_TIMEOUT_S))))
         except Exception:
             complete = False
             logger.warning("Internal-origin provider %r failed; static origins only", provider, exc_info=True)
-    result = frozenset(found)
+    running = _in_force(_providers)  # a package can have been disabled while its provider was answering
+    result = frozenset().union(*(origins for provider, origins in answers if provider in running))
     # A registration or invalidation during the awaits above makes this result stale: the caller may use
     # it, but the cache stays cold so the next check re-runs the providers (fail closed meanwhile). The
     # check and the assignment share ``_state_lock`` with the mutators, which may run on another thread.
     with _state_lock:
-        if _generation == started_at:
-            _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result, complete)
+        if _generation == started_at and all(provider in asked for provider in running):
+            _cache = (now + EGRESS_INTERNAL_ORIGINS_TTL_S, result, complete, running)
     return result
 
 
@@ -382,5 +408,6 @@ def reset_internal_origin_state() -> None:
     with _state_lock:
         _providers.clear()
         _sources.clear()
+        _entry_owners.clear()
         _cache = None
         _generation += 1

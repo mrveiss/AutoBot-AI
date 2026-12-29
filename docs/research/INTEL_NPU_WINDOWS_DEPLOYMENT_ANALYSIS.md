@@ -912,4 +912,4 @@ for prop in props_ro:
 
 Issues this research produced or is the analysis for (#18967). Each one links back to this document.
 
-- #15194 — docs: a fixed 6-VM topology is documented as the architecture — AutoBot scales from one VM or Docker to whatever is needed, and ADR-001 enshrines the wrong invariant
+- #15194 — docs: a fixed machine count is documented as the architecture — AutoBot scales from one VM or Docker to whatever is needed, and ADR-001 enshrines the wrong invariant

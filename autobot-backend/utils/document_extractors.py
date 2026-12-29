@@ -40,7 +40,7 @@ from autobot_shared.file_types_contract import FileType
 from autobot_shared.logging_manager import get_logger
 from file_type_registry import file_types
 from media.document.extraction import DocumentExtractionError
-from media.document.provenance import render_text_and_tables
+from media.document.ingest_text import render_text_and_tables
 from media.document.zip_formats import SUFFIX_BY_FORMAT, sniff_zip_format
 from utils.text_decoding import sanitize_html_content
 

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from api.schemas_chat import ThinkingMetadata
+from autobot_shared.ssot_constants import CategoryDefaults
 from chat_workflow.reply_persistence import stamp_model, stamp_usage
 from type_defs.common import MessageTypes
 
@@ -30,7 +31,10 @@ def reply_metadata_of(llm_response: Any, extra: dict | None = None) -> dict:
     workflow route's own rules (``stamp_model`` / ``stamp_usage``): usage is the provider's own report, and when it
     gave none the key is absent, never zero. *extra* keys (e.g. the AI-stack ``source``) are kept.
     """
-    entry = {"sender": "assistant", "metadata": {**(extra or {}), "message_type": MessageTypes.LLM_RESPONSE.value}}
+    entry = {
+        "sender": CategoryDefaults.ROLE_ASSISTANT,
+        "metadata": {**(extra or {}), "message_type": MessageTypes.LLM_RESPONSE.value},
+    }
     stamp_model(entry, getattr(llm_response, "model", None))
     stamp_usage(entry, getattr(llm_response, "usage", None))
     return entry["metadata"]

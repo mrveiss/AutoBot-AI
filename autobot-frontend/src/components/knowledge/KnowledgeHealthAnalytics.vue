@@ -33,11 +33,12 @@
     <!-- Compact Overview Row -->
     <StatsOverviewCards
       v-if="figures === 'read'"
-      :document-count="store.documentCount"
+      :document-count="documentCount"
       :category-count="store.categoryCount"
-      :unique-tags-count="store.allTags.length"
+      :entries="entries"
+      :unique-tags-count="uniqueTags"
       :avg-docs-per-category="avgDocsPerCategory"
-      :avg-tags-per-doc="String(avgTagsPerDoc)"
+      :avg-tags-per-doc="avgTagsPerDoc"
       :total-storage-size="totalStorageSize"
       :avg-doc-size="avgDocSize"
     />
@@ -48,18 +49,27 @@
       :top-categories="topCategories"
       :max-category-count="maxCategoryCount"
       :documents-by-type="documentsByType"
-      :total-documents="store.documentCount"
+      :total-documents="documentCount"
     />
 
-    <!-- Recent Activity with Filter Chips -->
-    <RecentActivityPanel :activities="recentActivities" />
+    <!-- Recent changes and tags need the entries themselves (#23995) -->
+    <p v-if="entries === 'pending'" role="status">{{ $t('knowledge.entries.loadingEntries') }}</p>
+    <BaseAlert v-else-if="entries === 'unread'" variant="warning">
+      {{ $t('knowledge.stats.entriesUnread') }}
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" @click="controller?.loadAllDocuments()">{{ $t('common.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
+    <template v-else>
+      <BaseAlert v-if="listStatus.stale" variant="warning">{{ $t('knowledge.stats.entriesStale') }}</BaseAlert>
+      <BaseAlert v-if="listStatus.truncated" variant="warning">{{ $t('knowledge.stats.entriesTruncated') }}</BaseAlert>
+      <RecentActivityPanel :activities="recentActivities" />
+      <TagCloudPanel :tags="popularTags" />
+    </template>
 
-    <!-- Tag Cloud -->
-    <TagCloudPanel :tags="popularTags" />
-
-    <!-- Actions -->
+    <!-- Actions: the files hold every figure of the screen, so they wait for all of them -->
     <StatsActionsPanel
-      v-if="figures === 'read'"
+      v-if="figures === 'read' && entries === 'read'"
       @export="exportStats"
       @generate-report="generateReport"
     />
@@ -71,7 +81,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useKnowledgeStore } from '@/stores/useKnowledgeStore'
-import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
+import { typeLabel, useKnowledgeFigures, type ReadState } from '@/composables/knowledge/useKnowledgeFigures'
 import { useKnowledgeListStatus } from '@/stores/useKnowledgeListStatus'
 import type { DetailedKnowledgeStats } from '@/models/repositories/KnowledgeRepository'
 import { useKnowledgeController } from '@/models/controllers/index'
@@ -107,9 +117,11 @@ interface Activity {
 interface KnowledgeController {
   refreshStats: () => Promise<void>
   getDetailedStats: () => Promise<Partial<DetailedKnowledgeStats>>
+  loadAllDocuments: () => Promise<void>
 }
 
 const store = useKnowledgeStore()
+const listStatus = useKnowledgeListStatus()
 
 // Defensive controller initialization
 let controller: KnowledgeController | null = null
@@ -120,112 +132,31 @@ try {
   logger.error('Failed to initialize knowledge controller:', error)
   controller = {
     refreshStats: async () => { logger.warn('Controller not available') },
-    getDetailedStats: async () => ({})
+    getDetailedStats: async () => ({}),
+    loadAllDocuments: async () => { listStatus.failed() }
   }
 }
 
 // State
-const listStatus = useKnowledgeListStatus()
-type Figures = 'pending' | 'read' | 'unread'
-const detailedStats = ref<Figures>('pending')
+const detail = ref<Partial<DetailedKnowledgeStats> | null>(null)
+const detailedStats = ref<ReadState>('pending')
 const isReading = ref(false)
-const figures = computed<Figures>(() => (listStatus.categoriesDegraded ? 'unread' : detailedStats.value))
-const recentActivities = ref<Activity[]>([])
+const figures = computed<ReadState>(() => (listStatus.categoriesDegraded ? 'unread' : detailedStats.value))
+const {
+  documentCount, documentsByType, typeShare, categoryShare, totalStorageSize, avgDocSize, avgDocsPerCategory, topCategories, maxCategoryCount,
+  entries, uniqueTags, avgTagsPerDoc, popularTags, latestDocuments, addedThisWeek,
+} = useKnowledgeFigures(() => detail.value)
 const { message: errorMessage, show: showErrorNotification, clear: clearError } = useTransientError()
 
-// Computed statistics
-const avgDocsPerCategory = computed(() => {
-  if (store.categoryCount === 0) return 0
-  return Math.round(store.documentCount / store.categoryCount)
-})
-
-const avgTagsPerDoc = computed(() => {
-  if (store.documentCount === 0) return 0
-  const totalTags = store.documents.reduce((sum, doc) => sum + doc.tags.length, 0)
-  return (totalTags / store.documentCount).toFixed(1)
-})
-
-const totalStorageSize = computed(() => {
-  return store.documents.reduce((sum, doc) => {
-    return sum + (doc.metadata?.fileSize || estimateTextSize(doc.content))
-  }, 0)
-})
-
-const avgDocSize = computed(() => {
-  if (store.documentCount === 0) return 0
-  return totalStorageSize.value / store.documentCount
-})
-
-const topCategories = computed(() => {
-  return [...(store.categories || [])]
-    .sort((a, b) => b.documentCount - a.documentCount)
-    .slice(0, 5)
-})
-
-const maxCategoryCount = computed(() => {
-  return Math.max(...(store.categories || []).map(c => c.documentCount), 1)
-})
-
-const documentsByType = computed(() => {
-  const types: Record<string, number> = {}
-  const documents = store.documents || []
-  documents.forEach((doc: KnowledgeDocument) => {
-    types[doc.type] = (types[doc.type] || 0) + 1
-  })
-  return types
-})
-
-const popularTags = computed(() => {
-  const tagCounts: Record<string, number> = {}
-
-  const documents = store.documents || []
-  documents.forEach((doc: KnowledgeDocument) => {
-    const tags = doc.tags || []
-    tags.forEach((tag: string) => {
-      tagCounts[tag] = (tagCounts[tag] || 0) + 1
-    })
-  })
-
-  const maxCount = Math.max(...Object.values(tagCounts), 1)
-  const minCount = Math.min(...Object.values(tagCounts), 1)
-
-  return Object.entries(tagCounts)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 30)
-    .map(([name, count]) => ({
-      name,
-      count,
-      size: 0.8 + ((count - minCount) / (maxCount - minCount)) * 1.2
-    }))
-})
-
-const recentDocsCount = computed(() => {
-  const oneWeekAgo = new Date()
-  oneWeekAgo.setDate(oneWeekAgo.getDate() - 7)
-  return store.documents.filter(doc =>
-    new Date(doc.createdAt) > oneWeekAgo
-  ).length
-})
+const recentActivities = computed<Activity[]>(() =>
+  latestDocuments.value.map((doc) => {
+    const type: Activity['type'] = new Date(doc.createdAt).getTime() === new Date(doc.updatedAt).getTime() ? 'created' : 'updated'
+    const key = type === 'created' ? 'knowledge.health.activityCreated' : 'knowledge.health.activityUpdated'
+    return { id: doc.id, type, description: t(key, { title: doc.title || t('knowledge.entries.untitled') }), timestamp: doc.updatedAt }
+  }),
+)
 
 // Methods
-const generateRecentActivities = () => {
-  const activities: Activity[] = [...store.documents]
-    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-    .slice(0, 10)
-    .map(doc => {
-      const actionType = new Date(doc.createdAt).getTime() === new Date(doc.updatedAt).getTime() ? 'created' : 'updated'
-      return {
-        id: doc.id,
-        type: actionType as 'created' | 'updated',
-        description: actionType === 'created'
-          ? t('knowledge.health.activityCreated', { title: doc.title || 'Document' })
-          : t('knowledge.health.activityUpdated', { title: doc.title || 'Document' }),
-        timestamp: doc.updatedAt
-      }
-    })
-  recentActivities.value = activities
-}
-
 const refreshStats = async () => {
   isReading.value = true
   try {
@@ -236,14 +167,13 @@ const refreshStats = async () => {
     }
 
     if (controller && typeof controller.getDetailedStats === 'function') {
-      const detail = await controller.getDetailedStats()
+      const answer = await controller.getDetailedStats()
+      detail.value = answer
       // Only an explicit "not degraded" makes a 0 a fact; an answer without it says nothing (#22356).
-      detailedStats.value = detail?.degraded !== false || detail.status === 'offline' ? 'unread' : 'read'
+      detailedStats.value = answer?.degraded !== false || answer.status === 'offline' ? 'unread' : 'read'
     } else {
       logger.warn('Controller getDetailedStats method not available')
     }
-
-    generateRecentActivities()
   } catch (error) {
     detailedStats.value = 'unread'
     logger.error('Failed to refresh stats:', error)
@@ -254,12 +184,17 @@ const refreshStats = async () => {
   }
 }
 
+/** What the screen says about the entries, for the report. */
+const entryNotes = () =>
+  (listStatus.truncated ? '\n- Tags and recent documents cover only part of the entries' : '') +
+  (listStatus.stale ? '\n- Tags and recent documents may be out of date' : '')
+
 const exportStats = async () => {
   const stats = {
     overview: {
-      totalDocuments: store.documentCount,
+      totalDocuments: documentCount.value,
       totalCategories: store.categoryCount,
-      uniqueTags: store.allTags.length,
+      uniqueTags: uniqueTags.value,
       totalStorageSize: totalStorageSize.value,
       averageDocumentSize: avgDocSize.value,
       averageTagsPerDocument: avgTagsPerDoc.value,
@@ -268,7 +203,7 @@ const exportStats = async () => {
     categories: store.categories.map(cat => ({
       name: cat.name,
       documentCount: cat.documentCount,
-      percentage: ((cat.documentCount / store.documentCount) * 100).toFixed(1)
+      percentage: categoryShare(cat.documentCount).toFixed(1)
     })),
     documentTypes: documentsByType.value,
     popularTags: popularTags.value.map(tag => ({
@@ -276,6 +211,8 @@ const exportStats = async () => {
       count: tag.count
     })),
     recentActivity: recentActivities.value,
+    entriesTruncated: listStatus.truncated,
+    entriesStale: listStatus.stale,
     exportDate: new Date().toISOString()
   }
 
@@ -288,46 +225,33 @@ const generateReport = async () => {
 Generated: ${formatISOString(new Date())}
 
 ## Overview
-- Total Documents: ${store.documentCount}
+- Total Documents: ${documentCount.value}
 - Categories: ${store.categoryCount}
-- Unique Tags: ${store.allTags.length}
+- Unique Tags: ${uniqueTags.value}
 - Storage Used: ${formatFileSize(totalStorageSize.value)}
 
 ## Categories Breakdown
 ${store.categories.map(cat => `- ${cat.name}: ${cat.documentCount} documents`).join('\n')}
 
 ## Document Types
-${Object.entries(documentsByType.value).map(([type, count]) => `- ${capitalize(type)}: ${count} (${getTypePercentage(count)}%)`).join('\n')}
+${Object.entries(documentsByType.value).map(([type, count]) => `- ${typeLabel(type)}: ${count} (${Math.round(typeShare(count))}%)`).join('\n')}
 
 ## Growth Statistics
-- Documents added this week: ${recentDocsCount.value}
+- Documents added this week: ${addedThisWeek.value}
 - Average documents per category: ${avgDocsPerCategory.value}
-- Average tags per document: ${avgTagsPerDoc.value}
+- Average tags per document: ${avgTagsPerDoc.value}${entryNotes()}
 
 ## Popular Tags
-${(popularTags.value || []).slice(0, 10).map(tag => `- ${tag.name}: ${tag.count} documents`).join('\n')}
+${popularTags.value.slice(0, 10).map(tag => `- ${tag.name}: ${tag.count} documents`).join('\n')}
   `.trim()
 
   saveTextFile(report, `knowledge-report-${isoDateStamp()}.md`, 'text/markdown')
 }
 
-// Utility functions
-const estimateTextSize = (text: string): number => {
-  return text.length
-}
-
-const getTypePercentage = (count: number): number => {
-  if (store.documentCount === 0) return 0
-  return Math.round((count / store.documentCount) * 100)
-}
-
-const capitalize = (str: string): string => {
-  return str && str.length > 0 ? str.charAt(0).toUpperCase() + str.slice(1) : str || ''
-}
-
 // Load stats on mount. Category fact counts are fetched by VectorStatsSection;
 // useKnowledgeStats is a shared-singleton (#11658) so that state is shared.
 onMounted(async () => {
+  void controller?.loadAllDocuments() // never rejects: a failed read is recorded in the list status
   await refreshStats()
 })
 </script>
@@ -350,7 +274,7 @@ onMounted(async () => {
   border: 1px solid var(--color-error-border);
   border-left: 4px solid var(--color-error);
   border-radius: var(--radius-lg);
-  color: var(--color-danger-dark);
+  color: var(--alert-text);
   animation: slideIn 0.3s ease-out;
 }
 
@@ -375,7 +299,7 @@ onMounted(async () => {
   background: none;
   border: none;
   padding: var(--spacing-1);
-  color: var(--color-danger-dark);
+  color: var(--alert-text);
   cursor: pointer;
   opacity: 0.7;
   transition: opacity var(--duration-200);

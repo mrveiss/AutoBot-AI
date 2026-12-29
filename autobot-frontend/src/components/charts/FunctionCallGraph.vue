@@ -1411,7 +1411,7 @@ watch(viewMode, async (newMode) => {
   width: var(--spacing-10);
   height: var(--spacing-10);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: 50%;
   font-size: var(--text-xl);
   font-weight: var(--font-bold);
@@ -1529,11 +1529,11 @@ watch(viewMode, async (newMode) => {
 }
 
 .stat-resolved.active .stat-value {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-resolved.active .stat-label {
-  color: var(--color-success-light);
+  color: var(--ok-fg);
 }
 
 .stat-unresolved.active {
@@ -1542,11 +1542,11 @@ watch(viewMode, async (newMode) => {
 }
 
 .stat-unresolved.active .stat-value {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-unresolved.active .stat-label {
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 /* Network View (Cytoscape) */
@@ -1658,7 +1658,7 @@ watch(viewMode, async (newMode) => {
   padding: var(--spacing-px) var(--spacing-1);
   font-size: var(--text-xs);
   background: var(--color-success-bg);
-  color: var(--color-success-light);
+  color: var(--ok-fg);
   border-radius: var(--radius-sm);
 }
 
@@ -1676,7 +1676,7 @@ watch(viewMode, async (newMode) => {
 }
 
 .call-counts .outgoing {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .call-counts .incoming {
@@ -1713,7 +1713,7 @@ watch(viewMode, async (newMode) => {
 }
 
 .section-label .arrow {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .call-list {
@@ -1755,7 +1755,7 @@ watch(viewMode, async (newMode) => {
   font-size: 9px;
   padding: var(--spacing-px) var(--spacing-1);
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border-radius: var(--radius-default);
 }
 
@@ -1783,7 +1783,7 @@ watch(viewMode, async (newMode) => {
   border-radius: var(--radius-lg);
   margin-bottom: var(--spacing-3);
   font-size: var(--text-sm);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .cluster-legend {
@@ -1894,7 +1894,7 @@ watch(viewMode, async (newMode) => {
 
 .close-btn:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .detail-content {
@@ -1936,11 +1936,11 @@ watch(viewMode, async (newMode) => {
 }
 
 .detail-value.class-value {
-  color: var(--color-success-light);
+  color: var(--ok-fg);
 }
 
 .detail-value.calls-out {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .detail-value.calls-in {
@@ -1987,7 +1987,7 @@ watch(viewMode, async (newMode) => {
 
 .graph-info.warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .orphaned-controls {
@@ -2055,7 +2055,7 @@ watch(viewMode, async (newMode) => {
   padding: var(--spacing-0-5) var(--spacing-1-5);
   font-size: var(--text-xs);
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-radius: var(--radius-sm);
 }
 
@@ -2113,7 +2113,7 @@ watch(viewMode, async (newMode) => {
 .orphaned-empty .icon {
   width: 2rem; height: 2rem;
   margin-bottom: var(--spacing-3);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Orphaned stat styling */
@@ -2128,7 +2128,7 @@ watch(viewMode, async (newMode) => {
 }
 
 .stat-orphaned .stat-value {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 /* Issue #711: Virtual scroll container for orphaned functions */

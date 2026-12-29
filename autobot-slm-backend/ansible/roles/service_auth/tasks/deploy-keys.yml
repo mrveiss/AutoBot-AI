@@ -23,14 +23,8 @@
     mode: "0700"
   become: true
 
-- name: "ServiceAuth | Determine this host's service ID"
-  ansible.builtin.set_fact:
-    service_id: >-
-      {%- for svc_name, svc_def in service_auth_services.items() -%}
-        {%- if inventory_hostname in groups.get(svc_def.group, []) -%}
-          {{ svc_name }}
-        {%- endif -%}
-      {%- endfor -%}
+- name: "ServiceAuth | Determine the services of this host"
+  ansible.builtin.import_tasks: service-ids.yml
 
 - name: "ServiceAuth | Find latest service keys backup"
   ansible.builtin.find:
@@ -65,8 +59,9 @@
   ansible.builtin.set_fact:
     _service_keys_config: "{{ lookup('file', _latest_keys_file) | from_yaml }}"
   delegate_to: localhost
+  no_log: true  # the fact holds the key of every service (#24048)
 
-- name: "ServiceAuth | Deploy service key env file"
+- name: "ServiceAuth | Deploy the key file of each service"
   ansible.builtin.template:
     src: service-key.env.j2
     dest: "{{ service_auth_keys_dir }}/{{ service_id }}.env"
@@ -75,7 +70,9 @@
     mode: "0600"
   diff: false  # the file carries secrets (#20941)
   become: true
-  when: service_id | length > 0
+  loop: "{{ service_ids }}"
+  loop_control:
+    loop_var: service_id
   vars:
     service_key: "{{ _service_keys_config.services[service_id].key }}"
     service_host: "{{ _service_keys_config.services[service_id].host }}"
@@ -83,10 +80,15 @@
 - name: "ServiceAuth | Verify key deployment"
   ansible.builtin.stat:
     path: "{{ service_auth_keys_dir }}/{{ service_id }}.env"
-  register: _key_file_stat
-  when: service_id | length > 0
+  register: _key_file_stats
+  loop: "{{ service_ids }}"
+  loop_control:
+    loop_var: service_id
 
 - name: "ServiceAuth | Report deployment status"
   ansible.builtin.debug:
-    msg: "Service key for {{ service_id }} deployed: {{ _key_file_stat.stat.exists | default(false) }}"
-  when: service_id | length > 0
+    msg: "Service key for {{ key_file.service_id }} deployed: {{ key_file.stat.exists | default(false) }}"
+  loop: "{{ _key_file_stats.results }}"
+  loop_control:
+    loop_var: key_file
+    label: "{{ key_file.service_id }}"

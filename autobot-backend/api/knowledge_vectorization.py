@@ -17,6 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from redis.exceptions import RedisError
 
+from api.knowledge_readable_ids import readable_fact_ids
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -73,16 +74,7 @@ async def _vectorized_ids_from_vector_store(kb_instance, fact_ids: List[str]) ->
 
 
 async def _execute_pipeline_exists_check(kb_instance, vector_keys: List[str]) -> list:
-    """
-    Execute Redis pipeline for batch EXISTS checks.
-
-    Args:
-        kb_instance: KnowledgeBase instance with redis_client
-        vector_keys: List of vector keys to check for existence
-
-    Returns:
-        List of boolean results indicating existence. Issue #620.
-    """
+    """One Redis EXISTS per key, in one pipeline (#620)."""
     pipeline = kb_instance.redis_client.pipeline()
     for vector_key in vector_keys:
         pipeline.exists(vector_key)
@@ -95,18 +87,7 @@ def _build_status_map(
     include_dimensions: bool,
     kb_instance,
 ) -> tuple:
-    """
-    Build status map from existence check results.
-
-    Args:
-        fact_ids: List of fact IDs checked
-        exists_results: Pipeline results for EXISTS checks
-        include_dimensions: Whether to include vector dimensions
-        kb_instance: KnowledgeBase instance for dimension lookup
-
-    Returns:
-        Tuple of (statuses dict, vectorized_count). Issue #620.
-    """
+    """``(statuses by fact id, vectorized count)`` from the existence results (#620)."""
     statuses = {}
     vectorized_count = 0
 
@@ -129,16 +110,7 @@ def _build_status_map(
 
 
 def _calculate_vectorization_summary(total_checked: int, vectorized_count: int) -> dict:
-    """
-    Calculate summary statistics for vectorization status.
-
-    Args:
-        total_checked: Total number of facts checked
-        vectorized_count: Number of facts that are vectorized
-
-    Returns:
-        Summary statistics dictionary. Issue #620.
-    """
+    """Summary statistics of one batch (#620)."""
     not_vectorized_count = total_checked - vectorized_count
     vectorization_percentage = (vectorized_count / total_checked * 100) if total_checked > 0 else 0.0
 
@@ -151,15 +123,7 @@ def _calculate_vectorization_summary(total_checked: int, vectorized_count: int) 
 
 
 def _generate_cache_key(fact_ids: List[str]) -> str:
-    """
-    Generate deterministic cache key for a list of fact IDs.
-
-    Args:
-        fact_ids: List of fact IDs to check
-
-    Returns:
-        MD5 hash of sorted fact IDs
-    """
+    """A deterministic key for a set of fact ids."""
     sorted_ids = sorted(fact_ids)
     ids_str = ",".join(sorted_ids)
     return hashlib.md5(ids_str.encode(), usedforsecurity=False).hexdigest()
@@ -361,14 +325,32 @@ async def check_vectorization_status_batch(request: dict, req: Request, _user: d
     if early_return:
         return early_return
 
-    cache_key = f"cache:vectorization_status:{_generate_cache_key(fact_ids)}"
+    readable = await readable_fact_ids(kb_to_use, fact_ids, _user)  # before the cache key (#16654)
+    result = await _status_of(kb_to_use, readable, include_dimensions, use_cache)
+    return _with_unreadable(result, fact_ids, readable)
 
+
+async def _status_of(kb, fact_ids: List[str], include_dimensions: bool, use_cache: bool) -> dict:
+    """The status of *fact_ids*, from the cache when it holds exactly that set in that shape."""
+    if not fact_ids:
+        summary = _calculate_vectorization_summary(0, 0)
+        return {"statuses": {}, "summary": summary, "check_time_ms": 0.0, "cached": False}
+    shape = "dimensions" if include_dimensions else "plain"
+    cache_key = f"cache:vectorization_status:{shape}:{_generate_cache_key(fact_ids)}"
     if use_cache:
-        cached_result = await _get_cached_vectorization_status(kb_to_use, cache_key, len(fact_ids))
+        cached_result = await _get_cached_vectorization_status(kb, cache_key, len(fact_ids))
         if cached_result:
             return cached_result
+    return await _perform_uncached_batch_check(kb, fact_ids, include_dimensions, cache_key, use_cache)
 
-    return await _perform_uncached_batch_check(kb_to_use, fact_ids, include_dimensions, cache_key, use_cache)
+
+def _with_unreadable(result: dict, asked: List[str], readable: List[str]) -> dict:
+    """*result* over every id asked for; one the caller may not read reads as not vectorized, like an unknown id."""
+    if len(asked) == len(readable):
+        return result
+    statuses = {**{fact_id: {"vectorized": False} for fact_id in asked}, **result["statuses"]}
+    summary = _calculate_vectorization_summary(len(asked), result["summary"]["vectorized"])
+    return {**result, "statuses": statuses, "summary": summary}
 
 
 async def _fetch_batch_data(kb, batch: List[str], skip_existing: bool) -> tuple:
@@ -1160,6 +1142,8 @@ async def get_vectorization_job_status(job_id: str, req: Request, _user: dict = 
         raise HTTPException(status_code=404, detail=f"Vectorization job {job_id} not found")
 
     job_data = json.loads(job_json)
+    if not await readable_fact_ids(kb, [job_data.get("fact_id") or ""], _user):
+        raise HTTPException(status_code=404, detail=f"Vectorization job {job_id} not found")
 
     return {"status": "success", "job": job_data}
 
@@ -1233,6 +1217,9 @@ async def get_failed_vectorization_jobs(req: Request, _user: dict = Depends(get_
         return failed_jobs
 
     failed_jobs = await asyncio.to_thread(_scan_failed_jobs)
+    owners = [str(job.get("fact_id") or "") for job in failed_jobs]
+    allowed = set(await readable_fact_ids(kb, owners, _user))
+    failed_jobs = [job for job, fact_id in zip(failed_jobs, owners) if fact_id in allowed]
 
     return {
         "status": "success",

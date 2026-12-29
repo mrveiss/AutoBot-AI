@@ -30,8 +30,8 @@
       <div class="pie-chart">
         <div class="type-stats">
           <div v-for="(count, type) in documentsByType" :key="type" class="type-item">
-            <div class="type-color" :style="{ backgroundColor: getTypeColor(String(type)) }"></div>
-            <span class="type-name">{{ capitalize(String(type)) }}</span>
+            <div class="type-color" :style="{ backgroundColor: typeColor(String(type)) }"></div>
+            <span class="type-name">{{ typeLabel(String(type)) }}</span>
             <span class="type-count">{{ count }}</span>
             <span class="type-percentage">({{ getTypePercentage(count) }}%)</span>
           </div>
@@ -43,6 +43,7 @@
 
 <script setup lang="ts">
 import { BaseCard } from '@autobot/ui'
+import { typeColor, typeLabel } from '@/composables/knowledge/useKnowledgeFigures'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -72,23 +73,9 @@ interface Props {
 
 const props = defineProps<Props>()
 
-const getTypeColor = (type: string): string => {
-  const colors: Record<string, string> = {
-    document: 'var(--color-info)',
-    webpage: 'var(--color-success)',
-    api: 'var(--color-warning)',
-    upload: 'var(--chart-purple)'
-  }
-  return colors[type] || 'var(--text-tertiary)'
-}
-
 const getTypePercentage = (count: number): number => {
   if (props.totalDocuments === 0) return 0
   return Math.round((count / props.totalDocuments) * 100)
-}
-
-const capitalize = (str: string): string => {
-  return str && str.length > 0 ? str.charAt(0).toUpperCase() + str.slice(1) : str || ''
 }
 </script>
 

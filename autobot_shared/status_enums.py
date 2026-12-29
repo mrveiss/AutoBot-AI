@@ -339,6 +339,7 @@ class SecretType(str, Enum):
     any secret) and illegal at rest — nothing may be stored with type "any".
     Use :meth:`concrete` for every persistence or presentation surface, and
     :meth:`expand` to resolve a requirement set into concrete kinds.
+    Kinds that only a service uses stand apart, in ``service_secret_types`` (#24065).
     """
 
     SSH_KEY = "ssh_key"

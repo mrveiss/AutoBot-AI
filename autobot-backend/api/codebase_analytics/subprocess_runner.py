@@ -17,6 +17,7 @@ Public functions
 
 import asyncio
 import sys
+from functools import partial
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
@@ -27,7 +28,7 @@ from .indexing_executor import (
     _SUBPROCESS_PROGRESS_TIMEOUT,
     _SUBPROCESS_WATCHDOG_INTERVAL,
 )
-from .progress_tracker import _forget_save_failure, load_task_from_redis
+from .progress_tracker import _forget_save_failure, adopt_saved_task, load_task_from_redis
 from .run_status import (
     STATUS_CANCELLED,
     STATUS_FAILED,
@@ -255,16 +256,21 @@ async def _run_indexing_subprocess(
             # #20491: known from the first save, so no reader takes it for another source's job.
             indexing_tasks[task_id] = {**create_initial_state_fn(), "source_id": source_id}
             await save_task_fn(task_id)
-        await _supervise_subprocess(task_id, root_path, mark_task_failed_fn, save_task_fn, source_id)
+        adopt_fn = partial(adopt_saved_task, indexing_tasks=indexing_tasks)
+        await _supervise_subprocess(task_id, root_path, mark_task_failed_fn, save_task_fn, source_id, adopt_fn)
     finally:
         # #18764: the worker's saves clear the worker's set; this process's record ends with its supervision.
         _forget_save_failure(task_id)
 
 
-async def _supervise_subprocess(task_id: str, root_path: str, mark_task_failed_fn, save_task_fn, source_id) -> None:
+async def _supervise_subprocess(
+    task_id: str, root_path: str, mark_task_failed_fn, save_task_fn, source_id, adopt_fn=None
+) -> None:
     """Wait for the indexing subprocess; record a crash as failed, a clean exit as terminal."""
     returncode, kill_reason = await _launch_and_wait(task_id, root_path, source_id)
     if returncode != 0:
+        if adopt_fn:
+            await adopt_fn(task_id)  # #18764: keep the worker's progress and started_at on the failed record
         await _handle_subprocess_crash(
             task_id, returncode, mark_task_failed_fn, save_task_fn, source_id=source_id, kill_reason=kill_reason
         )

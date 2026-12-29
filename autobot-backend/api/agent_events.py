@@ -60,7 +60,7 @@ async def publish_event_safe(channel: str | None, event_name: str, data: dict) -
         logger.warning("Not publishing %s: no owner channel to address it to (#17354)", event_name)
         return
     try:
-        await get_event_bus().publish(channel, event_name, data, persist=PersistStrategy.NONE)
+        await get_event_bus().publish(channel, event_name, data, persist=PersistStrategy.BOTH)
     except Exception as e:  # noqa: BLE001 -- publishing is best-effort by design
         logger.warning("Failed to publish %s event: %s", event_name, e)
 

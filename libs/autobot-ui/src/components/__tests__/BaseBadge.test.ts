@@ -9,6 +9,7 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import badgeSource from '../BaseBadge.vue?raw'
+import { tokenResolver } from './tokenResolve'
 import BaseBadge, { type BadgeVariant, type BadgeSize, type BadgeTone } from '../BaseBadge.vue'
 
 const VARIANTS: BadgeVariant[] = ['neutral', 'primary', 'success', 'warning', 'error', 'info']
@@ -101,6 +102,18 @@ describe('BaseBadge', () => {
     expect(rule('[data-slot="badge"]')).toContain('display: inline-flex')
     expect(rule('[data-slot="badge"]')).not.toMatch(/\bborder\s*:/)
     expect(rule('.aui-badge--solid')).not.toMatch(/\bborder/)
-    expect(css).toMatch(/\.aui-badge--subtle,\s*\.aui-badge--outline \{\s*border: 1px solid transparent;/)
+    expect(rule('.aui-badge--outline')).toContain('border: 1px solid transparent;')
+  })
+
+  it.each([
+    ['main', 'light', '0 solid transparent'],
+    ['main', 'contrast', '1.5px solid #000000'],
+    ['main', 'mono', '1px solid #D4D4D8'],
+    ['slm', 'light', '0 solid transparent'],
+    ['slm', 'contrast', '1.5px solid #000000'],
+    ['slm', 'mono', '1px solid #D4D4D8'],
+  ] as const)('a subtle badge is a status pill, with the border of the theme: %s, %s (#24116)', (app, theme, border) => {
+    expect(badgeSource).toMatch(/\n\.aui-badge--subtle \{\s*border: var\(--aui-pill-border\);/)
+    expect(tokenResolver(app, { 'data-theme': theme })('--aui-pill-border')).toBe(border)
   })
 })

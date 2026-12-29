@@ -45,6 +45,8 @@ def test_the_shipped_manifests_are_found() -> None:
         {"extends": "pkg"},
         {"name": "base"},
         {"base_version": "1"},
+        {"base_version": "1." + "9" * 5000},  # more digits than int() reads
+        {"base_version": "12345.0"},
         {"owns": {"tables": []}},
     ],
 )

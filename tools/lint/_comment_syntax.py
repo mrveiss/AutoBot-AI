@@ -550,7 +550,12 @@ def strip_html_and_block_comments(text: str) -> str:
 
 
 def code_text(source: str | Path, **kwargs) -> str:
-    """`code_lines` rejoined, for callers that search the whole file at once."""
+    """`code_lines` rejoined, for callers that search the whole file at once.
+
+    Use it wherever the claim is about what code does: a comment survives the code it describes, so it proves
+    nothing. A check whose claim is that a comment exists, such as a pointer to the canonical file, reads the raw
+    text instead. The two must not be merged (#15904).
+    """
     return "\n".join(line.text for line in code_lines(source, **kwargs))
 
 

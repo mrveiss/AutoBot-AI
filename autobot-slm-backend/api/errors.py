@@ -21,7 +21,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
-from models.database import EventSeverity, Node, NodeEvent, Setting
+from autobot_shared.status_enums import Severity
+from models.database import Node, NodeEvent, Setting
 from services.auth import get_current_user
 from services.database import get_db
 
@@ -234,7 +235,7 @@ async def _get_error_counts_by_period(db: AsyncSession) -> Dict[str, int]:
         result = await db.execute(
             select(func.count(NodeEvent.id)).where(
                 NodeEvent.created_at >= cutoff,
-                NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+                NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
             )
         )
         counts[period] = result.scalar() or 0
@@ -252,7 +253,7 @@ async def _calculate_error_trend(db: AsyncSession) -> str:
     recent_result = await db.execute(
         select(func.count(NodeEvent.id)).where(
             NodeEvent.created_at >= recent_cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
     )
     recent_count = recent_result.scalar() or 0
@@ -262,7 +263,7 @@ async def _calculate_error_trend(db: AsyncSession) -> str:
         select(func.count(NodeEvent.id)).where(
             NodeEvent.created_at >= prev_cutoff,
             NodeEvent.created_at < recent_cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
     )
     prev_count = prev_result.scalar() or 0
@@ -309,9 +310,7 @@ async def get_error_statistics(
     """Get overall error statistics."""
     # Get total errors
     total_result = await db.execute(
-        select(func.count(NodeEvent.id)).where(
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value])
-        )
+        select(func.count(NodeEvent.id)).where(NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]))
     )
     total = total_result.scalar() or 0
 
@@ -321,7 +320,7 @@ async def get_error_statistics(
     # Get resolved/unresolved counts
     resolved_result = await db.execute(
         select(func.count(NodeEvent.id)).where(
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
             NodeEvent.resolved.is_(True),
         )
     )
@@ -347,9 +346,9 @@ async def get_error_statistics(
 
 def _build_recent_error_queries(severity: str | None, resolved: bool | None):
     """Helper for get_recent_errors. Ref: #1088."""
-    query = select(NodeEvent).where(NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]))
+    query = select(NodeEvent).where(NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]))
     count_query = select(func.count(NodeEvent.id)).where(
-        NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value])
+        NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value])
     )
     if severity:
         query = query.where(NodeEvent.severity == severity)
@@ -418,7 +417,7 @@ async def get_error_categories(
         select(NodeEvent.event_type, func.count(NodeEvent.id).label("count"))
         .where(
             NodeEvent.created_at >= cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
         .group_by(NodeEvent.event_type)
         .order_by(func.count(NodeEvent.id).desc())
@@ -452,7 +451,7 @@ async def get_error_components(
         select(NodeEvent.node_id, func.count(NodeEvent.id).label("count"))
         .where(
             NodeEvent.created_at >= cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
         .group_by(NodeEvent.node_id)
         .order_by(func.count(NodeEvent.id).desc())
@@ -492,7 +491,7 @@ async def get_error_health(
     result = await db.execute(
         select(func.count(NodeEvent.id)).where(
             NodeEvent.created_at >= cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
     )
     error_rate = result.scalar() or 0
@@ -501,7 +500,7 @@ async def get_error_health(
     critical_result = await db.execute(
         select(func.count(NodeEvent.id)).where(
             NodeEvent.created_at >= cutoff,
-            NodeEvent.severity == EventSeverity.CRITICAL.value,
+            NodeEvent.severity == Severity.CRITICAL.value,
         )
     )
     critical_count = critical_result.scalar() or 0
@@ -535,7 +534,7 @@ async def clear_errors(
     older_than_hours: int | None = Query(None, ge=1),
 ) -> ClearResponse:
     """Clear error history."""
-    query = delete(NodeEvent).where(NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]))
+    query = delete(NodeEvent).where(NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]))
 
     if severity:
         query = delete(NodeEvent).where(NodeEvent.severity == severity)
@@ -580,15 +579,13 @@ async def create_test_error(
 async def _get_metrics_total_and_unresolved(db: AsyncSession):
     """Helper for get_metrics_summary. Ref: #1088."""
     total_result = await db.execute(
-        select(func.count(NodeEvent.id)).where(
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value])
-        )
+        select(func.count(NodeEvent.id)).where(NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]))
     )
     total = total_result.scalar() or 0
 
     unresolved_result = await db.execute(
         select(func.count(NodeEvent.id)).where(
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
             NodeEvent.resolved.is_(False),
         )
     )
@@ -600,7 +597,7 @@ async def _get_metrics_top_type_and_node(db: AsyncSession):
     """Helper for get_metrics_summary. Ref: #1088."""
     top_type_result = await db.execute(
         select(NodeEvent.event_type)
-        .where(NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]))
+        .where(NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]))
         .group_by(NodeEvent.event_type)
         .order_by(func.count(NodeEvent.id).desc())
         .limit(1)
@@ -609,7 +606,7 @@ async def _get_metrics_top_type_and_node(db: AsyncSession):
 
     top_node_result = await db.execute(
         select(NodeEvent.node_id)
-        .where(NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]))
+        .where(NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]))
         .group_by(NodeEvent.node_id)
         .order_by(func.count(NodeEvent.id).desc())
         .limit(1)
@@ -631,7 +628,7 @@ async def get_metrics_summary(
     critical_result = await db.execute(
         select(func.count(NodeEvent.id)).where(
             NodeEvent.created_at >= cutoff,
-            NodeEvent.severity == EventSeverity.CRITICAL.value,
+            NodeEvent.severity == Severity.CRITICAL.value,
         )
     )
     critical = critical_result.scalar() or 0
@@ -657,8 +654,8 @@ def _make_timeline_point(bucket_start, bucket_end, events) -> TimelinePoint:
     return TimelinePoint(
         timestamp=bucket_start,
         count=len(bucket_events),
-        critical=sum(1 for e in bucket_events if e.severity == EventSeverity.CRITICAL.value),
-        error=sum(1 for e in bucket_events if e.severity == EventSeverity.ERROR.value),
+        critical=sum(1 for e in bucket_events if e.severity == Severity.CRITICAL.value),
+        error=sum(1 for e in bucket_events if e.severity == Severity.ERROR.value),
     )
 
 
@@ -693,7 +690,7 @@ async def get_error_timeline(
         select(NodeEvent)
         .where(
             NodeEvent.created_at >= start,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
         .order_by(NodeEvent.created_at)
     )
@@ -724,7 +721,7 @@ async def get_top_errors(
         )
         .where(
             NodeEvent.created_at >= cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
         .group_by(NodeEvent.event_type, NodeEvent.message)
         .order_by(func.count(NodeEvent.id).desc())
@@ -846,7 +843,7 @@ async def cleanup_old_errors(
     result = await db.execute(
         delete(NodeEvent).where(
             NodeEvent.created_at < cutoff,
-            NodeEvent.severity.in_([EventSeverity.ERROR.value, EventSeverity.CRITICAL.value]),
+            NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]),
         )
     )
     await db.commit()

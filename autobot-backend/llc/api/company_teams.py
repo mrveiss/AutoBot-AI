@@ -147,7 +147,9 @@ async def add_company_team_member(
     await _authorize(session, company_id, ctx)
     await _require_company_user(session, company_id, user_id)
     try:
-        membership = await _team_service(session, company_id, ctx).add_member(team_id, user_id, role=role)
+        service = _team_service(session, company_id, ctx)
+        # A member of the company may have an account in another organization; the check above decides.
+        membership = await service.add_member(team_id, user_id, role=role, person_checked=True)
         response = MemberAddedResponse(
             message=f"User added to team with role '{role}'", member=_membership_to_response(membership)
         )

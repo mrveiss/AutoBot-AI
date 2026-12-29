@@ -15,6 +15,9 @@ from __future__ import annotations
 from fastapi import Request
 
 from api.system_health import ComponentHealth, KnownProbes, register_health_probe
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
 
 _MAX_STALE_SECONDS = 26 * 60 * 60  # 26 h — 24 h refresh cadence + 2 h grace
 
@@ -74,8 +77,9 @@ async def _pricing_health_probe(request: Request | None) -> ComponentHealth:
             data=status,
         )
     except Exception as exc:
+        logger.exception("pricing health probe failed")
         return ComponentHealth(
             name=KnownProbes.PRICING,
             status="down",
-            detail=f"pricing health check error: {exc}",
+            detail=f"probe error: {type(exc).__name__}",
         )

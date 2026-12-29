@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch, was_degraded, with_partial_note
 from knowledge.provenance import document_origin
 from knowledge.search_filters import KbPrincipal
 from services.context_sufficiency import (
@@ -251,13 +252,13 @@ class AgenticSearchTool:
         queries_used: List[str] = [query]
         max_iter = max(1, self.config.max_search_iterations)
 
+        partial = PartialSearch()  # #22373: a failed later pass keeps what the earlier ones found
+
         for iteration in range(1, max_iter + 1):
-            results, _ = await self.rag_service.advanced_search(
-                current_query,
-                max_results=max_results,
-                categories=categories,
-                principal=principal,
+            search = self.rag_service.advanced_search(
+                current_query, max_results=max_results, categories=categories, principal=principal
             )
+            results, _ = await partial.leg(search, ([], None))
 
             logger.debug(
                 "Agentic search iteration %d/%d: query=%r results=%d",
@@ -279,7 +280,7 @@ class AgenticSearchTool:
                     iteration,
                     check.verdict.name,
                 )
-                return best_results, {
+                return partial.settle(best_results), {
                     "iterations_run": iteration,
                     "queries_used": queries_used,
                     "final_sufficient": True,
@@ -294,7 +295,7 @@ class AgenticSearchTool:
             max_iter,
             len(best_results),
         )
-        return best_results, {
+        return partial.settle(best_results), {
             "iterations_run": max_iter,
             "queries_used": queries_used,
             "final_sufficient": False,
@@ -410,7 +411,7 @@ class AgenticSearchTool:
             content = r.content if hasattr(r, "content") else str(r)
             parts.append(f"[{i}]{source}\n{content}")
 
-        return "\n\n".join(parts)
+        return with_partial_note("\n\n".join(parts), was_degraded(results))
 
 
 # ---------------------------------------------------------------------------

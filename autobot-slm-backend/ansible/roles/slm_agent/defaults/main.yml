@@ -104,7 +104,7 @@ slm_agent_restart_sec: 10
 slm_agent_watchdog_sec: 60
 
 # Node Exporter (general fleet monitoring, issue #945)
-node_exporter_version: "1.7.0"
+node_exporter_version: "{{ (lookup('file', role_path ~ '/../_shared/files/tool-images.yml') | from_yaml).services.node_exporter.image.split(':')[-1].lstrip('v') }}"
 node_exporter_port: 9100
 
 # Issue #741: Version tracking

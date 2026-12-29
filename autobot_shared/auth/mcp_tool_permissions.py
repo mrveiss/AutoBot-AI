@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Canonical permission required by each MCP tool (#13228, #14494).
 
-MCP tool access was governed by ``MCPDispatcher._ADMIN_ONLY_TOOLS`` — a frozenset
+MCP tool access was once governed by a dispatcher blocklist
 of **seven Redis command substrings**. Everything else on all eleven bridges was
 reachable by ``role="user"``, and the same list gated what was advertised to the
 LLM. A newly added destructive tool was exposed unless somebody remembered to
@@ -58,12 +58,15 @@ registers today is declared here explicitly, so classification is a property of
 the tool, not a guess from its name. ``_DECLARED_AHEAD_OF_TIME`` below is the
 only sanctioned exception, and only for a tool that does not exist yet.
 
+**The external MCP server** (``autobot-backend/mcp_server``) has its tools declared here too, and the
+coverage check requires it (#13228). The server decides by its token scopes.
+
 **This module only describes; it does not execute a check itself.** Stage 1
 attached the resolved value to the registry entry so it could be inspected and
 logged. ``PermissionEnforcementExtension`` (stage 3, #14523) is what turns the
 ``None`` this module now returns for an undeclared tool into an actual refusal;
 ``MCPDispatcher.dispatch()`` also acts on the same canonical resolution (via
-``_would_deny``) rather than the retired ``_ADMIN_ONLY_TOOLS`` substring list.
+``_would_deny``) rather than the retired substring blocklist.
 """
 
 from typing import Dict, Optional
@@ -200,10 +203,6 @@ TOOL_PERMISSIONS: Dict[str, Permission] = {
     # crawl_site does, so it takes the read grant tool_policy.py already treats
     # it as auto-approvable under.
     "map_site": Permission.KNOWLEDGE_READ,
-    # Found by the guard's first run against the real bridges (#13228): mcp_crawl
-    # registers a WebCrawlerConnector and ingests, so inheriting KNOWLEDGE_READ
-    # would have under-granted it.
-    "mcp_crawl": Permission.KNOWLEDGE_WRITE,
     # #14494: `operation` can be "flush", "reindex" or "backup" as well as
     # "info" — a single tool whose worst-case action can empty the vector store,
     # currently undeclared and therefore reachable with mere KNOWLEDGE_READ.
@@ -294,6 +293,23 @@ TOOL_PERMISSIONS: Dict[str, Permission] = {
     "lookup_man_page": Permission.MCP_READ,
     "search_man_pages": Permission.MCP_READ,
     "get_doc_index": Permission.MCP_READ,
+    # --- external MCP server (#13228) ---
+    "kb.search": Permission.KNOWLEDGE_READ,
+    "kb.get_document": Permission.KNOWLEDGE_READ,
+    "kb.list_categories": Permission.KNOWLEDGE_READ,
+    "kb.list_tags": Permission.KNOWLEDGE_READ,
+    "memory.entity_lookup": Permission.KNOWLEDGE_READ,
+    "memory.timeline": Permission.KNOWLEDGE_READ,
+    "memory.related": Permission.KNOWLEDGE_READ,
+    "memory.path": Permission.KNOWLEDGE_READ,
+    "memory.session_list": Permission.KNOWLEDGE_READ,
+    "memory.session_read": Permission.KNOWLEDGE_READ,
+    "memory.verbatim_search": Permission.KNOWLEDGE_READ,  # the caller's own conversations (#16701)
+    "agents.list": Permission.AGENT_VIEW,
+    "agents.diary_summary": Permission.AGENT_VIEW,
+    "code.resolve_symbol": Permission.ANALYTICS_MANAGE,
+    "code.affected": Permission.ANALYTICS_MANAGE,
+    "code.similar": Permission.ANALYTICS_MANAGE,
 }
 
 

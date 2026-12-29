@@ -8,7 +8,6 @@ Drives the real service loaded by ``test_sso_service``'s bootstrap; the fixtures
 """
 
 import sys
-import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -34,16 +33,30 @@ class TestJitProvisioningRefusesReservedUsernames:
     @pytest.mark.parametrize("name", ["default", "DEFAULT"])
     async def test_a_reserved_idp_username_is_refused_with_no_rows_written(self, name):
         service, session = self._service()
-        provider = _make_full_provider({}, uuid.uuid4())
+        provider = _make_full_provider({}, None)
         with pytest.raises(SSOAuthenticationError, match="reserved"):
             await service._link_or_create_user(provider, "ext", {"email": "a@b.com", "username": name})
         session.add.assert_not_called()
         service._create_sso_link.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_an_account_beyond_the_user_limit_is_refused_with_no_rows_written(self):
+        """#24104: the rule itself is tested on a database, in the backend's ``user_limit_24104_test.py``."""
+        service, session = self._service()
+        provider, identity = _make_full_provider({}, "the-org"), {"email": "a@b.com", "username": "ada"}
+        refusal = AsyncMock(return_value="This organization has reached its user limit (5 active users).")
+        with (
+            patch.object(_sso_mod.account_policy, "new_account_refusal", refusal),
+            pytest.raises(SSOAuthenticationError, match="user limit"),
+        ):
+            await service._link_or_create_user(provider, "ext", identity)
+        refusal.assert_awaited_once_with(session, _sso_mod.User, "the-org", identity)
+        session.add.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_an_idp_style_username_is_provisioned(self):
         service, session = self._service()
-        provider = _make_full_provider({}, uuid.uuid4())
+        provider = _make_full_provider({}, None)
         with patch.object(_sso_mod, "User") as user_cls:
             user = await service._link_or_create_user(
                 provider, "ext", {"email": "user@corp.com", "username": "user@corp.com"}
@@ -65,7 +78,7 @@ class TestJitVerifiedFlagFollowsTheIdpClaim:
     async def test_is_verified_follows_email_verified(self, claims, expected):
         session = MagicMock(add=MagicMock(), flush=AsyncMock())
         service = SSOService(session=session)
-        provider = _make_full_provider({}, uuid.uuid4())
+        provider = _make_full_provider({}, None)
         with patch.object(_sso_mod, "User") as user_cls:
             await service._create_sso_user(provider, {"email": "u@corp.com", "username": "u@corp.com", **claims})
         assert user_cls.call_args.kwargs["is_verified"] is expected

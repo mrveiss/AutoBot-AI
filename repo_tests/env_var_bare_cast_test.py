@@ -56,7 +56,6 @@ narrows to a test-shaped script rather than every npm invocation:
 from __future__ import annotations
 
 import ast
-import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
@@ -64,8 +63,9 @@ import pytest
 from repo_tests._reach import declare
 from repo_tests.env_var_bare_cast_allowlist import BARE_ENV_CASTS, MAX_BARE_ENV_CASTS
 
-from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root, scrubbed_git_env
+from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths_if_any
 
 #: A path this scan never reaches: tests (whatever their naming convention),
 #: this guard's own package, and vendored/agent-worktree copies of the tree.
@@ -89,14 +89,7 @@ def repo_root() -> Path:
 
 def bare_cast_scanned_files(root: Path) -> list[str]:
     """Tracked ``.py`` files this guard's population covers, relative to *root*."""
-    out = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "*.py"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout.split()
-    return [rel for rel in out if _is_scanned(rel)]
+    return [rel for rel in tracked_paths_if_any(root, "*.py") if _is_scanned(rel)]
 
 
 #: Calls that wrap a cast without changing when it raises. ``max(1, int(...))``

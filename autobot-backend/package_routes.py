@@ -18,7 +18,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
-from api.secrets_failure_log import describe_failure
 from auth_middleware import check_admin_permission, get_current_user
 from auth_rbac import require_permission
 from autobot_shared.auth.permissions import Permission
@@ -37,6 +36,7 @@ from autobot_shared.plugin_sdk.route_registry import (
 )
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.rate_limiter_window import WindowFailurePolicy
+from autobot_shared.security.failure_description import describe_failure
 from plugin_enable_state import PLUGIN_ENABLE_READ_TIMEOUT_S, decide_plugin_enabled
 
 logger = get_logger(__name__)

@@ -232,3 +232,35 @@ def test_a_new_empty_section_is_kept_and_an_echoed_one_is_not_stored():
 
     assert edited_only({"new": {}, "other": {"inner": {}}}, view) == {"new": {}, "other": {"inner": {}}}
     assert edited_only({"hardware": {}}, view) == {}
+
+
+def test_a_merge_creates_the_folder_of_a_missing_settings_file(tmp_path):
+    target = tmp_path / "nested" / "config" / "settings.json"
+
+    merge_into_settings_file(target, {"ui": {"theme": "b"}})
+
+    assert json.loads(target.read_text(encoding="utf-8")) == {"ui": {"theme": "b"}}
+
+
+def test_the_sync_endpoint_writes_the_file_off_the_event_loop(tmp_path, monkeypatch):
+    """The merge blocks on a file lock and an fsync, so it runs on a worker thread (#3882, #23717)."""
+    from api import settings as settings_api
+
+    threads: list[threading.Thread] = []
+    monkeypatch.setattr(
+        "services.config_merge.merge_sync_into_settings",
+        lambda *_args: threads.append(threading.current_thread()),
+    )
+    monkeypatch.setattr("constants.path_constants.PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
+    request = settings_api.ConfigSyncRequest(settings={"ui": {"theme": "b"}})
+
+    with (
+        patch.object(settings_api, "ConfigService") as service,
+        patch.object(settings_api, "ConfigRevisionService") as revisions,
+    ):
+        service.get_full_config.return_value = {"ui": {"theme": "a"}}
+        revisions.return_value.create_revision = AsyncMock()
+        asyncio.run(settings_api.sync_config(request, session=None, actor="admin"))
+
+    assert len(threads) == 1
+    assert threads[0] is not threading.main_thread()

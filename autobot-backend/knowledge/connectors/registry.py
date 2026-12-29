@@ -27,7 +27,9 @@ from __future__ import annotations
 import asyncio
 import importlib
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Type
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Mapping, Type
+
+from redis.exceptions import WatchError
 
 if TYPE_CHECKING:
     from .base import AbstractConnector  # noqa: F401  # forward-ref for string annotations
@@ -105,6 +107,20 @@ class ConnectorRegistry:
     _connectors: Dict[str, "Type"] = {}
     # connector_id → live instance
     _instances: Dict[str, "object"] = {}
+    # Set by the layer that reads records and credentials; brings one cached instance up to date.
+    _refresher: "Callable[[str], Awaitable[None]] | None" = None
+
+    @classmethod
+    def set_refresher(cls, refresher: "Callable[[str], Awaitable[None]]") -> None:
+        """Register how a cached instance is brought up to date before it runs on its own."""
+        cls._refresher = refresher
+
+    @classmethod
+    async def current(cls, connector_id: str) -> object | None:
+        """The instance, built or brought up to date by the refresher first (#24171); None when there is none."""
+        if cls._refresher is not None:
+            await cls._refresher(connector_id)
+        return cls.get(connector_id)
 
     @classmethod
     def register(cls, connector_type: str):
@@ -201,7 +217,7 @@ class ConnectorRegistry:
                     stored_version,
                     current_version,
                 )
-                await cls._persist_config(config)
+                await cls._persist_config(config)  # migrates the stored record, not this copy (#23093)
             except Exception as exc:
                 logger.error(
                     "Config migration failed for connector %s (v%d→v%d): %s",
@@ -222,30 +238,45 @@ class ConnectorRegistry:
 
     @classmethod
     async def _persist_config(cls, config: "ConnectorConfig") -> None:
-        """Persist the migrated config dict back to Redis (Issue #8152).
+        """Migrate the stored record's config and write it back (Issue #8152).
 
-        Reads the existing blob, patches the ``config`` field, and writes it
-        back.  Failures are logged at WARNING and never propagate — a failed
-        persist means the migration runs again on next load, which is safe.
+        *config* may carry merged credentials, so it only names the record: what is migrated and written is the
+        stored config (#23093). The write is given up when the record changes meanwhile. Failures are logged and
+        never propagate; the migration runs again on next load.
         """
-        import json
-
         try:
             from autobot_shared.redis_client import get_async_redis_client
 
             redis = await get_async_redis_client(database="knowledge")
-            if redis is None:
+            klass = cls.get_registered_class(config.connector_type)
+            if redis is None or klass is None:
                 return
-            key = "connector:%s" % config.connector_id
-            raw = await redis.get(key)
+            await cls._migrate_record(redis, "connector:%s" % config.connector_id, klass)
+        except WatchError:
+            logger.info("Connector %s changed while its config was migrated; left as it is", config.connector_id)
+        except Exception as exc:
+            logger.warning("Failed to persist migrated config for %s: %s", config.connector_id, exc)
+
+    @staticmethod
+    async def _migrate_record(redis, key: str, klass: Any) -> None:
+        """WATCH the record, migrate its config and write it in one transaction."""
+        import json
+
+        async with redis.pipeline() as pipe:
+            await pipe.watch(key)
+            raw = await pipe.get(key)
             if raw is None:
                 return
             data = json.loads(decode_redis_value(raw))
-            data["config"] = config.config
-            await redis.set(key, json.dumps(data, ensure_ascii=False))
-            logger.debug("Persisted migrated config for connector %s", config.connector_id)
-        except Exception as exc:
-            logger.warning("Failed to persist migrated config for %s: %s", config.connector_id, exc)
+            stored = dict(data.get("config") or {})
+            current_version = getattr(klass, "config_version", 1)
+            if stored.get("_version", 1) == current_version:
+                return
+            data["config"] = klass.migrate_config(stored.get("_version", 1), stored)
+            data["config"]["_version"] = current_version
+            pipe.multi()
+            pipe.set(key, json.dumps(data, ensure_ascii=False))
+            await pipe.execute()
 
     @classmethod
     def add_instance(cls, instance: "object") -> None:

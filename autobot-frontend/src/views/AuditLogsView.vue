@@ -398,7 +398,7 @@ async function performCleanup() {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
   margin-bottom: var(--spacing-4);
 }
 
@@ -497,7 +497,7 @@ async function performCleanup() {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .warning-banner {
@@ -508,7 +508,7 @@ async function performCleanup() {
   background: var(--color-warning-bg);
   border: 1px solid var(--color-warning-border);
   border-radius: var(--radius-md);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-size: var(--text-sm);
   margin-bottom: var(--spacing-4);
 }

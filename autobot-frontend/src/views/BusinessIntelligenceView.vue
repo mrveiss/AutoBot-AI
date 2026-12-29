@@ -613,8 +613,8 @@ onMounted(() => {
   gap: var(--spacing-1);
 }
 
-.card-trend.trend-up { color: var(--color-error); }
-.card-trend.trend-down { color: var(--color-success); }
+.card-trend.trend-up { color: var(--alert-text); }
+.card-trend.trend-down { color: var(--ok-fg); }
 .card-trend.trend-stable { color: var(--text-secondary); }
 
 .card-meta {
@@ -696,14 +696,14 @@ onMounted(() => {
   border-color: var(--color-error);
 }
 
-.priority-card.critical .count { color: var(--color-error); }
+.priority-card.critical .count { color: var(--alert-text); }
 
 .priority-card.high {
   background: var(--color-warning-bg);
   border-color: var(--color-warning);
 }
 
-.priority-card.high .count { color: var(--color-warning); }
+.priority-card.high .count { color: var(--warn-fg); }
 
 /* Recommendation/Optimization/Insight Cards */
 .recommendations-list,
@@ -786,7 +786,7 @@ onMounted(() => {
 }
 
 .detail-icon { color: var(--color-primary); }
-.detail.confidence { color: var(--color-success); }
+.detail.confidence { color: var(--ok-fg); }
 
 .rec-action,
 .opt-action,
@@ -801,7 +801,7 @@ onMounted(() => {
 }
 
 .action-icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Optimization specific */
@@ -847,7 +847,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-size: var(--text-sm);
 }
 
@@ -874,7 +874,7 @@ onMounted(() => {
   font-size: var(--text-sm);
 }
 
-.impact-icon { color: var(--color-info); }
+.impact-icon { color: var(--info-fg); }
 
 /* Reports */
 .report-options {

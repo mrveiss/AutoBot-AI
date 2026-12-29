@@ -72,7 +72,6 @@ from security.session_ownership import build_owner_metadata, validate_session_ow
 
 # Issue #6559: Wire audit_record into session create/delete/export endpoints
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
-from type_defs.common import Metadata
 
 # Import reusable chat utilities
 from utils.chat_utils import (
@@ -102,69 +101,6 @@ _VALID_FILE_ACTIONS = frozenset({"delete", "transfer_kb", "transfer_shared"})
 # ====================================================================
 # Helper Functions
 # ====================================================================
-
-
-async def _handle_session_file_action(
-    conversation_file_manager,
-    session_id: str,
-    file_action: str,
-    parsed_file_options: Metadata,
-) -> Metadata:
-    """Handle file action for session deletion (Issue #315: extracted).
-
-    Args:
-        conversation_file_manager: File manager instance
-        session_id: Session ID
-        file_action: Action to take ("delete", "transfer_kb", "transfer_shared")
-        parsed_file_options: Parsed options for transfer
-
-    Returns:
-        Dict with file handling result
-    """
-    if file_action == "delete":
-        deleted_count = await conversation_file_manager.delete_session_files(session_id)
-        logger.info("Deleted %s files for session %s", deleted_count, session_id)
-        return {
-            "files_handled": True,
-            "action_taken": "delete",
-            "files_deleted": deleted_count,
-        }
-
-    if file_action == "transfer_kb":
-        transfer_result = await conversation_file_manager.transfer_session_files(
-            session_id=session_id,
-            destination="kb",
-            target_path=parsed_file_options.get("target_path"),
-            tags=parsed_file_options.get("tags", ["conversation_archive"]),
-            copy=False,
-        )
-        logger.info(
-            f"Transferred {transfer_result.get('total_transferred', 0)} files " f"to KB for session {session_id}"
-        )
-        return {
-            "files_handled": True,
-            "action_taken": "transfer_kb",
-            "files_transferred": transfer_result.get("total_transferred", 0),
-            "files_failed": transfer_result.get("total_failed", 0),
-        }
-
-    # file_action == "transfer_shared"
-    transfer_result = await conversation_file_manager.transfer_session_files(
-        session_id=session_id,
-        destination="shared",
-        target_path=parsed_file_options.get("target_path"),
-        copy=False,
-    )
-    logger.info(
-        f"Transferred {transfer_result.get('total_transferred', 0)} files "
-        f"to shared storage for session {session_id}"
-    )
-    return {
-        "files_handled": True,
-        "action_taken": "transfer_shared",
-        "files_transferred": transfer_result.get("total_transferred", 0),
-        "files_failed": transfer_result.get("total_failed", 0),
-    }
 
 
 def log_request_context(request, endpoint, request_id):
@@ -889,45 +825,11 @@ def _validate_delete_session_params(session_id: str, file_action: str, file_opti
         except json.JSONDecodeError:
             ValidationError = get_exceptions_lazy()[3]
             raise ValidationError("Invalid file_options JSON format")
+        if not isinstance(parsed_file_options, dict):
+            ValidationError = get_exceptions_lazy()[3]
+            raise ValidationError("Invalid file_options JSON format")
 
     return parsed_file_options
-
-
-async def _handle_conversation_files(
-    request: Request, session_id: str, file_action: str, parsed_file_options: dict
-) -> dict:
-    """Handle conversation files during session deletion.
-
-    Issue #281: Extracted from delete_session for better organization.
-
-    Args:
-        request: FastAPI request object with app state
-        session_id: Chat session ID being deleted
-        file_action: Action to take ("delete", "transfer_kb", "transfer_shared")
-        parsed_file_options: Parsed options for transfer operations
-
-    Returns:
-        Dict with file handling results including success status and counts
-    """
-    file_deletion_result = {"files_handled": False, "action_taken": file_action}
-    conversation_file_manager = getattr(request.app.state, "conversation_file_manager", None)
-
-    if conversation_file_manager:
-        try:
-            file_deletion_result = await _handle_session_file_action(
-                conversation_file_manager, session_id, file_action, parsed_file_options
-            )
-        except Exception as file_error:
-            logger.error("Error handling files for session %s: %s", session_id, file_error)
-            file_deletion_result = {
-                "files_handled": False,
-                "action_taken": file_action,
-                "error": str(file_error),
-            }
-    else:
-        logger.warning(f"ConversationFileManager not available, " f"skipping file handling for session {session_id}")
-
-    return file_deletion_result
 
 
 async def _cleanup_terminal_sessions(request: Request, session_id: str) -> dict:
@@ -993,6 +895,7 @@ async def _cleanup_terminal_sessions(request: Request, session_id: str) -> dict:
 # ceiling. See that module's docstring for why.
 from api.chat_memory_cleanup import memory_purged_for_delete, purge_memory_after_delete
 from api.chat_sessions_delete_cleanup import _cleanup_chat_knowledge_context, _cleanup_knowledge_base_facts
+from api.chat_sessions_delete_files import _handle_conversation_files, files_transferred_for_delete
 from api.legacy_transcript_disposal import (  # #18293: delete first, owner-verified transcript removal
     delete_session_or_refer,
     dispose_session_transcript,
@@ -1007,6 +910,7 @@ async def _perform_all_session_cleanup(
     parsed_file_options: dict,
     *,
     requested_by: str | None = None,
+    transferred: dict | None = None,
 ) -> tuple[dict, dict, dict, dict, dict]:
     """Perform all cleanup operations for session deletion -- only AFTER the session is deleted.
 
@@ -1019,13 +923,14 @@ async def _perform_all_session_cleanup(
         session_id: Chat session ID being deleted
         file_action: How to handle conversation files
         parsed_file_options: Parsed options for file transfer
+        transferred: File result of a transfer already made before the delete
 
     Returns:
         Tuple of (file_result, terminal_result, kb_result, transcript_result,
         knowledge_context_result)
     """
     # Handle conversation files
-    file_deletion_result = await _handle_conversation_files(request, session_id, file_action, parsed_file_options)
+    file_deletion_result = transferred or await _handle_conversation_files(request, session_id, file_action)
 
     # Clean up terminal sessions
     terminal_cleanup_result = await _cleanup_terminal_sessions(request, session_id)
@@ -1122,7 +1027,11 @@ async def delete_session(
     message_count = await chat_history_manager.get_session_message_count(session_id)
     # #18293: delete first, then clean up -- a missing session is a 404 with nothing touched.
     requested_by = (ownership.get("user_data") or {}).get("username")
-    async with memory_purged_for_delete(chat_history_manager, session_id) as memory_before:  # #23894
+    # #24161: files are transferred while the chat still exists; any failure keeps the chat.
+    files_first = files_transferred_for_delete(
+        request, chat_history_manager, session_id, file_action, parsed_file_options
+    )
+    async with files_first as transferred, memory_purged_for_delete(chat_history_manager, session_id) as memory_before:
         await delete_session_or_refer(chat_history_manager, session_id, requested_by)
     memory_result = await purge_memory_after_delete(session_id, memory_before)
     file_result, terminal_result, kb_result, transcript_result, knowledge_context_result = (
@@ -1132,6 +1041,7 @@ async def delete_session(
             file_action,
             parsed_file_options,
             requested_by=requested_by,
+            transferred=transferred,
         )
     )
 

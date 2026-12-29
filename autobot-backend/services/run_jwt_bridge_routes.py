@@ -7,6 +7,8 @@
 One literal per bridge tool route ``MCPDispatcher`` posts to; a route that is not named here is refused.
 Keep them literal: the unconnected-code gate (#20512) reads each line as a caller of that one route, and a
 path built from parts reads as a wildcard that hides unrelated unconnected routes.
+The database bridge is not listed: its tools run SQL on stored data, which stays closed to a chat (#22474).
+The browser and desktop-input routes listed here are refused at the admin gate (``CHAT_CLOSED_*``).
 ``services/run_jwt_23347_test.py`` holds the list to the routers' bridge tools.
 """
 
@@ -49,6 +51,7 @@ RUN_JWT_BRIDGE_ROUTES: tuple[str, ...] = (
     "/api/filesystem/mcp/search_files",
     "/api/filesystem/mcp/directory_tree",
     "/api/filesystem/mcp/get_file_info",
+    "/api/filesystem/mcp/list_allowed_directories",
     "/api/browser/mcp/navigate",
     "/api/browser/mcp/wait_for_selector",
     "/api/browser/mcp/click",
@@ -65,6 +68,19 @@ RUN_JWT_BRIDGE_ROUTES: tuple[str, ...] = (
     "/api/browser/mcp/get_attribute",
     "/api/browser/mcp/page_snapshot",
     "/api/browser/mcp/intercept_api",
+    "/api/browser/mcp/state",
+    "/api/git/mcp/status",
+    "/api/git/mcp/branch",
+    "/api/git/mcp/log",
+    "/api/git/mcp/show",
+    "/api/git/mcp/diff",
+    "/api/git/mcp/blame",
+    "/api/http_client/mcp/get",
+    "/api/http_client/mcp/head",
+    "/api/http_client/mcp/post",
+    "/api/http_client/mcp/put",
+    "/api/http_client/mcp/patch",
+    "/api/http_client/mcp/delete",
     "/api/prometheus/mcp/query_metric",
     "/api/prometheus/mcp/query_range",
     "/api/prometheus/mcp/get_system_metrics",
