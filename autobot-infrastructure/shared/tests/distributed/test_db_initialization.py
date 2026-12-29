@@ -129,7 +129,6 @@ def shared_db_path():
         storage_dir.mkdir()
 
         logger.info(f"Created shared storage at: {temp_dir}")
-
         yield {
             "db_path": db_path,
             "storage_dir": storage_dir,
