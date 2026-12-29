@@ -1633,10 +1633,9 @@ class BulkOperationsMixin:
         restore_embeddings: bool,
     ) -> Dict[str, Any]:
         """
-        Restore facts from backup data.
+        Restore facts from backup data. It puts back what was stored; team ids in it are not checked (#24137).
 
-        Issue #419: Helper for backup restore.
-        Issue #398: Refactored using extracted helpers.
+        Issue #419: Helper for backup restore. Issue #398: Refactored using extracted helpers.
         """
         options = (asyncio.Semaphore(50), overwrite_existing, skip_duplicates, restore_embeddings)
         with retention_exempt_writes():  # #22348: a backup holds the metadata this store wrote itself

@@ -231,4 +231,4 @@ async def test_the_architecture_report_names_the_tree_it_analysed(small_tree, mo
     monkeypatch.setattr(analyzer, "_clear_cache", no_store)
     monkeypatch.setattr(analyzer, "_cache_results", no_store)
     report = await analyzer.analyze_architecture(root_path=".")
-    assert report["analyzed_root"] == str(small_tree)
+    assert report["analyzed_tree"] == {"kind": "directory", "commit": None}

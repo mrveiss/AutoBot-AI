@@ -111,3 +111,10 @@ def test_the_share_body_limits_are_a_422(payload):
 )
 def test_the_share_body_accepts_the_limits_themselves(payload):
     assert ShareKnowledgeRequest(**payload)
+
+
+def test_a_team_id_is_stored_in_the_spelling_memberships_are_compared_in():
+    """#24137: another spelling of a live team passes the check and would then match no member."""
+    team = "aaaaaaaa-1111-1111-1111-111111111111"
+
+    assert ShareKnowledgeRequest(group_ids=[team.upper(), "t1"]).group_ids == [team, "t1"]
