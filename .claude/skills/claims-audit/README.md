@@ -58,6 +58,7 @@ python3 .claude/skills/claims-audit/file_issues.py --repo mrveiss/AutoBot-AI --i
   - Updates inventory with the filed issue URL
 - Skips claims that already have discovery issues filed
 - Provides summary of filed issues
+- Exits with 1 when a broken claim still has no issue after a run that was not a dry run
 
 **Issue Format:**
 ```markdown
@@ -85,22 +86,23 @@ python3 .claude/skills/claims-audit/file_issues.py --repo mrveiss/AutoBot-AI --i
 ```
 
 **Duplicate Detection:**
-Before filing, searches GitHub for existing issues with "discovery" + capability name in title.
+Before filing, looks through open and closed issues for one with exactly the title this script gives the claim.
 
 ## Integration with Claims Audit
 
 Full claims-audit workflow:
 
-1. **Phase 1** (MVA-2720) - Extract claims from docs
-2. **Phase 2** (MVA-2721) - Verify claims against codebase
-3. **Phase 3** (this dir, `generate_report.py`) - Generate verification report and inventory
+1. **Phase 1** (`extract_claims.py`) - Extract claims from docs
+2. **Phase 2** (`verify_claims.py`) - Check the inventory's claims, and write what a person has to decide to
+   `claims-review.json`. It never changes a status, and an extracted claim that is not in the inventory is only listed
+3. **Phase 3** (this dir, `generate_report.py`) - Generate the verification report from the inventory
 4. **Phase 4** (this dir, `file_issues.py`) - File discovery issues for broken claims
 
 ## Testing
 
 Run unit tests:
 ```bash
-python3 -m pytest .claude/skills/claims-audit/test_file_issues.py -v
+python3 -m pytest .claude/skills/claims-audit -v
 ```
 
 **Test coverage:**
@@ -109,3 +111,4 @@ python3 -m pytest .claude/skills/claims-audit/test_file_issues.py -v
 - Issue body generation
 - Broken claim processing
 - Skipping already-filed and wired claims
+- The whole pipeline, from a document to a dry-run filing (`test_claims_pipeline.py`)
