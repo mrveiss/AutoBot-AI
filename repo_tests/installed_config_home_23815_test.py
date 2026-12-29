@@ -13,11 +13,12 @@ from pathlib import Path, PurePosixPath
 import pytest
 import yaml
 from repo_tests._ansible_tasks import named
+from repo_tests._paths import repo_root
 
 from autobot_shared.paths import resolve_project_root
 from tools.lint._parse_cache import parse
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = repo_root()
 ANSIBLE = ROOT / "autobot-slm-backend" / "ansible"
 ROLE = ANSIBLE / "roles" / "backend"
 TRACKED = "autobot-backend/config/config.yaml"
@@ -59,7 +60,8 @@ def test_ansible_writes_the_file_the_manager_reads(tmp_path, monkeypatch):
     (tmp_path / "autobot-backend" / ".env").write_text("", encoding="utf-8")
     root = resolve_project_root(tmp_path / "autobot_shared" / "paths.py")
     defaults = yaml.safe_load(_text(ROLE / "defaults" / "main.yml"))
-    assert defaults["backend_config_home"] == "{{ backend_install_dir | dirname }}/config"
+    assert defaults["backend_config_home"] == "{{ autobot.base_dir }}/config"
+    assert defaults["backend_install_dir"] == "{{ autobot.base_dir }}/autobot-backend"
     code_dir = PurePosixPath(tmp_path.as_posix()) / "autobot-backend"
     home = code_dir.parent / "config"
     config_dir, name = _manager_path()
@@ -192,7 +194,9 @@ def test_the_role_sync_leaves_the_hosts_copy_alone():
     assert "/config/config.yaml" in artifacts.rsync_artifact_excludes("autobot-backend/")
     assert "/autobot-backend/config/config.yaml" in artifacts.rsync_artifact_excludes("autobot-backend")
     assert artifacts.rsync_artifact_excludes("autobot_shared/") == artifacts.rsync_artifact_excludes()
-    assert artifacts.host_kept_entries("autobot-backend") == {"config/config.yaml"}
+    assert artifacts.host_kept_entries("autobot-backend") == {
+        PurePosixPath(TRACKED).relative_to("autobot-backend").as_posix()
+    }
     orchestrator = _text(ROOT / "autobot-slm-backend" / "services" / "sync_orchestrator.py")
     assert "rsync_artifact_excludes(source_path)" in orchestrator
 
