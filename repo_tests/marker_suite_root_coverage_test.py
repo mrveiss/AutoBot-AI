@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import ast
 import configparser
-import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -40,8 +39,8 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "marker-tests.yml"
@@ -105,17 +104,9 @@ def _test_modules() -> list[str]:
     the `test_*.py` files in nested trees — which is exactly how a population
     scan comes back empty while looking like it searched.
     """
-    listed = subprocess.run(  # nosec B603
-        ["git", "ls-files", "-z", "--", "*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
     return [
         path
-        for path in listed.split("\0")
+        for path in tracked_paths(REPO_ROOT, "*.py")
         if path and (Path(path).name.startswith("test_") or path.endswith("_test.py"))
     ]
 

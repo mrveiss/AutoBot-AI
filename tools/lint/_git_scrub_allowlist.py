@@ -35,7 +35,7 @@ ALLOWLIST = {
     #
     # File-level, like every entry here, so a NEW unscrubbed call in that file
     # would also be exempt. The compensating control is its own census:
-    # `MAX_DIRECT_INVOCATIONS` is an equality, and it counts direct
+    # `KNOWN_DIRECT_INVOCATIONS` is an equality, and it names the direct
     # `git ls-files` invocations in `repo_tests/` INCLUDING that file, so a
     # second raw call there fails that guard even though this one allows it.
     "repo_tests/one_git_enumeration_15926_test.py",

@@ -7,7 +7,7 @@ FastAPI server for high-performance NPU inference
 
 import os
 from contextlib import asynccontextmanager
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import structlog
 from fastapi import FastAPI, HTTPException, Request
@@ -114,8 +114,12 @@ class ModelLoadRequest(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     npu_available: bool
-    loaded_models: int
+    loaded_models: List[str]
     optimal_device: str
+    # The names are those of autobot_shared/npu_worker_report.py, which is not on this image.
+    npu_present: Optional[bool]
+    device: Optional[str] = None
+    measured: Dict[str, float]
 
 
 # API Endpoints
@@ -130,8 +134,11 @@ async def health_check():
     return HealthResponse(
         status="healthy",
         npu_available=status["npu_available"],
-        loaded_models=len(status["loaded_models"]),
+        loaded_models=list(status["loaded_models"]),
         optimal_device=status["optimal_device"],
+        npu_present=model_manager.npu_present,
+        device=model_manager.device_in_use(),
+        measured=model_manager.measured(),
     )
 
 

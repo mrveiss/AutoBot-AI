@@ -202,7 +202,7 @@ def dump_slm_openapi(out_path: str, include_websocket_paths: bool = True) -> int
     except Exception as e:  # noqa: BLE001
         print(f"[dump-slm-openapi] FAILED to build app: {e}", file=sys.stderr)
         return 1
-    out.write_text(json.dumps(spec, indent=1))
+    out.write_text(json.dumps(spec, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
     print(
         f"[dump-slm-openapi] wrote {len(spec.get('paths', {}))} paths "
         f"(+{len(spec.get('x-websocket-paths', []))} websocket) to {out}"
@@ -293,8 +293,12 @@ def _combine_prefixed_paths(
     """Combine each module's raw route strings with its own APIRouter prefix,
     its registry-resolved mount prefix if any (#12432 — precise, per-module),
     and every known literal mount prefix (loose — mount-prefix combos aren't
-    scoped per-module, matching the pre-existing heuristic)."""
+    scoped per-module, matching the pre-existing heuristic).
+
+    #13580: each prefix and each route is normalized once and the results are joined. Normalizing every
+    combination was nearly the whole run time, and gives the same set: a prefix and a route meet at a "/"."""
     paths: set[str] = set()
+    tails: set[str] = set()
     registry_prefixes = registry_prefixes or {}
     for sp, routes in raw_routes.items():
         own = module_prefix.get(sp, "")
@@ -306,13 +310,9 @@ def _combine_prefixed_paths(
                 candidates.add(reg + ("" if (r.startswith("/") or not r) else "/") + r)
             for candidate in candidates:
                 paths.add(norm_path(candidate) if candidate else norm_path(own or reg or "/"))
-                for pre in prefixes:
-                    paths.add(
-                        norm_path(
-                            pre + (candidate if candidate.startswith("/") else "/" + candidate if candidate else "")
-                        )
-                    )
-    return paths
+                tails.add(norm_path(candidate if candidate.startswith("/") else "/" + candidate).rstrip("/"))
+    heads = {norm_path(pre).rstrip("/") for pre in prefixes}
+    return paths | {head + tail or "/" for head in heads for tail in tails}
 
 
 def backend_paths_static(root: Path = BACKEND) -> tuple[set[str], dict[str, list[str]]]:

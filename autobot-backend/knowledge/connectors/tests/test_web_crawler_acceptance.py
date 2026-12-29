@@ -76,7 +76,7 @@ class TestWebCrawlerConnectorAcceptance(ConnectorAcceptanceTest):
         # Patch checkpoint methods to avoid Redis
         patcher_cp_read = patch(
             "knowledge.connectors.base.AbstractConnector._read_checkpoint",
-            new=AsyncMock(return_value=set()),
+            new=AsyncMock(return_value={}),
         )
         patcher_cp_write = patch(
             "knowledge.connectors.base.AbstractConnector._write_checkpoint",

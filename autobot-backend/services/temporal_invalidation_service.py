@@ -17,6 +17,7 @@ from enum import Enum
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from config.manager import get_config_manager as _get_config_manager
 from models.atomic_fact import AtomicFact, FactType, TemporalType
 from services.fact_extraction_service import FactExtractionService
@@ -131,7 +132,7 @@ class InvalidationRule:
         )
 
 
-class TemporalInvalidationService:
+class TemporalInvalidationService(AsyncRedisAttributeMixin):
     """
     Service for managing temporal knowledge invalidation.
 
@@ -164,13 +165,6 @@ class TemporalInvalidationService:
         self.invalidation_interval_hours = config_manager.get_nested("temporal_invalidation.interval_hours", 24)
 
         logger.info("Temporal Invalidation Service initialized")
-
-    async def _ensure_redis(self) -> None:
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     def _create_default_rules(self) -> List[InvalidationRule]:
         """Create default invalidation rules."""

@@ -69,8 +69,7 @@ slm_client_max_body_size: 10m
 # firewall list reads it. AUTOBOT_REDIS_PORT in the environment that runs ansible changes it (the variable
 # ssot_config.port.redis and ssot-config.sh read), or -e redis_port=N. A single-host run without this file gets it
 # from services/ansible_extra_vars.port_vars. Do not set redis_port in an inventory: its `all: vars:` ranks below
-# this file, and a group or host value is ignored by the plays that load this file by vars_files (enroll-node.yml,
-# enroll-slm-agent.yml, enroll-local.yml) but not by the others, which would split the server from its clients. The port inside the Redis container is the image's, not this one.
+# this file, and a value for one group or host would split the server from its clients elsewhere. The port inside the Redis container is the image's, not this one.
 redis_port: "{{ lookup('env', 'AUTOBOT_REDIS_PORT') | default(6379, true) }}"
 
 # ==========================================
@@ -358,9 +357,10 @@ node_major: "22"
 # The NodeSource base URL has one home, read by every play (env-backed like the shell SSOT, #19662).
 nodesource_base_url: "{{ lookup('env', 'AUTOBOT_NODESOURCE_BASE_URL') | default('https://deb.nodesource.com', true) }}"
 
-# #19805: where a GPU host gets torch. The version pair stays in constraints/shared.txt; every build of
-# that pair must exist on this index. Override for a GPU or driver this CUDA does not suit.
-backend_torch_cuda_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CUDA_INDEX_URL') | default('https://download.pytorch.org/whl/cu130', true) }}"
+# #19805: where a GPU host gets torch and torchvision. Their versions stay in constraints/shared.txt, and
+# this index must have CUDA builds of both (#23757: cu130 ends before torchvision 0.29.2). Override for a
+# GPU or driver this CUDA does not suit.
+backend_torch_cuda_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CUDA_INDEX_URL') | default('https://download.pytorch.org/whl/cu132', true) }}"
 # The CPU-only builds of the same version, for the speech worker (#23921).
 tts_torch_cpu_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CPU_INDEX_URL') | default('https://download.pytorch.org/whl/cpu', true) }}"
 
@@ -414,9 +414,9 @@ _role_aliases:
 # load all.yml at all, which left autobot.base_dir undefined (#18514).
 # tools/lint/check_group_vars_no_shadow.py forbids the coexistence.
 # Consumers: every inventory with a group_vars/ directory beside it (dynamic
-# builders link one, #11781, #14286, and so do deploy.yml's callers, #15348, #24073), and
-# the enroll plays via `vars_files:` naming this file, because the enrollment
-# passes a bare `-i "<host>,"` string.
+# builders link one, #11781, #14286, and so do the callers of deploy.yml and of the
+# enrollment, #15348, #24073, #24074). The enroll plays load this file themselves only
+# when the inventory has none of it, as in a run by hand with a bare `-i "<host>,"`.
 # tools/lint/check_role_facts_single_source.py enforces the single definition.
 
 # ==========================================
@@ -664,6 +664,9 @@ slm_systemd_unit_dir: /etc/systemd/system
 # #19317/#19366: the node's flat TLS directory (server-cert.pem, server-key.pem,
 # ca-cert.pem). Python's home is DEFAULT_TLS_REMOTE_CERT_DIR in
 # autobot_shared/env_registry_tls.py; this is the ONE Ansible spelling of it.
+# #19774: it is also the ONE override. To move a node's TLS files, set it in the inventory (or with -e); no
+# playbook reads AUTOBOT_TLS_REMOTE_CERT_DIR from the environment. backend.env.j2 writes that variable from it,
+# so the backend looks where the playbooks put the files.
 # Plays that do not see group_vars (enable-tls.yml via api/tls.py's static
 # inventory.yml, inline `-i "<ip>,"` runs) fall back per file to
 # `autobot_tls_remote_cert_dir | default('/etc/autobot/certs')`, spelled once

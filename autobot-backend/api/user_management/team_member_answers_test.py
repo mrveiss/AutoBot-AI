@@ -130,12 +130,16 @@ async def test_a_person_who_does_not_belong_is_refused_like_an_unknown_one(clien
     assert [m["username"] for m in (await client.get(members)).json()] == ["ada"]
 
 
-async def test_a_role_in_a_deleted_team_is_not_changed(client, database) -> None:
+async def test_a_membership_of_a_deleted_team_is_neither_locked_nor_changed(client, database, monkeypatch) -> None:
     team = f"/teams/{(await _new_team(client))['id']}"
     assert (await client.post(f"{team}/members/{_MEMBER}")).status_code == 201
     async with database() as session, session.begin():
         await session.execute(update(Team).values(deleted_at=now_utc()))
+    lock = AsyncMock()
+    monkeypatch.setattr(TeamService, "_lock_team", lock)
     assert (await client.patch(f"{team}/members/{_MEMBER}", json={"role": "admin"})).status_code == 404
+    assert (await client.delete(f"{team}/members/{_MEMBER}")).status_code == 404
+    lock.assert_not_awaited()
 
 
 async def test_the_same_person_added_twice_at_once_is_a_conflict(client, monkeypatch) -> None:

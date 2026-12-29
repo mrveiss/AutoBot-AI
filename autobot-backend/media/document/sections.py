@@ -145,8 +145,8 @@ def render_block(block: Block) -> str:
     if block.kind is BlockKind.LIST:
         return _render_list(block.items)
     if block.kind is BlockKind.TABLE:
-        # Local import: provenance imports extraction, which names Section.
-        from media.document.provenance import render_tables
+        # Local import: ingest_text imports extraction, which names Section.
+        from media.document.ingest_text import render_tables
 
         head = [list(block.header)] if block.header else []
         return render_tables([head + [list(row) for row in block.rows]])

@@ -56,6 +56,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO_ROOT = repo_root()
 _INFRA = _REPO_ROOT / "autobot-infrastructure"
@@ -228,18 +229,8 @@ def _tracked_shell_scripts() -> set[Path]:
     defect #14891 fixed one level up. The second opinion below is deliberate
     duplication: git supplies the paths, and a plainer predicate classifies them.
     """
-    result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files", "--", "autobot-infrastructure"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        cwd=_REPO_ROOT,
-        env=scrubbed_git_env(),
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"git ls-files failed: {result.stderr.strip()}")
     found: set[Path] = set()
-    for relative in result.stdout.split():
+    for relative in tracked_paths(_REPO_ROOT, "autobot-infrastructure"):
         if any(part in _SKIP_PARTS for part in Path(relative).parts):
             continue
         path = _REPO_ROOT / relative

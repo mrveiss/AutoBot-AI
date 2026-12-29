@@ -319,3 +319,30 @@ describe('KanbanBoardView items wiring (GH#13993)', () => {
     expect(alert.text()).not.toContain('server wording')
   })
 })
+
+describe('KanbanBoardView drop into In Review (#21645)', () => {
+  beforeEach(() => {
+    get.mockReset()
+    post.mockReset()
+  })
+
+  it('opens the reviewer dialog and sends no move', async () => {
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as {
+      columns: Array<Record<string, unknown>>
+      items: WorkItemLike[]
+      onDragStart(item: WorkItemLike): void
+      onDrop(col: string): Promise<void>
+    }
+    vm.columns.push({ id: 'col-review', name: 'In Review', status_filter: ['in_review'], wip_limit: null })
+    const card = vm.items.find(i => i.id === 'wi-2') as WorkItemLike
+    vm.onDragStart(card)
+    await vm.onDrop('col-review')
+    await flushPromises()
+
+    expect(post).not.toHaveBeenCalled()
+    expect(card.column_id).toBe('col-progress')
+    const dialog = wrapper.findComponent({ name: 'HandoffModal' })
+    expect(dialog.props()).toMatchObject({ workItemId: 'wi-2', direction: 'to_human' })
+  })
+})

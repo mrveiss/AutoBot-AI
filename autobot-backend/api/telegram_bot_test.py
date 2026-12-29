@@ -14,14 +14,17 @@ These verify the inbound path is actually reachable and dispatched:
 - command handling produces the expected replies.
 """
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import fakeredis.aioredis
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from api import telegram_bot
+from api import telegram_bot, telegram_bot_save
+from autobot_shared import leader_lease
 from initialization.router_registry.integration_routers import INTEGRATION_ROUTER_CONFIGS
 from services import telegram_bot_service as tbs
 
@@ -218,7 +221,12 @@ class TestConfigurationIsAllOrNothing:
         monkeypatch.setattr(telegram_bot, "delete_webhook", _asked("deleteWebhook"))
         monkeypatch.setattr(tbs, "get_redis_client", AsyncMock(return_value=redis))
         monkeypatch.setattr(tbs, "seal_tagged", lambda value, context: f"sealed {value}")
+        self._lease_store(monkeypatch, fakeredis.aioredis.FakeRedis(decode_responses=True))
         return SimpleNamespace(service=service, redis=redis, stored=stored, calls=calls)
+
+    @staticmethod
+    def _lease_store(monkeypatch, answer) -> None:
+        monkeypatch.setattr(leader_lease, "get_async_redis_client", AsyncMock(return_value=answer))
 
     async def _configure(self, **settings):
         return await telegram_bot.configure_telegram_bot(telegram_bot.TelegramBotConfigRequest(**settings))
@@ -288,12 +296,12 @@ class TestConfigurationIsAllOrNothing:
     @pytest.mark.parametrize(
         ("failure", "code", "detail"),
         [
-            (telegram_bot.TelegramRequestFailed(400), 400, telegram_bot._REFUSED),
-            (telegram_bot.TelegramRequestFailed(429), 503, telegram_bot._REFUSED),
-            (telegram_bot.TelegramRequestFailed(502), 503, telegram_bot._NO_ANSWER),
-            (telegram_bot.TelegramRequestFailed(), 503, telegram_bot._NO_ANSWER),
-            (TimeoutError(), 503, telegram_bot._NO_ANSWER),
-            (_NotJson("https://api.telegram.org/botnew/setWebhook"), 503, telegram_bot._NO_ANSWER),
+            (telegram_bot.TelegramRequestFailed(400), 400, telegram_bot_save.REFUSED),
+            (telegram_bot.TelegramRequestFailed(429), 503, telegram_bot_save.REFUSED),
+            (telegram_bot.TelegramRequestFailed(502), 503, telegram_bot_save.NO_ANSWER),
+            (telegram_bot.TelegramRequestFailed(), 503, telegram_bot_save.NO_ANSWER),
+            (TimeoutError(), 503, telegram_bot_save.NO_ANSWER),
+            (_NotJson("https://api.telegram.org/botnew/setWebhook"), 503, telegram_bot_save.NO_ANSWER),
         ],
     )
     @pytest.mark.parametrize("mode", ["webhook", "polling"])
@@ -311,7 +319,7 @@ class TestConfigurationIsAllOrNothing:
         telegram.redis.mset.side_effect = ConnectionError("down")
         answer = await self._refused(webhook_url=self.HOOK)
 
-        assert (answer.status_code, answer.detail) == (500, telegram_bot._NOT_STORED)
+        assert (answer.status_code, answer.detail) == (500, telegram_bot_save.NOT_STORED)
         assert telegram.stored == self.BEFORE
 
     @pytest.mark.asyncio
@@ -333,6 +341,54 @@ class TestConfigurationIsAllOrNothing:
         monkeypatch.setattr(tbs, "seal_tagged", MagicMock(side_effect=ValueError("no key")))
         answer = await self._refused(webhook_url=self.HOOK)
 
-        assert (answer.status_code, answer.detail) == (500, telegram_bot._NOT_ENCRYPTED)
+        assert (answer.status_code, answer.detail) == (500, telegram_bot_save.NOT_ENCRYPTED)
         assert telegram.calls == ["getMe"]
         assert telegram.stored == self.BEFORE
+
+    @pytest.mark.asyncio
+    async def test_of_two_saves_at_the_same_moment_one_is_made_whole(self, telegram):
+        """#24141: Telegram could keep the secret of the one save, and the store that of the other."""
+        answers: list = []
+        both_answered = asyncio.Event()
+
+        async def _wait_for_the_other(*_args):
+            telegram.calls.append("setWebhook")
+            await asyncio.wait_for(both_answered.wait(), timeout=5)
+
+        async def _save(token: str):
+            try:
+                answers.append(await self._configure(bot_token=token, webhook_url=self.HOOK))
+            except HTTPException as exc:
+                answers.append((exc.status_code, exc.detail))
+                both_answered.set()
+
+        telegram.service.set_webhook.side_effect = _wait_for_the_other
+        await asyncio.wait_for(asyncio.gather(_save("one"), _save("two")), timeout=10)
+
+        assert answers[0] == (409, telegram_bot_save.SAVING) and answers[1].status == "success"
+        assert telegram.calls == ["getMe", "setWebhook", "stored"], "the refused one asked and stored nothing"
+        _url, secret = telegram.service.set_webhook.await_args.args
+        assert telegram.stored[tbs.TELEGRAM_WEBHOOK_SECRET_KEY] == f"sealed {secret}"
+
+    @pytest.mark.asyncio
+    async def test_the_next_save_does_not_wait_for_the_one_before(self, telegram):
+        telegram.service.set_webhook.side_effect = telegram_bot.TelegramRequestFailed(400)
+        await self._refused(webhook_url=self.HOOK)
+        assert (await self._configure(bot_token="new", ingest_mode="polling")).status == "success"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("how", ["no client", "an error"])
+    async def test_without_the_store_telegram_is_not_asked(self, telegram, monkeypatch, how):
+        client = AsyncMock(return_value=None) if how == "no client" else AsyncMock(side_effect=ConnectionError("down"))
+        monkeypatch.setattr(leader_lease, "get_async_redis_client", client)
+        answer = await self._refused(webhook_url=self.HOOK)
+
+        assert (answer.status_code, answer.detail) == (503, telegram_bot_save.NO_STORE)
+        assert telegram.calls == [] and telegram.stored == self.BEFORE
+
+    @pytest.mark.asyncio
+    async def test_a_save_that_lost_its_lease_says_that_the_outcome_is_not_known(self, telegram, monkeypatch):
+        lost = AsyncMock(side_effect=leader_lease.LeaderLeaseLost("x"))
+        monkeypatch.setattr(leader_lease.LeaderLease, "run_while_held", lost)
+        answer = await self._refused(webhook_url=self.HOOK)
+        assert (answer.status_code, answer.detail) == (503, telegram_bot_save.CUT_OFF)

@@ -18,6 +18,7 @@ tests/test_vnc_mcp_async.py for scrot/xdotool.
 """
 
 import os
+import subprocess
 import sys
 import types
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -231,27 +232,40 @@ class TestGUIControllerHandlerParity:
     async def test_bring_window_to_front_success(self, gui_controller_module, display_active):
         controller = gui_controller_module.GUIController()
 
-        with patch("gui_controller.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0)
+        finished = MagicMock(returncode=0, stdout=b"", stderr=b"")
+        with patch("utils.command_utils.subprocess.run", return_value=finished) as run:
             result = await controller.bring_window_to_front("My App")
 
         assert result["status"] == "success"
+        assert run.call_args.args[0][-2:] == ["My App", "windowactivate"]
 
     @pytest.mark.asyncio
     async def test_bring_window_to_front_not_found(self, gui_controller_module, display_active):
         controller = gui_controller_module.GUIController()
 
-        with patch("gui_controller.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=1)
+        finished = MagicMock(returncode=1, stdout=b"", stderr=b"")
+        with patch("utils.command_utils.subprocess.run", return_value=finished):
             result = await controller.bring_window_to_front("Unknown App")
 
-        assert result["status"] == "error"
+        assert result == {"status": "error", "message": "Window not found: Unknown App"}
+
+    @pytest.mark.asyncio
+    async def test_bring_window_to_front_out_of_time_is_not_a_missing_window(
+        self, gui_controller_module, display_active
+    ):
+        controller = gui_controller_module.GUIController()
+
+        late = subprocess.TimeoutExpired("xdotool", 5)
+        with patch("utils.command_utils.subprocess.run", side_effect=late):
+            result = await controller.bring_window_to_front("My App")
+
+        assert result == {"status": "error", "message": "Operation failed"}
 
     @pytest.mark.asyncio
     async def test_bring_window_to_front_xdotool_missing(self, gui_controller_module, display_active):
         controller = gui_controller_module.GUIController()
 
-        with patch("gui_controller.subprocess.run", side_effect=FileNotFoundError()):
+        with patch("utils.command_utils.subprocess.run", side_effect=FileNotFoundError()):
             result = await controller.bring_window_to_front("My App")
 
         assert result["status"] == "error"
