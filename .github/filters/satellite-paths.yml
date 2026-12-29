@@ -143,7 +143,7 @@ company-os-workflow-e2e:
   - '.github/workflows/company-os-workflow-e2e.yml'
 constraint-drift:
   - '**/requirements*.txt'
-  - 'requirements*/*.txt'
+  - '**/requirements*/*.txt'
   - 'constraints/shared.txt'
   - '**/pyproject.toml'
   - '**/setup.py'
@@ -151,7 +151,7 @@ constraint-drift:
   - '.github/workflows/**'
   - '.github/actions/**'
   - '**/*.sh'
-  - '**/*Dockerfile'
+  - '**/*Dockerfile*'
   - 'scripts/check_constraint_drift.py'
   - 'scripts/check_websockets_floor.py'
 coverage:

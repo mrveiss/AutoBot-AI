@@ -35,7 +35,8 @@ A ``pip install`` command in a workflow, an action, a shell script or a Dockerfi
 and passes ``-c constraints/shared.txt``.
 
 Not covered (stated gaps): an install line whose bare name has no ``-c`` (many install into an environment that
-already holds the package); a version or a package list kept in a shell variable; ``setup.cfg`` (none exists today);
+already holds the package); a version or a package list kept in a shell variable;
+packages on the lines after a folded ``run: >`` or a multi-line ``extra-packages:``; ``setup.cfg`` (none exists today);
 a manifest requirement built by an f-string or other code (``setup.py`` ``_ssot_floor`` reads the SSOT itself, so
 there is nothing to compare); ``[project.optional-dependencies]`` and ``dependencies`` are not told apart, both are
 read; package names inside ansible ``pip: name:`` lists (``repo_tests/ansible_requirements_parity_test.py`` reads
@@ -97,10 +98,11 @@ _QUOTED_REQ = re.compile(
     r"""["']\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*((?:===|==|>=|~=|<=|!=|>|<)[^"';]*)["';]"""
 )
 # Files whose install commands are read, and what one looks like: the command, or the input of setup-python-ci.
-_INSTALLERS = (".github/workflows/*.yml", ".github/actions/**/*.yml", "**/*.sh", "**/*Dockerfile")
-_INSTALL = re.compile(r"\bpip3?\s+install\b|\bextra-packages:\s")
+_INSTALLERS = (".github/workflows/*.y*ml", ".github/actions/**/*.y*ml", "**/*.sh", "**/*Dockerfile*")
+# ``pip`` may end a quoted path or a variable (``"$DIR/venv/bin/pip"``, ``$PIP``) and carry options of its own.
+_INSTALL = re.compile(r"""(?<![a-zA-Z])(?i:pip)[\d.]*[}"']*(?:\s+-[-\w=./]+)*\s+install\b|\bextra-packages:\s""")
 _INLINE_REQ = re.compile(
-    r"(?<![\w./=-])([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?((?:===|==|>=|~=|<=|!=|>|<)\d[\w.,<>=!*]*)"
+    r"(?<![\w./=-])([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?(\s*\(?\s*(?:===|==|>=|~=|<=|!=|>|<)\s*\d[\w.,<>=!*]*)"
 )
 _FLOOR = re.compile(r"(?:===|==|>=|~=)\s*([0-9][^\s,;]*)")
 

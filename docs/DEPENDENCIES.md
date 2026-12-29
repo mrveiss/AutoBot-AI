@@ -326,7 +326,7 @@ python3 -m playwright install webkit
 
 ## Python Package Dependencies
 
-Versions are not repeated here (#18060). A package that several components use has its version in `constraints/shared.txt`; one that a single component uses has it in the file named above its list.
+Versions are not repeated here (#18060). A package that several components use has its version in `constraints/shared.txt`, except the few that `EXEMPT` in `scripts/check_constraint_drift.py` lists with a reason; one that a single component uses has it in the file named above its list.
 
 
 ### Backend Common (autobot_shared)

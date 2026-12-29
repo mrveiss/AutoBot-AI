@@ -126,7 +126,7 @@ def test_raising_versions_in_the_shared_file_alone_leaves_the_tree_consistent(gu
     left += guard.installer_violations(guard.installer_files(), pinned)
     assert left == []
     behind = {line.split(":", 1)[0] for line in guard.manifest_violations(guard.manifest_files(), specs)}
-    assert behind <= {
+    assert behind == {
         "libs/autobot-sdk-python/pyproject.toml",
         "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/pyproject.toml",
     }
@@ -148,8 +148,25 @@ def _installs(guard, tmp_path: Path, name: str, body: str) -> list[str]:
         ("action.yml", "          extra-packages: packaging planted_pkg==1.0\n"),
         ("setup.sh", "pip3 install planted-pkg~=1.0\n"),
         ("Dockerfile", "RUN python3 -m pip install --no-cache-dir 'planted-pkg<2'\n"),
+        ("setup.sh", 'sudo -u someone "$DIR/venv/bin/pip" install --quiet planted-pkg==1.0\n'),
+        ("setup.sh", '"${PIP}" install planted-pkg==1.0\n'),
+        ("setup.sh", "python -m pip --quiet --timeout=9 install planted-pkg==1.0\n"),
+        ("setup.sh", "pip3.14 install planted-pkg==1.0\n"),
+        ("setup.sh", "pip install 'planted-pkg[extra] >= 1.0; python_version >= \"3.11\"'\n"),
+        ("setup.sh", "pip install 'planted-pkg (>=1.0)'\n"),
     ],
-    ids=["workflow-continued", "action-input", "shell", "dockerfile"],
+    ids=[
+        "workflow-continued",
+        "action-input",
+        "shell",
+        "dockerfile",
+        "quoted-path",
+        "variable",
+        "own-options",
+        "numbered",
+        "spaces",
+        "parentheses",
+    ],
 )
 def test_an_install_command_with_its_own_version_is_named(guard, tmp_path, name, body):
     found = _installs(guard, tmp_path, name, body)
