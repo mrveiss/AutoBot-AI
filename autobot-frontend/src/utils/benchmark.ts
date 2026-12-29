@@ -10,6 +10,8 @@
  * stay small and unit-testable.
  */
 
+import { ownValue } from '@autobot/ui'
+
 export interface BenchmarkResultRow {
   model: string
   content: string
@@ -52,7 +54,7 @@ const PRICE_PER_1K: Record<string, number> = {
 /** Estimate cost from char counts (~4 chars/token) and a provider price table. */
 export function estimateCostUsd(model: string, prompt: string, output: string): number {
   const provider = model.includes('/') ? model.split('/')[0].toLowerCase() : model.toLowerCase()
-  const pricePer1k = PRICE_PER_1K[provider] ?? 0.003
+  const pricePer1k = ownValue(PRICE_PER_1K, provider, 0.003)
   const tokens = (prompt.length + output.length) / 4
   return (tokens / 1000) * pricePer1k
 }

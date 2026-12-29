@@ -332,6 +332,11 @@ MID: dict[str, tuple[str, str, str]] = {
         "Every tracked .py file, so a blocking sleep in a coroutine anywhere is seen (#21527); files are added "
         "in every PR, so an exact floor would fail any new file.",
     ),
+    "persisted-concepts-17450": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Product modules are a subset of tracked .py; the share of tests and tools drifts, so no fraction is stable.",
+    ),
     "config-writers-gate-23908": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

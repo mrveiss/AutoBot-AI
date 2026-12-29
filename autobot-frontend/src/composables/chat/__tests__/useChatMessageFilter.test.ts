@@ -29,6 +29,10 @@ describe('isMessageShown', () => {
     expect(isMessageShown(msg('1', { metadata: { display_type: 'debug' } }), off)).toBe(false)
   })
 
+  it('shows a type that only shares its name with something every object inherits (#24005)', () => {
+    expect(isMessageShown(msg('a', { type: 'constructor' }), {})).toBe(true)
+  })
+
   it('keeps the order of the visible messages', () => {
     const list = [msg('a'), msg('b', { type: 'debug' }), msg('c')]
     expect(filterMessages(list, off).map((m) => m.id)).toEqual(['a', 'c'])

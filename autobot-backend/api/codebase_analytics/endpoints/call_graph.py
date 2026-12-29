@@ -34,7 +34,7 @@ from .call_graph_shaping import build_connected_nodes as _build_connected_nodes
 from .call_graph_shaping import build_orphaned_nodes as _build_orphaned_nodes
 from .call_graph_shaping import calculate_metrics as _calculate_metrics
 from .call_graph_shaping import deduplicate_edges as _deduplicate_edges
-from .shared import COMMON_THIRD_PARTY, EXCLUDED_DIRS, STDLIB_MODULES, ImportContext, resolve_scan_root
+from .shared import COMMON_THIRD_PARTY, STDLIB_MODULES, ImportContext, resolve_scan_root, source_python_files
 
 logger = get_logger(__name__)
 
@@ -178,13 +178,7 @@ async def _get_python_files(project_root) -> List:
     default thread pool contention during indexing.
     """
     loop = asyncio.get_running_loop()
-    python_files = await loop.run_in_executor(
-        get_analytics_executor(),
-        lambda: list(project_root.rglob("*.py")),
-    )
-    # Root-relative: a project root that itself lives under a skipped name (a
-    # worktree checkout) must not exclude every file (#13602).
-    return [f for f in python_files if EXCLUDED_DIRS.isdisjoint(f.relative_to(project_root).parts)]
+    return await loop.run_in_executor(get_analytics_executor(), source_python_files, project_root)
 
 
 def _get_decorator_name(decorator) -> str:

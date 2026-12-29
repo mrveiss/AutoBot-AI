@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from knowledge.quarantine import not_quarantined
-from knowledge.search_filters import extract_user_context_from_request, filter_search_results_by_permission
+from knowledge.search_filters import filter_search_results_by_permission, request_user_context
 from module_connections import KNOWLEDGE_SOURCE_ACCESS, connections
 
 PUBLIC = "public"
@@ -52,9 +52,9 @@ class Viewer:
         return bool(self.ledger)
 
 
-def viewer_for(current_user, ledger) -> Viewer:
+async def viewer_for(current_user, ledger) -> Viewer:
     """The :class:`Viewer` of an authenticated caller; *ledger* is the route's ``admin_read_audit`` value."""
-    user_id, org_id, group_ids = extract_user_context_from_request(current_user)
+    user_id, org_id, group_ids = await request_user_context(current_user)
     return Viewer(user_id, org_id, tuple(group_ids), ledger)
 
 
@@ -88,12 +88,12 @@ async def _may_read_source(source_id: str, viewer: Viewer) -> bool:
     if authorize is None:
         return False  # nothing can authorise the source, so nobody reads it (#23842)
     try:
-        await authorize(source_id, {"id": viewer.user_id})
+        answer = await authorize(source_id, {"id": viewer.user_id})
     except HTTPException as exc:
         if exc.status_code == 404:
             return False
         raise
-    return True
+    return answer is None  # the contract: silence grants, a refusal raises; any other answer is not a grant
 
 
 async def _readable_sources(named: set, viewer: Viewer, decided: Dict[str, bool]) -> set:

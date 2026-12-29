@@ -13,6 +13,7 @@ import { computed, ref, type Ref } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { getSelectedCompanyId, orgScope } from '@/utils/orgContext'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useProjectRepoLabels')
 
@@ -42,7 +43,7 @@ export function useProjectRepoLabels(selectedSource: Ref<{ id: string } | null |
   }
 
   const selectedSourceProject = computed(() =>
-    selectedSource.value ? (codeSourceProjectMap.value[selectedSource.value.id] ?? null) : null,
+    selectedSource.value ? ownValue(codeSourceProjectMap.value, selectedSource.value.id, null) : null,
   )
 
   return { codeSourceProjectMap, selectedSourceProject, loadProjectRepoMap }

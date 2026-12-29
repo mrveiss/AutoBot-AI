@@ -1,0 +1,9 @@
+---
+type: feat
+scope: plugins
+issue: 23844
+---
+
+Each connection point now has a versioned contract. A package states what it fills in the `provides` of its `plugin.json`, which replaces `connection_points.json`; a package written for a contract version this base does not serve fills nothing, and the reason is shown under Plugins, Discover. A model provider registered by a package is withheld while the package is disabled and removed when it is unloaded, and while the package is disabled or unloaded in a running server, a request that chose it is not answered by another provider. The internal addresses and approval handlers a package registered are used only while it is enabled, and are removed with it; the limits on who may decide its approvals stay.
+
+A request or conversation that names a provider which is not registered, held by a package that is not running, or not buildable from the settings the run brought, is now refused with a reason that names the provider and the setting, also after a restart, unless the operator wrote a fallback chain from it. This changes comparison, planning and calls tied to one provider, which used to be answered by another provider. The reason is shown in chat. A request that names none, and one that names a provider which is registered but unreachable, behave as before; so does the failsafe agent, which names no provider when its configured one would be refused. Comparison reads a model name such as `llama3:8b` or `hf.co/...` as a model, not as a provider. Shipped fallback chains skip providers that are not registered. The old name `nous_portal` means `nous`, also in `AUTOBOT_LLM_PROVIDER`, `AUTOBOT_LLM_PROVIDER_ORDER` and an organisation's preference. A default provider set to `local`, `custom`, `azure` or `transformers`, which no provider answers to, is now refused by the planner and failover, and must be changed to a real provider. The comparison and benchmark pages now send the provider with each model.

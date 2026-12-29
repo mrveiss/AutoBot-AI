@@ -43,7 +43,8 @@
         <div class="model-picker">
           <label v-for="model in availableModels" :key="model" class="model-chip">
             <input type="checkbox" :value="model" v-model="selectedModels" />
-            <span>{{ model }}</span>
+            <span>{{ modelLabel(model) }}</span>
+            <span v-if="isUnavailable(model)" class="text-xs text-autobot-error">{{ $t('chat.compare.unavailable') }}</span>
           </label>
         </div>
       </div>
@@ -69,7 +70,7 @@
     <section v-if="resultRows.length" class="benchmark-results">
       <div v-for="row in resultRows" :key="row.model" class="result-card">
         <div class="result-card-head">
-          <span class="result-model">{{ row.model }}</span>
+          <span class="result-model">{{ modelLabel(row.model) }}</span>
           <span class="result-cost">{{ formatCost(row.costUsd) }}</span>
         </div>
         <pre v-if="!row.error" class="result-content">{{ row.content || '…' }}</pre>
@@ -154,7 +155,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { useMultiModelCompare } from '@/composables/useMultiModelCompare'
 import { useModelPicker } from '@/composables/useModelPicker'
 import BaseChart from '@/components/charts/BaseChart.vue'
-import { BaseTable, type BaseTableColumn, saveTextFile } from '@autobot/ui'
+import { BaseTable, type BaseTableColumn, saveTextFile, ownValue } from '@autobot/ui'
 import {
   type BenchmarkResultRow,
   type BenchmarkRun,
@@ -171,7 +172,7 @@ const logger = createLogger('BenchmarkView')
 
 const { responses, selectedModels, isComparing, compare } = useMultiModelCompare()
 // #10755/#10718: shared live-model picker wiring (fetch-on-mount + seeding).
-const { availableModels } = useModelPicker(selectedModels)
+const { availableModels, modelLabel, isUnavailable } = useModelPicker(selectedModels)
 
 const promptText = ref('')
 const selectedPromptSetId = ref('')
@@ -185,7 +186,7 @@ const historyRows = computed(() =>
     id: run.id,
     createdAt: run.createdAt,
     promptType: run.promptType,
-    models: run.models.join(', '),
+    models: run.models.map(modelLabel).join(', '),
     quality: avgQuality(run),
     cost: totalCost(run),
   })),
@@ -215,7 +216,7 @@ const resultRows = computed<BenchmarkResultRow[]>(() => {
       model,
       content: resp.content,
       error: resp.error,
-      rating: ratings.value[model] ?? 0,
+      rating: ownValue(ratings.value, model, 0),
       costUsd: estimateCostUsd(model, promptText.value, resp.content),
       latencyMs: 0,
     })
@@ -228,7 +229,7 @@ const hasResults = computed(() => resultRows.value.some((r) => r.content || r.er
 const scatterSeries = computed(() => {
   const points = resultRows.value
     .filter((r) => r.rating > 0)
-    .map((r) => ({ x: Number(r.costUsd.toFixed(4)), y: r.rating, model: r.model }))
+    .map((r) => ({ x: Number(r.costUsd.toFixed(4)), y: r.rating, model: modelLabel(r.model) }))
   return points.length ? [{ name: t('benchmark.scatterSeries'), data: points }] : []
 })
 

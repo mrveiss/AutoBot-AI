@@ -201,15 +201,14 @@ def run_import_tree_analysis(self, source_id: "str | None" = None) -> dict:
             _build_import_tree,
             _build_module_to_file_mapping,
             _build_summary,
+            source_python_files,
         )
 
         root, refusal = await _scan_root_or_refusal(source_id)
         if refusal is not None:
             return refusal
         project_root = Path(root)
-        excluded = {"__pycache__", "node_modules", ".venv", "venv", ".env", "archive", "dist", "build"}
-        python_files = await asyncio.to_thread(lambda: list(project_root.rglob("*.py")))
-        python_files = [f for f in python_files if not any(ex in f.parts for ex in excluded)]
+        python_files = await asyncio.to_thread(source_python_files, project_root)
 
         file_imports: Dict[str, List[Dict]] = {}
         file_imported_by: Dict[str, List[Dict]] = {}
@@ -311,14 +310,14 @@ def run_dependency_analysis(self, source_id: "str | None" = None) -> dict:
         # scanned the wrong tree in
         # production independently of any scoping question.
         project_root = root
-        await _scan_filesystem_imports(project_root, modules, import_relationships, external_deps, runtime_rels)
+        tree = await _scan_filesystem_imports(project_root, modules, import_relationships, external_deps, runtime_rels)
 
         _progress(self, "Detecting circular dependencies", 70.0, started)
         module_index = _build_module_index(modules)
         circular_deps = _detect_circular_deps(runtime_rels, module_index)
 
         _progress(self, "Building visualization", 90.0, started)
-        return _build_visualization_graph(modules, import_relationships, external_deps, circular_deps)
+        return _build_visualization_graph(modules, import_relationships, external_deps, circular_deps, tree)
 
     return _wrap(_run_async(_work()), started)
 
