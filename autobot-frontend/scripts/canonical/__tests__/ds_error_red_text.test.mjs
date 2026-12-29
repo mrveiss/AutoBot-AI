@@ -27,6 +27,8 @@ describe("ds-error-red-text (#23967)", () => {
     ["a numbered danger", "hover:text-danger-500"],
     ["a shade of the error token", "text-autobot-error-hover"],
     ["the token in CSS", "color: var(--color-error);"],
+    ["the token on a line of its own", "color:\n  var(--color-error);"],
+    ["the token behind a comment", "/* the words */ color: var(--color-error);"],
     ["the token with a fallback", "color: var(--color-error, #f00)"],
     ["a shade in CSS", "color: var(--color-error-dark);"],
     ["its older name", "color: var(--color-danger);"],

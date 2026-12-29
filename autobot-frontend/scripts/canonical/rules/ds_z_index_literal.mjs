@@ -27,8 +27,8 @@ const WAIVED_FILES = new Map([
 
 export const waivedFilesForTest = () => new Map(WAIVED_FILES);
 
-//: A quote ends the value too: that of a `style` attribute.
-const DECLARATION = /(?<![\w-])z-index\s*:\s*([^;}"'`]*)/g;
+//: The quote that closes a `style` attribute ends the value too.
+const DECLARATION = /(?<![\w-])z-index\s*:\s*([^;}"]*)/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-z-index-literal\b/;
 //: The only tokens a z-index may be built from.
 const TOKEN_REF = /var\(\s*--(?:aui-)?z-[\w-]+\s*\)/g;

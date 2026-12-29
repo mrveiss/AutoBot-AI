@@ -33,6 +33,11 @@ describe("ds-z-index-literal (#19907)", () => {
     expect(found.every((d) => d.severity === "block")).toBe(true);
   });
 
+  it("TRIPS on a value on the next line and behind a comment", async () => {
+    const file = await scratch("split.vue", ".a {\n  z-index:\n    5;\n}\n/* on top */ .b { z-index: 6; }");
+    expect((await rule.check(file)).map((d) => d.line)).toEqual([2, 5]);
+  });
+
   it("PASSES on tokens, keywords and look-alike names", async () => {
     const file = await scratch(
       "b.css",
@@ -43,7 +48,7 @@ describe("ds-z-index-literal (#19907)", () => {
         "  --z-10: 10;",
         ".d { max-z-index: 4; }",
         "/* z-index: 5 is documented here */",
-        " * z-index: 6",
+        "/**\n * z-index: 6\n */",
       ].join("\n"),
     );
     expect(await rule.check(file)).toEqual([]);

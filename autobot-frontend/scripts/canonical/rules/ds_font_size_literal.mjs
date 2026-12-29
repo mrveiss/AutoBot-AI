@@ -152,8 +152,8 @@ const WAIVED_FILES = new Map([
 
 export const waivedFilesForTest = () => new Map(WAIVED_FILES);
 
-//: A quote ends the value too: that of a `style` attribute.
-const DECLARATION = /(?<![\w-])font-size\s*:\s*([^;}"'`]*)/g;
+//: The quote that closes a `style` attribute ends the value too.
+const DECLARATION = /(?<![\w-])font-size\s*:\s*([^;}"]*)/g;
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-font-size-literal\b/;
 //: A reference to a custom property with no fallback -- the only way a size may be spelled.
 const TOKEN_REF = /var\(\s*--[\w-]+\s*\)/g;
