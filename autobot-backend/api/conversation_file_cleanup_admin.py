@@ -22,6 +22,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.quarantine_read_audit import INTERNAL_SERVICE_ACTOR
+from api.schemas_conversation_file_cleanup import ConversationFileCleanupStatus
 from auth_middleware import check_admin_permission, resolve_human_user
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_audit_actor_id
@@ -42,7 +43,7 @@ def _manager(request: Request):
     return manager
 
 
-@router.get("/status")
+@router.get("/status", response_model=ConversationFileCleanupStatus)
 async def get_cleanup_status(request: Request) -> Dict[str, Any]:
     """Deleted files whose bytes still await removal, those stuck after repeated refusals, and those of gone chats."""
     manager = _manager(request)

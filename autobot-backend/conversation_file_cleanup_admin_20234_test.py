@@ -19,6 +19,7 @@ from fastapi import HTTPException
 
 from api import conversation_file_cleanup_admin as admin
 from api.quarantine_read_audit import INTERNAL_SERVICE_ACTOR
+from api.schemas_conversation_file_cleanup import ConversationFileCleanupStatus
 from conversation_file_manager import ConversationFileManager
 
 pytestmark = pytest.mark.asyncio
@@ -72,6 +73,8 @@ async def test_status_lists_the_stuck_file(manager, request_for):
     status = await admin.get_cleanup_status(req)
     assert status["stuck_cleanup_files"] == 1 and status["pending_cleanup_files"] == 1
     assert status["stuck_cleanup"][0]["file_id"] == file_id
+    answered = ConversationFileCleanupStatus.model_validate(status).model_dump()
+    assert answered == status, "the declared answer leaves nothing out"
 
 
 async def test_status_counts_the_files_whose_chat_is_gone(manager, request_for, tmp_path, monkeypatch):

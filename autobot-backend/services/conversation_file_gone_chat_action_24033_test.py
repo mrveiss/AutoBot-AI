@@ -140,8 +140,9 @@ async def _sql(manager, sql, args=()):
 
 
 async def _age(world) -> None:
-    """Every file and link so far is a day old."""
-    await _sql(world.manager, "UPDATE conversation_files SET uploaded_at = datetime('now', '-1 day')")
+    """Every file and link so far is a day old; an earlier file stays the older one, so their order is known."""
+    older = "UPDATE conversation_files SET uploaded_at = datetime('now', '-1 day', '-' || (60 - rowid) || ' seconds')"
+    await _sql(world.manager, older)
     await _sql(world.manager, "UPDATE session_file_associations SET associated_at = datetime('now', '-1 day')")
 
 
