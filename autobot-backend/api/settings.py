@@ -13,12 +13,9 @@ import asyncio
 import copy
 import datetime
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-import aiofiles
 from celery.result import AsyncResult
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -523,30 +520,6 @@ def _exceeds_depth(obj: Any, current_depth: int = 0) -> bool:
     if current_depth > _SYNC_MAX_DEPTH:
         return True
     return any(_exceeds_depth(v, current_depth + 1) for v in obj.values())
-
-
-async def _atomic_write_json(target: Path, data: dict) -> None:
-    """Write *data* as JSON to *target* atomically via a temp-file rename.
-
-    Creates parent directories as needed.  Cleans up the temp file if the
-    write or rename fails so no partial file is left on disk.
-    """
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_fd, tmp_path = tempfile.mkstemp(dir=str(target.parent), suffix=".tmp", prefix=target.stem + "_")
-    os.close(tmp_fd)  # aiofiles will reopen by path
-    try:
-        async with aiofiles.open(tmp_path, "w", encoding="utf-8") as fh:
-            await fh.write(json.dumps(data, indent=2, ensure_ascii=False))
-        # Issue #3882: os.replace is a blocking syscall — offload to thread pool
-        # so we do not stall the event loop under high concurrency.
-        await asyncio.to_thread(os.replace, tmp_path, str(target))
-    except Exception:
-        try:
-            # Issue #3882: os.unlink is also blocking — offload to thread pool.
-            await asyncio.to_thread(os.unlink, tmp_path)
-        except OSError:
-            pass
-        raise
 
 
 def _count_unchanged_keys(incoming: dict, changed: dict) -> int:

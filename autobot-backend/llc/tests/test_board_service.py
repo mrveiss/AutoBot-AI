@@ -339,9 +339,9 @@ async def test_move_item_transitions_status_and_publishes(service):
 @pytest.mark.asyncio
 async def test_move_item_publishes_silently_when_redis_unavailable(service):
     board_id = uuid.uuid4()
-    col = _make_column(board_id, status_filter=["in_review"], wip_limit=None)
+    col = _make_column(board_id, status_filter=["in_progress"], wip_limit=None)
     board = _make_board(columns=[col])
-    updated_item = _make_work_item(WorkItemStatus.IN_REVIEW)
+    updated_item = _make_work_item(WorkItemStatus.IN_PROGRESS)
 
     session = AsyncMock()
     call_count = 0

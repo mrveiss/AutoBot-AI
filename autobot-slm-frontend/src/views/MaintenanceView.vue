@@ -592,7 +592,7 @@ function getNodeName(nodeId: string | null): string {
                   <button
                     v-if="window.status === 'scheduled'"
                     @click="activateWindow(window.window_id)"
-                    class="text-autobot-warning hover:text-autobot-pill-warn-fg"
+                    class="rounded-sm text-autobot-warning hover:bg-autobot-pill-warn-bg"
                     :title="$t('maintenanceView.activateNow')"
                   >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -605,7 +605,7 @@ function getNodeName(nodeId: string | null): string {
                   <button
                     v-if="window.status === 'active'"
                     @click="completeWindow(window.window_id)"
-                    class="text-autobot-success hover:text-autobot-pill-ok-fg"
+                    class="rounded-sm text-autobot-success hover:bg-autobot-pill-ok-bg"
                     :title="$t('maintenanceView.completeMaintenance')"
                   >
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

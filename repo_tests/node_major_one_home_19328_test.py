@@ -249,7 +249,7 @@ def test_a_bare_inventory_playbook_that_reads_node_major_loads_its_definition() 
 
 
 def test_the_browser_worker_engines_floor_is_on_the_home_major() -> None:
-    path = _ROOT / "autobot-infrastructure/shared/config/browser-package.json"
+    path = _ROOT / "autobot-browser-worker/package.json"
     engines = json.loads(path.read_text(encoding="utf-8"))["engines"]["node"]
     assert int(re.search(r"\d+", engines).group(0)) == node_major(), engines
 

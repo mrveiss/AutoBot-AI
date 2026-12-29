@@ -85,6 +85,8 @@ class AuditAction(str, Enum):
     KNOWLEDGE_COLLECTION_BULK_DELETE = "knowledge.collection.bulk_delete"  # #21383: a collection's facts deleted
     KNOWLEDGE_COLLECTION_BULK_DELETE_REFRESH = "knowledge.collection.bulk_delete.refresh"  # #21383: plan re-proposed
     KNOWLEDGE_CATEGORY_STALE_IDS_DROP = "knowledge.category_stale_ids.drop"  # #22223: stale category ids dropped
+    KNOWLEDGE_STORED_KEY_REMOVAL_PROPOSED = "knowledge.key_removal_proposed"  # #24170: removal of stored private keys
+    KNOWLEDGE_STORED_KEY_REMOVAL = "knowledge.key_removal"  # #24170: what a person decided, and its outcome
     API_KEY_CREATE = "api_key.create"  # pragma: allowlist secret -- an action name, not a key
     API_KEY_REVOKE = "api_key.revoke"  # pragma: allowlist secret -- an action name, not a key
     USER_CREATE = "user.create"
@@ -184,6 +186,10 @@ class AuditAction(str, Enum):
     SECRET_DUPLICATE_CLEANUP = (
         "secret.duplicate_cleanup"  # nosec B105  # pragma: allowlist secret -- an action name (#17850)
     )
+    # #23716: stored copies of a secret the environment supplies -- looked up, proposed for removal, removed.
+    ENV_COPY_REMOVAL_LISTED = "env_secret_copy_removal.listed"  # pragma: allowlist secret
+    ENV_COPY_REMOVAL_PROPOSED = "env_secret_copy_removal.proposed"  # pragma: allowlist secret
+    ENV_COPY_REMOVAL_EXECUTE = "env_secret_copy_removal.execute"  # pragma: allowlist secret
     BUDGET_CHAT_REFUSED = "budget.chat_refused"  # #20589 chat over a budget
     LLC_PROJECT_BACKFILL = "llc.project_backfill"  # #18978: an approved project backfill assigned projects
     LLC_CODE_SOURCE_REMOVAL_RETRY = "llc.code_source_removal.retry"  # #22642: approved retry of stuck removals
@@ -193,6 +199,7 @@ class AuditAction(str, Enum):
     AGENT_TERMINATE = "agent.terminate"
     # #16333: the internal service key was admitted on a route that names its caller (service_opt_in).
     SERVICE_KEY_ADMITTED = "auth.service_key_admitted"  # pragma: allowlist secret -- an action name, not a key
+    MCP_ADMIN_TOOL = "mcp.admin_tool"  # #22474: a chat or run call to an admin-only MCP tool
     REDIS_SERVICE_REFUSED = "redis.service.refused"  # #16346: the SLM refused or could not resolve a Redis operation
     # #20750: re-aligning the backend's AUTOBOT_INTERNAL_API_KEY to the SLM's, one record per step.
     INTERNAL_KEY_REALIGN_PROPOSED = "credential.internal_key.realign_proposed"  # pragma: allowlist secret

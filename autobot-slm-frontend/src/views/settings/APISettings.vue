@@ -198,9 +198,7 @@ const config = {
   httpProtocol: '{{ config.httpProtocol }}',
   wsProtocol: '{{ config.wsProtocol }}',
   vm: {
-    main: '{{ config.vm.main }}',
     frontend: '{{ config.vm.frontend }}',
-    slm: '{{ config.vm.slm }}',
     // ...
   },
   port: {

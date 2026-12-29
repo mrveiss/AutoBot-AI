@@ -285,36 +285,6 @@ the guarded fetch applies.
 **Grep check:** `grep -rn "guard_egress\|ssrf_guard" autobot-slm-backend/` should
 stay empty, or this entry needs replacing with the migration.
 
-## SLM event severity enums — not aliased to the shared Severity
-
-**File:** `autobot-slm-backend/models/database.py:195` (`EventSeverity`), `:729` (`SecurityEventSeverity`)
-**Issue:** #18098
-
-**Pattern bypassed:** the one canonical `autobot_shared.status_enums.Severity`.
-
-**Reason:** (1) `models/database.py` must stay path-loadable without a package path
-(`database.py:35`, `:215`; the migration gate;
-`tests/services/test_security_posture_auditor.py:28-50`), and the bare name
-`status_enums` there resolves to the SLM's own `autobot-slm-backend/status_enums.py`
-(`database.py:41`; `conftest.py:399-405`), so `autobot_shared.status_enums` cannot be
-imported there. (2) Both are `(str, Enum)`, persisted as `.value` into indexed
-`String(16)` columns (`database.py:235`, `:801`). (3) `api/security.py:425`
-`for sev in SecurityEventSeverity:` builds the threat-summary keys, so an alias would
-grow the response from 4 to 10 keys.
-
-**What keeps it safe instead:** the values are a strict subset of the canonical
-lowercase values; every consumer uses `.value` (the consumer audit found no
-str-equality, no member JSON and no `Enum` column); the guard
-`repo_tests/severity_enum_fork_guard_18098_test.py` records them as out of its scan.
-
-**Revisit when:** `models/database.py` stops being path-loaded, or the canonical module
-gains a subset ladder usable at the iteration site.
-
-**Grep check:** `grep -n "class .*Severity(str, enum.Enum)\|class .*Severity(str, Enum)"
-autobot-slm-backend/models/database.py` should list exactly these two. (The same
-pattern over all of `models/` also lists `PortConflictSeverity` in `manifest.py`, a
-different vocabulary.)
-
 ## SLM Recovery Page — No i18n Runtime, English-Only
 
 **File:** `autobot-slm-backend/static/recovery.html`
@@ -515,6 +485,47 @@ it and this entry be removed.
 
 ---
 
+## Boolean flags read without `env_utils`
+
+**Shared authority not used:** `autobot_shared/env_utils.py` (`env_flag`, `truthy`, `parse_flag_or_default`)
+**Issue:** #17855
+
+| File and symbol | Reason |
+|---|---|
+| `autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` (TLS switch) | the image has no `autobot_shared` |
+| `autobot-infrastructure/shared/docker/ai-stack/ai_api_server.py` (TLS switch) | the image has no `autobot_shared` |
+| `autobot-npu-worker/resources/windows-npu-worker/app/npu_worker.py` (`ALLOW_MOCK_INFERENCE`, TLS switch) | the standalone worker has no `autobot_shared` on disk |
+| `autobot-slm-backend/venv_provenance.py` (`allow_unverified_removal`) | runs on its own on nodes where `autobot_shared` may not import |
+| `autobot-slm-backend/services/pending_role_provisioning.py` | copies Ansible's own boolean rules, which decide what the playbook does |
+| `autobot_shared/chat_model_context.py` (`chat_num_gpu`) | not a flag: the value is a number or the word `off` |
+| `autobot_shared/paths.py` (`_refuse_a_foreign_checkout`) | a test-fixture marker that only the exact value `1` opens; more spellings would widen it |
+
+The first three rows accept only `true` (any case), so `1`, `yes` and `on` leave the switch off.
+
+**Revisit when:** those images or the Windows worker ship `autobot_shared`.
+
+**Grep check:** `grep -n "autobot_shared" autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` — an
+import there means the first row is obsolete. `repo_tests/one_shared_authority_callers_17855_test.py` fails on a new
+in-place parser in the backend, SLM backend and `autobot_shared`.
+
+---
+
+## Retry and token counting kept beside the shared authority
+
+**Issue:** #17855
+
+| File and symbol | Shared authority not used | Reason |
+|---|---|---|
+| `autobot-backend/llm_shared/optimization/rate_limiter.py` (`RateLimitHandler.execute_with_retry`) | the retry loop of `autobot_shared/retry_mechanism.py` | the delay comes from the server's `retry-after` on each error and whether to retry from the response status; `RetryPolicy` takes exception types and computes the delay from the attempt number only. Its delay curve is the shared one |
+| `autobot_shared/backoff.py` (`exponential_backoff_delay`) | `RetryMechanism.calculate_delay` | `retry_mechanism` imports `ssot_constants`, which re-exports this function, so delegating would be an import cycle |
+| `autobot-backend/utils/token_budget_chunking.py` (word count) | `token_count.estimate_fast` (the #13694 CJK fix) | `max_tokens` was tuned in words; counting characters would move every chunk boundary. A CJK run still counts as one word |
+
+**Revisit when:** `RetryPolicy` accepts a per-error delay, `ssot_constants` drops the re-export, or stored chunks are rebuilt.
+
+**Grep check:** `grep -rn "retry_after" autobot_shared/retry_mechanism.py` — a match means the first row may be obsolete.
+
+---
+
 ## Memory graph vs knowledge-base visibility — two models on purpose
 
 **Files:** `autobot-backend/autobot_memory_graph/owner_scope.py`, `autobot-backend/knowledge/search_filters.py`
@@ -527,7 +538,7 @@ it and this entry be removed.
 | owner | `owner_user_id`; a read sees only its own entities | `owner_id`; one input among several to `check_access` |
 | org | the owner's own entities inside an org context (org narrows, never grants) | `organization` visibility grants every member of the org, whoever owns the fact |
 | shared | `__shared__` owner: readable by every signed-in user | `shared` visibility: readable only by the users named in the fact's share list |
-| system | `__system__` owner: readable by NO scoped read, only `UNSCOPED_ALL_USERS` | `system` visibility: readable by every signed-in user |
+| system | `__system__` owner: readable by NO scoped read, only `UNSCOPED_ALL_USERS` | `system` visibility: readable by every signed-in user, and grounds every signed-in user's chat |
 | admin | no bypass | explicit read APIs may pass `is_admin`; chat grounding never does |
 | group / access level | not modelled | `group` membership and `access_level` grant reads |
 

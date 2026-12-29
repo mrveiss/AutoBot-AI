@@ -717,7 +717,7 @@ function onApiKeysSaved(): void {
 }
 
 .backend-check-status.status-ok {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg, rgba(22, 163, 74, 0.1));
 }
 

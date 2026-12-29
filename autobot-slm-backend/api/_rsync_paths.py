@@ -31,10 +31,11 @@ import asyncio
 import getpass
 import shutil
 from pathlib import Path
-from typing import Awaitable, Callable, List
+from typing import List
 
+from api._tree_copies import NOT_COMPLETE, copy_tree, end_running_copies
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.subprocess_reap import communicate_or_kill
+from autobot_shared.subprocess_reap import communicate_within, sudo_argv_within
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact_excludes, rsync_host_state_args
 from services.deployed_dir_resolver import get_release_component_dir
 from services.drift_checker import deploy_only_entries, owned_subtrees
@@ -56,59 +57,6 @@ _CHOWN_TIMEOUT_S: float = 30.0
 #: Seconds to wait for a snapshot restore rsync. Longer than the chown because
 #: it copies a whole component tree rather than adjusting metadata.
 _SNAPSHOT_RESTORE_TIMEOUT_S: float = 120.0
-
-#: Reads that outlive their caller. The event loop keeps only a weak reference to a task.
-_READING: set = set()
-
-#: How many of the last bytes of a late child's output to log when it failed.
-_LATE_OUTPUT_TAIL: int = 500
-
-
-def _shielded(output: Awaitable, finished: Callable[[asyncio.Future], None]) -> asyncio.Future:
-    """Read *output* in a task of its own, which a cancelled wait does not stop, and call *finished* after it."""
-    task = asyncio.ensure_future(output)
-    _READING.add(task)
-    task.add_done_callback(finished)
-    return asyncio.shield(task)
-
-
-def _log_late_end(task: asyncio.Future, what: str, returncode: int | None) -> None:
-    """Record how a child ended after its caller gave up on it: nothing else reports that."""
-    if task.cancelled():
-        return
-    if error := task.exception():
-        logger.error("%s: its output was lost after its caller stopped waiting: %s", what, error)
-    elif returncode:
-        tail = (task.result()[0] or b"")[-_LATE_OUTPUT_TAIL:].decode(errors="replace")
-        logger.error("%s failed after its caller stopped waiting: rc=%s: %s", what, returncode, tail)
-    else:
-        logger.warning("%s completed after its caller stopped waiting", what)
-
-
-async def communicate_or_leave_running(proc: asyncio.subprocess.Process, what: str, *, timeout: float) -> bytes:
-    """The output of *proc*; on a timeout the error propagates and *proc* runs on to its end (#23741).
-
-    For an rsync that writes a live component tree: killed halfway it leaves files of two versions, left
-    running it completes. Its output is still read after the timeout, because a full pipe would stall it.
-    A restart of this service ends it early, and nothing yet refuses a second copy meanwhile: #23746.
-    """
-    late, ended = False, None
-
-    def finished(task: asyncio.Future) -> None:
-        nonlocal ended
-        _READING.discard(task)
-        ended = task
-        if late:
-            _log_late_end(task, what, proc.returncode)
-
-    try:
-        stdout, _ = await asyncio.wait_for(_shielded(proc.communicate(), finished), timeout=timeout)
-        return stdout or b""
-    except (asyncio.TimeoutError, asyncio.CancelledError):
-        late = True
-        if ended is not None:  # it finished in the same step in which the wait gave up
-            _log_late_end(ended, what, proc.returncode)
-        raise
 
 
 def _with_blocked_paths(message: str, blocked: List[str]) -> str:
@@ -181,15 +129,11 @@ def _parse_rsync_deletions(output: str) -> List[str]:
 async def _chown_dist(dist_dir: Path, owner_spec: str) -> int:
     """``sudo chown -R`` *dist_dir* to *owner_spec* and return the exit code."""
     proc = await asyncio.create_subprocess_exec(
-        "sudo",
-        "chown",
-        "-R",
-        owner_spec,
-        str(dist_dir),
+        *sudo_argv_within(_CHOWN_TIMEOUT_S, "chown", "-R", owner_spec, str(dist_dir)),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    await communicate_or_kill(proc, timeout=_CHOWN_TIMEOUT_S)
+    await communicate_within(proc, timeout=_CHOWN_TIMEOUT_S)
     return proc.returncode
 
 
@@ -262,31 +206,25 @@ async def _restore_component_snapshot(component: str, snapshot: str, steps: List
     UNCONDITIONALLY afterwards — this only reports whether the revert itself
     landed, it never decides whether to restart.
 
+    A copy that is still writing the directory is waited for first (#23746).
+
     Returns True on a clean rsync (rc=0); False on a failed/timed-out/errored
     restore, each case logged and recorded in *steps*.
     """
     deployed_dir = get_release_component_dir(component)
+    await end_running_copies([deployed_dir], steps)
     steps.append(f"rollback: restoring {component} from {snapshot}")
+    cmd = ("rsync", "-a", RSYNC_NEVER_WORLD_WRITABLE, "--delete", f"{snapshot}/", f"{deployed_dir}/")
     try:
-        proc = await asyncio.create_subprocess_exec(
-            "rsync",
-            "-a",
-            RSYNC_NEVER_WORLD_WRITABLE,
-            "--delete",
-            f"{snapshot}/",
-            f"{deployed_dir}/",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        stdout = await communicate_or_leave_running(
-            proc, f"rollback: rsync restore of {component}", timeout=_SNAPSHOT_RESTORE_TIMEOUT_S
+        returncode, stdout = await copy_tree(
+            cmd, deployed_dir, f"rollback: rsync restore of {component}", timeout=_SNAPSHOT_RESTORE_TIMEOUT_S
         )
         out = stdout.decode(errors="replace")
-        if proc.returncode == 0:
+        if returncode == 0:
             steps.append(f"rollback: restored from {snapshot}")
             logger.info("rollback: %s restored from %s", component, snapshot)
             return True
-        steps.append(f"rollback: rsync restore failed (rc={proc.returncode}): {out[:200]}")
+        steps.append(f"rollback: rsync restore failed (rc={returncode}); {NOT_COMPLETE}: {out[:200]}")
         logger.error("rollback: rsync restore failed for %s: %s", component, out[-300:])
         return False
     except asyncio.TimeoutError:

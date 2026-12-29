@@ -27,7 +27,6 @@ export interface ServicesConfig {
 export interface MachineConfig {
   id: string;
   name: string;
-  ip: string;
   role: string;
   icon: string;
 }

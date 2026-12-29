@@ -102,6 +102,7 @@ register_env_var(
         default=8080,
         description="Host port the compose SLM GUI publishes plain HTTP on; the frontend holds 80 (#20620).",
         component="slm",
+        range=(1, 65535),
     )
 )
 register_env_var(

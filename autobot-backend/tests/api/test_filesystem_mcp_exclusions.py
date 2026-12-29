@@ -59,6 +59,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 import api.filesystem_mcp as fs_mcp
+import api.filesystem_mcp_io as fs_io
 
 # Header/key pair the auth gate accepts, mirroring the trusted
 # internal-service key mechanism of check_admin_permission (Issue #1145).
@@ -76,6 +77,7 @@ def fake_project(tmp_path, monkeypatch):
     project = tmp_path / "project"
     git_dir = project / ".git"
     git_dir.mkdir(parents=True)
+    project.chmod(0o700)  # a writable temporary folder is closed to group and others, whatever the runner's umask
     git_config = git_dir / "config"
     git_config.write_text("[core]\n\trepositoryformatversion = 0\n", encoding="utf-8")
 
@@ -124,6 +126,7 @@ def fake_project(tmp_path, monkeypatch):
     ordinary_file.write_text("hello world\n", encoding="utf-8")
 
     monkeypatch.setattr(fs_mcp, "ALLOWED_DIRECTORIES", [f"{project}/"])
+    monkeypatch.setattr(fs_io, "TEMP_WRITE_DIR", str(project))  # so that only the exclusions refuse a write
     monkeypatch.setattr(
         fs_mcp,
         "_EXCLUDED_ROOTS",

@@ -21,6 +21,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import importlib
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -28,6 +29,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.api_routing import router_prefixes as routing
+from autobot_shared.isolated_git import isolated_git_env
 
 #: Backend modules serving the paths ``SDK_REQUESTS`` (``sdk_request_shared.py``)
 #: names. Only these are imported, so the oracle costs one small app rather
@@ -45,6 +47,26 @@ SERVING_MODULES: tuple[str, ...] = (
     "api.knowledge",
     "api.knowledge_search",
 )
+
+
+@pytest.fixture
+def empty_repo(tmp_path: Path) -> Path:
+    """An initialised git repository containing nothing.
+
+    A bare `tmp_path` is not this: a discovery that shells out to `git ls-files`
+    fails there with `GitEnumerationFailed` *before* `Reach._require` runs, so the
+    test would accept "the sweep could not run" in place of "the floor rejected
+    an empty sweep" — proving the guard is loud without proving its floor binds.
+    An initialised repository lets the sweep succeed and return nothing, which is
+    the case the floor exists for.
+    """
+    subprocess.run(
+        ["git", "init", "--quiet", str(tmp_path)],
+        check=True,
+        capture_output=True,
+        env=isolated_git_env(),
+    )
+    return tmp_path
 
 
 @pytest.fixture(scope="module")

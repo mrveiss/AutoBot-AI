@@ -700,12 +700,12 @@ onMounted(loadPolicies)
 
 .badge-scope {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .badge-active {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .badge-inactive {
@@ -720,12 +720,12 @@ onMounted(loadPolicies)
 
 .badge-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .badge-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .actions-cell {
@@ -754,7 +754,7 @@ onMounted(loadPolicies)
 
 .btn-icon.btn-primary:hover {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .btn-icon.btn-danger:hover {
@@ -814,7 +814,7 @@ onMounted(loadPolicies)
 }
 
 .text-danger { color: var(--alert-text); font-weight: 500; }
-.text-success { color: var(--color-success); font-weight: 500; }
+.text-success { color: var(--ok-fg); font-weight: 500; }
 
 .mt-2 { margin-top: var(--spacing-2); }
 .mt-6 { margin-top: var(--spacing-6); }

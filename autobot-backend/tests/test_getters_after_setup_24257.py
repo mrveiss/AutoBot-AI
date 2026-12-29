@@ -365,16 +365,21 @@ async def test_an_orchestrator_the_sync_accessor_built_is_initialised_before_it_
 
 
 @pytest.mark.asyncio
-async def test_a_new_sqlite_pool_fills_without_deadlocking(tmp_path):
-    """Filling held the pool lock while each new connection took it again."""
-    from utils.async_database_pool import AsyncSQLiteConnectionPool
+async def test_a_new_sqlite_pool_serves_its_first_callers_without_deadlocking(tmp_path):
+    """The first use held the pool lock while each new connection took it again."""
+    from utils import async_database_pool as module
 
-    pool = AsyncSQLiteConnectionPool(str(tmp_path / "pool.db"), pool_size=2)
+    path = str(tmp_path / "pool.db")
     try:
-        await asyncio.wait_for(asyncio.gather(pool._initialize_pool(), pool._initialize_pool()), timeout=10)
-        assert pool._pool.qsize() == 2
+        async with asyncio.timeout(10):
+            pool, same = await asyncio.gather(
+                module.get_async_connection_pool(path, 2), module.get_async_connection_pool(path, 2)
+            )
+            assert pool is same
+            async with pool.get_connection() as one, pool.get_connection() as two:
+                assert one is not two
     finally:
-        await pool.close_all()
+        await module.close_all_async_pools()
 
 
 @pytest.mark.asyncio

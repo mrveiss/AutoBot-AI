@@ -93,7 +93,7 @@ async def _create_project(client, user: str) -> int:
 async def _upload_recording(client, user: str, pid: int) -> int:
     r = await client.post(
         f"/api/transcriber/projects/{pid}/recordings",
-        files={"file": ("a.wav", io.BytesIO(b"RIFF" + b"\x00" * 32), "audio/wav")},
+        files={"file": ("a.wav", io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 24), "audio/wav")},
         headers={USER_HEADER: user},
     )
     assert r.status_code == 202
@@ -195,7 +195,7 @@ async def test_second_user_cannot_access_recordings(client):
     assert r.status_code == 404, "IDOR (#9968): bob deleted alice's recording"
     r = await client.post(
         f"/api/transcriber/projects/{pid}/recordings",
-        files={"file": ("b.wav", io.BytesIO(b"RIFF" + b"\x00" * 8), "audio/wav")},
+        files={"file": ("b.wav", io.BytesIO(b"RIFF\x00\x00\x00\x00WAVE"), "audio/wav")},
         headers={USER_HEADER: "bob"},
     )
     assert r.status_code == 404, "IDOR (#9968): bob uploaded into alice's project"
@@ -382,3 +382,18 @@ def test_every_transcriber_router_requires_authentication():
     for module in (ai, export, kb, projects, providers, recordings, transcripts):
         deps = [d.dependency for d in module.router.dependencies]
         assert authenticate in deps, f"{module.__name__} is mounted without authentication"
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_file_is_refused_before_it_is_stored(client):
+    """#17993: an Ogg file named .wav. Without the content check this upload is accepted with 202."""
+    pid = await _create_project(client, "alice")
+    reply = await client.post(
+        f"/api/transcriber/projects/{pid}/recordings",
+        files={"file": ("a.wav", io.BytesIO(b"OggS" + b"\x00" * 32), "audio/wav")},
+        headers={USER_HEADER: "alice"},
+    )
+    assert reply.status_code == 415
+    assert "OGG" in reply.json()["detail"] and "WAV" in reply.json()["detail"]
+    listed = await client.get(f"/api/transcriber/projects/{pid}/recordings", headers={USER_HEADER: "alice"})
+    assert listed.json() == []

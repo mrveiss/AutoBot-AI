@@ -74,15 +74,16 @@ class AsyncSQLiteConnectionPool:
         self.db_path = db_path
         self.pool_size = pool_size if pool_size is not None else _get_sqlite_pool_size()
         self.timeout = timeout
-        self._pool = asyncio.Queue(maxsize=self.pool_size)
-        self._lock = asyncio.Lock()
-        self._init_flight: SingleFlight[None, None] = SingleFlight()
+        #: One place per connection in use; a waiting caller gets it however the last one ended (#18456).
+        self._places = asyncio.Semaphore(self.pool_size)
+        self._idle: list[aiosqlite.Connection] = []
         self._created_connections = 0
+        self._closings = 0
         self._stats = PoolStats()
-        self._initialized = False
 
     async def _close_connection_safely(self, conn: aiosqlite.Connection) -> None:
         """Close connection with error suppression. (Issue #315 - extracted)"""
+        self._created_connections -= 1
         try:
             await conn.close()
         except Exception:
@@ -90,107 +91,82 @@ class AsyncSQLiteConnectionPool:
 
     async def _create_connection(self) -> aiosqlite.Connection:
         """Create a new async SQLite connection with optimized settings."""
-        conn = None
         try:
             conn = await aiosqlite.connect(self.db_path, timeout=self.timeout)
-            await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
-
-            async with self._lock:
-                self._created_connections += 1
-                self._stats.connections_created += 1
-
-            logger.debug("Created new async SQLite connection #%s", self._created_connections)
-            return conn
+            self._created_connections += 1
+            try:
+                await apply_sqlite_pragmas_async(conn)  # the one canonical pragma set (#22328)
+            except BaseException:  # a cancelled caller must not leave the file open either
+                await self._close_connection_safely(conn)
+                raise
         except aiosqlite.Error as e:
             logger.error("Failed to create async SQLite connection: %s", e)
-            if conn:
-                await self._close_connection_safely(conn)
-            raise RuntimeError(f"Failed to create database connection: {e}")
-
-    async def _initialize_pool(self):
-        """Initialize the connection pool with pre-created connections."""
-        if not self._initialized:
-            await self._init_flight.run(None, self._create_initial_connections)
-
-    async def _create_initial_connections(self) -> None:
-        # Not under self._lock: _create_connection takes it, and an asyncio.Lock is not reentrant.
-        initial_size = min(5, self.pool_size)  # Start with 5 connections
-        for _ in range(initial_size):
-            try:
-                conn = await self._create_connection()
-                await self._pool.put(conn)
-            except Exception as e:
-                logger.error("Failed to create initial async connection: %s", e)
-
-        self._initialized = True
-        logger.info("Async connection pool initialized with %s connections", initial_size)
+            raise RuntimeError(f"Failed to create database connection: {e}") from e
+        self._stats.connections_created += 1
+        logger.debug("Created new async SQLite connection #%s", self._created_connections)
+        return conn
 
     async def _acquire_connection(self) -> aiosqlite.Connection:
-        """Acquire a connection from pool or create new one (Issue #315: extracted).
+        """Take a place, then an idle connection or a new one (Issue #315: extracted).
 
         Returns:
             aiosqlite.Connection from pool or newly created
 
         Raises:
-            asyncio.TimeoutError if unable to get connection
+            asyncio.TimeoutError if no place becomes free in time
         """
-        # Try to get existing connection from pool
-        try:
-            conn = await asyncio.wait_for(self._pool.get(), timeout=self.timeout)
-            self._stats.connections_reused += 1
-            logger.debug("Reused async connection from pool")
-            return conn
-        except asyncio.TimeoutError:
-            pass  # Pool empty, try to create new
-
-        # Pool exhausted, create new connection if under limit
-        async with self._lock:
-            if self._created_connections < self.pool_size:
-                return await self._create_connection()
+        if self._places.locked():
             self._stats.max_connections_reached += 1
             logger.warning("Async connection pool exhausted, waiting...")
+        await asyncio.wait_for(self._places.acquire(), timeout=self.timeout)
+        try:
+            if self._idle:
+                self._stats.connections_reused += 1
+                return self._idle.pop()
+            return await self._create_connection()
+        except BaseException:
+            self._places.release()
+            raise
 
-        # Wait for connection from pool
-        return await asyncio.wait_for(self._pool.get(), timeout=self.timeout)
-
-    async def _return_connection(self, conn: aiosqlite.Connection) -> None:
-        """Return connection to pool (Issue #315: extracted).
+    async def _return_connection(self, conn: aiosqlite.Connection, *, usable: bool, closings: int) -> None:
+        """Keep a usable connection for the next caller, close any other, and free the place either way.
 
         Args:
             conn: Connection to return
+            usable: False after an error, when the connection may be broken
+            closings: Value of ``_closings`` when it was handed out; ``close_all()`` since then closes it
         """
+        kept = False
         try:
-            await conn.rollback()  # Reset any uncommitted transactions
-            await self._pool.put(conn)
-        except asyncio.QueueFull:
-            await self._close_connection_safely(conn)
+            if usable:
+                await conn.rollback()  # Reset any uncommitted transactions
+                kept = closings == self._closings
         except Exception as e:
             logger.error("Error returning connection to pool: %s", e)
-            await self._close_connection_safely(conn)
+        finally:
+            try:
+                if kept:
+                    self._idle.append(conn)
+                else:
+                    await self._close_connection_safely(conn)
+            finally:
+                self._places.release()
 
     @asynccontextmanager
     async def get_connection(self):
         """
-        Get a connection from the async pool (context manager).
-        Issue #315: Refactored to use helpers for reduced nesting.
+        Get an async connection from the pool.
 
         Yields:
             aiosqlite.Connection: Async database connection
         """
-        if not self._initialized:
-            await self._initialize_pool()
-
         start_time = datetime.now(tz=timezone.utc)
-        conn = None
-
+        conn = await self._acquire_connection()
+        closings = self._closings
+        self._stats.total_wait_time += (datetime.now(tz=timezone.utc) - start_time).total_seconds()
+        self._stats.active_connections += 1
+        usable = True
         try:
-            conn = await self._acquire_connection()
-
-            # Record wait time
-            wait_time = (datetime.now(tz=timezone.utc) - start_time).total_seconds()
-            self._stats.total_wait_time += wait_time
-            self._stats.active_connections += 1
-
             # Test connection is alive
             await conn.execute("SELECT 1")
 
@@ -198,34 +174,26 @@ class AsyncSQLiteConnectionPool:
 
         except Exception as e:
             logger.error("Error with async database connection: %s", e)
-            # Connection is bad, don't return it to pool
-            if conn:
-                await self._close_connection_safely(conn)
-                conn = None
+            usable = False  # Connection is bad, don't return it to pool
             raise
         finally:
             self._stats.active_connections -= 1
-            # Return good connection to pool
-            if conn:
-                await self._return_connection(conn)
+            await self._return_connection(conn, usable=usable, closings=closings)
 
     async def close_all(self):
-        """Close all connections in the pool."""
-        closed = 0
-        while not self._pool.empty():
-            try:
-                conn = self._pool.get_nowait()
-                await conn.close()
-                closed += 1
-            except asyncio.QueueEmpty:
-                break
-            except Exception as e:
-                logger.error("Error closing connection: %s", e)
+        """Close the idle connections; one still in use is closed when it comes back.
 
-        logger.info("Closed %s async connections from pool", closed)
-        async with self._lock:
-            self._created_connections = 0
-            self._initialized = False
+        Cancelled halfway, it leaves the ones it did not reach idle, so that a second call closes them.
+        """
+        self._closings += 1
+        idle, self._idle = self._idle, []
+        found = len(idle)
+        try:
+            while idle:
+                await self._close_connection_safely(idle.pop())
+        finally:
+            self._idle.extend(idle)
+        logger.info("Closed %s async connections from pool", found)
 
     def get_stats(self) -> Dict[str, Any]:
         """Get pool usage statistics."""
@@ -235,7 +203,7 @@ class AsyncSQLiteConnectionPool:
             "total_wait_time": self._stats.total_wait_time,
             "active_connections": self._stats.active_connections,
             "max_connections_reached": self._stats.max_connections_reached,
-            "current_pool_size": self._pool.qsize(),
+            "current_pool_size": len(self._idle),
             "total_connections_created": self._created_connections,
             "average_wait_time": (
                 self._stats.total_wait_time / max(1, self._stats.connections_reused + self._stats.connections_created)
@@ -278,7 +246,6 @@ async def _create_pool(db_path: str, pool_size: int | None) -> AsyncSQLiteConnec
 
         # Create new pool
         pool = AsyncSQLiteConnectionPool(db_path, pool_size)
-        await pool._initialize_pool()
         _async_connection_pools[db_path] = pool
         logger.info(
             "Created async connection pool for %s with size %s",

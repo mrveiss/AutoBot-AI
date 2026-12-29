@@ -23,7 +23,7 @@ import dataclasses
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
@@ -33,6 +33,7 @@ from constants.model_constants import model_config
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
 from knowledge.chunk_identity import resolve_chunk_id
+from knowledge.identical_passages import hybrid_merge_key, same_fact
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.query_term_replace import replace_whole_word
 from knowledge.search_components.bm25 import BM25Scorer
@@ -516,17 +517,15 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
     ) -> List[RankedResult]:
         """Combine semantic and keyword results with hybrid scoring."""
 
-        # Create a mapping by content to combine scores
-        result_map = {}
+        result_map = {}  # one entry per passage of a fact (#24060)
 
-        # Add semantic results
         for result in semantic_results:
-            key = hash(result.content[:100])  # Use first 100 chars as key
-            result_map[key] = result
+            kept = result_map.setdefault(hybrid_merge_key(result), result)
+            kept.semantic_score = max(kept.semantic_score, result.semantic_score)
 
         # Merge keyword results
         for result in keyword_results:
-            key = hash(result.content[:100])
+            key = hybrid_merge_key(result)
 
             if key in result_map:
                 # Combine scores
@@ -576,7 +575,8 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
                     union = len(candidate_words | selected_words)
                     similarity = intersection / union if union > 0 else 0
 
-                    if similarity > self.diversity_threshold:
+                    # before the read filter, only one fact's own near-duplicates may go (#24060)
+                    if similarity > self.diversity_threshold and same_fact(candidate.metadata, selected.metadata):
                         is_diverse = False
                         break
 
@@ -863,7 +863,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
                 expanded_queries,
             )
             # Build a dedup set from primary results (content hash → already present)
-            seen_keys = {hash(r.content[:100]) for r in hybrid_results}
+            seen = {hybrid_merge_key(r): r for r in hybrid_results}
 
             # Fan-out supplemental semantic searches in parallel
             expanded_semantic_lists = await asyncio.gather(
@@ -873,10 +873,10 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
                 eq_keyword = self._perform_keyword_search(eq, all_facts)
                 eq_combined = self._combine_hybrid_results(eq_semantic, eq_keyword)
                 for result in eq_combined:
-                    key = hash(result.content[:100])
-                    if key not in seen_keys:
+                    key = hybrid_merge_key(result)
+                    if key not in seen:
                         hybrid_results.append(result)
-                        seen_keys.add(key)
+                        seen[key] = result
 
             logger.debug("After expanded-query merge: %d total candidates", len(hybrid_results))
 
@@ -976,12 +976,11 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
         }
 
     async def advanced_search_with_refinement(
-        self,
-        query: str,
-        max_results: int = 5,
-        enable_reranking: bool = True,
+        self, query: str, max_results: int = 5, enable_reranking: bool = True, *, keep: Callable[..., Awaitable[list]]
     ) -> Tuple[List[RankedResult], RAGMetrics, list]:
         """Run advanced_search with RLM-driven query refinement (#1382).
+
+        *keep* takes a round's results and returns those the caller may read; the refiner sees only them.
 
         Falls back to standard advanced_search if the rlm module is
         unavailable or if the refiner deems the first-pass results
@@ -1001,6 +1000,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
 
         async def _search_fn(q: str) -> List[RankedResult]:
             res, _ = await partial.leg(self.advanced_search(q, max_results, enable_reranking), (earlier, None))
+            res = await keep(res)
             earlier[:] = res or earlier
             return res
 

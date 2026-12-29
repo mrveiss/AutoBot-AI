@@ -12,7 +12,9 @@
 #
 # Environment variables:
 #   AUTOBOT_TLS_CERT_DIR - Local certificate directory (default: certs)
-#   AUTOBOT_TLS_REMOTE_CERT_DIR - Remote certificate directory (default: /etc/autobot/certs)
+#
+# Inventory variable:
+#   autobot_tls_remote_cert_dir - the node's certificate directory, the one setting for it (#19774)
 ---
 - name: Distribute TLS Client Certificates
   hosts: "{{ target_host | default('all') }}"
@@ -22,7 +24,7 @@
   vars:
     # Certificate paths
     local_cert_dir: "{{ lookup('env', 'AUTOBOT_TLS_CERT_DIR') | default('certs', true) }}"
-    remote_cert_dir: "{{ lookup('env', 'AUTOBOT_TLS_REMOTE_CERT_DIR') | default('/etc/autobot/certs', true) }}"
+    remote_cert_dir: "{{ autobot_tls_remote_cert_dir | default('/etc/autobot/certs') }}"
 
     # Node-specific certificate directory (use hostname or custom name)
     node_cert_name: "{{ tls_cert_name | default(inventory_hostname) }}"

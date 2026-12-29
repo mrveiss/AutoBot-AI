@@ -5,7 +5,12 @@
 """Developer-mode error helpers match concrete paths against route templates (#22280)."""
 
 import inspect
+import json
+import logging
 import unittest
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
 
 from api.developer import allowed_methods_for_path
 
@@ -27,6 +32,44 @@ def test_a_literal_route_matches_only_itself():
 
 def test_a_path_no_route_matches_has_no_methods():
     assert allowed_methods_for_path(_ENDPOINTS, "/nothing") == []
+
+
+_PLANTED = "planted-credential"  # pragma: allowlist secret
+
+
+@pytest.mark.asyncio
+async def test_system_info_shows_the_settings_without_their_credentials(monkeypatch):
+    from api import developer
+
+    manager = MagicMock()
+    manager.get_nested.side_effect = lambda key, default=None: (
+        True if key == "developer.enabled" else {"openai": {"api_key": _PLANTED, "model": "shown-model"}}
+    )
+    manager.get_backend_config.return_value = {"host": "shown-host", "auth": {"token": _PLANTED}}
+    manager.get_redis_config.return_value = {"host": "shown-host", "password": _PLANTED}
+    monkeypatch.setattr(developer, "config_manager", manager)
+    monkeypatch.setattr(developer, "runtime_endpoint_view", AsyncMock(return_value={"routers": []}))
+
+    info = await developer.get_system_info(MagicMock())
+
+    assert _PLANTED not in json.dumps(info)
+    assert info["redis_config"]["host"] == info["backend_config"]["host"] == "shown-host"
+    assert info["llm_config"]["openai"]["model"] == "shown-model"
+
+
+@pytest.mark.asyncio
+async def test_an_update_logs_and_returns_no_credential(monkeypatch):
+    from api import developer
+
+    log = MagicMock(spec=logging.Logger)
+    monkeypatch.setattr(developer, "logger", log)
+    monkeypatch.setattr(developer, "merge_nested_and_save", lambda _manager, _key, changes: dict(changes))
+    monkeypatch.setattr(developer.ConfigService, "clear_cache", MagicMock())
+
+    result = await developer.update_developer_config({"enabled": True, "api_key": _PLANTED})
+
+    assert _PLANTED not in json.dumps(result) and result["config"]["enabled"] is True
+    assert _PLANTED not in str(log.mock_calls) and "api_key" in str(log.mock_calls)
 
 
 class TestBatch139DeveloperCOMPLETE(unittest.TestCase):

@@ -332,7 +332,8 @@ async def readable_answer(answer: dict, read: Callable[[list], Awaitable[list]])
     kept = {id(hit) for hit in await read(hits)}
     out = servable_response({**answer, "results": _list_of(answer, "results")}, lambda hit: id(hit) in kept)
     if "clusters" in answer:
-        out["clusters"] = [_counted_group(c) for c in _list_of(out, "clusters") if _list_of(c, "results")]
+        counted = [_counted_group(c) for c in _list_of(out, "clusters") if _list_of(c, "results")]
+        out["clusters"] = sorted(counted, key=lambda c: c.get("avg_score") or 0, reverse=True)
     if "unclustered_count" in answer:
         out["unclustered_count"] = len(out["results"])
     if "total_count" in answer:

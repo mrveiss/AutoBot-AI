@@ -43,7 +43,6 @@ sys.path.insert(0, str(_backend_root))
 
 # Stub heavy dependencies before importing the module under test.
 _models_stub = MagicMock()
-_models_stub.EventSeverity = MagicMock()
 _models_stub.NodeEventType = MagicMock()
 _models_stub.Node = MagicMock()
 _models_stub.NodeEvent = MagicMock()
@@ -395,7 +394,7 @@ class TestAuditExecuteEvent:
                 acting_user="alice",
                 exit_code=0,
                 duration_ms=42,
-                severity=_mod.EventSeverity.INFO,
+                severity=_mod.Severity.INFO,
             )
 
         assert len(recorded_events) == 1
@@ -430,7 +429,7 @@ class TestAuditExecuteEvent:
                 acting_user="bob",
                 exit_code=1,
                 duration_ms=100,
-                severity=_mod.EventSeverity.WARNING,
+                severity=_mod.Severity.WARNING,
             )
 
         event = recorded_events[0]

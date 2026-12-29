@@ -4,7 +4,7 @@
 # Author: mrveiss
 """One enumeration helper, and a baseline of the guards that still bypass it (#15926).
 
-Forty guards in `repo_tests/` invoke `git ls-files` themselves, each re-deciding
+Originally forty guards in `repo_tests/` invoked `git ls-files` themselves, each re-deciding
 four things: the pathspec, the anchor, the environment, and what a failure means.
 
 **Three of those four are already settled, and measuring said so.** The scrub is
@@ -29,7 +29,7 @@ files from other checkouts. No scrub gate can see that, because there is nothing
 to scrub.
 
 So this file is a **baseline that only shrinks**, not a pass/fail line in the
-sand: every direct invocation is recorded, and the count may only go down.
+sand: every direct invocation is recorded by its enclosing function and reason.
 Landing the helper without recording the population would leave the migration
 unmeasured, which is how "we will migrate the rest" becomes nothing.
 """
@@ -38,8 +38,10 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -47,37 +49,21 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import tracked_paths, tracked_paths_if_any
 
 REPO_ROOT = repo_root()
 
-#: Direct `git ls-files` invocations in `repo_tests/`, measured on the tree:
-#: **40 awaiting migration, plus 2 deliberate** — the unscrubbed contrast
-#: fixture in this file, which must stay a raw call because its whole purpose is
-#: to show that an unscrubbed enumeration follows `GIT_DIR`; and the pattern
-#: PROBE in `pytest_testpaths_cover_every_test_dir_15183_test.py`, which asks
-#: "does this pattern match anything?" — a question whose answer is legitimately
-#: no, where `tracked_paths` raises on empty because it answers "enumerate the
-#: population" (#15826). An `allow_empty=` flag would be the obvious fix and the
-#: wrong one: an optional parameter that switches off a guard is off by default
-#: at every site that forgets it.
+#: The one direct call that stays, with its reason. A key allows exactly one call in the named function, so a call
+#: that goes cannot pay for a new one elsewhere (#16156), and this module counts itself (#15990 review).
 #:
-#: THIS ONLY SHRINKS. It moved 40 -> 41 once, when this module stopped exempting
-#: itself from its own census (#15990 review) — the population definition
-#: changed, not the tree, and #15897's rule applies: correcting a denominator is
-#: not licensing a bypass. Never raise it to make a new bypass pass; route the
-#: new guard through `tracked_paths` instead.
-#: 42 -> 33: nine plain `git ls-files "*.py"` sites migrated in one batch
-#: (#15926). Two candidates were deliberately NOT migrated, and they are a
-#: class rather than an oversight: `audio_extension_allowlist_test` and
-#: `env_var_bare_cast_test` pass their enumerator to `declare(discover=...)`,
-#: and `reach_declarations_test` drives that against an EMPTY tree to prove the
-#: floor fires. `tracked_paths` raises there instead of returning `[]`, so
-#: migrating them breaks the test that proves their floors work. That is the
-#: same empty-population tension described above, reached from the other side:
-#: here the empty result is the evidence, not the failure.
-#: 33 -> 32: `conftest_stub_no_autovivify_test` catches the empty tree itself (#15409).
-MAX_DIRECT_INVOCATIONS = 32
+#: Never add a key to make a new guard pass: a sweep uses `tracked_paths`, and a question that "nothing" answers uses
+#: `tracked_paths_if_any`. The two are separate functions because an `allow_empty=` option would switch off the
+#: refusal at every caller that got it wrong (#15826).
+KNOWN_DIRECT_INVOCATIONS: dict[str, str] = {
+    "repo_tests/one_git_enumeration_15926_test.py::test_the_scrub_is_what_makes_that_work": (
+        "the contrast must inherit GIT_DIR and list the other repository"
+    ),
+}
 
 #: Floor on files EXAMINED, not on findings. A findings floor is satisfied by
 #: finding nothing, which is also what a collapsed sweep reports.
@@ -104,7 +90,38 @@ def _executor_name(func: ast.expr) -> str | None:
     return None
 
 
-def invokes_ls_files(node: ast.Call) -> bool:
+#: A function named for git: `git`, `_git`, `run_git`. One of any other name counts in the file that defines it.
+_GIT_NAME = re.compile(r"(?:^|_)git(?:_|$)")
+
+
+def _words(arg: ast.expr) -> list[object]:
+    """The constants of *arg*: of its elements for a list or tuple, else its own."""
+    parts = arg.elts if isinstance(arg, (ast.List, ast.Tuple)) else [arg]
+    return [part.value for part in parts if isinstance(part, ast.Constant)]
+
+
+def _git_wrappers(tree: ast.AST) -> frozenset[str]:
+    """The functions of *tree* that build a ``["git", ...]`` command themselves, whatever they are called."""
+    return frozenset(
+        fn.name
+        for fn in ast.walk(tree)
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(isinstance(part, (ast.List, ast.Tuple)) and _words(part)[:1] == ["git"] for part in ast.walk(fn))
+    )
+
+
+def _asks_a_wrapper(node: ast.Call, wrappers: frozenset[str]) -> bool:
+    """Whether *node* hands ``ls-files``, by position or by keyword, to a function that runs git (``_git("ls-files")``).
+
+    Not any function: ``print("ls-files")`` and ``Path("ls-files")`` start nothing.
+    """
+    name = _executor_name(node.func) or ""
+    if name not in wrappers and not _GIT_NAME.search(name):
+        return False
+    return any("ls-files" in _words(arg) for arg in [*node.args, *(k.value for k in node.keywords)])
+
+
+def invokes_ls_files(node: ast.Call, wrappers: frozenset[str] = frozenset()) -> bool:
     """Whether *node* is a subprocess invocation of ``git ls-files``.
 
     `subprocess.run(args=[...])` is the same call as the positional form.
@@ -113,8 +130,8 @@ def invokes_ls_files(node: ast.Call) -> bool:
     instances is the argument for reading the keyword wherever positional argv
     is read, rather than fixing the one shape a review happened to report.
     """
-    if _executor_name(node.func) not in _EXECUTORS:
-        return False
+    if _executor_name(node.func) not in _EXECUTORS and _asks_a_wrapper(node, wrappers):
+        return True
     argv = list(node.args) + [k.value for k in node.keywords if k.arg == "args"]
     # STRUCTURE, not substring: `["printf", "ls-files"]` matched a substring test
     # and is not git at all. The executable must be `git` and `ls-files` must be
@@ -130,6 +147,28 @@ def invokes_ls_files(node: ast.Call) -> bool:
         if "ls-files" in words[1:]:
             return True
     return False
+
+
+def _invocation_sites(tree: ast.AST, rel: str) -> list[str]:
+    """Keep repeated calls visible, including calls inside nested functions."""
+    sites: list[str] = []
+    wrappers = _git_wrappers(tree)
+
+    def visit(node: ast.AST, owner: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            owner = node.name
+        if isinstance(node, ast.Call) and invokes_ls_files(node, wrappers):
+            sites.append(f"{rel}::{owner}")
+        for child in ast.iter_child_nodes(node):
+            visit(child, owner)
+
+    visit(tree, "<module>")
+    return sites
+
+
+def _invocation_changes(found: list[str], known: dict[str, str]) -> tuple[list[str], list[str]]:
+    actual, expected = Counter(found), Counter(known.keys())
+    return sorted((actual - expected).elements()), sorted((expected - actual).elements())
 
 
 def _direct_invocations() -> tuple[list[str], int]:
@@ -155,11 +194,9 @@ def _direct_invocations() -> tuple[list[str], int]:
             unreadable.append(f"{rel}: {exc}")
             continue
         parsed += 1
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and invokes_ls_files(node):
-                found.append(f"{rel}:{node.lineno}")
+        found.extend(_invocation_sites(tree, rel))
     assert not unreadable, "tracked files this sweep could not parse:\n  " + "\n  ".join(unreadable)
-    return sorted(set(found)), parsed
+    return sorted(found), parsed
 
 
 def _decoy_repository(tmp_path: Path) -> Path:
@@ -181,19 +218,36 @@ def _decoy_repository(tmp_path: Path) -> Path:
     return other
 
 
-def test_the_direct_invocation_count_only_shrinks() -> None:
-    """Equality, not a bound: headroom under a ceiling is where the next one hides."""
+def test_direct_invocations_match_the_named_baseline() -> None:
+    """A replacement bypass must fail even when the total stays unchanged."""
     direct, parsed = _direct_invocations()
     assert parsed >= _MIN_FILES_PARSED, (
         f"the sweep PARSED {parsed} files, below the floor of {_MIN_FILES_PARSED} — "
         "a shrunken population reports 'no bypasses' for the same reason a migrated tree does"
     )
-    assert len(direct) == MAX_DIRECT_INVOCATIONS, (
-        f"{len(direct)} direct `git ls-files` invocations in repo_tests/, but "
-        f"MAX_DIRECT_INVOCATIONS says {MAX_DIRECT_INVOCATIONS}. If you migrated one, "
-        "lower the constant. If you added one, route it through "
-        "`tools.lint._scan_helpers.tracked_paths` instead (#15926):\n  " + "\n  ".join(direct)
+    added, migrated = _invocation_changes(direct, KNOWN_DIRECT_INVOCATIONS)
+    assert not added and not migrated, (
+        "Direct `git ls-files` invocations changed (#15926, #16156).\n"
+        f"Added (use tracked_paths or tracked_modes): {added}\n"
+        f"Migrated (remove from KNOWN_DIRECT_INVOCATIONS): {migrated}\n"
+        "Full found list:\n  " + "\n  ".join(direct)
     )
+
+
+def test_invocation_changes_distinguish_additions_and_migrations() -> None:
+    old = "repo_tests/a.py::scan"
+    new = "repo_tests/b.py::scan"
+    known = {old: "empty probe"}
+    assert _invocation_changes([old], known) == ([], [])
+    assert _invocation_changes([old, new], known) == ([new], [])
+    assert _invocation_changes([], known) == ([], [old])
+    assert _invocation_changes([new], known) == ([new], [old])
+    assert _invocation_changes([old, old], known) == ([old], [])
+
+
+def test_two_calls_in_one_function_are_counted_twice() -> None:
+    source = 'def scan():\n    subprocess.run(["git", "ls-files"])\n    subprocess.call(["git", "ls-files"])\n'
+    assert _invocation_sites(parse_cache.parse(source), "repo_tests/a.py") == ["repo_tests/a.py::scan"] * 2
 
 
 def test_the_helper_scrub_is_load_bearing(tmp_path: Path) -> None:
@@ -273,13 +327,21 @@ def test_the_helper_refuses_an_empty_enumeration() -> None:
         tracked_paths(REPO_ROOT, "*.no-such-suffix-exists")
 
 
+def test_the_probe_answers_nothing_but_still_refuses_a_git_failure(tmp_path: Path) -> None:
+    """`tracked_paths_if_any` differs from `tracked_paths` in the empty answer only (#15926)."""
+    assert tracked_paths_if_any(REPO_ROOT, "*.no-such-suffix-exists") == []
+    assert tracked_paths_if_any(REPO_ROOT, "repo_tests/*.py") == tracked_paths(REPO_ROOT, "repo_tests/*.py")
+    with pytest.raises(RuntimeError):
+        tracked_paths_if_any(tmp_path, "*.py")
+
+
 def test_the_helper_refuses_a_directory_git_cannot_enumerate() -> None:
     """A git failure raises rather than yielding `[]`.
 
-    Eight `repo_tests` sites currently pass `check=False` and never inspect
-    `returncode`, so a failure gives them an empty list. All eight carry a reach
-    floor today, so none reports clean — but the floor is a second thing that
-    must stay correct, and this removes the need for it.
+    Eight `repo_tests` sites originally passed `check=False` and never inspected
+    `returncode`, so a failure gave them an empty list. All eight carried a reach
+    floor, so none reported clean — but the floor was a second thing that had
+    to stay correct.
     """
     with tempfile.TemporaryDirectory() as plain:
         with pytest.raises(RuntimeError):
@@ -309,6 +371,34 @@ def test_the_detector_reads_the_args_keyword_form() -> None:
     )
     assert call.args == [], "fixture must use the keyword form for this to mean anything"
     assert invokes_ls_files(call)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('_git("ls-files")', True),
+        ('git(root, "ls-files", "-z")', True),
+        ('run_git(["ls-files", "*.py"], cwd=root)', True),
+        ('run_git(args=["ls-files", "*.py"], cwd=root)', True),
+        ('_run(["git", "ls-files"])', True),
+        ('print("ls-files")', False),
+        ('Path("ls-files")', False),
+        ('digit("ls-files")', False),
+        ('_git("grep", "ls-files-like")', False),
+        ('subprocess.run(["printf", "ls-files"])', False),
+    ],
+)
+def test_the_detector_sees_a_listing_through_a_files_own_wrapper(source: str, expected: bool) -> None:
+    (call,) = [n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.Call)]
+    assert invokes_ls_files(call) is expected
+
+
+def test_a_wrapper_of_any_name_is_seen_in_the_file_that_defines_it() -> None:
+    call = '\n\ndef scan():\n    listing(["ls-files"])\n'
+    runs_git = 'def listing(args):\n    return subprocess.check_output(["git", *args])\n' + call
+    runs_other = 'def listing(args):\n    return subprocess.check_output(["echo", *args])\n' + call
+    assert _invocation_sites(parse_cache.parse(runs_git), "a.py") == ["a.py::scan"]
+    assert _invocation_sites(parse_cache.parse(runs_other), "a.py") == []
 
 
 def test_the_detector_does_not_report_an_unrelated_subprocess() -> None:
@@ -490,9 +580,8 @@ def test_the_call_execution_apis_are_covered(source: str) -> None:
 def test_a_name_merely_containing_an_executor_word_is_not_matched() -> None:
     """Exact attribute match, not substring — the flaw already found in the argv test.
 
-    Without this, adding `call` to the set flags `recall(...)`, `caller(...)` and
-    anything else whose name contains the word.
+    Asked of the name; `invokes_ls_files` also reports a file's own wrapper around git.
     """
     for source in ('recall(["git", "ls-files"])', 'my.caller(["git", "ls-files"])'):
         node = next(n for n in ast.walk(parse_cache.parse(source)) if isinstance(n, ast.Call))
-        assert not invokes_ls_files(node), source
+        assert _executor_name(node.func) not in _EXECUTORS, source
