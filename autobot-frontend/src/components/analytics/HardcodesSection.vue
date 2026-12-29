@@ -187,7 +187,7 @@ const formatSeverityGroup = (severity: string): string => {
 <style scoped>
 
 .section-loading i {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-badge {

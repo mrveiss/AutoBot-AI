@@ -478,9 +478,9 @@ function getPhaseIcon(status: string): IconName {
   border-radius: var(--radius-xs);
   background: var(--bg-tertiary);
 }
-.scan-runner-item.scan-completed { color: var(--color-success); }
+.scan-runner-item.scan-completed { color: var(--ok-fg); }
 .scan-runner-item.scan-failed { color: var(--alert-text); }
-.scan-runner-item.scan-running { color: var(--color-info); }
+.scan-runner-item.scan-running { color: var(--info-fg); }
 .scan-runner-item.scan-skipped { color: var(--text-tertiary); }
 .scan-runner-item.scan-pending { color: var(--text-secondary); }
 .scan-label {

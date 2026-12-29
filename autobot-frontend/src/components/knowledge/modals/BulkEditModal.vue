@@ -572,7 +572,7 @@ watch(() => props.modelValue, (newValue) => {
 
 .tag-chip.add {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-color: var(--color-success);
 }
 

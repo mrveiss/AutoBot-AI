@@ -504,7 +504,7 @@ onMounted(async () => {
 
 .status-active {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-inactive {

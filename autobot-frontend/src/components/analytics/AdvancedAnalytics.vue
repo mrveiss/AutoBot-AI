@@ -682,7 +682,7 @@ onMounted(() => {
 }
 
 .metric-value.success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .metric-trend {
@@ -695,7 +695,7 @@ onMounted(() => {
 }
 
 .trend-down {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-stable {
@@ -733,11 +733,11 @@ onMounted(() => {
 }
 
 .success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .error {
@@ -768,7 +768,7 @@ onMounted(() => {
 }
 
 .severity-medium {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-low {
