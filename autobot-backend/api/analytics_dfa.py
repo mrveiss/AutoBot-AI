@@ -1030,6 +1030,10 @@ async def analyze_file(request: DFAAnalyzeFileRequest, admin_check: bool = Depen
 
     try:
         safe_path = str(validate_project_path(request.file_path))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid or inaccessible file path")
+
+    try:
         async with aiofiles.open(safe_path, "r", encoding="utf-8") as f:
             source_code = await f.read()
 
@@ -1193,12 +1197,7 @@ async def list_taint_sinks(admin_check: bool = Depends(check_admin_permission)):
     """
     return {
         "sinks": [
-            {
-                "name": name,
-                "sink_type": info[0].value,
-                "vulnerability_type": info[1].value,
-                "severity": info[2].value,
-            }
+            {"name": name, "sink_type": info[0].value, "vulnerability_type": info[1].value, "severity": info[2].value}
             for name, info in TAINT_SINKS.items()
         ]
     }

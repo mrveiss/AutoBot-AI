@@ -5,9 +5,19 @@
 """Which files a performance analysis of one path reads, split from ``analytics_performance.py`` (#12358)."""
 
 import asyncio
+from itertools import islice
 from pathlib import Path
 
 from utils.file_categorization import is_skipped_path
+
+#: The most files one analysis of a directory reads.
+_MAX_FILES = 100
+
+
+def _find_files(target_path: Path) -> list[Path]:
+    """The first ``_MAX_FILES`` files under *target_path* that a scan reads; a skipped one does not count."""
+    wanted = (f for f in target_path.rglob("*.py") if not is_skipped_path(f, target_path))
+    return list(islice(wanted, _MAX_FILES))
 
 
 async def get_files_to_analyze(target_path: Path) -> list[Path]:
@@ -27,7 +37,6 @@ async def get_files_to_analyze(target_path: Path) -> list[Path]:
 
     is_dir = await asyncio.to_thread(target_path.is_dir)
     if is_dir:
-        found = await asyncio.to_thread(lambda: list(target_path.rglob("*.py")))
-        return [f for f in found if not is_skipped_path(f, target_path)][:100]  # Limit files
+        return await asyncio.to_thread(_find_files, target_path)
 
     return []  # Path not found
