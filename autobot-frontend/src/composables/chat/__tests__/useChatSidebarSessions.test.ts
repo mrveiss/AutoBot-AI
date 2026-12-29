@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { reactive } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { HttpError } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
 const h = vi.hoisted(() => ({
@@ -204,6 +205,21 @@ describe('delete with the knowledge-fact preview', () => {
     h.controller.deleteChatSession.mockRejectedValueOnce(new Error('boom'))
     await api.handleDeleteConfirm('delete')
     expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.deleteFailed, 'error')
+  })
+
+  it('names the kept files once, tells the dialog, and keeps it open (#24161)', async () => {
+    const api = setup()
+    await api.deleteSession('b')
+    const detail = { code: 'chat_files_kept', files: ['one.txt'], originals_kept: ['two.txt'] }
+    h.controller.deleteChatSession.mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail }))
+    await api.handleDeleteConfirm('transfer_shared')
+    expect(h.showToast).toHaveBeenCalledTimes(1)
+    expect(h.showToast).toHaveBeenLastCalledWith(
+      `${en.chat.sidebar.filesKept} Not moved: one.txt. Copied, but the original stayed: two.txt.`,
+      'error',
+    )
+    expect(api.deleteFailures.value).toBe(1)
+    expect(api.showDeleteDialog.value).toBe(true)
   })
 
   it('reports only the facts the backend confirmed, and warns when some were not preserved', async () => {
