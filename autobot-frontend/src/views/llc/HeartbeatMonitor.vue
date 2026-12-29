@@ -509,15 +509,15 @@ onUnmounted(() => {
    every token is defined in design-tokens.css, so the fallbacks never applied. */
 /* One rule per LLCRunStatus value. `succeeded` and `timed_out` are on rows written
    before the vocabulary was settled (#14772); nothing writes them any more. */
-.status-completed, .status-succeeded { color: var(--color-success); }
+.status-completed, .status-succeeded { color: var(--ok-fg); }
 .status-completed.status-dot, .status-succeeded.status-dot { background: var(--color-success); }
-.status-running { color: var(--color-info); }
+.status-running { color: var(--info-fg); }
 .status-running.status-dot { background: var(--color-info); }
-.status-queued { color: var(--color-warning); }
+.status-queued { color: var(--warn-fg); }
 .status-queued.status-dot { background: var(--color-warning); }
 .status-failed, .status-timeout, .status-timed_out, .status-stalled, .status-interrupted { color: var(--alert-text); }
 .status-dot:is(.status-failed, .status-timeout, .status-timed_out, .status-stalled, .status-interrupted) { background: var(--color-error); }
-.status-skipped, .status-rate_limited, .status-quota_exhausted { color: var(--color-warning); }
+.status-skipped, .status-rate_limited, .status-quota_exhausted { color: var(--warn-fg); }
 .status-dot:is(.status-skipped, .status-rate_limited, .status-quota_exhausted) { background: var(--color-warning); }
 .status-unknown, .status-cancelled { color: var(--text-secondary); }
 .status-unknown.status-dot, .status-cancelled.status-dot { background: var(--border-default); }

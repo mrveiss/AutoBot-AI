@@ -977,7 +977,10 @@ services:
   # ---- Optional: Monitoring ----
 
   autobot-prometheus:
-    image: prom/prometheus:v2.53.0
+    # #19329: the image and its version are stated once, in that file.
+    extends:
+      file: ./autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml
+      service: prometheus
     container_name: autobot-prometheus
     restart: unless-stopped
     ports:
@@ -1022,7 +1025,9 @@ services:
       - monitoring
 
   autobot-grafana:
-    image: grafana/grafana:11.6.16
+    extends:
+      file: ./autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml
+      service: grafana
     container_name: autobot-grafana
     restart: unless-stopped
     ports:

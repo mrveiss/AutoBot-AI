@@ -39,7 +39,7 @@
 }
 
 .stat-item.highlight .stat-value {
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .orphan-list {
@@ -100,7 +100,7 @@
 
 .action-icon.cleanup {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .action-meta {

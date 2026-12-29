@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.retry_mechanism import RetryExhaustedError
 from orchestration.primitives.retry import retry_with_backoff
 
 
@@ -115,3 +116,38 @@ async def test_max_delay_caps_backoff():
             )
 
     assert all(d <= 15.0 for d in delays)
+
+
+@pytest.mark.asyncio
+async def test_the_error_keeps_the_context_it_was_raised_in() -> None:
+    """#17855: the implicit ``__context__`` survives, also inside the caller's ``except``."""
+
+    async def fn() -> None:
+        try:
+            raise KeyError("inner")
+        except KeyError:
+            raise RuntimeError("outer")
+
+    try:
+        raise OSError("the caller is handling this")
+    except OSError:
+        with pytest.raises(RuntimeError) as raised:
+            await retry_with_backoff(fn, max_retries=1, base_delay_s=0.0)
+
+    assert isinstance(raised.value.__context__, KeyError)
+    assert raised.value.__suppress_context__ is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retryable", [(Exception,), (KeyError,)])
+async def test_a_retry_exhausted_error_of_the_callee_is_not_unwrapped(retryable) -> None:
+    """#17855: only the mechanism's own wrapper is taken off, retried or not."""
+    own = RetryExhaustedError(1, ValueError("x"))
+
+    async def fn() -> None:
+        raise own
+
+    with pytest.raises(RetryExhaustedError) as raised:
+        await retry_with_backoff(fn, max_retries=1, base_delay_s=0.0, retryable_exceptions=retryable)
+
+    assert raised.value is own

@@ -34,7 +34,6 @@ _MOVE_CALLS = ("os.rename(", "shutil.move(", "shutil.copy")
 _UNCHECKED = {
     ("services/env_secret_copies.py", "_write"): "the approved removal; it refuses to change any other key",
     ("config/sync_ops.py", "restored_on_failure"): "puts back the bytes the file held",
-    ("api/settings.py", "_atomic_write_json"): "a generic helper with no production caller (asserted below)",
     ("voice_interface.py", "_recognize"): "writes audio, not a config file",
     ("benchmarks/benchmark_belief_state.py", "generate_report"): "writes a report, not a config file",
 }
@@ -140,10 +139,3 @@ def test_every_listed_exception_is_still_there():
 def test_no_exception_is_added():
     added = keys_added_over_base(repo_root(), "repo_tests/config_writers_gate_23908_test.py", "_UNCHECKED", _UNCHECKED)
     assert not added, f"put the check inside the new writer instead of listing it: {added}"
-
-
-def test_the_generic_json_helper_is_still_uncalled():
-    callers = [name for name, source in _production_modules() if source.count("_atomic_write_json(") > 0]
-    assert callers == ["api/settings.py"]
-    source = (repo_root() / "autobot-backend" / "api" / "settings.py").read_text(encoding="utf-8")
-    assert source.count("_atomic_write_json(") == 1  # its definition
