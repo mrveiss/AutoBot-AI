@@ -22,6 +22,7 @@ from fastapi import FastAPI, HTTPException
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.datetime_utils import datetime_now
 from llc.api import companies
+from llc.kb.collections import KbCollectionManager
 from user_management.services import TenantContext
 
 _ORG_ID = uuid.uuid4()
@@ -102,6 +103,24 @@ async def test_platform_admin_may_delete_any_company():
         resp = await client.delete(f"/api/llc/companies/{other}")
     assert resp.status_code == 204
     svc.delete.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_company_drops_its_knowledge_collections(monkeypatch):
+    """After the commit, all three that its writes can make (#13920, #24103)."""
+    svc = _svc()
+    order = []
+    svc.session.commit = AsyncMock(side_effect=lambda: order.append("commit"))
+
+    async def drop(self, entity_type, entity_id, suffix=None):
+        order.append((entity_type, entity_id, suffix))
+
+    monkeypatch.setattr(KbCollectionManager, "drop_collection", drop)
+    async with _client(_app(svc, is_platform_admin=True)) as client:
+        resp = await client.delete(f"/api/llc/companies/{_ORG_ID}")
+    assert resp.status_code == 204
+    suffixes = (None, KbCollectionManager.AGENTS_SUFFIX, KbCollectionManager.DECISIONS_SUFFIX)
+    assert order == ["commit", *((KbCollectionManager.COMPANY_PREFIX, _ORG_ID, suffix) for suffix in suffixes)]
 
 
 # --- authz enforcement ------------------------------------------------------
@@ -281,7 +300,7 @@ async def test_create_requires_authentication():
 async def test_create_root_records_creator_as_owner(monkeypatch):
     from llc.models.enums import MembershipRole
 
-    monkeypatch.setattr(companies.KbCollectionManager, "ensure_collection", AsyncMock())
+    monkeypatch.setattr(KbCollectionManager, "ensure_collection", AsyncMock())
     svc = _create_svc()
     membership = _membership()
     app = _collection_app(svc, membership)
@@ -318,7 +337,7 @@ async def test_create_sub_company_cross_tenant_parent_is_404(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_create_sub_company_owned_parent_ok(monkeypatch):
-    monkeypatch.setattr(companies.KbCollectionManager, "ensure_collection", AsyncMock())
+    monkeypatch.setattr(KbCollectionManager, "ensure_collection", AsyncMock())
     monkeypatch.setattr(companies, "may_attach_under", AsyncMock(return_value=True))
     svc = _create_svc()
     membership = _membership(is_member=True)
