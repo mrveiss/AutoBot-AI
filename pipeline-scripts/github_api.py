@@ -88,6 +88,21 @@ class WatchdogApiError(WatchdogError):
         self.status = status
 
 
+def workflow_path(repository: str, file: str) -> str:
+    """The address of one workflow file. The Actions addresses are spelled in this module only (#15411)."""
+    return f"/repos/{repository}/actions/workflows/{urllib.parse.quote(file)}"
+
+
+def workflow_runs_path(repository: str, file: str, **query: Any) -> str:
+    """The address of one workflow file's runs, for a client with its own refusal or retry rule."""
+    return f"{workflow_path(repository, file)}/runs?{urllib.parse.urlencode(query)}"
+
+
+def run_jobs_path(repository: str, run_id: int) -> str:
+    """The address of the first hundred jobs of one run."""
+    return f"/repos/{repository}/actions/runs/{run_id}/jobs?per_page=100"
+
+
 def _decode_error_body(exc: urllib.error.HTTPError) -> Any:
     body = exc.read().decode("utf-8", errors="replace")
     try:
@@ -265,11 +280,21 @@ class GitHubApi:
         return body
 
     def run_jobs(self, run_id: int) -> List[Dict[str, Any]]:
-        query = urllib.parse.urlencode({"per_page": "100"})
-        status, body = self.request("GET", f"/repos/{self.repository}/actions/runs/{run_id}/jobs?{query}")
+        status, body = self.request("GET", run_jobs_path(self.repository, run_id))
         if status != 200 or not isinstance(body, dict):
             raise WatchdogApiError(f"cannot list jobs for run {run_id} (HTTP {status}): {body}", status)
         return list(body.get("jobs") or [])
+
+    def get_job(self, job_id: int) -> Tuple[int, Any]:
+        """``(status, body)`` of one job, the only endpoint that carries its ``steps``.
+
+        Returned and not raised: one caller reports the refusal, another leaves the job alone.
+        """
+        return self.request("GET", f"/repos/{self.repository}/actions/jobs/{job_id}")
+
+    def cancel_run(self, run_id: int) -> Tuple[int, Any]:
+        """``(status, body)`` of a cancel request; 409 says that the run has finished or is being cancelled."""
+        return self.request("POST", f"/repos/{self.repository}/actions/runs/{run_id}/cancel")
 
     def approve_run(self, run_id: int) -> Tuple[int, str]:
         status, body = self.request("POST", f"/repos/{self.repository}/actions/runs/{run_id}/approve")

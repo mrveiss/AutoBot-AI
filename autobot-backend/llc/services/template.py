@@ -169,9 +169,9 @@ class TemplateService(LLCServiceBase):
     async def get(
         self,
         template_id: uuid.UUID,
-        requesting_company_id: Optional[uuid.UUID] = None,
+        requesting_company_id: Optional[uuid.UUID],
     ) -> TemplateDetail:
-        """Fetch a single template with full template_json."""
+        """Fetch a single template with full template_json; for no company (``None``), only a public one."""
         row = await _fetch_row(self.session, template_id)
         if not row:
             raise TemplateNotFoundError(str(template_id))

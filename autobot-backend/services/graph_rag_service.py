@@ -57,6 +57,7 @@ from typing import Any, Dict, List, Set, Tuple
 from advanced_rag_optimizer import RankedResult
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_memory_graph.owner_scope import require_scope
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_llm_logger
 from knowledge.search_components.graph_blend import blend_graph_score
@@ -150,6 +151,8 @@ class GraphRAGService(GraphPathMixin):
         timeout: float | None,
     ) -> Tuple[List[RankedResult], GraphRAGMetrics]:
         """Handle errors during graph-aware search. Issue #620."""
+        if isinstance(error, SearchFailedError):
+            raise error  # #22373: never an empty result
         if isinstance(error, asyncio.TimeoutError):
             logger.warning("Graph-RAG search timed out after %ss", timeout)
         else:
@@ -441,7 +444,6 @@ class GraphRAGService(GraphPathMixin):
     ) -> List[RankedResult]:
         """
         Perform initial RAG search and update metrics.
-
         Issue #281: Extracted from graph_aware_search.
         """
         logger.info("Graph-RAG search: '%s...'", query[:50])
@@ -474,9 +476,7 @@ class GraphRAGService(GraphPathMixin):
     ) -> List[RankedResult]:
         """
         Extract entities and expand via graph traversal.
-
-        Issue #281: Extracted from graph_aware_search.
-        Returns combined RAG + graph results.
+        Returns combined RAG + graph results (#281).
         """
         graph_start = time.perf_counter()
         entity_matches: List[EntityMatch] = []

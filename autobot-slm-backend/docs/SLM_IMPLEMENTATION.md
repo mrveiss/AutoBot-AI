@@ -14,7 +14,7 @@ This implementation adds seven new API endpoints and supporting infrastructure t
 
 **New Enumerations:**
 - `NodeEventType`: Enumeration for lifecycle event types (13 types)
-- `EventSeverity`: Enumeration for event severity levels (info, warning, error, critical)
+- Event severity is `autobot_shared.status_enums.Severity`; node events use info, warning, error and critical
 
 **New Tables:**
 - `NodeEvent`: Tracks lifecycle events for nodes

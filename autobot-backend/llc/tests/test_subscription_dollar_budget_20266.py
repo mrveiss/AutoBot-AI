@@ -60,6 +60,7 @@ async def _gate(session, agent_id, company_id):
     with (
         patch(_REDIS, new_callable=AsyncMock, return_value=None),
         patch("llc.scheduler.dispatch_gate._pause_flag_reason", new=AsyncMock(return_value=None)),
+        patch("llc.scheduler.dispatch_gate._organization_off_reason", new=AsyncMock(return_value=None)),
     ):
         return await dispatch_block_reason(session, agent_id, company_id, "active")
 

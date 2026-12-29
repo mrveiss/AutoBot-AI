@@ -155,6 +155,7 @@ def normalise_turn(turn: Dict[str, str]) -> Dict[str, str]:
 
     The ONE normalisation: an in-process turn (a raw ``llm_response``) and its durable
     projection normalise to the same pair, so they get the same identity and digest.
+    ``user`` and ``assistant`` are the keys of the stored pair here, not the role of a message (#14902).
     """
     return {"user": turn.get("user") or "", "assistant": (turn.get("assistant") or "").strip()}
 

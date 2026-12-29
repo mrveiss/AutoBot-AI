@@ -819,7 +819,7 @@ class LongRunningOperationMigrateResponse(BaseModel):
 
 
 class LongRunningOperationStatusResponse(BaseModel):
-    """Response for GET /{operation_id} — opaque shape from _convert_operation_to_response."""
+    """Response for GET /{operation_id} — opaque shape from operation_view."""
 
     model_config = {"extra": "allow"}
 

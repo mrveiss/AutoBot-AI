@@ -40,6 +40,7 @@ class UploadRejectionCode(str, Enum):
     PARSER_UNAVAILABLE = "upload.parser_unavailable"  # {library: str}
     INGEST_FAILED = "upload.ingest_failed"  # {}  (nothing was stored)
     INGEST_TIMEOUT = "upload.ingest_timeout"  # {}  (the ingest budget ran out before any chunk was stored)
+    INGEST_INCOMPLETE = "upload.ingest_incomplete"  # {stored: int, total: int}  (storing the rest stopped advancing)
 
 
 class UploadRejection(HTTPException):

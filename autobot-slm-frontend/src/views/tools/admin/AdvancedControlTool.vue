@@ -180,12 +180,12 @@ function badgeClass(status: string | undefined): string {
   if (status === 'active' || status === 'approved') return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
   if (status === 'paused') return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
   if (status === 'terminated' || status === 'rejected') return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-  return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 }
 function priorityClass(p: string | undefined): string {
   if (p === 'CRITICAL' || p === 'HIGH') return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
   if (p === 'MEDIUM') return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-  return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
 }
 
 onMounted(loadAll)

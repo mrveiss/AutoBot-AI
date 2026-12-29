@@ -164,4 +164,21 @@ describe('SecurityView loads the tab the route names (#14778)', () => {
     expect(text).toContain('a port is open')
     expect(text).toContain('IP: 192.0.2.8')
   })
+
+  it('names a known severity in words and shows any other as sent, also one every object inherits (#21933)', async () => {
+    const event = {
+      event_id: 'e1', event_type: 'port_exposure', severity: 'critical', title: 't', description: 'd',
+      target_node_id: null, target_resource: null, source_user: null, source_ip: null,
+      timestamp: new Date().toISOString(), is_acknowledged: false, is_resolved: false,
+    }
+    api.getSecurityEvents.mockResolvedValue({
+      events: [event, { ...event, event_id: 'e2', severity: 'constructor' }], total: 2,
+    })
+    const wrapper = await open('threats')
+    const dots = wrapper.findAll('.divide-y [role="img"]')
+    expect(dots.map((dot) => dot.attributes('aria-label'))).toEqual(
+      [S.critical, 'constructor'].map((severity) => S.severityLabel.replace('{severity}', severity)),
+    )
+    expect(dots[1].classes()).toContain('bg-autobot-text-tertiary')
+  })
 })

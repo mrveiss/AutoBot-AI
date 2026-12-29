@@ -302,7 +302,7 @@ onMounted(async () => {
                   class="service-row"
                 >
                   <i
-                    :class="['fas', info.reachable ? 'fa-check-circle text-green-400' : 'fa-times-circle text-red-400']"
+                    :class="['fas', info.reachable ? 'fa-check-circle text-green-400' : 'fa-times-circle text-autobot-error']"
                   ></i>
                   <span class="service-name capitalize">{{ name }}</span>
                   <span class="service-detail text-autobot-text-muted text-xs">{{ info.detail }}</span>

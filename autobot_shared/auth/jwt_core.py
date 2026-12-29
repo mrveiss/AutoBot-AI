@@ -66,6 +66,8 @@ import jwt
 from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.security.redaction import safe_log_text
 
 logger = logging.getLogger(__name__)
 
@@ -430,7 +432,7 @@ def decode_jwt_or_none(
         logger.warning("JWT token expired")
         return None
     except JWTDecodeError as exc:
-        logger.warning("Invalid JWT token: %s", exc)
+        logger.warning("Invalid JWT token: %s", safe_log_text(exc))
         return None
 
 
@@ -501,5 +503,5 @@ def verify_password(password: str, hashed: str) -> bool:
     try:
         return bcrypt.checkpw(password.encode("utf-8"), hashed.encode("utf-8"))
     except Exception as exc:
-        logger.error("Password verification error: %s", exc)
+        logger.error("Password verification error: %s", describe_failure(exc))
         return False

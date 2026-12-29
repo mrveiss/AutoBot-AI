@@ -45,7 +45,7 @@ from fastapi import HTTPException, status
 _SLM_ROOT = Path(__file__).resolve().parent.parent
 _SHARED_ROOT = _SLM_ROOT.parent / "autobot_shared"
 
-for _p in [str(_SLM_ROOT), str(_SLM_ROOT.parent)]:
+for _p in [str(_SLM_ROOT), str(_SLM_ROOT.parent), str(_SLM_ROOT / "tests" / "api")]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -108,6 +108,8 @@ import importlib.util as _ilu  # noqa: E402
 # no sys.modules registration is needed.
 from autobot_shared.auth.jwt_core import JWTDecodeError, encode_jwt  # noqa: E402
 from autobot_shared.user_management import password_epoch  # noqa: E402
+
+from _real_auth_import import load_real_auth  # noqa: E402  isort: skip
 
 _jwks_spec = _ilu.spec_from_file_location("_jwks_verifier_under_test", _SLM_ROOT / "services" / "jwks_verifier.py")
 jwks_verifier = _ilu.module_from_spec(_jwks_spec)  # type: ignore[arg-type]
@@ -347,17 +349,10 @@ async def test_alg_none_rejected():
 async def test_legacy_hs256_token_still_verifies():
     """Legacy SLM HS256 tokens accepted by decode_token_async HS256 path.
 
-    Imports AuthService directly from the source file to bypass the
-    sys.modules["services.auth"] MagicMock stub installed for other tests.
+    Uses the shared loader for the real module, because sys.modules["services.auth"]
+    holds a MagicMock stub installed for other tests (#16988).
     """
-    import importlib.util
-
-    _auth_path = str(Path(__file__).parent / "auth.py")
-    spec = importlib.util.spec_from_file_location("_auth_direct", _auth_path)
-    _auth_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(_auth_mod)  # type: ignore[union-attr]
-
-    svc = _auth_mod.AuthService()
+    svc = load_real_auth(_HS256_SECRET).AuthService()
     token = encode_jwt({"sub": "legacy", "admin": True, "role": "admin"}, secret=_HS256_SECRET)
     payload = await svc.decode_token_async(token)
     assert payload is not None, "Legacy HS256 token should verify"
@@ -372,17 +367,10 @@ async def test_legacy_hs256_token_still_verifies():
 @pytest.mark.asyncio
 async def test_sync_decode_token_returns_none_for_rs256(rsa_keypair):
     """Sync decode_token must not accept RS256 tokens — returns None."""
-    import importlib.util
-
     pem_priv, _ = rsa_keypair
     token = _make_authority_token(pem_priv)
 
-    _auth_path = str(Path(__file__).parent / "auth.py")
-    spec = importlib.util.spec_from_file_location("_auth_direct2", _auth_path)
-    _auth_mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(_auth_mod)  # type: ignore[union-attr]
-
-    svc = _auth_mod.AuthService()
+    svc = load_real_auth(_HS256_SECRET).AuthService()
     result = svc.decode_token(token)
     assert result is None, "Sync decode_token must return None for RS256 tokens"
 

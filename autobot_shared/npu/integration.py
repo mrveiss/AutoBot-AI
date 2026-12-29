@@ -34,6 +34,7 @@ if TYPE_CHECKING:  # backend-only type, annotation-only usage
 
 from autobot_shared.http_client import HTTPClientManager, get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_constants import PATH, CircuitState, LLMDefaults, TimingConstants
 
 logger = get_logger(__name__)
@@ -203,10 +204,7 @@ class NPUWorkerClient:
                 self._auth_client_initialized = True
                 logger.info("NPU client using authenticated ServiceHTTPClient (Issue #255)")
             except Exception as e:
-                logger.warning(
-                    "Failed to create authenticated client, falling back to " "unauthenticated mode: %s",
-                    e,
-                )
+                logger.warning("Continuing without the authenticated client (it failed: %s)", describe_failure(e))
                 self._http_client = get_http_client()
         else:
             self._http_client = get_http_client()

@@ -25,7 +25,6 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import redis
-
 import repo_root_bootstrap  # noqa: F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.deployment_profile import try_frontend_url
@@ -58,12 +57,13 @@ class ServiceCheck:
     scheme: str = "http"
 
 
-def _web_check(name: str, url: str, endpoint: str) -> ServiceCheck:
+def _web_check(name: str, url: str, endpoint: str, timeout: int | None = None) -> ServiceCheck:
     """A check of ``endpoint`` at a base URL from the settings, which also names the scheme."""
     parts = urlsplit(url)
     port = parts.port or (443 if parts.scheme == "https" else 80)
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname  # IPv6 keeps the brackets a URL needs
-    return ServiceCheck(name, host, port, "http", endpoint, scheme=parts.scheme)
+    extra = {"timeout": timeout} if timeout else {}
+    return ServiceCheck(name, host, port, "http", parts.path.rstrip("/") + endpoint, scheme=parts.scheme, **extra)
 
 
 def _build_service_definitions():
@@ -78,7 +78,7 @@ def _build_service_definitions():
         ServiceCheck("Redis Stack", config.vm.redis, config.port.redis, "redis", None, "PONG", 5),
         ServiceCheck("RedisInsight", config.vm.redis, _REDIS_INSIGHT_PORT, "http", "/"),
         ServiceCheck("AI Stack", config.vm.aistack, config.port.aistack, "http", "/health", None, 15),
-        ServiceCheck("Ollama", config.vm.ollama, config.port.ollama, "http", PATH_OLLAMA_TAGS, None, 20),
+        _web_check("Ollama", config.ollama_url, PATH_OLLAMA_TAGS, 20),  # the address clients dial (#18357)
         ServiceCheck("Browser Service", config.vm.browser, config.port.browser, "http", "/health"),  # #19324
     ]
 
@@ -227,16 +227,15 @@ class DeploymentValidator:
         connectivity_tests.append(redis_result)
 
         http_services = [
-            ("AI Stack", config.vm.aistack, config.port.aistack, "/health"),
-            ("NPU Worker", config.vm.npu, config.port.npu, "/health"),
-            # Issue #1214: Ollama on .20 (autobot-llm-gpu)
-            ("Ollama", config.vm.ollama, config.port.ollama, PATH_OLLAMA_TAGS),
-            ("Browser Service", config.vm.browser, config.port.browser, "/health"),  # #19324
+            ("AI Stack", f"http://{config.vm.aistack}:{config.port.aistack}/health"),
+            ("NPU Worker", f"http://{config.vm.npu}:{config.port.npu}/health"),
+            # The address clients dial (#18357): a configured endpoint keeps its scheme and path.
+            ("Ollama", f"{config.ollama_url}{PATH_OLLAMA_TAGS}"),
+            ("Browser Service", f"http://{config.vm.browser}:{config.port.browser}/health"),  # #19324
         ]
 
-        for name, host, port, endpoint in http_services:
-            result = await _test_http_connectivity(name, host, port, endpoint)
-            connectivity_tests.append(result)
+        for name, url in http_services:
+            connectivity_tests.append(await _test_http_connectivity(name, url))
 
         return {"connectivity_tests": connectivity_tests}
 
@@ -314,13 +313,13 @@ def _test_redis_connectivity() -> Dict:
         }
 
 
-async def _test_http_connectivity(name: str, host: str, port: int, endpoint: str) -> Dict:
+async def _test_http_connectivity(name: str, url: str) -> Dict:
     """Test HTTP service connectivity from backend perspective (#1228)."""
     try:
-        url = f"http://{host}:{port}{endpoint}"
+        tls = get_internal_tls_context(url, config.misc.tls_ca_path) if url.startswith("https:") else True
         timeout = aiohttp.ClientTimeout(total=10)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.get(url) as response:
+            async with session.get(url, ssl=tls) as response:
                 if response.status == 200:
                     logger.info("Backend -> %s: HTTP %d", name, response.status)
                     return {

@@ -100,4 +100,10 @@ def control_client(*, admin: bool = True):
         raise HTTPException(status_code=403, detail="Admin access required")
 
     gate = (lambda: True) if admin else refuse
-    return behaviour_client(build_app(control_api.router, BASE, {control_api.check_admin_permission: gate}))
+    return behaviour_client(
+        build_app(
+            control_api.router,
+            BASE,
+            {control_api.check_admin_permission: gate, control_api.require_ws_desktop: lambda: None},
+        )
+    )

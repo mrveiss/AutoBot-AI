@@ -31,3 +31,16 @@ describe('useUserStore.signInCount', () => {
     expect(store.signInCount).toBe(0)
   })
 })
+
+describe('useUserStore.isTokenExpired (#21941)', () => {
+  it('notices that the token ran out after it was asked once', () => {
+    vi.useFakeTimers()
+    setActivePinia(createPinia())
+    const store = useUserStore()
+    store.login({ id: 'u', username: 'u', displayName: 'U', role: 'user' } as UserProfile, { token: 't', expiresIn: 60 })
+    expect(store.isTokenExpired()).toBe(false)
+    vi.advanceTimersByTime(61_000)
+    expect(store.isTokenExpired()).toBe(true)
+    vi.useRealTimers()
+  })
+})

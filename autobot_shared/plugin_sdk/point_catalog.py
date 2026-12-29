@@ -42,10 +42,15 @@ COMPANY_AI_LINE = "company.ai_line"
 #: Pausing the agent a threat names, and the exception that says the company has no such agent.
 SECURITY_AGENT_CONTROLS = "security.agent_controls"
 SECURITY_AGENT_NOT_FOUND = "security.agent_not_found"
+#: ``async (session, org_id, actor_user_id)`` before an organization is deleted, in the same transaction. It raises
+#: ``OrganizationDeletionRefusedError`` to forbid it.
+ORGANIZATION_DELETION = "organization.deletion"
 #: Who may read a code source, and the per-codebase nodes of the knowledge graph.
 KNOWLEDGE_SOURCE_ACCESS = "knowledge.source_access"
 KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"
 KNOWLEDGE_CODE_NODES = "knowledge.graph_code_nodes"
+#: ``async (the caller's organization id, the named one)``: whether the caller may add knowledge for the named one.
+KNOWLEDGE_ORGANIZATION_WRITE = "knowledge.organization_write"
 
 #: Points over the registries that already exist.
 MODEL_PROVIDER = "model.provider"
@@ -111,9 +116,11 @@ _ALL = (
     _module_point(COMPANY_AI_LINE, _EMPTY, function(3), "fails closed when declared and not loadable"),
     _module_point(SECURITY_AGENT_CONTROLS, _REFUSE, class_with("auto_pause_agent")),
     _module_point(SECURITY_AGENT_NOT_FOUND, _REFUSE, exception_type),
+    _module_point(ORGANIZATION_DELETION, _EMPTY, function(3), "refuses when declared and not loadable"),
     _module_point(KNOWLEDGE_SOURCE_ACCESS, _REFUSE, function(2)),
     _module_point(KNOWLEDGE_CODE_COUNT, _EMPTY, function(2)),
     _module_point(KNOWLEDGE_CODE_NODES, _EMPTY, function(2)),
+    _module_point(KNOWLEDGE_ORGANIZATION_WRITE, _REFUSE, function(2)),
     Contract(
         point=MODEL_PROVIDER,
         registry=_PROVIDERS,

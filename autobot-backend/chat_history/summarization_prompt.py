@@ -116,7 +116,9 @@ def chunk_lines(lines: List[str], cap: int) -> List[str]:
 
 def count_turns(messages: List[Dict[str, Any]]) -> int:
     """User turns in *messages* (role/sender ``user``); the message count when none are labelled."""
-    users = sum(1 for m in messages if isinstance(m, dict) and (m.get("role") or m.get("sender")) == "user")
+    users = sum(
+        1 for m in messages if isinstance(m, dict) and (m.get("role") or m.get("sender")) == CategoryDefaults.ROLE_USER
+    )
     return users or len(messages)
 
 

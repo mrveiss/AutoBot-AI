@@ -92,7 +92,7 @@ cd /opt/autobot
 **What this does:**
 1. Creates certificate directory structure
 2. Generates internal Certificate Authority (CA)
-3. Creates service certificates for all 6 hosts
+3. Creates one service certificate per configured host
 4. Configures proper Subject Alternative Names (SAN)
 5. Sets appropriate file permissions
 6. Generates certificate summary report

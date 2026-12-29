@@ -9,12 +9,13 @@ tests cover the single extracted implementation, in particular the atomic
 compare-and-extend that exists so a GC pause cannot produce two leaders.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import fakeredis
 import pytest
 
-from autobot_shared.leader_lease import LeaderLease
+from autobot_shared.leader_lease import LeaderLease, LeaderLeaseLost
 from autobot_shared.redis_utils import COMPARE_AND_PEXPIRE_LUA
 
 
@@ -161,3 +162,111 @@ async def test_refresh_interval_is_shorter_than_the_lease():
 def test_worker_id_defaults_are_unique_per_process():
     a = LeaderLease(key="k")
     assert a.worker_id and "-" in a.worker_id
+
+
+async def _held(redis, **kw) -> LeaderLease:
+    async def _client(**_kw):
+        return redis
+
+    lease = _lease(client_factory=_client, refresh_s=0.02, **kw)
+    assert await lease.hold_or_refresh() is True
+    return lease
+
+
+@pytest.mark.asyncio
+async def test_work_longer_than_the_lease_keeps_it_and_lets_go_of_it_at_the_end():
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    lease = await _held(redis, ttl_ms=1000)
+
+    async def _work():
+        await asyncio.sleep(1.2)
+        return await redis.get("test:leader")
+
+    assert await lease.run_while_held(_work) == "worker-1"
+    assert await redis.get("test:leader") is None
+
+
+@pytest.mark.asyncio
+async def test_work_is_cancelled_when_another_worker_has_the_lease():
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    lease, ended = await _held(redis), []
+
+    async def _work():
+        try:
+            await redis.set("test:leader", "worker-2")
+            await asyncio.Event().wait()
+        finally:
+            ended.append(True)
+
+    with pytest.raises(LeaderLeaseLost):
+        await asyncio.wait_for(lease.run_while_held(_work), timeout=5)
+    assert ended == [True]
+    assert await redis.get("test:leader") == "worker-2"
+
+
+@pytest.mark.asyncio
+async def test_one_renewal_without_an_answer_does_not_end_the_work():
+    redis, asked = AsyncMock(), []
+    redis.set.return_value = True
+    lease = await _held(redis, ttl_ms=5000)
+
+    async def _eval(*_args):
+        asked.append(True)
+        if len(asked) == 1:
+            raise ConnectionError("gone")
+        return 1
+
+    async def _work():
+        while len(asked) < 3:
+            await asyncio.sleep(0.01)
+        return "done"
+
+    redis.eval.side_effect = _eval
+    assert await asyncio.wait_for(lease.run_while_held(_work), timeout=5) == "done"
+
+
+@pytest.mark.asyncio
+async def test_work_is_cancelled_when_redis_stays_silent_for_the_life_of_the_lease():
+    redis = AsyncMock()
+    redis.set.return_value = True
+    lease = await _held(redis, ttl_ms=200)
+    redis.eval.side_effect = ConnectionError("gone")
+    with pytest.raises(LeaderLeaseLost):
+        await asyncio.wait_for(lease.run_while_held(asyncio.Event().wait), timeout=5)
+
+
+async def _never_answers(*_args):
+    await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_work_is_cancelled_when_redis_accepts_the_renewal_and_never_answers():
+    """#24142: the renewal was waited for without a limit, and the work went on after the lease had ended."""
+    redis = AsyncMock()
+    redis.set.return_value = True
+    lease = await _held(redis, ttl_ms=200)
+    redis.eval.side_effect = _never_answers
+    with pytest.raises(LeaderLeaseLost):
+        await asyncio.wait_for(lease.run_while_held(asyncio.Event().wait), timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_the_result_is_not_held_back_by_a_release_without_an_answer():
+    redis = AsyncMock()
+    redis.set.return_value = True
+    lease = await _held(redis, ttl_ms=200)
+    redis.eval.side_effect = _never_answers
+    assert await asyncio.wait_for(lease.run_while_held(AsyncMock(return_value="done")), timeout=5) == "done"
+
+
+@pytest.mark.asyncio
+async def test_the_error_of_the_work_reaches_the_caller_and_the_lease_is_free():
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    lease = await _held(redis)
+
+    async def _work():
+        raise ValueError("no")
+
+    with pytest.raises(ValueError):
+        await lease.run_while_held(_work)
+    assert await redis.get("test:leader") is None

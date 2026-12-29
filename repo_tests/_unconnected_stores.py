@@ -17,6 +17,9 @@ deletion, nothing ever claims them) exemplifies:
   ``xreadgroup``/``xrange``/``xrevrange`` call names the same key anywhere in production code.
   A key is the string literal passed, the literal prefix of an f-string (before the first
   ``{``), or the value of a ``NAME = "..."`` constant the argument names.
+  A read inside a Lua script counts through its helper: where a function runs ``.eval(`` on a script
+  of the same file that makes one of these reads (``redis.call('LMOVE', ...)``), the first argument
+  of each call to that function, by its bare name or on ``self``/``cls``, is a key that is read.
 
 WHAT THIS CANNOT SEE
 --------------------
@@ -27,6 +30,9 @@ WHAT THIS CANNOT SEE
   stored).
 * **A consumer by key prefix scan** (``scan_iter("history:*")`` then read): the key is read, but
   not by a call naming it, so it is reported. It belongs in the baseline or gains a named read.
+* **Other reads through a script**: a script kept in a ``.lua`` file or another module, a helper that
+  is called from another module, and a key passed straight to ``.eval(``. Which of its keys a script
+  reads is not looked at either: the helper's first argument is taken for it.
 * **ORM-mapped tables** (``__tablename__ =`` or ``Table("name"``) are counted as read: the model's
   users are the module detector's business. Tables created by Ansible/SQL outside the
   tracked ``.sql``/``.py`` set.
@@ -36,9 +42,12 @@ WHAT THIS CANNOT SEE
 
 from __future__ import annotations
 
+import ast
 import re
 
 from repo_tests._unconnected_common import Tree, is_production
+
+from tools.lint._parse_cache import parse
 
 _TABLE_RE = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[\"`]?(\w+)[\"`]?\s*\(", re.IGNORECASE)
 _ORM_RE = re.compile(r"(?:__tablename__\s*=|\bTable\(\s*)\s*[\"'](\w+)[\"']")
@@ -56,6 +65,8 @@ _READ = r"lrange|lpop|rpop|blpop|brpop|lmove|blmove|brpoplpush|lindex|xread|xrea
 _CALL = r"\.(?:{ops})\(\s*(?P<arg>f?[\"'][^\"'\n]*[\"']|[\w.]+)"
 _PUSH_RE = re.compile(_CALL.format(ops=_PUSH))
 _READ_RE = re.compile(_CALL.format(ops=_READ))
+#: The same reads as a Lua script makes them.
+_LUA_READ_RE = re.compile(rf"redis\.p?call\(\s*[\"'](?:{_READ})[\"']", re.IGNORECASE)
 _CONST_RE = re.compile(r"^[ \t]*(\w+)\s*(?::[^=\n]+)?=\s*f?[\"']([^\"'\n]+)[\"']", re.MULTILINE)
 _QUEUE_OPS = (".lpush(", ".rpush(", ".xadd(")
 _SQL_SUFFIXES = (".py", ".sh", ".j2")
@@ -111,6 +122,43 @@ def _file_constants(tree: Tree, rel: str, cache: dict[str, dict[str, str]]) -> d
     return cache[rel]
 
 
+def _runs_a_reading_script(function: ast.AST, scripts: set[str]) -> bool:
+    """Whether *function* passes one of *scripts* (names), or the text of such a script, to ``.eval(``."""
+    for call in ast.walk(function):
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "eval":
+            script = call.args[0] if call.args else None
+            if (isinstance(script, ast.Name) and script.id in scripts) or (
+                isinstance(script, ast.Constant) and _LUA_READ_RE.search(str(script.value))
+            ):
+                return True
+    return False
+
+
+def _called_here(call: ast.Call) -> str | None:
+    """The name of a function that *call* finds in its own file: bare, or on ``self``/``cls``."""
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        return func.attr if isinstance(func.value, ast.Name) and func.value.id in ("self", "cls") else None
+    return func.id if isinstance(func, ast.Name) else None
+
+
+def _keys_read_by_script(source: str, constants: dict[str, str]) -> set[str]:
+    """The keys handed as first argument to a helper of the same file that runs a reading Lua script."""
+    nodes = list(ast.walk(parse(source)))
+    scripts = {
+        target.id
+        for node in nodes
+        if isinstance(node, ast.Assign) and _LUA_READ_RE.search(ast.get_source_segment(source, node.value) or "")
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    functions = [node for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    helpers = {function.name for function in functions if _runs_a_reading_script(function, scripts)}
+    given = [n.args[0] for n in nodes if isinstance(n, ast.Call) and n.args and _called_here(n) in helpers]
+    plain = [a for a in given if isinstance(a, (ast.Constant, ast.JoinedStr, ast.Name, ast.Attribute))]
+    return {key for a in plain if (key := _key(ast.unparse(a), constants))}
+
+
 def queue_keys(tree: Tree) -> tuple[dict[str, str], set[str], int]:
     """``({pushed key: first producing file}, read keys, producer calls whose key is not resolvable)``.
 
@@ -123,6 +171,8 @@ def queue_keys(tree: Tree) -> tuple[dict[str, str], set[str], int]:
     unresolved = 0
     for rel in tree.select(".py"):
         text = tree.text(rel)
+        if _LUA_READ_RE.search(text):
+            read |= _keys_read_by_script(text, _file_constants(tree, rel, cache))
         judged = rel.startswith(_STORE_PREFIXES) and any(op in text for op in _QUEUE_OPS)
         pushes = _PUSH_RE.finditer(text) if judged else ()
         for kind, matches in ((True, pushes), (False, _READ_RE.finditer(text))):

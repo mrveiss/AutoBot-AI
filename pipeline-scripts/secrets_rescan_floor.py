@@ -100,7 +100,12 @@ from typing import Sequence
 #: 918 counted 2026-12-26 against 918 committed. DOWN from 919 because #23926 changed the test in
 #: test_backend_db_credential_source_12883.py that held a `Base64 High Entropy String` finding. No other
 #: entry moved.
-FLOOR = 918
+#:
+#: 917 counted 2026-12-28 against 917 committed. DOWN from 918 because #14042 changed the line in
+#: autobot-backend/services/provider_key_vault.py that held a `Secret Keyword` finding. No other entry moved.
+#: 916 counted 2026-12-28 against 916 committed. DOWN from 917 because #24065 moved the kind of secret that
+#: autobot-backend/llm_shared/provider_auth.py spelled out into an enum, which the keyword detector passes over.
+FLOOR = 916
 
 
 def count_findings(baseline: object) -> int:

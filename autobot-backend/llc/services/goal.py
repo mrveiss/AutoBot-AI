@@ -17,6 +17,7 @@ from autobot_shared.after_commit import defer_until_commit
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 
+from ..company_scope import belongs_to_company
 from ..models.goal import GoalLevel, GoalStatus, LLCGoal
 from .actor import resolve_actor
 from .base import LLCServiceBase
@@ -121,7 +122,7 @@ class GoalService(LLCServiceBase):
             # does. Without this, a caller could root a goal of their own company
             # under another company's goal and read that company's titles back
             # through the ancestry walk.
-            if str(parent.company_id) != str(company_id):
+            if not belongs_to_company(parent, company_id):
                 raise HTTPException(
                     status_code=400,
                     detail="Parent goal belongs to a different company",
@@ -204,7 +205,7 @@ class GoalService(LLCServiceBase):
                 if parent is None:
                     raise HTTPException(status_code=404, detail="Parent goal not found")
                 # Fix #1: Reject cross-tenant parent assignment
-                if parent.company_id != goal.company_id:
+                if not belongs_to_company(parent, goal.company_id):
                     raise HTTPException(
                         status_code=400,
                         detail="Parent goal belongs to a different company",
@@ -267,42 +268,19 @@ class GoalService(LLCServiceBase):
 
     # ----------------------------------------------------------- Traversal
 
-    async def get_ancestors(
-        self, session: AsyncSession, goal_id: uuid.UUID, *, company_id: Optional[str] = None
-    ) -> List[LLCGoal]:
+    async def get_ancestors(self, session: AsyncSession, goal_id: uuid.UUID, *, company_id: str) -> List[LLCGoal]:
         """Walk parent chain from goal_id up to the root (exclusive of goal_id).
 
-        #13704: when *company_id* is given the walk **stops** at the first
+        #13704: the walk **stops** at the first
         ancestor owned by another company rather than continuing through it.
         Scoping only the leaf is not enough — a cross-company parent edge makes
         the chain itself the leak, and such an edge was creatable until the
         guard added to :meth:`create` in the same change.
         """
-        # #15930: when `company_id` is omitted the walk is scoped to the STARTING
-        # GOAL's own company -- not the caller's org, and the distinction is the
-        # whole point. An optional tenant scope is off by default, so the
-        # ancestors route, which authorises the leaf and then called this with no
-        # company, got the unscoped walk the docstring above warns about.
-        #
-        # CALLERS SHOULD OMIT IT. `goals.py` passing `str(ctx.org_id)` was the
-        # first form of this fix and was wrong: `_get_authorized_goal` exempts
-        # platform admins, so an admin legitimately holds a goal whose company is
-        # not their org, and the passed scope stopped the walk at step one and
-        # returned an empty chain. The derived scope is right for both -- for a
-        # normal caller the goal's company IS `ctx.org_id`.
-        #
-        # The parameter's meaning inverted here: before this default existed,
-        # omitting it was the bug; after, supplying it is. It remains only for
-        # `get_goal_ancestry_for_work_item`, whose separate ENTRY check asks a
-        # different question -- "is this goal the caller's?" -- which deriving
-        # from the goal would turn into a tautology.
+        # #15930, #15989: *company_id* is the STARTING GOAL's own company, not always the caller's org: a platform
+        # admin may hold a goal of another company, and passing their org stopped the walk at step one.
         ancestors: List[LLCGoal] = []
         current_id: Optional[uuid.UUID] = goal_id
-        if company_id is None:
-            start = await self.get(session, goal_id)
-            if start is None:
-                return []
-            company_id = str(start.company_id)
         visited: set = set()
         while current_id is not None:
             if current_id in visited:
@@ -312,7 +290,7 @@ class GoalService(LLCServiceBase):
             goal = await self.get(session, current_id)
             if goal is None:
                 break
-            if company_id is not None and str(goal.company_id) != str(company_id):
+            if not belongs_to_company(goal, company_id):
                 logger.warning(
                     "Stopping goal ancestry walk at %s: ancestor belongs to another company (#13704)",
                     current_id,
@@ -328,7 +306,7 @@ class GoalService(LLCServiceBase):
         session: AsyncSession,
         goal_id: uuid.UUID,
         *,
-        company_id: Optional[str] = None,
+        company_id: str,
     ) -> List[dict]:
         """Return root-first goal ancestry chain for a goal_id (GH#6469).
 
@@ -345,7 +323,7 @@ class GoalService(LLCServiceBase):
         goal = await self.get(session, goal_id)
         if goal is None:
             return []
-        if company_id is not None and str(goal.company_id) != str(company_id):
+        if not belongs_to_company(goal, company_id):
             logger.warning(
                 "Refusing cross-company goal ancestry: goal=%s belongs to another company (#13704)",
                 goal_id,

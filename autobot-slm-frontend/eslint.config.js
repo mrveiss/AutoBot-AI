@@ -47,15 +47,25 @@ const NO_RAW_TRANSPORT = [
   },
 ]
 
-/** Files that legitimately own a raw transport, plus the tests that stub one. */
+// #21933: `key in obj` also matches what every object inherits, so a key from the server named "constructor" or
+// "toString" passes for a known one. A literal on the left (`'code' in error`) narrows a type and stays allowed.
+const OWN_KEYS_ONLY = [
+  {
+    selector: "BinaryExpression[operator='in'][left.type!='Literal'][left.type!='PrivateIdentifier']",
+    message:
+      '`key in obj` also matches inherited names such as "constructor". Use Object.prototype.hasOwnProperty.call(obj, key) (#21933).',
+  },
+]
+
+/** Files that legitimately own a raw transport. */
 const TRANSPORT_OWNERS = [
   'src/utils/ApiClient.ts',
   'src/utils/slmApiCompat.ts',
   'src/composables/useAutobotApi.ts',
-  '**/*.test.ts',
-  '**/*.spec.ts',
-  '**/__tests__/**',
 ]
+
+/** Tests stub the transport and look keys up in their own fixtures. */
+const TESTS = ['**/*.test.ts', '**/*.spec.ts', '**/__tests__/**']
 
 export default tseslint.config(
   {
@@ -92,12 +102,20 @@ export default tseslint.config(
     name: 'app/no-raw-transport',
     files: ['src/**/*.{ts,tsx,vue}'],
     rules: {
-      'no-restricted-syntax': ['error', ...NO_RAW_TRANSPORT],
+      'no-restricted-syntax': ['error', ...NO_RAW_TRANSPORT, ...OWN_KEYS_ONLY],
+      'vue/no-restricted-syntax': ['error', ...OWN_KEYS_ONLY],
     },
   },
   {
     name: 'app/no-raw-transport-owners',
     files: TRANSPORT_OWNERS,
+    rules: {
+      'no-restricted-syntax': ['error', ...OWN_KEYS_ONLY],
+    },
+  },
+  {
+    name: 'app/tests',
+    files: TESTS,
     rules: {
       'no-restricted-syntax': 'off',
     },

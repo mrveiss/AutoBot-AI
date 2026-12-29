@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 
 import aiohttp
 
-from agents.classification_agent import TaskClassificationResult
+from agents.classification_agent import TaskClassificationResult, default_agents_for_complexity
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
@@ -466,12 +466,7 @@ Respond with valid JSON:
 
         return agents or ["orchestrator"]
 
-    def _default_agents_for_complexity(self, complexity: TaskComplexity) -> List[str]:
-        """Return default agents for complexity level."""
-        if complexity == TaskComplexity.SIMPLE:
-            return ["chat_responder", "kb_librarian"]
-        else:
-            return ["kb_librarian", "research_agent", "system_commands", "orchestrator"]
+    _default_agents_for_complexity = staticmethod(default_agents_for_complexity)
 
     def _default_steps_for_complexity(self, complexity: TaskComplexity) -> int:
         """Return default step count for complexity level."""

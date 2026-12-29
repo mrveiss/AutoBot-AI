@@ -144,6 +144,7 @@
       @close="detailItem = null"
       @updated="onItemUpdated"
     />
+    <HandoffModal v-if="reviewDialog" v-bind="reviewDialog" />
   </div>
 </template>
 
@@ -155,6 +156,8 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import WorkItemDetail from './WorkItemDetail.vue'
 import { moveFailureText } from './boardMoveRefusal'
+import HandoffModal from '@/components/llc/HandoffModal.vue'
+import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
 import { useLiveEvents } from '@/composables/useLiveEvents'
 import { useI18n } from 'vue-i18n'
@@ -170,14 +173,6 @@ const boardId = computed(() => route.params.boardId as string)
 
 import type { BoardCard, WorkItem, WorkItemSummary } from './workItemTypes'
 
-interface BoardColumn {
-  id: string
-  // GH#13993: the board endpoint (`_board_response` in llc/api/boards.py) emits
-  // `name`, never `title`. The old `title` field rendered a blank header on
-  // every column.
-  name: string
-  wip_limit: number | null
-}
 
 const columns = ref<BoardColumn[]>([])
 const items = ref<BoardCard[]>([])
@@ -190,6 +185,7 @@ const detailLoading = ref(false)
 const detailError = ref<string | null>(null)
 const draggedItem = ref<BoardCard | null>(null)
 const swimlaneEnabled = ref(false)
+const { reviewDialog, takeReviewDrop } = useReviewDrop(companyId, fetchBoard, message => (moveError.value = message))
 
 function itemsByColumn(colId: string) {
   return items.value.filter(i => i.column_id === colId)
@@ -281,9 +277,11 @@ async function onDrop(colId: string) {
   if (!draggedItem.value || draggedItem.value.column_id === colId || isMoving(draggedItem.value.id)) return
   const item = draggedItem.value
   draggedItem.value = null
+  moveError.value = null
+  const target = columns.value.find(c => c.id === colId)
+  if (takeReviewDrop(target, item.id, itemsByColumn(colId).length)) return // #21645
   const prevCol = item.column_id
   item.column_id = colId
-  moveError.value = null
   liveMovedIds.delete(item.id)
   setMoving(item.id, true)
   try {

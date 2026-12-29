@@ -9,7 +9,12 @@
   button's accessible name is the caller's translated `dismissLabel`.
 
   error/critical announce assertively (role=alert); the rest politely
-  (role=status). Dismissing hides the alert AND emits `dismiss`, so a caller
+  (role=status). A live region is announced when something changes inside it, and
+  callers mount this one with its text already set. So each time it appears, its
+  content is kept out of the accessibility tree for a moment and shown once the
+  empty region is there (#23085). A region elsewhere on the page would not do: inside an
+  open dialog (`aria-modal`) screen readers may ignore everything outside it.
+  Dismissing hides the alert AND emits `dismiss`, so a caller
   that clears its own ref works as well as one that does not.
 -->
 <script setup lang="ts">
@@ -30,7 +35,7 @@ export interface BaseAlertProps {
   dismissible?: boolean
   dismissLabel?: string
   bordered?: boolean
-  /** Milliseconds until the alert dismisses itself; 0 keeps it. */
+  /** Milliseconds for which the content is shown before the alert dismisses itself; 0 keeps it. */
   autoDismiss?: number
 }
 
@@ -58,17 +63,34 @@ const ICON_PATHS: Record<AlertVariant, string> = {
 }
 const CLOSE_PATH = 'M6 18L18 6M6 6l12 12'
 
+/** How long the live region stands empty, so that it is known before its content is shown. */
+const REGION_SETTLE_MS = 100
+
 const dismissed = ref(false)
+const settling = ref(true)
 let timer: ReturnType<typeof setTimeout> | undefined
+let settleTimer: ReturnType<typeof setTimeout> | undefined
 
 function clearTimer(): void {
   if (timer !== undefined) clearTimeout(timer)
   timer = undefined
 }
 
+/** The delay counts from the moment the content is shown, so while it is withheld settleRegion() starts it later. */
 function startTimer(): void {
   clearTimer()
+  if (settling.value) return
   timer = props.autoDismiss > 0 ? setTimeout(dismiss, props.autoDismiss) : undefined
+}
+
+/** The region was just inserted: withhold its content until the region is known, so that showing it is a change. */
+function settleRegion(): void {
+  clearTimeout(settleTimer)
+  settling.value = true
+  settleTimer = setTimeout(() => {
+    settling.value = false
+    startTimer()
+  }, REGION_SETTLE_MS)
 }
 
 // A new message is a new alert: it shows again after an earlier dismissal and gets
@@ -76,6 +98,7 @@ function startTimer(): void {
 watch(
   () => props.message,
   () => {
+    if (dismissed.value) settleRegion() // shown again, so the region is a new one
     dismissed.value = false
     startTimer()
   },
@@ -96,14 +119,19 @@ const assertive = computed(() => props.variant === 'error' || props.variant === 
 const iconPath = computed(() => ICON_PATHS[props.variant] ?? ICON_PATHS.info)
 
 function dismiss(): void {
-  clearTimer() // a manual dismissal must not be followed by the timer's second `dismiss`
+  // a manual dismissal must not be followed by the timer's second `dismiss`, also not while settling
+  clearTimeout(settleTimer)
+  clearTimer()
   dismissed.value = true
   emit('dismiss')
 }
 
-onMounted(startTimer)
+onMounted(settleRegion)
 
-onBeforeUnmount(clearTimer)
+onBeforeUnmount(() => {
+  clearTimeout(settleTimer)
+  clearTimer()
+})
 </script>
 
 <template>
@@ -113,7 +141,7 @@ onBeforeUnmount(clearTimer)
       'aui-alert',
       `aui-alert--${variant}`,
       `aui-alert--${size}`,
-      { 'aui-alert--bordered': bordered },
+      { 'aui-alert--bordered': bordered, 'aui-alert--settling': settling },
     ]"
     :role="assertive ? 'alert' : 'status'"
     :aria-live="assertive ? 'assertive' : 'polite'"
@@ -191,6 +219,12 @@ onBeforeUnmount(clearTimer)
 .aui-alert--bordered {
   border-color: color-mix(in srgb, var(--aui-alert-color) 40%, transparent);
   border-inline-start: 4px solid var(--aui-alert-color);
+}
+
+/* Keeps its place on screen, but stays out of the accessibility tree: text, icon and buttons, so that no reader
+   announces the buttons alone. */
+.aui-alert--settling > * {
+  visibility: hidden;
 }
 
 .aui-alert__icon {

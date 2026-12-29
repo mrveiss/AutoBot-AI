@@ -418,7 +418,7 @@ onUnmounted(() => {
 
 .btn-clear:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Options */
@@ -471,7 +471,7 @@ onUnmounted(() => {
   background: var(--color-error-bg);
   border: 1px solid var(--color-error-border, var(--color-error));
   border-radius: var(--radius-lg);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

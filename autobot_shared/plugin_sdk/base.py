@@ -48,7 +48,7 @@ _SEMVER_PATTERN = re.compile(
 BASE_PACKAGE = "base"
 #: The version of the plugin SDK's contract with packages, not the product's release number.
 BASE_CONTRACT_VERSION = "1.0"
-_CONTRACT_PATTERN = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+_CONTRACT_PATTERN = re.compile(r"^(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})$")  # short enough for int() to always read
 
 
 def version_refusal(wanted: str, offered: str, contract: str) -> str | None:
@@ -247,7 +247,7 @@ class PluginManifest(BaseModel):
     def validate_base_version(cls, v: str | None) -> str | None:
         """'MAJOR.MINOR', or nothing."""
         if v is not None and not _CONTRACT_PATTERN.match(v):
-            raise ValueError("base_version must be 'MAJOR.MINOR'")
+            raise ValueError("base_version must be 'MAJOR.MINOR', each at most four digits")
         return v
 
     @model_validator(mode="after")

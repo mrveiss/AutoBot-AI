@@ -8,7 +8,7 @@
 // permission, role and onboarding gates must still run on that restored session;
 // a bare `return` after the restore skipped all of them (fail open).
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 const meResponse = vi.hoisted(() => ({ role: 'operator', presetApplied: true }))
@@ -28,6 +28,7 @@ vi.mock('@/utils/fetchWithAuth', () => ({
 }))
 
 import router from '@/router'
+import { useUserStore, type UserProfile } from '@/stores/useUserStore'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
 async function visitAs(role: string, path: string, presetApplied = true): Promise<string> {
@@ -66,5 +67,40 @@ describe('router.beforeEach on a session restored from the backend (#19833)', { 
       String(u).includes('/api/onboarding/status'),
     )
     expect(statusCalls.length).toBeLessThanOrEqual(1)
+  })
+})
+
+describe('router.beforeEach on the login page (#21941)', { timeout: 60_000 }, () => {
+  const alice = { id: 'u', username: 'alice', displayName: 'Alice', role: 'user' } as UserProfile
+
+  /** Alice signs in for a minute and stands on the home page. */
+  beforeEach(async () => {
+    localStorage.clear()
+    sessionStorage.clear()
+    setActivePinia(createPinia())
+    vi.useFakeTimers({ toFake: ['Date'] })
+    meResponse.presetApplied = true
+    useUserStore().login(alice, { token: 't', expiresIn: 60 })
+    await router.push('/home').catch(() => undefined)
+    expect(router.currentRoute.value.path).toBe('/home')
+  }, 60_000) // loads the home page's components, as the timeout above allows for
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each(['/login', '/login?redirect=https%3A%2F%2Fevil.example', '/login?redirect=%2F%2Fevil.example'])(
+    'sends a person who is signed in from %s to the home page',
+    async (address) => {
+      await router.push(address).catch(() => undefined)
+      expect(router.currentRoute.value.fullPath).toBe('/home')
+      expect(useUserStore().isAuthenticated).toBe(true)
+    },
+  )
+
+  it('opens for a person whose token ran out while the page was open, and ends that session', async () => {
+    vi.setSystemTime(Date.now() + 61_000)
+    await router.push('/login').catch(() => undefined)
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(useUserStore().isAuthenticated).toBe(false)
   })
 })
