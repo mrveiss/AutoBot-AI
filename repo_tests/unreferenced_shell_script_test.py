@@ -34,6 +34,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 SCRIPT_DIR = "autobot-infrastructure/shared/scripts"
@@ -87,7 +88,7 @@ def _git(*args: str) -> list[str]:
 
 def tracked_scripts() -> list[str]:
     """Every tracked ``.sh`` under the infrastructure script tree."""
-    return sorted(path for path in _git("ls-files") if path.startswith(f"{SCRIPT_DIR}/") and path.endswith(".sh"))
+    return sorted(tracked_paths(REPO_ROOT, f"{SCRIPT_DIR}/*.sh"))
 
 
 def _files_mentioning(names: list[str]) -> list[str]:
@@ -152,7 +153,7 @@ class TestOwnBookkeepingIsNotAReference:
 
     def test_bookkeeping_files_are_tracked(self):
         """Untracked bookkeeping is invisible to git grep and the scan changes answer."""
-        tracked = set(_git("ls-files"))
+        tracked = set(tracked_paths(REPO_ROOT))
         missing = sorted(NOT_A_REFERENCE - tracked)
         assert not missing, (
             "these are not tracked, so git grep cannot see them and this guard would "

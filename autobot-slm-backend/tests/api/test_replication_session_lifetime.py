@@ -20,9 +20,8 @@ the job's session must not be the request's. Both tests assert that directly.
 
 Own file rather than an addition to ``test_slm_endpoints.py``: that module
 sits exactly on the 600-line limit the Python file-size ratchet enforces
-(#14236), so it cannot grow. It carries a near-identical real-module harness;
-the duplication is the ratchet's price, and ``test_nodes_list_timeout.py``
-already carries a third copy.
+(#14236), so it cannot grow. The real-module swap itself is shared
+(``_real_orm_import.py``, #15666); only the replication harness lives here.
 """
 
 from __future__ import annotations
@@ -36,38 +35,14 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from _real_orm_import import build_real_modules
+from _real_orm_import import build_real_modules, load_real_module, real_modules_swapped
 
 _SLM_ROOT = Path(__file__).resolve().parents[2]
 if str(_SLM_ROOT) not in sys.path:
     sys.path.insert(0, str(_SLM_ROOT))
 
 
-def _load_real_module(name: str, path: Path):
-    """Exec *path* under canonical *name* (registered so relative imports work)."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    sys.modules[name] = module
-    spec.loader.exec_module(module)  # type: ignore[union-attr]
-    return module
-
-
 _REAL_MODULES = build_real_modules(("models.database", "models.schemas"))
-
-
-@contextlib.contextmanager
-def _real_modules_swapped():
-    """Temporarily put the real sqlalchemy/models modules into sys.modules."""
-    saved = {name: sys.modules.get(name) for name in _REAL_MODULES}
-    sys.modules.update(_REAL_MODULES)
-    try:
-        yield
-    finally:
-        for name, mod in saved.items():
-            if mod is not None:
-                sys.modules[name] = mod
-            else:
-                sys.modules.pop(name, None)
 
 
 def _load_router_and_job_seam():
@@ -93,9 +68,9 @@ def _load_router_and_job_seam():
     saved_ansible_dir = settings.ansible_dir
     settings.ansible_dir = str(Path(tempfile.gettempdir()) / "autobot-slm-test-ansible")
     try:
-        with _real_modules_swapped():
-            _load_real_module("services.replication", _SLM_ROOT / "services" / "replication.py")
-            jobs = _load_real_module("services.replication_jobs", _SLM_ROOT / "services" / "replication_jobs.py")
+        with real_modules_swapped(_REAL_MODULES):
+            load_real_module("services.replication", _SLM_ROOT / "services" / "replication.py")
+            jobs = load_real_module("services.replication_jobs", _SLM_ROOT / "services" / "replication_jobs.py")
             sys.modules.pop("api.stateful", None)
             return importlib.import_module("api.stateful"), jobs
     finally:
@@ -118,7 +93,7 @@ Replication = _db_models.Replication
 ReplicationStatus = _db_models.ReplicationStatus
 ReplicationCreate = _schemas.ReplicationCreate
 
-with _real_modules_swapped():
+with real_modules_swapped(_REAL_MODULES):
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -183,7 +158,7 @@ class _JobSessionFactory:
 @pytest.fixture
 async def replication_env():
     """Real engine + a request-scoped session proxy + a job session factory."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         engine = create_async_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
             "sqlite+aiosqlite:///:memory:"
         )

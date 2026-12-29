@@ -56,13 +56,16 @@ from api.vnc_host_actions import run_on_host
 from api.vnc_host_target import resolve_host_id
 from api.vnc_start_checks import VNC_SERVER_PROGRAM, WEBSOCKIFY_PROGRAM, vnc_start_refusal
 from auth_middleware import check_admin_permission, get_current_user
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import config
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.temp_files import temporary_file_path
 from constants.network_constants import NetworkConstants
 from constants.threshold_constants import TimingConstants
+from utils.command_utils import execute_command_sync
 
 logger = get_logger(__name__)
 
@@ -71,6 +74,7 @@ router = APIRouter()
 # Global connection settings storage (in-memory for now)
 _connection_settings: Dict[str, ConnectionSettings] = {}
 _settings_lock = asyncio.Lock()
+_vnc_start_lock = asyncio.Lock()  # one start or restart at a time in this process (#24120)
 
 
 def _launch_websockify() -> None:
@@ -109,7 +113,7 @@ def start_vnc_server() -> Dict[str, str]:
         return refusal
 
     try:
-        result = subprocess.run(  # nosec B603 B607  # fixed argv, no user input
+        result = execute_command_sync(
             [
                 VNC_SERVER_PROGRAM,
                 NetworkConstants.DESKTOP_DISPLAY,
@@ -124,26 +128,30 @@ def start_vnc_server() -> Dict[str, str]:
                 "-depth",
                 "24",
             ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
             timeout=10,
+            raw_output=True,
         )
-
-        if result.returncode != 0:
-            return {
-                "status": "error",
-                "message": f"VNC server failed to start: {result.stderr}",
-            }
+        if result.status == "timeout":
+            return {"status": "error", "message": "VNC server start timeout"}
+        if result.error_type:
+            logger.error("Error starting VNC server: %s", result.stderr)
+            return {"status": "error", "message": "Operation failed"}
+        if result.return_code != 0:
+            logger.error("VNC server failed to start (exit %s): %s", result.return_code, safe_log_text(result.stderr))
+            return {"status": "error", "message": "VNC server failed to start; the log says why."}
 
         _launch_websockify()
         return {"status": "started", "message": "VNC server started successfully"}
 
-    except subprocess.TimeoutExpired:
-        return {"status": "error", "message": "VNC server start timeout"}
     except Exception as e:
         logger.error("Error starting VNC server: %s", e)
         return {"status": "error", "message": "Operation failed"}
+
+
+async def _run_stop_command(*argv: str) -> None:
+    """Run a stop command for at most 5 seconds; one that takes longer is killed and reaped."""
+    proc = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    await communicate_or_kill(proc, timeout=5)
 
 
 @router.get("/status", response_model=VncRunningResponse)
@@ -174,11 +182,12 @@ async def ensure_vnc_running(
     Returns:
         {"status": "running|started|error", "message": "..."}
     """
-    if await asyncio.to_thread(is_vnc_running):
-        return {"status": "running", "message": "VNC server already running"}
+    async with _vnc_start_lock:
+        if await asyncio.to_thread(is_vnc_running):
+            return {"status": "running", "message": "VNC server already running"}
 
-    logger.info("VNC server not running, starting...")
-    return start_vnc_server()
+        logger.info("VNC server not running, starting...")
+        return await finish_through_cancel(asyncio.to_thread(start_vnc_server), name="vnc-server-start")
 
 
 @router.post("/restart", response_model=VncStatusMessageResponse)
@@ -196,43 +205,19 @@ async def restart_vnc_server(
     if refusal := await asyncio.to_thread(vnc_start_refusal):  # before the kill: the running desktop stays
         return refusal
     try:
-        # Issue #379: Kill VNC server and websockify in parallel
-        async def kill_vnc():
-            """Kill VNC server with timeout handling."""
-            proc = await asyncio.create_subprocess_exec(
-                VNC_SERVER_PROGRAM,
-                "-kill",
-                NetworkConstants.DESKTOP_DISPLAY,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+        async with _vnc_start_lock:  # no other start between this stop and this start
+            # Issue #379: Kill VNC server and websockify in parallel
+            await asyncio.gather(
+                _run_stop_command(VNC_SERVER_PROGRAM, "-kill", NetworkConstants.DESKTOP_DISPLAY),
+                _run_stop_command("pkill", "-9", "websockify"),
+                return_exceptions=True,
             )
-            try:
-                await asyncio.wait_for(proc.communicate(), timeout=5)
-            except asyncio.TimeoutError:
-                await kill_and_reap(proc, bounded=True)
 
-        async def kill_websockify():
-            """Kill websockify with timeout handling."""
-            proc = await asyncio.create_subprocess_exec(
-                "pkill",
-                "-9",
-                "websockify",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            try:
-                await asyncio.wait_for(proc.communicate(), timeout=5)
-            except asyncio.TimeoutError:
-                await kill_and_reap(proc, bounded=True)
+            # Wait a moment for cleanup (async to not block event loop)
+            await asyncio.sleep(TimingConstants.STANDARD_DELAY)
 
-        # Run both kill operations in parallel
-        await asyncio.gather(kill_vnc(), kill_websockify(), return_exceptions=True)
-
-        # Wait a moment for cleanup (async to not block event loop)
-        await asyncio.sleep(TimingConstants.STANDARD_DELAY)
-
-        # Start fresh
-        return start_vnc_server()
+            # Start fresh
+            return await finish_through_cancel(asyncio.to_thread(start_vnc_server), name="vnc-server-start")
 
     except Exception as e:
         logger.error("Error restarting VNC server: %s", e)
@@ -286,26 +271,24 @@ def _run_xdotool_cmd(args: list[str], timeout: int = 5) -> Dict[str, str]:
                 "message": "Argument contains disallowed characters",
             }
         sanitized.append(s)
-    try:
-        result = subprocess.run(  # nosec B603 B607
-            ["/usr/bin/xdotool"] + sanitized,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=timeout,
-            shell=False,
-            env={"DISPLAY": NetworkConstants.DESKTOP_DISPLAY},
-        )
-        if result.returncode != 0:
-            return {"status": "error", "message": result.stderr or "Command failed"}
-        return {"status": "success", "message": "Action completed"}
-    except subprocess.TimeoutExpired:
+    result = execute_command_sync(
+        ["/usr/bin/xdotool"] + sanitized,
+        timeout=timeout,
+        env={"DISPLAY": NetworkConstants.DESKTOP_DISPLAY},
+        env_replace=True,
+        raw_output=True,
+        redact_errors=True,
+    )
+    if result.status == "timeout":
         return {"status": "error", "message": "Command timeout"}
-    except FileNotFoundError:
+    if result.error_type == "FileNotFoundError":
         return {"status": "error", "message": "xdotool not installed"}
-    except Exception as e:
-        logger.error("Error running xdotool: %s", e)
+    if result.error_type:
+        logger.error("Error running xdotool: %s", result.stderr)
         return {"status": "error", "message": "Internal server error"}
+    if result.return_code != 0:
+        return {"status": "error", "message": result.stderr or "Command failed"}
+    return {"status": "success", "message": "Action completed"}
 
 
 def _muted_result() -> Dict[str, object]:

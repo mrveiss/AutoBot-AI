@@ -12,102 +12,39 @@ assert against inert mock chains instead of the real ORM/schema contracts
 swaps in the REAL sqlalchemy + models modules at import time, binds what it
 needs, then restores the stubs so sibling test files are unaffected.  The
 swap is re-activated around runtime work (in-memory engine creation,
-``api.nodes`` import) via ``_real_modules_swapped()`` — SQLAlchemy lazy-loads
+``api.nodes`` import) via ``real_modules_swapped`` — SQLAlchemy lazy-loads
 dialect machinery through ``sys.modules`` at ``create_engine()`` time, which
 would otherwise resolve into the restored MagicMock stubs.
 """
 
-import contextlib
 import importlib
-import importlib.util
 import sys
 from pathlib import Path
 
 import pytest
 
-_SLM_ROOT = Path(__file__).parent.parent.parent
-if str(_SLM_ROOT) not in sys.path:
-    sys.path.insert(0, str(_SLM_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+from _real_orm_import import build_real_modules, real_modules_swapped  # noqa: E402
 
-_SQLALCHEMY_MODULES = ("sqlalchemy", "sqlalchemy.ext", "sqlalchemy.ext.asyncio", "sqlalchemy.orm")
+_REAL_MODULES = build_real_modules(("models.database", "models.schemas"))
+_real_md = _REAL_MODULES["models.database"]
+_real_ms = _REAL_MODULES["models.schemas"]
 
+Base = _real_md.Base
+CodeStatus = _real_md.CodeStatus
+Node = _real_md.Node
+HeartbeatRequest = _real_ms.HeartbeatRequest
+HeartbeatResponse = _real_ms.HeartbeatResponse
 
-def _load_real_module(name: str, path: Path):
-    """Exec *path* under canonical *name* (registered so relative imports work)."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    sys.modules[name] = module
-    spec.loader.exec_module(module)  # type: ignore[union-attr]
-    return module
-
-
-def _is_sqlalchemy_key(name: str) -> bool:
-    return name == "sqlalchemy" or name.startswith("sqlalchemy.")
-
-
-# Snapshot and clear EVERY sqlalchemy* key, not just the four the root
-# conftest stubs: earlier-collected test files (tests/api/test_scim.py, …)
-# leave extra child stubs such as ``sqlalchemy.exc`` in sys.modules, and a
-# single cached MagicMock child poisons the real package import (relative
-# imports inside sqlalchemy resolve through sys.modules).
-_orig_modules = {name: mod for name, mod in sys.modules.items() if _is_sqlalchemy_key(name)}
-_orig_modules.update({name: sys.modules.get(name) for name in ("models.database", "models.schemas")})
-for _name in [name for name in sys.modules if _is_sqlalchemy_key(name)]:
-    del sys.modules[_name]
-try:
-    for _name in _SQLALCHEMY_MODULES:
-        importlib.import_module(_name)
-    # The sqlite dialect is resolved lazily at create_engine() time; import it
-    # now while the real package tree is intact so the fixture below works at
-    # test runtime regardless of later sys.modules state.
-    importlib.import_module("sqlalchemy.dialects.sqlite")
-
+with real_modules_swapped(_REAL_MODULES):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
-
-    _real_md = _load_real_module("models.database", _SLM_ROOT / "models" / "database.py")
-    _real_ms = _load_real_module("models.schemas", _SLM_ROOT / "models" / "schemas.py")
-
-    Base = _real_md.Base
-    CodeStatus = _real_md.CodeStatus
-    Node = _real_md.Node
-    HeartbeatRequest = _real_ms.HeartbeatRequest
-    HeartbeatResponse = _real_ms.HeartbeatResponse
-
-    _REAL_MODULES = {
-        **{name: mod for name, mod in sys.modules.items() if _is_sqlalchemy_key(name)},
-        "models.database": _real_md,
-        "models.schemas": _real_ms,
-    }
-finally:
-    for _name in [name for name in sys.modules if _is_sqlalchemy_key(name)]:
-        del sys.modules[_name]
-    for _name, _mod in _orig_modules.items():
-        if _mod is not None:
-            sys.modules[_name] = _mod
-        else:
-            sys.modules.pop(_name, None)
-
-
-@contextlib.contextmanager
-def _real_modules_swapped():
-    """Temporarily put the real sqlalchemy/models modules back into sys.modules."""
-    saved = {name: sys.modules.get(name) for name in _REAL_MODULES}
-    sys.modules.update(_REAL_MODULES)
-    try:
-        yield
-    finally:
-        for name, mod in saved.items():
-            if mod is not None:
-                sys.modules[name] = mod
-            else:
-                sys.modules.pop(name, None)
 
 
 @pytest.fixture(scope="function")
 def slm_db_session():
     """Create an in-memory SQLite database for SLM models."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         engine = create_engine(  # canonical: ignore py-adhoc-db-engine (test-local engine)
             "sqlite:///:memory:", echo=False
         )  # canonical: ignore py-adhoc-db-engine (test-local engine)
@@ -363,7 +300,7 @@ class TestHasFailedAutobotService:
         scope; import it inside the real-module swap so those resolve to the
         real packages instead of the root-conftest MagicMock stubs (#11737).
         """
-        with _real_modules_swapped():
+        with real_modules_swapped(_REAL_MODULES):
             try:
                 module = importlib.import_module("api.nodes")
             finally:

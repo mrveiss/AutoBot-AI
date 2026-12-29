@@ -34,7 +34,7 @@ import pytest
 from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _code_sync_import import import_code_sync  # noqa: E402
+from _code_sync_import import bind_stand_ins, import_code_sync  # noqa: E402
 
 code_sync = import_code_sync()
 
@@ -123,28 +123,13 @@ def test_both_resolve_paths_share_one_guard():
 
 
 # ------------------------------------------------------------ the report itself
-#
-# ``_code_sync_import`` binds *fieldless* Pydantic stand-ins for every
-# models.schemas class (the root conftest stubs the real ones), so a returned
-# FileDriftReport carries no attributes to assert on. These tests therefore
-# capture what the endpoint *passes* to the response model, and check the real
-# schema declaration separately — between them that is the same claim, without
-# either one passing vacuously against a stand-in.
 
 
-def _capture_report(monkeypatch):
-    """Replace the response model with a recorder and return the recording."""
-    captured = {}
-
-    def _recorder(**kwargs):
-        captured.update(kwargs)
-        return object()
-
-    monkeypatch.setattr(code_sync, "FileDriftReport", _recorder)
+def _patch_endpoint(monkeypatch) -> None:
+    bind_stand_ins(monkeypatch, code_sync)
     monkeypatch.setattr(code_sync, "VISIBILITY_COMPONENTS", {"autobot-slm-backend"})
     monkeypatch.setattr(code_sync, "get_default_source_dir", lambda c: "/s")
     monkeypatch.setattr(code_sync, "get_live_dir", lambda c: "/d")
-    return captured
 
 
 def _base_report(drifted):
@@ -164,18 +149,18 @@ async def test_the_report_carries_the_deploy_state_it_was_taken_under(monkeypatc
     """The reading is annotated with the deploy state, from the activity call."""
     drifted = [{"path": "a.py", "source_checksum": "x", "deployed_checksum": "y", "status": "modified"}]
     monkeypatch.setattr(code_sync, "build_drift_report", lambda *a, **k: _base_report(drifted))
-    captured = _capture_report(monkeypatch)
+    _patch_endpoint(monkeypatch)
 
     activity = _activity(True, reason="a self-update play is running", last="2026-08-09T00:00:00+00:00")
     with patch.object(code_sync, "read_deploy_activity", AsyncMock(return_value=activity)):
-        await code_sync.get_file_drift(_={}, component="autobot-slm-backend")
+        report = await code_sync.get_file_drift(_={}, component="autobot-slm-backend")
 
-    assert captured["deploy_in_progress"] is True, "a reading taken mid-deploy did not say so"
-    assert captured["deploy_state_reason"] == "a self-update play is running"
-    assert captured["last_completed_play_at"] == "2026-08-09T00:00:00+00:00"
+    assert report.deploy_in_progress is True, "a reading taken mid-deploy did not say so"
+    assert report.deploy_state_reason == "a self-update play is running"
+    assert report.last_completed_play_at == "2026-08-09T00:00:00+00:00"
     # The measurement itself is unchanged — the annotation is purely additive.
-    assert captured["drift_detected"] is True
-    assert captured["drifted_files"] == drifted
+    assert report.drift_detected is True
+    assert report.model_dump()["drifted_files"] == drifted
 
 
 @pytest.mark.asyncio
@@ -187,13 +172,13 @@ async def test_an_unknown_deploy_state_reaches_the_caller_as_none(monkeypatch):
     this issue is about, in the one place a caller actually looks.
     """
     monkeypatch.setattr(code_sync, "build_drift_report", lambda *a, **k: _base_report([]))
-    captured = _capture_report(monkeypatch)
+    _patch_endpoint(monkeypatch)
 
     with patch.object(code_sync, "read_deploy_activity", AsyncMock(return_value=_activity(None))):
-        await code_sync.get_file_drift(_={}, component="autobot-slm-backend")
+        report = await code_sync.get_file_drift(_={}, component="autobot-slm-backend")
 
-    assert captured["deploy_in_progress"] is None
-    assert captured["deploy_in_progress"] is not False
+    assert report.deploy_in_progress is None
+    assert report.deploy_in_progress is not False
 
 
 def test_the_schema_declares_the_three_fields_as_optional():

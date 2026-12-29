@@ -29,6 +29,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import BackupsView from './BackupsView.vue'
+import { useAuthStore } from '@/stores/auth'
 import en from '@/locales/en.json'
 
 const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -186,5 +187,49 @@ describe('BackupsView (#13307)', () => {
 
     const deleteCalls = fetchMock.mock.calls.filter((c) => (c[1] as RequestInit)?.method === 'DELETE')
     expect(deleteCalls.length, 'a declined confirm still issued the DELETE').toBe(0)
+  })
+
+  it('says why a backup failed (#24102)', async () => {
+    const failed = { ...COMPLETED_BACKUP, status: 'failed', service_type: 'secrets', error: 'no registered backend node' }
+    fetchMock.mockImplementation(async (url: string) =>
+      jsonResponse(String(url).includes('/stateful/backups') ? { backups: [failed], total: 1 } : routeBody(String(url))),
+    )
+    expect((await mountBackups()).get('tbody').text()).toContain('no registered backend node')
+  })
+
+  it('shows the whole ID of a backup and starts one of the secrets store (#24102)', async () => {
+    const node = { node_id: 'node-a', hostname: 'backend', ip_address: '192.0.2.1', status: 'online', roles: [] }
+    fetchMock.mockImplementation(async (url: string) =>
+      jsonResponse(String(url).includes('/nodes') ? { nodes: [node], total: 1, page: 1, per_page: 100 } : routeBody(String(url))),
+    )
+    const wrapper = await mountBackups()
+    expect(wrapper.find('tbody td').text()).toBe(COMPLETED_BACKUP.backup_id)
+
+    await wrapper.findAll('button').find((b) => b.text() === en.backupsView.createBackup)!.trigger('click')
+    await flushPromises()
+    const [nodes, types] = [...document.body.querySelectorAll('select')]
+    for (const [select, value] of [[nodes, 'node-a'], [types, 'secrets']] as const) {
+      select!.value = value
+      select!.dispatchEvent(new Event('change'))
+    }
+    await flushPromises()
+    const create = [...document.body.querySelectorAll('button')].filter((b) => b.textContent?.trim() === en.backupsView.createBackup)
+    create.pop()!.click()
+    await flushPromises()
+
+    const posted = fetchMock.mock.calls.find((c) => (c[1] as RequestInit)?.method === 'POST')
+    expect(String(posted?.[0])).toContain('/stateful/backups')
+    expect(JSON.parse(String((posted?.[1] as RequestInit).body))).toEqual({ node_id: 'node-a', service_type: 'secrets' })
+    wrapper.unmount()
+  })
+
+  it('shows the knowledge backup to administrators only, whom alone its route answers (#22665)', async () => {
+    const asked = () => fetchMock.mock.calls.some((c) => String(c[0]).includes('/system/backup/status'))
+    expect((await mountBackups()).find('[data-testid="knowledge-backup"]').exists()).toBe(false)
+    expect(asked()).toBe(false)
+
+    useAuthStore().user = { username: 'admin', isAdmin: true }
+    expect((await mountBackups()).find('[data-testid="knowledge-backup"]').exists()).toBe(true)
+    expect(asked()).toBe(true)
   })
 })

@@ -4,7 +4,7 @@ This document outlines remaining potential improvements for the AutoBot project.
 
 ## 1. Security
 
-**Problem:** The `CommandExecutor` in `src/worker_node.py` allows the agent to execute arbitrary shell commands. This is a major security risk, as a malicious user could use this functionality to take control of the system. The `security_layer.py` file is currently empty.
+**Problem:** The `CommandExecutor` in `autobot-backend/worker_node.py` allows the agent to execute arbitrary shell commands. This is a major security risk, as a malicious user could use this functionality to take control of the system. The `security_layer.py` file is currently empty.
 
 **Suggestion:**
 
