@@ -180,7 +180,7 @@ async def test_upload_recording_rejects_oversized_and_cleans_up(client, tmp_path
     r = await client.post("/api/transcriber/projects", json={"name": "P", "description": ""})
     pid = r.json()["id"]
 
-    oversized = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 96  # 104 bytes > 10-byte patched cap
+    oversized = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 92  # 104 bytes > 10-byte patched cap
     r2 = await client.post(
         f"/api/transcriber/projects/{pid}/recordings",
         files={"file": ("too_big.wav", io.BytesIO(oversized), "audio/wav")},
@@ -202,7 +202,7 @@ async def test_upload_recording_at_limit_succeeds(client, tmp_path, monkeypatch)
     r = await client.post("/api/transcriber/projects", json={"name": "P", "description": ""})
     pid = r.json()["id"]
 
-    exact = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 96  # exactly 104 bytes == patched cap
+    exact = b"RIFF\x00\x00\x00\x00WAVE" + b"\x00" * 92  # exactly 104 bytes == patched cap
     with patch("tasks.transcriber_tasks.transcribe_recording", MagicMock()):
         r2 = await client.post(
             f"/api/transcriber/projects/{pid}/recordings",

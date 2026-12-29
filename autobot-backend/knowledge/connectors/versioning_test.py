@@ -6,8 +6,11 @@
 Tests for connector config schema versioning and migration (Issue #8152).
 """
 
+import json
 from unittest.mock import AsyncMock, patch
 
+import fakeredis
+import fakeredis.aioredis
 import pytest
 
 from knowledge.connectors.base import AbstractConnector
@@ -87,28 +90,53 @@ async def test_web_crawler_migrate_idempotent_when_crawl_depth_present():
     assert "max_depth" in result
 
 
+async def _persisted(cfg, record: dict, meanwhile=None) -> dict:
+    """Run _persist_config over a fake Redis holding *record*; *meanwhile* is written between its read and write."""
+    server = fakeredis.FakeServer()
+    redis = fakeredis.aioredis.FakeRedis(server=server)
+    key = "connector:%s" % cfg.connector_id
+    await redis.set(key, json.dumps(record))
+
+    def migrate(stored_version, config):
+        if meanwhile is not None:
+            fakeredis.FakeRedis(server=server).set(key, json.dumps(meanwhile))
+        return original(stored_version, config)
+
+    original = WebCrawlerConnector.migrate_config
+    with (
+        patch("autobot_shared.redis_client.get_async_redis_client", AsyncMock(return_value=redis)),
+        patch.object(WebCrawlerConnector, "migrate_config", side_effect=migrate),
+    ):
+        await ConnectorRegistry._persist_config(cfg)
+    return json.loads(await redis.get(key))
+
+
+def _stored_record(cfg, **config) -> dict:
+    return {"connector_id": cfg.connector_id, "name": cfg.name, "config": {"urls": ["https://example.com"], **config}}
+
+
 @pytest.mark.asyncio
 async def test_persist_config_patches_redis_blob():
-    """_persist_config reads, patches config field, and writes back."""
-    import json
-
+    """_persist_config reads, migrates the stored config and writes back."""
     cfg = _make_config(config={"urls": ["https://example.com"], "_version": 2})
-    existing_blob = json.dumps(
-        {
-            "connector_id": cfg.connector_id,
-            "connector_type": cfg.connector_type,
-            "name": cfg.name,
-            "config": {"urls": ["https://example.com"], "_version": 1},
-        }
-    )
-    mock_redis = AsyncMock()
-    mock_redis.get = AsyncMock(return_value=existing_blob.encode("utf-8"))
-    mock_redis.set = AsyncMock()
-    with patch("autobot_shared.redis_client.get_async_redis_client", return_value=mock_redis):
-        await ConnectorRegistry._persist_config(cfg)
-    mock_redis.set.assert_called_once()
-    stored = json.loads(mock_redis.set.call_args[0][1])
+    stored = await _persisted(cfg, _stored_record(cfg, _version=1))
     assert stored["config"]["_version"] == 2
+
+
+@pytest.mark.asyncio
+async def test_persist_config_never_writes_a_merged_credential_into_the_record():
+    """The migrated record is built from the stored config, not from the copy the connector runs with (#23093)."""
+    cfg = _make_config(config={"urls": ["https://example.com"], "token": "merged-fake-value", "_version": 2})
+    stored = await _persisted(cfg, _stored_record(cfg, max_depth=4))
+    assert stored["config"] == {"urls": ["https://example.com"], "crawl_depth": 4, "_version": 2}
+
+
+@pytest.mark.asyncio
+async def test_persist_config_gives_up_when_the_record_is_edited_meanwhile():
+    """An edit saved between the read and the write stands (#23093)."""
+    cfg = _make_config()
+    edited = {**_stored_record(cfg, _version=2), "name": "edited"}
+    assert await _persisted(cfg, _stored_record(cfg, max_depth=4), meanwhile=edited) == edited
 
 
 @pytest.mark.asyncio

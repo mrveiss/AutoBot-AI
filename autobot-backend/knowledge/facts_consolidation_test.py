@@ -15,7 +15,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import knowledge.facts as facts_mod
+from autobot_shared.ssot_config import config
 from knowledge.facts import FactsMixin, _fact_is_protected
+from knowledge.serving import STORE_REDIS, mark_superseded
 
 NOW = datetime(2026, 7, 26, tzinfo=timezone.utc)
 OLD = (NOW - timedelta(days=200)).isoformat()
@@ -37,6 +39,7 @@ class _KB(FactsMixin):
         self._facts = facts
         self.ensure_initialized = MagicMock()
         self.get_all_facts = AsyncMock(return_value=facts)
+        self.get_fact = MagicMock(side_effect=lambda fid: next((f for f in facts if f["fact_id"] == fid), None))
         self.delete_fact = AsyncMock(return_value={"status": "success"})
         self._schedule_bm25_refresh = MagicMock()
 
@@ -139,6 +142,44 @@ async def test_enforce_deletes_only_dead_facts(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"pinned": True},
+        {"access_count": 1},
+        {"owner_id": "u1"},
+        {"collection": config.research_quarantine_collection},
+        mark_superseded(STORE_REDIS),
+    ],
+)
+async def test_a_fact_that_changes_after_the_scan_is_kept(monkeypatch, change):
+    """#24188: the second fact is pinned, used, taken over or held back while the first one is being deleted."""
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
+    facts = [_fact("first"), _fact("second")]
+    kb = _KB(facts)
+
+    async def _delete(fid, **_kwargs):
+        facts[1]["metadata"].update(change)
+        return {"status": "success"}
+
+    kb.delete_fact.side_effect = _delete
+    summary = await kb.consolidate_facts(dry_run=False, now=NOW)
+    kb.delete_fact.assert_awaited_once_with("first", _skip_bm25_refresh=True)
+    assert (summary["candidates"], summary["pruned"], summary["kept_changed"]) == (2, 1, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", [{"return_value": None}, {"side_effect": RuntimeError("redis down")}])
+async def test_a_fact_that_cannot_be_checked_again_is_not_deleted(monkeypatch, read):
+    monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
+    kb = _KB([_fact("dead")])
+    kb.get_fact = MagicMock(**read)
+    summary = await kb.consolidate_facts(dry_run=False, now=NOW)
+    kb.delete_fact.assert_not_awaited()
+    assert (summary["pruned"], summary["kept_changed"]) == (0, 0)
+
+
+@pytest.mark.asyncio
 async def test_circuit_breaker_refuses_mass_prune(monkeypatch):
     monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_EPOCH", EPOCH)
     monkeypatch.setattr(facts_mod, "_FACTS_PRUNE_MAX_PER_RUN", 2)
@@ -156,8 +197,40 @@ async def test_scan_failure_returns_empty_summary(monkeypatch):
     kb = _KB([])
     kb.get_all_facts = AsyncMock(side_effect=RuntimeError("redis down"))
     summary = await kb.consolidate_facts(dry_run=False, now=NOW)
-    assert summary == {"scanned": 0, "candidates": 0, "pruned": 0, "remaining": 0, "dry_run": False}
+    assert summary == {
+        "scanned": 0,
+        "candidates": 0,
+        "pruned": 0,
+        "remaining": 0,
+        "dry_run": False,
+        "scan_failed": True,
+    }
     kb.delete_fact.assert_not_awaited()
+
+
+@pytest.mark.parametrize("scan_failed", [True, False])
+def test_only_a_run_that_read_the_facts_counts_as_the_last_run(monkeypatch, scan_failed):
+    from workers import consolidate_tasks as tasks
+
+    async def _run():
+        return {"scanned": 0, **({"scan_failed": True} if scan_failed else {})}
+
+    client = MagicMock()
+    monkeypatch.setattr(tasks, "_run_facts_consolidation", _run)
+    monkeypatch.setattr(tasks, "_get_redis", lambda: client)
+    result = tasks.consolidate_facts.run()
+    assert result["status"] == ("failed" if scan_failed else "success")
+    assert client.set.called is not scan_failed
+
+
+def test_a_fact_whose_metadata_cannot_be_read_is_kept():
+    """Its owner, its pin and its quality are unknown then, not absent."""
+    stored = {b"content": b"c", b"timestamp": OLD.encode()}
+    kb = _KB([])
+    cutoff = NOW - timedelta(days=180)
+    readable = kb._process_fact_data("fact:readable", {**stored, b"metadata": b'{"quality_score": 0.0}'})
+    broken = kb._process_fact_data("fact:broken", {**stored, b"metadata": b'{"pinned": tr'})
+    assert kb._collect_prune_candidates([readable, broken], 0.1, cutoff, EPOCH_DT) == ["readable"]
 
 
 def test_unparseable_usage_metadata_keeps_the_fact():
@@ -167,7 +240,7 @@ def test_unparseable_usage_metadata_keeps_the_fact():
     as "never accessed, no quality" would make the least-understood facts the
     first to be deleted.
 
-    Only TRUTHY garbage reaches that branch: the predicate reads
+    For ``access_count`` only TRUTHY garbage reaches that branch: the predicate reads
     ``int(meta.get("access_count", 0) or 0)``, so a falsy-but-wrong value —
     ``[]``, ``""``, ``None`` — is normalised to 0 by the ``or`` and never raises.
     That distinction is the subject of a separate finding; here the branch that

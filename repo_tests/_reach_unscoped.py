@@ -194,5 +194,8 @@ UNSCOPED = frozenset(
         "full-suite-trigger-paths-23643",
         # #23632: every tracked file, since a key-shaped literal can be written in any file of any component.
         "no-keyshaped-literals",
+        # #14982: every tracked conftest.py and testkit file, since a stub module can be added beside any test
+        # tree; the population is chosen by file name at any depth, not by a set of prefixes.
+        "conftest-testkit-stubs-14982",
     }
 )

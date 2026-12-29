@@ -35,8 +35,6 @@ import asyncio
 import threading
 from typing import TYPE_CHECKING
 
-from sqlalchemy import text
-
 from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalComment, ApprovalType
@@ -48,6 +46,7 @@ from services.kb_approved_delete import (
     pending_approval,
     require_approved,
     run_audited_delete,
+    the_only_proposer,
 )
 from services.kb_wipe_chroma import (
     ChromaFactory,
@@ -204,7 +203,7 @@ async def propose_kb_wipe(
         # Refused before any row exists: a proposal the review hook would always refuse could never be decided
         # and would block every later proposal behind it.
         raise ValueError(f"{_WHAT} can be proposed on the API channel only by a user id")
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": ACTION})
+    await the_only_proposer(session, ACTION)
     if (pending := await _pending_proposal(session)) is not None:
         await _refresh_pending(session, pending, requested_by, plan)
         return pending

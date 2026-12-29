@@ -56,7 +56,7 @@ log() {
     esac
 }
 
-source "$SCRIPT_DIR/backup-transcriber.sh"
+source "$SCRIPT_DIR/backup-backend-data.sh"
 
 # Create backup directory with timestamp
 create_backup_dir() {
@@ -64,7 +64,9 @@ create_backup_dir() {
     local timestamp=$(date +%Y%m%d-%H%M%S)
     local backup_dir="$BACKUP_BASE_DIR/$backup_type-$timestamp"
 
-    mkdir -p "$backup_dir"
+    # A backup holds the data of users: only its owner may look inside (#24204).
+    # A second run in the same second fails here instead of writing into the first one's files.
+    mkdir -p "$BACKUP_BASE_DIR" && mkdir -m 700 "$backup_dir" || return 1
     echo "$backup_dir"
 }
 
@@ -196,14 +198,7 @@ backup_app_data() {
     mkdir -p "$data_backup_dir"
     local failed=0
 
-    backup_transcriber_data "$data_backup_dir" || failed=1
-
-    # Backup backend data
-    if rsync -av --compress "autobot@$BACKEND_HOST:/var/lib/autobot/data/" "$data_backup_dir/backend/"; then
-        log "INFO" "✅ Backend data backup completed"
-    else
-        log "WARN" "⚠️ Backend data backup failed or no data found"
-    fi
+    backup_backend_data "$data_backup_dir" || failed=1
 
     # Backup logs from all VMs
     local logs_backup_dir="$data_backup_dir/logs"
@@ -217,6 +212,8 @@ backup_app_data() {
 
     if [[ "$failed" -eq 0 ]]; then
         log "INFO" "✅ Application data backup completed"
+    else
+        log "ERROR" "❌ Application data backup is incomplete"
     fi
     return "$failed"
 }
@@ -265,12 +262,13 @@ full_backup() {
 
     local start_time=$(date +%s)
     local success=0
+    local app_data="Yes"
 
     # Perform all backup types
     backup_redis "$backup_dir" || success=$((success + 1))
     backup_models "$backup_dir" || success=$((success + 1))
     backup_configs "$backup_dir" || success=$((success + 1))
-    backup_app_data "$backup_dir" || success=$((success + 1))
+    backup_app_data "$backup_dir" || { success=$((success + 1)); app_data="Incomplete, see $LOG_FILE"; }
     create_inventory "$backup_dir" || success=$((success + 1))
 
     # Create backup manifest
@@ -285,7 +283,7 @@ Components Backed Up:
 - Redis Database: $([ -f "$backup_dir/redis-dump.rdb" ] && echo "Yes" || echo "No")
 - AI/ML Models: $([ -d "$backup_dir/models" ] && echo "Yes" || echo "No")
 - Configuration: $([ -d "$backup_dir/config" ] && echo "Yes" || echo "No")
-- Application Data: $([ -d "$backup_dir/data" ] && echo "Yes" || echo "No")
+- Application Data: $app_data
 - System Inventory: $([ -f "$backup_dir/system-inventory.txt" ] && echo "Yes" || echo "No")
 
 Backup Size: $(du -sh "$backup_dir" | cut -f1)
@@ -297,7 +295,7 @@ EOF
     # Compress backup if requested
     if [[ "${COMPRESS_BACKUP:-false}" == "true" ]]; then
         log "INFO" "🗜️ Compressing backup..."
-        # the archive holds the recordings (#20489)
+        # The archive holds the data of users: only its owner may read it (#24204).
         (umask 077 && tar -czf "$backup_dir.tar.gz" -C "$(dirname "$backup_dir")" "$(basename "$backup_dir")")
         rm -rf "$backup_dir"
         backup_dir="$backup_dir.tar.gz"
@@ -336,8 +334,9 @@ cleanup_backups() {
 
     log "INFO" "🧹 Cleaning up backups older than $retention_days days..."
 
-    find "$BACKUP_BASE_DIR" -name "*-20*" -type d -mtime "+$retention_days" -exec rm -rf {} \; 2>/dev/null || true
-    find "$BACKUP_BASE_DIR" -name "*.tar.gz" -mtime "+$retention_days" -exec rm -f {} \; 2>/dev/null || true
+    # Only the backups themselves: inside them are folders and archives of users with their own, older dates (#24204).
+    find "$BACKUP_BASE_DIR" -mindepth 1 -maxdepth 1 -name "*-20*" -type d -mtime "+$retention_days" -exec rm -rf {} \; 2>/dev/null || true
+    find "$BACKUP_BASE_DIR" -mindepth 1 -maxdepth 1 -name "*.tar.gz" -mtime "+$retention_days" -exec rm -f {} \; 2>/dev/null || true
 
     log "INFO" "✅ Backup cleanup completed"
 }
@@ -393,9 +392,11 @@ BACKUP LOCATIONS:
 ENVIRONMENT:
   AUTOBOT_BASE_DIR    Deployed install root when it differs from inventory/group_vars/all.yml
 
-TRANSCRIBER DATA:
-  Where it is kept is read from the backend's .env file. A setting made only
-  elsewhere (for example a systemd drop-in) is not seen.
+BACKEND DATA:
+  The data folder is read from the backend's .env file; data/ beside the
+  backend's code (chats and some databases) is copied too. The keys in them
+  (service-keys/ and secrets.key) are never copied: keep secrets.key somewhere
+  else, without it the stored secrets in the backup cannot be read.
 
 PREREQUISITES:
   - SSH key authentication to all VMs
@@ -411,6 +412,12 @@ main() {
         show_usage
         exit 1
     fi
+
+    # Read first: the backup starts as soon as its own option is reached, and --compress is written after it.
+    local argument
+    for argument in "$@"; do
+        [[ "$argument" != "--compress" ]] || export COMPRESS_BACKUP=true
+    done
 
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -440,9 +447,7 @@ main() {
                 backup_dir=$(create_backup_dir "data")
                 backup_app_data "$backup_dir"
                 ;;
-            --compress)
-                export COMPRESS_BACKUP=true
-                ;;
+            --compress) ;; # read above
             --cleanup)
                 shift
                 cleanup_backups "${1:-30}"

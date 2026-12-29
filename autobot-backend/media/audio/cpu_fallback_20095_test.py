@@ -86,8 +86,8 @@ def test_a_pipeline_that_cannot_be_moved_is_forgotten(monkeypatch):
 def test_a_load_that_fails_on_the_card_is_built_once_more():
     built, loaded = [], MagicMock()
 
-    def build():
-        built.append(cpu_fallback.resting())
+    def build(on_cpu):
+        built.append(on_cpu)
         if len(built) == 1:
             raise RuntimeError("cuDNN error: CUDNN_STATUS_INTERNAL_ERROR")
         return loaded
@@ -99,7 +99,7 @@ def test_a_load_that_fails_on_the_card_is_built_once_more():
 def test_a_load_is_retried_although_another_one_started_the_rest_meanwhile():
     built, loaded = [], MagicMock(device="cpu")
 
-    def build():
+    def build(_on_cpu):
         built.append(1)
         if len(built) == 1:
             cpu_fallback._rest()  # another model failed on the card while this one was loading
@@ -109,16 +109,27 @@ def test_a_load_is_retried_although_another_one_started_the_rest_meanwhile():
     assert cpu_fallback.build_with_fallback(build) is loaded and len(built) == 2
 
 
-@pytest.mark.parametrize(("device", "comes_back"), [("cuda:0", False), ("cpu", True)])
-def test_only_a_load_that_went_to_the_processor_is_marked_to_come_back(device, comes_back):
-    loaded = SimpleNamespace(device=device)
-
-    def build():
+@pytest.mark.parametrize("rests", [True, False])
+def test_the_device_is_decided_once_however_the_rest_changes_during_the_load(monkeypatch, rests):
+    """A rest that ends meanwhile leaves the pipeline marked to come back; one that starts marks nothing."""
+    loaded, told = SimpleNamespace(device="cpu"), []
+    if rests:
         cpu_fallback._rest()
+
+    def build(on_cpu):
+        told.append(on_cpu)
+        monkeypatch.setattr(cpu_fallback, "_rest_until", 0.0 if rests else float("inf"))
         return loaded
 
     cpu_fallback.build_with_fallback(build)
-    assert hasattr(loaded, cpu_fallback._RETURN) is comes_back
+    assert told == [rests] and hasattr(loaded, cpu_fallback._RETURN) is rests
+
+
+def test_a_rest_that_ends_between_the_decision_and_the_load_does_not_change_the_device(monkeypatch):
+    _a_card(monkeypatch)
+    assert cpu_fallback.load_kwargs(pipeline.whisper_device_kwargs, True) == {"device": "cpu"}
+    cpu_fallback._rest()
+    assert cpu_fallback.load_kwargs(pipeline.whisper_device_kwargs, False)["device"] == "cuda"
 
 
 def test_a_card_that_does_not_say_what_memory_is_free_leaves_the_load_to_the_processor(monkeypatch):
@@ -163,8 +174,11 @@ def test_the_card_is_tried_again_after_the_cool_down(monkeypatch):
     assert pipe.model.to.call_args.kwargs == {"device": "cuda:0", "dtype": "float16"}
 
 
-def test_the_speech_pipeline_is_built_through_the_fallback(monkeypatch):
+@pytest.mark.parametrize("cool_down", [300, 0])
+def test_the_speech_pipeline_is_built_through_the_fallback(monkeypatch, cool_down):
+    """The retry is on the processor also when the rest is over before it starts."""
     _a_card(monkeypatch)
+    monkeypatch.setattr(cpu_fallback, "COOL_DOWN_SECONDS", cool_down)
     asked = []
 
     def build(*_args, **kwargs):
@@ -176,6 +190,41 @@ def test_the_speech_pipeline_is_built_through_the_fallback(monkeypatch):
     monkeypatch.setattr(pipeline, "hf_pipeline", build)
     pipeline.build_speech_pipeline("some/model", "a" * 40)
     assert asked == ["cuda", "cpu"]
+
+
+def test_a_pipeline_built_again_stays_off_the_card_although_the_rest_is_over(monkeypatch):
+    _a_card(monkeypatch)
+    asked = []
+    monkeypatch.setattr(pipeline, "hf_pipeline", lambda *_a, **kw: asked.append(kw["device"]) or MagicMock())
+    monkeypatch.setattr(cpu_fallback, "load_again", lambda model_id, build: build(model_id, "a" * 40))
+    first = pipeline.build_speech_pipeline("some/model", "a" * 40)
+    again = getattr(first, cpu_fallback._REBUILD)()
+    assert asked == ["cuda", "cpu"] and not cpu_fallback.resting()
+    assert cpu_fallback._RETURN in vars(again), "and it is tried on the card again later"
+
+
+def test_moving_the_model_has_a_time_budget_of_its_own(monkeypatch):
+    now, left = [1000.0], []
+    clock = SimpleNamespace(monotonic=lambda: now[0])
+    monkeypatch.setattr(cpu_fallback, "time", clock)
+    monkeypatch.setattr(pipeline, "time", clock)
+    monkeypatch.setattr(pipeline, "inference_budget_seconds", lambda seconds: 900.0 if seconds is None else 10.0)
+    pipe = _pipe()
+
+    def run(*_args, **_kwargs):
+        left.append(pipeline._holder_deadline - now[0])
+        if len(left) == 1:
+            now[0] += 9.0
+            raise _OOM
+        return {"text": "heard"}
+
+    def move(**_kwargs):
+        now[0] += 60.0  # longer than the inference itself may take
+        assert not pipeline._inference_overdue()
+
+    pipe.side_effect, pipe.model.to.side_effect = run, move
+    assert _call(pipe, {"raw": [0.0] * 16000, "sampling_rate": 16000}).text == "heard"
+    assert left == [10.0, 10.0]
 
 
 def test_a_language_pipeline_that_cannot_be_moved_is_dropped_from_its_cache(monkeypatch):

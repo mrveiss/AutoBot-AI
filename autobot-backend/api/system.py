@@ -58,10 +58,8 @@ _ALLOWED_IMPORT_MODULES = ("src.config", "services", "utils")
 # /api/system/health aggregator so oncall scrapers see the partial state
 # without scraping the dedicated /api/health/feature-routers endpoint.
 # Registers at import time alongside the rest of the system module.
-from api.system_health import (  # noqa: E402 — registration must happen at import
-    ComponentHealth,
-    register_health_probe,
-)
+import api.ocr_health  # noqa: E402,F401 — registers KnownProbes.OCR (#14511)
+from api.system_health import ComponentHealth, register_health_probe  # noqa: E402 — registers at import
 
 
 @register_health_probe("routers")

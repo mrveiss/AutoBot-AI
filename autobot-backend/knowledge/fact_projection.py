@@ -19,9 +19,10 @@ could not distinguish from an empty one:
   makes the Redis copy disposable rather than a second original.
 
 ``knowledge.fact_store`` is imported inside each method, never at module
-scope: it pulls SQLAlchemy, which the startup-import smoke environment does
-not install, so a module-level import would break every importer of this
-file rather than only the paths that actually touch the durable store.
+scope: it brings the database models and the session factory with it, and
+importing this file must not load the database layer for the many callers that
+only use the Redis copy. No environment lacks SQLAlchemy; that was the reason
+once (#15723).
 
 Split out of ``facts.py`` rather than added to it: that module is a
 grandfathered large file whose exemption freezes the size it was granted for
@@ -575,6 +576,8 @@ class FactProjectionMixin:
         if current is None or system_backfill_class(current[1]) != kind:
             return "skipped", kind
         result = await self.update_fact(fact_id, metadata=dict(BACKFILL_MARK))
+        if result.get("search_stale"):
+            logger.warning("Fact %s needs a metadata resync: backfill saved, vector rows not written", fact_id)
         return ("updated" if result.get("status") == "success" else "failed"), kind
 
 

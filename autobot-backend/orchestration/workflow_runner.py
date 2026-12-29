@@ -692,5 +692,5 @@ class WorkflowRunner:
             "global",
             "workflow_event",
             {"workflow_id": workflow_id, "event_type": event_type, "timestamp": time.time(), "data": data},
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )

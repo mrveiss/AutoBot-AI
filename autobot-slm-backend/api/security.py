@@ -20,10 +20,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from autobot_shared.status_enums import Severity
 from models.database import (
     Certificate,
     PolicyStatus,
-    SecurityEventSeverity,
     SecurityEventType,
     SlmNodeAuditLog,
     SlmSecurityEvent,
@@ -122,9 +122,9 @@ async def _get_security_event_counts(db: AsyncSession, last_24h: datetime) -> di
         .where(
             SlmSecurityEvent.severity.in_(
                 [
-                    SecurityEventSeverity.MEDIUM.value,
-                    SecurityEventSeverity.HIGH.value,
-                    SecurityEventSeverity.CRITICAL.value,
+                    Severity.MEDIUM.value,
+                    Severity.HIGH.value,
+                    Severity.CRITICAL.value,
                 ]
             )
         )
@@ -135,7 +135,7 @@ async def _get_security_event_counts(db: AsyncSession, last_24h: datetime) -> di
     critical_events = await db.execute(
         select(func.count(SlmSecurityEvent.id))
         .where(SlmSecurityEvent.is_resolved.is_(False))
-        .where(SlmSecurityEvent.severity == SecurityEventSeverity.CRITICAL.value)
+        .where(SlmSecurityEvent.severity == Severity.CRITICAL.value)
     )
     critical_count = critical_events.scalar() or 0
 
@@ -361,7 +361,7 @@ async def _get_security_event_aggregates(db: AsyncSession) -> dict:
 
     critical_result = await db.execute(
         select(func.count(SlmSecurityEvent.id))
-        .where(SlmSecurityEvent.severity == SecurityEventSeverity.CRITICAL.value)
+        .where(SlmSecurityEvent.severity == Severity.CRITICAL.value)
         .where(SlmSecurityEvent.is_resolved.is_(False))
     )
     critical_count = critical_result.scalar() or 0
@@ -422,7 +422,7 @@ async def list_security_events(
 async def _get_threat_severity_counts(db: AsyncSession, since: datetime) -> dict:
     """Helper for get_threat_summary. Ref: #1088."""
     severity_counts = {}
-    for sev in SecurityEventSeverity:
+    for sev in (*Severity.triage_ladder(), Severity.CRITICAL):  # low to critical, the reported keys
         result = await db.execute(
             select(func.count(SlmSecurityEvent.id))
             .where(SlmSecurityEvent.severity == sev.value)

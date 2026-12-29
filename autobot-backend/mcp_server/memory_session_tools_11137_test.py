@@ -47,6 +47,10 @@ class FakeCollection:
         rows = [c for c in self.rows if where is None or _match(c[2], where)][:limit]
         return {"ids": [r[0] for r in rows], "documents": [r[1] for r in rows], "metadatas": [r[2] for r in rows]}
 
+    async def query(self, query_texts=None, n_results=10, where=None, include=None):
+        got = await self.get(where=where, limit=n_results)
+        return {key: [values] for key, values in {**got, "distances": [0.1] * len(got["ids"])}.items()}
+
 
 @pytest.fixture(autouse=True)
 def _env():
@@ -107,9 +111,20 @@ async def test_unowned_chunks_are_invisible_and_bob_sees_his_own():
 
 
 @pytest.mark.asyncio
-async def test_no_principal_fails_closed():
+async def test_the_verbatim_search_returns_only_the_callers_chunks(_env):
+    for owner, own in ((ALICE, ["a_t1_assistant", "a_t0_user"]), (BOB, ["b_t0_user"])):
+        out = _result(await _call(owner, "memory.verbatim_search", {"query": "ask"}))
+        assert [r["id"] for r in out["results"]] == own
+    out = _result(await _call(ALICE, "memory.verbatim_search", {"query": "ask", "session_filter": "s-b"}))
+    assert out["results"] == []
+    assert all("user_id" in json.dumps(w) for w in _env.wheres)  # the owner is in the store query itself
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool, arguments", [("memory.session_list", {}), ("memory.verbatim_search", {"query": "ask"})])
+async def test_no_principal_fails_closed(tool, arguments):
     resp = await AutoBotMCPServer().handle_request(
-        "tools/call", {"name": "memory.session_list", "arguments": {}}, TOKEN, client_ip="stdio"
+        "tools/call", {"name": tool, "arguments": arguments}, TOKEN, client_ip="stdio"
     )
     assert resp["error"]["code"] == -32003
 
