@@ -62,10 +62,6 @@ const STATUS = {
   circuit_breakers: {},
   timestamp: 't',
 }
-const NOT_ENFORCED = [
-  'anonymize_requests', 'filter_adult_content', 'store_results_in_kb', 'auto_research_threshold',
-  'daily_limit', 'quality_threshold', 'require_user_confirmation',
-]
 
 async function mountView() {
   const wrapper = mount(WebResearchSettings, { global: { plugins: [i18n] } })
@@ -162,17 +158,15 @@ describe('WebResearchSettings (SLM, #19217)', () => {
     expect(wrapper.text()).not.toContain(copy.statusFailed)
   })
 
-  it('marks exactly the settings the backend does not enforce yet', async () => {
+  it('marks the one setting nothing reads yet, and says which settings cover a chat search', async () => {
     const wrapper = await mountView()
     const notes = wrapper.findAll('[data-test="not-enforced"]')
-    expect(notes).toHaveLength(NOT_ENFORCED.length)
-    notes.forEach((n) => expect(n.text()).toBe(copy.notEnforced))
-    for (const key of ['auto_research_threshold', 'daily_limit', 'quality_threshold']) {
-      expect(wrapper.find(`#wr-${key}`).element.parentElement!.querySelector('[data-test="not-enforced"]')).not.toBeNull()
-    }
-    for (const key of ['max_results', 'timeout_seconds', 'rate_limit_requests', 'rate_limit_window']) {
-      expect(wrapper.find(`#wr-${key}`).element.parentElement!.querySelector('[data-test="not-enforced"]')).toBeNull()
-    }
+    expect(notes.map((n) => n.text())).toEqual([copy.notEnforced])
+    expect(notes[0].element.parentElement!.querySelector('#wr-auto_research_threshold')).not.toBeNull()
+    const scope = wrapper.find('[data-test="settings-scope"]').text()
+    expect(scope).toBe(copy.scope)
+    expect(scope).toContain(copy.field_anonymize_requests)
+    expect(scope).toContain(copy.field_filter_adult_content)
   })
 
   it('clears the cache, and shows reset only when there are breakers', async () => {

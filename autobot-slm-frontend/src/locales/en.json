@@ -3539,6 +3539,7 @@
         "range": "Between {min} and {max}",
         "atLeast": "At least {min}",
         "notEnforced": "Saved — not enforced yet",
+        "scope": "\"Anonymize requests\" and \"Filter adult content\" apply to every web search. The other settings apply to the web researcher only, not to searches in a chat.",
         "saved": "Settings saved",
         "savedNotApplied": "Saved; takes effect after a restart.",
         "enabledMessage": "Web research enabled",
