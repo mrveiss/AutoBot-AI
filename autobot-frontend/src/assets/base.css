@@ -12,10 +12,15 @@
  * GLOBAL RESETS & BASE STYLES
  * ============================================ */
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+/* Layered, so that a component's Tailwind classes win over these rules (#23138). A rule outside
+ * every layer beats every layered one, whatever its specificity: unlayered, `margin: 0; padding: 0`
+ * switched off each `p-5`, `mt-1` or `mx-auto` in the app. */
+@layer base {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
 }
 
 :root {
@@ -83,73 +88,222 @@ body {
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
+/* Element defaults: a class on the element wins (#23138). */
+@layer base {
+  /* ============================================
+   * TYPOGRAPHY
+   * ============================================ */
+
+  h1, h2, h3, h4, h5, h6 {
+    color: var(--text-primary);
+    font-weight: 600;
+    line-height: var(--line-height-tight);
+    margin: 0;
+  }
+
+  h1 {
+    font-size: var(--text-3xl);
+  }
+
+  h2 {
+    font-size: var(--text-2xl);
+  }
+
+  h3 {
+    font-size: var(--text-xl);
+  }
+
+  h4 {
+    font-size: var(--text-lg);
+  }
+
+  h5, h6 {
+    font-size: var(--text-base);
+  }
+
+  p {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+
+  /* ============================================
+   * LINKS
+   * ============================================ */
+
+  a {
+    font-weight: 500;
+    color: var(--color-primary);
+    text-decoration: none;
+    transition: color var(--transition-fast);
+  }
+
+  a:hover {
+    color: var(--color-primary-hover);
+    text-decoration: underline;
+  }
+
+  /* Links in body text carry a cue that is not colour (WCAG 1.4.1, #18223): in the
+   * Refined themes the link colour is the text colour (--link = --text), so an
+   * underline at rest is what tells a link from a word. Anchors that carry a class
+   * (nav, buttons, cards) style themselves. Hover takes the handoff's --link-h. */
+  a:not([class]),
+  .prose a,
+  .message-text a {
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  a:not([class]):hover,
+  .prose a:hover,
+  .message-text a:hover {
+    color: var(--text-link-hover);
+  }
+
+  /* ============================================
+   * BUTTONS
+   * Base button styles (enhanced by components)
+   * ============================================ */
+
+  button {
+    border-radius: var(--radius-md);
+    border: 1px solid transparent;
+    padding: 0.6em 1.2em;
+    font-size: var(--text-base);
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+    transition: all var(--transition-fast);
+  }
+
+  /* A tab names one side (`border-b-2`): the invisible border above must not turn its colour into a box. */
+  button:where([class*='border-b-'], [class*='border-t-'], [class*='border-l-'], [class*='border-r-']),
+  button:where([class~='border-b'], [class~='border-t'], [class~='border-l'], [class~='border-r']) {
+    border-width: 0;
+  }
+
+  button:hover {
+    transform: translateY(-1px);
+  }
+
+  button:active {
+    transform: translateY(0);
+  }
+
+  button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* GH#12711: buttons had a disabled treatment but form controls did not, so a
+   * `<input type="checkbox" disabled>` rendered identically to an active one —
+   * users could not tell what was interactive. The kit BaseInput already handles its own
+   * disabled state (.aui-input__control--disabled); this covers the raw controls used
+   * directly across the app. Mirrors the button treatment so disabled reads the
+   * same everywhere. */
+  /* :not(.aui-input__field) matters — the kit BaseInput control already applies
+   * opacity 0.6 when disabled, and stacking 0.5 on the inner input would
+   * compound to 0.3 and render it nearly invisible. */
+  input:not(.aui-input__field):disabled,
+  textarea:not(.aui-input__field):disabled,
+  select:not(.aui-input__field):disabled,
+  input[type='checkbox']:disabled,
+  input[type='radio']:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* A disabled control's label must dim with it, or the row still reads as active. */
+  input:not(.aui-input__field):disabled + label,
+  input[type='checkbox']:disabled + span,
+  input[type='radio']:disabled + span,
+  label:has(> input:not(.aui-input__field):disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* ============================================
+   * FORM ELEMENTS
+   * ============================================ */
+
+  /* A tick box keeps the browser's own look: this fill would paint over its tick (#24015). */
+  input:where(:not([type='checkbox'], [type='radio'])),
+  textarea,
+  select {
+    font-family: inherit;
+    font-size: var(--text-base);
+    color: var(--text-primary);
+    background-color: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: 0.5em 0.75em;
+    transition: all var(--transition-fast);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-muted);
+  }
+
+  /* ============================================
+   * CODE BLOCKS
+   * ============================================ */
+
+  code,
+  pre {
+    font-family: var(--font-family-mono);
+    background-color: var(--bg-tertiary);
+    border-radius: var(--radius-sm);
+  }
+
+  code {
+    padding: 0.2em 0.4em;
+    font-size: 0.9em;
+    color: var(--text-primary);
+  }
+
+  pre {
+    padding: 1em;
+    overflow-x: auto;
+    line-height: var(--line-height-relaxed);
+  }
+
+  pre code {
+    padding: 0;
+    background-color: transparent;
+  }
+}
+
+/* Rendered markdown takes the theme's colours; the typography plugin's own are greys for a white page.
+ * Outside the layers, because the plugin declares these on the same element in the utilities layer (#23138). */
+.message-text {
+  --tw-prose-body: var(--text-primary);
+  --tw-prose-headings: var(--text-primary);
+  --tw-prose-lead: var(--text-secondary);
+  --tw-prose-links: var(--text-link);
+  --tw-prose-bold: var(--text-primary);
+  --tw-prose-counters: var(--text-secondary);
+  --tw-prose-bullets: var(--text-secondary);
+  --tw-prose-hr: var(--border-default);
+  --tw-prose-quotes: var(--text-primary);
+  --tw-prose-quote-borders: var(--border-default);
+  --tw-prose-captions: var(--text-secondary);
+  --tw-prose-kbd: var(--text-primary);
+  --tw-prose-code: var(--text-primary);
+  --tw-prose-pre-code: var(--text-primary);
+  --tw-prose-pre-bg: var(--bg-tertiary);
+  --tw-prose-th-borders: var(--border-default);
+  --tw-prose-td-borders: var(--border-default);
+}
+
 /* ============================================
- * TYPOGRAPHY
+ * FOCUS STATES
+ * Global keyboard navigation support. Outside the layers on purpose: a class such as
+ * `outline-none` must not take the focus mark away.
  * ============================================ */
 
-h1, h2, h3, h4, h5, h6 {
-  color: var(--text-primary);
-  font-weight: 600;
-  line-height: var(--line-height-tight);
-  margin: 0;
-}
-
-h1 {
-  font-size: var(--text-3xl);
-}
-
-h2 {
-  font-size: var(--text-2xl);
-}
-
-h3 {
-  font-size: var(--text-xl);
-}
-
-h4 {
-  font-size: var(--text-lg);
-}
-
-h5, h6 {
-  font-size: var(--text-base);
-}
-
-p {
-  margin: 0;
-  color: var(--text-secondary);
-}
-
-/* ============================================
- * LINKS
- * ============================================ */
-
-a {
-  font-weight: 500;
-  color: var(--color-primary);
-  text-decoration: none;
-  transition: color var(--transition-fast);
-}
-
-a:hover {
-  color: var(--color-primary-hover);
-  text-decoration: underline;
-}
-
-/* Links in body text carry a cue that is not colour (WCAG 1.4.1, #18223): in the
- * Refined themes the link colour is the text colour (--link = --text), so an
- * underline at rest is what tells a link from a word. Anchors that carry a class
- * (nav, buttons, cards) style themselves. Hover takes the handoff's --link-h. */
-a:not([class]),
-.prose a,
-.message-text a {
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-
-a:not([class]):hover,
-.prose a:hover,
-.message-text a:hover {
-  color: var(--text-link-hover);
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 a:focus-visible {
@@ -158,133 +312,18 @@ a:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-/* ============================================
- * BUTTONS
- * Base button styles (enhanced by components)
- * ============================================ */
-
-button {
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: var(--text-base);
-  font-weight: 500;
-  font-family: inherit;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-button:hover {
-  transform: translateY(-1px);
-}
-
-button:active {
-  transform: translateY(0);
-}
-
 button:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* GH#12711: buttons had a disabled treatment but form controls did not, so a
- * `<input type="checkbox" disabled>` rendered identically to an active one —
- * users could not tell what was interactive. The kit BaseInput already handles its own
- * disabled state (.aui-input__control--disabled); this covers the raw controls used
- * directly across the app. Mirrors the button treatment so disabled reads the
- * same everywhere. */
-/* :not(.aui-input__field) matters — the kit BaseInput control already applies
- * opacity 0.6 when disabled, and stacking 0.5 on the inner input would
- * compound to 0.3 and render it nearly invisible. */
-input:not(.aui-input__field):disabled,
-textarea:not(.aui-input__field):disabled,
-select:not(.aui-input__field):disabled,
-input[type='checkbox']:disabled,
-input[type='radio']:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* A disabled control's label must dim with it, or the row still reads as active. */
-input:not(.aui-input__field):disabled + label,
-input[type='checkbox']:disabled + span,
-input[type='radio']:disabled + span,
-label:has(> input:not(.aui-input__field):disabled) {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* ============================================
- * FORM ELEMENTS
- * ============================================ */
-
-input,
-textarea,
-select {
-  font-family: inherit;
-  font-size: var(--text-base);
-  color: var(--text-primary);
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
-  padding: 0.5em 0.75em;
-  transition: all var(--transition-fast);
-}
-
-input:focus,
+/* Tick boxes and radios are drawn by the browser: they keep the outline above, a border colour does not show on them. */
+input:where(:not([type='checkbox'], [type='radio'])):focus,
 textarea:focus,
 select:focus {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.1);
-}
-
-input::placeholder,
-textarea::placeholder {
-  color: var(--text-muted);
-}
-
-/* ============================================
- * CODE BLOCKS
- * ============================================ */
-
-code,
-pre {
-  font-family: var(--font-family-mono);
-  background-color: var(--bg-tertiary);
-  border-radius: var(--radius-sm);
-}
-
-code {
-  padding: 0.2em 0.4em;
-  font-size: 0.9em;
-  color: var(--text-primary);
-}
-
-pre {
-  padding: 1em;
-  overflow-x: auto;
-  line-height: var(--line-height-relaxed);
-}
-
-pre code {
-  padding: 0;
-  background-color: transparent;
-}
-
-/* ============================================
- * FOCUS STATES
- * Global keyboard navigation support
- * ============================================ */
-
-:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
 }
 
 /* ============================================
@@ -336,22 +375,24 @@ pre code {
  * UTILITY CLASSES
  * ============================================ */
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border-width: 0;
-}
+@layer components {
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
 
-.text-center {
-  text-align: center;
-}
+  .text-center {
+    text-align: center;
+  }
 
-.text-muted {
-  color: var(--text-muted);
+  .text-muted {
+    color: var(--text-muted);
+  }
 }

@@ -27,6 +27,7 @@ _APPS = {"main": "autobot-frontend", "slm": "autobot-slm-frontend"}
 _MIN_MAPPED_KEYS = 20
 _MAPPED = re.compile(r'^\s*echo "(VITE_[A-Z0-9_]+)=\$value"', re.MULTILINE)
 _MAIN_ONLY = re.compile(r"MAIN_ONLY_KEYS=\((.*?)\)", re.DOTALL)
+_SLM_ONLY = re.compile(r"SLM_ONLY_KEYS=\((.*?)\)", re.DOTALL)
 _KIT_SRC = "libs/autobot-ui/src"
 _SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".vue", ".mjs", ".cjs", ".mts"}
 
@@ -34,7 +35,12 @@ _SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".vue", ".mjs", ".cjs", ".mts"
 def written_targets(script_text: str) -> dict[str, set[str]]:
     """Map each statically mapped VITE_ key to the apps the script writes it to."""
     main_only = set(_MAIN_ONLY.search(script_text).group(1).split()) if _MAIN_ONLY.search(script_text) else set()
-    return {key: ({"main"} if key in main_only else {"main", "slm"}) for key in _MAPPED.findall(script_text)}
+    slm_only = set(_SLM_ONLY.search(script_text).group(1).split()) if _SLM_ONLY.search(script_text) else set()
+    both = {"main", "slm"}
+    return {
+        k: both - ({"slm"} if k in main_only else set()) - ({"main"} if k in slm_only else set())
+        for k in _MAPPED.findall(script_text)
+    }
 
 
 def _app_sources(app_dir: Path) -> list[Path]:

@@ -80,7 +80,7 @@
               min="1"
               max="65535"
               class="input"
-              :placeholder="$t('addNodeModal.placeholderSshPort')"
+              :placeholder="$t('addNodeModal.sshServerDefault')"
             />
           </div>
         </div>
@@ -154,16 +154,14 @@
             <!-- SSH User -->
             <div>
               <label for="ssh_user" class="block text-sm font-medium text-autobot-text-secondary mb-1">
-                {{ $t('addNodeModal.username') }} <span class="text-autobot-error" aria-hidden="true">*</span>
-                <span class="sr-only">{{ $t('addNodeModal.required') }}</span>
+                {{ $t('addNodeModal.username') }}
               </label>
               <input
                 v-model="formData.ssh_user"
                 type="text"
                 id="ssh_user"
                 class="input"
-                :placeholder="$t('addNodeModal.placeholderSshUser')"
-                aria-required="true"
+                :placeholder="$t('addNodeModal.sshServerDefault')"
               />
             </div>
 
@@ -223,16 +221,14 @@
           <!-- SSH User -->
           <div>
             <label for="ssh_user_pki" class="block text-sm font-medium text-autobot-text-secondary mb-1">
-              {{ $t('addNodeModal.username') }} <span class="text-autobot-error" aria-hidden="true">*</span>
-              <span class="sr-only">{{ $t('addNodeModal.required') }}</span>
+              {{ $t('addNodeModal.username') }}
             </label>
             <input
               v-model="formData.ssh_user"
               type="text"
               id="ssh_user_pki"
               class="input"
-              :placeholder="$t('addNodeModal.placeholderSshUser')"
-              aria-required="true"
+              :placeholder="$t('addNodeModal.sshServerDefault')"
             />
           </div>
 
@@ -533,7 +529,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseAlert, BaseModal, createLogger, DEFAULT_SSH_PORT } from '@autobot/ui'
+import { BaseAlert, BaseModal, createLogger } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -581,7 +577,7 @@ interface ExistingNode {
 interface FormData {
   hostname: string
   ip_address: string
-  ssh_port: number
+  ssh_port?: number | ''  // empty: the backend's configured default
   auth_method: 'password' | 'key' | 'pki'
   ssh_user: string
   ssh_password: string
@@ -690,8 +686,8 @@ const errors = ref<Record<string, string>>({})
 const formData = ref<FormData>({
   hostname: '',
   ip_address: '',
-  ssh_user: 'autobot',
-  ssh_port: DEFAULT_SSH_PORT,
+  ssh_user: '',
+  ssh_port: undefined,
   auth_method: 'password',
   ssh_password: '',
   has_sudo: true,
@@ -733,7 +729,6 @@ const canTest = computed(() => {
   return (
     formData.value.hostname.trim() !== '' &&
     formData.value.ip_address.trim() !== '' &&
-    formData.value.ssh_user.trim() !== '' &&
     (formData.value.auth_method === 'pki' ||
       (formData.value.auth_method === 'password' && formData.value.ssh_password.trim() !== ''))
   )
@@ -752,7 +747,6 @@ const hasBasicFields = computed(() => {
   return (
     formData.value.hostname.trim() !== '' &&
     formData.value.ip_address.trim() !== '' &&
-    formData.value.ssh_user.trim() !== '' &&
     formData.value.roles.length > 0 &&
     Object.keys(errors.value).length === 0
   )
@@ -808,9 +802,9 @@ function populateEditData() {
   formData.value = {
     hostname: props.existingNode.hostname,
     ip_address: props.existingNode.ip_address,
-    ssh_port: props.existingNode.ssh_port || DEFAULT_SSH_PORT,
+    ssh_port: props.existingNode.ssh_port,
     auth_method: props.existingNode.auth_method || 'password',
-    ssh_user: props.existingNode.ssh_user || 'autobot',
+    ssh_user: props.existingNode.ssh_user || '',
     ssh_password: '',
     has_sudo: true,
     ssh_key: '',
@@ -832,9 +826,9 @@ function populateReplaceData() {
   formData.value = {
     hostname: '',
     ip_address: '',
-    ssh_port: DEFAULT_SSH_PORT,
+    ssh_port: undefined,
     auth_method: 'password',
-    ssh_user: 'autobot',
+    ssh_user: '',
     ssh_password: '',
     has_sudo: true,
     ssh_key: '',
@@ -855,8 +849,8 @@ function resetForm() {
   formData.value = {
     hostname: '',
     ip_address: '',
-    ssh_user: 'autobot',
-    ssh_port: DEFAULT_SSH_PORT,
+    ssh_user: '',
+    ssh_port: undefined,
     auth_method: 'password',
     ssh_password: '',
     has_sudo: true,
@@ -971,8 +965,8 @@ async function testConnection() {
   try {
     const result = await api.testConnection({
       ip_address: formData.value.ip_address,
-      ssh_port: formData.value.ssh_port,
-      ssh_user: formData.value.ssh_user,
+      ssh_port: formData.value.ssh_port || undefined,
+      ssh_user: formData.value.ssh_user.trim() || undefined,
       auth_method: formData.value.auth_method,
       password: formData.value.auth_method === 'password' ? formData.value.ssh_password : undefined,
       ssh_key: getSshKey(),
@@ -1007,8 +1001,8 @@ async function handleSubmit() {
     const nodeData = {
       hostname: formData.value.hostname.trim(),
       ip_address: formData.value.ip_address.trim(),
-      ssh_user: formData.value.ssh_user.trim(),
-      ssh_port: formData.value.ssh_port,
+      ssh_user: formData.value.ssh_user.trim() || undefined,
+      ssh_port: formData.value.ssh_port || undefined,
       auth_method: formData.value.auth_method,
       ssh_password: formData.value.auth_method === 'password' ? formData.value.ssh_password : undefined,
       ssh_key: getSshKey(),

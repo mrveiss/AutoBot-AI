@@ -188,7 +188,7 @@ def _race_simulating_session(service, *, extra_data_after_refresh) -> FakeAsyncS
 
 
 def _node() -> object:
-    return SimpleNamespace(node_id="node-1", hostname="node-1", ansible_target="node-1")
+    return SimpleNamespace(node_id="node-1", hostname="node-1", ansible_target="node-1", ip_address="node.example.test")
 
 
 def test_write_after_restart_uses_the_row_refreshed_after_the_await_not_the_stale_pre_await_one():
@@ -329,7 +329,7 @@ def test_restart_failure_cause_is_captured_end_to_end_through_to_the_exhaustion_
             }
         }
     )
-    node = SimpleNamespace(node_id="node-1", hostname="node-1", ansible_target="node-1")
+    node = SimpleNamespace(node_id="node-1", hostname="node-1", ansible_target="node-1", ip_address="node.example.test")
     db = FakeAsyncSession()
     svc = reconciler.ReconcilerService()
 
