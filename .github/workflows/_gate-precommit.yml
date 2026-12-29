@@ -221,10 +221,10 @@ jobs:
           # runs it twice. The nightly whole-tree sweep (scheduled-precommit.yml, FULL_HOOK_SET=true) keeps them all.
           # black, isort, flake8, autoflake, mypy and bandit: _gate-code-quality.yml (same file sets via
           # tools/lint/hook_scope.py and the same arguments; the F821 hook is covered by its undefined-names audit).
-          # insert-license, no-tracked-symlink, no-gitignore-shadow, workflow-path-filters: the always-run steps further
-          # down in THIS job (SPDX header, symlink and shadow blocks, path-filter check).
+          # insert-license, no-tracked-symlink, no-gitignore-shadow: the always-run steps further down in THIS job
+          # (SPDX header, symlink and shadow blocks).
           if [ "$FULL_HOOK_SET" != "true" ]; then
-            SKIP="$SKIP,black,isort,flake8,autoflake,mypy,bandit,insert-license,no-tracked-symlink,no-gitignore-shadow,workflow-path-filters"
+            SKIP="$SKIP,black,isort,flake8,autoflake,mypy,bandit,insert-license,no-tracked-symlink,no-gitignore-shadow"
             export SKIP
           fi
           scope="$(scripts/ci/precommit_scope.sh)"
@@ -284,8 +284,8 @@ jobs:
       # the WORST status when a name appears twice, so a `Skipped` from the diff
       # sweep would outrank the real `Passed` from this run.
       #
-      # One hook today (ssot-config-lib-guard, a shell test suite); the ids come
-      # from the script so this stays a single source of truth.
+      # The ids come from the script so this stays a single source of truth. Every
+      # gating hook lists the manual stage, the one this step asks for (#24335).
       - name: Run the behavioural gating hooks at full scope (#14878)
         if: inputs.sweep == 'true'
         run: |
@@ -300,7 +300,7 @@ jobs:
           : > precommit-gating.txt
           while IFS= read -r id; do
             [ -n "${id}" ] || continue
-            pre-commit run --all-files "${id}" >> precommit-gating.txt 2>&1 || true
+            pre-commit run --all-files "${id}" --hook-stage manual >> precommit-gating.txt 2>&1 || true
           done <<< "${ids}"
           cat precommit-gating.txt
 
