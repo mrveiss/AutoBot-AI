@@ -21,6 +21,13 @@ _BACKEND_KEYS=(service-keys secrets.key security/sso_keys)
 _BACKEND_RECREATED=(cores .cache media-work playwright-browsers celerybeat-schedule celerybeat-schedule-shm celerybeat-schedule-wal transcriber.lock)
 # Files of users: copied as they are, never opened, whatever they contain.
 _BACKEND_USER_FILES=(conversation_files workspaces file_manager_root sandbox_files_root)
+# The settings that place a folder or a database, each with the name of its copy. The transcriber's folder is first:
+# its recordings and its database are often inside it (#20489).
+_BACKEND_PLACES=(
+    TRANSCRIBER_DATA_DIR:transcriber AUTOBOT_UPLOAD_DIR:transcriber-uploads
+    AUTOBOT_STORAGE_DIR:conversation_files AUTOBOT_WORKSPACES_DIR:workspaces
+)
+_BACKEND_DATABASES=(AUTOBOT_DB_PATH:conversation_files AUTOBOT_TRANSCRIBER_DB_PATH:transcriber)
 
 # Prints the settings that say where the backend keeps its data, and no other line of the file.
 _backend_settings() {
@@ -176,10 +183,10 @@ _copy_backend_files() {
     return 1
 }
 
-# Copies the backend's data folder $1 into the local folder $2. $3 is the database the settings name, if they do: in a
-# folder of users, where no file is opened, it is known by that name only.
+# Copies the backend's data folder $1 into the local folder $2. $3 holds the databases the settings name, one per line:
+# in a folder of users, where no file is opened, they are known by that name only.
 _backup_backend_folder() {
-    local source="$1" target="$2" database="$3" special kind name pattern not_opened failed=0
+    local source="$1" target="$2" databases="$3" database special kind name pattern not_opened failed=0
     local -a left_out=("${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}") excludes=()
     # On one machine the models are in the default folder too, and backup_models copies them from there.
     if [[ "$BACKEND_HOST" == "$AIML_HOST" && "$source" == "$_BACKEND_DATA_DIR" ]]; then
@@ -196,7 +203,9 @@ _backup_backend_folder() {
         excludes+=("--exclude=/$name")
     done
     for name in "${_BACKEND_USER_FILES[@]}"; do
-        [[ "$database" != "$source/$name"/* ]] || special+=$'\n'"database ${database#"$source"/}"
+        while IFS= read -r database; do
+            [[ "$database" != "$source/$name"/* ]] || special+=$'\n'"database ${database#"$source"/}"
+        done <<<"$databases"
     done
     # The databases first: every file they list is then already on disk when the files are copied.
     while IFS=' ' read -r kind name; do
@@ -231,13 +240,29 @@ _lies_in() {
     return 1
 }
 
+# Fails when a setting in $1 names a place inside the folders $2... that their copy leaves out.
+_no_setting_names_a_place_left_out() {
+    local settings="$1" setting path folder name failed=0
+    shift
+    for setting in "${_BACKEND_PLACES[@]%%:*}" "${_BACKEND_DATABASES[@]%%:*}"; do
+        path=$(_backend_setting "$settings" "$setting")
+        [[ -n "$path" ]] || continue
+        for folder in "$@"; do
+            for name in "${_BACKEND_KEYS[@]}" "${_BACKEND_RECREATED[@]}"; do
+                _lies_in "$path" "$folder/$name" || continue
+                log "ERROR" "❌ $setting is $path, inside $folder/$name, which is never copied"
+                failed=1
+            done
+        done
+    done
+    return "$failed"
+}
+
 # Copies to $1 what the settings $2 place outside the folders $3..., which are copied already.
 _backup_backend_places_outside() {
     local out="$1" settings="$2" place path folder failed=0
     shift 2
-    # The transcriber's folder first: its recordings and database are often inside it (#20489).
-    for place in TRANSCRIBER_DATA_DIR:transcriber AUTOBOT_UPLOAD_DIR:transcriber-uploads \
-        AUTOBOT_STORAGE_DIR:conversation_files AUTOBOT_WORKSPACES_DIR:workspaces; do
+    for place in "${_BACKEND_PLACES[@]}"; do
         path=$(_backend_setting "$settings" "${place%%:*}")
         [[ -n "$path" ]] && ! _lies_in "$path" "$@" || continue
         for folder in "$@"; do
@@ -254,17 +279,18 @@ _backup_backend_places_outside() {
             _copy_backend_files "$path" "$out/backend-${place##*:}" || failed=1
         fi
     done
-    for place in AUTOBOT_DB_PATH:conversation_files AUTOBOT_TRANSCRIBER_DB_PATH:transcriber; do
+    for place in "${_BACKEND_DATABASES[@]}"; do
         path=$(_backend_setting "$settings" "${place%%:*}")
         [[ -n "$path" ]] && ! _lies_in "$path" "$@" || continue
         backup_backend_database "$path" "$out/backend-database/${place##*:}.db" || failed=1
     done
+    _no_setting_names_a_place_left_out "$settings" "$@" || failed=1
     return "$failed"
 }
 
 # Copies the backend's data into folders under $1; non-zero unless all of it is there.
 backup_backend_data() {
-    local out="$1" settings data_dir database failed=0
+    local out="$1" settings data_dir databases place failed=0
     if ! settings=$(_backend_settings); then
         log "ERROR" "❌ Could not read $_BACKEND_ENV_FILE on the backend; copying the default data folders only"
         settings=""
@@ -273,10 +299,10 @@ backup_backend_data() {
 
     data_dir=$(_backend_setting "$settings" AUTOBOT_DATA_DIR)
     data_dir="${data_dir:-$_BACKEND_DATA_DIR}"
-    database=$(_backend_setting "$settings" AUTOBOT_DB_PATH)
-    _backup_backend_folder "$data_dir" "$out/backend" "$database" || failed=1
+    databases=$(for place in "${_BACKEND_DATABASES[@]}"; do _backend_setting "$settings" "${place%%:*}"; done)
+    _backup_backend_folder "$data_dir" "$out/backend" "$databases" || failed=1
     if ! _lies_in "$_BACKEND_CODE_DATA_DIR" "$data_dir"; then
-        _backup_backend_folder "$_BACKEND_CODE_DATA_DIR" "$out/backend-code-data" "$database" || failed=1
+        _backup_backend_folder "$_BACKEND_CODE_DATA_DIR" "$out/backend-code-data" "$databases" || failed=1
     fi
     _backup_backend_places_outside "$out" "$settings" "$data_dir" "$_BACKEND_CODE_DATA_DIR" || failed=1
 

@@ -246,11 +246,12 @@ def test_a_setting_written_with_export_or_spaces_is_read(tmp_path: Path) -> None
     assert (out / "backend" / "a.txt").is_file()
 
 
-def test_the_configured_database_in_a_folder_of_users_is_copied_as_a_database(tmp_path: Path) -> None:
+@pytest.mark.parametrize("setting", ["AUTOBOT_DB_PATH", "AUTOBOT_TRANSCRIBER_DB_PATH"])
+def test_the_configured_database_in_a_folder_of_users_is_copied_as_a_database(tmp_path: Path, setting: str) -> None:
     data, out = tmp_path / "state", tmp_path / "backup"
     database = data / "workspaces" / "chat.db"
     _database(database, "old")
-    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_DB_PATH={database}")
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"{setting}={database}")
     with contextlib.closing(sqlite3.connect(database)) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("INSERT INTO entry VALUES ('new')")
@@ -260,6 +261,17 @@ def test_the_configured_database_in_a_folder_of_users_is_copied_as_a_database(tm
     assert result.returncode == 0, result.stdout + result.stderr
     assert _rows(out / "backend" / "workspaces" / "chat.db") == [("old",), ("new",)]
     assert not (out / "backend" / "workspaces" / "chat.db-wal").exists()
+
+
+def test_a_setting_that_names_a_place_left_out_fails_the_backup(tmp_path: Path) -> None:
+    data = tmp_path / "state"
+    (data / "media-work" / "recordings").mkdir(parents=True)
+    _settings(tmp_path, f"AUTOBOT_DATA_DIR={data}", f"AUTOBOT_UPLOAD_DIR={data / 'media-work' / 'recordings'}")
+
+    result = _run(tmp_path, "backup_backend_data", tmp_path / "backup")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "AUTOBOT_UPLOAD_DIR is" in result.stdout and "never copied" in result.stdout
 
 
 @pytest.mark.parametrize("aiml", ["same", "other"])
