@@ -104,10 +104,16 @@ class ContentSourceRegistry:
 
         chain = chain.reordered()
         request.source = source
+        if chain.prepare:
+            request = chain.prepare(request)
         manager = get_circuit_breaker_manager()
         last_detail = "no backend attempted"
+        skipped: list[str] = []
 
         for backend in chain.backends:
+            if reason := backend.skip_reason():
+                skipped.append(reason)
+                continue
             if not await self._is_live(backend):
                 last_detail = f"{backend.name}: probe failed"
                 continue
@@ -139,7 +145,8 @@ class ContentSourceRegistry:
 
             last_detail = f"{backend.name}: unsuccessful result"
 
-        return ContentReachResult.failure(chain.source_type, f"all backends failed ({last_detail})")
+        detail = "; ".join([last_detail, *skipped])
+        return ContentReachResult.failure(chain.source_type, f"all backends failed ({detail})")
 
 
 get_content_source_registry = lazy_singleton(ContentSourceRegistry)

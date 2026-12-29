@@ -31,8 +31,6 @@ Usage:
     else:
         # Skip this source
         ...
-
-Related: Issue #206
 """
 
 import asyncio
@@ -47,6 +45,7 @@ from typing import Any, Dict
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
+from autobot_shared.url_safety import url_without_query
 
 try:
     # playwright is an optional runtime dep; the captcha-resolution flow only
@@ -440,6 +439,7 @@ class CaptchaHumanLoop:
         """
         captcha_id = str(uuid.uuid4())
         start_time = time.monotonic()
+        url = url_without_query(url)  # published to every client and stored; the person solves it on the page
         logger.info("Handling CAPTCHA at %s (type: %s)", url, captcha_type)
 
         try:

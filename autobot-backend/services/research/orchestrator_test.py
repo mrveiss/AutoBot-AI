@@ -29,6 +29,7 @@ from services.research.models import ExtractedClaim, ResearchBudget, StoredFact
 from services.research.orchestrator import ResearchOrchestrator
 from services.research.planner import SubQuestion
 from services.research.synthesizer import SynthesisResult
+from services.web_search_privacy import QueryBlocked
 
 _MODULE = "services.research.orchestrator"
 
@@ -479,3 +480,29 @@ class TestPlannerRoundLoop:
         # -> plateau_reached at round 3 (last 2 flags both False) -> stops before the round-5 cap.
         assert decompose_mock.await_count == 3
         assert response.sources_fetched == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refused_sub_question_is_named_as_not_checked_and_the_run_goes_on():
+    subs = [SubQuestion(text="first", expected_value=1.0), SubQuestion(text="second", expected_value=0.9)]
+    discover = AsyncMock(side_effect=[QueryBlocked("not sent"), []])
+    orchestrator = ResearchOrchestrator(llm_service=AsyncMock())
+    not_checked: list = []
+    with (
+        patch(f"{_MODULE}.decompose_question", AsyncMock(return_value=subs)),
+        patch(f"{_MODULE}.filter_skip_known", AsyncMock(return_value=(subs, []))),
+        patch(f"{_MODULE}._discover_sources", discover),
+    ):
+        budget = ResearchBudget(max_sources=2, max_content_chars=100, fetch_timeout_seconds=1.0)
+        landed, used = await orchestrator._run_one_round(_make_kb(), None, "q", budget, 5, None, not_checked)
+    assert (landed, used, discover.await_count) == ([], 0, 2)
+    assert not_checked == ["a sub-question, because its search query may not be sent"]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_question_of_the_persons_own_ends_the_run():
+    kb = AsyncMock()
+    with patch(f"{_MODULE}.get_knowledge_base_or_none", AsyncMock(return_value=kb)):
+        with pytest.raises(QueryBlocked):
+            await ResearchOrchestrator(llm_service=AsyncMock()).research("card 4111111111111111")
+    kb.store_fact.assert_not_awaited()

@@ -24,6 +24,7 @@ from autobot_shared.credential_gated_registry import (
     CredentialGatedRegistry,
     gated_registry_singleton,
 )
+from services.web_search_privacy import outbound_query
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,10 @@ class SearchProviderRegistry(CredentialGatedRegistry[WebSearchProvider]):
 
         Returns ``[]`` when no provider is configured or all candidates fail.
         A provider that returns ``[]`` (reachable, zero hits) is accepted as-is.
+        With ``anonymize_requests`` on, providers get the masked query (#19225);
+        a query that may not be sent raises ``QueryBlocked``.
         """
+        query = outbound_query(query)
         candidates = self._ordered_candidates(provider)
         if not candidates:
             logger.debug("No web-search provider configured; returning no results")
@@ -89,10 +93,10 @@ class SearchProviderRegistry(CredentialGatedRegistry[WebSearchProvider]):
                 logger.warning(
                     "Search provider %s failed (%s); trying fallback",
                     candidate.provider_name,
-                    exc,
+                    type(exc).__name__,
                 )
         if last_error:
-            logger.error("All web-search providers failed; last error: %s", last_error)
+            logger.error("All web-search providers failed; last error: %s", type(last_error).__name__)
         return []
 
 

@@ -25,6 +25,7 @@ from agent_loop.search.base import (
 )
 from autobot_shared.http_client import get_http_client
 from services.vault_bound_key import VaultBoundKey
+from services.web_search_privacy import safe_search_params
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ class BraveSearchProvider(WebSearchProvider):
             raise RuntimeError("Brave Search api_key not configured")
 
         endpoint = self._endpoint_for(category)
-        params = {"q": query, "count": str(count)}
+        params = {"q": query, "count": str(count), **safe_search_params("brave")}
         timeout = aiohttp.ClientTimeout(total=_REQUEST_TIMEOUT_S)
         client = get_http_client()
         async with await client.get(endpoint, params=params, headers=self._build_headers(), timeout=timeout) as resp:

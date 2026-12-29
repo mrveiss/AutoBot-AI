@@ -9,24 +9,9 @@ Issue #7355: Mandatory scrubbing step applied to every outbound A2A payload
 before any cross-agent HTTP send. Prevents leakage of API keys, PII, and
 internal secrets when AutoBot delegates tasks to remote agents.
 
-Architecture
-------------
-- 14-type detector bank covering the most common credential and PII shapes
-- Per-trust-level policy table loaded from ssot_config: BLOCK, REDACT, HASH, PASS
-- Typed exceptions so callers can surface structured errors to clients
-- Structured audit log written via structured logger (post-hoc auditable)
-
-Usage
------
-    from a2a.pii_pipeline import scrub_outbound, PIIBlocked
-
-    try:
-        result = scrub_outbound(message_text, peer_id="partner-agent-1")
-        outbound_text = result.text
-    except PIIBlocked as exc:
-        # log and return error to caller
-        ...
-
+The detector bank covers the common credential and PII shapes. A policy from ssot_config decides per type:
+BLOCK, REDACT, HASH or PASS. A blocked type raises :class:`PIIBlocked`; each finding is audited by type, never
+by value. Senders call :func:`scrub_outbound`; web searches :func:`scrub_search_query`, with a policy of its own.
 
 Boundary: this module is one of three that own a secret detector — see
 ``docs/developer/REDACTION_BOUNDARY.md`` for which redactor owns which shape of
@@ -43,6 +28,7 @@ from enum import Enum
 from typing import Callable, Dict, List, Tuple
 
 from autobot_shared.jwt_shape import JWT_RE
+from autobot_shared.secret_redaction import scan_content_for_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -161,39 +147,35 @@ def _high_entropy(s: str, threshold: float = 4.2) -> bool:
 _DetectorEntry = Tuple[PIIType, re.Pattern, Callable[[str], bool] | None]
 
 
+#: Names whose ``name = value`` form is a credential assignment.
+_KEY_NAMES = "|".join(
+    [
+        "api[-_]?key",
+        "apikey",
+        "api[-_]?secret",
+        "access[-_]?token",
+        "auth[-_]?token",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "private[-_]?key",
+    ]
+)
+
+
 def _build_credential_detectors() -> Tuple[re.Pattern, re.Pattern]:
     """Construct the API-key/generic-credential and PEM-block detectors.
 
-    Extracted from _build_detectors() (#620 function-length guideline) —
-    also the natural seam for the #16642 security review round 2 widening:
-    key_name_alts was scoped to API-key-shaped names only, so a generic
-    ``password = "..."`` or ``token: "..."`` assignment passed through
-    untouched even though it's exactly as sensitive. Widened to the common
-    credential-assignment vocabulary; still BLOCK-tier via the existing
-    API_KEY policy entry — no new PIIType, no policy-table change. The PEM
-    header line alone is enough to trigger that same policy; deliberately
-    not trying to match the full multi-line base64 body (unbounded width,
-    no redaction benefit over blocking on the header).
+    The generic form covers the common names of a credential assignment (#16642 review), all under the API_KEY
+    policy. The PEM header line alone triggers it; the base64 body is not matched (unbounded width, and blocking
+    on the header is enough).
     """
     key_prefixes = "|".join(["sk", "pk", "rk", "ak"])
-    key_name_alts = "|".join(
-        [
-            "api[-_]?key",
-            "apikey",
-            "api[-_]?secret",
-            "access[-_]?token",
-            "auth[-_]?token",
-            "token",
-            "secret",
-            "password",
-            "passwd",
-            "private[-_]?key",
-        ]
-    )
     api_key_re = re.compile(
         rf"(?:"
         rf"\b(?:{key_prefixes})[-_][A-Za-z0-9]{{20,}}\b"
-        rf"|(?:{key_name_alts})\s*[=:]\s*['\"]?[A-Za-z0-9\-_/+]{{20,}}['\"]?"
+        rf"|(?:{_KEY_NAMES})\s*[=:]\s*['\"]?[A-Za-z0-9\-_/+]{{20,}}['\"]?"
         rf")",
         re.IGNORECASE,
     )
@@ -433,6 +415,150 @@ class PIIPipeline:
 
 
 # ---------------------------------------------------------------------------
+# Search queries (#19225)
+# ---------------------------------------------------------------------------
+# Narrower than the policy above: addresses, host and file names, version numbers and long
+# identifiers are the subject of a search and go out unchanged. A masked part is dropped.
+_SEARCH_POLICY: Dict[PIIType, PIIAction] = {
+    PIIType.EMAIL: PIIAction.REDACT,
+    PIIType.PHONE: PIIAction.REDACT,
+    PIIType.MAC_ADDRESS: PIIAction.REDACT,
+    PIIType.CUSTOMER_ID: PIIAction.REDACT,
+    PIIType.SSN: PIIAction.BLOCK,
+    PIIType.CREDIT_CARD: PIIAction.BLOCK,
+    PIIType.API_KEY: PIIAction.BLOCK,
+    PIIType.JWT: PIIAction.BLOCK,
+    PIIType.AWS_ACCESS_KEY: PIIAction.BLOCK,
+    PIIType.BEARER_TOKEN: PIIAction.BLOCK,
+}
+
+#: Key formats the outbound detectors leave to the high-entropy hash, which searches do not use.
+_SEARCH_KEY_RE = re.compile(
+    r"\b(?:(?:sk|pk|rk|ak)[-_][A-Za-z0-9]{20,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}"
+    r"|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_\-]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|glpat-[A-Za-z0-9_\-]{20,}|hf_[A-Za-z0-9]{30,}|AIza[A-Za-z0-9_\-]{30,})"
+)
+_SEARCH_ASSIGNMENT_RE = re.compile(
+    rf"(?:{_KEY_NAMES}|secret[-_](?:access[-_])?key)\s*[=:]\s*['\"]?(?P<value>[^\s'\"]{{8,}})", re.IGNORECASE
+)
+#: Anything assigned to a password, however short or plain; "/etc/passwd:" and "$PWD:" are no assignment.
+_SEARCH_PASSWORD_RE = re.compile(
+    r"(?<![/\\$])(?:password|passwd|(?<![A-Za-z])pwd)(?:\s*(?P<sep>[=:])|\s+is\s)\s*['\"]?(?P<value>[^\s'\"]+)",
+    re.IGNORECASE,
+)
+#: What stands after "password:" in an error message, a signature or a template, in place of a password.
+_NO_PASSWORD_RE = re.compile(r"[<{$\[%*].*|yes|no|none|null|true|false|required|str|string", re.IGNORECASE)
+#: A dotted or CamelCase name, such as an API's class.
+_IDENTIFIER_RE = re.compile(r"[a-z]*(?:\.?[A-Z][a-z]{2,})+")
+#: An error class after "token:" is what somebody searches for, not the token.
+_ERROR_NAME_RE = re.compile(r"[A-Za-z_.]*(?:Error|Exception|Warning)")
+#: A URL carrying a password and no user name; with a user name the shared scan finds it.
+_PASSWORD_URL_RE = re.compile(r"\b[a-z][a-z0-9+.\-]{0,30}://:[^\s/@?#]+@", re.IGNORECASE)
+#: A number with a country code: "+", then the code and 7 to 12 more digits, single separators allowed.
+_INTERNATIONAL_PHONE_RE = re.compile(r"(?<![\w+])\+[1-9]\d{0,2}(?:[ .\-]?\d){7,12}(?!\w)")
+#: A card number written in groups; the outbound detector reads only the unbroken form.
+_SPACED_CARD_RE = re.compile(r"\b(?:\d{4}([ -])\d{4}\1\d{4}\1\d{4}|\d{4}([ -])\d{6}\2\d{5})\b")
+#: Rules of ``scan_content_for_credentials`` that are unambiguous whatever surrounds them.
+_SHARED_KEY_RULES = frozenset({"known_key_prefix", "basic_auth_url"})
+
+
+def _clear_phone(match: re.Match) -> bool:
+    """A leading ``+``, parentheses, or the same ``-`` / ``.`` in both places; not "404 500 2024"."""
+    found = match.group(0).strip()
+    return found.startswith("+") or "(" in found or re.search(r"\d{3}([-.])\d{3}\1\d{4}$", found) is not None
+
+
+def _credential_value(match: re.Match) -> bool:
+    """A value with a digit, or of 20 or more characters that is no path and no name."""
+    value = match["value"].rstrip(".,;:)")
+    if "://" in value:  # an address with a password in it has its own patterns
+        return False
+    if any(c.isdigit() for c in value):
+        return True
+    named = "/" in value or _ERROR_NAME_RE.fullmatch(value) or _IDENTIFIER_RE.fullmatch(value)
+    return len(value) >= 20 and not named
+
+
+def _password_value(match: re.Match) -> bool:
+    """Whether a password follows: anything after "=", less after ":" or "is", where error messages go on in words."""
+    value = match["value"].rstrip(".,;:)")
+    if not value or _NO_PASSWORD_RE.fullmatch(value):
+        return False
+    digit = any(c.isdigit() for c in value)
+    if match["sep"] is None:
+        return digit and len(value) >= 6
+    last_word = not match.string[match.end() :].strip()
+    return match["sep"] == "=" or digit or last_word or any(c in "!@#^&" for c in value)
+
+
+_SearchDetector = Tuple[PIIType, re.Pattern, Callable[[re.Match], bool] | None]
+
+
+def _search_detectors() -> List[_SearchDetector]:
+    """The outbound detectors in the forms :data:`_SEARCH_POLICY` applies to."""
+    shared = {t: p for t, p, _ in _DETECTORS if t is not PIIType.API_KEY}
+    detectors: List[_SearchDetector] = [
+        (PIIType.JWT, JWT_RE, None),
+        (PIIType.BEARER_TOKEN, shared[PIIType.BEARER_TOKEN], None),
+        (PIIType.AWS_ACCESS_KEY, shared[PIIType.AWS_ACCESS_KEY], None),
+        (PIIType.API_KEY, _build_credential_detectors()[1], None),
+        (PIIType.API_KEY, _SEARCH_KEY_RE, None),
+        (PIIType.API_KEY, _PASSWORD_URL_RE, None),
+        (PIIType.API_KEY, _SEARCH_ASSIGNMENT_RE, _credential_value),
+        (PIIType.API_KEY, _SEARCH_PASSWORD_RE, _password_value),
+        (PIIType.SSN, shared[PIIType.SSN], lambda m: m[0].count("-") == 2),
+        (PIIType.CREDIT_CARD, shared[PIIType.CREDIT_CARD], lambda m: _luhn(m[0])),
+        (PIIType.CREDIT_CARD, _SPACED_CARD_RE, lambda m: _luhn(m[0])),
+        (PIIType.EMAIL, _EMAIL_RE, lambda m: not m["email"].lower().startswith("git@")),
+        (PIIType.PHONE, shared[PIIType.PHONE], _clear_phone),
+        (PIIType.PHONE, _INTERNATIONAL_PHONE_RE, None),
+        (PIIType.MAC_ADDRESS, shared[PIIType.MAC_ADDRESS], None),
+    ]
+    if _CUSTOMER_ID_RE is not None:
+        detectors.append((PIIType.CUSTOMER_ID, _CUSTOMER_ID_RE, None))
+    return detectors
+
+
+def _merged(spans: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """*spans* in order, overlapping ones made one, so that cutting them leaves no offset stale."""
+    merged: List[Tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _search_findings(query: str) -> Dict[PIIType, List[Tuple[int, int]]]:
+    """The spans of *query* that :data:`_SEARCH_POLICY` acts on, by type."""
+    found: Dict[PIIType, List[Tuple[int, int]]] = {}
+    for match in scan_content_for_credentials(query):
+        if match.pattern in _SHARED_KEY_RULES:
+            found.setdefault(PIIType.API_KEY, []).append((match.start, match.end))
+    for pii_type, pattern, keep in _search_detectors():
+        group = _FINDING_GROUP.get(pattern, 0)  # a match without it is no finding
+        hits = [m for m in pattern.finditer(query) if m.group(group) is not None and (keep is None or keep(m))]
+        if hits:
+            found.setdefault(pii_type, []).extend(m.span(group) for m in hits)
+    return found
+
+
+def scrub_search_query(query: str) -> str:
+    """*query* as a search engine may get it; raises :class:`PIIBlocked` for a type the policy blocks."""
+    found = _search_findings(query)
+    for pii_type, spans in found.items():  # one audit for each type, however many detectors saw it
+        PIIPipeline._audit(pii_type, _SEARCH_POLICY[pii_type], len(_merged(spans)), "web-search", None)
+    if blocked := sorted((t for t in found if _SEARCH_POLICY[t] is PIIAction.BLOCK), key=lambda t: t.value):
+        raise PIIBlocked(blocked, "web-search")
+    if not found:
+        return query
+    for start, end in reversed(_merged([span for spans in found.values() for span in spans])):
+        query = query[:start] + " " + query[end:]
+    return " ".join(query.split())
+
+
+# ---------------------------------------------------------------------------
 # Singleton
 # ---------------------------------------------------------------------------
 
@@ -453,21 +579,9 @@ def scrub_outbound(
     message_id: str | None = None,
 ) -> ScrubResult:
     """
-    Scrub an outbound A2A payload and raise PIIBlocked if any BLOCK type is found.
+    Scrub an outbound A2A payload; the one entry point, called before any HTTP request is made.
 
-    This is the canonical chokepoint entry point. All outbound A2A sends
-    MUST call this before any HTTP request is made.
-
-    Args:
-        text: Raw outbound message body.
-        peer_id: Identifier of the receiving agent.
-        message_id: Optional task/message ID for audit correlation.
-
-    Raises:
-        PIIBlocked: If any BLOCK-policy PII type is detected.
-
-    Returns:
-        ScrubResult with sanitised text.
+    ``peer_id`` and ``message_id`` are for the audit log. Raises :class:`PIIBlocked` for a BLOCK-policy type.
     """
     result = get_pii_pipeline().scrub(text, peer_id=peer_id, message_id=message_id)
     if result.blocked:

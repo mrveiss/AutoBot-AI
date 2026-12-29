@@ -27,6 +27,7 @@ from config import config_manager
 from knowledge.write_scope import internal_write_scope
 from knowledge_base import get_knowledge_base
 from services.llm_service import get_llm_service
+from services.web_search_privacy import BLOCKED_MESSAGE, QueryBlocked
 
 logger = get_logger(__name__)
 
@@ -115,7 +116,7 @@ class LibrarianAssistant:
         if not self.enabled:
             return []
 
-        logger.info("Searching via registry: %s", query)
+        logger.info("Searching via registry, query of %d characters", len(query))
         await self._emit(
             progress_callback,
             {"event": "research:searching", "engine": search_engine, "query": query},
@@ -137,8 +138,10 @@ class LibrarianAssistant:
                     },
                 )
             return dicts
+        except QueryBlocked:
+            raise  # research_query tells the person why
         except Exception as e:
-            logger.error("Error during web search: %s", e)
+            logger.error("Error during web search: %s", type(e).__name__)
             return []
 
     def _content_data_from_result(self, result: Any, url: str) -> Dict[str, Any]:
@@ -492,7 +495,7 @@ class LibrarianAssistant:
         research_results = self._create_empty_research_results(query)
 
         try:
-            logger.info("Researching query: %s", query)
+            logger.info("Researching a query of %d characters", len(query))
             search_results = await self.search_web(query, progress_callback=progress_callback)
             research_results["search_results"] = search_results
 
@@ -509,8 +512,10 @@ class LibrarianAssistant:
             research_results["content_extracted"] = extracted_content
 
             await self._finalize_research_results(query, extracted_content, research_results)
+        except QueryBlocked:
+            research_results["summary"] = BLOCKED_MESSAGE
         except Exception as e:
-            logger.error("Error during research: %s", e)
+            logger.error("Error during research: %s", type(e).__name__)
             research_results["error"] = str(e)
 
         return research_results

@@ -28,6 +28,7 @@ from agent_loop.search.base import (
 )
 from autobot_shared.http_client import get_http_client
 from services.vault_bound_key import resolve_vault_bound
+from services.web_search_privacy import safe_search_params
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ class SearXNGSearchProvider(WebSearchProvider):
 
     def _build_params(self, query: str, category: Optional[str]) -> Dict[str, str]:
         """Assemble the SearXNG JSON-API query parameters."""
-        params = {"q": query, "format": "json"}
+        params = {"q": query, "format": "json", **safe_search_params("searxng")}
         mapped = _CATEGORY_MAP.get(category or CATEGORY_GENERAL)
         if mapped:
             params["categories"] = mapped

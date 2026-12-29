@@ -34,7 +34,7 @@ import aiofiles
 from autobot_shared.browser.egress_launch import EgressRefused, guarded_goto, guarded_launch_options, is_guarded_browser
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
-from autobot_shared.url_safety import is_public_url_async
+from autobot_shared.url_safety import is_public_url_async, url_without_query
 from config.manager import get_config_manager
 
 try:
@@ -241,7 +241,7 @@ class ResearchBrowserSession:
             "research_browser_manager: navigation to %s blocked by SSRF guard "
             "immediately before page.goto (#13018 mitigation -- narrows, does "
             "not close, the Playwright DNS-rebind TOCTOU)",
-            url,
+            url_without_query(url),
         )
         return {
             "success": False,
@@ -290,7 +290,9 @@ class ResearchBrowserSession:
         except EgressRefused as e:
             return e.failure()
         except Exception as e:
-            logger.error("Navigation failed for session %s: %s", self.session_id, e)
+            logger.error(
+                "Navigation failed for session %s: %s", self.session_id, type(e).__name__
+            )  # the text has the address
             return {"success": False, "error": "Navigation failed"}
 
     async def extract_content(self) -> Dict[str, Any]:
@@ -560,13 +562,13 @@ class ResearchBrowserManager:
             return await self._extract_and_build_success_response(session, nav_result, extract_content)
 
         except Exception as e:
-            logger.error("Research failed for URL %s: %s", url, e)
+            logger.error("Research failed for URL %s: %s", url_without_query(url), type(e).__name__)
             return {"success": False, "error": "Research request failed"}
 
     async def _try_mhtml_fallback(self, session: ResearchBrowserSession, url: str) -> Dict[str, Any]:
         """Try to crawl using MHTML fallback"""
         try:
-            logger.info("Attempting MHTML fallback for %s", url)
+            logger.info("Attempting MHTML fallback for %s", url_without_query(url))
 
             # Create a simple page to load the URL and save MHTML
             await session.page.goto("about:blank")
@@ -588,7 +590,7 @@ class ResearchBrowserManager:
                         "message": "Content extracted from MHTML backup",
                     }
             except Exception as e:
-                logger.error("MHTML fallback also failed: %s", e)
+                logger.error("MHTML fallback also failed: %s", type(e).__name__)
 
             return {
                 "success": False,
@@ -596,7 +598,7 @@ class ResearchBrowserManager:
             }
 
         except Exception as e:
-            logger.error("MHTML fallback error: %s", e)
+            logger.error("MHTML fallback error: %s", type(e).__name__)
             return {"success": False, "error": "MHTML fallback failed"}
 
     async def _extract_from_mhtml(self, mhtml_path: str) -> Dict[str, Any]:

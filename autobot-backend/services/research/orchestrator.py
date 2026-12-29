@@ -38,6 +38,7 @@ from services.claim_verifier import ClaimVerifier, CorroborationResult
 from services.knowledge_grounding_models import KBSource
 from services.llm_service import get_llm_service
 from services.plateau_detector import plateau_reached
+from services.web_search_privacy import QueryBlocked, outbound_query
 
 from .extractor import extract_claims
 from .models import ExtractedClaim, ResearchBudget, ResearchFactOut, ResearchResponse, StoredFact
@@ -272,7 +273,12 @@ class ResearchOrchestrator:
             if used >= remaining_sources:
                 break
             count = min(budget.max_sources, remaining_sources - used)
-            urls = await _discover_sources(sub.text, count)
+            try:
+                urls = await _discover_sources(sub.text, count)
+            except QueryBlocked:  # the person's own question was checked in research()
+                if not_checked is not None:
+                    not_checked.append("a sub-question, because its search query may not be sent")
+                continue
             for url in urls:
                 if used >= remaining_sources:
                     break
@@ -353,6 +359,7 @@ class ResearchOrchestrator:
 
         ``user_id`` is the asking user (#16665): the skip-known read only counts facts they may read.
         """
+        outbound_query(question)  # a refused question ends the run before anything is stored (#19225)
         budget = _resolve_budget(options or {})
         kb = await get_knowledge_base_or_none()
         if kb is None:
@@ -377,8 +384,7 @@ class ResearchOrchestrator:
         ]
         unchecked = "".join(f"\n- {item}" for item in not_checked)
         return ResearchResponse(
-            answer=synthesis.answer
-            + (f"\n\nNot checked, the knowledge search failed:{unchecked}" if unchecked else ""),
+            answer=synthesis.answer + (f"\n\nNot checked:{unchecked}" if unchecked else ""),
             not_checked=not_checked,
             citations=synthesis.citations,
             facts=facts_out,

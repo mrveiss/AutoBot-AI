@@ -40,6 +40,8 @@ import socket
 from collections.abc import Awaitable, Callable, Collection
 from urllib.parse import urlparse
 
+from autobot_shared.secret_redaction import redact_url_userinfo
+
 # ---------------------------------------------------------------------------
 # OAuth provider allowlist — single source of truth for SSRF-safe OAuth hosts.
 # Shared by api/provider_auth.py and llm_shared/provider_auth.py so neither
@@ -566,3 +568,13 @@ __all__ = [
     "browser_target_allowed",
     "resolve_egress_addresses",
 ]
+
+
+def url_without_query(url: str) -> str:
+    """*url* for a log or a published event: no query, no fragment, no userinfo.
+
+    Everything after ``?`` or ``#`` goes, whatever the parameter is called: a search text sits
+    in a consent page's own parameter as often as in ``q``.
+    """
+    bare = url.split("?", 1)[0].split("#", 1)[0]
+    return redact_url_userinfo(bare, mask_username=True)

@@ -82,15 +82,11 @@ class ContentReachSearchProvider(WebSearchProvider):
 
         result = await reg.fetch(
             "web_search",
-            ContentRequest(query=query, source="web_search", limit=count),
+            ContentRequest(query=query, source="web_search", limit=count, prepared=True),  # by the search registry
         )
 
         if not result.success:
-            logger.debug(
-                "content_reach web_search unsuccessful for %r: %s",
-                query,
-                result.metadata.get("error", ""),
-            )
+            logger.debug("content_reach web_search unsuccessful for a query of %d characters", len(query))
             return []
 
         structured_results = (result.structured or {}).get("results")
@@ -108,5 +104,5 @@ class ContentReachSearchProvider(WebSearchProvider):
                 )
             ]
 
-        logger.debug("content_reach web_search returned no usable results for %r", query)
+        logger.debug("content_reach web_search returned no usable results")
         return []
