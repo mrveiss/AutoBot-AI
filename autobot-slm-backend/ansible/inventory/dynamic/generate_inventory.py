@@ -91,7 +91,7 @@ def _declared_databases() -> Dict[str, int]:
     try:
         with open(_DATABASES_YAML, encoding="utf-8") as f:
             declared = yaml.safe_load(f)["redis_databases"]
-        return {name: int(cfg["db"]) for name, cfg in declared.items() if "db" in cfg}
+        return {name: _declared_number(name, cfg["db"]) for name, cfg in declared.items() if "db" in cfg}
     except (OSError, KeyError, TypeError, ValueError, AttributeError, yaml.YAMLError) as exc:
         raise DatabasesUnreadable(f"cannot read Redis databases from {_DATABASES_YAML}: {exc}") from exc
 
@@ -102,6 +102,14 @@ def _override_number(raw: str) -> Optional[int]:
     if not text.isascii() or not text.isdigit() or int(text) > _MAX_DATABASE_INDEX:
         return None
     return int(text)
+
+
+def _declared_number(database: str, value: object) -> int:
+    """database_overrides.declared_number: an integer within the same range, else ``ValueError`` naming it."""
+    number = _override_number(str(value)) if isinstance(value, int) and not isinstance(value, bool) else None
+    if number is None:
+        raise ValueError(f"{database!r} declares db {value!r}, not a Redis database number (0-{_MAX_DATABASE_INDEX})")
+    return number
 
 
 def _accepted_overrides(declared: Dict[str, int]) -> Dict[str, int]:
