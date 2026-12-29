@@ -30,7 +30,12 @@ redis_router = importlib.import_module("api.redis_mcp.router")
 
 PATH = "/api/sequential_thinking/mcp/sequential_thinking"
 CHAT_USER = "11111111-1111-1111-1111-111111111111"
-THOUGHT = {"thought": "one", "thought_number": 1, "total_thoughts": 1, "next_thought_needed": False}
+THOUGHT = {
+    "thought": "a-thought-not-to-be-recorded",
+    "thought_number": 1,
+    "total_thoughts": 1,
+    "next_thought_needed": False,
+}
 
 
 class _Response:
@@ -153,7 +158,7 @@ async def test_an_administrators_chat_reaches_the_route_through_the_dispatcher(a
     for call in gate_record.await_args_list:
         event = call.args[0]
         assert (event.actor_id, event.resource_id, event.session_id) == (CHAT_USER, "sequential_thinking", "chat-1")
-        assert "one" not in str(event.metadata)  # no argument values
+        assert THOUGHT["thought"] not in str(event.metadata)  # no argument values
 
 
 @pytest.mark.asyncio

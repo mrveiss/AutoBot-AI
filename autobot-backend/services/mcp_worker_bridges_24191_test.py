@@ -346,7 +346,7 @@ async def test_every_browser_tool_has_its_slot_taken_in_the_backend() -> None:
 
     listed = {tool.name for tool in await browser.get_browser_mcp_tools()}
 
-    assert listed == set(context.RATE_LIMITED_TOOLS)
+    assert listed == set(context.BROWSER_RATE_LIMITED_TOOLS)
 
 
 @pytest.mark.asyncio
@@ -411,7 +411,8 @@ print(json.dumps(asyncio.run(read_call_context("vnc_mcp", "desktop_control_statu
         text=True,
         timeout=120,
         check=False,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        # the two roots a worker is given; pytest's own path holds folders that shadow the standard library
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(backend), str(backend.parent)])},
     )
 
     assert run.returncode == 0, run.stderr
