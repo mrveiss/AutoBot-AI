@@ -20,7 +20,7 @@ install_imports() {
 
 run_list() {
   local list="$1" guards
-  mapfile -t guards < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$list" \
+  mapfile -t guards < <(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$list" \
     | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)')
   # No argument would make pytest collect the whole repository.
   if [ "${#guards[@]}" -eq 0 ]; then

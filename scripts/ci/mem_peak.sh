@@ -10,6 +10,7 @@
 #
 # A reading is anon + shmem from the memory.stat of the job's own cgroup: the memory the kernel cannot drop, so the part
 # that ends in an OOM kill. The page cache is left out, it shrinks by itself. The runner agent shares the cgroup and is counted.
+# The figure is the highest of the readings, so a shorter spike can be higher; service containers are not in it.
 # It only measures: a host without a readable cgroup v2 file gives no figure and never fails the job.
 # Settings: CI_MEM_PEAK_POLL_S (seconds between readings), CI_MEM_LEASE_MAX_AGE_S (when to stop at the latest).
 # Test overrides: CGROUP_ROOT (default /sys/fs/cgroup), PROC_ROOT (default /proc).
@@ -24,10 +25,10 @@ sample() {
   path="$(sed -n 's/^0:://p' "${PROC_ROOT:-/proc}/self/cgroup" 2>/dev/null | head -n1 || true)"
   stat="${CGROUP_ROOT:-/sys/fs/cgroup}${path%/}/memory.stat"
   while [[ -e "$file" ]] && (( SECONDS < CI_MEM_LEASE_MAX_AGE_S )); do
-    used="$(used_mb "$stat")" || return 0
-    if (( used > peak )); then
+    if used="$(used_mb "$stat")" && (( used > peak )); then
       peak="$used"
-      printf '%s\n' "$peak" >"$file"
+      # Swapped in whole, so a report never reads a half-written figure.
+      printf '%s\n' "$peak" >"$file.new" && mv "$file.new" "$file"
     fi
     sleep "$CI_MEM_PEAK_POLL_S"
   done
@@ -39,7 +40,7 @@ report() {
   peak="$(<"$file")"
   rm -f "$file"
   if [[ "$peak" =~ ^[0-9]+$ ]]; then
-    echo "::notice::memory used at most ${peak} MB of the ${leased} MB leased"
+    echo "::notice::highest sampled memory use ${peak} MB of the ${leased} MB leased"
   else
     echo "memory use was not measured: no readable cgroup memory.stat"
   fi

@@ -183,6 +183,7 @@ jobs:
         timeout-minutes: 1
         if: ${{ steps.merge.outputs.state == 'ok' }}
         run: |
+          mkdir -p "$RESULT_DIR"   # every later step writes its result here
           # The pull request's own changes: the merge commit's first parent (main) to its second (the head).
           python3 pipeline-scripts/targeted_tests.py select --base origin/pr-merge^1 --head origin/pr-merge^2 --out "$RESULT_DIR/selection.json"
           # The lists are NUL-delimited (a path may hold a space or a newline); a non-empty file is a non-empty selection.

@@ -159,7 +159,7 @@ The rule: pool = the unit's `MemoryMax` (capped at `MemTotal`), or `MemTotal` mi
 
 **Verify** it: the next job's `Lease memory on the shared host` step prints `memory lease of <MB> MB (host.conf) acquired from a pool of <MB> MB (host.conf)`; `workflow` there means the file was not read, and `host-env` means the `CI_HOST_*` variables won. The guards are `scripts/ci/mem_lease_test.py` and `scripts/ci/mem_pool_host_conf_23210_test.py`.
 
-**Is the lease the right size?** The job's `Release the memory lease` step prints `memory used at most <MB> MB of the <MB> MB leased` (`scripts/ci/mem_peak.sh`, #23051): memory the kernel cannot drop, read every `CI_MEM_PEAK_POLL_S` seconds. CodeQL sizes itself from its lease, so its figure is what it used with that lease, not the least it can work with.
+**Is the lease the right size?** The job's `Release the memory lease` step prints `highest sampled memory use <MB> MB of the <MB> MB leased` (`scripts/ci/mem_peak.sh`, #23051): memory the kernel cannot drop, read every `CI_MEM_PEAK_POLL_S` seconds. A shorter spike can be higher, and service containers are not counted, so leave room above it. CodeQL sizes itself from its lease, so its figure is what it used with that lease, not the least it can work with.
 
 ## Pre-stack check of one pull request (`pr-precheck.yml`, #23083)
 

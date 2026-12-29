@@ -502,7 +502,7 @@ def test_the_release_reports_the_highest_use_not_the_last(tmp_path):
     _set_use(tmp_path, 10)
     done = _peak_run(env, "release")
     assert done.returncode == 0, done.stderr
-    assert "memory used at most 850 MB of the 900 MB leased" in done.stdout
+    assert "highest sampled memory use 850 MB of the 900 MB leased" in done.stdout
     assert not (Path(env["RUNNER_TEMP"]) / "mem-peak").exists()
     assert _ledger(tmp_path) == []
 

@@ -194,6 +194,14 @@ def test_the_fast_guards_are_the_ones_short_check_runs_and_judge_the_merge() -> 
     assert "AUTOBOT_RATCHET_BASE_SHA=$(git rev-parse origin/main)" in _MERGE_SCRIPT
 
 
+def test_the_result_folder_exists_before_anything_is_written_to_it() -> None:
+    """The selection writes its file there and creates no folder; without one every test is skipped and the check is red."""
+    runs = [step.get("run", "") for step in _jobs()[_TESTS]["steps"]]
+    first = next(run for run in runs if "$RESULT_DIR" in run)
+    assert "targeted_tests.py" in first, "the first step that uses the folder is the selection"
+    assert first.lstrip().startswith('mkdir -p "$RESULT_DIR"'), first
+
+
 def test_both_jobs_that_run_the_pull_requests_code_check_out_the_merge_by_the_one_script() -> None:
     for name in (_TESTS, _GUARDS):
         merge = [step for step in _jobs()[name]["steps"] if step.get("run") == f"bash {_MERGE_CALL}"]
