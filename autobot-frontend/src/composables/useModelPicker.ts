@@ -55,9 +55,12 @@ export function modelSpec(model: AvailableModel): string {
   return `${model.provider}/${model.name}`
 }
 
-/** A saved selection as a spec of the list: itself when it is one, else the model of that name, if listed. */
-function toSpec(saved: string, list: AvailableModel[]): string {
-  if (list.some((m) => modelSpec(m) === saved)) return saved
+/**
+ * A saved selection as a spec of the list: itself when it is one or names a provider asked for the list (which may be
+ * down: the choice stays that provider's), else the model of that name, if listed.
+ */
+function toSpec(saved: string, list: AvailableModel[], asked: string[]): string {
+  if (list.some((m) => modelSpec(m) === saved) || asked.some((name) => saved.startsWith(`${name}/`))) return saved
   const named = list.find((m) => m.name === saved && m.available) ?? list.find((m) => m.name === saved)
   return named ? modelSpec(named) : saved
 }
@@ -67,7 +70,7 @@ export function useModelPicker(
   options: UseModelPickerOptions = {},
 ): UseModelPickerReturn {
   const { t } = useI18n()
-  const { models, hasFetched, error, fetchModels } = useAvailableModels()
+  const { models, providersQueried, providersErrored, hasFetched, error, fetchModels } = useAvailableModels()
   const availableSpecs = computed(() => models.value.filter((m) => m.available).map(modelSpec))
 
   const shouldSeed = options.shouldSeed ?? (() => selectedModels.value.length === 0)
@@ -89,7 +92,8 @@ export function useModelPicker(
 
   // A selection saved as a bare model name takes its provider from the list.
   watch(models, (list) => {
-    const mapped = Array.from(new Set(selectedModels.value.map((saved) => toSpec(saved, list))))
+    const asked = [...providersQueried.value, ...providersErrored.value]
+    const mapped = Array.from(new Set(selectedModels.value.map((saved) => toSpec(saved, list, asked))))
     if (mapped.join('\n') !== selectedModels.value.join('\n')) selectedModels.value = mapped
   })
 

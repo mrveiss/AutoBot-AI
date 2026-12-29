@@ -289,6 +289,30 @@ class ProviderTurnRefused(RuntimeError):
     """This turn cannot be served under the current switch; the message is safe to show."""
 
 
+async def _turn_switch() -> ProviderSwitch | None:
+    """The switch as a turn reads it: one that cannot be read refuses the turn."""
+    try:
+        return await shared_switch_store().load()
+    except SwitchStoreUnavailable as exc:
+        raise ProviderTurnRefused(str(exc)) from exc
+
+
+def _switched_refusal(switched: str, clause: str) -> ProviderTurnRefused:
+    return ProviderTurnRefused(
+        f"The language model provider was switched to {switched}, which {clause}. "
+        "Nothing was sent to another provider; clear the switch to continue."
+    )
+
+
+async def refuse_delegation_while_switched() -> None:
+    """Refuse a delegated task while any switch is set: its engines do not follow the switch (#23915)."""
+    switch = await _turn_switch()
+    if switch is None:
+        return
+    reason = "delegated tasks do not follow yet" if switch.provider == OLLAMA_ONLY else "chat cannot use yet"
+    raise _switched_refusal(switch.provider, reason)
+
+
 async def ollama_turn_model(chosen: str, *, named: bool) -> str:
     """The model of a turn that posts straight to Ollama; *named* says the caller chose *chosen*.
 
@@ -296,17 +320,11 @@ async def ollama_turn_model(chosen: str, *, named: bool) -> str:
     """
     if _chosen_elsewhere(None, None):
         return chosen
-    try:
-        switch = await shared_switch_store().load()
-    except SwitchStoreUnavailable as exc:
-        raise ProviderTurnRefused(str(exc)) from exc
+    switch = await _turn_switch()
     if switch is None:
         return chosen
     if switch.provider != OLLAMA_ONLY:
-        raise ProviderTurnRefused(
-            f"The language model provider was switched to {switch.provider}, which chat cannot use yet. "
-            "Nothing was sent to another provider; clear the switch to continue."
-        )
+        raise _switched_refusal(switch.provider, "chat cannot use yet")
     return chosen if named or not switch.model else switch.model
 
 

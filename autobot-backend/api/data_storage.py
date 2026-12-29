@@ -12,19 +12,25 @@ Provides endpoints for managing the data folder:
 - Database file information
 """
 
+import asyncio
 import shutil
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from api.chat_memory_cleanup import kept_chat_errors, memory_purged_for_delete, purge_memory_after_delete
+from api.conversation_delete_audit import audited_conversation_delete
 from api.data_storage_categories import (
     LEGACY_TRANSCRIPTS_CATEGORY,
     category_dir,
     get_cleanable_categories,
     get_protected_categories,
+    holds_attachments,
+    is_cleanable_dir,
+    is_protected_dir,
 )
+from api.data_storage_cleanup_audit import Removal, audited_cleanup
 from api.schemas_system import (
     CleanupResult,
     StorageCategory,
@@ -43,7 +49,6 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
-from autobot_shared.security.path_validator import validate_relative_path
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir
 from chat_history.file_io import is_session_lock_file
 from chat_history.legacy_transcripts import legacy_transcript_file
@@ -54,8 +59,6 @@ from utils.chat_utils import get_chat_history_manager
 router = APIRouter(prefix="/data-storage", tags=["Data Storage"])
 logger = get_logger(__name__)
 
-#: What delete_session removes besides the legacy ``chat_<id>.json``: the route reports each one it finds gone.
-_SESSION_FILE_SUFFIXES = ("_chat.json", "_terminal_transcript.txt", "_terminal.log")
 # Data directory path
 DATA_DIR = project_root() / "data"  # #18101: the canonical resolver, not a depth
 
@@ -143,9 +146,10 @@ def get_storage_categories() -> list[StorageCategory]:
     for cat_def in get_protected_categories():
         result.append(_build_storage_category(cat_def, can_cleanup=False))
 
-    # Add cleanable categories (can_cleanup=True)
+    # Add cleanable categories; one the clean-up refuses (it holds the configured chat folder) is not offered
     for cat_def in get_cleanable_categories():
-        result.append(_build_storage_category(cat_def, can_cleanup=True))
+        refused = is_protected_dir(DATA_DIR, category_dir(DATA_DIR, cat_def["path"]))
+        result.append(_build_storage_category(cat_def, can_cleanup=not refused))
 
     return result
 
@@ -287,25 +291,49 @@ async def get_category_details(
         raise_server_error("STORAGE_0003", "Error getting category details")
 
 
-def _scan_and_remove_files(dir_path: Path, cutoff_time: float | None, dry_run: bool) -> tuple:
-    """Helper for cleanup_category. Ref: #1088. Returns (files_removed, bytes_freed, errors)."""
-    files_removed = 0
-    bytes_freed = 0
-    errors = []
+def _scan_and_remove_files(dir_path: Path, cutoff_time: float | None, dry_run: bool, done: Removal) -> None:
+    """Remove the files of *dir_path* that are older than *cutoff_time*, or only count them. Ref: #1088."""
     for item in dir_path.rglob("*"):
         if item.is_file() and not is_session_lock_file(item):
             try:
                 stat = item.stat()
                 if cutoff_time and stat.st_mtime > cutoff_time:
                     continue
-                file_size = stat.st_size
                 if not dry_run:
                     item.unlink()
-                files_removed += 1
-                bytes_freed += file_size
+                done.files_removed += 1
+                done.bytes_freed += stat.st_size
             except (OSError, PermissionError):
-                errors.append(f"Error removing {item.name}")
-    return files_removed, bytes_freed, errors
+                done.errors.append(f"Error removing {item.name}")
+
+
+def _cleanable_dir(category: str) -> Path:
+    """The folder of *category*; 404 when there is none, 403 when it holds what a bulk cleanup may not remove."""
+    dir_path = _safe_data_path(category)
+    if not dir_path.exists():
+        raise HTTPException(status_code=404, detail=f"Category not found: {category}")
+    if is_protected_dir(DATA_DIR, dir_path):
+        detail = f"Category '{category}' is protected and cannot be cleaned up"
+        if holds_attachments(DATA_DIR, dir_path):
+            detail += ": it holds files attached to chats. The content of a deleted attachment is removed only after "
+            detail += "an approval in the review queue, requested when its retention time has passed"
+        raise HTTPException(status_code=403, detail=detail)
+    if not is_cleanable_dir(DATA_DIR, dir_path):
+        raise HTTPException(status_code=403, detail=f"Category '{category}' is not one that can be cleaned up")
+    return dir_path
+
+
+async def _clean_category(request: Request, body: StorageCleanupRequest) -> Removal:
+    dir_path = _cleanable_dir(body.category)
+    cutoff_time = None
+    if body.older_than_days > 0:
+        cutoff_time = datetime.now(tz=timezone.utc).timestamp() - (body.older_than_days * 24 * 60 * 60)
+    remove = partial(_scan_and_remove_files, dir_path, cutoff_time, body.dry_run)
+    if not body.dry_run:
+        return await audited_cleanup(request, body.category, {"older_than_days": body.older_than_days}, remove)
+    counted = Removal()
+    await asyncio.to_thread(remove, counted)
+    return counted
 
 
 @router.post("/cleanup", response_model=CleanupResult)
@@ -315,53 +343,64 @@ def _scan_and_remove_files(dir_path: Path, cutoff_time: float | None, dry_run: b
     error_code_prefix="DATA_STORAGE",
 )
 async def cleanup_category(
-    request: StorageCleanupRequest,
+    body: StorageCleanupRequest,
+    request: Request,
     _: None = Depends(check_admin_permission),
 ):
-    """Clean up files in a storage category. Requires admin permission."""
+    """Clean up files in a storage category. Requires admin permission.
+
+    A cleanup that is not a dry run is on the audit trail; it is refused with 503 when the trail cannot record it.
+    Chats and the files attached to them are never removed in bulk (403): a chat is deleted one at a time, and an
+    attachment only after an approval in the review queue.
+    """
     try:
-        dir_path = _safe_data_path(request.category)
-
-        if not dir_path.exists():
-            raise HTTPException(status_code=404, detail=f"Category not found: {request.category}")
-
-        categories = {c.path: c for c in get_storage_categories()}
-        cat_info = categories.get(request.category)
-
-        if cat_info and not cat_info.can_cleanup:
-            raise HTTPException(
-                status_code=403,
-                detail=f"Category '{request.category}' is protected and cannot be cleaned up",
-            )
-
-        cutoff_time = None
-        if request.older_than_days > 0:
-            cutoff_time = datetime.now(tz=timezone.utc).timestamp() - (request.older_than_days * 24 * 60 * 60)
-
-        files_removed, bytes_freed, errors = _scan_and_remove_files(dir_path, cutoff_time, request.dry_run)
-
+        done = await _clean_category(request, body)
         logger.info(
             "Cleanup %s: removed %d files, freed %s (dry_run=%s)",
-            request.category,
-            files_removed,
-            format_size(bytes_freed),
-            request.dry_run,
+            body.category,
+            done.files_removed,
+            format_size(done.bytes_freed),
+            body.dry_run,
         )
-
         return CleanupResult(
-            category=request.category,
-            files_removed=files_removed,
-            bytes_freed=bytes_freed,
-            bytes_freed_human=format_size(bytes_freed),
-            dry_run=request.dry_run,
-            errors=errors,
+            category=body.category,
+            files_removed=done.files_removed,
+            bytes_freed=done.bytes_freed,
+            bytes_freed_human=format_size(done.bytes_freed),
+            dry_run=body.dry_run,
+            errors=done.errors,
         )
-
     except HTTPException:
         raise
     except Exception:
         logger.exception("Error during cleanup")
         raise_server_error("STORAGE_0004", "Error during cleanup")
+
+
+def _old_backup_dirs() -> list[Path]:
+    return [
+        item
+        for item in DATA_DIR.iterdir()
+        if item.is_dir() and item.name.endswith((".old", ".backup")) and not is_protected_dir(DATA_DIR, item)
+    ]
+
+
+def _old_backup_sizes() -> dict[Path, tuple[int, int]]:
+    """``(bytes, files)`` of each old backup folder; reads every file's size, so run it in a thread."""
+    return {directory: get_dir_size(directory) for directory in _old_backup_dirs()}
+
+
+def _remove_backup_dirs(sizes: dict[Path, tuple[int, int]], done: Removal) -> None:
+    """Remove the folders of *sizes*, each with its ``(bytes, files)``."""
+    for directory, (size, files) in sizes.items():
+        try:
+            shutil.rmtree(directory)
+        finally:  # one that stopped halfway has removed something too; what cannot be listed counts as removed
+            size_left, files_left = get_dir_size(directory)
+            done.bytes_freed += size - size_left
+            done.files_removed += files - files_left
+        done.directories_removed.append(directory.name)
+        logger.info("Removed backup directory: %s", directory.name)
 
 
 @router.post("/cleanup/old-backups", response_model=DataStorageOldBackupsResponse)
@@ -371,43 +410,33 @@ async def cleanup_category(
     error_code_prefix="DATA_STORAGE",
 )
 async def cleanup_old_backups(
+    request: Request,
     dry_run: bool = Query(default=True),
     _: None = Depends(check_admin_permission),
 ):
-    """Clean up old backup directories (.old, .backup suffixes)."""
+    """Clean up old backup directories (.old, .backup suffixes); on the audit trail unless it is a dry run."""
     try:
-        directories_found = []
-        bytes_freed = 0
-
-        for item in DATA_DIR.iterdir():
-            if item.is_dir() and (item.name.endswith(".old") or item.name.endswith(".backup")):
-                size, _ = get_dir_size(item)
-                directories_found.append(
-                    {
-                        "name": item.name,
-                        "size_bytes": size,
-                        "size_human": format_size(size),
-                    }
-                )
-                bytes_freed += size
-
-                if not dry_run:
-                    shutil.rmtree(item)
-                    logger.info("Removed backup directory: %s", item.name)
-
+        sizes = await asyncio.to_thread(_old_backup_sizes)
+        done = Removal()
+        if not dry_run:
+            names = {"directories": [directory.name for directory in sizes]}
+            done = await audited_cleanup(request, "old_backups", names, partial(_remove_backup_dirs, sizes))
+        bytes_freed = sum(size for size, _files in sizes.values())
         return {
-            "directories_found": directories_found,
-            "total_count": len(directories_found),
+            "directories_found": [
+                {"name": directory.name, "size_bytes": size, "size_human": format_size(size)}
+                for directory, (size, _files) in sizes.items()
+            ],
+            "total_count": len(sizes),
             "bytes_freed": bytes_freed,
             "bytes_freed_human": format_size(bytes_freed),
             "dry_run": dry_run,
-            "message": (
-                f"Would remove {len(directories_found)} directories"
-                if dry_run
-                else f"Removed {len(directories_found)} directories"
+            "message": ". ".join(
+                [f"{'Would remove' if dry_run else 'Removed'} {len(sizes)} directories", *done.errors]
             ),
         }
-
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Error cleaning up old backups")
         raise_server_error("STORAGE_0005", "Error cleaning up old backups")
@@ -424,13 +453,10 @@ async def delete_conversation(
     request: Request,
     _: None = Depends(check_admin_permission),
 ):
-    """Delete a specific conversation and its associated files."""
+    """Delete a conversation and its files; refused with 503 when the audit trail cannot record it (#21988)."""
     try:
         if "/" in conversation_id or "\\" in conversation_id or ".." in conversation_id:
             raise HTTPException(status_code=400, detail="Invalid conversation ID")
-
-        files_deleted: list[str] = []
-        errors: list[str] = []
 
         # #18293: a legacy transcript is protected exactly like its bulk category -- its
         # disposal goes through the #17038 review queue, never through this route.
@@ -441,30 +467,11 @@ async def delete_conversation(
                 "its removal goes through the approval queue",
             )
 
-        # #20862: the session files go through delete_session -- the one delete, which takes the session
-        # lease and is fenced like a save -- so a delete cannot race a write and be undone by it.
-        manager = get_chat_history_manager(request)
-        chats_dir = Path(manager.chats_directory())  # the directory delete_session itself works on
-        names = [f"{conversation_id}{suffix}" for suffix in _SESSION_FILE_SUFFIXES] + [f"chat_{conversation_id}.json"]
-        present = [n for n in names if validate_relative_path(n, chats_dir).exists()]
-        async with memory_purged_for_delete(manager, conversation_id) as memory_before:  # #23894
-            try:
-                deleted = await manager.delete_session(conversation_id)
-                if not deleted and any(validate_relative_path(n, chats_dir).exists() for n in present):
-                    errors.append("Error deleting chat file")  # the manager refused and a file is still there
-            except SessionLeaseError:
-                raise  # answered by the app-wide handler (initialization/session_lease_handlers.py)
-            except Exception:
-                logger.exception("Unexpected error deleting conversation files")
-                errors.append("Error deleting chat file")
-            files_deleted.extend(n for n in present if not validate_relative_path(n, chats_dir).exists())
-        errors.extend(await kept_chat_errors(manager, conversation_id, memory_before))
-
-        if not files_deleted and not errors:
+        files_deleted, errors, memory_cleanup, attachments = await audited_conversation_delete(
+            request, get_chat_history_manager(request), conversation_id
+        )
+        if not files_deleted and not errors and not attachments:
             raise HTTPException(status_code=404, detail=f"Conversation not found: {conversation_id}")
-
-        memory_cleanup = await purge_memory_after_delete(conversation_id, memory_before)
-        errors.extend(e for k, e in memory_cleanup.items() if k.endswith("_error") and e)
 
         return {
             "conversation_id": conversation_id,

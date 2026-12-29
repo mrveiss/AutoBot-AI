@@ -91,6 +91,18 @@ def config_layer_failures() -> Dict[str, str]:
     return dict(_LAYER_FAILURES)
 
 
+def unshared(node: Any) -> Any:
+    """A copy of *node* in which no two keys hold the same object: YAML aliases are written out apart.
+
+    A shared mapping changed or removed at one key would silently change the other, and ``deepcopy`` keeps sharing.
+    """
+    if isinstance(node, dict):
+        return {key: unshared(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [unshared(item) for item in node]
+    return node
+
+
 def load_yaml_config(config_file: Path) -> Dict[str, Any]:
     """Load base configuration from YAML file and merge with defaults.
 
@@ -108,6 +120,8 @@ def load_yaml_config(config_file: Path) -> Dict[str, Any]:
     try:
         with open(config_file, "r", encoding="utf-8") as f:
             yaml_config = yaml.safe_load(f) or {}
+        _validate_depth(yaml_config, MAX_CONFIG_DEPTH, 0)  # an alias to itself must not reach the copy
+        yaml_config = unshared(yaml_config)
         logger.info("Base configuration loaded from %s", config_file)
         # Merge YAML config on top of defaults (YAML overrides defaults)
         merged = deep_merge(defaults, yaml_config)
@@ -186,8 +200,12 @@ def require_loadable(path: Path) -> Dict[str, Any]:
         if not isinstance(data, dict):
             raise ValueError(f"the top level is a {type(data).__name__}, not a mapping")
         _validate_depth(data, MAX_CONFIG_DEPTH, 0)
+        data = unshared(data)
     except FileNotFoundError:
         return {}
+    except ConfigTooDeepError as e:  # names keys only, so a person knows what to repair
+        logger.error("%s: %s", path, e)
+        raise ConfigFileUnloadableError(path, f"was not changed. {e}. Repair the file, then save again.") from e
     except Exception as e:
         # The type only: a parser's message quotes the offending line, which may hold a secret.
         logger.error("%s cannot be loaded, so nothing is written over it: %s", path, type(e).__name__)
@@ -199,9 +217,15 @@ def require_loadable(path: Path) -> Dict[str, Any]:
 MAX_CONFIG_DEPTH = 10
 
 
-def _too_deep(max_depth: int, key_path: Tuple[str, ...]) -> ValueError:
+class ConfigTooDeepError(ValueError):
+    """A config layer nests deeper than ``MAX_CONFIG_DEPTH``."""
+
+
+def _too_deep(max_depth: int, key_path: Tuple[str, ...]) -> ConfigTooDeepError:
     """The depth error, naming the key path that went over the limit (#18843)."""
-    return ValueError(f"Config nesting depth exceeds maximum of {max_depth} at {'.'.join(key_path) or '<root>'}")
+    return ConfigTooDeepError(
+        f"Config nesting depth exceeds maximum of {max_depth} at {'.'.join(key_path) or '<root>'}"
+    )
 
 
 def deep_merge(
@@ -301,6 +325,11 @@ def set_nested_value(config: Dict[str, Any], path: List[str], value: Any) -> Non
     current[path[-1]] = value
 
 
+def merge_layers(base_config: Dict[str, Any], user_settings: Dict[str, Any]) -> Dict[str, Any]:
+    """The effective configuration: *user_settings* over *base_config* (defaults and config.yaml), environment last."""
+    return apply_env_overrides(deep_merge(base_config, user_settings))
+
+
 def load_configuration(config_dir: Path, base_config_file: Path, settings_file: Path) -> Dict[str, Any]:
     """Load and merge all configuration sources (synchronous)
 
@@ -320,11 +349,7 @@ def load_configuration(config_dir: Path, base_config_file: Path, settings_file: 
         # Load user settings from JSON (if exists)
         user_settings = load_json_settings(settings_file)
 
-        # Merge configurations (user settings override base config)
-        config = deep_merge(base_config, user_settings)
-
-        # Apply environment variable overrides
-        config = apply_env_overrides(config)
+        config = merge_layers(base_config, user_settings)
 
         logger.info("Unified configuration loaded successfully")
         return config

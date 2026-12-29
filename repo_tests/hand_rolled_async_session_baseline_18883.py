@@ -28,7 +28,6 @@ _S = "autobot-slm-backend/"
 _CHROMA = "NOT-A-SESSION: Chroma collection double (`add`); caught by the name-only matcher"
 _CURSOR = "NOT-A-SESSION: DB-API cursor/connection double for the raw-SQL migration runner (sync `execute`/`commit`)"
 _CLI_CURSOR = "NOT-A-SESSION: DB-API cursor/connection double for autobot-admin.py's sync two-database write (#18672)"
-_SKILL = "NOT-A-SESSION: skill test double; `execute` is the skill hook, not a session call"
 
 ALLOWLIST: dict[str, str] = {
     _B
@@ -40,7 +39,6 @@ ALLOWLIST: dict[str, str] = {
     + "code_intelligence/pattern_analysis/source_scoping_test.py::<module>::_FakeChromaCollection": _CHROMA,  # noqa: E501
     _B
     + "llc/tests/test_status_comment_is_stored_16017.py::test_a_failed_commit_leaves_no_comment_behind::_FailingCommitSession": "KEEP-EXCEPTION: proxy over a real aiosqlite session, not a stand-in for one",  # noqa: E501
-    _B + "skills/trigger_dispatcher_test.py::<module>::_SecondListener": _SKILL,  # noqa: E501
     _S + "migrations/add_audit_logs_canonical_columns_test.py::<module>::_Cursor": _CURSOR,  # noqa: E501
     _S + "migrations/runner_deferral_test.py::<module>::_Cursor": _CURSOR,  # noqa: E501
     _S + "tests/services/test_admin_password_epoch_18672.py::<module>::_Conn": _CLI_CURSOR,  # noqa: E501
@@ -51,4 +49,4 @@ ALLOWLIST: dict[str, str] = {
 }
 
 #: The ceiling. Lower it with the list; never raise it.
-FROZEN_TOTAL = 13
+FROZEN_TOTAL = 12

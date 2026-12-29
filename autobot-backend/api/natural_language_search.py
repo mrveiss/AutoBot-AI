@@ -41,6 +41,7 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slug import sanitize_token
+from knowledge.search_filters import caller_principal
 
 logger = get_logger(__name__)
 
@@ -1029,8 +1030,7 @@ def _convert_suggestions_to_dicts(suggestions: list) -> list:
     error_code_prefix="NATURAL_LANGUAGE_SEARCH",
 )
 async def natural_language_search(request: NLSearchRequest, source_id: SourceIdQuery, user=Depends(get_current_user)):
-    """Search codebase using natural language queries.
-    Issue #665: Refactored to use extracted helper functions.
+    """Search codebase using natural language queries. Issue #665.
 
     Examples:
     - "Where do we handle user authentication?"
@@ -1040,7 +1040,6 @@ async def natural_language_search(request: NLSearchRequest, source_id: SourceIdQ
 
     start_time = time.time()
     await authorize_source_access(source_id, user)  # outside the try: a 404 must stay a 404
-
     try:
         parsed = _parser.parse(request.query)
         try:
@@ -1052,6 +1051,7 @@ async def natural_language_search(request: NLSearchRequest, source_id: SourceIdQ
                 language=request.language_filter,
                 max_results=request.max_results,
                 source_id=source_id,
+                principal=caller_principal(user),
             )
         except ImportError:
             search_results = []

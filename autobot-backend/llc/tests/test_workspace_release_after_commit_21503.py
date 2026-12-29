@@ -63,7 +63,9 @@ async def _finish(new_status: WorkItemStatus, commit: bool):  # noqa: ANN202
         patch.object(WorkItemService, "_trigger_artifact_ingest", new=AsyncMock()),
     ):
         service = WorkItemService(activity_log=MagicMock(record=AsyncMock()))
-        await service.transition_status(session, str(item.id), new_status, done_gate=ungated)
+        await service.transition_status(
+            session, str(item.id), new_status, done_gate=ungated, company_id=str(item.company_id)
+        )
         before_commit = removed.call_count
         await (session.commit() if commit else session.rollback())
         await asyncio.gather(*after_commit.after_commit_tasks)

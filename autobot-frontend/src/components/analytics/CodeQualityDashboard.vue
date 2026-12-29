@@ -37,9 +37,9 @@
       variant="info"
     >
       <template #actions>
-        <button @click="refreshData" class="btn-link" :disabled="loading">
+        <BaseButton variant="secondary" size="sm" @click="refreshData" :disabled="loading">
           {{ $t('analytics.codeQuality.refresh') }}
-        </button>
+        </BaseButton>
       </template>
     </EmptyState>
 
@@ -1064,7 +1064,7 @@ watch(selectedPeriod, () => {
   background: var(--color-error-bg);
   border-radius: var(--radius-full);
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .realtime-status.connected {
@@ -1183,7 +1183,7 @@ watch(selectedPeriod, () => {
 .grade-B { background: var(--color-info-bg); color: var(--color-info); }
 .grade-C { background: var(--color-warning-bg); color: var(--color-warning); }
 .grade-D { background: var(--chart-orange-bg); color: var(--chart-orange); }
-.grade-F { background: var(--color-error-bg); color: var(--color-error); }
+.grade-F { background: var(--color-error-bg); color: var(--alert-text); }
 
 .health-details {
   flex: 1;
@@ -1217,7 +1217,7 @@ watch(selectedPeriod, () => {
 
 .trend-indicator.negative {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .trend-indicator.neutral {
@@ -1327,7 +1327,7 @@ watch(selectedPeriod, () => {
 }
 
 .metric-trend.positive { color: var(--color-success); }
-.metric-trend.negative { color: var(--color-error); }
+.metric-trend.negative { color: var(--alert-text); }
 
 /* Panels */
 .content-grid {
@@ -1520,7 +1520,7 @@ watch(selectedPeriod, () => {
 }
 
 .complexity-stats .warning {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .hotspots-list {
@@ -1589,7 +1589,7 @@ watch(selectedPeriod, () => {
 
 .complexity-badge.critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .complexity-thresholds {
@@ -1711,7 +1711,7 @@ watch(selectedPeriod, () => {
 }
 
 .trend-stat .stat-value.positive { color: var(--color-success); }
-.trend-stat .stat-value.negative { color: var(--color-error); }
+.trend-stat .stat-value.negative { color: var(--alert-text); }
 
 /* Issue #6871: Unwired Tracker Tile section */
 .unwired-tracker-section {

@@ -52,6 +52,14 @@
       "target": "llc.services.ai_lines:stored_line",
       "contract": "1.0"
     },
+    "organization.deletion": {
+      "target": "llc.services.company_deletion:before_organization_deletion",
+      "contract": "1.0"
+    },
+    "knowledge.organization_write": {
+      "target": "llc.kb.write_guard:is_company_below",
+      "contract": "1.0"
+    },
     "security.agent_controls": {
       "target": "llc.services.controls_service:ControlsService",
       "contract": "1.0"

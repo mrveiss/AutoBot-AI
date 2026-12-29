@@ -174,7 +174,7 @@
 
             <button
               @click="deleteSession(session.id)"
-              class="action-btn text-red-600"
+              class="action-btn text-autobot-error"
               :title="$t('browser.sessionManager.deleteSession')"
             >
               <Icon name="trash" />
@@ -378,7 +378,7 @@ export default {
       switch (status) {
         case 'active': return 'bg-green-100 text-green-600'
         case 'idle': return 'bg-yellow-100 text-yellow-600'
-        case 'error': return 'bg-red-100 text-red-600'
+        case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
         default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
       }
     }

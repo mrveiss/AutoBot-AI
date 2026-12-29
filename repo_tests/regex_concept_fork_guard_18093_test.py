@@ -177,10 +177,6 @@ CONCEPTS = (
         # recognizer to find; the allowlist below keeps this concept non-vacuous instead.
         canonical={},
         allowed={
-            "autobot-backend/knowledge/rag_benchmarks.py": (
-                "a benchmark: `test_text_preprocessing_benchmark` exists to time THIS regex.sub, "
-                "so routing it through the helper would change what is measured"
-            ),
             "autobot-backend/voice_processing/language_detection.py": (
                 "`.split()` into filename tokens -- tokenising, not sanitising; no output string is built"
             ),

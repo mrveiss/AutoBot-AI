@@ -15,6 +15,8 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
+from migrations.pending_unique import timestamp_literal
+
 _NAME = "20261225_139_approvals_pending_secret_duplicate_and_category_unique.py"
 _SECRET = "uq_approvals_pending_secret_duplicate_cleanup"  # pragma: allowlist secret
 _CATEGORY = "uq_approvals_pending_category_stale_ids"
@@ -141,7 +143,7 @@ def test_the_predicate_does_not_grow_with_the_duplicates(conn, monkeypatch, copi
     ],
 )
 def test_the_cutoff_is_a_constant_of_the_columns_type(value, literal) -> None:
-    assert _migration()._timestamp_literal(value) == literal
+    assert timestamp_literal(value) == literal
 
 
 def test_one_pending_proposal_per_key_and_other_batches_stay_free(conn, monkeypatch) -> None:

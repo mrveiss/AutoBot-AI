@@ -35,7 +35,7 @@ class _LiveStore:
     def get_backend_settings(self):
         return self.config.get("backend", {})
 
-    def update_backend_settings(self, data):
+    def update_backend_settings(self, data, remove=()):
         self.config["backend"] = data
 
     def clear_cache(self):

@@ -15,6 +15,7 @@ from api.schemas_run_jwt import RunJwtRefreshResponse
 from auth_middleware import get_current_user
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from services.run_jwt import JWTRefreshConflictError, _ttl, refresh_run_jwt
 
 logger = get_logger(__name__)
@@ -60,20 +61,20 @@ async def refresh_run_jwt_endpoint(run_id: str, request: Request) -> RunJwtRefre
     try:
         new_token = await refresh_run_jwt(token, run_id)
     except JWTRefreshConflictError as exc:
-        logger.info("run_jwt: refresh conflict — concurrent refresh for run_id=%s: %s", run_id, exc)
+        logger.info("run_jwt: refresh conflict — concurrent refresh for run_id=%s: %s", run_id, safe_log_text(exc))
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Concurrent refresh detected — use the token from the winning request",
         ) from exc
     except JWTExpiredError as exc:
-        logger.info("run_jwt: refresh denied — expired token for run_id=%s: %s", run_id, exc)
+        logger.info("run_jwt: refresh denied — expired token for run_id=%s: %s", run_id, safe_log_text(exc))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="JWT has expired and cannot be refreshed",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
     except JWTDecodeError as exc:
-        logger.info("run_jwt: refresh denied — invalid/revoked token for run_id=%s: %s", run_id, exc)
+        logger.info("run_jwt: refresh denied — invalid/revoked token for run_id=%s: %s", run_id, safe_log_text(exc))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="JWT is invalid or has been revoked",

@@ -40,6 +40,7 @@ from auth_middleware import get_current_user
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.pass_through import PassThroughError
 from knowledge import get_knowledge_base
 from knowledge.search_filters import caller_reader, filter_for_caller, scoped_reader
 
@@ -123,7 +124,7 @@ async def suggest_tags(request: SuggestTagsRequest, current_user: dict = Depends
         )
         return result
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Tag suggestion failed: %s", e)
@@ -193,7 +194,7 @@ async def suggest_categories(request: SuggestCategoriesRequest, current_user: di
         )
         return result
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Category suggestion failed: %s", e)
@@ -241,7 +242,7 @@ async def suggest_all(request: SuggestAllRequest, current_user: dict = Depends(g
     """
     try:
         return await _call_kb_suggest_all(request, caller_reader(current_user))  # #16665
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Combined suggestion failed: %s", e)
@@ -330,7 +331,7 @@ async def suggest_by_context(request: ContextSuggestionsRequest, current_user: d
         )
         return result
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Context suggestion failed: %s", e)
@@ -469,7 +470,7 @@ async def auto_apply_suggestions(
         result = await _call_auto_apply_kb(fact_id, request, scoped_reader(current_user))  # #16665
         _log_auto_apply_result(fact_id, result)
         return result
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Auto-apply suggestions failed for %s: %s", fact_id, e)

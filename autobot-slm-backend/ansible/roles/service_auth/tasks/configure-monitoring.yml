@@ -35,6 +35,6 @@
 - name: "ServiceAuth | Report monitoring configuration"
   ansible.builtin.debug:
     msg:
-      - "Service auth monitoring configured for {{ service_id | default('unknown') }}"
+      - "Service auth monitoring configured for {{ (service_ids | join(', ') or 'no service') if service_ids is defined else 'unknown' }}"
       - "Audit log: /var/log/autobot/service-auth-audit.log"
       - "Log rotation: 30 days, compressed"

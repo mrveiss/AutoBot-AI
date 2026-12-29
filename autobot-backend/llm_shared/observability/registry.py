@@ -37,10 +37,10 @@ def register(observer: LLMObserver) -> None:
 
 
 def _remove_package_observers(owner: str) -> None:
-    gone = [o for o in _registry if _owners.get(id(o)) == owner]
-    for observer in gone:
-        _registry.remove(observer)
-        del _owners[id(observer)]
+    gone = {key for key, holder in _owners.items() if holder == owner}
+    _registry[:] = [o for o in _registry if id(o) not in gone]  # by identity: an equal one may be somebody else's
+    for key in gone:
+        del _owners[key]
 
 
 async def _listening() -> List[LLMObserver]:

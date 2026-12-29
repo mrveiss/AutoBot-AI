@@ -142,6 +142,46 @@ async def test_a_package_observer_is_told_only_while_the_package_runs(package, m
     assert observers._registry == [ours] and observers._owners == {}
 
 
+class _AllAlike(_Observer):
+    def __eq__(self, other) -> bool:
+        return isinstance(other, _AllAlike)
+
+    __hash__ = None
+
+
+def test_an_observer_equal_to_the_packages_stays_when_the_package_leaves(package, monkeypatch) -> None:
+    monkeypatch.setattr(observers, "_registry", [])
+    monkeypatch.setattr(observers, "_owners", {})
+    ours, theirs = _AllAlike(), _AllAlike()
+    observers.register(ours)
+    with registering_for_plugin(PACKAGE):
+        observers.register(theirs)
+
+    reverse_registrations(PACKAGE)
+
+    assert len(observers._registry) == 1 and observers._registry[0] is ours
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["disabled", "unloaded"])
+async def test_a_package_that_leaves_during_the_health_check_gives_no_provider(package, how) -> None:
+    registry = ProviderRegistry()
+
+    class _Leaving(_Provider):
+        async def is_available(self) -> bool:
+            if how == "disabled":
+                package.status = PluginStatus.DISABLED
+            else:
+                reverse_registrations(PACKAGE)
+            return True
+
+    with registering_for_plugin(PACKAGE):
+        registry.register(_Leaving("theirs"))
+
+    assert await registry.get_provider("theirs") is None
+    assert how == "disabled" or "theirs" not in registry._health_cache
+
+
 def test_one_failed_removal_does_not_stop_the_others_or_leave_the_entry_active(package, monkeypatch) -> None:
     monkeypatch.setattr(lifecycle, "_cleanup_failures", {})
     registry = _registry()

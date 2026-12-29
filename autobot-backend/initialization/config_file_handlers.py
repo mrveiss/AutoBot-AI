@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from config.config_masks import MaskedValueError
+from config.config_removal import ConfigRemovalRefused
 from config.loader import ConfigFileUnloadableError
 
 
@@ -25,4 +26,9 @@ def register_config_file_handlers(app: FastAPI) -> None:
     @app.exception_handler(MaskedValueError)
     async def _masked_value(request: Request, exc: MaskedValueError) -> JSONResponse:
         """A save that would have stored a redaction mask (#23716); the message names the key only."""
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    @app.exception_handler(ConfigRemovalRefused)
+    async def _removal_refused(request: Request, exc: ConfigRemovalRefused) -> JSONResponse:
+        """A save or rollback that would remove a stored credential (#23908); the message names keys only."""
         return JSONResponse(status_code=400, content={"detail": str(exc)})

@@ -2,11 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // DeleteConversationDialog (#18243): a failed preview is shown as an error in the dialog, not as an empty one.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 import DeleteConversationDialog from '../DeleteConversationDialog.vue'
+
+const h = vi.hoisted(() => ({ user: { isAdmin: true } }))
+vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => h.user }))
+beforeEach(() => {
+  h.user.isAdmin = true
+})
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 const render = (props: Record<string, unknown> = {}) =>
@@ -29,6 +35,64 @@ describe('DeleteConversationDialog preview failure', () => {
     const w = render({ previewFailed: false })
     await flushPromises()
     expect(document.body.textContent).not.toContain(en.chat.sidebar.previewFailed)
+    w.unmount()
+  })
+})
+
+describe('DeleteConversationDialog transfer choices (#24161)', () => {
+  const fileStats = { total_files: 2, total_size_bytes: 4 }
+  const radio = (value: string) => document.querySelector<HTMLInputElement>(`input[value="${value}"]`)
+  const confirmButton = () =>
+    [...document.querySelectorAll('button')].find((b) =>
+      [en.chat.deleteDialog.title, en.chat.deleteDialog.deleting].includes(b.textContent!.trim()),
+    )!
+
+  it('offers no transfer to someone who is not an administrator', async () => {
+    h.user.isAdmin = false
+    const w = render({ fileStats })
+    await flushPromises()
+    expect(radio('delete')).not.toBeNull()
+    expect(radio('transfer_kb')).toBeNull()
+    expect(radio('transfer_shared')).toBeNull()
+    w.unmount()
+  })
+
+  it('keeps the chosen option after a refusal, however long it takes', async () => {
+    vi.useFakeTimers()
+    const w = render({ fileStats, failures: 0 })
+    radio('transfer_shared')!.click()
+    await flushPromises()
+    confirmButton().click()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(confirmButton().disabled).toBe(true)
+    await w.setProps({ failures: 1 })
+    expect(confirmButton().disabled).toBe(false)
+    expect(radio('transfer_shared')!.checked).toBe(true)
+    confirmButton().click()
+    expect(w.emitted('confirm')!.map((args) => args[0])).toEqual(['transfer_shared', 'transfer_shared'])
+    vi.useRealTimers()
+    w.unmount()
+  })
+
+  it('sends the categories a person typed as the tags the server reads', async () => {
+    const w = render({ fileStats })
+    radio('transfer_kb')!.click()
+    await flushPromises()
+    const field = document.querySelector<HTMLInputElement>('input[type="text"]')!
+    field.value = 'billing, 2026 ,'
+    field.dispatchEvent(new Event('input'))
+    confirmButton().click()
+    expect(w.emitted('confirm')![0][1]).toMatchObject({ tags: ['billing', '2026'] })
+    w.unmount()
+  })
+
+  it('goes back to deleting the files once the parent has closed it', async () => {
+    const w = render({ fileStats })
+    radio('transfer_shared')!.click()
+    await w.setProps({ visible: false })
+    await w.setProps({ visible: true })
+    await flushPromises()
+    expect(radio('delete')!.checked).toBe(true)
     w.unmount()
   })
 })

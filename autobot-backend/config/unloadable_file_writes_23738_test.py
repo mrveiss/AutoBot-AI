@@ -304,7 +304,8 @@ _NESTED_EDITS = {
 
 @pytest.mark.parametrize("write", _NESTED_EDITS.values(), ids=_NESTED_EDITS.keys())
 def test_a_refused_edit_stays_out_of_the_live_config_and_later_saves(manager, tmp_path, write):
-    (tmp_path / "config.yaml").write_text(json.dumps({"task_transport": {"redis": {"host": "old"}}}), encoding="utf-8")
+    good = json.dumps({"task_transport": {"redis": {"host": "old"}}})
+    (tmp_path / "config.yaml").write_text(good, encoding="utf-8")
     manager.reload()
     (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
 
@@ -313,7 +314,16 @@ def test_a_refused_edit_stays_out_of_the_live_config_and_later_saves(manager, tm
     assert manager.get_nested_loaded("task_transport.redis.host") == "old"
 
     manager.set_nested("ui.theme", "other")
+    with pytest.raises(
+        ConfigFileUnloadableError, match=r"config\.yaml"
+    ):  # a lost credential could not be told (#23908)
+        manager.save_settings()
+    assert _on_disk(tmp_path / "settings.json") == {}
+
+    (tmp_path / "config.yaml").write_text(good, encoding="utf-8")
+    manager.set_nested("ui.theme", "other")
     manager.save_settings()
+    assert _on_disk(tmp_path / "settings.json")["ui"]["theme"] == "other"
     assert "task_transport" not in _on_disk(tmp_path / "settings.json")
 
 

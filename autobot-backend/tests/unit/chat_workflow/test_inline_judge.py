@@ -47,7 +47,6 @@ _STUBS = {
         "langchain_core",
         "langchain_core.messages",
         "langchain_core.runnables",
-        "xxhash",
         "redis",
         "redis.asyncio",
         "langgraph",

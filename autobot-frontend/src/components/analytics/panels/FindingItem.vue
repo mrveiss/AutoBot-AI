@@ -46,4 +46,4 @@ const severityClass = computed(() => {
 })
 </script>
 
-<style scoped src="@/design-system/styles/finding-item-shared.css"></style>
+<style scoped src="@/components/analytics/styles/finding-item-shared.css"></style>

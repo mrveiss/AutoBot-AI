@@ -1812,6 +1812,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/env-secret-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_env_secret_copies_api_settings_env_secret_copies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/env-secret-copies/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_env_secret_copy_removal_api_settings_env_secret_copies_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/": {
         parameters: {
             query?: never;
@@ -25948,7 +25980,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_permission_mode_api_permissions_mode_get"];
-        put: operations["set_permission_mode_api_permissions_mode_put"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -25965,8 +25997,8 @@ export interface paths {
         };
         get: operations["get_permission_rules_api_permissions_rules_get"];
         put?: never;
-        post: operations["add_permission_rule_api_permissions_rules_post"];
-        delete: operations["remove_permission_rule_api_permissions_rules_delete"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -42224,6 +42256,14 @@ export interface components {
             from_seq: number;
             /** Findings */
             findings: components["schemas"]["AuditIntegrityFinding"][];
+            /** Tail Check */
+            tail_check: string;
+            /** Mark Rebuilt At */
+            mark_rebuilt_at?: string | null;
+            /** Finding Counts */
+            finding_counts: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -48598,6 +48638,17 @@ export interface components {
          * @enum {string}
          */
         ConversionStatus: "preview" | "committed";
+        /** CopyRemovalRequestResponse */
+        CopyRemovalRequestResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** CorrelationChainResponse */
         CorrelationChainResponse: {
             /** Success */
@@ -60868,6 +60919,11 @@ export interface components {
             sources_searched: string[];
             /** Total Results */
             total_results: number;
+            /**
+             * Sources Failed
+             * @default []
+             */
+            sources_failed: string[];
         } & {
             [key: string]: unknown;
         };
@@ -67707,25 +67763,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** PermissionAddRuleRequest */
-        PermissionAddRuleRequest: {
-            /**
-             * Tool
-             * @default Bash
-             */
-            tool: string;
-            /** Pattern */
-            pattern: string;
-            /** Action */
-            action: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-        } & {
-            [key: string]: unknown;
-        };
         /** PermissionClearApprovalsResponse */
         PermissionClearApprovalsResponse: {
             /** Status */
@@ -67764,13 +67801,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** PermissionModeRequest */
-        PermissionModeRequest: {
-            /** Mode */
-            mode: string;
-        } & {
-            [key: string]: unknown;
-        };
         /** PermissionModeResponse */
         PermissionModeResponse: {
             /** Mode */
@@ -67781,27 +67811,6 @@ export interface components {
             is_admin_only: boolean;
             /** Allowed Modes */
             allowed_modes: string[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** PermissionRemoveRuleRequest */
-        PermissionRemoveRuleRequest: {
-            /**
-             * Tool
-             * @default Bash
-             */
-            tool: string;
-            /** Pattern */
-            pattern: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** PermissionRuleMutateResponse */
-        PermissionRuleMutateResponse: {
-            /** Status */
-            status: string;
-            /** Message */
-            message: string;
         } & {
             [key: string]: unknown;
         };
@@ -71013,6 +71022,8 @@ export interface components {
              * @default 0
              */
             facts_stored: number;
+            /** Not Checked */
+            not_checked?: string[];
         } & {
             [key: string]: unknown;
         };
@@ -72351,6 +72362,11 @@ export interface components {
              * @default 0
              */
             items_stored: number;
+            /**
+             * Items Failed
+             * @default 0
+             */
+            items_failed: number;
             /**
              * Parsed Count
              * @default 0
@@ -76034,6 +76050,24 @@ export interface components {
             categories: components["schemas"]["StorageCategory"][];
             /** Last Cleanup */
             last_cleanup?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** StoredCopiesResponse */
+        StoredCopiesResponse: {
+            /** Copies */
+            copies: components["schemas"]["StoredCopy"][];
+            /** Scope */
+            scope: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** StoredCopy */
+        StoredCopy: {
+            /** File */
+            file: string;
+            /** Key */
+            key: string;
         } & {
             [key: string]: unknown;
         };
@@ -85947,6 +85981,44 @@ export interface operations {
             };
         };
     };
+    list_env_secret_copies_api_settings_env_secret_copies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredCopiesResponse"];
+                };
+            };
+        };
+    };
+    propose_env_secret_copy_removal_api_settings_env_secret_copies_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopyRemovalRequestResponse"];
+                };
+            };
+        };
+    };
     get_settings_api_settings__get: {
         parameters: {
             query?: never;
@@ -86082,7 +86154,9 @@ export interface operations {
     };
     save_backend_settings_api_settings_backend_post: {
         parameters: {
-            query?: never;
+            query?: {
+                remove?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -86138,7 +86212,9 @@ export interface operations {
     };
     save_full_config_api_settings_config_post: {
         parameters: {
-            query?: never;
+            query?: {
+                remove?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -89375,11 +89451,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["SearchRequest"];
             };
         };
         responses: {
@@ -131843,9 +131917,7 @@ export interface operations {
     };
     get_permission_mode_api_permissions_mode_get: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -131858,47 +131930,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PermissionModeResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_permission_mode_api_permissions_mode_put: {
-        parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionModeRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionModeResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -131922,75 +131953,9 @@ export interface operations {
             };
         };
     };
-    add_permission_rule_api_permissions_rules_post: {
-        parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionAddRuleRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionRuleMutateResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_permission_rule_api_permissions_rules_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionRemoveRuleRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionRuleMutateResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     check_command_api_permissions_check_post: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;

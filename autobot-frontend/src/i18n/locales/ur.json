@@ -720,6 +720,9 @@
       "deletedWithFactsMixed": "Deleted {count} chats (facts removed from some, preserved in others)",
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "چیٹ حذف نہیں ہوئی، کیونکہ کچھ فائلیں منتقل نہیں ہو سکیں۔ اگر دوبارہ کوشش سے مدد نہ ملے تو دوسرا فولڈر یا دوسرا اختیار چنیں۔",
+      "filesNotMoved": "منتقل نہیں ہوئیں: {files}۔",
+      "filesCopiedKept": "نقل ہو گئیں، مگر اصل باقی رہی: {files}۔",
       "showFallbackChip": "متبادل بیج دکھائیں"
     },
     "overseer": {
@@ -2536,5 +2539,24 @@
     "label": "سینڈ باکس فائل ٹری",
     "empty": "سینڈ باکس خالی ہے",
     "loading": "لوڈ ہو رہا ہے…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "آپ کے کھولنے کے بعد یہ درخواست بدل گئی ہے۔ اسے دوبارہ پڑھیں، پھر فیصلہ کریں۔",
+      "read": "میں نے نیا ورژن پڑھ لیا ہے",
+      "reload": "فیصلہ کرنے سے پہلے صفحہ دوبارہ لوڈ کریں۔ اس صفحے پر درخواست کا موجودہ ورژن نہیں ہے۔",
+      "settled": "اس درخواست پر پہلے ہی فیصلہ ہو چکا ہے یا اسے واپس لے لیا گیا ہے۔ فہرست تازہ کر دی گئی ہے۔",
+      "reviewInInbox": "ان باکس میں جائزہ لیں",
+      "fields": "تبدیل شدہ خانے: {fields}"
+    },
+    "details": {
+      "show": "تفصیلات دکھائیں",
+      "hide": "تفصیلات چھپائیں",
+      "openToApprove": "منظوری دینے سے پہلے تفصیلات کھولیں۔",
+      "label": "درخواست کی تفصیلات"
+    },
+    "requester": {
+      "named": "{id} (خود کو کہتا ہے: {name})"
+    }
   }
 }

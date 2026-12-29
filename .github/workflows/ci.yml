@@ -552,8 +552,7 @@ jobs:
           echo "CodeQL languages: ${langs}"
 
       # The path-filtered advisory workflows (#20825). Their `pull_request` triggers are gone, so the path
-      # filter is evaluated HERE, once, and `fan-out` dispatches what matched. Two filter files because a
-      # `paths-ignore` rule needs dorny's `every` quantifier, which applies to a whole step.
+      # filter is evaluated HERE, once, and `fan-out` dispatches what matched.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: sat_paths
         if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
@@ -561,22 +560,13 @@ jobs:
           base: ${{ inputs.base_sha }}
           filters: .github/filters/satellite-paths.yml
 
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
-        id: sat_ignore
-        if: ${{ steps.pr.outputs.is-pr == 'true' || steps.pr.outputs.is-stack == 'true' }}
-        with:
-          base: ${{ inputs.base_sha }}
-          predicate-quantifier: every
-          filters: .github/filters/satellite-paths-ignore.yml
-
       - name: Select the satellite workflows
         id: sat
         env:
           MATCHED: ${{ steps.sat_paths.outputs.changes || '[]' }}
-          MATCHED_IGNORE: ${{ steps.sat_ignore.outputs.changes || '[]' }}
         run: |
           set -euo pipefail
-          echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson b "${MATCHED_IGNORE}" '$a + $b | unique')" >> "$GITHUB_OUTPUT"
+          echo "satellites=$(jq -cn --argjson a "${MATCHED}" '$a | unique')" >> "$GITHUB_OUTPUT"
 
       # #22586/#22584: the guard subjects of this pull request's changed paths. Its one gating output is
       # `frontend_only`; a failure of either step is advisory and leaves it false (the full suite runs).
@@ -1439,7 +1429,8 @@ jobs:
       run: |
         out=$(python -m pytest repo_tests/backup_embeddings_on_real_chroma_19647_test.py \
           repo_tests/chromadb_missing_key_serving_where_18820_test.py \
-          repo_tests/knowledge_own_store_23775_test.py -q -rs) || { echo "$out"; exit 1; }
+          repo_tests/knowledge_own_store_23775_test.py \
+          repo_tests/transferred_file_kept_from_others_20669_test.py -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a real-ChromaDB test was skipped"
@@ -1458,17 +1449,24 @@ jobs:
         else
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
         fi
-        # #23520: only the two tests that skip in a shallow checkout (the allowlist's two history entries); the
-        # rest of both files already ran once in the shards.
+        # #23520: only the three tests that skip in a shallow checkout (the allowlist's history entries); the
+        # rest of their files already ran once in the shards.
         out=$(python -m pytest \
           scripts/lint_conventions_test.py::test_every_sha_exemption_names_a_commit_that_exists \
           repo_tests/python_filter_covers_its_guards_test.py::test_the_ceiling_may_not_rise_above_the_base_revision \
+          repo_tests/migration_revisions_unique_15866_test.py::test_no_revision_id_is_taken_on_main_already \
           -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a git-history guard was skipped"
           exit 1
         fi
+
+    # #14895: a test that lets a mock through as a path leaves a directory behind, which .gitignore hides from git.
+    - name: No test left a path named after a mock
+      timeout-minutes: 35
+      if: ${{ !cancelled() }}
+      run: bash scripts/ci/mock_path_artifacts.sh "$GITHUB_WORKSPACE"
 
     # #22910: what the pre-board lane proved beyond "pytest exited 0": the executed floor, a test from every
     # recorded file, and no skip off the reviewed allowlist. Each shard records its junit and floor; the

@@ -7,11 +7,12 @@
 import contextlib
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from autobot_shared.pinned_model_registry import ModelIntegrityError, get_pinned_revision, pinned_weight_files
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, SPEECH_TO_TEXT_MODEL
-from media.audio import recorded_model
+from media.audio import pipeline, recorded_model
 
 
 def test_every_selectable_model_has_a_revision_and_weight_digests():
@@ -54,6 +55,7 @@ def test_word_times_are_asked_for_on_recordings_only(monkeypatch, recording, ask
         return {"text": " hi", "chunks": [{"text": " hi", "timestamp": (0.0, 0.5)}]}
 
     monkeypatch.setattr(whisper_provider, "get_whisper_pipeline", lambda: model)
+    monkeypatch.setattr(pipeline, "pcm_for_model", lambda _path, **_kw: np.zeros(16000, dtype=np.float32))
     monkeypatch.setattr(whisper_provider.WhisperProvider, "_is_phantom", staticmethod(lambda *_: False))
     provider = whisper_provider.WhisperProvider(word_times=True)
     with recorded_model.tracking_models() if recording else contextlib.nullcontext():
@@ -104,3 +106,16 @@ def test_a_stalled_recorded_model_gives_way_to_the_loaded_live_one(larger, monke
             return
         pipe, choice = recorded_model.recorded_pipeline(MagicMock(side_effect=AssertionError("loaded")))
     assert pipe == live and (choice.model_id, choice.note) == (SPEECH_TO_TEXT_MODEL, "load_failed")
+
+
+def test_the_status_names_the_device_of_every_loaded_model(monkeypatch):
+    monkeypatch.setattr(recorded_model, "_loaded", {"lv/model": MagicMock(device="cpu")})
+    monkeypatch.setattr(pipeline, "_whisper_pipeline", MagicMock(device="cuda:0"))
+    assert recorded_model.loaded_devices() == {"lv/model": "cpu", recorded_model.WHISPER_MODEL: "cuda:0"}
+
+
+@pytest.mark.parametrize(("model", "expected"), [(None, None), (MagicMock(device="cuda:0"), "cuda:0")])
+def test_the_status_names_the_device_of_the_loaded_wav2vec_model(model, expected):
+    from multimodal_processor.processors.voice import VoiceProcessor
+
+    assert VoiceProcessor.wav2vec_device(MagicMock(spec=["wav2vec_model", "device"], wav2vec_model=model)) == expected

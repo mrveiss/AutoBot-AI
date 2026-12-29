@@ -12,6 +12,7 @@ the same, and only when the password actually changed -- not on every start.
 
 from autobot_shared.auth.jwt_core import verify_password
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.user_management.password_epoch import set_password_epoch
 from services.auth import auth_service
 
@@ -45,5 +46,5 @@ async def sync_admin_password_at_startup(db, user, password: str) -> bool:
     try:
         return await sync_admin_password(db, user, password)
     except EpochNotRecordedError as exc:
-        logger.critical("Admin password not synced from SLM_ADMIN_PASSWORD at startup: %s", exc)
+        logger.critical("Admin password not synced from SLM_ADMIN_PASSWORD at startup: %s", safe_log_text(exc))
         return False

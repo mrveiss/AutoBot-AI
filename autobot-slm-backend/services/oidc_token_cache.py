@@ -32,6 +32,7 @@ import os
 from typing import Any, Dict, Optional
 
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.failure_description import describe_failure
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ async def _redis_or_none():
     try:
         return await get_async_redis_client()
     except Exception as exc:
-        logger.warning("oidc_token_cache: redis client unavailable: %s", exc)
+        logger.warning("oidc_token_cache: redis client unavailable: %s", describe_failure(exc))
         return None
 
 
@@ -111,7 +112,7 @@ async def get_cached_claims(token: str) -> Optional[Dict[str, Any]]:
             return None
         return json.loads(raw)
     except Exception as exc:
-        logger.warning("oidc_token_cache: get failed: %s", exc)
+        logger.warning("oidc_token_cache: get failed: %s", describe_failure(exc))
         return None
 
 
@@ -133,7 +134,7 @@ async def cache_claims(token: str, claims: Dict[str, Any]) -> None:
         await redis.set(_cache_key(token), json.dumps(claims), ex=OIDC_TOKEN_CACHE_TTL)
         logger.debug("oidc_token_cache: cached claims for token (sub=%r)", claims.get("sub"))
     except Exception as exc:
-        logger.warning("oidc_token_cache: set failed: %s", exc)
+        logger.warning("oidc_token_cache: set failed: %s", describe_failure(exc))
 
 
 async def invalidate_token_cache(token: str) -> None:
@@ -152,4 +153,4 @@ async def invalidate_token_cache(token: str) -> None:
         await redis.delete(_cache_key(token))
         logger.debug("oidc_token_cache: invalidated cache entry for token")
     except Exception as exc:
-        logger.warning("oidc_token_cache: invalidate failed: %s", exc)
+        logger.warning("oidc_token_cache: invalidate failed: %s", describe_failure(exc))

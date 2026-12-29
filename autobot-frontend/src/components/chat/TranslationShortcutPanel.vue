@@ -242,7 +242,7 @@ const detectLanguage = async () => {
 }
 
 .result-error {
-  @apply text-xs text-red-600 flex items-center gap-1
-    bg-red-50 px-2 py-1.5 rounded;
+  @apply text-xs text-autobot-pill-bad-fg flex items-center gap-1
+    bg-autobot-pill-bad-bg px-2 py-1.5 rounded;
 }
 </style>

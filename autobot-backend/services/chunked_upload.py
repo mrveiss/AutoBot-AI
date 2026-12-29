@@ -22,8 +22,10 @@ import os
 import shutil
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from time import sleep
 from typing import AsyncIterable, Awaitable, Callable, Iterator, List, Optional
 
 from autobot_shared.async_compat import finish_through_cancel
@@ -41,6 +43,8 @@ MAX_STAGED_BYTES = env_int_clamped("AUTOBOT_UPLOAD_MAX_STAGED_MB", 32768, 1, 104
 _READ_BYTES = _MB
 _META = "session.json"
 _LOCK = "session.lock"
+#: How long recording a handoff waits for a request that holds the session: a chunk or a removal, both short.
+_LOCK_TRIES, _LOCK_WAIT_S = 100, 0.1
 
 
 class UploadSessionNotFound(Exception):
@@ -88,7 +92,8 @@ class UploadSession:
     result: dict = field(default_factory=dict)
     error: str = ""
     params: dict = field(default_factory=dict)
-    handoff_started_at: float = 0.0
+    handoff_started_at: float = 0.0  # or last renewed by the worker that runs it
+    handoff_id: str = ""  # which attempt; only that one may record its result
     last_chunk_at: float = 0.0
 
     @property
@@ -271,7 +276,7 @@ async def write_chunk(
         finally:
             handle.close()
         session.received, session.last_chunk_at = offset + written, time.time()
-        await asyncio.to_thread(_save, session)
+        await finish_through_cancel(asyncio.to_thread(_save, session), name="upload session save")
         return session
 
 
@@ -292,8 +297,46 @@ async def begin_handoff(session: UploadSession) -> UploadSession:
         if session.received != session.total_size:
             raise UploadOffsetMismatch(session.received)
         session.state, session.error, session.handoff_started_at = "handing_off", "", time.time()
-        await asyncio.to_thread(_save, session)
+        session.handoff_id = uuid.uuid4().hex
+        await finish_through_cancel(asyncio.to_thread(_save, session), name="upload session save")
         return session
+
+
+@contextmanager
+def _own_handoff(session: UploadSession) -> Iterator[bool]:
+    """Whether the stored session is still in *session*'s attempt, with nobody able to change that meanwhile.
+
+    Blocking, for a worker thread: it waits for a request that holds the session, for a moment each.
+    """
+    for _ in range(_LOCK_TRIES):
+        try:
+            lock = _Locked(session.id).__enter__()
+            break
+        except UploadBusy:
+            sleep(_LOCK_WAIT_S)
+        except FileNotFoundError:  # an admin removed the session
+            yield False
+            return
+    else:
+        raise UploadBusy("the session stayed locked")
+    try:
+        try:
+            current = _load(session.id)
+        except UploadSessionNotFound:  # removed while this waited for it
+            yield False
+            return
+        yield current.state == "handing_off" and current.handoff_id == session.handoff_id
+    finally:
+        lock.__exit__()
+
+
+def renew_handoff(session: UploadSession) -> bool:
+    """The worker is still at it, so the handoff isn't lost. False once the attempt is no longer its own. Blocking."""
+    with _own_handoff(session) as own:
+        if own:
+            session.handoff_started_at = time.time()
+            _save(session)
+        return own
 
 
 def verify_checksum(session: UploadSession) -> None:
@@ -304,17 +347,26 @@ def verify_checksum(session: UploadSession) -> None:
         raise UploadRejected("upload.checksum_mismatch")
 
 
-def record_handoff(session: UploadSession, result: dict) -> None:
-    """Recorded first, and only then is the staged file removed; the session stays as the record."""
-    session.state, session.result = "done", result
-    _save(session)
-    staged_path(session).unlink(missing_ok=True)
+def record_handoff(session: UploadSession, result: dict) -> bool:
+    """Recorded first, and only then is the staged file removed; the session stays as the record.
+
+    False, with nothing changed, when another attempt has taken over (#24053). Blocking, as is the next.
+    """
+    with _own_handoff(session) as own:
+        if own:
+            session.state, session.result = "done", result
+            _save(session)
+            staged_path(session).unlink(missing_ok=True)
+        return own
 
 
-def record_handoff_failure(session: UploadSession, error: str) -> None:
+def record_handoff_failure(session: UploadSession, error: str) -> bool:
     """The file stays, so the person can try again without sending it again."""
-    session.state, session.error = "failed", error
-    _save(session)
+    with _own_handoff(session) as own:
+        if own:
+            session.state, session.error = "failed", error
+            _save(session)
+        return own
 
 
 def cancel_session(session: UploadSession) -> None:
@@ -324,6 +376,16 @@ def cancel_session(session: UploadSession) -> None:
         if current.state == "handing_off" and not current.handoff_lost:
             raise UploadRejected("this upload is being handed over")
         shutil.rmtree(_directory(session.id))
+
+
+def discard_refused(session: UploadSession) -> None:
+    """Remove the upload whose content the attempt holding *session* refused.
+
+    Only that attempt's own handoff: a done session, or one another attempt has taken, stays. Blocking.
+    """
+    with _own_handoff(session) as own:
+        if own:
+            shutil.rmtree(_directory(session.id))
 
 
 async def remove_listed_session(upload_id: str, record: Callable[[UploadSession], Awaitable[bool]]) -> UploadSession:

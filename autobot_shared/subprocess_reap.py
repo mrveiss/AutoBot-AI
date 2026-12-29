@@ -25,6 +25,7 @@ logger = get_logger(__name__)
 
 #: Seconds a SIGTERM may take, and a bounded final wait may last (AUTOBOT_TIMEOUT_SUBPROCESS_SHORT).
 GRACE_SECONDS = config.timeout.subprocess_short
+_READ_CHUNK_BYTES = 64 * 1024
 
 
 def _signal(process: asyncio.subprocess.Process, sig: int, process_group: bool) -> None:
@@ -148,6 +149,31 @@ async def communicate_or_kill(
     except (asyncio.TimeoutError, asyncio.CancelledError):
         await kill_and_reap(process, **stop)
         raise
+
+
+async def _read_capped(stream: asyncio.StreamReader, limit: int) -> tuple[bytes, bool]:
+    """Read *stream* to its end, keeping at most *limit* bytes; the flag says whether more was dropped."""
+    kept = bytearray()
+    dropped = False
+    while chunk := await stream.read(_READ_CHUNK_BYTES):
+        room = limit - len(kept)
+        kept += chunk[:room]
+        dropped = dropped or len(chunk) > room
+    return bytes(kept), dropped
+
+
+async def communicate_capped(process: asyncio.subprocess.Process, limit: int) -> tuple[bytes, bytes, bool]:
+    """``process.communicate()`` that keeps at most *limit* bytes of each of stdout and stderr (#23786).
+
+    The rest is read and dropped, so the child is never blocked on a full pipe. The flag says whether
+    anything was dropped. Both streams must be pipes.
+    """
+    if process.stdout is None or process.stderr is None:
+        raise ValueError("communicate_capped needs stdout and stderr pipes")
+    out, err, _ = await asyncio.gather(
+        _read_capped(process.stdout, limit), _read_capped(process.stderr, limit), process.wait()
+    )
+    return out[0], err[0], out[1] or err[1]
 
 
 async def wait_or_kill(process: asyncio.subprocess.Process, *, timeout: float | None, **stop: Any) -> int:

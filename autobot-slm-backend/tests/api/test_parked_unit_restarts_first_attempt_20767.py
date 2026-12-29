@@ -12,7 +12,7 @@ watchdog does.
 """
 
 import importlib
-import subprocess  # nosec B404 -- runs the built command against a fake systemctl
+import subprocess  # nosec B404  # runs the built command against a fake systemctl
 import sys
 from pathlib import Path
 

@@ -16,6 +16,13 @@ source "${SCRIPT_DIR}/lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
+# #16562: this script copies the worker files into a home directory, with no worker venv and no
+# autobot_shared, and the worker now loads no page without both. Stop before touching the node.
+echo "ERROR: this script can no longer deploy the browser worker: it installs neither the worker venv nor" >&2
+echo "       autobot_shared, and the worker loads no page without them. Deploy it with the Ansible browser" >&2
+echo "       role (autobot-slm-backend/ansible/setup-browser-worker.yml), or through the SLM updater." >&2
+exit 1
+
 BROWSER_VM_IP="${AUTOBOT_BROWSER_SERVICE_HOST}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 BROWSER_USER="${AUTOBOT_SSH_USER:-autobot}"
@@ -52,6 +59,9 @@ else
     run_on_browser_vm "mkdir -p /home/autobot/.vnc && vncpasswd /home/autobot/.vnc/passwd"
 fi
 
+# Before the cleanup: a wrong list must not stop a desktop that runs.
+VNC_SECURITY_TYPES="$(ssot_vnc_security_types)" || exit 1  # #13148
+
 # Step 3: Kill any existing VNC servers
 echo "[3/7] Cleaning up existing VNC sessions..."
 run_on_browser_vm "vncserver -kill :1 2>/dev/null || true"
@@ -62,7 +72,7 @@ echo "  Cleanup complete"
 echo "[4/7] Starting VNC server on display :1 (VncAuth)..."
 run_on_browser_vm "/usr/bin/vncserver :1 \
     -localhost no \
-    -SecurityTypes VncAuth,TLSVnc \
+    -SecurityTypes ${VNC_SECURITY_TYPES} \
     -rfbport ${AUTOBOT_VNC_SERVER_PORT} \
     -geometry 1920x1080 \
     -depth 24"

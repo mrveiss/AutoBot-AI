@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Response models of the audit-log query API (``api/audit.py``)."""
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -70,10 +70,13 @@ class AuditIntegrityReport(BaseModel):
     unchained_count: int
     from_seq: int
     findings: List[AuditIntegrityFinding]
+    tail_check: str
+    mark_rebuilt_at: Optional[str] = None
+    finding_counts: Dict[str, int]
 
 
 class AuditIntegrityStatus(BaseModel):
-    """The last verification run in this process (None before the first) and the chain's current head."""
+    """The last recorded verification of any process (None before the first) and the chain's current head."""
 
     last_result: Optional[AuditIntegrityReport] = None
     head_seq: int

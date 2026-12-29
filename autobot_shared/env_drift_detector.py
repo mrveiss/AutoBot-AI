@@ -169,7 +169,7 @@ def _collect_ssot_field_defaults() -> Dict[str, str]:
             if _is_settings_field(field_info):
                 continue
 
-            default = _default_as_str(field_info)
+            default = _default_as_str(field_info, fields)
 
             # First definition wins — avoids AutoBotConfig sub-field duplication
             if alias not in result:
@@ -203,11 +203,17 @@ def _is_settings_field(field_info) -> bool:
         return False
 
 
-def _default_as_str(field_info) -> str | None:
-    """Return the field default as a string, or None if no default."""
+def _default_as_str(field_info, fields) -> str | None:
+    """Return the field default as a string, or None if no default.
+
+    A default built from the other *fields* (#19772) is built from their defaults here.
+    """
     from pydantic_core import PydanticUndefinedType
 
     default = field_info.default
+    if field_info.default_factory_takes_validated_data:
+        plain = {name: other.default for name, other in fields.items()}
+        default = field_info.get_default(call_default_factory=True, validated_data=plain)
     if isinstance(default, PydanticUndefinedType):
         return None
     if default is None:

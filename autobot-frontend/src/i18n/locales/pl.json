@@ -185,6 +185,9 @@
       "deletedWithFactsRemoved": "Usunięto czaty {count} i usunięto powiązane fakty",
       "deletedWithFactsPreserved": "Usunięte czaty {count} (fakty zachowane w bazie wiedzy)",
       "deletedSuccess": "Usunięto czaty {count}",
+      "filesKept": "Czat nie został usunięty, ponieważ niektórych plików nie udało się przenieść. Jeśli ponowna próba nie pomoże, wybierz inny folder lub inną opcję.",
+      "filesNotMoved": "Nieprzeniesione: {files}.",
+      "filesCopiedKept": "Skopiowane, ale oryginał pozostał: {files}.",
       "deleteFailed": "Nie udało się usunąć niektórych czatów",
       "sharedSuccess": "Czat został udostępniony",
       "showFallbackChip": "Pokaż odznakę awaryjną"
@@ -5351,5 +5354,24 @@
     "label": "Drzewo plików piaskownicy",
     "empty": "Piaskownica jest pusta",
     "loading": "Ładowanie…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Ta prośba zmieniła się po jej otwarciu. Przeczytaj ją ponownie, a potem zdecyduj.",
+      "read": "Nowa wersja przeczytana",
+      "reload": "Przed podjęciem decyzji odśwież stronę. Ta strona nie ma aktualnej wersji prośby.",
+      "settled": "W sprawie tej prośby już zdecydowano lub ją wycofano. Lista została zaktualizowana.",
+      "reviewInInbox": "Sprawdź w skrzynce",
+      "fields": "Zmienione pola: {fields}"
+    },
+    "details": {
+      "show": "Pokaż szczegóły",
+      "hide": "Ukryj szczegóły",
+      "openToApprove": "Przed zatwierdzeniem otwórz szczegóły.",
+      "label": "Szczegóły prośby"
+    },
+    "requester": {
+      "named": "{id} (przedstawia się jako: {name})"
+    }
   }
 }
