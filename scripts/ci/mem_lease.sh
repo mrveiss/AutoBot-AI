@@ -34,6 +34,8 @@
 #   CI_MEM_POOL_MB, CI_MEM_LEASE_POLL_S, CI_MEM_LEASE_TIMEOUT_S, CI_MEM_LEASE_MAX_AGE_S
 #   CI_MEM_POOL_DIR (default $HOME/.ci-mem-pool), CI_HOST_MEM_POOL_MB, CI_HOST_MEM_LEASE_*_MB,
 #   RUNNER_NAME, GITHUB_RUN_ID, GITHUB_JOB, GITHUB_ENV
+#   CI_MEM_PEAK_POLL_S (optional, #23051): set, the job's real peak is sampled into $RUNNER_TEMP by scripts/ci/mem_peak.sh
+#   from the grant to the release, and the release prints it next to the leased MB.
 # Test hooks: PROC_ROOT (default /proc), CI_MEM_OWNER_COMM (default Runner.Worker).
 # A lease's age counts from its admission, and its job's timeout-minutes bounds the time after admission (the per-step
 # bounds do not bound their sum). CI_MEM_LEASE_MAX_AGE_S is therefore at least the longest heavy job's timeout, or the
@@ -47,6 +49,8 @@ ledger="$pool_dir/ledger"
 lockfile="$pool_dir/lock"
 proc="${PROC_ROOT:-/proc}"
 owner_comm="${CI_MEM_OWNER_COMM:-Runner.Worker}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+peak_file="${RUNNER_TEMP:-}/mem-peak"
 
 encode() {
   local s="$1" out="" c i
@@ -189,6 +193,18 @@ release() {
   echo "memory lease released for ${RUNNER_NAME}"
 }
 
+# The sampler outlives this step, so it may hold none of its streams. It ends when report_peak removes its file, or with the job.
+start_peak_sampler() {
+  [[ -n "${CI_MEM_PEAK_POLL_S:-}" && -n "${RUNNER_TEMP:-}" ]] || return 0
+  : >"$peak_file" || return 0
+  nohup bash "$here/mem_peak.sh" sample "$peak_file" </dev/null >/dev/null 2>&1 &
+}
+
+report_peak() {
+  [[ -n "${CI_MEM_PEAK_POLL_S:-}" && -n "${RUNNER_TEMP:-}" ]] || return 0
+  bash "$here/mem_peak.sh" report "$peak_file" "${CI_MEM_LEASED_MB:-?}" || true
+}
+
 # Microseconds since the epoch, digits only, so the locale's decimal separator does not matter.
 now_us() { printf '%s' "${EPOCHREALTIME//[!0-9]/}"; }
 
@@ -238,6 +254,7 @@ acquire() {
   echo "::notice::memory lease of ${mb} MB (${lease_src}) acquired from a pool of ${CI_MEM_POOL_MB} MB (${pool_src})" \
     "after waiting $(( ($(now_us) - t0) / 1000000 ))s"
   echo "CI_MEM_LEASED_MB=${mb}" >>"${GITHUB_ENV:-/dev/null}"
+  start_peak_sampler
 }
 
 # The pool size for this host; the later checks read it back through CI_MEM_POOL_MB.
@@ -257,7 +274,7 @@ main() {
   mkdir -p "$pool_dir"
   case "${1:-}" in
     acquire) owner="$(owner_token)"; resolve_pool; acquire "${2:-}" ;;
-    release) release ;;
+    release) report_peak; release ;;
     *) echo "usage: mem_lease.sh acquire <CI_MEM_LEASE_..._MB> | release" >&2; exit 2 ;;
   esac
 }

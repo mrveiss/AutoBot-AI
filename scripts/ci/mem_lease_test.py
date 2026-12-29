@@ -450,3 +450,75 @@ def test_an_unreadable_host_conf_warns_and_falls_through(tmp_path):
     done = _host_run(tmp_path, ["acquire", "CI_MEM_LEASE_SHARD_MB"])
     assert done.returncode == 0, done.stderr
     assert "cannot be read" in done.stderr and f"pool of {_POOL_MB} MB (workflow)" in done.stdout
+
+
+def _peak_env(tmp_path, runner="r1"):
+    """A job whose cgroup reads 700 MB anon + 100 MB shmem (and 5000 MB of page cache, which does not count)."""
+    proc = tmp_path / "proc"
+    (proc / "self").mkdir(parents=True)
+    (proc / "self" / "cgroup").write_text("0::/runner.service\n", encoding="utf-8")
+    group = tmp_path / "cg" / "runner.service"
+    group.mkdir(parents=True)
+    _set_use(tmp_path, 700)
+    temp = tmp_path / "runner_temp"
+    temp.mkdir()
+    return {
+        **_env(tmp_path, runner),
+        "CI_MEM_PEAK_POLL_S": "0.1",
+        "CI_MEM_LEASED_MB": "900",
+        "CGROUP_ROOT": str(tmp_path / "cg"),
+        "RUNNER_TEMP": str(temp),
+    }
+
+
+def _set_use(tmp_path, anon_mb):
+    mib = 1024 * 1024
+    stat = tmp_path / "cg" / "runner.service" / "memory.stat"
+    rows = f"anon {anon_mb * mib}\nfile {5000 * mib}\nshmem {100 * mib}\n"
+    stat.with_suffix(".new").write_text(rows, encoding="utf-8")
+    stat.with_suffix(".new").replace(stat)
+
+
+def _peak_run(env, *command):
+    return subprocess.run(["bash", str(_SCRIPT), *command], env=env, capture_output=True, text=True, check=False)
+
+
+def _wait_for_peak(env, value):
+    peak = Path(env["RUNNER_TEMP"]) / "mem-peak"
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if peak.read_text(encoding="utf-8").strip() == value:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"the sampler never recorded {value} MB")
+
+
+def test_the_release_reports_the_highest_use_not_the_last(tmp_path):
+    env = _peak_env(tmp_path)
+    assert _peak_run(env, "acquire", "900").returncode == 0
+    _wait_for_peak(env, "800")
+    _set_use(tmp_path, 750)
+    _wait_for_peak(env, "850")
+    _set_use(tmp_path, 10)
+    done = _peak_run(env, "release")
+    assert done.returncode == 0, done.stderr
+    assert "memory used at most 850 MB of the 900 MB leased" in done.stdout
+    assert not (Path(env["RUNNER_TEMP"]) / "mem-peak").exists()
+    assert _ledger(tmp_path) == []
+
+
+def test_a_host_without_a_memory_figure_still_leases_and_releases(tmp_path):
+    env = _peak_env(tmp_path)
+    (tmp_path / "cg" / "runner.service" / "memory.stat").unlink()
+    assert _peak_run(env, "acquire", "900").returncode == 0
+    done = _peak_run(env, "release")
+    assert done.returncode == 0, done.stderr
+    assert "memory use was not measured" in done.stdout
+    assert _ledger(tmp_path) == []
+
+
+def test_no_peak_is_sampled_unless_the_workflow_asks(tmp_path):
+    env = _peak_env(tmp_path)
+    del env["CI_MEM_PEAK_POLL_S"]
+    assert _peak_run(env, "acquire", "900").returncode == 0
+    assert list(Path(env["RUNNER_TEMP"]).iterdir()) == []

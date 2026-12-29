@@ -55,6 +55,19 @@ concurrency:
 permissions:
   contents: read
 
+# For both jobs that check out the merge (scripts/ci/checkout_pr_merge.sh).
+env:
+  # A process that ignores TERM is killed this many seconds later.
+  KILL_GRACE_S: 10
+  # The merge lookup stops starting new attempts after this many seconds; the step's own `timeout-minutes` bounds
+  # the attempt in flight.
+  MERGE_LOOKUP_BUDGET_S: 90
+  # Every network call of the lookup (the API read with its retries, a fetch) ends inside this, plus the kill grace, so
+  # the loop always reaches its `state=` line: 2 x (25 + 10) + 10 s wait = 80 s is the longest attempt, and none starts
+  # after the budget, inside the step's 3 minutes.
+  MERGE_CALL_TIMEOUT_S: 25
+  MERGE_RETRY_WAIT_S: 10
+
 jobs:
   # Everything that needs a write scope, and nothing that executes the pull request's code: the dispatch pins are checked,
   # a stale dispatch is cancelled (`actions: write`), an untrusted fork head is refused. Its checkout is the dispatched
@@ -136,18 +149,9 @@ jobs:
       # the verdict sees either) inside its own budget, so a slow run never reaches the job-level cancel. Budgets in
       # seconds; a step's `timeout-minutes` is its budget plus the kill grace plus one minute.
       # The vitest budget is per package and the packages run one after another in one step (2 x (130 + 10) s).
-      KILL_GRACE_S: 10
       BACKEND_PYTEST_TIMEOUT_S: 340
       SLM_PYTEST_TIMEOUT_S: 120
       VITEST_TIMEOUT_S: 130
-      # The merge lookup stops starting new attempts after this many seconds; the step's own `timeout-minutes` bounds
-      # the attempt in flight.
-      MERGE_LOOKUP_BUDGET_S: 90
-      # Every network call of the lookup (the API read with its retries, a fetch) ends inside this, plus the kill grace, so
-      # the loop always reaches its `state=` line: 2 x (25 + 10) + 10 s wait = 80 s is the longest attempt, and none starts
-      # after the budget, inside the step's 3 minutes.
-      MERGE_CALL_TIMEOUT_S: 25
-      MERGE_RETRY_WAIT_S: 10
       PYTEST_MARKERS: not integration and not slow and not distributed and not performance
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
@@ -163,13 +167,7 @@ jobs:
         with:
           python-version-file: '.python-version'
 
-      # Test the pull request MERGED onto current main, through GitHub's own merge ref (#23083): a defect that only shows
-      # against today's main (#22537) is invisible to a head-only check. The token reaches the fetches as a per-command
-      # header and is never persisted. GitHub recomputes the merge ref asynchronously, so a ref that is not exactly
-      # (current main, the pinned head) is retried, then refused, never tested. `state` is ok | conflict (mergeable is
-      # false for the pinned head, on main) | stale (a moved head, another base, or a merge ref not built from the pinned
-      # head on current main) | infra (no usable ref although mergeable was not false). New attempts stop after
-      # MERGE_LOOKUP_BUDGET_S; the step's `timeout-minutes` bounds the attempt in flight.
+      # The merge commit of the pull request and the current main, or a `state` that says why there is none.
       - name: Check out the pull request merged onto main
         id: merge
         timeout-minutes: 3
@@ -178,65 +176,7 @@ jobs:
           GH_RETRY_ATTEMPTS: 2
           PR_NUMBER: ${{ needs.control.outputs.number }}
           HEAD_SHA: ${{ needs.control.outputs.head-sha }}
-        run: |
-          mkdir -p "$RESULT_DIR"
-          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          echo "::add-mask::${auth#AUTHORIZATION: basic }"
-          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
-          # `timeout` runs a program, not a shell function: export the retry helpers so the bounded `bash -c` below
-          # runs the same retry_gh, and a hung API read can never stall the loop.
-          export -f retry_transient retry_gh
-          export GH_TRANSIENT_ERE
-          state=infra
-          deadline=$((SECONDS + MERGE_LOOKUP_BUDGET_S))
-          for attempt in 1 2 3 4 5 6; do
-            if [ "$attempt" -gt 1 ] && [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::warning title=pr-precheck::the merge lookup spent its ${MERGE_LOOKUP_BUDGET_S} s budget; the state stays ${state}"
-              break
-            fi
-            # One read gives every fact the state depends on: GitHub's mergeability, the base the merge ref is built on and
-            # the live head. A base other than main is refused by the API's own field, not by commit ancestry (squash
-            # merges, #15036). Anything but exactly "<true|false|null> <ref> <40-hex head>" (a failed call, an error body
-            # on stdout, empty output) is an unreadable GitHub: infra and retry, never read as a base other than main.
-            if ! pr=$(timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" bash -c 'retry_gh api "$@"' pr-read \
-                  "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '"\(.mergeable) \(.base.ref) \(.head.sha)"' 2>/dev/null) \
-                || ! [[ "$pr" =~ ^(true|false|null)\ [^[:space:]]+\ [0-9a-f]{40}$ ]]; then
-              flat=${pr//[$'\r\n']/ }   # one line: a body line starting with `::` must never run as a workflow command
-              flat=${flat:-no output}
-              echo "::warning title=pr-precheck::attempt ${attempt}: could not read the pull request from the API (${flat:0:200})"
-              pr="unknown unknown unknown"
-            fi
-            read -r mergeable base_ref live_head <<< "$pr"
-            if [ "$base_ref" = unknown ]; then   # GitHub unreadable: not the PR's fault
-              state=infra
-              if [ "$attempt" -lt 6 ]; then sleep "$MERGE_RETRY_WAIT_S"; fi
-              continue
-            fi
-            # The pins first: `mergeable` is only meaningful for the head and base this run was dispatched for.
-            if [ "$live_head" != "$HEAD_SHA" ]; then
-              echo "::error title=pr-precheck::the pull request head moved from the pinned commit to ${live_head}"; state=stale; break
-            fi
-            if [ "$base_ref" != main ]; then
-              echo "::error title=pr-precheck::the pull request targets ${base_ref}, not main"; state=stale; break
-            fi
-            if [ "$mergeable" = "false" ]; then state=conflict; break; fi
-            if ! timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" git -c http.extraheader="$auth" fetch --no-tags --quiet origin \
-                "+refs/pull/${PR_NUMBER}/merge:refs/remotes/origin/pr-merge" "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null; then
-              [ "$state" = stale ] || state=infra   # no merge ref (yet): GitHub still computing it, or the fetch failed
-              if [ "$attempt" -lt 6 ]; then sleep "$MERGE_RETRY_WAIT_S"; fi
-              continue
-            fi
-            # Fetched in the same call as the ref, so `origin/main` is as new as the merge ref: a merge built on an
-            # older main has a first parent that is not it (an ancestry check would accept that, #15036).
-            if [ "$(git rev-parse origin/pr-merge^2)" = "$HEAD_SHA" ] && [ "$(git rev-parse origin/pr-merge^1)" = "$(git rev-parse origin/main)" ]; then
-              state=ok; break
-            fi
-            state=stale
-            if [ "$attempt" -lt 6 ]; then sleep "$MERGE_RETRY_WAIT_S"; fi   # no wait after the last try
-          done
-          echo "state=$state" >> "$GITHUB_OUTPUT"
-          echo "merge state: $state"
-          if [ "$state" = ok ]; then git checkout --quiet --detach origin/pr-merge; fi
+        run: bash scripts/ci/checkout_pr_merge.sh
 
       - name: Select the tests this pull request touches
         id: select
@@ -379,3 +319,74 @@ jobs:
         run: |
           echo "::error title=pr-precheck::a selected test failed; see pr-precheck-result.json"
           exit 1
+
+  # The fast guards of ci.yml's short-check (#18499), on this one pull request. On 157 red landing stacks measured from
+  # 2026-12-20 to 2026-12-29, 64 were red in short-check: a red each pull request can see for itself in minutes.
+  # A job of its own, beside the tests, so neither waits for the other. The run is green only when both are.
+  fast-guards:
+    name: Fast guards
+    needs: control
+    # Hosted only, on purpose (#23083): never the landing stack's runner pool; the stack owns it.
+    runs-on: ubuntu-latest
+    # Read scopes only: this job runs the pull request's own guards.
+    permissions:
+      contents: read
+      pull-requests: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version-file: '.python-version'
+
+      # The merge commit of the pull request and the current main, or a `state` that says why there is none.
+      - name: Check out the merge the guards judge
+        id: merge
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_RETRY_ATTEMPTS: 2
+          PR_NUMBER: ${{ needs.control.outputs.number }}
+          HEAD_SHA: ${{ needs.control.outputs.head-sha }}
+        run: bash scripts/ci/checkout_pr_merge.sh
+
+      - name: Stop when there is no merge to judge
+        if: ${{ steps.merge.outputs.state != 'ok' }}
+        env:
+          MERGE_STATE: ${{ steps.merge.outputs.state }}
+        run: |
+          echo "::error title=fast guards::no merge with the current main to judge (${MERGE_STATE})"
+          exit 1
+
+      # The merge lookup refuses every base but main, so the action's output is empty here and main as merged is the base.
+      - uses: ./.github/actions/release-promotion-base
+        id: release-base
+        with:
+          is-pr: 'true'
+          base-ref: main
+          head-sha: ${{ needs.control.outputs.head-sha }}
+      - name: Ratchet base (#19283)
+        env:
+          EVENT_BASE: ${{ steps.release-base.outputs.base-sha || env.AUTOBOT_RATCHET_BASE_SHA }}
+        run: echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
+
+      - name: Install what the guards import
+        run: bash scripts/ci/pytest_guard_list.sh install
+      - name: Fast guards
+        run: bash scripts/ci/pytest_guard_list.sh run tools/git-hooks/fast_guard_tests.txt
+
+      # Both run after a red guard too: every failure of this pull request in one pass.
+      - name: The hardcoded-value baseline has no stranded entry (#14371)
+        if: ${{ !cancelled() && steps.merge.outputs.state == 'ok' }}
+        run: ./pipeline-scripts/detect-hardcoded-values.sh --audit-baseline
+      - name: The hardcoded-value baseline did not grow (#14371)
+        if: ${{ !cancelled() && steps.merge.outputs.state == 'ok' }}
+        env:
+          HEAD_SHA: HEAD   # the merge commit: GITHUB_SHA is the branch head this run was dispatched on
+          BASE_SHA: ${{ env.AUTOBOT_RATCHET_BASE_SHA }}
+        run: ./pipeline-scripts/check_baseline_no_growth.sh

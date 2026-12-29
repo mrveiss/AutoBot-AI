@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""pr-precheck.yml stays hosted, bounded, targeted-only and routed through the one selection script (#23083).
+"""pr-precheck.yml stays hosted and bounded, and runs the selected tests and the fast guards only (#23083, #18499).
 
 The pre-stack check exists so one pull request's own defect surfaces in minutes without queueing behind (or
 competing with) a landing stack. Each of these properties is what makes that true, so each is pinned:
@@ -11,8 +11,9 @@ competing with) a landing stack. Each of these properties is what makes that tru
 * the run is bounded (20 minutes at most) and its step budgets sum to less than that;
 * the tests are selected by ``pipeline-scripts/targeted_tests.py`` and by nothing else in the workflow;
 * pytest and vitest only ever receive the selected files, never a directory, a root or the suite;
+* the ``fast-guards`` job runs what ci.yml's short-check runs, by the same script and list (#18499);
 * the one write scope (``actions``, for ``pr-context``'s cancel of a stale dispatch) lives in the ``control`` job, which
-  runs no pull-request code; the job that does run it holds read scopes only; no secret is read.
+  runs no pull-request code; the two jobs that do run it hold read scopes only; no secret is read.
 """
 
 from __future__ import annotations
@@ -32,7 +33,10 @@ _HOSTED = {"ubuntu-latest", "ubuntu-24.04"}
 #: The one scope allowed to be anything but `read`, and only in the control job: `pr-context` cancels a stale dispatch
 #: through the Actions API.
 _ALLOWED_WRITE = {"actions"}
-_CONTROL, _TESTS = "control", "pr-precheck"
+_CONTROL, _TESTS, _GUARDS = "control", "pr-precheck", "fast-guards"
+#: What both jobs that run the pull request's code call to get the merge commit.
+_MERGE_CALL = "scripts/ci/checkout_pr_merge.sh"
+_MERGE_SCRIPT = (WORKFLOWS.parent.parent / _MERGE_CALL).read_text(encoding="utf-8")
 _SCRIPT = "pipeline-scripts/targeted_tests.py"
 _VITEST_CALL = re.compile(r"vitest\s+(\S+)")
 _PYTEST_INVOCATION = re.compile(r"-m pytest\b(?P<args>.*?)(?:2>&1|$)", re.DOTALL)
@@ -42,6 +46,11 @@ _SELECTED = "${FILES[@]}"
 
 def _jobs() -> Dict[str, Dict[str, Any]]:
     return _DOC["jobs"]
+
+
+def _env() -> Dict[str, Any]:
+    """What the test job's steps see: the workflow's own variables and the job's."""
+    return {**_DOC["env"], **_jobs()[_TESTS]["env"]}
 
 
 def _run_scripts() -> List[str]:
@@ -68,7 +77,7 @@ def _is_hosted(job: Mapping[str, Any]) -> bool:
 
 
 def test_there_is_at_least_one_job_and_every_job_is_hosted() -> None:
-    assert len(_jobs()) == 2, "no jobs parsed (or an unexpected job): the guard would pass vacuously"
+    assert len(_jobs()) == 3, "no jobs parsed (or an unexpected job): the guard would pass vacuously"
     for name, job in _jobs().items():
         assert _is_hosted(job), f"{name}: runs-on {job.get('runs-on')!r} is not a literal hosted runner"
 
@@ -118,7 +127,7 @@ def _step(name_part: str) -> Dict[str, Any]:
 
 
 def test_the_merge_ref_is_fetched_and_its_second_parent_must_be_the_pinned_head() -> None:
-    run = _step("merged onto main")["run"]
+    run = _MERGE_SCRIPT
     assert "refs/pull/${PR_NUMBER}/merge" in run
     assert 'git rev-parse origin/pr-merge^2)" = "$HEAD_SHA"' in run, "a stale merge ref must be refused"
     assert '"$base_ref" != main' in run and ".base.ref" in run, "the merge ref must be built on main"
@@ -128,14 +137,14 @@ def test_the_merge_ref_is_fetched_and_its_second_parent_must_be_the_pinned_head(
 
 
 def test_the_merge_ref_must_be_built_on_the_current_main_fetched_with_it() -> None:
-    run = _step("merged onto main")["run"]
+    run = _MERGE_SCRIPT
     assert 'git rev-parse origin/pr-merge^1)" = "$(git rev-parse origin/main)"' in run, "an outdated main must not pass"
     fetch = run[run.index("refs/pull/${PR_NUMBER}/merge:") :].splitlines()[0]
     assert '"+refs/heads/main:refs/remotes/origin/main" 2>/dev/null; then' in fetch, "main is refetched with the ref"
 
 
 def test_the_pins_are_validated_before_a_mergeable_false_is_read_as_a_conflict() -> None:
-    run = _step("merged onto main")["run"]
+    run = _MERGE_SCRIPT
     assert ".head.sha" in run and "$live_head" in run
     order = [run.index(marker) for marker in ('"$live_head" != "$HEAD_SHA"', '"$base_ref" != main', "state=conflict")]
     assert order == sorted(order), "a moved head or another base must be refused before `false` is read as a conflict"
@@ -143,13 +152,13 @@ def test_the_pins_are_validated_before_a_mergeable_false_is_read_as_a_conflict()
 
 def test_the_merge_lookup_is_bounded_by_a_budget_and_its_own_step_timeout() -> None:
     step = _step("merged onto main")
-    env = _jobs()[_TESTS]["env"]
-    assert "MERGE_LOOKUP_BUDGET_S" in step["run"] and '"$SECONDS" -ge "$deadline"' in step["run"]
+    env = _env()
+    assert "MERGE_LOOKUP_BUDGET_S" in _MERGE_SCRIPT and '"$SECONDS" -ge "$deadline"' in _MERGE_SCRIPT
     assert step["env"]["GH_RETRY_ATTEMPTS"] == 2, "the bounded retry_gh a failed API read waits through"
     call, grace, wait = env["MERGE_CALL_TIMEOUT_S"], env["KILL_GRACE_S"], env["MERGE_RETRY_WAIT_S"]
     longest_attempt = 2 * (call + grace) + wait
     assert env["MERGE_LOOKUP_BUDGET_S"] + longest_attempt <= step["timeout-minutes"] * 60, "the loop must end itself"
-    run = step["run"]
+    run = _MERGE_SCRIPT
     assert run.count("timeout -k") == 2 and run.count("timeout -k") == run.count("timeout "), "an unbounded call"
     assert 'timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" bash -c' in run and "retry_gh api" in run
     assert 'timeout -k "$KILL_GRACE_S" "$MERGE_CALL_TIMEOUT_S" git' in run
@@ -171,6 +180,25 @@ def test_pr_context_validates_in_the_control_job_which_the_test_job_waits_for() 
     assert set(_jobs()[_CONTROL]["outputs"]) == {"number", "head-sha"}
     merge = _step("merged onto main")
     assert "needs.control.outputs.number" in str(merge["env"]) and "needs.control.outputs.head-sha" in str(merge["env"])
+
+
+def test_the_fast_guards_are_the_ones_short_check_runs_and_judge_the_merge() -> None:
+    """#18499: the same install and run commands as ci.yml, on the merge commit, with main as the ratchet base."""
+    job, ci = _jobs()[_GUARDS], load(WORKFLOWS / "ci.yml")["jobs"]["short-check"]
+    runs = [step.get("run", "") for step in job["steps"]]
+    for name in ("Install what the guards import", "Fast guards"):
+        (command,) = [step["run"] for step in ci["steps"] if step.get("name") == name]
+        assert command.startswith("bash scripts/ci/pytest_guard_list.sh ") and command in runs, f"{name}: {command!r}"
+    assert job["needs"] == _CONTROL and runs.index(f"bash {_MERGE_CALL}") < runs.index(command)
+    assert not [step for step in job["steps"] if step.get("continue-on-error")], "a red guard must fail the run"
+    assert "AUTOBOT_RATCHET_BASE_SHA=$(git rev-parse origin/main)" in _MERGE_SCRIPT
+
+
+def test_both_jobs_that_run_the_pull_requests_code_check_out_the_merge_by_the_one_script() -> None:
+    for name in (_TESTS, _GUARDS):
+        merge = [step for step in _jobs()[name]["steps"] if step.get("run") == f"bash {_MERGE_CALL}"]
+        assert len(merge) == 1 and merge[0]["id"] == "merge", name
+        assert "needs.control.outputs.head-sha" in merge[0]["env"]["HEAD_SHA"], name
 
 
 def test_selection_reads_the_merge_parents() -> None:
@@ -265,7 +293,10 @@ def test_the_write_scope_lives_in_the_control_job_and_the_job_running_pr_code_ho
     assert _write_scopes(_DOC["permissions"]) == set() and _DOC["permissions"].get("contents") == "read"
     control, tests = _jobs()[_CONTROL]["permissions"], _jobs()[_TESTS]["permissions"]
     assert control.get("contents") == "read" and _write_scopes(control) == _ALLOWED_WRITE
-    assert tests.get("contents") == "read" and _write_scopes(tests) == set(), "the PR's code must see a read-only token"
+    for block in (tests, _jobs()[_GUARDS]["permissions"]):
+        assert (
+            block.get("contents") == "read" and _write_scopes(block) == set()
+        ), "the PR's code must see a read-only token"
 
 
 def test_control_the_write_scope_detector_flags_a_write_and_passes_read_only() -> None:
@@ -284,7 +315,7 @@ def test_no_secret_is_read_but_the_automatic_token_and_the_token_is_not_persiste
     used = set(re.findall(r"secrets\.(\w+)", "\n".join(strings(_DOC))))
     assert used <= {"GITHUB_TOKEN"}, f"pr-precheck.yml reads a secret: {sorted(used)}"
     checkouts = [s for j in _jobs().values() for s in j["steps"] if s.get("uses", "").startswith("actions/checkout")]
-    assert len(checkouts) == 2 and all(c["with"]["persist-credentials"] is False for c in checkouts)
+    assert len(checkouts) == 3 and all(c["with"]["persist-credentials"] is False for c in checkouts)
 
 
 def test_the_job_has_the_hosted_redis_service_ci_gives_its_pytest_shards() -> None:
@@ -310,7 +341,7 @@ def test_the_setup_outcomes_reach_the_verdict() -> None:
 
 
 def test_a_failed_fetch_is_infra_unless_the_ref_was_stale_and_only_mergeable_false_is_conflict() -> None:
-    run = _step("merged onto main")["run"]
+    run = _MERGE_SCRIPT
     assert run.count("state=conflict") == 1 and 'mergeable" = "false"' in run
     assert "state=infra" in run and '[ "$state" = stale ] || state=infra' in run
 
@@ -337,7 +368,7 @@ _MARGIN_S = 60
 
 def _spent_seconds(const: str, times: int) -> int:
     """What a step can spend: its budget and, when the process ignores TERM, the kill grace, once per run."""
-    env = _jobs()[_TESTS]["env"]
+    env = _env()
     return (env[const] + env["KILL_GRACE_S"]) * times
 
 
@@ -349,7 +380,7 @@ def _job_spend_seconds() -> int:
 
 
 def test_every_test_step_has_its_own_env_budget_a_kill_deadline_and_a_step_timeout_beyond_both() -> None:
-    env = _jobs()[_TESTS]["env"]
+    env = _env()
     assert (env["BACKEND_PYTEST_TIMEOUT_S"], env["SLM_PYTEST_TIMEOUT_S"], env["VITEST_TIMEOUT_S"]) == (340, 120, 130)
     assert env["KILL_GRACE_S"] == 10
     for fragment, (const, times) in _BUDGETS.items():
