@@ -71,7 +71,7 @@ def _process_data_type_stats_results(data_types: List[str], stats_results: list)
     operation="get_cache_stats",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def get_cache_stats():
+async def get_cache_stats(_user: dict = Depends(get_current_user)):
     """Get comprehensive cache statistics from all Redis databases."""
     stats = {
         "redis_databases": {},
@@ -158,7 +158,7 @@ async def clear_cache_type(
     operation="save_cache_config",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def save_cache_config(config_data: Metadata):
+async def save_cache_config(config_data: Metadata, _admin: bool = Depends(check_admin_permission)):
     """Save cache configuration settings."""
     required_fields = [
         "defaultTTLMinutes",
@@ -186,7 +186,7 @@ async def save_cache_config(config_data: Metadata):
     operation="get_cache_config",
     error_code_prefix="CACHE_MANAGEMENT",
 )
-async def get_cache_config():
+async def get_cache_config(_admin: bool = Depends(check_admin_permission)):
     """Get current cache configuration."""
     saved = await asyncio.to_thread(load_config)
     if saved is not None:

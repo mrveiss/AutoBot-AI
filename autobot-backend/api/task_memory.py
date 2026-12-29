@@ -11,9 +11,10 @@ Uses MemoryManager (memory/manager.py) exclusively (#10572).
 
 import asyncio
 from datetime import datetime, timezone
+from functools import partial
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from api.schemas_agent import (
     MemoryActiveTasksResponse,
@@ -33,18 +34,22 @@ from api.schemas_knowledge import (
     TaskCreateRequest,
     TaskUpdateRequest,
 )
-from auth_middleware import get_current_user
+from api.task_memory_cleanup_audit import audited_memory_cleanup
+from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id
 from autobot_shared.singleton_factory import lazy_singleton
 from markdown_reference_system import MarkdownReferenceSystem
 from memory import MemoryManager, TaskPriority, TaskStatus
+from security.human_admin import HUMAN_ADMIN_DEPENDENCIES
 from task_execution_tracker import get_task_tracker
 
 logger = get_logger(__name__)
 
-router = APIRouter(tags=["task_memory"])
+# Task and memory records are shared by all users: every route is for signed-in callers, and the routes that list,
+# change or remove records across users are for administrators.
+router = APIRouter(tags=["task_memory"], dependencies=[Depends(get_current_user)])
 
 # Thread-safe lock for lazy initialisation of the markdown subsystem singleton
 _markdown_system_lock = asyncio.Lock()
@@ -74,7 +79,9 @@ async def _get_managers() -> tuple[MemoryManager, MarkdownReferenceSystem]:
     operation="get_memory_statistics",
     error_code_prefix="MEMORY",
 )
-async def get_memory_statistics(days_back: int = Query(30, ge=1, le=365)):
+async def get_memory_statistics(
+    days_back: int = Query(30, ge=1, le=365), _admin: bool = Depends(check_admin_permission)
+):
     """Get comprehensive memory and task execution statistics."""
     try:
         memory_manager, markdown_system = await _get_managers()
@@ -111,6 +118,7 @@ async def get_task_history(
     status: str | None = Query(None),
     limit: int = Query(100, ge=1, le=1000),
     days_back: int = Query(30, ge=1, le=365),
+    _admin: bool = Depends(check_admin_permission),
 ):
     """Get task execution history with filtering options."""
     try:
@@ -187,7 +195,7 @@ async def create_task(request: TaskCreateRequest):
     operation="update_task",
     error_code_prefix="MEMORY",
 )
-async def update_task(task_id: str, request: TaskUpdateRequest):
+async def update_task(task_id: str, request: TaskUpdateRequest, _admin: bool = Depends(check_admin_permission)):
     """Update task status and information."""
     try:
         memory_manager, _ = await _get_managers()
@@ -282,7 +290,7 @@ async def add_markdown_reference(
     operation="scan_markdown_system",
     error_code_prefix="MEMORY",
 )
-async def scan_markdown_system():
+async def scan_markdown_system(_admin: bool = Depends(check_admin_permission)):
     """Initialise and scan markdown reference system."""
     try:
         _, markdown_system = await _get_managers()
@@ -378,17 +386,18 @@ async def get_embedding_cache_stats():
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.delete("/cleanup", response_model=MemoryCleanupResponse)
+@router.delete("/cleanup", response_model=MemoryCleanupResponse, dependencies=HUMAN_ADMIN_DEPENDENCIES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="cleanup_old_data",
     error_code_prefix="MEMORY",
 )
-async def cleanup_old_data(days_to_keep: int = Query(90, ge=30, le=365)):
+async def cleanup_old_data(request: Request, days_to_keep: int = Query(90, ge=30, le=365)):
     """Clean up old task records and cached data."""
     try:
         memory_manager, _ = await _get_managers()
-        cleanup_result = await asyncio.to_thread(lambda: memory_manager.cleanup_old_data(days_to_keep))
+        remove = partial(memory_manager.cleanup_old_data, days_to_keep)
+        cleanup_result = await audited_memory_cleanup(request, days_to_keep, remove)
 
         return {
             "status": "completed",
@@ -397,6 +406,8 @@ async def cleanup_old_data(days_to_keep: int = Query(90, ge=30, le=365)):
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error cleaning up old data: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -408,7 +419,7 @@ async def cleanup_old_data(days_to_keep: int = Query(90, ge=30, le=365)):
     operation="get_active_tasks",
     error_code_prefix="MEMORY",
 )
-async def get_active_tasks():
+async def get_active_tasks(_admin: bool = Depends(check_admin_permission)):
     """Get currently active tasks."""
     try:
         task_tracker = get_task_tracker()

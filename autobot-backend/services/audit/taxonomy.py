@@ -177,6 +177,7 @@ class AuditAction(str, Enum):
     CONVERSATION_FILE_CLEANUP = "conversation_file.cleanup"
     DATA_STORAGE_CLEANUP = "data_storage.cleanup"  # #23984: an admin removes stored reports, scans or old backups
     CONVERSATION_FILE_CLEANUP_RESET = "conversation_file.cleanup_reset"
+    TASK_MEMORY_CLEANUP = "task_memory.cleanup"  # #16248: an admin removes old task records
     CODE_SOURCE_RUN_RECORD_CLEANUP = "code_source.run_record_cleanup"  # #21417: approved run-record removal
     CODE_SOURCE_GRAPH_CLEANUP = "code_source.graph_cleanup"  # #23514: approved removal of a deleted source's graph
     WORKFLOW_GRANT_REMAP_PROPOSED = (
