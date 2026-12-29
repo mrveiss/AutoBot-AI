@@ -14,7 +14,7 @@ import logging
 import sys
 
 from autobot_shared.secret_redaction import redact_url_credentials
-from migrations.utils import add_column_if_not_exists, get_connection, table_exists
+from migrations.utils import add_column_if_not_exists, defer, get_connection, table_exists
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +25,7 @@ def migrate(db_url: str) -> None:
     cursor = conn.cursor()
 
     if not table_exists(cursor, "fleet_sync_jobs"):
+        defer("fleet_sync_jobs")  # not done: the runner tries it again (#14654)
         logger.error("fleet_sync_jobs table does not exist — skipping")
         conn.close()
         return

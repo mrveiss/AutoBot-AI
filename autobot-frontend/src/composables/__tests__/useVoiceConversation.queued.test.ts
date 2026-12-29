@@ -54,14 +54,14 @@ vi.mock('@/composables/useRealtimeVoice', () => {
 })
 vi.mock('@/models/controllers', () => ({ useChatController: () => ({ sendMessage: async () => undefined }) }))
 vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => ({ sessions: [], currentSessionId: null }) }))
-vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
-vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
+vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 1000 } }))
 
 import { useVoiceConversation, _resetForTests } from '../useVoiceConversation'
 import i18n from '@/i18n'
 import en from '@/i18n/locales/en.json'
 import de from '@/i18n/locales/de.json'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import apiClient from '@/utils/ApiClient'
 
 // The app's i18n starts with no messages (#12342); initI18n() loads them before mount.
 i18n.global.setLocaleMessage('en', en)
@@ -69,7 +69,7 @@ i18n.global.setLocaleMessage('en', en)
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
 async function speak(response: Response) {
-  vi.mocked(fetchWithAuth).mockResolvedValue(response)
+  vi.mocked(apiClient.callRaw).mockResolvedValue(response)
   const voice = useVoiceConversation()
   voice.micAccessAvailable.value = true
   voice.mode.value = 'hands-free'
@@ -94,8 +94,8 @@ describe('useVoiceConversation: answers without a transcript (#23731)', () => {
     ['refused', 507, { detail: 'full' }],
     ['empty', 200, { text: '' }],
   ])('hears the next speech after a %s turn', async (_kind, status, body) => {
-    vi.mocked(fetchWithAuth).mockReset()
-    vi.mocked(fetchWithAuth).mockImplementation(async () => answer(status, body))
+    vi.mocked(apiClient.callRaw).mockReset()
+    vi.mocked(apiClient.callRaw).mockImplementation(async () => answer(status, body))
     const voice = useVoiceConversation()
     voice.micAccessAvailable.value = true
     voice.mode.value = 'hands-free'
@@ -107,7 +107,7 @@ describe('useVoiceConversation: answers without a transcript (#23731)', () => {
     expect(voice.state.value).toBe('processing')
     await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
     vad.speechEnd!(new Float32Array(16))
-    await vi.waitFor(() => expect(fetchWithAuth).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(apiClient.callRaw).toHaveBeenCalledTimes(2))
   })
 
   it('names the queued recording on 202', async () => {
@@ -170,7 +170,7 @@ describe('useVoiceConversation: notices and server text (#22861)', () => {
     const voice = await speak(answer(202, { recording_id: 41, status: 'queued' }))
     const ids = () => voice.transcriptionNotices.value.map((notice) => notice.recordingId)
     const turn = async (status: number, body: unknown, notices: number) => {
-      vi.mocked(fetchWithAuth).mockResolvedValue(answer(status, body))
+      vi.mocked(apiClient.callRaw).mockResolvedValue(answer(status, body))
       await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
       vad.speechEnd!(new Float32Array(16))
       await vi.waitFor(() => expect(voice.transcriptionNotices.value).toHaveLength(notices))

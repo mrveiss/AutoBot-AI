@@ -25,7 +25,8 @@ from typing import Any
 
 from autobot_shared.user_management.login_eligibility import login_refusal
 from autobot_shared.user_management.schemas.user import refuse_reserved_username
-from autobot_shared.user_management.user_service_errors import ReservedUsernameError
+from autobot_shared.user_management.user_limit import refuse_beyond_user_limit
+from autobot_shared.user_management.user_service_errors import ReservedUsernameError, UserLimitError
 
 #: Provider ``config`` key that opts in to linking an existing account by verified email.
 LINK_POLICY_KEY = "link_existing_by_verified_email"
@@ -47,6 +48,17 @@ def reserved_username_refusal(user_data: dict[str, Any]) -> str | None:
     try:
         refuse_reserved_username(user_data["username"])
     except ReservedUsernameError as exc:
+        return str(exc)
+    return None
+
+
+async def new_account_refusal(session: Any, user_model: Any, org_id: Any, user_data: dict[str, Any]) -> str | None:
+    """Why no account may be made for this identity, or None: a reserved name, or no free place (#24104)."""
+    if reason := reserved_username_refusal(user_data):
+        return reason
+    try:
+        await refuse_beyond_user_limit(session, user_model, org_id)
+    except UserLimitError as exc:
         return str(exc)
     return None
 

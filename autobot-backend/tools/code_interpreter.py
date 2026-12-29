@@ -17,17 +17,38 @@ Security notes:
 """
 
 import os
-import subprocess
 import sys
 import tempfile
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from services.tool_output_filter import get_tool_output_filter
+from utils.command_utils import CommandResult, execute_command_sync
 
 logger = get_logger(__name__)
 
 MAX_OUTPUT_BYTES = 10 * 1024  # 10 KB per stream
+# A limit of 0 or less expires at once; the runner reads 0 as "no limit".
+_EXPIRED_AT_ONCE_S = sys.float_info.min
+
+
+def _failed_run(message: str) -> Dict[str, Any]:
+    return {"stdout": "", "stderr": message, "exit_code": 1, "truncated": False}
+
+
+def _finished_run(result: CommandResult) -> Dict[str, Any]:
+    """Cap both streams by bytes, then filter stdout."""
+    raw_stdout, raw_stderr = result.stdout_bytes, result.stderr_bytes
+    stdout_text = get_tool_output_filter().prepare_and_filter(
+        "python", raw_stdout[:MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
+    )
+    return {
+        "stdout": stdout_text,
+        "stderr": raw_stderr[:MAX_OUTPUT_BYTES].decode("utf-8", errors="replace"),
+        "exit_code": result.return_code,
+        "truncated": len(raw_stdout) > MAX_OUTPUT_BYTES or len(raw_stderr) > MAX_OUTPUT_BYTES,
+    }
 
 
 def execute_code(code: str, timeout_seconds: int = 30) -> Dict[str, Any]:
@@ -56,42 +77,22 @@ def execute_code(code: str, timeout_seconds: int = 30) -> Dict[str, Any]:
             tmp_path = tmp.name
 
         # uses sys.executable; tmp_path is a controlled temp file written by this process
-        result = subprocess.run(  # nosec B603
+        result = execute_command_sync(
             [sys.executable, tmp_path],
-            capture_output=True,
-            timeout=timeout_seconds,
+            timeout=None if timeout_seconds is None else max(timeout_seconds, _EXPIRED_AT_ONCE_S),
+            raw_output=True,
+            redact_errors=True,
         )
+        if result.status == "timeout":
+            logger.warning("code_interpreter: execution timed out after %ss", timeout_seconds)
+            return _failed_run(f"Execution timed out after {timeout_seconds} seconds.")
+        if result.error_type:
+            return _failed_run(f"Execution error: {result.error_type}")
+        return _finished_run(result)
 
-        raw_stdout = result.stdout
-        raw_stderr = result.stderr
-        truncated = len(raw_stdout) > MAX_OUTPUT_BYTES or len(raw_stderr) > MAX_OUTPUT_BYTES
-
-        stdout_text = get_tool_output_filter().prepare_and_filter(
-            "python", raw_stdout[:MAX_OUTPUT_BYTES].decode("utf-8", errors="replace")
-        )
-        return {
-            "stdout": stdout_text,
-            "stderr": raw_stderr[:MAX_OUTPUT_BYTES].decode("utf-8", errors="replace"),
-            "exit_code": result.returncode,
-            "truncated": truncated,
-        }
-
-    except subprocess.TimeoutExpired:
-        logger.warning("code_interpreter: execution timed out after %ss", timeout_seconds)
-        return {
-            "stdout": "",
-            "stderr": f"Execution timed out after {timeout_seconds} seconds.",
-            "exit_code": 1,
-            "truncated": False,
-        }
     except Exception as exc:
-        logger.error("code_interpreter: unexpected error: %s", exc, exc_info=True)
-        return {
-            "stdout": "",
-            "stderr": f"Execution error: {exc}",
-            "exit_code": 1,
-            "truncated": False,
-        }
+        logger.error("code_interpreter: unexpected error: %s", describe_failure(exc))
+        return _failed_run(f"Execution error: {type(exc).__name__}")
     finally:
         if tmp_path:
             try:

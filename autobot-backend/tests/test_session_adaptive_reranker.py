@@ -211,16 +211,12 @@ class TestRAGServiceSessionAdaptation(unittest.IsolatedAsyncioTestCase):
             patch.object(service, "_emit_ranked_feedback", new=AsyncMock()),
             patch.object(service, "_record_retrieval_outcome", new=AsyncMock()),
             patch.object(service, "_lookup_retrieval_pattern", new=AsyncMock(return_value=None)),
-            patch(
-                "services.rag_service.asyncio.wait_for",
-                new=AsyncMock(side_effect=lambda coro, timeout: coro),
-            ),
         ):
             await service.advanced_search("test query", session_id="sess-z", principal=SYSTEM_SCOPE)
 
-        # The applied weight should have been the adapted one (higher than default).
-        if applied_sem_values:
-            self.assertGreater(applied_sem_values[0], config.hybrid_weight_semantic - 0.01)
+        # The search ran once, with the adapted weight.
+        self.assertEqual(len(applied_sem_values), 1)
+        self.assertAlmostEqual(applied_sem_values[0], adapted_sem)
 
         # After call, optimizer weights should be restored to defaults.
         self.assertAlmostEqual(mock_optimizer.hybrid_weight_semantic, config.hybrid_weight_semantic)

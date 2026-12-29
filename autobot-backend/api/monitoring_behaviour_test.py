@@ -252,6 +252,15 @@ def test_status_of_an_idle_monitor_reports_zero_uptime_and_the_buffered_counts(c
     }
 
 
+def test_status_leaves_out_a_kind_of_hardware_that_could_not_be_detected(client, mon) -> None:
+    mon.dashboard.return_value = {"hardware_acceleration": {"gpu_available": False, "npu_available": None}}
+
+    response = client.get(f"{_MON}/status")
+
+    assert response.status_code == 200
+    assert response.json()["hardware_acceleration"] == {"gpu_available": False}
+
+
 def test_status_of_a_running_monitor_reports_its_uptime(client, mon) -> None:
     mon.perf.monitoring_active = True
     mon.perf.start_time = time.time() - 100

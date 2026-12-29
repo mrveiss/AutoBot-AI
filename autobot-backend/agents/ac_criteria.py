@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess  # nosec B404 -- fixed argv, no shell; see _git_show
+import subprocess  # nosec B404  # fixed argv, no shell; see _git_show
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional, Sequence
@@ -259,7 +259,7 @@ def _git_show(ref_path: str, *, repo_root: Path) -> Optional[str]:
     failure shape a citation check must not have.
     """
     try:
-        result = subprocess.run(  # nosec B603 B607 -- fixed argv, no shell
+        result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
             ["git", "show", ref_path],
             capture_output=True,
             text=True,
@@ -354,7 +354,7 @@ def criterion_terms(criterion: Criterion) -> list[str]:
 
 def _git_grep(term: str, *, ref: str, repo_root: Path) -> list[str]:
     try:
-        result = subprocess.run(  # nosec B603 B607 -- fixed argv, no shell
+        result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
             ["git", "grep", "-n", "-F", "--", term, ref],
             capture_output=True,
             text=True,

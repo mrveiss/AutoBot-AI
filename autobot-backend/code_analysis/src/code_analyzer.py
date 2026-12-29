@@ -19,6 +19,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from constants.ttl_constants import TTL_1_HOUR
 
 logger = get_logger(__name__)
@@ -57,7 +58,7 @@ class DuplicateGroup:
     estimated_lines_saved: int
 
 
-class CodeAnalyzer:
+class CodeAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes code for duplicates using Redis caching and NPU acceleration"""
 
     def __init__(self, redis_client=None, use_npu: bool = True):
@@ -84,13 +85,6 @@ class CodeAnalyzer:
         )
 
         logger.info(f"Code Analyzer initialized (NPU: {self.use_npu})")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_codebase(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """Analyze entire codebase for duplicates and refactoring opportunities"""

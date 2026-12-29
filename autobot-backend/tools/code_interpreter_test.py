@@ -148,7 +148,7 @@ class TestTimeout:
     """Tests for subprocess.TimeoutExpired handling."""
 
     def test_timeout_returns_error_dict(self):
-        with patch("tools.code_interpreter.subprocess.run") as mock_run:
+        with patch("utils.command_utils.subprocess.run") as mock_run:
             mock_run.side_effect = subprocess.TimeoutExpired(cmd=["python"], timeout=1)
             result = execute_code("while True: pass", timeout_seconds=1)
 
@@ -158,7 +158,7 @@ class TestTimeout:
         assert result["truncated"] is False
 
     def test_timeout_message_includes_seconds(self):
-        with patch("tools.code_interpreter.subprocess.run") as mock_run:
+        with patch("utils.command_utils.subprocess.run") as mock_run:
             mock_run.side_effect = subprocess.TimeoutExpired(cmd=["python"], timeout=5)
             result = execute_code("while True: pass", timeout_seconds=5)
 
@@ -181,22 +181,22 @@ class TestUnexpectedErrors:
     """Tests for non-TimeoutExpired exceptions from subprocess.run."""
 
     def test_os_error_returns_error_dict(self):
-        with patch("tools.code_interpreter.subprocess.run") as mock_run:
+        with patch("utils.command_utils.subprocess.run") as mock_run:
             mock_run.side_effect = OSError("no such file")
             result = execute_code("print('hi')")
 
         assert result["exit_code"] == 1
-        assert "no such file" in result["stderr"]
+        assert result["stderr"] == "Execution error: OSError"
         assert result["stdout"] == ""
         assert result["truncated"] is False
 
     def test_permission_error_handled(self):
-        with patch("tools.code_interpreter.subprocess.run") as mock_run:
+        with patch("utils.command_utils.subprocess.run") as mock_run:
             mock_run.side_effect = PermissionError("denied")
             result = execute_code("print('hi')")
 
         assert result["exit_code"] == 1
-        assert "denied" in result["stderr"]
+        assert result["stderr"] == "Execution error: PermissionError"
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +241,7 @@ class TestTempFileCleanup:
             return f
 
         with patch("tools.code_interpreter.tempfile.NamedTemporaryFile", side_effect=capturing_ntf):
-            with patch("tools.code_interpreter.subprocess.run") as mock_run:
+            with patch("utils.command_utils.subprocess.run") as mock_run:
                 mock_run.side_effect = subprocess.TimeoutExpired(cmd=["python"], timeout=1)
                 execute_code("while True: pass", timeout_seconds=1)
 
@@ -263,7 +263,7 @@ class TestTempFileCleanup:
             return f
 
         with patch("tools.code_interpreter.tempfile.NamedTemporaryFile", side_effect=capturing_ntf):
-            with patch("tools.code_interpreter.subprocess.run") as mock_run:
+            with patch("utils.command_utils.subprocess.run") as mock_run:
                 mock_run.side_effect = OSError("fail")
                 execute_code("print('hi')")
 
@@ -322,7 +322,7 @@ class TestSubprocessInvocation:
 
     def test_uses_current_python_executable(self):
         """Subprocess must use the same interpreter (sys.executable)."""
-        with patch("tools.code_interpreter.subprocess.run") as mock_run:
+        with patch("utils.command_utils.subprocess.run") as mock_run:
             mock_result = MagicMock()
             mock_result.stdout = b""
             mock_result.stderr = b""
@@ -336,7 +336,7 @@ class TestSubprocessInvocation:
         assert cmd[0] == sys.executable
 
     def test_capture_output_is_enabled(self):
-        with patch("tools.code_interpreter.subprocess.run") as mock_run:
+        with patch("utils.command_utils.subprocess.run") as mock_run:
             mock_result = MagicMock()
             mock_result.stdout = b""
             mock_result.stderr = b""
@@ -349,7 +349,7 @@ class TestSubprocessInvocation:
         assert call_kwargs.get("capture_output") is True
 
     def test_timeout_forwarded_to_subprocess(self):
-        with patch("tools.code_interpreter.subprocess.run") as mock_run:
+        with patch("utils.command_utils.subprocess.run") as mock_run:
             mock_result = MagicMock()
             mock_result.stdout = b""
             mock_result.stderr = b""

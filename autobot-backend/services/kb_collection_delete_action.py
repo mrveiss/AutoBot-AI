@@ -41,8 +41,6 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sqlalchemy import text
-
 from autobot_shared.logging_manager import get_logger
 from knowledge.collection_bulk import NOT_FOUND
 from models.approval import Approval, ApprovalComment, ApprovalType
@@ -55,6 +53,7 @@ from services.kb_approved_delete import (
     refuse_more_than_approved,
     require_approved,
     run_audited_delete,
+    the_only_proposer,
     write_audit,
 )
 from services.kb_wipe_action import (
@@ -219,7 +218,7 @@ async def propose(session: "AsyncSession", op: CollectionOp, requested_by: str, 
 
     selector = plan["selector"]
     lock = f"{op.action}:{selector.get('collection_id', '')}"
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": lock})
+    await the_only_proposer(session, lock)
     if (pending := await _pending_proposal(session, op, selector)) is not None:
         await refresh_pending_plan(
             session,

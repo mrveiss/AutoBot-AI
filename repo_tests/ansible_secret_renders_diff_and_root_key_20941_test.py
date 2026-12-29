@@ -194,7 +194,7 @@ def test_control_a_render_with_no_reader_before_it_is_caught() -> None:
 
 _ANSIBLE = ROOT / "autobot-slm-backend" / "ansible"
 _SHARED = _ANSIBLE / "_shared" / "tasks" / "read_slm_secrets_root_key.yml"
-_ENV = jinja2.Environment(undefined=jinja2.ChainableUndefined)  # nosec B701 -- repo-owned templates, test data
+_ENV = jinja2.Environment(undefined=jinja2.ChainableUndefined)  # nosec B701  # repo-owned templates, test data
 _ENV.filters.update(bool=lambda v: str(v).lower() in ("1", "true", "yes"), dirname=lambda v: str(v).rsplit("/", 1)[0])
 
 

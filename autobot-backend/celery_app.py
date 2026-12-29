@@ -15,7 +15,7 @@ from datetime import timedelta
 
 from celery import Celery
 from celery.schedules import crontab
-from celery.signals import beat_init, celeryd_init, worker_process_init, worker_process_shutdown
+from celery.signals import beat_init, celeryd_init, worker_process_init, worker_process_shutdown, worker_ready
 from kombu import Queue
 
 from autobot_shared.logging_manager import get_logger as _get_logger
@@ -391,13 +391,29 @@ celery_app.conf.beat_schedule = {
 }
 
 
+@celeryd_init.connect
+@beat_init.connect
+def _start_file_logging(**_kwargs: object) -> None:
+    """Worker and beat startup turn file logging on (#20894); forked pool children inherit it.
+
+    A signal, not a module-level call: API modules import this app to enqueue tasks, and importing
+    must write no file. Connected before the startup checks below, so their records reach the file.
+    """
+    setup_logging()
+
+
 # GH#12318: fail loudly if Beat is configured to dispatch a task no worker will
 # ever register. Force task discovery (import_default_modules runs the lazy
 # autodiscover callbacks), then assert every beat_schedule entry resolves to a
 # registered task. Previously such mismatches surfaced only as "Received
 # unregistered task of type ..." in a log nobody reads, and four scheduled
 # maintenance jobs silently never ran.
-def _assert_beat_tasks_registered() -> None:
+# #20891: on the worker's and Beat's startup signals, never at import. The backend
+# imports this module from inside a half-loaded ``tasks`` package, where the same
+# check named the whole package as missing at every start.
+@worker_ready.connect
+@beat_init.connect
+def _assert_beat_tasks_registered(**_kwargs: object) -> None:
     celery_app.loader.import_default_modules()
     registered = set(celery_app.tasks)
     scheduled = {entry["task"] for entry in celery_app.conf.beat_schedule.values()}
@@ -408,20 +424,6 @@ def _assert_beat_tasks_registered() -> None:
             "'Received unregistered task of type ...': %s",
             missing,
         )
-
-
-_assert_beat_tasks_registered()
-
-
-@celeryd_init.connect
-@beat_init.connect
-def _start_file_logging(**_kwargs: object) -> None:
-    """Worker and beat startup turn file logging on (#20894); forked pool children inherit it.
-
-    A signal, not a module-level call: API modules import this app to enqueue tasks, and importing
-    must write no file. Connected before the beat reconciliation below, so its records reach the file.
-    """
-    setup_logging()
 
 
 # GH#12354: complement to _assert_beat_tasks_registered() (#12353, which guards

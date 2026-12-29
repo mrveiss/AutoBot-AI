@@ -206,7 +206,7 @@ onMounted(() => statusPoller.start(''))
               </td>
               <td class="px-4 py-3">
                 <span
-                  class="px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary"
+                  class="px-2 py-0.5 rounded-full text-xs font-medium bg-autobot-pill-idle-bg text-autobot-pill-idle-fg"
                 >
                   {{ fallback.primary_provider }}
                 </span>

@@ -27,3 +27,6 @@ uv.lock linguist-generated=true
 # Generated artifacts and ratchet baselines (#22741)
 scripts/python_file_size_known_large.py linguist-generated=true
 scripts/frontend_file_size_known_large.py linguist-generated=true
+
+# #23815: not shipped by the updater (`git archive`), so an update leaves a host's copy of this file as it is.
+autobot-backend/config/config.yaml export-ignore

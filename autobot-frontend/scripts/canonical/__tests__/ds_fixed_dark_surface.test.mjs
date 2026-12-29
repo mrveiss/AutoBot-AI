@@ -30,6 +30,10 @@ describe("ds-fixed-dark-surface (#24014)", () => {
     ["a style in a script", "backgroundColor: '#0f172a',"],
     ["an assignment in a script", "sprite.backgroundColor = 'rgba(15, 23, 42, 0.75)'"],
     ["a property of the component's own", "--panel-bg: #1e293b;"],
+    ["a rule behind a comment", "/* panel */ .card { background: #1e293b; }"],
+    ["the rule for every element", "* { background: #1e293b; }"],
+    ["a rule after a MIME type", "accept: 'image/*',\nbackground: '#1e293b', /* dark */"],
+    ["a second layer behind a comma", "background: url(a.png), #1e293b;"],
     ["an arbitrary value", 'class="p-2 bg-[#1f2937]"'],
   ])("TRIPS on %s", (_name, text) => {
     expect(count(text)).toBe(1);
@@ -43,6 +47,11 @@ describe("ds-fixed-dark-surface (#24014)", () => {
     ["the same colour as a shadow", "box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);"],
     ["a colour that only starts the same", "background: rgba(15, 23, 420, 0.1);"],
     ["a comment", "/* background: #1e293b */"],
+    ["a comment over several lines", "/*\n * .card { background: #1e293b }\n   background: #1e293b;\n */"],
+    ["a comment in a template", "<!-- <i style=\"background: #1e293b\" />\n<i style=\"background: #1e293b\" /> -->"],
+    ["a comment in a script", "// background: '#1e293b'"],
+    ["the text colour behind a background", "{ background: 'var(--bg-card)', color: '#1e293b' }"],
+    ["the next rule on the same line", ".a { background: none } .b { color: #1e293b }"],
     ["a waived line", "background: #0f172a; /* canonical: ignore ds-fixed-dark-surface (a terminal) */"],
   ])("PASSES on %s", (_name, text) => {
     expect(count(text)).toBe(0);

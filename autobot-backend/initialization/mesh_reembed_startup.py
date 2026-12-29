@@ -10,7 +10,6 @@ Lives beside ``lifespan.py`` because that file is at its size ceiling.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
@@ -47,7 +46,10 @@ async def stop_mesh_reembed_consumer(app: Any) -> None:
         task = app.state.mesh_reembed_task
         task.cancel()
         # Wait for the loop to stop (it may be mid-drain) before freeing the lease, so a successor
-        # never starts while this worker still touches the queue.
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        # never starts while this worker still touches the queue. ``wait`` does not raise the task's own
+        # cancellation, so one that arrives here is meant for the shutdown and ends it (#21781); the lease
+        # then runs out by itself.
+        await asyncio.wait({task})
         await consumer.lease.release()
+        if not task.cancelled():
+            task.result()  # an error that ended the loop is reported by the caller

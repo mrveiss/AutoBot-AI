@@ -24,24 +24,11 @@
           </svg>
         </BaseButton>
         <!-- Issue #6464: Install plugin from ZIP/Git -->
-        <BaseButton variant="info" size="sm"
+        <BaseButton variant="primary" size="sm"
           v-if="!isMarketplaceActive"
           @click="installModalOpen = true"
         >
-          <svg
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            class="install-icon"
-            aria-hidden="true"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 4v16m8-8H4"
-            />
-          </svg>
+          <template #icon-left><Icon name="plus" class="install-icon" /></template>
           {{ $t('views.plugins.install.button') }}
         </BaseButton>
       </div>
@@ -444,6 +431,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { BaseModal, BaseButton } from '@autobot/ui'
 import { usePlugins, type PluginInfo, type PluginManifest } from '@/composables/usePlugins'
+import Icon from '@/components/ui/Icon.vue'
 import PluginInstallModal from '@/components/plugins/PluginInstallModal.vue'
 import CapabilityApprovalDialog from '@/components/plugins/CapabilityApprovalDialog.vue'
 import CapabilityAuditLog from '@/components/plugins/CapabilityAuditLog.vue'

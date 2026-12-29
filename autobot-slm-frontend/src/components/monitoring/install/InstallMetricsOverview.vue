@@ -21,7 +21,7 @@
 
     <div class="grid gap-4 md:grid-cols-2">
       <BaseCard :title="t(`${NS}.gpu.title`)" data-testid="slm-install-gpu">
-        <p v-if="gpuAbsent" class="m-0 text-(--aui-color-text-muted)" role="status" data-testid="slm-install-gpu-absent">{{ t(`${NS}.gpu.absent`) }}</p>
+        <p v-if="gpuMissing" class="m-0 text-(--aui-color-text-muted)" role="status" data-testid="slm-install-gpu-absent">{{ t(`${NS}.gpu.${gpuMissing}`) }}</p>
         <dl v-else class="m-0 grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-4">
           <div v-for="stat in gpuStats" :key="stat.key" :data-testid="`slm-install-stat-${stat.key}`">
             <dt class="text-sm text-(--aui-color-text-muted)">{{ t(`${NS}.stat.${stat.key}`) }}</dt>
@@ -31,7 +31,7 @@
       </BaseCard>
 
       <BaseCard :title="t(`${NS}.npu.title`)" data-testid="slm-install-npu">
-        <p v-if="npuAbsent" class="m-0 text-(--aui-color-text-muted)" role="status" data-testid="slm-install-npu-absent">{{ t(`${NS}.npu.absent`) }}</p>
+        <p v-if="npuMissing" class="m-0 text-(--aui-color-text-muted)" role="status" data-testid="slm-install-npu-absent">{{ t(`${NS}.npu.${npuMissing}`) }}</p>
         <dl v-else class="m-0 grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-4">
           <div v-for="stat in npuStats" :key="stat.key" :data-testid="`slm-install-stat-${stat.key}`">
             <dt class="text-sm text-(--aui-color-text-muted)">{{ t(`${NS}.stat.${stat.key}`) }}</dt>
@@ -78,9 +78,14 @@ const systemStats = computed<Stat[]>(() => {
   ]
 })
 
-/** Present only when the read succeeded and the backend says there is no such device. */
-const gpuAbsent = computed(() => gpu.value !== null && !gpu.value.available)
-const npuAbsent = computed(() => npu.value !== null && !npu.value.available)
+/** Set only when the read succeeded and names no such device; `available: null` is a detection that failed. */
+function missing(device: { available: boolean | null; hardware_detected?: boolean } | null): 'absent' | 'unusable' | 'unknown' | null {
+  if (!device || device.available) return null
+  if (device.available === null) return 'unknown'
+  return device.hardware_detected ? 'unusable' : 'absent'
+}
+const gpuMissing = computed(() => missing(gpu.value))
+const npuMissing = computed(() => missing(npu.value))
 
 const gpuStats = computed<Stat[]>(() => [
   { key: 'gpuName', value: text(gpu.value?.name) },

@@ -13,7 +13,7 @@ import importlib.util
 import json
 import os
 import shutil
-import subprocess  # nosec B404 -- runs ansible-playbook on a generated local playbook
+import subprocess  # nosec B404  # runs ansible-playbook on a generated local playbook
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -139,9 +139,9 @@ def _updater_tasks() -> list:
 
 def test_a_no_restart_sync_still_runs_the_deploy_tasks() -> None:
     tasks = _updater_tasks()
-    runs = [n for n, t in tasks if "restart" not in t]
-    always_only = [n for n, t in tasks if "always" in t]
-    assert len(runs) > len(always_only) * 5, "skipping restarts leaves the deploy, not just the always tasks"
+    # Not the `always` ones: since #20782 those are also the includes that pass their tags on.
+    deploys = [n for n, t in tasks if "restart" not in t and "always" not in t]
+    assert len(deploys) * 2 > len(tasks), "skipping restarts leaves the deploy, not just the always tasks"
 
 
 _PROBE = """

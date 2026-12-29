@@ -37,7 +37,6 @@ autobot-backend/api/envelope_secrets.py	imports-module	1
 autobot-backend/api/heartbeat.py	imports-module	1
 autobot-backend/api/heartbeat_scope.py	imports-module	1
 autobot-backend/api/integration_credential_ref.py	imports-module	1
-autobot-backend/api/knowledge.py	imports-module	2
 autobot-backend/api/knowledge_code_indexing.py	imports-module	7
 autobot-backend/api/live_events.py	imports-module	4
 autobot-backend/api/natural_language_search.py	imports-module	1
@@ -104,7 +103,7 @@ autobot-backend/llc/storage_root.py	env-read-outside-ssot	1
 autobot-backend/llm_shared/cross_worker_rate_limiter.py	env-read-outside-ssot	2
 autobot-backend/llm_shared/fallback_chain.py	env-read-outside-ssot	2
 autobot-backend/llm_shared/providers/bedrock.py	env-read-outside-ssot	3
-autobot-backend/llm_shared/providers/bootstrap.py	env-read-outside-ssot	3
+autobot-backend/llm_shared/providers/bootstrap.py	env-read-outside-ssot	1
 autobot-backend/llm_shared/tiered_routing/registry.py	env-read-outside-ssot	1
 autobot-backend/mcp_server/code_graph_tools.py	imports-module	2
 autobot-backend/media/document/ocr.py	env-read-outside-ssot	1
@@ -119,7 +118,7 @@ autobot-backend/protocols/agent_presence_feeds.py	imports-module	3
 autobot-backend/push_notifications/mobile_push.py	env-read-outside-ssot	7
 autobot-backend/security/content_firewall.py	env-read-outside-ssot	2
 autobot-backend/security/session_company.py	imports-api	1
-autobot-backend/services/agent_org_service.py	imports-module	3
+autobot-backend/services/agent_org_service.py	imports-module	2
 autobot-backend/services/agent_registry_service.py	imports-api	1
 autobot-backend/services/agent_terminal/command_executor.py	imports-module	1
 autobot-backend/services/agent_terminal/pty_registration.py	imports-api	1
@@ -209,7 +208,6 @@ autobot-backend/voice_processing/providers/lv/late_provider.py	env-read-outside-
 autobot-backend/voice_processing/providers/lv/tilde_provider.py	env-read-outside-ssot	1
 autobot-backend/voice_processing/providers/selection.py	env-read-outside-ssot	1
 autobot-backend/workers/audit_tasks.py	env-read-outside-ssot	2
-autobot-backend/workers/consolidate_tasks.py	env-read-outside-ssot	1
 autobot_shared/deployment_profile.py	env-read-outside-ssot	2
 autobot_shared/field_encryption.py	env-read-outside-ssot	1
 autobot_shared/integrity_manifest.py	env-read-outside-ssot	1

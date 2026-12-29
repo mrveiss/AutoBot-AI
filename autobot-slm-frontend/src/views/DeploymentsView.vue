@@ -572,8 +572,8 @@ function getStatusClass(status: string): string {
     case 'failed': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'rolling_back':
     case 'rolled_back': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'cancelled': return 'bg-autobot-bg-tertiary text-autobot-text-primary'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+    case 'cancelled': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -686,7 +686,7 @@ function getNodeHostname(nodeId: string): string {
           ]"
         >
           {{ $t('deploymentsView.standardDeployments') }}
-          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-bg-tertiary text-autobot-text-secondary">
+          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
             {{ standardStats.total }}
           </span>
         </button>
@@ -700,7 +700,7 @@ function getNodeHostname(nodeId: string): string {
           ]"
         >
           {{ $t('deploymentsView.blueGreenDeployments') }}
-          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-bg-tertiary text-autobot-text-secondary">
+          <span class="ml-2 px-2 py-0.5 text-xs font-medium rounded-full bg-autobot-pill-idle-bg text-autobot-pill-idle-fg">
             {{ bgStats.total }}
           </span>
         </button>
@@ -1159,7 +1159,7 @@ function getNodeHostname(nodeId: string): string {
             <span
               v-for="role in (nodeOptions.find(n => n.value === newDeployment.node_id)?.roles || [])"
               :key="role"
-              class="px-2 py-0.5 text-xs font-medium bg-autobot-bg-active text-autobot-text-secondary rounded-sm"
+              class="px-2 py-0.5 text-xs font-medium bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
             >
               {{ role }}
             </span>

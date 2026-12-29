@@ -15,16 +15,19 @@ The node's install root is filled in from ``fleet_constants`` when the module lo
 the playbook names the same directory as every other deploy path; the YAML keeps a placeholder
 because its Jinja braces rule out an f-string.
 
-The template is data, not logic: `blue_green.py` writes it verbatim
-(`path.write_text`), substituting nothing. Keeping it beside the code that
-writes it bought nothing that an import does not.
+The units to stop per role are filled in when the playbook is written (#16025): they come from the role
+manifests, through ``services/manifest_units.py``, like every other unit name the SLM acts on.
 """
+
+import json
+from typing import Dict, List
 
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 
 _INSTALL_ROOT_PLACEHOLDER = "__FLEET_INSTALL_ROOT__"
+_SERVICE_MAP_PLACEHOLDER = "__ROLE_SERVICE_MAP__"
 
-PURGE_PLAYBOOK_TEMPLATE = """# AutoBot - AI-Powered Automation Platform
+_PURGE_PLAYBOOK_TEMPLATE = """# AutoBot - AI-Powered Automation Platform
 # Copyright (c) 2025 mrveiss
 # Author: mrveiss
 #
@@ -37,38 +40,7 @@ PURGE_PLAYBOOK_TEMPLATE = """# AutoBot - AI-Powered Automation Platform
 
   vars:
     purge_roles: ""
-    role_service_map:
-      slm-agent:
-        - slm-agent
-        - autobot-agent
-      redis:
-        # #16071: redis-stack-server is what roles/redis installs and the only
-        # one of these three that exists on a provisioned node. Without it the
-        # purge stopped two absent units, left Redis Stack serving data on a
-        # node that had released the role, and reported success -- the loop
-        # below carries ignore_errors, so a wrong unit name and a right one
-        # were indistinguishable in the output.
-        - redis-stack-server
-        - redis-server
-        - redis
-      backend:
-        - autobot-backend
-        - autobot
-      frontend:
-        - autobot-frontend
-      npu-worker:
-        - autobot-npu-worker
-      browser-automation:
-        - playwright-server
-        - browser-automation
-      monitoring:
-        - prometheus
-        - grafana-server
-        - node_exporter
-      ai-stack:
-        - autobot-ai-stack
-      llm:
-        - ollama
+    role_service_map: __ROLE_SERVICE_MAP__
 
     role_data_dirs:
       redis:
@@ -129,3 +101,8 @@ PURGE_PLAYBOOK_TEMPLATE = """# AutoBot - AI-Powered Automation Platform
       ansible.builtin.debug:
         msg: "Purged roles: {{ role_list | join(', ') }}"
 """.replace(_INSTALL_ROOT_PLACEHOLDER, FLEET_INSTALL_ROOT)
+
+
+def purge_playbook_text(role_units: Dict[str, List[str]]) -> str:
+    """The playbook, stopping ``role_units`` (role -> its units; a JSON object is also YAML)."""
+    return _PURGE_PLAYBOOK_TEMPLATE.replace(_SERVICE_MAP_PLACEHOLDER, json.dumps(role_units, sort_keys=True))

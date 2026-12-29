@@ -132,7 +132,10 @@ async def test_comment_wake_resolves_assignee_pk_to_slug_keyspace(session_factor
     # #19240: the gate fails closed without Redis, so give it one with no pause flag set.
     redis = AsyncMock(exists=AsyncMock(return_value=0))
     async with session_factory() as session:
-        with patch("llc.scheduler.dispatch_gate.get_async_redis_client", AsyncMock(return_value=redis)):
+        with (
+            patch("llc.scheduler.dispatch_gate.get_async_redis_client", AsyncMock(return_value=redis)),
+            patch("llc.scheduler.dispatch_gate._organization_off_reason", AsyncMock(return_value=None)),
+        ):
             result = await CommentWakeService().trigger_comment_wake(session, str(item_id), str(comment_id))
         with patch.object(LLCHeartbeatScheduler, "dispatch_run") as dispatch:  # no adapter runs in this test
             await session.commit()

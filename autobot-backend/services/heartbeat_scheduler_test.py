@@ -32,6 +32,7 @@ def _scheduler(session, *, node):
 
 def _quiet_gate(monkeypatch, *, over_budget=False):
     monkeypatch.setattr(dispatch_gate, "_pause_flag_reason", AsyncMock(return_value=None))
+    monkeypatch.setattr(dispatch_gate, "_organization_off_reason", AsyncMock(return_value=None))
     budget = MagicMock(check_budget=AsyncMock(return_value=(0, over_budget, False)))
     monkeypatch.setattr(dispatch_gate, "get_budget_service", lambda: budget)
 
