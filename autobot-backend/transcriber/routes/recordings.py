@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 import wave
+from functools import partial
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -35,6 +36,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_constants import SecurityConstants
+from media.audio.container import require_file_matches
 from media.audio.wav_reader import open_wav
 from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
@@ -99,8 +101,16 @@ async def upload_recording(
         await enqueue_transcription(db, recording_id, (await present_recording(recording_id, db))["run_id"])
 
     try:
+        matches = partial(require_file_matches, filename=file.filename)  # #17993: the content, not only the name
         rid = await store_upload(
-            file.read, dest, insert, start, named=db.names_file, max_bytes=MAX_FILE_SIZE, chunk_bytes=_CHUNK_SIZE
+            file.read,
+            dest,
+            insert,
+            start,
+            named=db.names_file,
+            max_bytes=MAX_FILE_SIZE,
+            chunk_bytes=_CHUNK_SIZE,
+            check=matches,
         )
     except sqlite3.IntegrityError:  # the project was deleted while the file was on its way
         raise HTTPException(404, "Project not found")

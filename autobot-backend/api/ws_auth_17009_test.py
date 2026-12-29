@@ -93,8 +93,10 @@ def test_a_non_admin_is_refused_where_the_rest_twin_is_admin_only(name):
 def operations(monkeypatch):
     """The long-running module with its framework present and one operation of nobody's."""
     from api import long_running_operations as lro
+    from utils.operation_timeout_integration import OperationIntegrationManager
 
-    manager = MagicMock(websocket_connections={})
+    manager = OperationIntegrationManager()
+    manager.operation_manager = MagicMock()
     manager.operation_manager.get_operation = AsyncMock(return_value=None)  # a coroutine, like the real one
     monkeypatch.setattr(lro, "_OPERATIONS_AVAILABLE", True)
     monkeypatch.setattr(lro, "operation_integration_manager", manager)

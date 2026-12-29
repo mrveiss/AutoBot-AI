@@ -1,0 +1,115 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""For which organization a person may file knowledge (#24050).
+
+An entry's ``organization_id`` gives it to that organization's members, so a caller names only
+
+- their own organization, or
+- one a module's rule allows (``knowledge.organization_write``), such as a company below their own, or
+- any, as a platform-wide administrator: the user's stored flag, or a role in ``CROSS_ORG_KB_ROLES``.
+
+Everything else is refused, also when no module is installed, when its rule cannot be loaded and when the caller has no
+organization. ``admin`` alone is not enough: that role is an administrator *within* an organization (#12786).
+
+A route that takes an ``organization_id`` calls :func:`require_writable_organization`. ``store_fact`` and
+``update_fact`` ask once more through :func:`own_organization` for every write made in a caller's scope, or in
+:func:`organization_checked_writes`; there an administrator's metadata is otherwise stored as given.
+"""
+
+from __future__ import annotations
+
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Dict, Iterator, Optional
+
+from fastapi import HTTPException
+
+from autobot_shared.auth.permissions import is_admin_role
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import resolve_principal_id
+from knowledge.write_scope import CallerWrite, KbWriteDenied, current_caller_write
+from module_connections import KNOWLEDGE_ORGANIZATION_WRITE, connections
+
+logger = get_logger(__name__)
+
+#: "May write knowledge across an organization boundary" (#12786): not the same question as ``is_admin_role``, whose
+#: ``admin`` is absent here on purpose. ``platform_admin``: no code mints this role string, the platform-wide flag is
+#: ``users.is_platform_admin``; it stays so that a deployment that does set it keeps its meaning.
+CROSS_ORG_KB_ROLES: frozenset[str] = frozenset({"platform_admin", "superadmin"})
+
+_REFUSED = "You can add knowledge only for your own organization or for one below it"
+
+_CHECKED_WRITER: ContextVar[Optional[CallerWrite]] = ContextVar("kb_organization_checked_writer", default=None)
+
+
+def _principal(user: Optional[Dict[str, Any]]) -> CallerWrite:
+    user = user or {}
+    return CallerWrite(resolve_principal_id(user), user.get("org_id"), user.get("role"))
+
+
+def _is_stored_spelling(organization_id: Any) -> bool:
+    """Whether *organization_id* is spelled as members' ids are; any other spelling is stored and matches nobody."""
+    try:
+        return str(uuid.UUID(str(organization_id))) == str(organization_id)
+    except ValueError:
+        return False
+
+
+async def _is_platform_wide(caller: CallerWrite) -> bool:
+    from user_management.platform_admin import is_platform_admin  # noqa: PLC0415 -- the database layer, on use
+
+    return caller.role in CROSS_ORG_KB_ROLES or await is_platform_admin(None, caller.user_id)
+
+
+async def may_write_for_organization(caller: CallerWrite, organization_id: Any) -> bool:
+    """Whether *caller* may file an entry under *organization_id*, by the rule at the top of this module."""
+    if caller.org_id and str(caller.org_id) == str(organization_id):
+        return True
+    if not _is_stored_spelling(organization_id):
+        return False
+    if await _is_platform_wide(caller):
+        return True
+    module_rule = connections.provider(KNOWLEDGE_ORGANIZATION_WRITE)
+    if not caller.org_id or module_rule is None:
+        return False
+    return await module_rule(str(caller.org_id), str(organization_id)) is True
+
+
+async def require_writable_organization(user: Optional[Dict[str, Any]], organization_id: Any) -> None:
+    """HTTP 403 unless the signed-in *user* may file an entry under *organization_id*; none named is fine."""
+    if organization_id and not await may_write_for_organization(_principal(user), organization_id):
+        logger.warning("Refused a knowledge write that names an organization its caller may not write for")
+        raise HTTPException(status_code=403, detail=_REFUSED)
+
+
+@contextmanager
+def organization_checked_writes(user: Optional[Dict[str, Any]]) -> Iterator[None]:
+    """Hold every write in this block to the organizations *user* may write for; it changes nothing else.
+
+    For a route that hands over many entries at once (an import). :func:`~knowledge.write_scope.caller_write_scope`
+    would also narrow which duplicates are found.
+    """
+    token = _CHECKED_WRITER.set(_principal(user))
+    try:
+        yield
+    finally:
+        _CHECKED_WRITER.reset(token)
+
+
+async def own_organization(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """*metadata* unchanged; ``KbWriteDenied`` if it names an organization the enclosing caller may not write for.
+
+    A non-admin's ownership fields are dropped right after this, so only an administrator's are looked up. A write
+    outside both scopes is the system's own and is not asked about.
+    """
+    organization_id = (metadata or {}).get("organization_id")
+    caller = current_caller_write()
+    if caller is not None and not is_admin_role(caller.role):
+        return metadata
+    caller = caller or _CHECKED_WRITER.get()
+    if organization_id and caller and not await may_write_for_organization(caller, organization_id):
+        raise KbWriteDenied(_REFUSED)
+    return metadata

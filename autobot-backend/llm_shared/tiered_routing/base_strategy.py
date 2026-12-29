@@ -16,6 +16,17 @@ from typing import Dict, List, Protocol, Tuple, runtime_checkable
 from .tier_config import ComplexityResult
 
 
+def complexity_candidates(models, complexity: ComplexityResult) -> List[str]:
+    """Models eligible given the complexity floor, shared by the cost and latency routers.
+
+    GH#9050 added a "trivial" tier below "simple"; requests scoring below the
+    simple floor must remain eligible for the cheap model (issue #11834).
+    """
+    if complexity.is_trivial or complexity.is_simple:
+        return [models.simple, models.complex]
+    return [models.complex]
+
+
 @runtime_checkable
 class RoutingStrategy(Protocol):
     """
@@ -52,4 +63,4 @@ class RoutingStrategy(Protocol):
         ...
 
 
-__all__ = ["RoutingStrategy"]
+__all__ = ["RoutingStrategy", "complexity_candidates"]

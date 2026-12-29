@@ -76,9 +76,9 @@ def resolve_display_name(
     to, rather than picking one and silently shortening the others:
 
     - ``display_name``, then ``username`` — every copy agreed this far;
-    - then *fallback*, the extra rung ``llc.api.companies._compose_human_nodes``
+    - then *fallback*, the extra rung the organization chart
       needed so an orphaned membership renders its user id instead of nothing;
-    - then ``None``, which ``llc.api.work_items._assignee_display`` relies on to
+    - then ``None``, which the display of an assignee relies on to
       distinguish "no assignee" from a named one.
 
     Passing no *fallback* therefore reproduces the two-rung behaviour exactly;

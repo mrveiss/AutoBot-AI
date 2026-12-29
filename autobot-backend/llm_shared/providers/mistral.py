@@ -47,7 +47,7 @@ from services.vault_bound_key import resolve_llm_api_key
 from ..base_provider import BaseProvider
 from ..provider_egress import assert_provider_call_allowed
 from .message_formatting import openai_function_tool_schemas
-from .rotating_client import acquire_client, release_client, retire_client
+from .rotating_client import acquire_client, models_endpoint_answers, release_client, retire_client
 
 logger = get_logger(__name__)
 
@@ -228,15 +228,7 @@ class MistralProvider(BaseProvider):
 
     async def is_available(self) -> bool:
         """Return True if the API key is set and the models endpoint responds."""
-        client = None
-        try:
-            client = acquire_client(self, self._ensure_client())
-            await client.models.list()
-            return True
-        except Exception:
-            return False
-        finally:
-            release_client(self, client)
+        return await models_endpoint_answers(self)
 
     async def list_models(self) -> List[str]:
         """Return available Mistral models, falling back to the static list."""

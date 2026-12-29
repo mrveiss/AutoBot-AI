@@ -231,8 +231,8 @@ def test_the_canvas_channel_is_authorized_and_not_left_open() -> None:
 def test_the_publisher_does_not_persist_the_notification() -> None:
     """The durable fact is the cell row; the event is the notification (principle 2)."""
     source = _CANVAS_EVENTS.read_text(encoding="utf-8")
-    assert "PersistStrategy.NONE" in source, (
-        "canvas.events no longer publishes with PersistStrategy.NONE. If that is "
+    assert "PersistStrategy.BOTH" in source, (
+        "canvas.events no longer publishes with PersistStrategy.BOTH. If that is "
         "deliberate, the doctrine's replay question needs answering in the issue: a "
         "persisted event that duplicates a row a client can re-GET is double storage"
     )

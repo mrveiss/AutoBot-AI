@@ -15,11 +15,26 @@ requested language keys the denylist, and the gates that need audio signals
 fail open rather than guessing.
 """
 
+import io
+import wave
 from unittest.mock import MagicMock
 
 import pytest
 
 from api.voice import TranscriptionFailed, _whisper_sync
+
+
+def _wav_clip() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(bytes(3200))
+    return buffer.getvalue()
+
+
+_WAV = _wav_clip()  # the route refuses bytes that are no audio (#17993)
 
 
 def _pipe(text: str, language: str | None = None):
@@ -32,20 +47,20 @@ def _pipe(text: str, language: str | None = None):
 
 class TestHallucinationsAreDiscardedOnTheLiveRoute:
     def test_structural_artifact_is_discarded(self):
-        result = _whisper_sync(_pipe("Subtitles by the Amara.org community"), b"x", ".wav", "en")
+        result = _whisper_sync(_pipe("Subtitles by the Amara.org community"), _WAV, ".wav", "en")
 
         assert result["text"] == ""
         assert result["confidence"] == 0.0
 
     def test_outro_artifact_is_discarded_when_no_energy_is_available(self):
         """The pipeline gives no RMS, which is the hands-free hallucination case."""
-        result = _whisper_sync(_pipe("Thanks for watching!"), b"x", ".wav", "en")
+        result = _whisper_sync(_pipe("Thanks for watching!"), _WAV, ".wav", "en")
 
         assert result["text"] == ""
         assert result["confidence"] == 0.0
 
     def test_bare_audio_tag_is_discarded_without_any_language(self):
-        result = _whisper_sync(_pipe("[BLANK_AUDIO]"), b"x", ".wav", "")
+        result = _whisper_sync(_pipe("[BLANK_AUDIO]"), _WAV, ".wav", "")
 
         assert result["text"] == ""
 
@@ -55,19 +70,19 @@ class TestHallucinationsAreDiscardedOnTheLiveRoute:
         Without this fallback the language is "unknown", the denylist is
         disabled by design, and the filter would be dead on the live route.
         """
-        assert _whisper_sync(_pipe("Paldies par skatīšanos!"), b"x", ".wav", "lv")["text"] == ""
+        assert _whisper_sync(_pipe("Paldies par skatīšanos!"), _WAV, ".wav", "lv")["text"] == ""
         # Same phrase, wrong language key — not an artifact in English.
-        assert _whisper_sync(_pipe("Paldies par skatīšanos!"), b"x", ".wav", "en")["text"] != ""
+        assert _whisper_sync(_pipe("Paldies par skatīšanos!"), _WAV, ".wav", "en")["text"] != ""
 
     def test_detected_language_wins_over_the_requested_one(self):
-        result = _whisper_sync(_pipe("Thanks for watching!", language="en"), b"x", ".wav", "lv")
+        result = _whisper_sync(_pipe("Thanks for watching!", language="en"), _WAV, ".wav", "lv")
 
         assert result["text"] == ""
 
     def test_discard_is_logged_with_the_text(self, caplog):
         """Owner rule: no silent dropping — a swallowed turn must be diagnosable."""
         with caplog.at_level("INFO"):
-            _whisper_sync(_pipe("Subtitles by the Amara.org community"), b"x", ".wav", "en")
+            _whisper_sync(_pipe("Subtitles by the Amara.org community"), _WAV, ".wav", "en")
 
         assert "Subtitles by the Amara.org community" in caplog.text
 
@@ -75,18 +90,18 @@ class TestHallucinationsAreDiscardedOnTheLiveRoute:
 class TestRealSpeechStillTranscribes:
     @pytest.mark.parametrize("transcript", ["okay", "no", "yeah", "bye", "yes", "open the browser"])
     def test_real_answer_survives(self, transcript):
-        result = _whisper_sync(_pipe(transcript), b"x", ".wav", "en")
+        result = _whisper_sync(_pipe(transcript), _WAV, ".wav", "en")
 
         assert result["text"] == transcript
         assert result["confidence"] == 0.9
 
     def test_unknown_language_disables_the_denylist_but_not_the_route(self):
-        result = _whisper_sync(_pipe("Thanks for watching!"), b"x", ".wav", "")
+        result = _whisper_sync(_pipe("Thanks for watching!"), _WAV, ".wav", "")
 
         assert result["text"] == "Thanks for watching!"
 
     def test_empty_transcript_is_unchanged(self):
-        result = _whisper_sync(_pipe(""), b"x", ".wav", "en")
+        result = _whisper_sync(_pipe(""), _WAV, ".wav", "en")
 
         assert result["text"] == ""
         assert result["confidence"] == 0.0
@@ -95,7 +110,7 @@ class TestRealSpeechStillTranscribes:
         failing = MagicMock(side_effect=RuntimeError("model exploded"))
 
         with pytest.raises(TranscriptionFailed) as caught:
-            _whisper_sync(failing, b"x", ".wav", "en")
+            _whisper_sync(failing, _WAV, ".wav", "en")
 
         assert caught.value.status_code == 500
         assert "model exploded" not in str(caught.value)

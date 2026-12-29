@@ -11,6 +11,7 @@ import ipaddress
 from datetime import datetime, timezone
 from typing import Any, Dict, FrozenSet, List
 
+from agents.nmap_output import parse_open_tcp_ports
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from constants.threshold_constants import TimingConstants
@@ -397,7 +398,7 @@ class NetworkDiscoveryAgent(StandardizedAgent):
         port_result = await run_agent_command(port_cmd, timeout=TimingConstants.SHORT_TIMEOUT)
 
         if port_result["status"] == "success":
-            open_ports = self._parse_nmap_output(port_result["output"])
+            open_ports = parse_open_tcp_ports(port_result["output"])
             asset["open_ports"] = [p["port"] for p in open_ports]
             asset["services"] = [p["service"] for p in open_ports]
 
@@ -554,24 +555,6 @@ class NetworkDiscoveryAgent(StandardizedAgent):
                     hops.append(hop_info)
 
         return hops
-
-    def _parse_nmap_output(self, output: str) -> List[Dict[str, Any]]:
-        """Parse nmap output for open ports"""
-        open_ports = []
-        lines = output.split("\n")
-
-        for line in lines:
-            if "open" in line and "/tcp" in line:
-                parts = line.split()
-                if len(parts) >= 3:
-                    port_info = {
-                        "port": parts[0].split("/")[0],
-                        "state": "open",
-                        "service": parts[2] if len(parts) > 2 else "unknown",
-                    }
-                    open_ports.append(port_info)
-
-        return open_ports
 
 
 # Create singleton instance

@@ -308,8 +308,10 @@ async def test_routine_scheduler_fires_when_not_paused():
         redis = AsyncMock()
         redis.exists = AsyncMock(return_value=False)  # not paused
         mock_redis.return_value = redis
+        session = _mock_session()
+        session.execute.return_value.scalar_one_or_none.return_value = True  # its organization is on
 
-        result = await agent_ref_block_reason(_mock_session(), None, company_id)
+        result = await agent_ref_block_reason(session, None, company_id)
 
     assert result is None
 
@@ -460,7 +462,7 @@ async def test_resume_agent_restores_pre_pause_status(initial_status):
         result_pre = MagicMock()
         result_pre.fetchone.return_value = (LLCAgentStatus.PAUSED.value, pre_pause, None, uuid.uuid4())
         result_update = MagicMock()
-        result_update.fetchone.return_value = None
+        result_update.fetchone.return_value = (uuid.uuid4(),)
 
         async def execute_side(query, params=None):
             nonlocal call_count

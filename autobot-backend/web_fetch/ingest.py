@@ -12,13 +12,21 @@ module indexes the fetched markdown into ChromaDB via DocIndexerService.
 The wrapper is deliberately thin: it delegates all chunking, embedding, and
 collision-detection to DocIndexerService._index_file_chunks so we never
 duplicate that logic.
+
+Issue #23753: only text the content firewall passed, or its cleaned form, is
+stored, and never with the firewall's data frame.
 """
 
 from __future__ import annotations
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.secret_redaction import redact_url_userinfo
 
 logger = get_logger(__name__)
+
+#: One sanitizer pass can leave a new match behind. A text still changing after this many passes is refused.
+_MAX_SETTLE_PASSES = 5
+_LOG_URL_MAX_CHARS = 200
 
 
 async def ingest_markdown(
@@ -35,7 +43,8 @@ async def ingest_markdown(
         title:    Optional page title for metadata enrichment.
 
     Returns:
-        True when at least one chunk was successfully stored, False otherwise.
+        True when at least one chunk was successfully stored, False otherwise
+        (also when the content firewall refused the text).
 
     The function is intentionally fire-and-continue: any ChromaDB errors are
     logged at WARNING level and ``False`` is returned — the scrape response
@@ -46,6 +55,11 @@ async def ingest_markdown(
         return False
 
     try:
+        content = await _storable_text(_prepend_title(markdown, title), url)
+        if content is None:
+            logger.warning("ingest_markdown: the content check refused %s, nothing stored", _url_for_log(url))
+            return False
+
         from services.knowledge.doc_indexer import get_doc_indexer_service
 
         indexer = get_doc_indexer_service()
@@ -56,7 +70,6 @@ async def ingest_markdown(
         # The path is URL-derived so it sorts sensibly in search metadata.
         rel_path = _url_to_rel_path(url)
 
-        content = _prepend_title(markdown, title)
         indexed, total = await indexer._index_file_chunks(
             file_str=url,
             content=content,
@@ -74,6 +87,73 @@ async def ingest_markdown(
     except Exception as exc:
         logger.warning("ingest_markdown failed for %s: %s", url, exc)
         return False
+
+
+def _url_for_log(url: str) -> str:
+    """*url* without query, fragment or userinfo, cut to a bounded length."""
+    bare = url.split("?", 1)[0].split("#", 1)[0]
+    return redact_url_userinfo(bare, mask_username=True)[:_LOG_URL_MAX_CHARS]
+
+
+def _settled(content: str) -> str | None:
+    """*content* rewritten as DocIndexerService rewrites it until nothing changes, or None to refuse it.
+
+    The indexer drops frontmatter and sanitises once more before chunking; on settled text that changes nothing.
+    """
+    from knowledge.query_sanitizer import sanitize_document
+    from security.withheld_notices import note_withheld
+    from services.knowledge.doc_markdown_chunks import _parse_frontmatter
+
+    for _ in range(_MAX_SETTLE_PASSES):
+        result = sanitize_document(_parse_frontmatter(content)[0], source="web_ingest")
+        if result.rejected:
+            break
+        if result.sanitized_text == content:
+            return content
+        content = result.sanitized_text
+    note_withheld("web")
+    return None
+
+
+def _checked_again(firewall, applied: str) -> str | None:
+    """Cleaned text as it will be chunked, or None when it carries the data frame or is flagged once settled."""
+    from security.content_firewall import TextMode, holds_frame
+    from security.withheld_notices import note_withheld
+
+    if not holds_frame(applied):
+        settled = _settled(applied)
+        if settled is None or not firewall.is_flagged(settled, TextMode.READ):
+            return settled
+    note_withheld("web")
+    return None
+
+
+async def _storable_text(content: str, url: str) -> str | None:
+    """The form of *content* that may be stored, or None to refuse it (#23753).
+
+    Inspected whole, as it will be chunked. The verdict is applied to a list: for a string it would answer the
+    text inside the data frame, which is never stored. Every refusal is told through ``note_withheld``.
+    """
+    from security.content_firewall import ContentSource, FirewallAction, TextMode, apply_verdict, get_content_firewall
+    from security.withheld_notices import UNCHECKED, note_withheld
+
+    text = _settled(content)
+    if text is None:
+        return None
+    firewall = get_content_firewall()
+    verdict = await firewall.inspect(
+        text, source=ContentSource.WEB, context_label=_url_for_log(url), mode=TextMode.READ, structured=True
+    )
+    if verdict.blocked or verdict.escalated:
+        return None  # inspect has already told the person
+    try:
+        [applied] = apply_verdict(verdict, [text])
+        if verdict.unclean:
+            return None  # apply_verdict has already told the person
+        return applied if verdict.action == FirewallAction.PASS else _checked_again(firewall, applied)
+    except Exception:
+        note_withheld("web", UNCHECKED)
+        raise
 
 
 def _url_to_rel_path(url: str) -> str:

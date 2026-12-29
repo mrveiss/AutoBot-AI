@@ -162,6 +162,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_FACTS_CONSOLIDATE_DRY_RUN",
+        type=bool,
+        default=True,
+        description=(
+            "Whether the nightly consolidation only logs the facts that qualify for pruning; false deletes them "
+            "(knowledge/prune_mode.py)."
+        ),
+        component="knowledge",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACTS_PRUNE_QUALITY_FLOOR",
         type=float,
         default=0.1,
