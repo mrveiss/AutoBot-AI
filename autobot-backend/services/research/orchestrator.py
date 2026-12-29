@@ -100,8 +100,8 @@ def _claim_unique_key(url: str, claim_text: str) -> str:
     return f"research:{digest[:32]}"
 
 
-async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -> str | None:
-    """Store the fetched page as the KB document of record (design §4.5)."""
+async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -> tuple[str, str] | None:
+    """Store the fetched page as the KB document of record (design §4.5); returns its id and the stored text."""
     metadata = {
         "source_type": "web_research",
         "url": url,
@@ -116,7 +116,8 @@ async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: add_document failed for %s: %s", url, result)
         return None
-    return result.get("fact_id")
+    doc_id = result.get("fact_id")
+    return None if doc_id is None else (doc_id, content)
 
 
 async def _store_claim(kb: Any, claim: ExtractedClaim) -> StoredFact | None:
@@ -257,12 +258,13 @@ class ResearchOrchestrator:
         fetch_result = await _fetch_source(url, budget.fetch_timeout_seconds)
         if fetch_result is None:
             return []
-        doc_id = await _store_source_document(kb, url, fetch_result.title, fetch_result.markdown)
-        if doc_id is None:
+        document = await _store_source_document(kb, url, fetch_result.title, fetch_result.markdown)
+        if document is None:
             return []
-        self._record_truncation_if_needed(url, fetch_result.markdown, budget)
+        doc_id, text = document  # claims are read from the checked text, not from the page as fetched (#23753)
+        self._record_truncation_if_needed(url, text, budget)
         llm = await self._llm()
-        claims = await extract_claims(llm, fetch_result.markdown, url, doc_id, budget.max_content_chars)
+        claims = await extract_claims(llm, text, url, doc_id, budget.max_content_chars)
         stored = [await _store_claim(kb, claim) for claim in claims]
         return [fact for fact in stored if fact is not None]
 

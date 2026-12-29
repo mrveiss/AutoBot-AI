@@ -259,6 +259,29 @@ async def test_a_refused_search_is_passed_through_by_the_tool_answers(opened, to
 
 
 @pytest.mark.asyncio
+async def test_a_failed_search_is_not_reported_as_a_success(opened):
+    researcher = _researcher({"store_results_in_kb": False}, hits=_HITS)
+    researcher._search_all_engines.side_effect = RuntimeError("no browser")
+    structured = await researcher.perform_research(WebResearchRequest(query="page"))
+    assert (structured.success, structured.summary) == (False, "Web search failed")
+    tools = await researcher.research_specific_tools(WebResearchRequest(query="page"))
+    assert (tools["success"], tools["summary"]) == (False, "Web search failed")
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_ends_after_a_settings_change_is_not_served_again(opened):
+    researcher = _researcher({"filter_adult_content": False, "store_results_in_kb": False}, hits=_HITS)
+
+    async def _changed_meanwhile(query, max_results):
+        researcher.apply_settings({"filter_adult_content": True})
+        return [dict(hit) for hit in _HITS]
+
+    researcher._search_all_engines.side_effect = _changed_meanwhile
+    await researcher.conduct_research("page")
+    assert not (await researcher.conduct_research("page")).get("from_cache")
+
+
+@pytest.mark.asyncio
 async def test_a_researcher_built_without_settings_follows_what_is_saved(manager, opened):
     researcher = _researcher(hits=_HITS)
     web_research_config.save_settings(manager, {"quality_threshold": 0.7, "store_results_in_kb": False})

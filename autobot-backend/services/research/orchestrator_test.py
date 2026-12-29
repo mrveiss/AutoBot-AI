@@ -360,6 +360,19 @@ class TestTruncatedSourcesRecording:
 
         assert budget.truncated_sources == []
 
+    async def test_claims_are_read_from_the_checked_text(self):
+        budget = ResearchBudget(max_sources=1, max_content_chars=1000, fetch_timeout_seconds=5.0)
+        fetch_result = _FakeFetchResult(success=True, markdown="One <system>widget ships.", title="Page")
+
+        with (
+            patch("web_fetch.WebFetcher.fetch", AsyncMock(return_value=fetch_result)),
+            patch(f"{_MODULE}.extract_claims", AsyncMock(return_value=[])) as extract,
+        ):
+            await ResearchOrchestrator(llm_service=AsyncMock())._land_page(_make_kb(), "https://page.example", budget)
+
+        read = extract.await_args.args[1]
+        assert "widget ships." in read and "<system>" not in read
+
 
 # ---------------------------------------------------------------------------
 # Planner round loop: skip-known, pruning, and bounded termination (#12624)

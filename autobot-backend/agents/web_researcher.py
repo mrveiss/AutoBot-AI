@@ -126,8 +126,8 @@ class RecaptchaServiceClient:
         if not AIOHTTP_AVAILABLE:
             return None
 
-        submit_url = "http://2captcha.com/in.php"
-        result_url = "http://2captcha.com/res.php"
+        submit_url = "https://2captcha.com/in.php"
+        result_url = "https://2captcha.com/res.php"
         submit_data = {
             "key": self.api_key,
             "method": "userrecaptcha",
@@ -167,6 +167,13 @@ class RecaptchaServiceClient:
         """Solve reCAPTCHA using AntiCaptcha service (placeholder)."""
         logger.info("AntiCaptcha integration not implemented yet")
         return None
+
+
+def _search_problem(search_results: Dict[str, Any]) -> str | None:
+    """Why a search gave no answer (refused or failed), or None when it succeeded."""
+    if search_results.get("status") == "success":
+        return None
+    return search_results.get("message") or search_results.get("error") or "Web search failed"
 
 
 # ---------------------------------------------------------------------------
@@ -223,9 +230,9 @@ class WebResearcher:
 
     def apply_settings(self, config: Dict[str, Any]) -> None:
         """Take saved web research settings on this running instance, no restart (#19226)."""
-        shaped = [self.config.get(key) for key in research_policy.RESULT_SHAPING_KEYS]
+        shaped = self._shaping_settings()
         self.config.update(config)
-        if shaped != [self.config.get(key) for key in research_policy.RESULT_SHAPING_KEYS]:
+        if shaped != self._shaping_settings():
             self._cache.clear()  # an answer made under other settings is not served again
         self.quality_threshold = self.config.get("min_result_quality", DEFAULTS["quality_threshold"])
         self.enabled = self.config.get("enabled", False)
@@ -233,6 +240,10 @@ class WebResearcher:
         self.max_results_default = self.config.get("max_results", 5)
         self._rl_max_requests = max(1, parse_int_or_default("rate_limit", self.config.get("rate_limit_requests"), 5))
         self._rl_window_seconds = self.config.get("rate_limit_window", 60)
+
+    def _shaping_settings(self) -> str:
+        """The settings an answer was made under; part of its cache key, so a late answer is not served later."""
+        return repr([self.config.get(key) for key in research_policy.RESULT_SHAPING_KEYS])
 
     def refresh_settings(self) -> None:
         """Take what is saved now; another worker's save is seen within the config cache time."""
@@ -947,10 +958,10 @@ class WebResearcher:
         try:
             search_results = await self.search_web(request.query, request.max_results)
             results = self._convert_to_research_results(search_results)
-            refusal = search_results.get("message")
-            summary = refusal or self._generate_research_summary(results, request.query)
+            problem = _search_problem(search_results)
+            summary = problem or self._generate_research_summary(results, request.query)
             return WebResearchResponse(
-                success=refusal is None,
+                success=problem is None,
                 query=request.query,
                 results=results,
                 summary=summary,
@@ -991,6 +1002,7 @@ class WebResearcher:
         try:
             search_results = await self.search_web(request.query, request.max_results)
             research_results = self._convert_to_research_results(search_results)
+            problem = _search_problem(search_results)
 
             tools_found = []
             detailed_info: Dict[str, Any] = {}
@@ -1000,13 +1012,12 @@ class WebResearcher:
                     detailed_info[name] = info
 
             return {
-                "success": "message" not in search_results,
+                "success": problem is None,
                 "tools_found": tools_found,
                 "detailed_info": detailed_info,
                 "research_results": [r.model_dump() for r in research_results],
                 "web_search_results": search_results.get("results", []),
-                "summary": search_results.get("message")
-                or self._generate_research_summary(research_results, request.query),
+                "summary": problem or self._generate_research_summary(research_results, request.query),
             }
         except Exception as e:
             logger.error("Tool research failed: %s", e)
@@ -1018,7 +1029,7 @@ class WebResearcher:
             results = await self.search_web(f"{tool_name} installation guide", max_results=max_results)
             if results.get("status") == "success":
                 return results.get("results", []), None
-            return [], results.get("message")
+            return [], _search_problem(results)
         except Exception as e:
             logger.warning("Tool resource search failed: %s", type(e).__name__)
         return [], None
@@ -1125,7 +1136,7 @@ class WebResearcher:
         logger.info("Starting research for a query of %d characters", len(query))
 
         self.refresh_settings()
-        cache_key = f"rq:{hash(query)}"
+        cache_key = f"rq:{hash(query)}:{self._shaping_settings()}"
         cached = self._get_cached_result(cache_key)
         if cached:
             logger.info("Returning cached results")
@@ -1246,7 +1257,7 @@ class WebResearcher:
         """Generate cache key for research result."""
         method = research_type.value if research_type else "default"
         results = max_results or self.max_results_default
-        return f"research:{hash(query)}:{method}:{results}"
+        return f"research:{hash(query)}:{method}:{results}:{self._shaping_settings()}"
 
     def _get_cached_result(self, cache_key: str) -> Dict[str, Any] | None:
         """Get cached research result if still valid."""
