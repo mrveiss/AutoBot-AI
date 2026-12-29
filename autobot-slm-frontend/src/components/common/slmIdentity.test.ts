@@ -140,7 +140,7 @@ describe('what only an outline shows in Contrast', () => {
   })
 
   it('is a secondary button, whose border comes from the theme', () => {
-    expect(main).toMatch(/@utility btn \{\s*border: var\(--bw\) solid var\(--btn-border, transparent\);/)
-    expect(main).toMatch(/@utility btn-secondary \{\s*--btn-border: var\(--border\);/)
+    expect(main).toMatch(/@utility btn \{\s*border: var\(--bw\) solid transparent;/)
+    expect(main).toMatch(/@utility btn-secondary \{[^}]*&\.btn \{\s*border-color: var\(--border\);/)
   })
 })

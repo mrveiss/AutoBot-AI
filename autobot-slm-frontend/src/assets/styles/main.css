@@ -52,7 +52,7 @@
 
 /* Every button has the border of its theme, so that all are of one height; only the secondary one shows it. */
 @utility btn {
-  border: var(--bw) solid var(--btn-border, transparent);
+  border: var(--bw) solid transparent;
   @apply px-4 py-2 rounded-lg font-medium transition-colors duration-200;
 }
 
@@ -61,8 +61,12 @@
 }
 
 @utility btn-secondary {
-  --btn-border: var(--border);
   @apply bg-autobot-bg-secondary text-autobot-text-primary enabled:hover:bg-autobot-bg-hover;
+
+  /* Named together with .btn, so that it wins over the clear border whichever rule comes last. */
+  &.btn {
+    border-color: var(--border);
+  }
 }
 
 @utility btn-success {
