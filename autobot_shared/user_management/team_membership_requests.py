@@ -107,9 +107,9 @@ class TeamMembershipRequestMixin:
     async def _require_person_of(self, team: Team, user_id: uuid.UUID) -> None:
         """Refuse a person of another organization with the same error as an unknown one (#24089).
 
-        A person belongs to the organization that their account names (``User.org_id``). Company OS
-        counts the members of the company instead: its route checks them itself and passes
-        ``person_checked``, because this shared service knows nothing of company memberships.
+        A person belongs to the organization that their account names (``User.org_id``). A package with
+        memberships of its own counts those instead: its route checks them itself and passes
+        ``person_checked``, because this shared service knows nothing of them.
         """
         user_model = inspect(TeamMembership).relationships["user"].mapper.class_  # each backend has its own
         person = await self.session.get(user_model, user_id)
