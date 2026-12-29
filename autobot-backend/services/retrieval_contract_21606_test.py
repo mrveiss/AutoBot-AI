@@ -200,16 +200,16 @@ def test_a_plan_that_is_not_a_retrieval_plan_is_rejected():
 
 
 @pytest.mark.asyncio
-async def test_the_order_is_docs_merge_then_stale_cut_then_the_cache_stores():
+async def test_the_order_is_docs_merge_then_the_cache_stores():
     run = _Run([_hit()])
     await run.go()
-    assert run.order == ["docs", "stale", "sem", "topic"]
+    assert run.order == ["docs", "sem", "topic"]  # the legs cut stale chunks, before any fold (#24060)
     docs_less = _Run([_hit()])
     await docs_less.go(plan=RetrievalPlan(docs=False))
-    assert docs_less.order == ["stale"]  # neither merged nor stored: tiers 0/2 hold post-docs results
+    assert docs_less.order == []  # neither merged nor stored: tiers 0/2 hold post-docs results
     cold = _Run([_hit()])
     await cold.go(plan=RetrievalPlan(cache=False))
-    assert cold.order == ["docs", "stale"]
+    assert cold.order == ["docs"]
 
 
 @pytest.mark.asyncio
