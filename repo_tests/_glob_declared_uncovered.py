@@ -74,10 +74,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/windows_install_constraints_resolve_19681_test.py"},
         "the Windows installer scripts; they live outside the python filter's paths",
     ),
-    "*.promtool-test.yml": (
-        {"repo_tests/promtool_rules_test.py"},
-        "root-relative `*.promtool-test.yml` sweep; the matching files live outside the python filter's trees",
-    ),
     "*.service": (
         {
             "repo_tests/browser_port_single_home_19324_test.py",

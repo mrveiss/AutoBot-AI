@@ -341,6 +341,22 @@ class TestEachMatcherOnSyntheticSources:
         assert self._kinds("<script>alert(\"Unclosed text')</script>", "script") == []
         assert self._kinds('<script>x.value = "don\'t count"</script>', "script") == []
 
+    @pytest.mark.parametrize(
+        "comment",
+        ["// label: 'Total Nodes'", "/* label: '1h', nullText: '0 B' */", "/**\n * message: 'Not shown'\n */"],
+    )
+    def test_a_literal_in_a_comment_is_not_shown(self, comment):
+        """#21038: in a component and in a formatter module, before and after real text."""
+        body = f"{comment}\nconst o = {{ title: 'Real words' }} {comment}\n"
+        assert self._kinds(f"<script>{body}</script>", "script") == ["Real words"]
+        assert ts_literals(body) == [("script", "Real words")]
+
+    @pytest.mark.parametrize("text", ["See https://example.test/docs", "Both // and /* stay */ here"])
+    def test_a_string_with_a_comment_opener_stays_whole(self, text):
+        body = f"const o = {{ message: '{text}', url: 'https://example.test' }} // label: 'Total Nodes'\n"
+        assert self._kinds(f"<script>{body}</script>", "script") == [text]
+        assert ts_literals(body) == [("script", text)]
+
     def test_script_text_in_template_is_not_a_script_literal(self):
         assert self._kinds("<template><p>message: 'Hello there'</p></template>", "script") == []
 
