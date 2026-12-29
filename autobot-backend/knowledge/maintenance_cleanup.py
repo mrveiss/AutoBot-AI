@@ -69,10 +69,11 @@ class MaintenanceCleanupMixin:
         def redis(self) -> Any: ...
 
     async def _strict_keys(self, pattern: str) -> list[str]:
-        """Every key matching *pattern*. Unlike ``_scan_redis_keys_async``, a Redis failure raises."""
+        """Every key matching *pattern*, once. Unlike ``_scan_redis_keys_async``, a Redis failure raises."""
 
         def _scan() -> list[str]:
-            return [decode_redis_value(key) for key in self.redis_client.scan_iter(match=pattern, count=500)]
+            found = self.redis_client.scan_iter(match=pattern, count=500)
+            return list(dict.fromkeys(decode_redis_value(key) for key in found))
 
         return await asyncio.to_thread(_scan)
 

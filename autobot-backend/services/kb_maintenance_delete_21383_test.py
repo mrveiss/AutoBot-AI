@@ -470,6 +470,19 @@ async def test_only_identical_copies_of_one_owner_are_duplicates(world):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", sorted(ROUTES))
+async def test_a_key_the_scan_returns_twice_is_one_entry(world, operation):
+    """Redis may repeat a key within one SCAN page or in a later one: an entry is never its own duplicate."""
+    keys = [f"fact:{ident}" for ident in world.kb.facts]
+    world.kb.redis_client.scan.side_effect = lambda cursor, **kw: (0, keys) if cursor else (7, [*keys, keys[0]])
+    world.kb.redis_client.scan_iter.side_effect = lambda match, count: [*keys, *keys] if match == "fact:*" else []
+
+    plan = await _propose(world, operation)
+
+    assert [ident for _, ident, _ in plan["entries"]] == PROPOSED[operation]
+
+
+@pytest.mark.asyncio
 async def test_a_failed_delete_is_an_error_not_a_success(world):
     plan = await _propose(world, "orphans")
     world.kb.delete_fact = AsyncMock(return_value={"status": "error", "message": "Knowledge operation failed"})
