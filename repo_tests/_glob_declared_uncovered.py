@@ -37,6 +37,11 @@ without also shipping the workflow that provides it.
 
 from __future__ import annotations
 
+from autobot_shared.system_knowledge_paths import SYSTEM_KNOWLEDGE_RUNTIME_REL
+
+#: The runtime directory is spelled in its own module only (#19310).
+_RUNTIME_KNOWLEDGE = SYSTEM_KNOWLEDGE_RUNTIME_REL.as_posix() + "/*"
+
 #: Glob declarations whose tree the python filter does NOT cover, with the guard
 #: that declares each and why it is accepted for now.
 #:
@@ -442,7 +447,7 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         _BUILT_GLOB_WORKFLOW,
         _BUILT_GLOB_REASON,
     ),
-    "data/system_knowledge/*": (
+    _RUNTIME_KNOWLEDGE: (
         {
             "repo_tests/one_static_data_copy_18556_test.py",
         },
@@ -465,7 +470,7 @@ EXPLICIT_GLOB_DECLARATIONS: dict[tuple[str, str], tuple[str, ...]] = {
         "*prometheus.yml",
     ),
     # ``SYSTEM_KNOWLEDGE_RUNTIME_REL``, imported from ``autobot_shared``.
-    ("repo_tests/one_static_data_copy_18556_test.py", "f'{_RUNTIME_ONLY_PREFIX}*'"): ("data/system_knowledge/*",),
+    ("repo_tests/one_static_data_copy_18556_test.py", "f'{_RUNTIME_ONLY_PREFIX}*'"): (_RUNTIME_KNOWLEDGE,),
     # ``root`` is a parameter: the keys of ``SCAN_ROOTS`` and the members of ``WATCHED_ROOTS``.
     ("repo_tests/background_task_retention_ratchet_test.py", "f'{root}*.py'"): ("*.py",),
     ("repo_tests/infra_libs_test_wiring_guard_15051_test.py", "f'{root}/*.py'"): (

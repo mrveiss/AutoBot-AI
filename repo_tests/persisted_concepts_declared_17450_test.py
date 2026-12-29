@@ -25,7 +25,7 @@ from repo_tests._persisted_baseline import BASELINE, REACH, scan, sources, undec
 from repo_tests._persisted_caches import TRUE_CACHES
 from repo_tests._persisted_concepts import persisted_in
 from repo_tests._ratchet_base import added_entries, base_text
-from repo_tests.store_authority_test import _declared_write_sites
+from repo_tests._store_writes import _declared_write_sites
 
 from tools.lint._comment_syntax import code_lines
 
