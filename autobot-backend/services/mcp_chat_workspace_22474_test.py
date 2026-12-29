@@ -100,7 +100,7 @@ def _stands_in(worker: IsolatedBridgeClient | None):
         patch("services.mcp_isolated_runtime.get_isolated_registry", return_value=registry),
         patch("auth_middleware.get_auth_middleware", return_value=SimpleNamespace(enable_auth=True), create=True),
         patch("services.mcp_admin_access.current_role_of", AsyncMock(return_value="admin")),
-        patch("services.mcp_admin_access.record_committed", AsyncMock(return_value=True)),
+        patch("services.audit.audit.record_committed", AsyncMock(return_value=True)),
         patch("services.run_jwt._is_denied", AsyncMock(return_value=False)),
         patch.object(chats, "get_initialized_chat_history_manager", return_value=Chats(COMPANY)),
         patch.object(bridge_workspace, "_account_name", AsyncMock(return_value=ALICE)),
