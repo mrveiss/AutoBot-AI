@@ -32,6 +32,8 @@ from repo_tests._paths import repo_root
 from tools.lint import _parse_cache as parse_cache
 
 _PIPELINE = "autobot-backend/media/audio/pipeline.py"
+#: The one MIME map: a module of its own, which pipeline.py imports (#17993).
+_MIME_MAP = "autobot-backend/media/audio/mime_suffixes.py"
 _VOICE = "autobot-backend/api/voice.py"
 _RECORDED = "autobot-backend/media/audio/recorded_model.py"
 
@@ -83,7 +85,7 @@ def test_exactly_one_audio_mime_map_exists() -> None:
         f"{len(maps)}: {[f'{rel}:{ln} ({n} entries)' for rel, ln, n in maps]}"
     )
     rel, _, entries = maps[0]
-    assert rel == _PIPELINE, f"the shared map moved to {rel}; update this guard or move it back"
+    assert rel == _MIME_MAP, f"the shared map moved to {rel}; update this guard or move it back"
     assert entries >= 8, (
         f"the shared map has {entries} entries; it was the SUPERSET of the two that drifted "
         "(8 vs 6), so losing one is losing a format the pipeline used to accept"

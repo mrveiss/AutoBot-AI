@@ -22,9 +22,9 @@ _READ_CHUNK = 65536
 CHILD_ENV_PASSTHROUGH: tuple[str, ...] = ("PATH", "LANG", "LC_ALL", "TZ")
 
 
-def child_env(cwd: str) -> dict[str, str]:
-    """A minimal explicit environment for a child: the passthrough names, and HOME set to *cwd*."""
-    env = {name: os.environ[name] for name in CHILD_ENV_PASSTHROUGH if name in os.environ}
+def child_env(cwd: str, extra: tuple[str, ...] = ()) -> dict[str, str]:
+    """A minimal explicit environment for a child: the passthrough and *extra* names, and HOME set to *cwd*."""
+    env = {name: os.environ[name] for name in (*CHILD_ENV_PASSTHROUGH, *extra) if name in os.environ}
     env["HOME"] = cwd
     return env
 

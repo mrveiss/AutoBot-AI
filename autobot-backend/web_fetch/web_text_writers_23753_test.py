@@ -13,7 +13,7 @@ from agents.kb_librarian.librarian import KBLibrarian
 from agents.librarian_assistant import LibrarianAssistant
 from agents.web_researcher import WebResearcher
 from api.knowledge import _fetch_and_extract_url
-from knowledge.connectors.models import ConnectorConfig, ContentResult
+from knowledge.connectors.models import ConnectorConfig, ContentResult, SourceLeftOut
 from knowledge.connectors.web_crawler import WebCrawlerConnector
 from services.research.models import ExtractedClaim
 from services.research.orchestrator import _store_claim, _store_source_document
@@ -89,7 +89,7 @@ async def _crawled_page(text: str) -> list[str]:
     with patch("knowledge.connectors.base.AbstractConnector._ingest_content", AsyncMock()) as store:
         try:
             await WebCrawlerConnector(config)._ingest_content(page)
-        except RuntimeError:
+        except SourceLeftOut:
             store.assert_not_awaited()
     return [call.args[0].content for call in store.await_args_list]
 

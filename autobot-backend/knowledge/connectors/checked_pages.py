@@ -6,7 +6,7 @@
 
 from dataclasses import replace
 
-from knowledge.connectors.models import ContentResult
+from knowledge.connectors.models import ContentResult, SourceLeftOut
 from web_fetch.ingest import storable_page_text
 
 
@@ -18,6 +18,6 @@ class CheckedPageText:
             url, title = content.metadata.get("url", ""), content.metadata.get("title", "")
             text = await storable_page_text(content.content, url, title)
             if text is None:
-                raise RuntimeError("not stored: the content check refused this page")
+                raise SourceLeftOut("the content check refused this page")
             content = replace(content, content=text)
         return await super()._ingest_content(content)  # type: ignore[misc]  # the connector base

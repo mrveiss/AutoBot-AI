@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import now_utc
-from knowledge.connectors.base import AbstractConnector, RetryableError
+from knowledge.connectors.base import _DEFAULT_RETRYABLE_STATUS, AbstractConnector, RetryableError
 from knowledge.connectors.checked_pages import CheckedPageText
 from knowledge.connectors.claim import new_tally
 from knowledge.connectors.models import (
@@ -36,6 +36,7 @@ from knowledge.connectors.models import (
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
     SyncResult,
 )
 from knowledge.connectors.registry import ConnectorRegistry
@@ -131,12 +132,29 @@ def _no_content_reason(result: FetchResult) -> str:
     return "failed: %s (no HTTP response — connection/network error): %s" % (code, url)
 
 
+def _worth_another_try(page: FetchResult, seeds: List[str]) -> bool:
+    """True when *page* failed in a way that can pass: the server was busy, or a seed itself gave no answer.
+
+    A dead, refused or unreadable link stays as it is, and holding its seed back for it would spend the page
+    budget on that seed in every run, so that the seeds behind it are never reached (#24189).
+    """
+    if page.success:
+        return False
+    if page.status_code is None:
+        return page.error_code == ERR_CONNECTION and page.url in seeds
+    return page.status_code in _DEFAULT_RETRYABLE_STATUS
+
+
 async def _ingest_results_to_kb(
     results: List[FetchResult],
     connector: "WebCrawlerConnector",
     sync_result: SyncResult,
+    not_stored: List[str] | None = None,
 ) -> None:
-    """Batch-ingest a list of FetchResult into the KB via _ingest_content."""
+    """Batch-ingest a list of FetchResult into the KB via _ingest_content.
+
+    *not_stored* receives the address of each page that has text and could not be stored.
+    """
     for fetch_result in results:
         content = _fetch_result_to_content(fetch_result, connector.config.connector_id)
         if content is None:
@@ -150,9 +168,14 @@ async def _ingest_results_to_kb(
                 sync_result.duplicates += 1
             elif status != "empty":
                 sync_result.added += 1
+        except SourceLeftOut as left_out:
+            logger.warning("web_crawler: %s is left out: %s", fetch_result.url, left_out)
+            sync_result.sources_left_out += 1
         except Exception as exc:
             logger.error("Ingest failed for %s: %s", fetch_result.url, exc)
             sync_result.errors.append("%s: %s" % (fetch_result.url, exc))
+            if not_stored is not None:
+                not_stored.append(fetch_result.url)
 
 
 @ConnectorRegistry.register("web_crawler")
@@ -297,6 +320,15 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
             )
         return changes
 
+    async def _store_seeds(self, seeds: List[str], pages: List[FetchResult], result: SyncResult) -> None:
+        """Store the pages of crawled *seeds*, which count as read unless a page is worth another try (#24189)."""
+        not_stored: List[str] = []
+        await _ingest_results_to_kb(pages, self, result, not_stored)
+        if not_stored or any(_worth_another_try(page, seeds) for page in pages):
+            return
+        for seed in seeds:
+            await self._write_checkpoint(_url_to_source_id(seed))
+
     async def sync(self, incremental: bool = True) -> SyncResult:
         """Override base sync to run full BFS crawl via crawl().
 
@@ -328,13 +360,12 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
             )
 
         try:
+            reported = False
 
-            crawled_seed_ids: set[str] = set()
-
-            async def _on_seed_done(url: str) -> None:
-                source_id = _url_to_source_id(url)
-                crawled_seed_ids.add(source_id)
-                await self._write_checkpoint(source_id)
+            async def _on_seed_done(url: str, pages: List[FetchResult]) -> None:
+                nonlocal reported
+                reported = True
+                await self._store_seeds([url], pages, result)
 
             fetched = await self.crawl(
                 seed_urls=pending_seeds,
@@ -346,27 +377,13 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
                 on_seed_complete=_on_seed_done,
                 profile=self._profile,
             )
-            # #12744: on_seed_complete is an OPTIONAL callback — a crawl backend
-            # that does not invoke it left the checkpoint empty, so a resumed sync
-            # re-crawled every seed it had already finished.
-            #
-            # #12843: the first fix for that checkpointed every *pending* seed,
-            # which broke GH#8297 in the other direction. crawl() stops dispatching
-            # once max_pages is exhausted, so trailing seeds are never fetched at
-            # all — checkpointing them marks them done and the next incremental
-            # sync skips them permanently. Budget exhaustion is the normal case on
-            # a real crawl, so that silently dropped whole seeds.
-            #
-            # The correct set is the seeds actually crawled: those the callback
-            # reported, plus any with a fetch result to prove it. Derived from
-            # results, never from the input list.
-            fetched_urls = {r.url for r in fetched}
-            for seed_url in pending_seeds:
-                source_id = _url_to_source_id(seed_url)
-                if source_id not in crawled_seed_ids and seed_url in fetched_urls:
-                    await self._write_checkpoint(source_id)
+            if not reported:
+                # #12744: on_seed_complete is an OPTIONAL callback, called for every crawled seed or for none. If for
+                # none, the results prove which seeds were crawled. Never the input list (#12843): crawl() stops once
+                # max_pages is exhausted, and a seed it did not reach must not count as read.
+                fetched_urls = {r.url for r in fetched}
+                await self._store_seeds([s for s in pending_seeds if s in fetched_urls], fetched, result)
 
-            await _ingest_results_to_kb(fetched, self, result)
             result.status = "success" if not result.errors else "partial"
             if result.status == "success":
                 await self._clear_checkpoint()
@@ -396,7 +413,7 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
         respect_robots: bool = True,
         ingest: bool = True,
         same_origin: bool = True,
-        on_seed_complete: Callable[[str], Awaitable[None]] | None = None,
+        on_seed_complete: Callable[[str, List[FetchResult]], Awaitable[None]] | None = None,
         profile: IngestProfile = IngestProfile.DOCUMENT,
         sync_result: SyncResult | None = None,
     ) -> List[FetchResult]:
@@ -415,6 +432,7 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
             ingest: When True, write successful pages to the KB.
             same_origin: When True, restrict crawl to same scheme+host per seed.
             profile: What to keep from each page (#18826); passed to the fetcher's extractor.
+            on_seed_complete: Called with each finished seed and its pages.
             sync_result: Filled with what ingest stored, found already there, and could not store (#18122).
 
         Returns:
@@ -433,7 +451,7 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
             all_results.extend(seed_results)
             pages_remaining -= len(seed_results)
             if on_seed_complete is not None:
-                await on_seed_complete(seed)
+                await on_seed_complete(seed, seed_results)
 
         if ingest:
             tally = sync_result or new_tally(self.config.connector_id)

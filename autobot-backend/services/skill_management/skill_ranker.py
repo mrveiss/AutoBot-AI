@@ -27,7 +27,9 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_embeddings_url
+from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config
+from autobot_shared.tls import get_internal_tls_context
 from constants.ttl_constants import TTL_5_MINUTES
 
 logger = get_logger(__name__)
@@ -64,9 +66,13 @@ class SkillRanker:
             List of skill dictionaries with id, name, description, platform fields
         """
         try:
-            url = f"{self.slm_host}/api/skills/active"
+            url = rest_url(self.slm_host, "/api/skills/active")
             async with get_http_client().tracked_request(
-                "GET", url, timeout=aiohttp.ClientTimeout(total=5), guard_egress=EGRESS_POLICY
+                "GET",
+                url,
+                timeout=aiohttp.ClientTimeout(total=5),
+                ssl=get_internal_tls_context(url),
+                guard_egress=EGRESS_POLICY,
             ) as resp:
                 if resp.status == 200:
                     data = await resp.json()

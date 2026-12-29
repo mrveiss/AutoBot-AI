@@ -248,7 +248,7 @@ class TestSyncCheckpoint:
 
         self.conn.detect_changes = detect
         self.conn._process_change = AsyncMock()
-        self.conn._read_checkpoint = AsyncMock(return_value=set())
+        self.conn._read_checkpoint = AsyncMock(return_value={})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock()
 
@@ -265,7 +265,7 @@ class TestSyncCheckpoint:
         self.conn.detect_changes = AsyncMock(return_value=[self._change("s1"), self._change("s2")])
         self.conn._process_change = AsyncMock()
         # Pretend s1 was already processed in a prior crashed run
-        self.conn._read_checkpoint = AsyncMock(return_value={"s1"})
+        self.conn._read_checkpoint = AsyncMock(return_value={"s1": ""})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock()
 
@@ -282,7 +282,7 @@ class TestSyncCheckpoint:
         """Full-refresh (incremental=False) ignores checkpoint and clears it first."""
         self.conn.detect_changes = AsyncMock(return_value=[self._change("s1")])
         self.conn._process_change = AsyncMock()
-        self.conn._read_checkpoint = AsyncMock(return_value={"s1"})
+        self.conn._read_checkpoint = AsyncMock(return_value={"s1": ""})
         self.conn._write_checkpoint = AsyncMock()
         # Track clear order via side effects
         clear_calls = []
@@ -296,7 +296,7 @@ class TestSyncCheckpoint:
         processed_ids = [call.args[0].source_id for call in self.conn._process_change.call_args_list]
         # full-refresh does NOT skip sources from checkpoint —
         # checkpoint is cleared before _read_checkpoint is called, so it returns {}
-        # (our mock still returns {"s1"} so check we at least cleared once)
+        # (our mock still returns s1 so check we at least cleared once)
         assert "clear" in clear_calls
 
 
@@ -323,7 +323,7 @@ class TestCheckpointFixes:
 
         self.conn.detect_changes = AsyncMock(return_value=[self._change("s1"), self._change("s2")])
         self.conn._process_change = _failing_process
-        self.conn._read_checkpoint = AsyncMock(return_value=set())
+        self.conn._read_checkpoint = AsyncMock(return_value={})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock()
 
@@ -344,7 +344,7 @@ class TestCheckpointFixes:
 
         self.conn.detect_changes = AsyncMock(return_value=[self._change("s1"), self._change("s2")])
         self.conn._process_change = _failing_process
-        self.conn._read_checkpoint = AsyncMock(return_value=set())
+        self.conn._read_checkpoint = AsyncMock(return_value={})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock()
 
@@ -358,7 +358,7 @@ class TestCheckpointFixes:
         """When all sources succeed the checkpoint must still be cleared at the end."""
         self.conn.detect_changes = AsyncMock(return_value=[self._change("s1")])
         self.conn._process_change = AsyncMock()
-        self.conn._read_checkpoint = AsyncMock(return_value=set())
+        self.conn._read_checkpoint = AsyncMock(return_value={})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock()
 
@@ -392,7 +392,7 @@ class TestWebCrawlerSyncCheckpoint:
 
         seed_a = "https://a.example.com"
         seed_b = "https://b.example.com"
-        already = {_url_to_source_id(seed_a)}
+        already = {_url_to_source_id(seed_a): ""}
 
         self.conn._read_checkpoint = AsyncMock(return_value=already)
         self.conn._write_checkpoint = AsyncMock()
@@ -416,13 +416,10 @@ class TestWebCrawlerSyncCheckpoint:
     @pytest.mark.asyncio
     async def test_full_refresh_clears_checkpoint_and_crawls_all(self):
         """incremental=False must clear checkpoint and crawl all seeds."""
-        from knowledge.connectors.web_crawler import _url_to_source_id
-
         seed_a = "https://a.example.com"
-        already = {_url_to_source_id(seed_a)}
 
         clear_calls = []
-        self.conn._read_checkpoint = AsyncMock(return_value=set())
+        self.conn._read_checkpoint = AsyncMock(return_value={})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock(side_effect=lambda: clear_calls.append("clear"))
 
@@ -455,9 +452,10 @@ class TestWebCrawlerSyncCheckpoint:
         seed_a = "https://a.example.com"
         seed_b = "https://b.example.com"
 
-        self.conn._read_checkpoint = AsyncMock(return_value=set())
+        self.conn._read_checkpoint = AsyncMock(return_value={})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock()
+        self.conn._ingest_content = AsyncMock(return_value="success")
 
         async def _fake_crawl(**kwargs):
             return [MagicMock(url=url, content="", metadata={}) for url in kwargs.get("seed_urls", [])]
@@ -490,9 +488,10 @@ class TestWebCrawlerSyncCheckpoint:
         seed_a = "https://a.example.com"
         seed_b = "https://b.example.com"
 
-        self.conn._read_checkpoint = AsyncMock(return_value=set())
+        self.conn._read_checkpoint = AsyncMock(return_value={})
         self.conn._write_checkpoint = AsyncMock()
         self.conn._clear_checkpoint = AsyncMock()
+        self.conn._ingest_content = AsyncMock(return_value="success")
 
         async def _fake_crawl(**kwargs):
             # Budget exhausted after the first seed.

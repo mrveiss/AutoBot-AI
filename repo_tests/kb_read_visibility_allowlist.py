@@ -23,14 +23,6 @@ it. That ceiling is checked against the detected reads, not this mapping's lengt
 
 from __future__ import annotations
 
-_T2 = (
-    "TRACKED_GAP #16654: puts KB content into a chat, agent or RAG path without the user's scope "
-    "(#16664 is closed; the parent's AC1 covers every remaining production path)"
-)
-_T4 = (
-    "TRACKED_GAP #16654: MCP knowledge access with no user identity (owner: non-private facts only); "
-    "#16666 is closed, the parent's AC1 covers the rest"
-)
 _MCP_NON_PRIVATE = (
     "SCOPED: the stdio/token MCP server has no user, so it reads non-private facts only "
     "(non_private_where on the query and filter_non_private_results on the hits; owner ruling on #16654, #16666)"
@@ -90,6 +82,10 @@ _SCOPED_ADMIN_ROUTER = (
     "check_access already grants admins unconditional read (#16665)"
 )
 
+_NPU_CPU_LEG = (
+    "IMPL: the NPU engine's CPU leg over the KB's own search; NPUSemanticSearch filters for its reader "
+    "(npu_search_scope.py) and its other caller is the KB's own NPU backend, whose callers filter (#16654)"
+)
 _RAG_LEG = (
     "SCOPED: reached only through RAGService (services/rag_legs.py), which post-filters every leg with "
     "filter_ranked (#16664), and the module's convenience functions, which take a required principal (#18944); "
@@ -118,17 +114,18 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.get_tool_instructions"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/librarian.py", "KBLibrarian.search_tool_knowledge"): _LIBRARIAN_UNCALLED,
     ("autobot-backend/agents/kb_librarian/stable_ids.py", "_adopt_duplicate"): _SYSTEM_IMPORT,
-    ("autobot-backend/ai_hardware_accelerator.py", "AIHardwareAccelerator._gpu_semantic_search"): _T2,
     ("autobot-backend/api/chat_knowledge_session_facts.py", "_preserve_single_fact"): _PRESERVE,
     (
         "autobot-backend/api/chat_sessions.py",
         "get_share_preview",
-    ): "TRACKED_GAP #16671: session fact sharing reads facts through an unwired kb_manager",
+    ): (
+        "TRACKED_GAP #16671: session fact sharing reads facts through app.state.kb_manager, which nothing sets, "
+        "so no fact is read today; it must filter as the caller once wired"
+    ),
     ("autobot-backend/api/knowledge.py", "get_detailed_stats"): _SCOPED_ADMIN_ROUTER,
     ("autobot-backend/api/knowledge.py", "get_knowledge_categories"): _SCOPED_ADMIN_ROUTER,
     ("autobot-backend/api/knowledge.py", "get_knowledge_entries"): _SCOPED_ADMIN_ROUTER,
     ("autobot-backend/api/knowledge.py", "get_man_pages_summary"): _SCOPED_ADMIN_ROUTER,
-    ("autobot-backend/api/knowledge.py", "search_man_pages"): _SCOPED_ADMIN_ROUTER,
     (
         "autobot-backend/api/knowledge_categories.py",
         "get_facts_in_category",
@@ -161,7 +158,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "get_shared_facts",
     ): "SCOPED: the fact ids come from the caller's own ownership index (#688)",
     ("autobot-backend/api/knowledge_relations.py", "get_fact_relations"): _SCOPED_ADMIN_ROUTER,
-    ("autobot-backend/api/knowledge_relations.py", "hybrid_search"): _SCOPED_ADMIN_ROUTER,
     ("autobot-backend/api/knowledge_relations.py", "traverse_relations"): _SCOPED_ADMIN_ROUTER,
     (
         "autobot-backend/api/knowledge_search_aggregator.py",
@@ -248,15 +244,14 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ),
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_get_document"): _MCP_NON_PRIVATE,
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_search"): _MCP_NON_PRIVATE,
-    ("autobot-backend/npu_cpu_fallback.py", "cpu_search"): _T2,
-    (
-        "autobot-backend/services/claim_classifier.py",
-        "ClaimClassifier._search_knowledge_base",
-    ): "TRACKED_GAP #16673: un-awaited KB search; scope as the claimant once it runs (#16654 AC1)",
+    ("autobot-backend/npu_cpu_fallback.py", "cpu_search"): _NPU_CPU_LEG,
     (
         "autobot-backend/services/command_extraction_service.py",
         "search_commands",
-    ): "TRACKED_GAP #16672: dead import; must read with fact visibility once wired",
+    ): (
+        "TRACKED_GAP #16672: imports a module that does not exist and has no caller, so no fact is read; "
+        "must read with fact visibility once wired"
+    ),
     ("autobot-backend/services/knowledge_base_adapter.py", "KnowledgeBaseAdapter.get_all_facts"): _ADAPTER,
     ("autobot-backend/services/knowledge_base_adapter.py", "KnowledgeBaseAdapter.search"): _ADAPTER,
     ("autobot-backend/services/orphan_repair_types.py", "KnowledgeFactRepairer._metadata"): _ORPHAN_REPAIR,
@@ -273,7 +268,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     (
         "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/embedded.py",
         "EmbeddedKnowledgeClient.search",
-    ): _T4,
+    ): _MCP_NON_PRIVATE,
     # --- raw ChromaDB reads on KB-content collections (#16667 part 3, classified 2026-09-14) ---
     ("autobot-backend/api/knowledge_chroma.py", "list_documents"): _EXPLORER,
     ("autobot-backend/api/knowledge_chroma.py", "search_collection"): _EXPLORER,

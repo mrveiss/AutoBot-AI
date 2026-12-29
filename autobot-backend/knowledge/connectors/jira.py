@@ -191,17 +191,18 @@ class JiraConnector(AtlassianConnector):
                 change_type="added",
                 timestamp=now_utc(),
                 details={"issue_key": issue_key, "updated": updated},
+                version=updated,
             )
 
         stored = await self._load_ts(issue_key)
         if stored is None or updated > stored:
             change_type = "added" if stored is None else "modified"
-            await self._store_ts(issue_key, updated)
             return ChangeInfo(
                 source_id=_build_source_id(self.config.connector_id, issue_key),
                 change_type=change_type,
                 timestamp=now_utc(),
                 details={"issue_key": issue_key, "updated": updated},
+                version=updated,
             )
         return None
 

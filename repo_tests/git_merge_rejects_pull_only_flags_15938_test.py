@@ -31,9 +31,11 @@ conflict must not be filed as one.
 
 from __future__ import annotations
 
+import ast
 import re
 
 from tools.lint._comment_syntax import code_lines
+from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import tracked_paths
 
 from ._paths import repo_root
@@ -201,6 +203,25 @@ def test_a_new_workspace_branches_from_a_fetched_base() -> None:
     )
 
 
+def _imported_registry_siblings(core: str) -> list[str]:
+    """Every `env_registry_*` module *core* imports from `autobot_shared`, one to a line or grouped (#22207)."""
+    return [
+        name.name
+        for node in ast.walk(parse(core))
+        if isinstance(node, ast.ImportFrom) and node.module == "autobot_shared" and not node.level
+        for name in node.names
+        if name.name.startswith("env_registry_")
+    ]
+
+
+def test_registry_siblings_are_followed_in_either_import_form() -> None:
+    one_line = "from autobot_shared import env_registry_a  # noqa: F401\n"
+    grouped = "from autobot_shared import (  # noqa: F401\n    env_registry_b,\n    env_registry_c,\n)\n"
+    assert _imported_registry_siblings(one_line + grouped) == ["env_registry_a", "env_registry_b", "env_registry_c"]
+    neither = "# from autobot_shared import env_registry_d\nfrom autobot_shared import paths\nimport env_registry_e\n"
+    assert _imported_registry_siblings(neither) == []
+
+
 def test_the_base_ref_is_registered_and_distinct_from_the_build_branch() -> None:
     """Two different questions must not share one variable.
 
@@ -222,10 +243,8 @@ def test_the_base_ref_is_registered_and_distinct_from_the_build_branch() -> None
     core_path = repo_root() / "autobot_shared" / "env_registry.py"
     core = core_path.read_text(encoding="utf-8")
     sources = [core]
-    for module in re.findall(r"from autobot_shared import (env_registry_\w+)", core):
-        sibling = core_path.with_name(f"{module}.py")
-        if sibling.exists():
-            sources.append(sibling.read_text(encoding="utf-8"))
+    for module in _imported_registry_siblings(core):
+        sources.append(core_path.with_name(f"{module}.py").read_text(encoding="utf-8"))
     assert len(sources) > 1, (
         "env_registry.py imports no env_registry_* siblings — either the split was "
         "undone or this parse stopped matching, and a scan that reaches only the core "

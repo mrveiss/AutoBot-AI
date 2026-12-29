@@ -121,7 +121,7 @@ class _NPUBackend:
         filters: Dict[str, Any] | None,
     ) -> List[VectorSearchResult]:
         engine = await self._get_engine()
-        npu_results, metrics = await engine.search(
+        npu_results, metrics = await engine.search_store(  # KB.search's own backend: its callers filter
             query=query,
             similarity_top_k=top_k,
             filters=filters,

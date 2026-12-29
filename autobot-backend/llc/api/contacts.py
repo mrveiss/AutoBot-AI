@@ -49,6 +49,7 @@ from user_management.services import TenantContext
 from ..services.authz import NotAuthorisedError
 from ..services.contact import ContactService
 from ..services.contact_directory import ContactDirectoryService, ContactInUseError
+from ..services.delete_guard import keep_company
 from ._common import actor_id, bad_request, forbidden
 
 router = APIRouter(prefix="/contacts", tags=["llc-contacts"])
@@ -295,6 +296,7 @@ async def create_contact(
     ctx: TenantContext = Depends(require_org_context),
 ) -> ContactResponse:
     assert_company_access(ctx, company_id)
+    await keep_company(session, company_id)
     contact = await _svc().create(
         session,
         company_id,

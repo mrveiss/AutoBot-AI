@@ -52,6 +52,7 @@ from api.knowledge_audio import (
     audio_ingest_result,
     fetch_transcript,
     form_whisper_model,
+    require_audio_content,
     temp_media_file,
 )
 from api.knowledge_chunked_upload import router as chunked_upload_router
@@ -64,6 +65,7 @@ from api.schemas_knowledge import (
     AddUrlRequest,
     DocsBrowseRequest,
     OrgKnowledgeConfigPayload,
+    SearchRequest,
     WatchFolderControlRequest,
     WatchFolderCreateRequest,
     WatchFolderListResponse,
@@ -128,6 +130,7 @@ from knowledge.schemas.stats import (
     KnowledgeMainCategoriesResponse,
     KnowledgeStatsBasic,
 )
+from knowledge.search_filters import filter_for_caller
 from knowledge.upload_limit import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, reject_oversize_file, reject_oversize_request
 from knowledge.upload_pages import clean_upload_text
 from knowledge.upload_rejections import (
@@ -1113,13 +1116,16 @@ def _extract_file_content(filename: str, file_content: bytes) -> "tuple[str, Ext
         # see page_provenance_metadata, which derives its offsets from the same
         # pure render of the same pages, so they always index this exact string.
         from media.document.extraction import render_plain
+        from media.document.ingest_text import with_tables_on_pages
 
-        plain_text, _spans = render_plain(extracted.pages)
-        return plain_text, extracted
+        plain_text, _spans = render_plain(with_tables_on_pages(extracted).pages)
+        return plain_text, extracted  # as read: the table text must not count as a page's own (#13884)
 
     if ext == ".docx":
+        from media.document.ingest_text import render_text_and_tables
+
         extracted = _extract_docx_document(filename, file_content)
-        return extracted.text, extracted
+        return render_text_and_tables(extracted), extracted
 
     # Default: treat as text
     return file_content.decode("utf-8", errors="replace"), None
@@ -1131,15 +1137,10 @@ def _has_usable_content(content: str, extracted: "ExtractedDocument | None") -> 
     A page-number/Bates stamp on every page of a scan passes ``content.strip()``
     — every page technically "has text". For pdf/docx, consult the structured
     extraction's ratio + per-page character floor instead of the flattened
-    string; other formats (no structure available) keep the plain check. Kept
-    to ``has_usable_text_layer`` rather than ``has_usable_content``: this
-    endpoint only ever stores the flattened text, so a table-only DOCX is
-    correctly rejected here even though its data is real — there is nowhere
-    for that data to go through this path.
+    string; other formats (no structure available) keep the plain check. Tables
+    count too: the stored text carries them (#15370).
     """
-    if extracted is not None:
-        return extracted.has_usable_text_layer
-    return bool(content.strip())
+    return bool(content.strip()) and (extracted is None or extracted.has_usable_content)
 
 
 def _parse_upload_tags(tags_str) -> list:
@@ -1204,7 +1205,7 @@ async def ingest_uploaded_document(
 ) -> UploadFileResponse:
     """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
-    if not _has_usable_content(content, extracted_doc):
+    if not await asyncio.to_thread(_has_usable_content, content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
         # and a generic message left the user no way to tell that OCR, not another file, is what's needed.
         raise _no_text_rejection(extracted_doc)
@@ -1212,7 +1213,8 @@ async def ingest_uploaded_document(
     # Issue #5064: sanitize against prompt injection; #13708: also the redact_content chokepoint,
     # since this endpoint's own extraction path skips content_extraction.py's redacted wrappers.
     # Cleaned page by page for a paginated document, so page_spans index the text that is finally stored (#18407).
-    content, page_metadata = clean_upload_text(
+    content, page_metadata = await asyncio.to_thread(
+        clean_upload_text,
         content,
         extracted_doc,
         lambda text: redact_content(_sanitize_document(text, source="file_upload").sanitized_text),
@@ -1395,8 +1397,6 @@ async def upload_audio_file(
         whisper_model: Whisper model size (default: the pinned pipeline size).
         language:      ISO-639-1 language hint (optional).
     """
-    import os as _os
-
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
         # Issue #5407: KB instance not initialized - emit counter before 500.
@@ -1412,11 +1412,10 @@ async def upload_audio_file(
         raise HTTPException(status_code=400, detail="Audio file is required")
 
     filename = require_safe_upload(getattr(file, "filename", None), _AUDIO_ALLOWED_EXTS)  # #19088: before the read
-    ext = _os.path.splitext(filename.lower())[1]
-
     file_bytes = await file.read()
     if len(file_bytes) > _AUDIO_MAX_BYTES:
         raise HTTPException(status_code=400, detail="Audio file exceeds 200 MB limit")
+    ext = await asyncio.to_thread(require_audio_content, file_bytes, filename)  # #17993: content, not only name
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")
@@ -1845,6 +1844,7 @@ async def search_man_pages(
     req: Request = None,
     query: str = None,
     limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
+    current_user: dict = Depends(get_current_user),
 ):
     """Search specifically for man pages in knowledge base
 
@@ -1871,11 +1871,8 @@ async def search_man_pages(
         results = await kb_to_use.search(query=query, similarity_top_k=limit)
 
     # Filter for man pages only
-    man_page_results = []
-    for result in results:
-        metadata = result.get("metadata", {})
-        if metadata.get("type") in MANUAL_PAGE_TYPES:  # Issue #326
-            man_page_results.append(result)
+    man_page_results = [r for r in results if r.get("metadata", {}).get("type") in MANUAL_PAGE_TYPES]  # Issue #326
+    man_page_results = await filter_for_caller(man_page_results, kb_to_use, current_user)  # #16654
 
     return {
         "results": man_page_results,
@@ -1932,18 +1929,18 @@ async def add_document_to_knowledge(
     error_code_prefix="KNOWLEDGE",
 )
 async def query_knowledge(
+    request: SearchRequest,
+    req: Request,
     admin_check: bool = Depends(check_admin_permission),
-    request: dict = None,
-    req: Request = None,
+    current_user: dict = Depends(get_current_user),
 ):
     """Legacy endpoint - redirects to search (now in knowledge_search.py)
 
     Issue #744: Requires admin authentication.
     """
-    # Import search function from knowledge_search module
-    from api.knowledge_search import search_knowledge
+    from api.knowledge_search import search as search_knowledge
 
-    return await search_knowledge(request, req)
+    return await search_knowledge(request, req, current_user)
 
 
 # NOTE: _enhance_search_with_rag helper moved to knowledge_search.py (Issue #209)
