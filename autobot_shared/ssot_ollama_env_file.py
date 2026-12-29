@@ -26,7 +26,7 @@ from dotenv import dotenv_values
 from dotenv.parser import parse_stream
 
 if TYPE_CHECKING:
-    from autobot_shared.ssot_config import AutoBotConfig
+    from autobot_shared.ssot_config import AutoBotConfig, PortConfig
 
 _Settings = TypeVar("_Settings")
 
@@ -41,8 +41,23 @@ def _without_env_file(settings: Callable[..., _Settings]) -> _Settings:
     return settings(_env_file=None)
 
 
+def _refuse_an_unusable_port(settings: type[PortConfig], used: int) -> None:
+    """Raise ``ValueError`` when the environment names a port other than *used*.
+
+    The settings replace an unusable port by the default (#15576), so that a service starts. Here the default would
+    be the address of a server that nobody named.
+    """
+    name = settings.model_fields["ollama"].alias
+    for given in (value for key, value in os.environ.items() if key.upper() == name):
+        if int(given) != used:
+            raise ValueError(f"{name} is not a port")
+
+
 def url_from_environment(embedding: bool = False) -> str:
-    """The URL to dial for the process environment alone; the knowledge base's when *embedding*."""
+    """The URL to dial for the process environment alone; the knowledge base's when *embedding*.
+
+    ``ValueError`` when the environment holds a port or an address that cannot be used.
+    """
     from autobot_shared.ssot_config import LLMConfig, PortConfig, VMConfig
     from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address, configured_ollama_url
 
@@ -53,6 +68,7 @@ def url_from_environment(embedding: bool = False) -> str:
         llm=_without_env_file(LLMConfig),
         ollama_inputs=_without_env_file(OllamaAddressSettings),
     )
+    _refuse_an_unusable_port(PortConfig, parts.port.ollama)
     config = cast("AutoBotConfig", parts)
     apply_ollama_address(config)
     if embedding:  # a chosen endpoint without its credentials; an unchosen one already is the address below

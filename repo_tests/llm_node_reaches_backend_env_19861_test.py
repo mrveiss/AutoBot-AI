@@ -126,6 +126,8 @@ def _full_backend_env(**variables) -> str:
     env.filters.update({"bool": bool, "regex_replace": lambda v, *_a, **_k: v, "to_json": str, "b64encode": str})
     source = (_ANSIBLE / "roles" / "backend" / "templates" / "backend.env.j2").read_text(encoding="utf-8")
     defaults = yaml.safe_load((_ANSIBLE / "roles" / "backend" / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    fallbacks = yaml.safe_load((_ANSIBLE / "_shared" / "vars" / "ollama_defaults.yml").read_text(encoding="utf-8"))
+    variables = {**fallbacks, **variables}  # resolve_models.yml loads them before each render (#19876)
     endpoint = env.from_string(defaults["backend_llm_endpoint"]).render(**variables)
     return env.from_string(source).render(backend_llm_endpoint=endpoint, **variables)
 

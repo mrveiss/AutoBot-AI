@@ -32,6 +32,9 @@ COMPANY_AI_LINE = "company.ai_line"
 #: Pausing the agent a threat names, and the exception that says the company has no such agent.
 SECURITY_AGENT_CONTROLS = "security.agent_controls"
 SECURITY_AGENT_NOT_FOUND = "security.agent_not_found"
+#: ``async (session, org_id, actor_user_id)`` before an organization is deleted, in the same transaction. It raises
+#: ``OrganizationDeletionRefusedError`` to forbid it.
+ORGANIZATION_DELETION = "organization.deletion"
 #: Who may read a code source, and the per-codebase nodes of the knowledge graph.
 KNOWLEDGE_SOURCE_ACCESS = "knowledge.source_access"
 KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"

@@ -29,6 +29,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 import blue_green_defaults  # noqa: E402 -- top-level, not under models/: same reason as status_enums (#23540)
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+from autobot_shared.status_enums import Severity
 
 # Re-exported so ``models.database`` stays the historical import site for
 # these names -- 67 modules import them from here.
@@ -192,15 +193,6 @@ class NodeEventType(str, enum.Enum):
     MANUAL_ACTION = "manual_action"
 
 
-class EventSeverity(str, enum.Enum):
-    """Event severity enumeration."""
-
-    INFO = "info"
-    WARNING = "warning"
-    ERROR = "error"
-    CRITICAL = "critical"
-
-
 class ReplicationStatus(str, enum.Enum):
     """Replication status enumeration."""
 
@@ -232,7 +224,7 @@ class NodeEvent(Base):
     event_id = Column(String(64), unique=True, nullable=False, index=True)
     node_id = Column(String(64), nullable=False, index=True)
     event_type = Column(String(32), nullable=False)
-    severity = Column(String(16), default=EventSeverity.INFO.value)
+    severity = Column(String(16), default=Severity.INFO.value)
     message = Column(Text, nullable=False)
     details = Column(JSON, default=dict)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
@@ -726,15 +718,6 @@ class SecurityEventType(str, enum.Enum):
     MALWARE_DETECTED = "malware_detected"
 
 
-class SecurityEventSeverity(str, enum.Enum):
-    """Security event severity enumeration."""
-
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
-    CRITICAL = "critical"
-
-
 class PolicyStatus(str, enum.Enum):
     """Security policy status enumeration."""
 
@@ -798,7 +781,7 @@ class SlmSecurityEvent(Base):
 
     # Event classification
     event_type = Column(String(64), nullable=False, index=True)
-    severity = Column(String(16), default=SecurityEventSeverity.LOW.value, index=True)
+    severity = Column(String(16), default=Severity.LOW.value, index=True)
     category = Column(String(32), nullable=True)
 
     # Source information

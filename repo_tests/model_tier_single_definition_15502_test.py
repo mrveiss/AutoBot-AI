@@ -506,6 +506,7 @@ def test_the_pull_list_finder_sees_a_nested_loop_and_ignores_other_tasks() -> No
 
 _BACKEND_ENV_TEMPLATE = "autobot-slm-backend/ansible/roles/backend/templates/backend.env.j2"
 _BACKEND_ENV_VARS = "autobot-slm-backend/ansible/playbooks/vars/backend-env.yml"
+_OLLAMA_DEFAULTS = "autobot-slm-backend/ansible/_shared/vars/ollama_defaults.yml"
 _BACKEND_ROLE_DEFAULTS = "autobot-slm-backend/ansible/roles/backend/defaults/main.yml"
 _TEMPLATE_DEFAULT = re.compile(r"^AUTOBOT_\w+_MODEL=\{\{ (\w+) \| default\('([^']+)'\) \}\}$", re.M)
 _VARS_DEFAULT = re.compile(r"^(\w+): \"\{\{ lookup\('env', '\w+'\) \| default\('([^']+)', true\) \}\}\"$", re.M)
@@ -524,6 +525,8 @@ def test_backend_env_template_inline_defaults_equal_their_tier() -> None:
 
 def test_backend_env_vars_file_and_role_default_equal_their_tier() -> None:
     found = dict(_VARS_DEFAULT.findall(_read(_BACKEND_ENV_VARS)))
+    # The embedding model's fallback is a variable there, defined once for every render (#19876).
+    found["backend_embedding_model"] = _load_yaml(_OLLAMA_DEFAULTS)["ollama_default_embedding_model"]
     assert set(found) == set(BACKEND_VAR_TIERS), f"unexpected model vars: {sorted(found)}"
     assert {v: found[v] for v in found} == {v: TIER_MODELS[t] for v, t in BACKEND_VAR_TIERS.items()}
     role = _load_yaml(_BACKEND_ROLE_DEFAULTS)
