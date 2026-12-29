@@ -62,6 +62,7 @@ class KnownProbes(str, enum.Enum):
     FIRST_ADMIN_LINK = "first_admin_link"  # #10200
     CONFIG_LAYERS = "config_layers"  # #18843
     USERS_DATABASE = "users_database"  # #23431
+    OCR = "ocr"  # #14511
 
 
 # Per-probe timeout, so a slow component cannot hold the aggregator hostage. A probe

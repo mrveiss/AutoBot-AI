@@ -65,6 +65,7 @@ def flags(monkeypatch):
         return client
 
     monkeypatch.setattr("llc.services.controls_service.get_async_redis_client", _client)
+    monkeypatch.setattr("llc.services.controls_service.remove_after_commit", lambda *_args: None)  # no vector store
     return store
 
 

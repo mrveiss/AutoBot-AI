@@ -24,78 +24,23 @@ from __future__ import annotations
 
 import asyncio
 import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-# ---------------------------------------------------------------------------
-# Dev-host stub for models.schemas so api.code_sync imports without a full venv.
-# ---------------------------------------------------------------------------
-_MODELS_SNAPSHOT = {_k: sys.modules.get(_k) for _k in ("models", "models.schemas")}
-# Stub when `models` is absent/a MagicMock, OR when it is a real package whose `models.schemas` is still the
-# root conftest's MagicMock (tests/services/conftest.py makes `models` real; main fails the same way, #17455).
-if (
-    "models" not in sys.modules
-    or isinstance(sys.modules.get("models"), MagicMock)
-    or isinstance(sys.modules.get("models.schemas"), MagicMock)
-):
-    from pydantic import BaseModel as _BM
+# #12572: import api.code_sync via the shared helper, see its module docstring.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _code_sync_import import import_code_sync  # noqa: E402
 
-    def _pydantic_stub(name: str, **fields) -> type:
-        return type(name, (_BM,), {"__annotations__": {k: type(v) for k, v in fields.items()}, **fields})
-
-    _schemas = types.ModuleType("models.schemas")
-    for _cls in [
-        "CodeSyncStatusResponse",
-        "CodeSyncRefreshResponse",
-        "CodeVersionNotification",
-        "CodeVersionNotificationResponse",
-        "ComponentSyncJobStatus",
-        "DriftResolveJobResponse",
-        "DriftResolveRequest",
-        "DriftResolveResponse",
-        "FileDriftReport",
-        "FleetSyncJobStatus",
-        "FleetSyncNodeStatus",
-        "FleetSyncRequest",
-        "FleetSyncResponse",
-        "MarkSyncedResponse",
-        "NodeSyncRequest",
-        "NodeSyncResponse",
-        "PendingNodeResponse",
-        "PendingNodesResponse",
-        "ScheduleCreate",
-        "ScheduleResponse",
-        "ScheduleRunResponse",
-        "ScheduleUpdate",
-    ]:
-        setattr(_schemas, _cls, _pydantic_stub(_cls))
-    _models = sys.modules.get("models") or types.ModuleType("models")
-    _models.schemas = _schemas  # type: ignore[attr-defined]
-    sys.modules["models"] = _models
-    sys.modules["models.schemas"] = _schemas
-
-_BACKEND_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(_BACKEND_ROOT))
+import_code_sync()
 
 import api.code_sync as _CS  # noqa: E402
 from api.code_sync import (  # noqa: E402
     UpdateAllStage,
     _resolve_colocated_managed_services,
 )
-
-for _k, _v in _MODELS_SNAPSHOT.items():
-    if _v is None:
-        sys.modules.pop(_k, None)
-    else:
-        sys.modules[_k] = _v
-if "models" in sys.modules and "models.schemas" in sys.modules:
-    sys.modules["models"].schemas = sys.modules["models.schemas"]
-del _MODELS_SNAPSHOT
-
 
 _NODE_ID = "00-SLM-Manager"
 
@@ -457,7 +402,7 @@ def test_deploy_role_yml_groups_match_playbook_when_clauses() -> None:
     """
     import re
 
-    playbook_path = _BACKEND_ROOT / "ansible" / "playbooks" / "deploy_role.yml"
+    playbook_path = Path(_CS.__file__).resolve().parents[1] / "ansible" / "playbooks" / "deploy_role.yml"
     text = playbook_path.read_text(encoding="utf-8")
     found_groups = {frozenset(m.split(", ")) for m in re.findall(r"deploy_role in \[([^\]]+)\]", text)}
     found_groups = {frozenset(name.strip("' ") for name in group) for group in found_groups}

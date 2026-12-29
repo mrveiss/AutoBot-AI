@@ -55,6 +55,7 @@ async def _store_single_fact_with_semaphore(
                     "extraction_confidence": fact.get("confidence", 0.5),
                     "extracted_at": utc_timestamp(),
                 },
+                near_match=True,
             )
         except Exception as e:
             logger.warning("Failed to store extracted fact: %s", e)

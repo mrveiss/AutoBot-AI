@@ -331,11 +331,12 @@ async def check_vectorization_status_batch(request: dict, req: Request, _user: d
 
 
 async def _status_of(kb, fact_ids: List[str], include_dimensions: bool, use_cache: bool) -> dict:
-    """The status of *fact_ids*, from the cache when it holds exactly that set."""
+    """The status of *fact_ids*, from the cache when it holds exactly that set in that shape."""
     if not fact_ids:
         summary = _calculate_vectorization_summary(0, 0)
         return {"statuses": {}, "summary": summary, "check_time_ms": 0.0, "cached": False}
-    cache_key = f"cache:vectorization_status:{_generate_cache_key(fact_ids)}"
+    shape = "dimensions" if include_dimensions else "plain"
+    cache_key = f"cache:vectorization_status:{shape}:{_generate_cache_key(fact_ids)}"
     if use_cache:
         cached_result = await _get_cached_vectorization_status(kb, cache_key, len(fact_ids))
         if cached_result:

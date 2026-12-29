@@ -17,12 +17,15 @@ WHAT MATCHES (syntax tree only, so a comment or string naming these is not a sit
                 `"rejected"` -- a store-side `$ne` / `$nin` filter, the other half of the decision.
     READ        a LOAD of `.valid_to` / `.valid_until` / `.valid_from` / `.is_active` /
                 `.verification_status`, or of `x["<field>"]`, or `x.get("<field>")`.
+    FILTER      one of those fields as a keyword of `.filter_by(...)`: a row filter in keyword form (#22468).
 BOUNDARY
     Scanned: tracked non-test `.py` under `SCAN_ROOTS`. Exempt by path: `serving.py` and `models/secret.py`.
     NOT a match: code that SETS the fields (assignment, keyword argument, dict literal with a plain
     value, column declaration) -- the legitimate writers.
-    NOT seen: `getattr(x, "valid_to")`, a field name held in a variable, SQL text, and the SLM
-    backend (it stores no knowledge facts; its `is_active` is node and account state).
+    NOT seen: `getattr(x, "valid_to")`, a field name held in a variable, a `**` mapping, SQL text, the
+    keywords of a relationship `.has(...)` / `.any(...)` (they filter a related row, and share their names
+    with ordinary calls), and the SLM backend (it stores no knowledge facts; its `is_active` is node and
+    account state).
 
 THE ALLOWLIST (`one_serving_predicate_baseline_18820.py`) freezes today's readers that are not a
 serving decision, with a reason each. It may only shrink: a new match fails, a stale entry fails.
@@ -94,6 +97,13 @@ def _read_field(node: ast.AST) -> str | None:
     return None
 
 
+def _filtered_fields(node: ast.AST) -> list[str]:
+    """The guarded fields a `.filter_by(...)` call names as keywords."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "filter_by"):
+        return []
+    return [keyword.arg for keyword in node.keywords if keyword.arg in _READ_FIELDS]
+
+
 def _rejected_comparison(node: ast.Compare) -> bool:
     operands = [node.left, *node.comparators]
     return any(_names_trust_field(o) for o in operands) and any(_REJECTED in _const_strings(o) for o in operands)
@@ -117,6 +127,7 @@ def _decision_kinds(node: ast.AST) -> list[tuple[str, str]]:
     field = _read_field(node)
     if field:
         found.append((field, "READ"))
+    found.extend((name, "FILTER") for name in _filtered_fields(node))
     return found
 
 
@@ -207,6 +218,9 @@ _WRITER = (
         ("validity key read", _KEY_READ, {("valid_until", "READ")}),
         ("is_active .get read", _GET_READ, {("is_active", "READ")}),
         ("writers only", _WRITER, set()),
+        ("keyword filter", "def f(q):\n    return q.filter_by(is_active=True)\n", {("is_active", "FILTER")}),
+        # Known boundary: `.has()` / `.any()` keywords are not seen (see the module docstring).
+        ("relationship keywords", "def f(m):\n    return m.user.has(is_active=True)\n", set()),
         ("compare to another state", 'def f(m):\n    return m["other"] == "rejected"\n', set()),
         ("only comments and strings", '# valid_to == "rejected"\nX = "verification_status rejected"\n', set()),
     ],

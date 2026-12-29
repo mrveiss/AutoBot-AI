@@ -20,7 +20,8 @@ PROVEN_NO_QUARANTINED_ROWS: dict[str, str] = {
         "(ResearchOrchestrator), never in 'autobot_docs'. A row without the marker is not quarantined."
     ),
     "autobot-backend/knowledge/rag_benchmarks.py": (
-        "The benchmark reads chromadb.EphemeralClient() collections seeded in-process from the static "
-        "_TOPIC_DOCS corpus; it never opens the KB store, so no KB fact (quarantined or not) can be in it."
+        "run_benchmark_suite reads the collection its caller hands it and opens none itself. The one caller, "
+        "api/knowledge_rag.py, hands it a chromadb.EphemeralClient() collection seeded from the static _TOPIC_DOCS "
+        "corpus, so no KB fact (quarantined or not) can be in it."
     ),
 }

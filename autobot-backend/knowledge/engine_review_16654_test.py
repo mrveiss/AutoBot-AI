@@ -160,11 +160,11 @@ class _Rows:
         }
         self.texts = {row_id: f"text of {row_id}" for row_id in self.rows}
 
-    def get(self, ids=None, where=None, include=None):
+    def get(self, ids=None, where=None, include=None, limit=None, offset=0):
         if ids is None:
             clauses = [pair for clause in where.get("$or", [where]) for pair in clause.items()]
             ids = [i for i, meta in self.rows.items() if any(meta.get(k) == v for k, v in clauses)]
-        found = [i for i in ids if i in self.rows]
+        found = [i for i in ids if i in self.rows][offset:][:limit]
         return {"ids": found, "metadatas": [dict(self.rows[i]) for i in found]}
 
     def update(self, ids, metadatas):
@@ -177,6 +177,13 @@ def test_a_metadata_change_reaches_every_row_of_the_fact_and_its_node_copy():
     update_fact_rows(collection, "fact-1", {"visibility": "private"})
     assert [collection.rows[i]["visibility"] for i in ("fact-1", "uuid-1")] == ["private", "private"]
     assert json.loads(collection.rows["uuid-1"]["_node_content"])["metadata"]["visibility"] == "private"
+
+
+def test_rows_beyond_the_first_page_are_written_too(monkeypatch):
+    monkeypatch.setattr("knowledge.vector_metadata_sync.METADATA_PAGE_SIZE", 1)
+    collection = _Rows()
+    update_fact_rows(collection, "fact-1", {"visibility": "private"})
+    assert [collection.rows[i]["visibility"] for i in ("fact-1", "uuid-1")] == ["private", "private"]
 
 
 def test_another_facts_row_that_names_this_fact_as_its_document_stays_unchanged():

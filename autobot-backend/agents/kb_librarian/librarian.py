@@ -213,7 +213,7 @@ class KBLibrarian:
                 "tool_name": tool_name,
                 "message": f"Added knowledge about {tool_name} to the knowledge base",
             },
-            persist=PersistStrategy.NONE,
+            persist=PersistStrategy.BOTH,
         )
         return result
 
@@ -344,7 +344,8 @@ class KBLibrarian:
         }
 
         with internal_write_scope():
-            await self.knowledge_base.store_fact(summary_content, metadata=metadata)
+            # near_match: an agent sums the same tools up again in slightly other words each time (#3788)
+            await self.knowledge_base.store_fact(summary_content, metadata=metadata, near_match=True)
 
         for tool in tools:
             await self.store_tool_knowledge(tool)

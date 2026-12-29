@@ -51,7 +51,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from github_api import TRUSTED_ASSOCIATIONS, build_api  # noqa: E402
+from github_api import TRUSTED_ASSOCIATIONS, build_api, run_jobs_path, workflow_runs_path  # noqa: E402
 from issue_api import IssueApiError, IssueClient, ensure_label, list_issues, load_upsert  # noqa: E402
 
 from autobot_shared.env_utils import env_int  # noqa: E402  # the one env integer reader (#15691)
@@ -434,11 +434,11 @@ def last_success_cursor(client: StructureClient) -> Optional[str]:
     the cursor) does its ``run_started_at`` stand in; a cursor job that does not parse fails loud,
     since guessing a start there could skip issues.
     """
-    path = f"/repos/{client.repo}/actions/workflows/{TRIAGE_WORKFLOW_FILE}/runs?status=success&per_page=1"
+    path = workflow_runs_path(client.repo, TRIAGE_WORKFLOW_FILE, status="success", per_page=1)
     runs = client.call("GET", path).get("workflow_runs") or []
     if not runs:
         return None
-    jobs = client.call("GET", f"/repos/{client.repo}/actions/runs/{runs[0]['id']}/jobs?per_page=100")
+    jobs = client.call("GET", run_jobs_path(client.repo, runs[0]["id"]))
     for job in jobs.get("jobs") or []:
         if str(job.get("name", "")).startswith(CURSOR_JOB_PREFIX):
             text = job["name"][len(CURSOR_JOB_PREFIX) :]

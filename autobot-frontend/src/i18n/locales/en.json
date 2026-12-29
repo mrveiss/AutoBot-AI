@@ -443,6 +443,8 @@
       "moreActions": "More actions",
       "stopFailed": "Couldn't stop the reply",
       "fileTooLarge": "File \"{name}\" is too large (max {max})",
+      "recordingKept": "You will find the recording in the transcriber.",
+      "dictationCancelled": "Dictation cancelled. The recording was not transcribed.",
       "voiceUnsupported": "Voice input requires Chrome, Edge, or Safari 15+. Transcription is not available in this browser.",
       "micDenied": "Microphone access was denied. Please allow microphone access in your browser settings.",
       "uploadsInProgress": "Uploads in progress",
@@ -857,6 +859,7 @@
       "certStep1": "Install the AutoBot Internal CA cert as a trusted root in your OS/browser.",
       "certStep2Pre": "In Chrome/Edge, open",
       "certStep2Post": "add {origin}, and restart.",
+      "recordingLimit": "The recording was stopped after {minutes} min, the longest AutoBot records in one go.",
       "walkieTalkieFallback": "Walkie-talkie mode works without a trusted cert.",
       "silenceTimeout": "Silence timeout",
       "silence": "Silence",
@@ -1320,6 +1323,10 @@
     "micProcessing": {
       "label": "Clean up microphone audio",
       "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
+    },
+    "browserSpeech": {
+      "label": "Use the browser's speech recognition",
+      "hint": "Off: AutoBot recognises your speech itself and the recording stays within AutoBot. On: walkie-talkie, full-duplex and dictation use the browser's recognition, which may send your speech to the browser maker's servers on the internet."
     },
     "consent": {
       "title": "Speaker consent",
@@ -3211,6 +3218,8 @@
         "checksum": "The file changed or was damaged on the way. Upload it again.",
         "keepsFailing": "The connection keeps failing. Try again to resume where it stopped.",
         "stillProcessing": "The file is uploaded and still being processed. It will appear in the knowledge base when it's done.",
+        "contentMismatch": "This file is named as {claimed}, but its content is {content}.",
+        "contentUnknown": "The content of this file is not a supported audio or video type.",
         "failed": "The upload couldn't be completed. Try again to resume it."
       },
       "errorImportUrl": "Failed to import URL content",
@@ -7437,6 +7446,23 @@
     "inbox": {
       "waitingForYou": "Waiting for you",
       "skipStep": "Skip step"
+    },
+    "version": {
+      "changed": "This request changed after you opened it. Read it again, then decide.",
+      "read": "I have read the new version",
+      "reload": "Reload the page before you decide. This page does not have the current version of the request.",
+      "settled": "This request was already decided or withdrawn. The list has been updated.",
+      "reviewInInbox": "Review in inbox",
+      "fields": "Changed fields: {fields}"
+    },
+    "details": {
+      "show": "Show details",
+      "hide": "Hide details",
+      "openToApprove": "Open the details before you approve.",
+      "label": "Request details"
+    },
+    "requester": {
+      "named": "{id} (calls itself: {name})"
     }
   },
   "research": {
@@ -9472,8 +9498,6 @@
       "loading": "Loading...",
       "noPending": "No approvals waiting",
       "requestedBy": "Requested by: {id}",
-      "showPayload": "Show Payload",
-      "hidePayload": "Hide Payload",
       "approve": "Approve",
       "reject": "Reject",
       "requestChanges": "Request Changes",

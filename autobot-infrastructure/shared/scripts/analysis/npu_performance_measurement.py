@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
 
+import aiohttp
 import numpy as np
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,11 @@ logger = get_llm_logger("npu_performance_measurement")
 
 class NPUPerformanceMeasurement(NPUHttpProbes):
     """Comprehensive NPU performance measurement and analysis."""
+
+    @staticmethod
+    def _http_session(total_seconds: float) -> aiohttp.ClientSession:
+        """One probe's session, opened by this script and not by the module its probes live in."""
+        return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=total_seconds))
 
     def __init__(self):
         self.npu_worker_url = f"http://{NetworkConstants.NPU_WORKER_VM_IP}:{NetworkConstants.NPU_WORKER_PORT}"

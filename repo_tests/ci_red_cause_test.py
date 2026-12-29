@@ -24,6 +24,7 @@ can pass by classifying nothing is worse than none.
 """
 
 import importlib.util
+import sys
 from typing import Any, Dict, List, Tuple
 
 import pytest
@@ -79,6 +80,10 @@ class _FakeApi:
             if fragment in path:
                 return response
         return self.default
+
+    def get_job(self, job_id: int):
+        """The client's own, so the path it asks for is the real one."""
+        return sys.modules["github_api"].GitHubApi.get_job(self, job_id)
 
 
 def _checks_response(checks: List[Dict[str, Any]]) -> Tuple[int, Any]:

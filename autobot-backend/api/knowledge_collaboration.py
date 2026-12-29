@@ -35,6 +35,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams, apply_pagination
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
+from knowledge.organization_write import require_writable_organization
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
     authorize_fact_write,
@@ -106,11 +107,14 @@ def _apply_visibility_to_metadata(
     user_org_id: str | None,
     caller_role: str | None = None,
 ) -> Dict:
-    """Helper for update_knowledge_permissions (#1088); SYSTEM/PUBLIC are admin-only (#16663)."""
+    """Helper for update_knowledge_permissions (#1088); SYSTEM/PUBLIC are admin-only (#16663).
+
+    ORGANIZATION means the caller's own when none is named; the route checks a named one (#24050).
+    """
     platform_wide = (VisibilityLevel.SYSTEM, VisibilityLevel.PUBLIC)
     if permissions_request.visibility in platform_wide and not is_admin_role(caller_role):
         raise HTTPException(status_code=403, detail="Only admins can make knowledge visible to every signed-in user")
-    if permissions_request.visibility == VisibilityLevel.ORGANIZATION:
+    if permissions_request.visibility == VisibilityLevel.ORGANIZATION and not permissions_request.organization_id:
         if not user_org_id:
             raise HTTPException(
                 status_code=403, detail="Cannot create organization knowledge without organization membership"
@@ -500,7 +504,7 @@ async def update_knowledge_permissions(
         # Apply visibility changes, and the org-level and admin-only guards, to metadata dict
         old_visibility = metadata.get("visibility")
         metadata = _apply_visibility_to_metadata(metadata, permissions_request, user_org_id, current_user.get("role"))
-
+        await require_writable_organization(current_user, metadata["organization_id"])  # #24050
         await _write_fact_metadata(kb, fact_id, metadata)
         logger.info("Updated fact %s permissions: %s -> %s", fact_id, old_visibility, permissions_request.visibility)
 

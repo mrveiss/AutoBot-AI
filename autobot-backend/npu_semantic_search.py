@@ -1402,7 +1402,9 @@ class NPUSemanticSearch(ReaderScopedSearchMixin):
 
             for modality in target_modalities:
                 if modality in self.collections:
-                    results[modality] = self._search_single_modality(modality, query_embedding, limit, threshold)
+                    results[modality] = await asyncio.to_thread(
+                        self._search_single_modality, modality, query_embedding, limit, threshold
+                    )
 
             return results
 

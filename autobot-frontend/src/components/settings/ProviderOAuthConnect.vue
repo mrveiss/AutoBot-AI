@@ -316,5 +316,5 @@ const formatExpiry = (ts: number): string => createDateFormatter({ unit: 'second
 .device-instruction { padding: 0.75rem; background: var(--bg-surface); border-radius: 6px; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.85rem; }
 .device-code { font-size: 1.4rem; font-weight: 700; letter-spacing: 0.15em; text-align: center; padding: 0.25rem; }
 
-.error-msg { color: var(--color-error); font-size: 0.8rem; }
+.error-msg { color: var(--alert-text); font-size: 0.8rem; }
 </style>

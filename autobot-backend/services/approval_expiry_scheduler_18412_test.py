@@ -6,6 +6,7 @@
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -116,9 +117,14 @@ async def test_background_workers_starts_it(monkeypatch):
         started.append(app)
 
     monkeypatch.setattr(mod, "start_approval_expiry_scheduler", start)
+    proposing = AsyncMock()  # #20487: the removals of conversation files are proposed on a schedule
+    monkeypatch.setattr(
+        "services.conversation_file_cleanup_scheduler.start_conversation_file_cleanup_scheduler", proposing
+    )
     app = SimpleNamespace(state=SimpleNamespace())
     await bw.start_background_workers(app)
     assert started == [app]
+    proposing.assert_awaited_once_with(app)
     assert backfilled == [app]  # #21010: the code-graph backfill is wired into startup
     assert ivfpq_started == [app]  # #23426: the IVFPQ build is wired into startup (and awaited by nothing here)
 
