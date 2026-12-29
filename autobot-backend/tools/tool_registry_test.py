@@ -50,7 +50,7 @@ async def test_search_knowledge_base_resolves_kb_and_returns_real_content():
 
     assert result["status"] == "success"
     assert "AutoBot uses Redis" in result["result"]
-    mock_kb.search.assert_called_once_with("redis", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with("redis", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
 
 
 @pytest.mark.asyncio
@@ -82,7 +82,7 @@ async def test_get_fact_by_query_resolves_kb_and_returns_real_content():
 
     assert result["status"] == "success"
     assert "Redis caches KB embeddings." in result["result"]
-    mock_kb.search.assert_called_once_with("redis", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with("redis", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
 
 
 @pytest.mark.asyncio
@@ -114,7 +114,7 @@ async def test_search_knowledge_base_injected_at_construction_is_used_directly()
     result = await registry.search_knowledge_base("q", user_id="alice")
 
     assert "injected KB result" in result["result"]
-    mock_kb.search.assert_called_once_with("q", top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
+    mock_kb.search.assert_called_once_with("q", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
 
 
 def _kb_with_alices_private_fact():

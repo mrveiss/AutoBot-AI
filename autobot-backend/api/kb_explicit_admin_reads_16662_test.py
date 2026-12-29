@@ -84,7 +84,7 @@ async def test_scoped_search_keeps_another_users_private_fact_only_for_an_admin(
     from api.knowledge_search_scoped import _build_scoped_search_response
 
     results = [{"id": "f1", "content": "c", "metadata": dict(_PRIVATE)}]
-    request = SimpleNamespace(query="q", mode="auto")
+    request = SimpleNamespace(query="q", top_k=5, mode="auto")
 
     response = await _build_scoped_search_response(
         results, request, "other", None, [], KnowledgeOwnership(redis_client=object()), is_admin=is_admin
