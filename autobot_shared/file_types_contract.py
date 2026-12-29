@@ -62,7 +62,7 @@ def _claims_refusal(file_type: FileType) -> str | None:
         return "needs its extensions as tuples"
     if not file_type.extensions or not all(_is_extension(e) for e in file_type.extensions):
         return "needs lower-case extensions that start with a dot"
-    if not set(file_type.upload_extensions) <= set(file_type.extensions):
+    if not all(e in file_type.extensions for e in file_type.upload_extensions):
         return "accepts an upload extension it does not declare"
     unsafe = [e for e in file_type.extensions if not is_safe_file(f"file{e}", frozenset({e}))]
     return f"declares {unsafe[0]}, which the filename policy refuses" if unsafe else None
@@ -72,9 +72,9 @@ def file_type_refusal(value: Any) -> str | None:
     """Why *value* is not a usable file type, or None."""
     if not isinstance(value, FileType):
         return "is not a FileType"
-    if not value.name or value.name != value.name.lower():
+    if not isinstance(value.name, str) or not value.name or value.name != value.name.lower():
         return "needs a lower-case name"
-    if value.category not in CATEGORIES:
+    if not isinstance(value.category, str) or value.category not in CATEGORIES:
         return f"has the unknown category {value.category!r}"
     refusal = _claims_refusal(value) or takes(value.read, 2, coroutine=False)
     if refusal:

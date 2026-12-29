@@ -66,10 +66,15 @@ def _clean(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setitem(sys.modules, "pkg_order_events", SimpleNamespace(EVENTS=EVENTS))
     EVENTS.clear()
+    before = dict(sys.modules)
     yield
-    # The loader imports by name and tests reuse names with other code: forget what this test imported.
-    for name in [n for n in sys.modules if n.startswith("pkg_order_") and n != "pkg_order_events"]:
+    # Tests reuse package names with other code, and the loader also binds `plugin_sdk` aliases, replacing entries
+    # that exist: forget what is new and put every replaced module back.
+    for name in set(sys.modules) - set(before):
         del sys.modules[name]
+    for name, module in before.items():
+        if sys.modules.get(name) is not module:
+            sys.modules[name] = module
 
 
 def controlled_order(manager: PluginManager, monkeypatch, names: list[str]) -> None:

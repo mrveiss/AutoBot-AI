@@ -15,6 +15,8 @@ from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_regist
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.lv.late_provider import LateProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
+from voice_processing.providers.sphinx_provider import SphinxProvider
+from voice_processing.providers.vosk_provider import VoskProvider
 from voice_processing.providers.whisper_provider import WhisperProvider
 
 logger = get_logger(__name__)
@@ -23,6 +25,11 @@ logger = get_logger(__name__)
 WHISPER_PRIORITY = 5
 #: Latvian: below LATE and below a chosen Tilde, so it is the local engine used when neither can.
 WHISPER_LATVIAN_PRIORITY = 3
+#: The reserve local engines: below Whisper in every language, above Generic (#23689).
+VOSK_PRIORITY = 2
+SPHINX_PRIORITY = 1
+#: Vosk for the user who set ``voice_interface.preferred_stt: vosk``: ahead of Whisper, still behind LATE.
+VOSK_PREFERRED_PRIORITY = WHISPER_PRIORITY + 1
 #: Above every local engine; in a chain only while selected.
 CLOUD_PRIORITY = 20
 
@@ -35,6 +42,7 @@ def initialize_providers():
     - An external provider is used only while the user has chosen it (#18233)
     - LATE (priority 10) > Tilde (priority 5) for Latvian
     - Local pinned Whisper (priority 5) is the default for the Generic languages
+    - Vosk (2) and Sphinx (1) are local reserves, registered when this host has them
     - Generic provider is fallback for all languages (priority 0)
 
     Cloud providers are credential-gated AT STARTUP: one is registered only when the vault holds its key then
@@ -56,6 +64,7 @@ def initialize_providers():
         _register_cloud(registry)
         _register_latvian(registry)
         _register_local_and_generic(registry)
+        _register_reserves(registry)
     registry.defaults_registered = True  # set only once every registration above completed
     logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
@@ -131,6 +140,27 @@ def _register_local_and_generic(registry) -> None:
     # Also register generic as lowest-priority fallback for Latvian
     registry.register("lv", generic, priority=-10)
     registry.register("lat", generic, priority=-10)
+
+
+def _register_reserves(registry) -> None:
+    """Vosk and Sphinx, each only when its package (and Vosk's model) is on this host (#23689)."""
+    try:
+        from config import get_config_section
+
+        voice = get_config_section("voice_interface") or {}
+        language = str(voice.get("stt_language") or "en").split("-")[0].lower()
+        vosk = VoskProvider(voice.get("vosk_model_path"), language)
+        if vosk.is_available():
+            preferred = voice.get("preferred_stt") == "vosk"
+            codes = ("lv", "lat") if language in ("lv", "lat") else (language,)
+            for code in codes:
+                registry.register(code, vosk, priority=VOSK_PREFERRED_PRIORITY if preferred else VOSK_PRIORITY)
+        sphinx = SphinxProvider()
+        if sphinx.is_available():
+            for code in sphinx.supported_languages:
+                registry.register(code, sphinx, priority=SPHINX_PRIORITY)
+    except Exception as exc:
+        logger.error("Failed to register the reserve speech providers: %s", exc)
 
 
 # Auto-initialize on import

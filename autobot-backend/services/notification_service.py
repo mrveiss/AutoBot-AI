@@ -37,16 +37,17 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from string import Template
 from typing import Any, Dict, List
-from urllib.parse import urlparse
 
 import aiohttp
 
+from autobot_shared.env_utils import parse_flag_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from constants.ttl_constants import TTL_7_DAYS
-from services.gateway.egress_governor import egress_governor, mask_email
+from services.gateway.egress_governor import RecipientKind, egress_governor, mask_email, webhook_host
 from services.notification_types import NotificationChannel, NotificationEvent  # noqa: F401 -- #19334
 
 logger = get_logger(__name__)
@@ -56,9 +57,6 @@ SYSTEM_OF_RECORD = system_of_record("workflow_inapp_notifications")
 
 _NOTIFICATIONS_REDIS_DB = "main"
 _NOTIFICATION_TTL_SECONDS = TTL_7_DAYS
-
-
-_mask_email = mask_email  # one definition, in services.gateway.egress_governor (#21867)
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +305,7 @@ class NotificationService:
                     channel.value,
                     event.value,
                     workflow_id,
-                    exc,
+                    describe_failure(exc),
                 )
 
     def render_template(self, event: str, context: Dict[str, Any]) -> str:
@@ -413,7 +411,7 @@ class NotificationService:
 
         smtp_password = resolve_provider_key("AUTOBOT_SMTP_PASSWORD", config.smtp_password)
         smtp_from = config.smtp_from
-        use_tls = config.smtp_tls.lower() != "false"
+        use_tls = parse_flag_or_default("AUTOBOT_SMTP_TLS", config.smtp_tls, True)
 
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
@@ -435,15 +433,12 @@ class NotificationService:
         # otherwise be silently ignored here, and nothing in this file would say
         # so. Two reviews flagged the discarded verdict as a fail-open gate.
         #
-        # channel_id used to be passed as "" unconditionally, so a blocked send
-        # left an audit row that identified nothing (#14573). An email address
-        # is directly usable outside this system — reduce it (channel-identity
-        # rule, #14540) before it reaches evaluate() and the denial log line.
-        masked_to = _mask_email(to)
+        masked_to = mask_email(to)  # for this function's own log lines; the gate masks what it records
         verdict = await egress_governor.gate(
             platform="email",
-            channel_id=masked_to,
-            subject=f"email notification to {masked_to}",
+            recipient=to,
+            kind=RecipientKind.EMAIL,
+            what="email notification",
             require_approval=False,
         )
         if not verdict.allowed:
@@ -465,12 +460,12 @@ class NotificationService:
                     if smtp_user:
                         server.login(smtp_user, smtp_password)
                     server.sendmail(smtp_from, [to], msg.as_string())
-            logger.info("Email sent to %s (subject=%s)", to, subject)
+            logger.info("Email sent to %s (subject=%s)", masked_to, subject)
         except smtplib.SMTPException as exc:
-            logger.error("SMTP error sending email to %s: %s", to, exc)
+            logger.error("SMTP error sending email to %s: %s", masked_to, describe_failure(exc))
             raise
         except OSError as exc:
-            logger.error("Network error sending email to %s: %s", to, exc)
+            logger.error("Network error sending email to %s: %s", masked_to, describe_failure(exc))
             raise
 
     async def _send_webhook(self, url: str, payload: Dict[str, Any]) -> None:
@@ -480,18 +475,18 @@ class NotificationService:
         Raises on non-2xx response or network error so the caller's error
         handler can log and continue.
         """
-        # #14270: audited, never blocked. ``require_approval=False`` is passed
+        # #14270: audited, never held for approval. ``require_approval=False`` is passed
         # explicitly rather than relying on the env default, so arming the policy
         # cannot silence outage alerts or deadlock APPROVAL_NEEDED. The record
         # still lands, so an operator can see what left the machine.
-        # Host only, never the full URL — a path can embed a bearer token. Applied
-        # to the audit record and this log line alike (channel-identity rule,
-        # #14540, see services.gateway.egress_governor).
-        host = urlparse(url).hostname or "unknown"
+        # Host only, never the full URL — a path can embed a bearer token. This one
+        # is for the log lines below; the gate reduces what it records.
+        host = webhook_host(url)
         verdict = await egress_governor.gate(
             platform="webhook",
-            channel_id=host,
-            subject=f"webhook notification to {host}",
+            recipient=url,
+            kind=RecipientKind.URL,
+            what="webhook notification",
             require_approval=False,
         )
         if not verdict.allowed:
@@ -509,17 +504,12 @@ class NotificationService:
                 "POST", url, json=payload, headers=headers, timeout=timeout
             ) as resp:
                 if resp.status >= 400:
-                    body_text = await resp.text()
-                    logger.error(
-                        "Webhook POST to %s returned HTTP %d: %s",
-                        url,
-                        resp.status,
-                        body_text[:200],
-                    )
+                    # Not the answer: it may quote the address, whose path can hold a token
+                    logger.error("Webhook POST to %s returned HTTP %d", host, resp.status)
                     resp.raise_for_status()
-                logger.info("Webhook delivered to %s (status=%d)", url, resp.status)
+                logger.info("Webhook delivered to %s (status=%d)", host, resp.status)
         except aiohttp.ClientError as exc:
-            logger.error("HTTP client error delivering webhook to %s: %s", url, exc)
+            logger.error("HTTP client error delivering webhook to %s: %s", host, describe_failure(exc))
             raise
 
     async def _send_slack(self, webhook_url: str, message: str) -> None:
@@ -545,7 +535,7 @@ class NotificationService:
             await service.send_message(
                 chat_id=chat_id,
                 text=message,
-                # #14270: operational alerts are audited but never blocked. This
+                # #14270: operational alerts are audited, never held for approval. This
                 # path carries WORKFLOW_FAILED, SERVICE_FAILED and APPROVAL_NEEDED
                 # — gating the last one behind the approval system would deadlock
                 # it, and gating the first two would silence outage alerts exactly
@@ -554,7 +544,7 @@ class NotificationService:
             )
             logger.info(f"Sent Telegram notification to chat {chat_id}")
         except Exception as exc:
-            logger.error(f"Failed to send Telegram notification to chat {chat_id}: {exc}")
+            logger.error(f"Failed to send Telegram notification to chat {chat_id}: {describe_failure(exc)}")
             raise
 
     async def _send_in_app(

@@ -219,6 +219,47 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_BROWSER_GUARD_PYTHON",
+        type=str,
+        default="",
+        description=(
+            "Python that runs the browser worker's egress proxy (#16562); empty means the worker's own venv. "
+            "Read by the browser worker."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BROWSER_GUARD_PUBLIC_PORT",
+        type=int,
+        default=0,
+        description=(
+            "Loopback port of an externally run public egress proxy (compose sidecar, #16562); when both guard "
+            "ports are set the browser worker starts no proxy of its own."
+        ),
+        component="backend",
+        range=(0, 65535),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BROWSER_GUARD_INTERNAL_PORT",
+        type=int,
+        default=0,
+        description=(
+            "Loopback port of an externally run internal egress proxy (compose sidecar, #16562); when both guard "
+            "ports are set the browser worker starts no proxy of its own."
+        ),
+        component="backend",
+        range=(0, 65535),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CHAT_PARSE_RETRY_BUDGET",
         type=int,
         default=2,

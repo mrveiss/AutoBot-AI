@@ -1,0 +1,183 @@
+# Suppressions ("nosec") that gave no reason when scripts/check_nosec_format.py began to ask for one (#15334).
+# One line each: the file and the text of its line. This list only shrinks. Give the reason in the code, then
+# delete the entry here; do not add one.
+autobot-backend/api/analytics_evolution.py: def _create_demo_data_point(current: datetime, start: datetime, base_score: float) -> dict:  # nosec B311
+autobot-backend/api/analytics_evolution.py: max(0, 78 + trend * 0.4 + random.uniform(-1, 1)),  # nosec B311
+autobot-backend/api/database_mcp.py: count_sql = f"SELECT COUNT(*) FROM [{table_name}]"  # nosec B608  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query  # noqa: E501
+autobot-backend/api/database_mcp.py: pragma_sql = f"PRAGMA table_info([{table_name}])"  # nosec B608  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query  # noqa: E501
+autobot-backend/api/database_mcp.py: pragma_sql = f"PRAGMA table_info([{table}])"  # nosec B608  # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query,python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query  # noqa: E501
+autobot-backend/api/git_mcp_env_scrub_15991_test.py: subprocess.run(["git", "-C", str(where), "add", filename], check=True, env=env)  # nosec B603 B607
+autobot-backend/api/git_mcp_env_scrub_15991_test.py: subprocess.run(["git", "-C", str(where), "init", "-q"], check=True, env=env)  # nosec B603 B607
+autobot-backend/api/infrastructure_integration_test.py: response = requests.delete(f"{BASE_URL}/hosts/{host_id}")  # nosec B113
+autobot-backend/api/infrastructure_integration_test.py: response = requests.get(f"{BASE_URL}/health")  # nosec B113
+autobot-backend/api/infrastructure_integration_test.py: response = requests.get(f"{BASE_URL}/hosts")  # nosec B113
+autobot-backend/api/infrastructure_integration_test.py: response = requests.get(f"{BASE_URL}/hosts", params={"page": 1, "page_size": 20})  # nosec B113
+autobot-backend/api/infrastructure_integration_test.py: response = requests.get(f"{BASE_URL}/hosts/{host_id}")  # nosec B113
+autobot-backend/api/infrastructure_integration_test.py: response = requests.get(f"{BASE_URL}/roles")  # nosec B113
+autobot-backend/api/infrastructure_integration_test.py: response = requests.get(f"{BASE_URL}/statistics")  # nosec B113
+autobot-backend/api/infrastructure_integration_test.py: response = requests.post(f"{BASE_URL}/hosts", data=form_data)  # nosec B113
+autobot-backend/api/tests/test_provider_auth_hardening.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
+autobot-backend/api/tests/test_provider_auth_security.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
+autobot-backend/api/tests/test_provider_auth_shared_revoke.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
+autobot-backend/api/vnc_blocking_probes.py: import subprocess  # nosec B404
+autobot-backend/api/vnc_manager.py: import subprocess  # nosec B404
+autobot-backend/api/vnc_manager.py: vnc_base = Path("/tmp/vnc_sessions")  # nosec B108
+autobot-backend/api/vnc_mcp.py: import subprocess  # nosec B404
+autobot-backend/api/vnc_mcp.py: import subprocess  # nosec B404
+autobot-backend/api/voice_integration_test.py: timeout=LATENCY_BUDGET_SEC * 2,  # nosec B113
+autobot-backend/api/voice_integration_test.py: timeout=LATENCY_BUDGET_SEC * 2,  # nosec B113
+autobot-backend/api/voice_integration_test.py: timeout=LATENCY_BUDGET_SEC * 2,  # nosec B113
+autobot-backend/api/voice_integration_test.py: timeout=LATENCY_BUDGET_SEC * 2,  # nosec B113
+autobot-backend/api/voice_integration_test.py: timeout=LATENCY_BUDGET_SEC * 2,  # nosec B113
+autobot-backend/api/voice_integration_test.py: timeout=LATENCY_BUDGET_SEC * 2,  # nosec B113
+autobot-backend/api/voice_integration_test.py: timeout=LATENCY_BUDGET_SEC * 2,  # nosec B113
+autobot-backend/browser_tool_prompt.py: "browser_flow_example": Markup(render_browser_flow_example()),  # nosec B704
+autobot-backend/browser_tool_prompt.py: "web_search_parameters": Markup(render_parameter_lines(WEB_SEARCH_SCHEMA)),  # nosec B704
+autobot-backend/chat_workflow/manager.py: f"\n**[SYSTEM] TOOL NAME CORRECTION REQUIRED:**\n"  # nosec B608
+autobot-backend/cli/doctor.py: with urllib.request.urlopen(url, timeout=2) as resp:  # nosec B310
+autobot-backend/code_analysis/src/env_analyzer.py: if value in ["localhost", "127.0.0.1", "0.0.0.0"]:  # nosec B104
+autobot-backend/code_analysis/src/env_analyzer.py: value in ["localhost", "127.0.0.1", "0.0.0.0"],  # nosec B104
+autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/")  # nosec B113
+autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/streaming/capabilities")  # nosec B113
+autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/system/health")  # nosec B113
+autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/system/status")  # nosec B113
+autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/takeover/status")  # nosec B113
+autobot-backend/conversation_file_quota.py: "INSERT INTO conversation_files (file_id, session_id, original_filename, stored_filename, "  # nosec B608
+autobot-backend/conversation_file_quota.py: "SELECT COALESCE(SUM(CASE WHEN is_deleted = 0 THEN file_size END), 0), "  # nosec B608
+autobot-backend/conversation_file_quota.py: "UPDATE conversation_files SET file_size = ?, file_hash = ? WHERE file_id = ? AND "  # nosec B608
+autobot-backend/database/migrations/001_create_conversation_files.py: cursor.execute(stmt)  # nosec B608
+autobot-backend/database/migrations/001_create_conversation_files.py: cursor.execute(stmt)  # nosec B608
+autobot-backend/desktop_streaming_session_urls_test.py: ("0.0.0.0", "viewer.example"),  # nosec B104
+autobot-backend/desktop_streaming_session_urls_test.py: assert not any(str(a).startswith("0.0.0.0") for a in args)  # nosec B104
+autobot-backend/desktop_streaming_session_urls_test.py: monkeypatch.setattr(config.misc, "novnc_bind_host", "0.0.0.0")  # nosec B104
+autobot-backend/desktop_streaming_session_urls_test.py: monkeypatch.setattr(config.vm, "main_bind", "0.0.0.0")  # nosec B104
+autobot-backend/knowledge/fact_store.py: assert SYSTEM_OF_RECORD.system_of_record is Store.POSTGRES  # nosec B101
+autobot-backend/knowledge/source_liveness.py: assert SYSTEM_OF_RECORD.system_of_record is Store.POSTGRES  # nosec B101
+autobot-backend/knowledge/stats.py: except Exception:  # nosec B112
+autobot-backend/llc/adapters/claude_code_subscription_adapter.py: output_dir: str = cfg.get("output_dir", "/tmp")  # nosec B108
+autobot-backend/llc/adapters/claude_code_subscription_adapter.py: output_dir: str = cfg.get("output_dir", "/tmp")  # nosec B108
+autobot-backend/llc/adapters/copilot_subscription_adapter.py: output_dir: str = cfg.get("output_dir", "/tmp")  # nosec B108
+autobot-backend/llc/adapters/copilot_subscription_adapter.py: output_dir: str = cfg.get("output_dir", "/tmp")  # nosec B108
+autobot-backend/llc/scheduler/replay_recording.py: output_dir: str = cfg.get("output_dir", "/tmp")  # nosec B108
+autobot-backend/llm_shared/tests/test_provider_token_refresh.py: client_secret_setting="AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",  # nosec B106  # pragma: allowlist secret
+autobot-backend/media/audio/worker_watermark_23316_test.py: env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)  # nosec B701
+autobot-backend/memory/storage/general_storage.py: f"DEFAULT '{LEGACY_UNSCOPED_OWNER}'"  # nosec B608
+autobot-backend/security/prompt_injection_detector_strict_mode_test.py: result = subprocess.run(  # nosec B603 B607
+autobot-backend/services/autoresearch/archive.py: return random.choice(candidates)  # nosec B311
+autobot-backend/services/autoresearch/archive.py: return random.choices(candidates, weights=weights, k=1)[0]  # nosec B311
+autobot-backend/services/nl_database_service.py: show_sql = f"SHOW CREATE TABLE `{safe_tbl}`"  # nosec B608
+autobot-backend/services/provider_key_names.py: "AUTOBOT_SMTP_PASSWORD": "services.notification_service",  # pragma: allowlist secret  # nosec B105
+autobot-backend/services/provider_key_names.py: "DISCORD_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
+autobot-backend/services/provider_key_names.py: "GOOGLE_API_KEY": "services.provider_health.providers",  # pragma: allowlist secret  # nosec B105
+autobot-backend/services/provider_key_names.py: "SLACK_BOT_TOKEN": "integrations.capability_registry",  # pragma: allowlist secret  # nosec B105
+autobot-backend/services/provider_key_names.py: "URLVOID_API_KEY": "security.threat_intelligence",  # pragma: allowlist secret  # nosec B105
+autobot-backend/services/provider_key_names.py: "VIRUSTOTAL_API_KEY": "security.threat_intelligence",  # pragma: allowlist secret  # nosec B105
+autobot-backend/services/tool_output_filter.py: checksum = hashlib.md5(raw.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]  # nosec B324  # noqa: S324
+autobot-backend/skills/trigger_dispatcher_test.py: params = {"file_path": "/tmp/report.pdf"}  # nosec B108
+autobot-backend/skills/trigger_dispatcher_test.py: results = await emit_skill_trigger("document_uploaded", {"file_path": "/tmp/a.pdf"})  # nosec B108
+autobot-backend/skills/trigger_dispatcher_test.py: results = await emit_skill_trigger("document_uploaded", {"file_path": "/tmp/x.pdf"})  # nosec B108
+autobot-backend/tests/migrations/test_approval_record_columns_099.py: f"UPDATE approvals SET {column} = {value} WHERE id = :id",  # nosec B608
+autobot-backend/tests/migrations/test_cascade_delete_orphaned_tables_16464.py: query = text(f"SELECT count(*) FROM {table} WHERE user_id = :id")  # nosec B608
+autobot-backend/tests/test_container_hardening_17267.py: "tmpfs": {"/tmp": f"rw,noexec,nosuid,size={EXECUTION_TMPFS_SIZE}"},  # nosec B108
+autobot-backend/tests/test_container_hardening_17267.py: f"/tmp:rw,noexec,nosuid,size={EXECUTION_TMPFS_SIZE}",  # nosec B108
+autobot-backend/tests/test_execution_hardening_pin_17267.py: "tmpfs": {"/tmp": f"rw,noexec,nosuid,size={EXECUTION_TMPFS_SIZE}"},  # nosec B108
+autobot-backend/transcriber/database.py: f"{_RECORDING_ROWS} WHERE project_id=? ORDER BY uploaded_at DESC LIMIT ? OFFSET ?",  # nosec B608
+autobot-backend/transcriber/db_runs.py: _EDITED_SQL = "SELECT COUNT(*) FROM segments WHERE recording_id=? AND is_edited=1 AND version="  # nosec B608
+autobot-backend/transcriber/db_runs.py: _NOTES_SQL = "SELECT COUNT(*) FROM notes n JOIN segments s ON s.id=n.segment_id WHERE n.recording_id=? "  # nosec B608
+autobot-backend/transcriber/db_runs.py: _RENAMED_SQL = "SELECT COUNT(*) FROM speakers WHERE recording_id=? AND display_name<>label AND version="  # nosec B608
+autobot-backend/transcriber/db_segments.py: f"SELECT n.* FROM notes n JOIN segments s ON s.id=n.segment_id WHERE n.recording_id=? "  # nosec B608
+autobot-backend/utils/async_database_pool.py: query = f"INSERT INTO {table} ({column_names}) VALUES ({placeholders})"  # nosec B608
+autobot-backend/utils/async_database_pool.py: query = f"UPDATE {table} SET {set_clause} WHERE {where_column} = ?"  # nosec B608
+autobot-backend/utils/chromadb_seq_id.py: sql = f"SELECT COUNT(*) FROM embeddings WHERE {SEQ_ID_FN}(seq_id) IS NULL"  # nosec B608
+autobot-backend/utils/chromadb_store_repairs.py: copy_sql = f"{insert_sql} SELECT {values} FROM embeddings"  # nosec B608  # nosemgrep: autobot-sql-string-format
+autobot-backend/utils/chromadb_store_repairs_18789_test.py: assert repairs.pickle.loads(target.read_bytes()) == {"a": 1}  # nosec B301
+autobot-backend/utils/terminal_input_handler.py: "/tmp/test_file",  # nosec B108
+autobot-backend/utils/terminal_input_handler.py: "path": config.misc.test_path or _get_config_default("test_path", "/tmp/test"),  # nosec B108
+autobot-infrastructure/shared/scripts/post_install_self_check.py: done = subprocess.run(  # nosec B603 B607
+autobot-slm-backend/api/code_source.py: tar.extractall(cache_path)  # noqa: S202  # nosec B202
+autobot-slm-backend/monitoring/business_intelligence_dashboard.py: continue  # nosec B112
+autobot-slm-backend/monitoring/performance_benchmark.py: test_file = Path("/tmp/autobot_disk_benchmark.tmp")  # nosec B108
+autobot-slm-backend/services/inventory_files.py: uid_tmp_dir = f"/tmp/ansible_local_tmp_{os.getuid()}"  # nosec B108
+autobot-slm-backend/services/inventory_files.py: uid_tmp_dir = f"/tmp/ansible_local_tmp_{os.getuid()}"  # nosec B108
+autobot-slm-backend/services/playbook_executor.py: ):  # nosec B108
+autobot-slm-backend/services/slm_vault_rotation.py: await session.execute(text(f"SELECT {function}(:lock_id)"), {"lock_id": ROTATION_LOCK_ID})  # nosec B608
+autobot-slm-backend/services/slm_vault_rotation.py: statement = text("SELECT pg_advisory_xact_lock(:namespace, hashtext(:name))")  # nosec B608
+autobot-slm-backend/slm/agent/event_buffer.py: f"UPDATE event_buffer SET synced = 1 WHERE id IN ({placeholders})",  # nosec B608
+autobot-slm-backend/tests/api/test_auth_logout.py: exec(compile(_router_src, str(_AUTH_ROUTER_PY), "exec"), _router_ns)  # nosec B102
+autobot-slm-backend/tests/api/test_auth_me_16385.py: exec(compile(_me_route_src, str(_AUTH_API_PY), "exec"), _me_ns)  # nosec B102
+autobot-slm-backend/tests/api/test_auth_proxy_check.py: exec(compile(src, str(_AUTH_ROUTER_PY), "exec"), router_ns)  # nosec B102
+autobot-slm-backend/tests/services/test_code_sync_preserves_install_14275.py: entry[key.value] = eval(  # nosec B307
+autobot-slm-backend/tests/services/test_code_sync_preserves_install_14275.py: exec(compile(ast.Module(body=[node], type_ignores=[]), "<registry-helper>", "exec"), ns)  # nosec B102
+autobot-slm-backend/tests/services/test_llm_secrets.py: _NEW_KEY = "sk-new-key-0001"  # nosec B105  # pragma: allowlist secret
+autobot-slm-backend/tests/services/test_open_redis_check_17551.py: @pytest.mark.parametrize("address", ["*", "::", "0.0.0.0%eth0", "::ffff:192.0.2.8", "192.0.2.8"])  # nosec B104
+autobot-slm-backend/tests/services/test_saml_slo.py: exec(compile(_router_src, str(_AUTH_ROUTER_PY), "exec"), _router_ns)  # nosec B102
+autobot-slm-backend/tests/test_ai_stack_env_rerendered_on_update_20724.py: return subprocess.run(command, capture_output=True, check=False).returncode  # nosec B603
+autobot-slm-backend/tests/test_frontend_firewall_17849.py: assert "close_dev_port.yml" in str(yaml.load(source, _Loader))  # nosec B506
+autobot-slm-backend/tests/test_frontend_firewall_17849.py: read = {path: list(yaml.load_all(path.read_text(encoding="utf-8"), _Loader)) for path in files}  # nosec B506
+autobot-slm-backend/tests/test_hmac_secret_fail_closed_16299.py: assert mod.APIKeyService._hash_key("abot_x", "s1") != mod.APIKeyService._hash_key("abot_x", "s2")  # nosec
+autobot-slm-backend/tests/test_hmac_secret_fail_closed_16299.py: assert mod.APIKeyService._hash_key("abot_x", "s1") == mod.APIKeyService._hash_key("abot_x", "s1")  # nosec
+autobot-slm-backend/tests/test_internal_api_key_source_20750.py: out = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120, check=False).stdout  # nosec B603
+autobot-slm-backend/tests/test_internal_key_realign_ansible_20750.py: proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
+autobot-slm-backend/tests/test_no_restart_sync_20743.py: out = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=120, check=False).stdout  # nosec B603
+autobot-slm-backend/tests/test_slm_node_id_one_name_19322.py: exec(compile(ast.Module(body=nodes, type_ignores=[]), str(_CONFIG), "exec"), namespace)  # noqa: S102  # nosec B102
+autobot_shared/auth/configured_users.py: _PLACEHOLDER_SECRET = "placeholder-for-unknown-user"  # pragma: allowlist secret  # nosec B105
+autobot_shared/network_constants.py: LOOPBACK_IPS_V4: frozenset = frozenset({"127.0.0.1", "localhost", "0.0.0.0"})  # nosec B104
+autobot_shared/redis_management/redis_single_source_19232_test.py: out = subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True, check=True).stdout  # nosec B603
+autobot_shared/redis_management/redis_single_source_19232_test.py: result = subprocess.run(  # nosec B603
+autobot_shared/security/path_validator_test.py: assert "/tmp" not in PROJECT_ALLOWED_ROOTS  # nosec B108
+autobot_shared/security/path_validator_test.py: assert "/tmp" not in _DEFAULT_ALLOWED_ROOTS  # nosec B108
+autobot_shared/ssot_paths_19356_test.py: result = subprocess.run(  # nosec B603
+pipeline-scripts/check_i18n_plural_third_arg_test.py: import subprocess  # nosec B404
+pipeline-scripts/check_i18n_plural_third_arg_test.py: result = subprocess.run(  # nosec B603
+pipeline-scripts/detect-hardcoded-values_test.py: out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)  # nosec B603 B607
+pipeline-scripts/marker_suite_report_test.py: result = subprocess.run(  # nosec B603
+pipeline-scripts/pytest_root_collection_floor.py: import subprocess  # nosec B404
+pipeline-scripts/pytest_root_collection_floor.py: return subprocess.run(  # nosec B603
+pipeline-scripts/security_scan_gate_test.py: import subprocess  # nosec B404
+pipeline-scripts/security_scan_gate_test.py: subprocess.run(  # nosec B603
+pipeline-scripts/security_scan_gate_test.py: subprocess.run(  # nosec B603
+repo_tests/ansible_keeps_redis_address_in_use_24030_test.py: done = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
+repo_tests/autobot_shared_symlink_relative_13539_test.py: env = jinja2.Environment()  # nosec B701
+repo_tests/backend_bind_vs_advertised_host_test.py: @pytest.mark.parametrize("inventory_host", ["0.0.0.0", "::", "[::]", " ", ""])  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: _BIND_ALL_SPELLINGS = [  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: advertised = _advertised("0.0.0.0", "10.1.2.3")  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: assert (cfg.main, cfg.main_bind) == ("10.1.2.3", "0.0.0.0")  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: assert _advertised("0.0.0.0", None) == "127.0.0.1"  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: assert _advertised_with("0.0.0.0", inventory_host) == "127.0.0.1"  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: assert host == "0.0.0.0"  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: assert is_unspecified_host("::") and is_unspecified_host("0.0.0.0")  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: assert out["AUTOBOT_BACKEND_BIND_HOST"] == "0.0.0.0"  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: assert saved["backend"] == {"server_port": 8001, "server_host": "0.0.0.0"}  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: cfg_file.write_text("backend:\n  server_host: 0.0.0.0\n", encoding="utf-8")  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: monkeypatch.setattr(ssot, "main", "0.0.0.0")  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: monkeypatch.setenv("AUTOBOT_BACKEND_BIND_HOST", "0.0.0.0")  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: monkeypatch.setenv("AUTOBOT_BACKEND_HOST", "0.0.0.0")  # nosec B104
+repo_tests/backend_bind_vs_advertised_host_test.py: out = _rendered(backend_host="0.0.0.0", backend_advertised_host=advertised, backend_port=8001)  # nosec B104
+repo_tests/ci_smoke_exec_timeout_23391_test.py: return subprocess.run(  # nosec B603 B607
+repo_tests/ci_smoke_exec_timeout_23391_test.py: return subprocess.run(  # nosec B603 B607
+repo_tests/hook_interpreter_resolver_21163_test.py: done = subprocess.run(  # nosec B603 B607
+repo_tests/hook_interpreter_resolver_21163_test.py: done = subprocess.run(  # nosec B603 B607
+repo_tests/hook_interpreter_resolver_21163_test.py: done = subprocess.run(  # nosec B603 B607
+repo_tests/hook_interpreter_resolver_21163_test.py: probe = subprocess.run(  # nosec B603
+repo_tests/hook_interpreter_resolver_21163_test.py: return subprocess.run(  # nosec B603 B607
+repo_tests/hook_interpreter_resolver_21163_test.py: subprocess.run([*git, *argv], check=True, capture_output=True, env=env)  # nosec B603 B607
+repo_tests/hook_pinned_node_22937_test.py: done = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env=env, check=False)  # nosec B603 B607
+repo_tests/hook_pinned_node_22937_test.py: return subprocess.run(  # nosec B603 B607
+repo_tests/hook_pinned_node_22937_test.py: waiting = subprocess.Popen(  # nosec B603 B607
+repo_tests/hook_pinned_python_22937_test.py: return subprocess.run(  # nosec B603 B607
+repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(other), "add", "decoy.py"], check=True, env=env)  # nosec B603 B607
+repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(other), "init", "-q"], check=True, env=env)  # nosec B603 B607
+repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)  # nosec B603 B607
+repo_tests/one_git_enumeration_15926_test.py: subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, env=env)  # nosec B603 B607
+repo_tests/prepush_wiring_18808_test.py: import subprocess  # noqa: PLC0415  # nosec B404
+repo_tests/prepush_wiring_18808_test.py: subprocess.run(  # nosec B603
+repo_tests/release_promotion_base_19466_test.py: proc = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)  # nosec B603
+repo_tests/remove_role_rejects_hostile_dir_22030_test.py: proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=180, check=False)  # nosec B603
+repo_tests/tooling_root_and_exclusions_18954_test.py: subprocess.run(["git", *argv], cwd=root, check=True, env=isolated_git_env())  # nosec B603 B607
+repo_tests/trailer_gate_range_22001_test.py: return subprocess.run(["bash", str(SCRIPT)], cwd=clone, env=full, capture_output=True, text=True)  # nosec B603 B607
+repo_tests/uncollected_class_model_test.py: result = subprocess.run(  # nosec B603
+tools/lint/_check_harness_test.py: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, env=env)  # nosec B603 B607
+tools/lint/check_git_safe_directory_test.py: import subprocess  # nosec B404
+tools/lint/check_git_safe_directory_test.py: listing = subprocess.run(  # nosec B603 B607
+tools/lint/check_network_refusal.py: exec(compile(ast.Module(body=[helper], type_ignores=[]), str(BUILDER), "exec"), namespace)  # nosec B102
+tools/lint/hook_scope.py: done = subprocess.run([*argv, *paths[start : start + _BATCH]], cwd=str(root), check=False)  # nosec B603

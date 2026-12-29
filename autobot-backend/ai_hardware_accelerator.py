@@ -23,8 +23,10 @@ import numpy as np
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.npu_worker_report import measured_figures
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_constants import QueryDefaults
 from config import config_manager as cfg
@@ -35,7 +37,8 @@ from constants.threshold_constants import (
     TimingConstants,
 )
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
-from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
+from knowledge.search_filters import SYSTEM_SCOPE, filter_for_principal
+from llm_shared.torch_loader import LazyAttr, build_or_none, cuda_available, lazy_torch, modules_available
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
@@ -146,10 +149,11 @@ class HardwareMetrics:
     """Hardware performance metrics."""
 
     device: HardwareDevice
-    utilization_percent: float
-    temperature_c: float
-    power_usage_w: float
-    available_memory_mb: float
+    # None is a figure nobody measured (#24126)
+    utilization_percent: float | None
+    temperature_c: float | None
+    power_usage_w: float | None
+    available_memory_mb: float | None
     last_updated: datetime
 
 
@@ -313,11 +317,11 @@ class AIHardwareAccelerator:
 
     async def _check_gpu_availability(self):
         """Check GPU availability (Issue #315 - refactored to reduce nesting)."""
-        torch = _get_torch()
+        torch = await asyncio.to_thread(build_or_none, _get_torch)  # #15742: the first import takes seconds
 
         self.device_status[HardwareDevice.GPU]["last_check"] = datetime.now(tz=timezone.utc)
 
-        if not torch.cuda.is_available() or torch.cuda.device_count() == 0:
+        if torch is None or not await asyncio.to_thread(cuda_available):
             self.device_status[HardwareDevice.GPU]["available"] = False
             return
 
@@ -344,22 +348,15 @@ class AIHardwareAccelerator:
             self.device_status[HardwareDevice.GPU]["available"] = False
 
     async def _update_npu_metrics(self, health_data: Dict[str, Any]):
-        """Update NPU metrics from health data."""
-        # Estimate NPU utilization from loaded models and task count (Issue #376)
-        loaded_models = len(health_data.get("loaded_models", []))
-        utilization = min(
-            loaded_models * HardwareAcceleratorConfig.NPU_UTILIZATION_PER_MODEL, 100.0
-        )  # Rough estimation
-
-        power_delta = HardwareAcceleratorConfig.NPU_MAX_POWER_W - HardwareAcceleratorConfig.NPU_BASE_POWER_W
+        """Keep what the NPU worker measured; a figure it did not report is None."""
+        figures = measured_figures(health_data)
+        total, used = figures["memory_total_mb"], figures["memory_used_mb"]
         self.device_metrics[HardwareDevice.NPU] = HardwareMetrics(
             device=HardwareDevice.NPU,
-            utilization_percent=utilization,
-            temperature_c=HardwareAcceleratorConfig.NPU_BASE_TEMPERATURE_C
-            + (utilization * HardwareAcceleratorConfig.NPU_TEMP_UTILIZATION_FACTOR),  # Estimated
-            power_usage_w=HardwareAcceleratorConfig.NPU_BASE_POWER_W
-            + (utilization / 100.0 * power_delta),  # 2-10W range
-            available_memory_mb=HardwareAcceleratorConfig.NPU_MEMORY_MB,
+            utilization_percent=figures["utilization_percent"],
+            temperature_c=figures["temperature_c"],
+            power_usage_w=figures["power_usage_w"],
+            available_memory_mb=None if total is None or used is None else total - used,
             last_updated=datetime.now(tz=timezone.utc),
         )
 
@@ -420,12 +417,12 @@ class AIHardwareAccelerator:
             threshold: Utilization threshold percentage
 
         Returns:
-            True if device is available and under threshold. Issue #620.
+            True if device is available and not known to be over the threshold. Issue #620.
         """
         if not self.device_status[device]["available"]:
             return False
         metrics = self.device_metrics.get(device)
-        return not metrics or metrics.utilization_percent < threshold
+        return not metrics or metrics.utilization_percent is None or metrics.utilization_percent < threshold
 
     def _route_lightweight_task(self) -> HardwareDevice:
         """
@@ -608,8 +605,8 @@ class AIHardwareAccelerator:
             lambda revision: CLIPModel.from_pretrained(
                 "openai/clip-vit-base-patch32",
                 revision=revision,
-                torch_dtype=(torch.float16 if torch.cuda.is_available() else torch.float32),
-            ).to(device),
+                torch_dtype=torch.float32,  # halved after loading: this sets the default of the whole process
+            ).to(device, torch.float16 if torch.cuda.is_available() else torch.float32),
         )
         clip_model.eval()
         self.clip_processor = clip_processor
@@ -625,8 +622,8 @@ class AIHardwareAccelerator:
             lambda revision: Wav2Vec2Model.from_pretrained(
                 "facebook/wav2vec2-base-960h",
                 revision=revision,
-                torch_dtype=(torch.float16 if torch.cuda.is_available() else torch.float32),
-            ).to(device),
+                torch_dtype=torch.float32,  # halved after loading: this sets the default of the whole process
+            ).to(device, torch.float16 if torch.cuda.is_available() else torch.float32),
         )
         wav2vec_model.eval()
         self.wav2vec_processor = wav2vec_processor
@@ -648,7 +645,7 @@ class AIHardwareAccelerator:
         )
 
     async def _initialize_multimodal_models(self):
-        """Initialize multi-modal models for embeddings."""
+        """Load the multi-modal models in a thread: on the loop, every query waiting meanwhile timed out (#15742)."""
         torch = _get_torch()
 
         if not MULTIMODAL_MODELS_AVAILABLE:
@@ -659,9 +656,9 @@ class AIHardwareAccelerator:
         logger.info("Initializing multi-modal models on %s", device)
 
         try:
-            self._initialize_clip_model(device)
-            self._initialize_wav2vec_model(device)
-            self._initialize_projection_matrices(device)
+            await asyncio.to_thread(self._initialize_clip_model, device)
+            await asyncio.to_thread(self._initialize_wav2vec_model, device)
+            await asyncio.to_thread(self._initialize_projection_matrices, device)
             logger.info("Multi-modal models initialized successfully")
         except ModelIntegrityError as e:
             # #17124: a tampered cached model -- load_verified() never returned, so the
@@ -793,13 +790,10 @@ class AIHardwareAccelerator:
             }
 
     async def _gpu_semantic_search(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Perform semantic search via the knowledge base. Issue #10716.
+        """Semantic search via the knowledge base, filtered for ``input_data["principal"]``. #10716, #16654.
 
-        Wires the previously-stubbed GPU semantic search path to the canonical
-        knowledge base factory, matching the pattern used in async_chat_workflow.
-        The 'device' label is kept as 'GPU' because this path is only reached
-        when the accelerator routes to the GPU processor — the KB back-end may
-        use CPU vectors, but the dispatch decision was GPU.
+        With no principal only non-private facts are returned. The 'device' label is kept as 'GPU' because
+        this path is only reached when the accelerator routes to the GPU processor.
         """
         _EMPTY: Dict[str, Any] = {"search_results": [], "total_results": 0, "search_time_ms": 0, "device": "GPU"}
 
@@ -819,6 +813,8 @@ class AIHardwareAccelerator:
 
             t0 = time.perf_counter()
             raw: List[Dict[str, Any]] = await kb.search(query=query, top_k=top_k)
+            principal = input_data.get("principal") or SYSTEM_SCOPE
+            raw = await filter_for_principal(raw, principal, getattr(kb, "ownership_manager", None))
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
             results = [map_kb_result_to_dict(r) for r in raw]  # Issue #10740
@@ -830,7 +826,7 @@ class AIHardwareAccelerator:
             }
         except Exception as exc:
             logger.error("GPU semantic search failed: %s", exc)
-            return _EMPTY
+            return {**_EMPTY, "error": "Knowledge search failed"}
 
     async def _process_on_cpu(self, task: ProcessingTask) -> Dict[str, Any]:
         """Process task on CPU (fallback)."""
@@ -914,23 +910,22 @@ class AIHardwareAccelerator:
         return recommendations
 
 
-# Global instance (thread-safe)
-import asyncio as _asyncio_lock
-
+# Global instance, built once: a caller that is cancelled leaves the build running for the next one (#15742).
 _ai_accelerator = None
-_ai_accelerator_lock = _asyncio_lock.Lock()
+_ai_accelerator_build: SingleFlight[str, AIHardwareAccelerator] = SingleFlight()
+
+
+async def _build_ai_accelerator() -> AIHardwareAccelerator:
+    global _ai_accelerator
+    accelerator = AIHardwareAccelerator()
+    await accelerator.initialize()
+    _ai_accelerator = accelerator  # only now: a caller meanwhile waits, it never gets half the models
+    return accelerator
 
 
 async def get_ai_accelerator() -> AIHardwareAccelerator:
-    """Get the global AI hardware accelerator instance (thread-safe)."""
-    global _ai_accelerator
-    if _ai_accelerator is None:
-        async with _ai_accelerator_lock:
-            # Double-check after acquiring lock
-            if _ai_accelerator is None:
-                _ai_accelerator = AIHardwareAccelerator()
-                await _ai_accelerator.initialize()
-    return _ai_accelerator
+    """Get the global AI hardware accelerator instance; a failed build is tried again by the next caller."""
+    return _ai_accelerator or await _ai_accelerator_build.run("accelerator", _build_ai_accelerator)
 
 
 # Convenience functions for common tasks

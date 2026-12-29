@@ -13,11 +13,13 @@ PDF and DOCX are logged as warnings and skipped (future extension point).
 import asyncio
 import fnmatch
 import hashlib
+import io
 import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
+from autobot_shared.key_material import is_key_material
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
 from file_type_registry import file_types
@@ -27,9 +29,10 @@ from knowledge.connectors.models import (
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceLeftOut,
+    SourceSkipped,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from knowledge.connectors.source_checks import SourceSkipped
 from utils.file_categorization import SKIP_DIRS
 from utils.file_types import TEXT_FILE_EXTENSIONS
 from utils.text_chunking import chunk_text
@@ -66,6 +69,18 @@ _SKIPPED_MARK = "skipped:file-type"  # stored in place of a timestamp
 # Extensions we recognise but skip with an explicit warning. This connector reads plain text only, so it also
 # leaves alone whatever the file type registry says is not text or may not be read (#23845).
 _SKIP_EXTENSIONS = {".pdf", ".docx", ".doc", ".xls", ".xlsx", ".pptx"}
+
+
+def _text_of(file_path: Path) -> Optional[str]:
+    """The text of a file; None when it cannot be read. A private key is left out, whatever its name is (#24146)."""
+    try:
+        data = file_path.read_bytes()
+    except Exception as exc:
+        logger.error("Failed to read %s: %s", file_path, exc)
+        return None
+    if is_key_material(data):
+        raise SourceLeftOut(f"{file_path} holds a private key or a keystore")
+    return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8", errors="replace").read()
 
 
 @ConnectorRegistry.register("file_server")
@@ -151,16 +166,12 @@ class FileServerConnector(AbstractConnector):
         try:
             content = await asyncio.to_thread(self._read_file_sync, source_id)
         except SourceSkipped:
-            await self._store_ts(source_id, _SKIPPED_MARK)  # found again once the type is readable (#23845)
+            # Written at once, as what _store_ts notes is dropped with the source: found again once it is readable.
+            await self._write_ts(source_id, _SKIPPED_MARK)
             raise
+        if content is not None and file_types.claimed(content.metadata["extension"]):
+            await self._store_ts(source_id, "")  # the mark goes when the text is stored, not before (#23845)
         return content
-
-    async def _ingest_content(self, content: ContentResult) -> str | None:
-        """Ingest, then drop the "skipped" mark: a failed ingest keeps it, so the file is found again (#23845)."""
-        status = await super()._ingest_content(content)
-        if file_types.claimed(content.metadata["extension"]):
-            await self._store_ts(content.source_id, "")
-        return status
 
     async def detect_changes(self, since: datetime | None = None) -> List[ChangeInfo]:
         """Compare current file mtimes against *since* and report changes."""
@@ -178,6 +189,7 @@ class FileServerConnector(AbstractConnector):
                         change_type=change_type,
                         timestamp=src.last_modified,
                         details={"path": src.path, "size_bytes": src.size_bytes},
+                        version="%s %d" % (src.last_modified.isoformat(), src.size_bytes),
                     )
                 )
 
@@ -216,6 +228,20 @@ class FileServerConnector(AbstractConnector):
             return True
         return any(fnmatch.fnmatch(rel_path, pat) for pat in self._exclude_patterns)
 
+    def _leads_to_excluded(self, file_path: Path) -> bool:
+        """Whether *file_path* is a link to a file that is skipped under its own name, or to nothing (#24146)."""
+        if not file_path.is_symlink():
+            return False
+        try:
+            target, base = file_path.resolve(strict=True), self._base_path.resolve()
+        except (OSError, RuntimeError):
+            return True
+        inside = target.is_relative_to(base)
+        # Above the base, or beside it, a folder name such as "build" says nothing (utils.file_categorization).
+        if inside and self._skip_dirs.intersection(target.relative_to(base).parts[:-1]):
+            return True
+        return any(is_secret_file_name(part) for part in (target.relative_to(base) if inside else target).parts)
+
     def _build_source_id(self, file_path: Path) -> str:
         """Derive a stable source_id from the absolute file path."""
         return hashlib.sha256(str(file_path).encode("utf-8")).hexdigest()[:32]
@@ -234,7 +260,7 @@ class FileServerConnector(AbstractConnector):
 
             rel = str(file_path.relative_to(self._base_path))
 
-            if self._matches_exclude(rel):
+            if self._matches_exclude(rel) or self._leads_to_excluded(file_path):
                 continue
             if not self._matches_include(rel):
                 continue
@@ -300,12 +326,9 @@ class FileServerConnector(AbstractConnector):
             logger.warning("Unsupported extension '%s' for %s", ext, file_path)
             return None
 
-        try:
-            text = file_path.read_text(encoding="utf-8", errors="replace")
-        except Exception as exc:
-            logger.error("Failed to read %s: %s", file_path, exc)
+        text = _text_of(file_path)
+        if text is None:
             return None
-
         chunks = chunk_text(text, max_chars=2000)
 
         return ContentResult(

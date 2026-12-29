@@ -10,7 +10,9 @@
  * --border-default, --color-primary, --color-error, --radius-md, ...), each
  * with its OWN values: autobot-frontend in src/assets/css/design-tokens.css and
  * themes/, autobot-slm-frontend in src/assets/styles/slm-scheme.css. So this
- * file has no value in it and no app-specific name.
+ * file has no value in it and no app-specific name. The layout-density numbers, which are the
+ * same in both apps, come from ./density.css, imported here so an app cannot load one without
+ * the other.
  *
  * Every name an app must define for this adapter is a `var()` below. An app
  * that leaves one undefined gets an invalid --aui-* token, not the contract's
@@ -19,6 +21,8 @@
  * Load order (main.ts of each app): '@autobot/ui/tokens' (neutral fallbacks)
  * first, then '@autobot/ui/adapter', after the app's own theme CSS.
  */
+
+@import './density.css';
 
 :root {
   /* ---- Color: brand / interactive ------------------------------------ */
@@ -50,6 +54,9 @@
   --aui-color-error-contrast: var(--text-on-error);
   --aui-color-error-solid: var(--color-error-solid);
   --aui-color-error-text: var(--alert-text);
+  --aui-color-success-text: var(--ok-fg);
+  --aui-color-warning-text: var(--warn-fg);
+  --aui-color-info-text: var(--info-fg);
   --aui-color-error-border: var(--bar-alert);
   --aui-color-info: var(--color-info);
   --aui-color-info-contrast: var(--text-on-info);
@@ -67,6 +74,9 @@
   --aui-radius-md: var(--radius-md);
   --aui-radius-lg: var(--radius-lg);
   --aui-radius-full: var(--radius-full);
+
+  /* ---- Status pill (BaseBadge) --------------------------------------- */
+  --aui-pill-border: var(--pill-b);
 
   /* ---- Elevation ----------------------------------------------------- */
   --aui-shadow-sm: var(--shadow-sm);
@@ -116,15 +126,8 @@
   --aui-tooltip-offset: var(--tooltip-offset);
   --aui-tooltip-max: var(--tooltip-max);
 
-  /* ---- Card (both apps define --card-padding; density scopes resize it, #17564) ---- */
-  --aui-card-padding: var(--card-padding);
-
-  /* ---- Table (both apps define --tbl-*; the SLM in slm-scheme.css) ---- */
+  /* ---- Table (both apps define --tbl-*; sizes that follow density are below) ---- */
   --aui-table-font-size: var(--tbl-font-size);
-  --aui-table-row-h: var(--tbl-row-h);
-  --aui-table-cell-px: var(--tbl-cell-px);
-  --aui-table-cell-py: var(--tbl-cell-py);
-  --aui-table-head-h: var(--tbl-head-h);
   --aui-table-head-bg: var(--tbl-head-bg);
   --aui-table-head-fg: var(--tbl-head-fg);
   --aui-table-head-font: var(--tbl-head-font);
@@ -143,4 +146,17 @@
   /* ---- Motion -------------------------------------------------------- */
   --aui-transition-fast: var(--duration-200) var(--ease-in-out);
   --aui-transition: var(--duration-300) var(--ease-in-out);
+}
+
+/* What follows the layout density (#17564, #22007). The scopes are named as well as :root, because a
+   mapping is computed where it is declared: on :root alone, a region with its own density would
+   inherit the page's sizes. */
+:root,
+[data-layout-density] {
+  --aui-density-unit: var(--spacing-unit);
+  --aui-card-padding: var(--card-padding);
+  --aui-table-row-h: var(--tbl-row-h);
+  --aui-table-cell-px: var(--tbl-cell-px);
+  --aui-table-cell-py: var(--tbl-cell-py);
+  --aui-table-head-h: var(--tbl-head-h);
 }

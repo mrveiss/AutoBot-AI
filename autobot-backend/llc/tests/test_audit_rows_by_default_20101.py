@@ -32,6 +32,7 @@ from llc.models.goal import GoalLevel
 from llc.models.label import LLCLabel
 from llc.models.routine import LLCRoutine, LLCRoutineRun
 from llc.models.secret import LLCSecret
+from llc.models.sprint import LLCSprint
 from llc.services.actor import ActivityRecordError
 from llc.services.api_key import ApiKeyService
 from llc.services.backlog import BacklogService
@@ -84,7 +85,7 @@ async def session() -> AsyncIterator[AsyncSession]:
         "sqlite+aiosqlite:///:memory:"
     )
     await harness.create_loop_schema(engine)
-    extra = [LLCSecret.__table__, LLCLabel.__table__, Workflow.__table__]
+    extra = [LLCSecret.__table__, LLCLabel.__table__, LLCSprint.__table__, Workflow.__table__]
     extra += [LLCApiKey.__table__, LLCRoutine.__table__, LLCRoutineRun.__table__]
     for table in extra:
         harness._scrub_pg_server_defaults(table)
@@ -399,8 +400,24 @@ async def test_creating_a_work_product_writes_a_row_naming_the_agent(session):  
     )
 
 
+async def _sprint(session: AsyncSession, company: str) -> str:
+    """A sprint of *company*: a bulk assignment names only one of its own (#23960)."""
+    project_id = await harness.seed_project(session, company)
+    sprint = LLCSprint(
+        id=uuid.uuid4(),
+        company_id=uuid.UUID(company),
+        project_id=uuid.UUID(str(project_id)),
+        name="S",
+        status="planning",
+    )
+    session.add(sprint)
+    await session.commit()
+    return str(sprint.id)
+
+
 async def test_assigning_backlog_items_to_a_sprint_writes_a_row_naming_the_user(session):  # noqa: ANN001
-    company, sprint = str(uuid.uuid4()), str(uuid.uuid4())
+    company = str(uuid.uuid4())
+    sprint = await _sprint(session, company)
     item = await _item(session, company, "t")
     updated = await BacklogService().bulk_assign_sprint(session, company, [str(item.id)], sprint, actor_user_id=USER)
     row = await _only(session, "sprint.item_added")
@@ -409,7 +426,8 @@ async def test_assigning_backlog_items_to_a_sprint_writes_a_row_naming_the_user(
 
 
 async def test_assigning_to_a_sprint_audits_only_the_items_the_update_matched(session):  # noqa: ANN001
-    company, sprint = str(uuid.uuid4()), str(uuid.uuid4())
+    company = str(uuid.uuid4())
+    sprint = await _sprint(session, company)
     item = await _item(session, company, "t")
     foreign, missing = str(uuid.uuid4()), str(uuid.uuid4())
     ids = [str(item.id), str(item.id), foreign, missing]

@@ -19,6 +19,7 @@ import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from integrations.base import (
     BaseIntegration,
     IntegrationAction,
@@ -26,11 +27,7 @@ from integrations.base import (
     IntegrationHealth,
     IntegrationStatus,
 )
-from integrations.rate_limiter import (
-    SLACK_REQUESTS_PER_HOUR,
-    SLACK_REQUESTS_PER_MINUTE,
-    IntegrationRateLimiter,
-)
+from integrations.rate_limiter import SLACK_REQUESTS_PER_HOUR, SLACK_REQUESTS_PER_MINUTE, IntegrationRateLimiter
 from integrations.rate_limiter import integration_rate_limiter as _shared_rate_limiter
 from knowledge.connectors.egress import VENDOR_API_EGRESS
 
@@ -407,8 +404,8 @@ class TeamsIntegration(BaseIntegration):
                 status = resp.status
                 return {"success": status == 200, "status_code": status}
         except aiohttp.ClientError as exc:
-            self.logger.warning("Teams webhook failed: %s", exc)
-            return {"success": False, "error": str(exc)}
+            self.logger.warning("Teams webhook failed: %s", describe_failure(exc))
+            return {"success": False, "error": type(exc).__name__}  # its text can quote the address, a secret
 
     async def _make_teams_request(
         self,

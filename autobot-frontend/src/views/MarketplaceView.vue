@@ -558,7 +558,7 @@ onMounted(async () => {
 
 .status-installed {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-available {
@@ -586,7 +586,7 @@ onMounted(async () => {
 }
 
 .star-icon {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .category-tag {
@@ -639,7 +639,7 @@ onMounted(async () => {
 
 .action-uninstall {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-color: var(--color-error-border);
 }
 

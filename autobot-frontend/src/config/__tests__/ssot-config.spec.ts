@@ -365,29 +365,13 @@ describe('SSOT Config runtimeHttpProto() — protocol detection', () => {
       expect(cfg.vncUrl).toMatch(/^https:\/\//);
     });
 
-    it('slmUrl starts with https:// when vm.slm is set', () => {
+    it('slm URLs are the same-origin /slm path, whatever host a build names (#16258)', () => {
       setProtocol('https:');
-      // Provide a non-empty VITE_SLM_HOST so the getter does not return '/slm'
       const originalEnv = import.meta.env.VITE_SLM_HOST;
       import.meta.env.VITE_SLM_HOST = 'slm.example.com';
       const cfg = reloadConfig();
-      const result = cfg.slmUrl;
       import.meta.env.VITE_SLM_HOST = originalEnv;
-      // When vm.slm is empty the getter falls back to '/slm'; only assert
-      // the protocol when the URL is absolute.
-      if (result.startsWith('/')) return;
-      expect(result).toMatch(/^https:\/\//);
-    });
-
-    it('slmAdminUrl starts with https:// when vm.slm is set', () => {
-      setProtocol('https:');
-      const originalEnv = import.meta.env.VITE_SLM_HOST;
-      import.meta.env.VITE_SLM_HOST = 'slm-admin.example.com';
-      const cfg = reloadConfig();
-      const result = cfg.slmAdminUrl;
-      import.meta.env.VITE_SLM_HOST = originalEnv;
-      if (result.startsWith('/')) return;
-      expect(result).toMatch(/^https:\/\//);
+      expect([cfg.slmUrl, cfg.slmAdminUrl, cfg.vm.main]).toEqual(['/slm', '/slm', 'test-host.example.com']);
     });
 
     it('builds no Redis URL: a browser never dials Redis (#19232)', () => {
@@ -439,17 +423,6 @@ describe('SSOT Config runtimeHttpProto() — protocol detection', () => {
       setProtocol('http:');
       const cfg = reloadConfig();
       expect(cfg.vncUrl).toMatch(/^http:\/\//);
-    });
-
-    it('slmAdminUrl starts with http:// when vm.slm is set (fix GH #6837)', () => {
-      setProtocol('http:');
-      const originalEnv = import.meta.env.VITE_SLM_HOST;
-      import.meta.env.VITE_SLM_HOST = 'slm-admin.example.com';
-      const cfg = reloadConfig();
-      const result = cfg.slmAdminUrl;
-      import.meta.env.VITE_SLM_HOST = originalEnv;
-      if (result.startsWith('/')) return;
-      expect(result).toMatch(/^http:\/\//);
     });
   });
 });

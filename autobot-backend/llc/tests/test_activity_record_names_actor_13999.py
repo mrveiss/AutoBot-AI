@@ -289,12 +289,15 @@ async def test_coworking_with_a_service_principal_is_recorded_as_system_not_a_fa
 
     log = MagicMock(record=AsyncMock())
     svc = WorkItemService(activity_log=log)
-    item = MagicMock(co_worker_type=None, co_worker_agent_id=None, co_worker_user_id=None, version=1)
+    company = uuid.uuid4()
+    item = MagicMock(
+        company_id=company, co_worker_type=None, co_worker_agent_id=None, co_worker_user_id=None, version=1
+    )
     await svc.enable_coworking(
         _session_with(item),
         work_item_id=str(uuid.uuid4()),
         co_worker_type="agent",
-        company_id=str(uuid.uuid4()),
+        company_id=str(company),
         co_worker_agent_id=_AGENT,
         actor_id="svc-principal",
         actor_type="agent",

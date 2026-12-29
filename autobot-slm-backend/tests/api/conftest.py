@@ -177,6 +177,20 @@ async def _reconcile_component_default_stub(*args: object, **kwargs: object) -> 
     return None
 
 
+async def _snapshot_component_default_stub(*args: object, **kwargs: object) -> None:
+    """Default "no snapshot" for api.code_sync._snapshot_component, which every resolve takes before its rsync (#24021).
+
+    Same "inner patch wins" contract. A test of the snapshot itself imports the function, which this does not touch.
+    """
+    return None
+
+
+#: Names of api.code_sync that get a stand-in for the call phase.
+_CODE_SYNC_STUBS = {
+    "reconcile_component": _reconcile_component_default_stub,
+    "_snapshot_component": _snapshot_component_default_stub,
+}
+
 #: The real values the call-phase guard replaced, for the teardown-phase repair below.
 _GUARD_ORIGINALS: dict = {}
 
@@ -198,18 +212,17 @@ def pytest_runtest_call(item):
     httpx.AsyncClient = _LiveHealthPollBlocked
     asyncio.create_subprocess_exec = _blocked_subprocess_exec
     code_sync = sys.modules.get("api.code_sync")
-    has_reconcile = code_sync is not None and hasattr(code_sync, "reconcile_component")
-    saved_reconcile = code_sync.reconcile_component if has_reconcile else None
-    if has_reconcile:
-        code_sync.reconcile_component = _reconcile_component_default_stub
-    _GUARD_ORIGINALS.update(client=saved_client, exec=saved_exec, reconcile=saved_reconcile)
+    saved_helpers = {name: getattr(code_sync, name) for name in _CODE_SYNC_STUBS if hasattr(code_sync, name)}
+    for name in saved_helpers:
+        setattr(code_sync, name, _CODE_SYNC_STUBS[name])
+    _GUARD_ORIGINALS.update(client=saved_client, exec=saved_exec, helpers=saved_helpers)
     try:
         yield
     finally:
         httpx.AsyncClient = saved_client
         asyncio.create_subprocess_exec = saved_exec
-        if has_reconcile:
-            code_sync.reconcile_component = saved_reconcile
+        for name, real in saved_helpers.items():
+            setattr(code_sync, name, real)
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -233,6 +246,7 @@ def pytest_runtest_teardown(item):
     if httpx.AsyncClient is _LiveHealthPollBlocked:
         httpx.AsyncClient = _GUARD_ORIGINALS["client"]
     code_sync = sys.modules.get("api.code_sync")
-    if code_sync is not None and getattr(code_sync, "reconcile_component", None) is _reconcile_component_default_stub:
-        code_sync.reconcile_component = _GUARD_ORIGINALS["reconcile"]
+    for name, real in _GUARD_ORIGINALS["helpers"].items():
+        if getattr(code_sync, name, None) is _CODE_SYNC_STUBS[name]:
+            setattr(code_sync, name, real)
     _GUARD_ORIGINALS.clear()

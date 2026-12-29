@@ -463,6 +463,10 @@ def plugin_decision_message(plugin_name: str, enabled: bool, loaded: bool, clean
     verb = "enabled" if enabled else "disabled"
     if enabled and not loaded:
         return f"Plugin {plugin_name} enabled; load it or restart to activate"
+    running = PluginRegistry().get_all_plugins()
+    if enabled and plugin_name in running and not parent_active(running[plugin_name].manifest, running):
+        parent = running[plugin_name].manifest.extends
+        return f"Plugin {plugin_name} enabled; it stays off here until its parent '{parent}' is loaded and enabled"
     message = f"Plugin {plugin_name} {verb}; other workers apply it within {PLUGIN_ENABLE_CACHE_TTL_S:g} seconds"
     if clean:
         return message

@@ -16,6 +16,7 @@ Write guard (GH#8598): Verifies that a sub-company agent does not write
 to a parent company's project collection via ``assert_not_writing_to_ancestor_kb()``.
 """
 
+import asyncio
 import logging
 import os
 import uuid
@@ -25,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from utils.file_types import TEXT_FILE_EXTENSIONS
 
+from ..company_scope import belongs_to_company
 from ..models.work_product import LLCWorkProduct
 from ..storage_root import company_confined_path, llc_local_storage_root
 from .collections import KbCollectionManager, kb_chroma_client, project_collection
@@ -82,6 +84,19 @@ def _contained_storage_path(raw: str, product_id: object, company_id: object) ->
         return None
 
 
+def _read_product_file(raw: str, product_id: Any, company_id: Any) -> Optional[str]:
+    """The text of the file *raw* names, ``None`` if it is refused; checked and read in one go, for a thread (#24064).
+
+    ``open``, by that name: the #17302 tests watch it to see what is read.
+    """
+    contained = _contained_storage_path(raw, product_id, company_id)
+    if contained is None:
+        return None
+    # `contained`, never `raw`: the validated string is the string used (#17302).
+    with open(contained, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
+
+
 def _split_text(text: str) -> List[str]:
     """Split text into overlapping chunks of ~_CHUNK_SIZE characters."""
     if len(text) <= _CHUNK_SIZE:
@@ -118,7 +133,7 @@ class ArtifactIngestor:
         work_product_id: str,
         project_id: Optional[str],
         work_item_identifier: str,
-        company_id: Optional[str] = None,
+        company_id: str,
         completed_at: Optional[Any] = None,
     ) -> bool:
         """Read a work product row, chunk its text, index into project KB.
@@ -132,10 +147,11 @@ class ArtifactIngestor:
             completed_at: When the work item was completed (used as metadata).
 
         Returns:
-            True if indexed successfully; False if skipped (binary/no project).
+            True if indexed successfully; False if skipped (binary/no project/not this company's).
 
         Raises:
-            HTTPException: If requester's company is a child of the project's company (GH#8598).
+            HTTPException: If requester's company is a child of the project's company (GH#8598), or
+                the companies cannot be verified (#24059).
         """
         from sqlalchemy import select
 
@@ -143,7 +159,7 @@ class ArtifactIngestor:
 
         result = await session.execute(select(LLCWorkProduct).where(LLCWorkProduct.id == uuid.UUID(work_product_id)))
         product = result.scalar_one_or_none()
-        if product is None:
+        if not belongs_to_company(product, company_id):  # nor for a caller without a company (#15989)
             logger.warning("ArtifactIngestor: work product %s not found", work_product_id)
             return False
 
@@ -156,21 +172,20 @@ class ArtifactIngestor:
 
         # Guard: verify requester's company does not write to ancestor company's project (GH#8598).
         # Deny-by-default: a missing project is not a bypass — it is a hard stop.
-        if company_id:
-            project_result = await session.execute(select(LLCProject).where(LLCProject.id == uuid.UUID(project_id)))
-            project = project_result.scalar_one_or_none()
-            if not project:
-                logger.warning(
-                    "ArtifactIngestor: project %s not found — denying KB write for company %s",
-                    project_id,
-                    company_id,
-                )
-                return False
-            await assert_not_writing_to_ancestor_kb(
-                requester_org_id=company_id,
-                target_org_id=str(project.company_id),
-                session=session,
+        project_result = await session.execute(select(LLCProject).where(LLCProject.id == uuid.UUID(project_id)))
+        project = project_result.scalar_one_or_none()
+        if not project:
+            logger.warning(
+                "ArtifactIngestor: project %s not found — denying KB write for company %s",
+                project_id,
+                company_id,
             )
+            return False
+        await assert_not_writing_to_ancestor_kb(
+            requester_org_id=company_id,
+            target_org_id=str(project.company_id),
+            session=session,
+        )
 
         text = await self._resolve_text(product)
         if text is None:
@@ -216,7 +231,7 @@ class ArtifactIngestor:
         work_item_id: str,
         project_id: Optional[str],
         work_item_identifier: str,
-        company_id: Optional[str] = None,
+        company_id: str,
         completed_at: Optional[Any] = None,
     ) -> int:
         """Ingest all non-indexed products for a work item (called on done transition).
@@ -286,14 +301,9 @@ class ArtifactIngestor:
                     product.id,
                 )
                 return None
-            contained = _contained_storage_path(product.storage_path, product.id, product.company_id)
-            if contained is None:
-                return None
             try:
-                # `contained`, never `product.storage_path`: the validated
-                # string is the string used (#17302).
-                with open(contained, encoding="utf-8", errors="replace") as fh:
-                    return fh.read()
+                # In a thread: a large file on slow storage held up every user of the backend (#24064).
+                return await asyncio.to_thread(_read_product_file, product.storage_path, product.id, product.company_id)
             except Exception as exc:
                 # Type, not the exception object: an OSError stringifies with
                 # the filename, so `logger.exception` would put the

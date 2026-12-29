@@ -44,7 +44,7 @@ class _FakeKB:
     def get_fact(self, fact_id):
         return {"id": fact_id, "metadata": self.meta.get(fact_id, {})} if fact_id in self.facts else None
 
-    async def store_fact(self, content, metadata=None, fact_id=None):
+    async def store_fact(self, content, metadata=None, fact_id=None, *, near_match=False):
         self.writes += 1
         fid = fact_id or f"random-{self.writes}"
         self.facts[fid], self.meta[fid] = content, dict(metadata or {})

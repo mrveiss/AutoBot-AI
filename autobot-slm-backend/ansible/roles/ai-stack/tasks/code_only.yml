@@ -20,10 +20,16 @@
 # and the AI Stack unit's mandatory EnvironmentFile exists before the unit does.
 - name: "AI Stack | Render the env files from ai-stack.env.j2 (#20724)"
   ansible.builtin.include_tasks: env_files.yml
+  args:
+    apply:
+      tags: [ai, config]
   tags: ['ai', 'config']
 
 - name: "ChromaDB | Read the shared auth token from slm-secrets.env (#12513)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/read_chromadb_auth_token.yml
+  args:
+    apply:
+      tags: [ai, deploy]
   tags: ['ai', 'deploy']
 
 - name: "ChromaDB | Adopt the SLM-managed auth token when present (#12513)"
@@ -39,6 +45,9 @@
 # holds on the provisioning path too, not just on the updater's code_only path.
 - name: "ChromaDB | Render the server-authn env file the unit reads (#12513)"
   ansible.builtin.include_tasks: ../../../_shared/tasks/write_chromadb_authn_env.yml
+  args:
+    apply:
+      tags: [ai, deploy]
   tags: ['ai', 'deploy']
 
 - name: Deploy ChromaDB systemd service

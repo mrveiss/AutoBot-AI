@@ -10,7 +10,7 @@ the issue says, and what merged code actually contains.
 
 from __future__ import annotations
 
-import subprocess  # nosec B404 -- fixed argv, no shell; one positive control
+import subprocess  # nosec B404  # fixed argv, no shell; one positive control
 
 import pytest
 
@@ -143,7 +143,7 @@ class TestTerms:
 
 
 def _has_ref(ref: str = "origin/main") -> bool:
-    result = subprocess.run(  # nosec B603 B607 -- fixed argv, no shell
+    result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
         ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
         capture_output=True,
         text=True,

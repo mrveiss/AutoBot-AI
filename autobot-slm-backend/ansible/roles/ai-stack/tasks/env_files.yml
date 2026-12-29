@@ -221,6 +221,19 @@
     app_log_dir_group: "{{ ai_group }}"
   tags: ['ai', 'config']
 
+- name: "AI Stack | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+    apply:
+      tags: ['ai', 'config']
+  vars:
+    redis_address_for: AI Stack
+    redis_address_var: ai_redis_host
+    redis_address_files:
+      - /etc/autobot/autobot-ai-stack.env
+      - "{{ ai_install_dir }}/.env"
+  tags: ['ai', 'config']
+
 - name: "AI Stack | Deploy /etc/autobot/autobot-ai-stack.env"
   ansible.builtin.template:
     src: ai-stack.env.j2
@@ -231,6 +244,7 @@
   become: true
   diff: false  # the env carries secrets (#20941)
   notify: restart ai-stack
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['ai', 'config']
 
 - name: "AI Stack | Deploy the install-dir .env"
@@ -243,4 +257,5 @@
   become: true
   diff: false  # the env carries secrets (#20941)
   notify: restart ai-stack
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
   tags: ['ai', 'config']

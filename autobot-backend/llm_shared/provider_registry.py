@@ -190,6 +190,8 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         except Exception as exc:
             logger.warning("Health check for %s raised: %s", name, exc)
             available = False
+        if self._providers.get(name) is not provider:  # removed or replaced meanwhile: the answer is about neither
+            return False
         # #11498: is_available() is a cheap ping that can pass while completions
         # consistently fail. If this provider's completion breaker is OPEN and
         # still cooling, treat it as unavailable so selection routes to the
@@ -315,7 +317,8 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         if not await self._check_health_cached(name):
             logger.warning("Provider %s is unavailable", name)
             return None
-        return provider
+        # Its package may have been disabled or unloaded, or the name registered anew, during the check above.
+        return provider if self._providers.get(name) is provider and not self.held_reason(name) else None
 
     @staticmethod
     async def _screen_candidates(candidates: List[str], model_name: str | None) -> tuple[List[str], set[str], bool]:

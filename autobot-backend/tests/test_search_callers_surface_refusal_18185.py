@@ -28,10 +28,10 @@ async def test_vector_search_engine_npu_backend_raises_not_empty():
     from knowledge.vector_search_engine import _NPUBackend
 
     backend = _NPUBackend()
-    backend._engine = MagicMock(search=AsyncMock(return_value=([], REFUSED)))
+    backend._engine = MagicMock(search_store=AsyncMock(return_value=([], REFUSED)))
     with pytest.raises(EmbeddingUnavailableError):
         await backend.search("q", 5, None)
-    backend._engine = MagicMock(search=AsyncMock(return_value=([], OK)))
+    backend._engine = MagicMock(search_store=AsyncMock(return_value=([], OK)))
     assert await backend.search("q", 5, None) == []  # a genuine no-match stays empty
 
 
@@ -85,7 +85,7 @@ async def test_code_search_route_is_a_503_with_the_reason_and_a_400_stays_a_400(
     allowed = AsyncMock()  # the caller may read the source: this test is about the refusal, not the access gate
     with patch.object(mod, "authorize_source_access", allowed), patch.object(mod, "search_codebase", refused):
         with pytest.raises(HTTPException) as exc:
-            await mod.search_code(CodeSearchRequest(query="q", source_id="src"), {})
+            await mod.search_code(CodeSearchRequest(query="q", source_id="src"), {"user_id": "u1"})
     assert exc.value.status_code == 503 and "refused, why" in exc.value.detail
     with patch.object(mod, "authorize_source_access", allowed), pytest.raises(HTTPException) as exc:
         await mod.search_code(CodeSearchRequest(query="q", source_id="src", search_type="nope"), {})
@@ -107,7 +107,7 @@ async def test_natural_language_search_route_is_a_503_with_the_reason():
     with patch.object(mod, "authorize_source_access", allowed), patch.object(code_search, "search_codebase", refused):
         with pytest.raises(HTTPException) as exc:
             await mod.natural_language_search(
-                NLSearchRequest(query="where is auth", include_explanations=False), "src", {}
+                NLSearchRequest(query="where is auth", include_explanations=False), "src", {"user_id": "u1"}
             )
     assert exc.value.status_code == 503 and "refused, why" in exc.value.detail
 
@@ -136,7 +136,7 @@ async def test_connectivity_test_reports_failed_not_success():
         npu_worker_url="u", _test_npu_connectivity=AsyncMock(), search=AsyncMock(return_value=([], REFUSED))
     )
     with patch.object(mod, "get_npu_search_engine", AsyncMock(return_value=engine)):
-        out = await mod.test_npu_connectivity()
+        out = await mod.test_npu_connectivity({"user_id": "u1"})
     assert out["connectivity"] == "failed"
     assert out["fallback_available"] is False and out["error"] == mod.REFUSED_SEARCH_ERROR
     assert REFUSED.error not in out["error"]  # the internal reason stays in the log, not the response

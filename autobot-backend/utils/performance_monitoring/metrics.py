@@ -15,6 +15,7 @@ Contains dataclasses for performance metrics:
 Extracted from performance_monitor.py as part of Issue #381 refactoring.
 """
 
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
 
@@ -54,20 +55,20 @@ class GPUMetrics:
 
 @dataclass
 class NPUMetrics:
-    """Intel NPU acceleration metrics."""
+    """Intel NPU acceleration metrics; None is a figure the worker did not report (#24111)."""
 
     timestamp: float
     hardware_detected: bool
     driver_available: bool
     openvino_support: bool
-    utilization_percent: float
-    inference_count: int
-    average_inference_time_ms: float
-    model_cache_hits: int
-    model_cache_misses: int
-    thermal_state: str  # "normal", "throttling", "critical"
-    power_efficiency_rating: float  # 0-100
-    acceleration_ratio: float  # NPU vs CPU speedup
+    utilization_percent: float | None
+    inference_count: int | None
+    average_inference_time_ms: float | None
+    model_cache_hits: int | None
+    model_cache_misses: int | None
+    thermal_state: str | None  # "normal", "throttling", "critical"
+    power_efficiency_rating: float | None  # 0-100
+    acceleration_ratio: float | None  # NPU vs CPU speedup
     wsl_limitation: bool = False
 
     def to_query_dict(self) -> Dict[str, Any]:
@@ -159,6 +160,35 @@ class SystemPerformanceMetrics:
             "cpu_load_1m": self.cpu_load_1m,
             "network_latency_ms": self.network_latency_ms,
         }
+
+    @classmethod
+    def empty(cls) -> "SystemPerformanceMetrics":
+        """All-zero metrics stamped now, the fallback when collection fails (#620)."""
+        return cls(
+            timestamp=time.time(),
+            cpu_usage_percent=0,
+            cpu_cores_physical=0,
+            cpu_cores_logical=0,
+            cpu_frequency_mhz=0,
+            cpu_load_1m=0,
+            cpu_load_5m=0,
+            cpu_load_15m=0,
+            memory_total_gb=0,
+            memory_used_gb=0,
+            memory_available_gb=0,
+            memory_usage_percent=0,
+            swap_usage_percent=0,
+            disk_read_mb_s=0,
+            disk_write_mb_s=0,
+            disk_usage_percent=0,
+            disk_queue_depth=0,
+            network_upload_mb_s=0,
+            network_download_mb_s=0,
+            network_latency_ms=0,
+            network_packet_loss_percent=0,
+            autobot_memory_usage_mb=0,
+            autobot_cpu_usage_percent=0,
+        )
 
 
 @dataclass

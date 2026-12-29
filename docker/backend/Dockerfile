@@ -113,7 +113,7 @@ ARG AUTOBOT_MEDIA_WORK_DIR=/app/media-work
 # breaking LLC dispatch.
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
     curl ca-certificates \
-    ffmpeg libsndfile1 \
+    ffmpeg libsndfile1 tesseract-ocr \
     libjpeg62-turbo libwebp7 libwebpdemux2 libwebpmux3 libtiff6 libfreetype6 liblcms2-2 libopenjp2-7 \
     && install -m 0755 -d /etc/apt/keyrings \
     # gh — official GitHub signed apt repo
@@ -167,6 +167,9 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 RUN mkdir -p /app/data /app/logs /app/huggingface /app/config "${AUTOBOT_MEDIA_WORK_DIR}" /app/autobot-backend/data /opt/autobot/data \
     # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
     && mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}" \
+    # #23815: the saved worker list lives in the /app/config volume; one from the build context is the entrypoint's seed
+    && if [ -f /app/autobot-backend/config/npu_workers.yaml ]; then mv /app/autobot-backend/config/npu_workers.yaml /app/npu_workers.seed.yaml; fi \
+    && ln -s /app/config/npu_workers.yaml /app/autobot-backend/config/npu_workers.yaml \
     && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}" "${AUTOBOT_MEDIA_WORK_DIR}"
 
 # Symlink for legacy import compatibility (database only)

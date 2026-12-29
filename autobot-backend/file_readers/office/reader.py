@@ -23,11 +23,9 @@ from media.document.zip_formats import SUFFIX_BY_FORMAT
 
 logger = get_logger(__name__)
 
-
-# : The third-party module each office format's parser imports. Checked before : delegating so a missing library stays
-# a DEPENDENCY error: the shared sync : parser catches every exception per candidate and reports one "extraction :
-# failed" string, which would otherwise report a deployment gap as a bad : document -- the exact conflation the
-# pipeline's two error paths exist to : prevent (#13895, and the comment on DocumentDependencyError above).
+#: The third-party module each office format's parser imports. Checked before the parser is called, so a missing
+#: library stays a DEPENDENCY error: the shared parser catches every exception and reports one "extraction failed"
+#: text, which would report a deployment gap as a bad document (#13895, and DocumentDependencyError).
 _OFFICE_PARSER_MODULE = {
     "xlsx": "openpyxl",
     "pptx": "pptx",

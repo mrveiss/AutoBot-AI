@@ -3,13 +3,15 @@
 """#23906: a shutdown that cancels an upload during its insert removes the file only when no row names it."""
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from initialization import lifespan_shutdown
-from transcriber import upload_store
+from media.audio.container import ContainerMismatchError
+from transcriber import handover_run, upload_store
 
 
 @pytest.mark.asyncio
@@ -70,6 +72,39 @@ async def test_a_shutdown_waits_until_a_cancelled_upload_is_queued(tmp_path):
     go_on.set()
     await asyncio.wait_for(upload_store.finish_uploads(), 5)
     start.assert_awaited_once_with(7)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_request_cancelled_during_the_check_still_ends_as_the_check_says(tmp_path, refused):
+    chunks, checking, go_on = [b"", b"audio"], asyncio.Event(), threading.Event()
+    loop, insert, start = asyncio.get_running_loop(), AsyncMock(return_value=7), AsyncMock()
+
+    async def read(_size):
+        return chunks.pop()
+
+    def check(_path):
+        loop.call_soon_threadsafe(checking.set)
+        assert go_on.wait(5)
+        if refused:
+            raise ContainerMismatchError("not audio")
+
+    dest = tmp_path / "a.wav"
+    upload = asyncio.ensure_future(
+        upload_store.store_upload(
+            read, dest, insert, start, named=AsyncMock(), max_bytes=100, chunk_bytes=10, check=check
+        )
+    )
+    await asyncio.wait_for(checking.wait(), 5)
+    upload.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await upload
+    removed = await asyncio.to_thread(handover_run._remove_if_left, handover_run.part_path(dest))
+    go_on.set()
+    await asyncio.wait_for(upload_store.finish_uploads(), 5)
+    assert not removed, "another process that starts now must see the file is still in use"
+    assert [path.name for path in tmp_path.iterdir()] == ([] if refused else ["a.wav"])
+    assert insert.await_count == start.await_count == (0 if refused else 1)
 
 
 @pytest.mark.asyncio

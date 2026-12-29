@@ -50,8 +50,9 @@ function onClick(): void {
 
 <style scoped>
 [data-slot="chip"] {
-  --aui-chip-pad-y: var(--aui-space-1);
-  --aui-chip-pad-x: var(--aui-space-3);
+  /* multiples of the density unit, so the chip follows the layout density */
+  --aui-chip-pad-y: var(--aui-density-unit);
+  --aui-chip-pad-x: calc(var(--aui-density-unit) * 3);
   display: inline-flex;
   align-items: center;
   gap: var(--aui-space-1);
@@ -88,15 +89,9 @@ function onClick(): void {
 
 /* ---- sizes ---- */
 .aui-chip--sm {
-  --aui-chip-pad-y: 0.125rem;
-  --aui-chip-pad-x: var(--aui-space-2);
+  --aui-chip-pad-y: calc(var(--aui-density-unit) * 0.5);
+  --aui-chip-pad-x: calc(var(--aui-density-unit) * 2);
   font-size: var(--aui-text-xs);
-}
-
-/* Compact layout density tightens the chip; the attribute is set by the app shell. */
-:where([data-layout-density='compact']) [data-slot="chip"] {
-  --aui-chip-pad-y: 0.125rem;
-  --aui-chip-pad-x: var(--aui-space-2);
 }
 
 /* ---- pressed: a surface fill, an accent border and full-strength text ---- */

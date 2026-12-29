@@ -12,7 +12,6 @@ and approval workflows.
 from __future__ import annotations
 
 import asyncio
-import html
 import inspect
 import json
 import re
@@ -69,7 +68,7 @@ from chat_workflow.module_tool_handler import ModuleToolMixin
 from chat_workflow.step_evidence import begin_step
 from chat_workflow.step_outcome import exit_code_field
 from chat_workflow.tool_call_args import parse_tool_args
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
+from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, decode_reply
 from chat_workflow.tool_dispatch_guards import (
     COMMAND_APPROVED_KEY,
     COMMAND_FORCE_APPROVAL_KEY,
@@ -86,7 +85,7 @@ from chat_workflow.tool_dispatch_guards import (
     module_tool_schemas,
     unknown_tool_error,
 )
-from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
+from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, note_refused, permission_denial
 from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
 from chat_workflow.web_search_results import (
     cap_entries,
@@ -964,7 +963,7 @@ async def _try_mcp_dispatch(
 
     cancellation_message = await _run_before_tool_execute_hook(tool_name, tool, arguments, role, session_id)
     if cancellation_message is not None:
-        return cancellation_message
+        return await note_refused(cancellation_message, tool, ctx, session_id)
 
     try:
         mcp_result = await dispatch_bridge_call(dispatcher, tool_name, arguments, role, ctx, session_id, call)
@@ -1190,7 +1189,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             "[_parse_tool_calls] Searching for TOOL_CALL markers in text of length %d",
             len(text),
         )
-        text = html.unescape(text)
+        text = decode_reply(text)
         has_tool_call, has_planning = self._detect_tool_call_markers(text)
 
         if self._should_defer_for_planning(is_first_iteration, has_planning, has_tool_call):

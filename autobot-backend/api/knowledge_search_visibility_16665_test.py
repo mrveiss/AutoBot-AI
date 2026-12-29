@@ -93,6 +93,70 @@ async def test_search_lets_an_admin_read_another_users_private_fact():
     assert result["total_results"] == 1
 
 
+def _grouped_answer() -> dict:
+    """What the knowledge base's own response builder answers: two topics, and one fact outside them."""
+    from knowledge.search_components.response_builder import ResponseBuilder
+
+    def fact(fact_id: str, owner: str, content: str, score: float) -> dict:
+        return {
+            "id": fact_id,
+            "content": content,
+            "score": score,
+            "metadata": {"owner_id": owner, "visibility": "private"},
+        }
+
+    hits = [
+        fact("mine-1", "u1", "firewall one", 0.6),
+        fact("mine-2", "u1", "firewall two", 0.4),
+        fact("hidden-1", "u99", "firewall hidden", 0.9),
+        fact("hidden-2", "u99", "docker hidden", 0.9),
+        fact("hidden-3", "u99", "docker hidden twice", 0.9),
+        fact("hidden-4", "u99", "plain hidden", 0.9),
+        fact("mine-3", "u1", "plain", 0.5),
+    ]
+    builder = ResponseBuilder()
+    clusters, rest = builder.cluster_search_results(hits, True, 0, 10)
+    assert {c["result_count"] for c in clusters} == {3, 2} and len(rest) == 2, "the answer must hold groups to check"
+    return builder.build_response(
+        hits, rest, clusters, "test", "hybrid", None, 0.0, False, False, False, True, 1, 1, 0, 10
+    )
+
+
+async def _grouped_search(role: str) -> tuple[dict, MagicMock]:
+    from api.knowledge_search import search
+    from api.schemas_knowledge import SearchRequest
+
+    kb = _make_kb(_grouped_answer())
+    kb.ownership_manager.check_access = AsyncMock(side_effect=kb.ownership_manager.check_access)
+    with (
+        patch("api.knowledge_search.get_or_create_knowledge_base", new=AsyncMock(return_value=kb)),
+        patch("services.audit_logger.audit_log", new=AsyncMock(return_value=True)),
+    ):
+        request = SearchRequest(query="test", enable_clustering=True)
+        return await search(request, _make_request(), current_user=_current_user("u1", role=role)), kb
+
+
+@pytest.mark.asyncio
+async def test_grouped_results_follow_the_same_rules_as_the_plain_list():
+    result, kb = await _grouped_search("user")
+
+    assert "hidden" not in str(result)
+    assert [r["id"] for r in result["results"]] == ["mine-3"]
+    [group] = result["clusters"]
+    assert [r["id"] for r in group["results"]] == ["mine-1", "mine-2"]
+    assert group["result_count"] == 2 and group["avg_score"] == pytest.approx(0.5)
+    assert (result["total_count"], result["unclustered_count"], result["total_results"]) == (3, 1, 1)
+    assert kb.ownership_manager.check_access.await_count == 7, "each hit is checked once"
+
+
+@pytest.mark.asyncio
+async def test_an_admin_read_keeps_every_group_and_count():
+    result, _kb = await _grouped_search("admin")
+
+    assert sorted(c["result_count"] for c in result["clusters"]) == [2, 3]
+    assert (result["total_count"], result["unclustered_count"], result["total_results"]) == (7, 2, 2)
+
+
 def _quarantine_kb(gated: bool) -> QuarantineGatedKB:
     kb = QuarantineGatedKB(dict_results=True, only_quarantined=True)
     kb.initialized = True

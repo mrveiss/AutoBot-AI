@@ -19,10 +19,10 @@ feature flag (default off until validated in staging).
 from __future__ import annotations
 
 import logging
-import os
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, FrozenSet, List, Optional
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.model_taxonomy import ArchitectureFamily, UnsupportedArchitectureError
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ def is_npu_ssm_enabled() -> bool:
     Reads the NPU_SSM_ENABLED env var at call time so tests can patch it
     without re-importing the module.  Default is off (False).
     """
-    return os.environ.get("NPU_SSM_ENABLED", "").lower() in ("1", "true", "yes")
+    return env_flag("NPU_SSM_ENABLED")
 
 
 def _get_supported_families() -> FrozenSet[str]:

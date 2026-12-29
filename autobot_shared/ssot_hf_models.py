@@ -14,6 +14,8 @@ configured size (``whisper_size``) live here too, so no caller restates them (#1
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 #: Speech-to-text, loaded by ``autobot-backend/media/audio/pipeline.py``.
 SPEECH_TO_TEXT_MODEL = "openai/whisper-base"
 
@@ -24,6 +26,38 @@ RECORDED_SPEECH_MODELS: dict[str, int] = {
     "openai/whisper-small": 2500,
     "openai/whisper-large-v3-turbo": 7000,
 }
+
+
+@dataclass(frozen=True)
+class LanguageSpeechModel:
+    """The speech model of one language, and the free memory in MB asked for before loading it."""
+
+    model_id: str
+    min_free_gpu_mb: int
+    min_free_host_mb: int
+
+
+#: Languages (ISO 639-1) transcribed by a model of their own when it is installed and fits (#20110); the one place
+#: that choice is made. Such a model is loaded only from the local cache, never downloaded on demand. Each id is
+#: pinned in ``pinned_model_registry``. The memory figures are estimates, not measurements;
+#: AUTOBOT_STT_LANGUAGE_MODEL_MIN_FREE_MB overrides them.
+LANGUAGE_SPEECH_MODELS: dict[str, LanguageSpeechModel] = {
+    "lv": LanguageSpeechModel("AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19", 6000, 10000),
+}
+#: Other codes such a language arrives as (ISO 639-2).
+_LANGUAGE_ALIASES: dict[str, str] = {"lat": "lv", "lav": "lv"}
+
+
+def language_speech_model(language: str | None) -> LanguageSpeechModel | None:
+    """The model of *language* (``lv``, ``lv-LV``, ``lat``), or None when it has none."""
+    code = (language or "").strip().lower().split("-")[0]
+    return LANGUAGE_SPEECH_MODELS.get(_LANGUAGE_ALIASES.get(code, code))
+
+
+def is_language_speech_model(model_id: str) -> bool:
+    return any(model.model_id == model_id for model in LANGUAGE_SPEECH_MODELS.values())
+
+
 #: The Whisper size that model is (``openai/whisper-base`` -> ``base``): the default size every caller offers (#18477).
 SPEECH_TO_TEXT_SIZE = SPEECH_TO_TEXT_MODEL.rsplit("whisper-", 1)[-1]
 #: Every model name openai-whisper's ``load_model`` resolves by name (``whisper.available_models()``). A configured

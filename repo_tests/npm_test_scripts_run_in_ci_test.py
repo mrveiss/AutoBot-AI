@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
@@ -54,7 +53,8 @@ from repo_tests.npm_test_scripts_allowlist import (
     UNINVOKED_TEST_SCRIPTS,
 )
 
-from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root, scrubbed_git_env
+from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root
+from tools.lint._scan_helpers import tracked_paths
 
 #: A script name this repository treats as a test runner: `test` or `test:*`.
 TEST_SCRIPT_NAME = re.compile(r"^test(?::|$)")
@@ -137,14 +137,7 @@ def repo_root() -> Path:
 
 def tracked_package_files(root: Path) -> list[Path]:
     """Tracked `package.json` files, vendored trees excluded."""
-    out = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "*package.json"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout.split()
-    return [root / rel for rel in out if "node_modules" not in rel]
+    return [root / rel for rel in tracked_paths(root, "*package.json") if "node_modules" not in rel]
 
 
 def delegates(body: str) -> set[str]:

@@ -11,7 +11,7 @@ from typing import Dict
 
 from autobot_shared.file_types_contract import FileType
 from media.document.extraction import ExtractedDocument, extract_pdf
-from media.document.provenance import render_text_and_tables
+from media.document.ingest_text import render_text_and_tables
 
 
 def read_pdf_type(raw: bytes, filename: str) -> ExtractedDocument:

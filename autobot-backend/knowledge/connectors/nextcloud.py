@@ -45,9 +45,9 @@ from knowledge.connectors.models import (
     ConnectorConfig,
     ContentResult,
     SourceInfo,
+    SourceSkipped,
 )
 from knowledge.connectors.registry import ConnectorRegistry
-from knowledge.connectors.source_checks import SourceSkipped
 from media.document.extraction import DocumentExtractionError
 
 logger = get_logger(__name__)
@@ -219,10 +219,8 @@ class NextcloudConnector(AbstractConnector):
                     if content is None:
                         return None
 
-                    await self._store_ts(
-                        source_id,
-                        resp.headers.get("Last-Modified", ""),
-                    )
+                    if modified := resp.headers.get("Last-Modified", ""):  # in the form detect_changes compares
+                        await self._store_ts(source_id, self._parse_http_date(modified).isoformat())
 
                     return ContentResult(
                         source_id=source_id,
@@ -257,6 +255,7 @@ class NextcloudConnector(AbstractConnector):
                         change_type="added",
                         timestamp=src.last_modified,
                         details={"path": src.path},
+                        version=current_ts,
                     )
                 )
             elif stored_ts != current_ts:
@@ -267,6 +266,7 @@ class NextcloudConnector(AbstractConnector):
                         change_type="modified",
                         timestamp=src.last_modified,
                         details={"path": src.path},
+                        version=current_ts,
                     )
                 )
 

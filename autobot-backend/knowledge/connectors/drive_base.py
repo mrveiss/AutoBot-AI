@@ -17,6 +17,7 @@ A provider answers how to ask (``_file_metadata``, ``_file_text``), where its
 metadata keeps the date and link, and which readers it has (``_readers``).
 """
 
+import asyncio
 from typing import Any, Callable, Dict, List
 
 from autobot_shared.auth import BearerAuth
@@ -24,8 +25,7 @@ from autobot_shared.secret_redaction import redact_content
 from file_type_registry import file_types
 from knowledge.connectors.base import AbstractConnector
 from knowledge.connectors.content_extraction import extract_typed_text
-from knowledge.connectors.models import ConnectorConfig, ContentResult, SourceInfo
-from knowledge.connectors.source_checks import SourceSkipped
+from knowledge.connectors.models import ConnectorConfig, ContentResult, SourceInfo, SourceSkipped
 from media.document.extraction import DocumentExtractionError
 
 _DEFAULT_MAX_CONCURRENCY = 4
@@ -164,7 +164,8 @@ class DriveConnector(AbstractConnector):
             return None
         file_name = file_meta.get("name", "")
         await self._skip_if_unavailable(file_name, file_id, extension)  # closed while downloading (#23845)
-        return self._read_by_type(answer.get("content", b""), file_meta, file_id, extension)
+        content_bytes = answer.get("content", b"")
+        return await asyncio.to_thread(self._read_by_type, content_bytes, file_meta, file_id, extension)
 
     def _read_by_type(self, content_bytes: bytes, file_meta: Dict, file_id: str, extension: str) -> str | None:
         """What to ingest of downloaded bytes, as ``_indexable`` gives it."""

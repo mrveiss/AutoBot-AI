@@ -313,10 +313,12 @@ async def test_deleting_an_organisation_nulls_org_id_and_the_chain_still_verifie
 
 
 def _service(session):
-    """The part of a service the shared ``_audit_log`` methods read: its session and caller context."""
+    """The part of a service the shared ``_audit_log`` methods read: its session, caller context and user model."""
     from types import SimpleNamespace
 
-    return SimpleNamespace(session=session, context=SimpleNamespace(user_id=None, org_id=None))
+    from user_management.models import User
+
+    return SimpleNamespace(session=session, context=SimpleNamespace(user_id=None, org_id=None), user_model=User)
 
 
 async def _identity_writer(cls_path: str, sessions) -> None:
@@ -438,3 +440,111 @@ async def test_a_row_moved_below_one_is_reported_on_postgres(migrated) -> None:
     await _chained(sessions, 3)
     await _exec(sessions, "UPDATE audit_logs SET chain_seq = 0 WHERE chain_seq = 3")
     assert ("modified_row", 0) in _found(await _verify())
+
+
+@pytest.fixture
+async def published(migrated, monkeypatch):
+    """The chain on PostgreSQL with its state in a Redis stand-in; a failure event is written as a real row."""
+    from unittest.mock import AsyncMock
+
+    import fakeredis
+
+    from services.audit import audit, chain_head, db_guard
+
+    sessions, _ = migrated
+    monkeypatch.setattr(db_guard, "db_session_context", sessions.begin)
+
+    async def _write_row(event) -> bool:
+        await _insert(sessions, action=event.action, actor=event.actor_id, details=event.metadata)
+        return True
+
+    client = fakeredis.FakeAsyncRedis()
+    events = AsyncMock(side_effect=_write_row)
+    monkeypatch.setattr(chain_head, "get_async_redis_client", AsyncMock(return_value=client))
+    monkeypatch.setattr(audit, "record", events)
+    yield sessions, events
+    await client.aclose()
+
+
+async def test_deleting_the_last_row_is_reported_as_a_truncated_tail(published) -> None:
+    from services.audit import chain_watch
+
+    sessions, events = published
+    await _insert(sessions, 5)
+    assert (await chain_watch.verify_scheduled()).ok
+    await _exec(sessions, "DELETE FROM audit_logs WHERE chain_seq = 5")
+    assert _found(await chain_watch.verify_scheduled()) == {("truncated_tail", 5)}
+    events.assert_awaited_once()
+    assert await _scalar(sessions, "SELECT max(chain_seq) FROM audit_logs") == 5, "the event reuses the number"
+    assert _found(await chain_watch.verify_scheduled()) == {("truncated_tail", 5)}
+
+
+async def test_a_tail_replaced_by_later_writes_is_reported_when_the_head_is_published(published) -> None:
+    """The writer numbers from the tail, so new rows reuse the removed numbers and the chain itself verifies."""
+    from services.audit import chain_watch
+
+    sessions, events = published
+    await _insert(sessions, 5)
+    assert (await chain_watch.verify_scheduled()).ok
+    await _exec(sessions, "DELETE FROM audit_logs WHERE chain_seq = 5")
+    await _insert(sessions, 2)
+    await chain_watch.publish_head()
+    events.assert_awaited_once()
+    assert (await chain_watch.last_result())["finding_counts"] == {"replaced_head": 1}
+    assert _found(await chain_watch.verify_scheduled()) == {("replaced_head", 5)}
+    assert (await chain_watch.verify_scheduled()).from_seq > 1, "a break on record leaves the checkpoint in use"
+
+
+async def test_a_break_is_read_back_from_its_failure_event_when_redis_is_emptied(published) -> None:
+    from services.audit import chain_head, chain_watch, integrity
+
+    sessions, _ = published
+    await _insert(sessions, 5)
+    await chain_watch.verify_scheduled()
+    assert await integrity.recorded_breaks() == ()
+    await _exec(sessions, "DELETE FROM audit_logs WHERE chain_seq = 5")
+    await chain_watch.publish_head()
+    assert await integrity.new_failure_after(4) and not await integrity.new_failure_after(5)
+    await (await chain_head.get_async_redis_client()).flushall()
+    assert _found(await chain_watch.verify_scheduled()) == {("truncated_tail", 5)}
+
+
+async def test_the_scheduled_run_resumes_and_a_row_committed_after_the_state_was_read_is_not_a_fault(
+    published, monkeypatch
+) -> None:
+    from services.audit import chain_head, chain_watch
+
+    sessions, _ = published
+    await _insert(sessions, 3)
+    assert (await chain_watch.verify_scheduled()).rows_checked == 3
+    real = chain_head.read_published
+
+    async def _read_then_commit():
+        read = await real()
+        await _insert(sessions)
+        return read
+
+    monkeypatch.setattr(chain_head, "read_published", _read_then_commit)
+    report = await chain_watch.verify_scheduled()
+    assert report.ok and report.from_seq == 4 and report.rows_checked == 1 and report.tail_check == "matched"
+
+
+async def test_an_admin_chat_delete_is_on_the_chain_and_an_edit_of_its_record_is_found(migrated, monkeypatch) -> None:
+    """#21988: the rows go through the canonical durable write, so the chain covers them like any other."""
+    from services.audit import store
+    from services.audit.outcome import SUCCESS, record_control_attempt, record_control_outcome
+
+    sessions, _ = migrated
+
+    @contextlib.asynccontextmanager
+    async def _committing():
+        async with sessions.begin() as session:
+            yield session
+
+    monkeypatch.setattr(store, "db_session_context", _committing)
+    attempt = await record_control_attempt("session.delete", user_id="admin-1", resource="c1", details={"owner": "bob"})
+    assert attempt is not None and await record_control_outcome(attempt, SUCCESS, details={"files_deleted": ["c1"]})
+    report = await _verify()
+    assert report.ok and report.rows_checked == 2
+    await _exec(sessions, "UPDATE audit_logs SET actor = 'someone-else' WHERE chain_seq = 1")
+    assert _found(await _verify()) == {("modified_row", 1)}

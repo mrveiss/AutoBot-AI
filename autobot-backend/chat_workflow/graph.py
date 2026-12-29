@@ -29,6 +29,7 @@ from typing import Any, Dict, List
 from langchain_core.runnables import RunnableConfig
 
 import chat_workflow.limits as limits
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
@@ -65,6 +66,7 @@ from chat_workflow.tool_call_loop import (
 )
 from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
+from chat_workflow.typed_values import mask_replies
 from chat_workflow.verifier_flag import needs_card
 from services.llm_default_route import ProviderTurnRefused, refused_turn
 
@@ -852,11 +854,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         user_query = state["user_message"]
         try:
             # Allow extensions to inspect/modify the query
-            user_query = await _emit_before_rag_query(
-                user_query,
-                state.get("session_id") or "",
-                {},
-            )
+            user_query = await _emit_before_rag_query(user_query, state.get("session_id") or "", {})
         except Exception as hook_exc:  # noqa: BLE001
             logger.debug("BEFORE_RAG_QUERY hook failed (non-fatal): %s", hook_exc)
 
@@ -884,7 +882,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
         }
     except Exception as exc:
         logger.warning("Agentic search failed (non-fatal): %s", exc)
-        return {"agentic_context": "", "agentic_search_queries": []}
+        return {"agentic_context": failed_search_note(exc), "agentic_search_queries": []}
 
 
 async def _persist_error_turn(manager, state: ChatState) -> None:
@@ -969,9 +967,8 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
 
     manager = config["configurable"]["manager"]
     session_id = state.get("session_id", "")
-    all_llm_responses = [filter_internal_prompts(r) for r in state.get("all_llm_responses", [])]  # #23893
-    # Review B3: ``all_llm_responses`` carries "" for an iteration with no prose; drop the blanks here or a stray
-    # "\n\n" reaches conversation_history (the NEXT turn's LLM context), the transcript and the response hooks.
+    all_llm_responses = mask_replies([filter_internal_prompts(r) for r in state.get("all_llm_responses", [])])  # #24000
+    # Review B3: blanks from iterations with no prose are dropped, or a stray "\n\n" reaches history and hooks.
     combined_response = "\n\n".join(r for r in all_llm_responses if r)
 
     await _emit_loop_complete(state.get("iteration_count", 0), combined_response, session_id)

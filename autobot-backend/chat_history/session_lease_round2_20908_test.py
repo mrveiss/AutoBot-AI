@@ -257,7 +257,8 @@ async def test_a_save_drops_what_the_route_deduplicated_but_keeps_a_concurrent_a
 async def test_the_delete_route_reports_a_file_the_manager_could_not_remove(tmp_path, monkeypatch):
     from unittest.mock import AsyncMock, MagicMock
 
-    from api import data_storage
+    from api import conversation_delete_audit, data_storage
+    from tests.helpers._audit_double import AuditDouble
 
     chats = tmp_path / "chats"
     chats.mkdir()
@@ -267,13 +268,19 @@ async def test_the_delete_route_reports_a_file_the_manager_could_not_remove(tmp_
         def chats_directory(self):
             return str(chats)
 
+        async def get_session_owner(self, session_id):
+            return None
+
         async def delete_session(self, session_id):
             return False
 
     monkeypatch.setattr(data_storage, "get_chat_history_manager", lambda request: _Refusing())
     nothing = MemoryCleanupResult().model_dump()  # #23894: the memory stores are tested apart
     monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock(return_value=nothing))
-    result = await data_storage.delete_conversation("x1", MagicMock(), None)
+    monkeypatch.setattr(conversation_delete_audit, "request_actor", AsyncMock(return_value="admin-1"))
+    monkeypatch.setattr(conversation_delete_audit, "_mark_attachments", AsyncMock(return_value=[]))
+    with AuditDouble().patch():
+        result = await data_storage.delete_conversation("x1", MagicMock(), None)
     assert result["success"] is False and result["errors"] == ["Error deleting chat file", CHAT_KEPT]
 
 

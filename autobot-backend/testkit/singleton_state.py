@@ -16,13 +16,14 @@ then returns ``None`` and every RAG cache tier is skipped for every later test i
 from __future__ import annotations
 
 import sys
+from typing import Any
 
 import pytest
 
 
 def _reset_feature_flags() -> None:
     """Drop the singleton and empty its cache. A no-op until a test has imported the module."""
-    module = sys.modules.get("services.feature_flags")
+    module: Any = sys.modules.get("services.feature_flags")
     if module is None:
         return
     flags = getattr(module, "_feature_flags", None)
@@ -33,7 +34,7 @@ def _reset_feature_flags() -> None:
 
 def _reset_retrieval_invalidation() -> None:
     """Clear the failed-bump marker, its generation and the retry guard. A no-op until a test imports the module."""
-    module = sys.modules.get("knowledge.retrieval_invalidation")
+    module: Any = sys.modules.get("knowledge.retrieval_invalidation")
     if module is None:
         return
     module._pending, module._failures = False, 0

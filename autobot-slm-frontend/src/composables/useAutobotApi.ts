@@ -739,20 +739,11 @@ export function useAutobotApi() {
   // Permission API
   // =============================================================================
 
-  // Rules are grouped by action and have no id: tool + pattern identify one (api/permissions.py).
+  // Read only (#23919). Rules are grouped by action and have no id (api/permissions.py).
   async function getPermissionRules(): Promise<PermissionRule[]> {
     const response = await client.get<Record<PermissionRule['action'], PermissionRule[]>>('/permissions/rules')
     const { allow = [], ask = [], deny = [] } = response
     return [...allow, ...ask, ...deny]
-  }
-
-  async function createPermissionRule(rule: PermissionRule): Promise<{ status: string; message: string }> {
-    const response = await client.post<{ status: string; message: string }>('/permissions/rules', rule)
-    return response
-  }
-
-  async function deletePermissionRule(rule: Pick<PermissionRule, 'tool' | 'pattern'>): Promise<void> {
-    await client.delete('/permissions/rules', { body: rule })
   }
 
   // =============================================================================
@@ -1711,8 +1702,6 @@ export function useAutobotApi() {
     restartNPUWorker,
     // Permissions
     getPermissionRules,
-    createPermissionRule,
-    deletePermissionRule,
     // Prompts
     getPromptTemplates,
     updatePromptTemplate,

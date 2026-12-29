@@ -18,7 +18,6 @@ Usage:
 """
 
 import asyncio
-import hashlib
 import threading
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
@@ -26,7 +25,12 @@ from typing import Any, Dict, List, Tuple
 import aiohttp
 
 from autobot_shared.egress_allowlist import normalize_origin
-from autobot_shared.embedding_model import active_embedding_model, npu_worker_model_name
+from autobot_shared.embedding_model import (
+    PermanentEmbeddingError,
+    TransientEmbeddingError,
+    active_embedding_model,
+    npu_worker_model_name,
+)
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
@@ -35,6 +39,7 @@ from autobot_shared.ollama_urls import ollama_api_url
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import PATH_OLLAMA_EMBEDDINGS
 from services.npu_worker_routing import npu_worker_urls, worker_attempts
+from services.retry_rounds import retry_rounds
 
 logger = get_logger(__name__)
 
@@ -457,24 +462,46 @@ async def _try_ollama_embedding(text: str, model_name: str, ollama_url: str) -> 
         ) as response:
             if response.status != 200:
                 body = (await response.text())[:200]
-                return None, f"Ollama HTTP {response.status}: {body!r}"
+                transient = response.status in (408, 429) or response.status >= 500
+                kind = TransientEmbeddingError if transient else PermanentEmbeddingError
+                return None, kind(f"Ollama HTTP {response.status}: {body!r}")
             data = await response.json()
             embedding = data.get("embedding")
             if not embedding:
-                return None, "Ollama returned HTTP 200 with empty/missing embedding"
+                return None, TransientEmbeddingError("Ollama returned HTTP 200 with empty/missing embedding")
             return embedding, ""
     except Exception as e:
-        return None, f"Ollama request error: {e}"
+        return None, TransientEmbeddingError(f"Ollama request error: {e}")
 
 
-# Embedding generation with automatic fallback
+async def _embedding_round(
+    client: "NPUClient", text: str, model_name: str, ollama_url: str, label: str
+) -> Tuple[List[float] | None, Exception | None]:
+    """One try of every method: NPU worker, then Ollama. ``(vector, None)`` or ``(None, why)``."""
+    if await client.is_available():
+        embedding = await client.generate_embedding(text, model_name)
+        if embedding:
+            logger.debug(f"Generated embedding via NPU worker ({model_name})")
+            _embedding_generated.labels(backend="npu", status="success").inc()
+            return embedding, None
+        logger.warning("Attempt %s: empty NPU embedding (model=%s)", label, model_name)
+
+    embedding, failed = await _try_ollama_embedding(text, model_name, ollama_url)
+    if embedding:
+        logger.debug(f"Generated embedding via Ollama ({model_name})")
+        _embedding_generated.labels(backend="ollama", status="success").inc()
+        return embedding, None
+    logger.warning("Embedding attempt %s failed: %s (model=%s)", label, failed, model_name)
+    return None, failed
+
+
 async def generate_embedding_with_fallback(
     text: str,
     model_name: str | None = None,
     ollama_host: str = None,
     ollama_port: str = None,
     max_attempts: int = 1,
-) -> List[float] | None:
+) -> List[float]:
     """
     Generate embedding with automatic fallback.
 
@@ -497,7 +524,10 @@ async def generate_embedding_with_fallback(
         max_attempts: Total attempts before giving up (>=1). Inline default is 1.
 
     Returns:
-        Embedding vector or None if all methods fail
+        Embedding vector
+
+    Raises:
+        TransientEmbeddingError | PermanentEmbeddingError: every method failed (#22373).
     """
     client = get_npu_client()
     max_attempts = max(1, max_attempts)
@@ -509,49 +539,28 @@ async def generate_embedding_with_fallback(
         base_url = f"http://{ollama_host or config.vm.ollama}:{ollama_port or config.port.ollama}"
     ollama_url = ollama_api_url(base_url, PATH_OLLAMA_EMBEDDINGS)
 
-    last_reason = "no attempts made"
-    for attempt in range(1, max_attempts + 1):
-        # Try NPU worker first
-        if await client.is_available():
-            embedding = await client.generate_embedding(text, model_name)
-            if embedding:
-                logger.debug(f"Generated embedding via NPU worker ({model_name})")
-                _embedding_generated.labels(backend="npu", status="success").inc()
-                return embedding
-            last_reason = "NPU worker available but returned an empty embedding"
-            logger.warning("Embedding attempt %d/%d: %s (model=%s)", attempt, max_attempts, last_reason, model_name)
-
-        # Fallback to Ollama
-        embedding, reason = await _try_ollama_embedding(text, model_name, ollama_url)
-        if embedding:
-            logger.debug(f"Generated embedding via Ollama ({model_name})")
-            _embedding_generated.labels(backend="ollama", status="success").inc()
-            return embedding
-        last_reason = reason
-        logger.warning("Embedding attempt %d/%d failed: %s (model=%s)", attempt, max_attempts, reason, model_name)
-
-        if attempt < max_attempts and EMBEDDING_RETRY_BASE_DELAY > 0:
-            await asyncio.sleep(EMBEDDING_RETRY_BASE_DELAY * (2 ** (attempt - 1)))
+    embedding, failure = await retry_rounds(
+        lambda n: _embedding_round(client, text, model_name, ollama_url, f"{n}/{max_attempts}"),
+        max_attempts=max_attempts,
+        base_delay_s=EMBEDDING_RETRY_BASE_DELAY,
+        label="embedding generation",
+    )
+    if embedding:
+        return embedding
 
     _embedding_generated.labels(backend="none", status="failure").inc()
-    # Issue: CodeQL py/clear-text-logging-sensitive-data. ``text`` is caller-supplied
-    # and this function has no guarantee it was pre-sanitized (several callers embed
-    # raw chat/query/code content, not just the fact-content path that redacts before
-    # calling). CodeQL does not model redact_content() as a sanitizer, so a redacted
-    # excerpt still trips the query -- log no input-derived content at all: length
-    # plus a truncated content hash is enough to correlate failures in the logs
-    # without ever reproducing what was sent.
+    # ``text`` may be unredacted (CodeQL py/clear-text-logging-sensitive-data): log its length only, never a hash.
     logger.error(
         "Embedding generation FAILED after %d attempt(s) — caller must handle the "
         "missing vector (do NOT silently drop). model=%s, last_reason=%s, "
-        "text_len=%d, text_sha256=%s",
+        "text_len=%d",
         max_attempts,
         model_name,
-        last_reason,
+        failure,
         len(text),
-        hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12],
     )
-    return None
+    # The backend's reply stays in the log: this message can reach an HTTP response.
+    raise type(failure)(f"embedding model '{model_name}' produced no vector after {max_attempts} attempt(s)")
 
 
 async def generate_embeddings_batch_with_fallback(
@@ -569,7 +578,6 @@ async def generate_embeddings_batch_with_fallback(
     model_name = model_name or active_embedding_model()
     client = get_npu_client()
 
-    # Try NPU worker batch endpoint first
     if await client.is_available():
         result = await client.generate_embeddings(texts, model_name)
         if result and len(result.embeddings) == len(texts):

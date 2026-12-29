@@ -27,11 +27,11 @@ Usage:
     redis_ip = ConfigRegistry.get("vm.redis", "")
 """
 
-import os
 import warnings
 from functools import cached_property
 
 from autobot_shared import deployment_profile as _profile
+from autobot_shared.env_utils import env_flag
 
 
 def _get_config_value(key: str, default: str | None) -> str:
@@ -57,9 +57,7 @@ def _get_config_value(key: str, default: str | None) -> str:
 
 
 # Deprecation flag - set to True to enable deprecation warnings
-_SHOW_DEPRECATION_WARNINGS = (
-    os.getenv("AUTOBOT_SHOW_DEPRECATION_WARNINGS", "").lower() == "true"
-)  # ssot-config-exempt: module-level init
+_SHOW_DEPRECATION_WARNINGS = env_flag("AUTOBOT_SHOW_DEPRECATION_WARNINGS")
 
 
 def _emit_deprecation_warning(old_pattern: str, new_pattern: str) -> None:
@@ -446,8 +444,8 @@ class NetworkConfig:
 
     @property
     def ollama_url(self) -> str:
-        """Get Ollama URL based on deployment context"""
-        return ServiceURLs.OLLAMA_LOCAL
+        """The address clients dial (#18357)."""
+        return _get_config_value("llm.ollama_endpoint", None)
 
     @cached_property
     def _service_map(self) -> dict:

@@ -5,15 +5,15 @@
 """
 Core Router Loader
 
-This module handles loading of core API routers that are essential for
-basic AutoBot functionality. These routers should always be available
-and are imported at module level to fail fast if missing.
+Loads the core API routers, which basic AutoBot functionality needs. They are
+imported at module level, so that a missing one fails at once.
 """
 
 import api.config_layers_health  # noqa: F401 — registers KnownProbes.CONFIG_LAYERS (#18843)
 import api.embedding_model_health  # noqa: F401 — registers KnownProbes.EMBEDDING_MODEL (#18834)
 import api.pricing_health  # noqa: F401 — registers KnownProbes.PRICING probe (GH#6480)
 import api.secrets_store_health  # noqa: F401 — registers KnownProbes.SECRETS_STORE probe (#14126)
+import api.users_database_health  # noqa: F401 — registers KnownProbes.USERS_DATABASE (#23431)
 import api.verifier_model_health  # noqa: F401 — registers KnownProbes.VERIFIER_MODEL (#21844)
 import content_reach.health  # noqa: F401 — registers KnownProbes.CONTENT_REACH probe (#10932)
 

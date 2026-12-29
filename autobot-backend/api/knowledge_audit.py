@@ -19,6 +19,7 @@ from api.schemas_knowledge import (
     KnowledgeComplianceReportResponse,
     KnowledgePermissionChangesResponse,
 )
+from api.user_management.dependencies import _is_platform_admin_claim
 from auth_middleware import get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -44,6 +45,17 @@ async def _get_audit_log(kb) -> KnowledgeAuditLog:
     if not hasattr(kb, "audit_log") or kb.audit_log is None:
         kb.audit_log = KnowledgeAuditLog(kb.redis_client)
     return kb.audit_log
+
+
+async def _require_owner_of_stored_fact(kb, fact_id: str, current_user: Dict, detail: str) -> None:
+    """The stored fact's owner passes; a missing fact and an unreadable one answer alike (#18220, #16654)."""
+    if not getattr(kb, "ownership_manager", None):  # before the lookup: a degraded KB must not leak existence
+        raise HTTPException(status_code=503, detail="Knowledge base not available")
+    fact_data = await kb.redis().hget(f"fact:{fact_id}", "metadata")
+    if not fact_data:
+        raise fact_not_found()
+    metadata = parse_fact_metadata(fact_id, fact_data)
+    await require_fact_owner(kb.ownership_manager, fact_id, metadata, current_user, detail)
 
 
 # =============================================================================
@@ -130,16 +142,7 @@ async def get_fact_access_log(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
-        # Verify user is the owner; a non-reader sees the missing-fact 404 (#18220)
-        if not getattr(kb, "ownership_manager", None):  # before the lookup: a degraded KB must not leak existence
-            raise HTTPException(status_code=503, detail="Knowledge base not available")
-        fact_data = await kb.redis().hget(f"fact:{fact_id}", "metadata")
-        if not fact_data:
-            raise fact_not_found()
-        metadata = parse_fact_metadata(fact_id, fact_data)
-        await require_fact_owner(
-            kb.ownership_manager, fact_id, metadata, current_user, "Only the owner can view access logs"
-        )
+        await _require_owner_of_stored_fact(kb, fact_id, current_user, "Only the owner can view access logs")
 
         # Get access log
         audit_log = await _get_audit_log(kb)
@@ -252,6 +255,9 @@ async def get_permission_changes(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
+        if fact_id:
+            detail = "Only the owner can view permission changes"
+            await _require_owner_of_stored_fact(kb, fact_id, current_user, detail)
         audit_log = await _get_audit_log(kb)
 
         user_id = current_user.get("user_id") or current_user.get("username", "")
@@ -259,6 +265,8 @@ async def get_permission_changes(
 
         return {"events": events, "count": len(events)}
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error retrieving permission changes: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -305,6 +313,8 @@ async def generate_compliance_report(
     user_role = current_user.get("role", "")
     if not (is_admin_role(user_role) or user_role == "org_admin"):
         raise HTTPException(status_code=403, detail="Organization admin role required")
+    if str(org_id) != str(current_user.get("org_id")) and not _is_platform_admin_claim(current_user):
+        raise HTTPException(status_code=403, detail="Access to this organization is not allowed")
 
     kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
     if kb is None:

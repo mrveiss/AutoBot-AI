@@ -30,7 +30,7 @@ _KEY_EXTENSIONS: tuple[str, ...] = (
 SECRET_FILE_GLOBS: tuple[str, ...] = (
     *(glob for ext in _KEY_EXTENSIONS for glob in (f"*.{ext}", f"*.{ext}.*")),
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
-    ".env", ".env.*", "*.env", "*.env.*", ".netrc", ".pgpass", ".htpasswd",
+    ".env", ".env.*", "*.env", "*.env.*", ".env[-_]*", ".envrc", ".netrc", ".pgpass", ".htpasswd",
     ".npmrc", ".pypirc", "shadow", "gshadow", "shadow-", "gshadow-", "credentials*.json",
     # Client configs that hold a password or token in plain text (#23674).
     ".my.cnf", ".s3cfg", ".boto", ".dockercfg", ".terraformrc",

@@ -121,11 +121,13 @@ class RoutineService(LLCServiceBase):
     async def list(
         self,
         session: AsyncSession,
-        company_id: Optional[uuid.UUID] = None,
+        *,
+        company_id: Optional[uuid.UUID],
         status: Optional[RoutineStatus] = None,
         limit: int = QueryDefaults.DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> list[LLCRoutine]:
+        """The company's routines. ``None`` is every company's and has to be written out: only the scheduler does."""
         stmt = select(LLCRoutine).limit(limit).offset(offset)
         if company_id is not None:
             stmt = stmt.where(LLCRoutine.company_id == company_id)

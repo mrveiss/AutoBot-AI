@@ -16,8 +16,8 @@ from typing import Dict, Tuple
 
 from autobot_shared.file_types_contract import FileType
 from autobot_shared.logging_manager import get_logger
-from file_type_registry import file_types
-from media.document.provenance import render_text_and_tables
+from file_type_registry import FileTypeUnavailable, file_types
+from media.document.ingest_text import render_text_and_tables
 from media.document.zip_formats import SUFFIX_BY_FORMAT, sniff_zip_format
 
 logger = get_logger(__name__)
@@ -123,6 +123,9 @@ class DocumentParser:
 
                 return text, metadata
 
+            except FileTypeUnavailable as e:  # what may not be read is not tried as another type either
+                last_error = e
+                break
             except Exception as e:
                 last_error = e
                 logger.warning("Parsing %s as %s failed: %s", file_path, extension, e)

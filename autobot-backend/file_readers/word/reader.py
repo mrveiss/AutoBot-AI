@@ -12,7 +12,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.file_types_contract import FileType
 from media.document.extraction import DocumentDependencyError, DocumentExtractionError, ExtractedDocument
-from media.document.provenance import TABLE_SECTION_MARKER, render_tables, render_text_and_tables
+from media.document.ingest_text import TABLE_SECTION_MARKER, render_tables, render_text_and_tables
 
 _MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 

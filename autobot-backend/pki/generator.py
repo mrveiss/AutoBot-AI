@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from pki.config import VM_DEFINITIONS, CertificateStatus, TLSConfig, VMCertificateInfo
+from utils.command_utils import execute_command_sync
 
 logger = get_logger(__name__)
 
@@ -39,15 +41,17 @@ def _run_openssl_command(cmd: List[str], operation: str, context: str = "") -> T
     Returns:
         Tuple of (success: bool, error_message: str | None)
     """
-    try:
-        # cmd is openssl argv built by callers using hardcoded arg lists.
-        subprocess.run(cmd, check=True, capture_output=True)  # nosec B603
+    # cmd is openssl argv built by callers using hardcoded arg lists.
+    result = execute_command_sync(cmd, raw_output=True)
+    if result.error_type:  # openssl did not run: the caller gets an exception
+        error_class = FileNotFoundError if result.error_type == "FileNotFoundError" else OSError
+        raise error_class(result.stderr)
+    if result.return_code == 0:
         return True, None
-    except subprocess.CalledProcessError as e:
-        error_msg = e.stderr.decode() if e.stderr else str(e)
-        log_ctx = f" for {context}" if context else ""
-        logger.error(f"Failed to {operation}{log_ctx}: {error_msg}")
-        return False, error_msg
+    error_msg = result.stderr or str(subprocess.CalledProcessError(result.return_code, cmd))
+    log_ctx = f" for {context}" if context else ""
+    logger.error("Failed to %s%s: %s", operation, log_ctx, error_msg)
+    return False, error_msg
 
 
 def _write_openssl_config(conf_path: Path, config: TLSConfig, vm_info: VMCertificateInfo) -> None:
@@ -531,7 +535,7 @@ class CertificateGenerator:
             )
 
         except subprocess.CalledProcessError as e:
-            logger.error(f"Failed to get certificate status: {e}")
+            logger.error(f"Failed to get certificate status: {describe_failure(e)}")
             return CertificateStatus(exists=True, valid=False)
 
     def get_all_statuses(self) -> dict:

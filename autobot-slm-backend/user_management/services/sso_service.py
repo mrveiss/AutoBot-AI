@@ -647,7 +647,7 @@ class SSOService(BaseService):
 
     async def _create_sso_user(self, provider: SSOProvider, user_data: dict[str, Any]) -> User:
         """Create new user from SSO authentication."""
-        _refuse_if(account_policy.reserved_username_refusal(user_data))
+        _refuse_if(await account_policy.new_account_refusal(self.session, User, provider.org_id, user_data))
         user = User(
             email=normalize_email(user_data["email"]),  # stored in the form the lookup compares (#18395)
             username=user_data["username"],

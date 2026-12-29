@@ -12,7 +12,6 @@
 
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import { DEFAULT_SSH_PORT } from '@autobot/ui'
 import type {
   SLMNode,
   NodeHealth,
@@ -463,8 +462,9 @@ export const useFleetStore = defineStore('fleet', () => {
     try {
       const result = await api.testConnection({
         ip_address: node.ip_address,
-        ssh_user: node.ssh_user || 'root',
-        ssh_port: node.ssh_port || DEFAULT_SSH_PORT,
+        // Left out when the node has none, so the backend's configured default applies (#23436).
+        ssh_user: node.ssh_user || undefined,
+        ssh_port: node.ssh_port || undefined,
         auth_method: node.auth_method || 'password',
       })
       return result

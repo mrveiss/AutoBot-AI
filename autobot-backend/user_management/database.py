@@ -84,9 +84,7 @@ def get_async_session_factory() -> async_sessionmaker[AsyncSession]:
     """Get the async session factory singleton."""
     return _holder.session_maker(
         _build_engine,
-        expire_on_commit=False,
         autocommit=False,
-        autoflush=False,
         sync_session_class=None,  # Issue #898: Disable sync session fallback
     )
 
@@ -191,46 +189,8 @@ async def close_database() -> None:
         logger.info("PostgreSQL connection pool closed")
 
 
-async def check_database_health() -> dict:
-    """
-    Check database health status.
-
-    Returns:
-        dict with health status information
-    """
-    config = get_deployment_config()
-
-    if not config.postgres_enabled:
-        return {
-            "status": "disabled",
-            "mode": config.mode.value,
-            "message": "PostgreSQL not enabled for this deployment mode",
-        }
-
-    try:
-        from sqlalchemy import text
-
-        engine = get_async_engine()
-        pool = engine.pool
-
-        async with engine.begin() as conn:
-            result = await conn.execute(text("SELECT 1"))
-            result.close()
-
-        return {
-            "status": "healthy",
-            "mode": config.mode.value,
-            "host": config.postgres_host,
-            "port": config.postgres_port,
-            "database": config.postgres_db,
-            "pool_size": pool.size() if pool else 0,
-            "pool_checked_in": pool.checkedin() if pool else 0,
-            "pool_checked_out": pool.checkedout() if pool else 0,
-            "pool_overflow": pool.overflow() if pool else 0,
-        }
-    except Exception:
-        return {
-            "status": "unhealthy",
-            "mode": config.mode.value,
-            "error": "Database health check failed",
-        }
+async def check_database_health() -> shared_db.UsersDatabaseHealth:
+    """The users database's state, ``disabled`` in a deployment mode without one (#23431)."""
+    if not get_deployment_config().postgres_enabled:
+        return shared_db.DATABASE_DISABLED
+    return await shared_db.users_database_health(get_async_engine, "Users")

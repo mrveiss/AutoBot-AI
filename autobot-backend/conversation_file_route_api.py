@@ -11,11 +11,20 @@ A mixin in its own module because ``conversation_file_manager.py`` is at its siz
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import mimetypes
-from typing import Any, Dict, List
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, AsyncIterator, Dict, List
+
+import aiofiles
+from fastapi import HTTPException
 
 from autobot_shared.logging_manager import get_logger
-from conversation_file_quota import UploadRefused, quota_refusal, remaining_bytes, usage
+from autobot_shared.principal import resolve_audit_actor_id
+from chat_history.conversation_tombstone import chat_was_deleted
+from chat_history.session_lease import SessionLeaseError, SessionLeaseTimeout, session_lease
+from conversation_file_quota import UploadRefused, abandon, quota_refusal, remaining_bytes, usage
 
 logger = get_logger(__name__)
 
@@ -63,6 +72,31 @@ def resolve_mime_type(filename: str, declared: str | None = None) -> str:
     return candidate if candidate in _DECLARABLE_MIME else _GENERIC_MIME
 
 
+#: ``source_delete_error`` of a move that kept its source.
+SOURCE_CHANGED = (
+    "The file changed or could not be read again after it was sent, so the original was kept. "
+    "The earlier version is at the destination."
+)
+
+
+_CHAT_GONE = "The chat was deleted, so the file was not stored."
+_CHAT_BUSY = "The chat is being changed, so the file was not stored. Try again shortly."
+
+
+class SourceChanged(RuntimeError):
+    """A moved file no longer holds the bytes that were sent."""
+
+
+def _sha256_on_disk(path: str) -> str | None:
+    """SHA-256 of the stored bytes; ``None`` when they cannot be read."""
+    try:
+        with open(path, "rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+    except OSError as exc:
+        logger.warning("Could not read %s to compare it: %s", path, type(exc).__name__)
+        return None
+
+
 def with_extension(row: Dict[str, Any]) -> Dict[str, Any]:
     """*row* (a ``FILE_INFO_COLUMNS`` row, or an upload result) with ``extension`` set from its ``filename``."""
     return {**row, "extension": file_extension(row["filename"])}
@@ -75,6 +109,23 @@ class ConversationFileRouteApi:
         """SHA-256 of *content* (``_compute_file_hash``) in a worker thread: up to 50 MiB must not stall the loop."""
         return await asyncio.to_thread(self._compute_file_hash, content)
 
+    @asynccontextmanager
+    async def _storing_into(self, session_id: str) -> AsyncIterator[None]:
+        """The chat's lease, then this manager's lock: nothing is stored into a chat that is being deleted.
+
+        A delete holds the lease from its first look at the files to its end. A chat with no stored record yet
+        carries no delete marker, so a new chat's first file passes. The order is always lease, then lock.
+        """
+        try:
+            async with session_lease(session_id, "store_file"):
+                if await chat_was_deleted(session_id):
+                    raise HTTPException(status_code=404, detail=_CHAT_GONE)
+                async with self._lock:
+                    yield
+        except SessionLeaseError as exc:
+            status = 409 if isinstance(exc, SessionLeaseTimeout) else 503
+            raise HTTPException(status_code=status, detail=_CHAT_BUSY) from exc
+
     async def upload_file(
         self,
         session_id: str,
@@ -84,11 +135,13 @@ class ConversationFileRouteApi:
         description: str | None = None,
         file_hash: str | None = None,
         content_type: str | None = None,
+        quota_owner: str | None = None,
     ) -> Dict[str, Any]:
         """Store an uploaded file via ``add_file`` and return it shaped as ``ConversationFileInfo``.
 
         *file_hash* is the content's SHA-256 when the caller already has it; hashed once here (off the loop) if not.
         *content_type* is the part type the client declared; ``resolve_mime_type`` decides how far it is trusted.
+        *user_id* is recorded as the writer; *quota_owner* is who the bytes are charged to (default: the writer).
         """
         file_hash = file_hash or await self.hash_content(content)
         mime_type = resolve_mime_type(filename, content_type)
@@ -98,10 +151,59 @@ class ConversationFileRouteApi:
             filename,
             mime_type=mime_type,
             uploaded_by=user_id,
+            quota_owner=quota_owner,
             metadata={"description": description} if description else None,
             file_hash=file_hash,
         )
         return with_extension({**stored, "filename": filename, "size": stored["file_size"]})
+
+    async def copy_file(
+        self,
+        session_id: str,
+        file_id: str,
+        new_filename: str | None = None,
+        uploaded_by: str | None = None,
+        quota_owner: str | None = None,
+    ) -> Dict[str, Any]:
+        """A file of its own holding the source's bytes, named 'Copy of {original}' unless *new_filename* (#24161).
+
+        It does not dedupe, so *quota_owner* pays for the bytes and is refused over quota as for an upload.
+        """
+        async with self._storing_into(session_id):
+            connection = await self._get_async_db_connection()
+            try:
+                row, content = await self._read_source(connection, session_id, file_id)
+                info = self._prepare_file_info(
+                    session_id,
+                    content,
+                    new_filename or f"Copy of {row['original_filename']}",
+                    mime_type=row["mime_type"],
+                    uploaded_by=uploaded_by,
+                    quota_owner=quota_owner,
+                    file_hash=await self.hash_content(content),
+                )
+                copied = await self._store_copy(connection, info, content)
+            finally:
+                await connection.close()
+        source = {"session_id": session_id, "copied_from": file_id}
+        await self._log_access(info.file_id, "reference", uploaded_by, source)
+        return copied
+
+    async def _read_source(self, connection, session_id: str, file_id: str) -> tuple[Any, bytes]:
+        """The row and the stored bytes of one of the session's files; raises when either is gone."""
+        row = await self._lookup_session_file(connection, session_id, file_id)
+        if not await asyncio.to_thread(Path(row["file_path"]).exists):
+            raise RuntimeError("Source file not found on disk")
+        async with aiofiles.open(row["file_path"], "rb") as handle:
+            return row, await handle.read()
+
+    async def _store_copy(self, connection, info, content: bytes) -> Dict[str, Any]:
+        """``_store_new_file``, leaving no row and no bytes behind when it fails, is refused or is cancelled."""
+        try:
+            return await self._store_new_file(connection, info, content)
+        except BaseException:
+            await abandon(connection, info.file_path)
+            raise
 
     async def remaining_upload_quota(self, user_id: str | None) -> int:
         """Bytes *user_id* may still store; deleted files awaiting human-approved removal count (#20217)."""
@@ -173,17 +275,53 @@ class ConversationFileRouteApi:
         if not still_linked:
             await self._soft_delete_file(connection, file_id)
 
-    async def delete_file(self, session_id: str, file_id: str, user_id: str | None = None) -> bool:
-        """Remove one file from a session; soft-delete it only when no other session still links it."""
+    async def _release_shared_files(self, connection, session_id: str) -> tuple[List, int]:
+        """Drop the session's links to files others use too; its other files, and how many links went (#24033).
+
+        Takes the write lock before it looks, until the caller commits: another process cannot attach one of the
+        files in between.
+        """
+        await connection.execute("BEGIN IMMEDIATE")
+        files = await self._get_session_file_ids(connection, session_id)
+        async with connection.execute(
+            """
+            SELECT DISTINCT mine.file_id FROM session_file_associations mine
+            JOIN session_file_associations others ON others.file_id = mine.file_id
+            WHERE mine.session_id = ? AND others.session_id != ?
+            """,
+            (session_id, session_id),
+        ) as cursor:
+            shared = {row["file_id"] for row in await cursor.fetchall()} & {row["file_id"] for row in files}
+        for file_id in shared:
+            await self._release_session_file(connection, session_id, file_id)
+        return [row for row in files if row["file_id"] not in shared], len(shared)
+
+    async def _release_if_unchanged(self, connection, session_id: str, file_id: str, sha256: str | None) -> bool:
+        """Release and commit one file; False when the session holds no such file."""
+        if sha256:
+            await connection.execute("BEGIN IMMEDIATE")  # holds off an edit, from any worker, until commit
+        try:
+            row = await self._lookup_session_file(connection, session_id, file_id)
+        except RuntimeError:
+            return False
+        if sha256 and await asyncio.to_thread(_sha256_on_disk, row["file_path"]) != sha256:
+            raise SourceChanged(file_id)
+        await self._release_session_file(connection, session_id, file_id)
+        await connection.commit()
+        return True
+
+    async def delete_file(
+        self, session_id: str, file_id: str, user_id: str | None = None, only_if_sha256: str | None = None
+    ) -> bool:
+        """Remove one file from a session; soft-delete it only when no other session still links it.
+
+        With *only_if_sha256*, raise ``SourceChanged`` and remove nothing unless the file still holds those bytes.
+        """
         async with self._lock:
             connection = await self._get_async_db_connection()
             try:
-                try:
-                    await self._lookup_session_file(connection, session_id, file_id)
-                except RuntimeError:
+                if not await self._release_if_unchanged(connection, session_id, file_id, only_if_sha256):
                     return False
-                await self._release_session_file(connection, session_id, file_id)
-                await connection.commit()
             except Exception:
                 await connection.rollback()
                 raise
@@ -195,6 +333,33 @@ class ConversationFileRouteApi:
 
         await propose_due_cleanups_logged(self)  # proposes only; removal waits for a human (#20234)
         return True
+
+    async def session_file_names(self, session_id: str) -> Dict[str, str]:
+        """``file_id`` to name for every live file of the session; a database error raises, never "no files"."""
+        connection = await self._get_async_db_connection()
+        try:
+            rows = await self._get_session_file_ids(connection, session_id)
+        finally:
+            await connection.close()
+        return {row["file_id"]: row["original_filename"] for row in rows}
+
+    async def transfer_session_files(
+        self,
+        session_id: str,
+        destination: str,
+        target_path: str | None = None,
+        tags: List[str] | None = None,
+        copy: bool = False,
+        principal: Dict[str, Any] | None = None,
+    ) -> Dict[str, Any]:
+        """``transfer_files`` for every live file of the session; each entry also carries the file's ``filename``."""
+        names = await self.session_file_names(session_id)
+        result = await self.transfer_files(
+            session_id, list(names), destination, target_path, copy, tags, principal=principal
+        )
+        for entry in (*result["transferred_files"], *result["failed_files"]):
+            entry["filename"] = names[entry["file_id"]]
+        return result
 
     async def transfer_files(
         self,
@@ -216,7 +381,7 @@ class ConversationFileRouteApi:
         from knowledge.write_scope import caller_write_scope_for
 
         owner_id = extract_user_context_from_request(principal)[0] if principal else None
-        user_id = user_id or (principal or {}).get("username")
+        user_id = user_id or resolve_audit_actor_id(principal)
         with caller_write_scope_for(principal):
             return await self._transfer_each(
                 session_id, file_ids, destination, target_path, copy, tags, user_id, owner_id
@@ -239,8 +404,9 @@ class ConversationFileRouteApi:
                 logger.warning("Transfer of %s failed: %s", file_id, exc)
                 failed.append({"file_id": file_id, "error": str(exc)})
                 continue
+            sent_sha256 = entry.pop("sent_sha256")
             if not copy:
-                await self._remove_moved_source(session_id, file_id, user_id, entry)
+                await self._remove_moved_source(session_id, file_id, user_id, sent_sha256, entry)
             done.append(entry)
         return {
             "transferred_files": done,
@@ -250,7 +416,7 @@ class ConversationFileRouteApi:
         }
 
     async def _remove_moved_source(
-        self, session_id: str, file_id: str, user_id: str | None, entry: Dict[str, str]
+        self, session_id: str, file_id: str, user_id: str | None, sent_sha256: str, entry: Dict[str, str]
     ) -> None:
         """Remove a moved file's source. The copy exists, so a failure here never un-reports the transfer.
 
@@ -258,7 +424,10 @@ class ConversationFileRouteApi:
         the destination would delete data that is correct and may already be in use there.
         """
         try:
-            await self.delete_file(session_id, file_id, user_id)
+            await self.delete_file(session_id, file_id, user_id, only_if_sha256=sent_sha256)
+        except SourceChanged:
+            logger.info("Transferred %s; its source changed since, so it is kept", file_id)
+            entry["source_delete_error"] = SOURCE_CHANGED
         except Exception as exc:
             logger.warning("Transferred %s but could not remove its source: %s", file_id, exc)
             entry["source_delete_error"] = str(exc)
