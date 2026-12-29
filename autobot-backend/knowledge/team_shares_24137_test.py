@@ -28,6 +28,7 @@ from api.knowledge_lists_read_rules_16654_test import _by_scope, _ids, _Knowledg
 from knowledge import tenant_groups
 from knowledge.backends.where_filter import matches_where
 from knowledge.entry_access import private_to_nobody
+from knowledge.ingest_sanitize import merge_update_metadata
 from knowledge.ownership_index import reindex_ownership
 from knowledge.search_filters import build_chromadb_permission_filter, filter_for_principal, kb_principal
 from services.orphan_repair_types import KnowledgeFactRepairer
@@ -460,3 +461,23 @@ async def test_a_list_resolves_the_caller_once_not_once_per_fact(knowledge, team
         facts = await collab._fetch_facts_from_redis(["f", "f-org", "f-pub"], knowledge, _OWNER)
 
     assert (len(facts), spy.await_count) == (3, 1)
+
+
+@pytest.mark.parametrize(
+    ("before", "people", "teams"),
+    [("private", [], []), ("organization", [], []), ("group", [], [_TEAM]), ("shared", [_FRIEND_ID], [_TEAM])],
+)
+def test_a_new_visibility_alone_brings_back_no_earlier_share(before, people, teams):
+    stored = {"visibility": before, "shared_with": [_FRIEND_ID], "group_ids": [_TEAM]}
+
+    merge_update_metadata(stored, {"visibility": "group" if before == "shared" else "shared"})
+
+    assert (stored["shared_with"], stored["group_ids"]) == (people, teams)
+
+
+def test_shares_named_with_a_new_visibility_are_stored():
+    stored = {"visibility": "private", "shared_with": [_FRIEND_ID], "group_ids": []}
+
+    merge_update_metadata(stored, {"visibility": "shared", "shared_with": [_MEMBER_ID], "title": "t"})
+
+    assert stored["shared_with"] == [_MEMBER_ID]
