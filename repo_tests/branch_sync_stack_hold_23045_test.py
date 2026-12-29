@@ -79,11 +79,12 @@ def test_the_stack_runs_are_listed_once_per_sync_run() -> None:
     assert len(listed) == 1
 
 
-def test_an_unknown_tip_commit_holds_nothing() -> None:
+def test_an_unknown_tip_commit_holds_nothing_and_is_logged(capsys) -> None:
     """``merge-base --is-ancestor`` exits 128 for a commit the clone lacks: the PR syncs as before."""
     runner = _git()
     runner.answers.insert(0, (("merge-base", "--is-ancestor"), (128, "fatal: Not a valid commit name")))
     assert not bs.Git(runner).contains(HEAD_SHA, TIP)
+    assert "Not a valid commit name" in capsys.readouterr().out
 
 
 def test_a_newer_failed_run_on_the_same_stack_is_not_masked_by_an_older_green_one() -> None:
@@ -93,15 +94,27 @@ def test_a_newer_failed_run_on_the_same_stack_is_not_masked_by_an_older_green_on
     assert core.stack_hold_reason([red, dict(green, created_at="2026-12-11T03:00:00Z")], lambda _tip: True)
 
 
-def test_a_green_stack_run_missing_from_the_listing_is_found_by_the_stack_tip(capsys) -> None:
-    green = _stack_run("completed", "success")
+def _unlisted_green_run(created_at: str, *listed: Dict[str, Any]) -> Tuple[Runner, Api]:
+    """A fetched stack whose green run only the lookup by its tip answers."""
     runner = _git_where(contained=True)
     runner.answers[:0] = [
         (("for-each-ref",), (0, "main\nissue-1-x\nstack/20261211-0103")),
         (("rev-parse", "--verify", "--quiet", "origin/stack/20261211-0103"), (0, TIP)),
     ]
-    api = _api()
+    api = _api(*listed)
+    green = dict(_stack_run("completed", "success"), created_at=created_at)
     api.routes.insert(0, ("GET", f"{RUNS}?head_sha={TIP}", (200, {"workflow_runs": [green]})))
+    return runner, api
+
+
+def test_an_abandoned_stack_older_than_the_listing_holds_nothing() -> None:
+    other = dict(_stack_run("completed", "failure", branch="stack/20261212-0900"), head_sha="d" * 40)
+    runner, api = _unlisted_green_run("2026-12-11T01:00:00Z", dict(other, created_at="2026-12-12T09:00:00Z"))
+    assert _sync(runner, api, _target(labels=(core.LABEL_LAND_NEXT,)))[0] == core.SYNCED
+
+
+def test_a_green_stack_run_missing_from_the_listing_is_found_by_the_stack_tip(capsys) -> None:
+    runner, api = _unlisted_green_run("2026-12-11T01:00:00Z")
 
     assert _sync(runner, api, _target(labels=(core.LABEL_LAND_NEXT,)))[0] == core.CI_HELD
     assert not runner.ran("push")

@@ -117,8 +117,11 @@ class Git:
         return int(count) if count and count.isdigit() else None
 
     def contains(self, ancestor: str, tip: str) -> bool:
-        """Whether ``ancestor`` is in ``tip``'s history; an unknown commit answers False (#23045)."""
-        return self.out("merge-base", "--is-ancestor", ancestor, tip) is not None
+        """Whether ``ancestor`` is in ``tip``'s history; an unknown commit answers False, and is logged (#23045)."""
+        returncode, output = self._run(["merge-base", "--is-ancestor", ancestor, tip])
+        if returncode not in (0, 1):  # 1 is git's "no"; anything else is no answer
+            _emit(f"cannot tell whether {tip[:10]} contains {ancestor[:10]}: {output.strip()[:200]}")
+        return returncode == 0
 
     def checkout(self, branch: str) -> bool:
         return self._run(["checkout", "--quiet", "-B", WORK_BRANCH, f"origin/{branch}"])[0] == 0
@@ -313,16 +316,18 @@ class Syncer:
         """The listed stack runs, plus the run at each fetched stack tip that the listing does not carry.
 
         A finished green run was once not held for (2026-12-28), and nothing in the log said what the listing
-        had answered. So a tip the listing omits is asked for by its SHA, and what was seen is logged.
+        had answered. So a tip the listing omits is asked for by its SHA, and what was seen is logged. A run older
+        than all the listed ones is left out: the listing ends before it, and an abandoned stack must not hold.
         """
         runs = self.gh.stack_runs()
+        oldest = min((str(run.get("created_at") or "") for run in runs), default="")
         listed = {str(run.get("head_sha") or "") for run in runs}
         for branch in self.git.branches():
             if not branch.startswith(core.STACK_BRANCH_PREFIX):
                 continue
             tip = self.git.out("rev-parse", "--verify", "--quiet", f"origin/{branch}") or ""
             if tip and tip not in listed:
-                missing = self.gh.ci_runs(tip)
+                missing = [run for run in self.gh.ci_runs(tip) if str(run.get("created_at") or "") >= oldest]
                 _emit(f"stack tip {tip[:10]} on {branch} is not in the run listing; {len(missing)} run(s) by its SHA")
                 runs = [*runs, *missing]
         for line in core.stack_run_lines(runs):
