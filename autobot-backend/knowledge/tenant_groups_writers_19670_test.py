@@ -87,12 +87,16 @@ def redis_db():
 
 
 def _session(table: dict, team_orgs=(ORG_1,)) -> MagicMock:
-    """A session whose ``delete`` empties *table* (the cascade) and whose team-org query yields *team_orgs*."""
+    """A session whose ``delete`` empties *table* (the cascade) and whose team-org query yields *team_orgs*.
+
+    The organization has no user limit (#24104).
+    """
     session = MagicMock()
     session.info = {POST_COMMIT_CALLBACKS: []}
     session.flush = AsyncMock()
     session.delete = AsyncMock(side_effect=lambda _row: table.clear())
-    session.execute = AsyncMock(return_value=MagicMock(scalars=lambda: MagicMock(all=lambda: list(team_orgs))))
+    team_org_rows = MagicMock(all=lambda: list(team_orgs))
+    session.execute = AsyncMock(return_value=MagicMock(scalars=lambda: team_org_rows, scalar_one_or_none=lambda: None))
     return session
 
 
@@ -106,13 +110,16 @@ async def _read(worker: TTLCache, table: dict) -> list[str]:
 
 def _user_service(session) -> _UserSvc:
     svc = _UserSvc(session, TenantContext(org_id=ORG_1))
-    svc.get_user = AsyncMock(return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1, deleted_at=None))
+    svc.get_user = AsyncMock(
+        return_value=SimpleNamespace(username="gone", id=USER_U, org_id=ORG_1, deleted_at=None, is_active=True)
+    )
     svc._audit_log = AsyncMock()
     return svc
 
 
 def _org_service(session) -> _OrgSvc:
     svc = _OrgSvc(session, TenantContext(org_id=ORG_1, is_platform_admin=True))
+    svc.before_deletion = AsyncMock()  # what an installed package adds is tested with #24103
     svc.get_organization = AsyncMock(return_value=SimpleNamespace(username="gone", id=ORG_1, name="O", deleted_at=None))
     svc._audit_log = AsyncMock()
     return svc
@@ -217,6 +224,7 @@ async def test_a_reactivated_user_regains_the_team_on_every_worker(redis_db):
     primed = dict(redis_db.tokens)  # the reads above mint the epoch token (SET NX)
     session = _session(table)
     service = _user_service(session)
+    service.get_user.return_value.is_active = False
     await service.activate_user(USER_U)
     assert redis_db.tokens == primed, "nothing is written before the commit"
     table["teams"] = [TEAM_T]  # what the lookup now answers for the live user

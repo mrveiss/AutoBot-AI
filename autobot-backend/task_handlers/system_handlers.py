@@ -8,6 +8,7 @@ System Integration Task Handlers
 Issue #322: Refactored to use TaskExecutionContext to eliminate data clump pattern.
 """
 
+import asyncio
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
@@ -23,7 +24,7 @@ class SystemQueryInfoHandler(TaskHandler):
 
     async def execute(self, ctx: TaskExecutionContext) -> Dict[str, Any]:
         """Execute system info query and log the audit result."""
-        result = ctx.worker.system_integration.query_system_info()
+        result = await asyncio.to_thread(ctx.worker.system_integration.query_system_info)
 
         ctx.audit_log(
             "system_query_info",
@@ -39,7 +40,7 @@ class SystemListServicesHandler(TaskHandler):
 
     async def execute(self, ctx: TaskExecutionContext) -> Dict[str, Any]:
         """Execute service listing and log the audit result."""
-        result = ctx.worker.system_integration.list_services()
+        result = await asyncio.to_thread(ctx.worker.system_integration.list_services)
 
         ctx.audit_log(
             "system_list_services",
@@ -58,7 +59,7 @@ class SystemManageServiceHandler(TaskHandler):
         service_name = ctx.require_payload_value("service_name")
         action = ctx.require_payload_value("action")
 
-        result = ctx.worker.system_integration.manage_service(service_name, action)
+        result = await asyncio.to_thread(ctx.worker.system_integration.manage_service, service_name, action)
 
         ctx.audit_log(
             "system_manage_service",
@@ -76,7 +77,7 @@ class SystemExecuteCommandHandler(TaskHandler):
         """Execute system command and log the audit result."""
         command = ctx.require_payload_value("command")
 
-        result = ctx.worker.system_integration.execute_system_command(command)
+        result = await asyncio.to_thread(ctx.worker.system_integration.execute_system_command, command)
 
         ctx.audit_log(
             "system_execute_command",

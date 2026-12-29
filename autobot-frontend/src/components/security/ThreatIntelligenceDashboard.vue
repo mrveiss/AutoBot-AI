@@ -598,7 +598,7 @@ onMounted(() => {
 .result-badge.safe, .result-badge.low { background: var(--color-success-bg); color: var(--color-success-dark); }
 .result-badge.medium { background: var(--color-warning-bg); color: var(--color-warning-dark); }
 .result-badge.high { background: var(--color-warning-bg); color: var(--color-warning-dark); }
-.result-badge.critical { background: var(--color-error-bg); color: var(--color-error-dark); }
+.result-badge.critical { background: var(--color-error-bg); color: var(--alert-text); }
 .result-badge.unknown { background: var(--bg-tertiary); color: var(--text-secondary); }
 
 .score-bar {
@@ -747,6 +747,6 @@ onMounted(() => {
 .history-level.safe, .history-level.low { background: var(--color-success-bg); color: var(--color-success-dark); }
 .history-level.medium { background: var(--color-warning-bg); color: var(--color-warning-dark); }
 .history-level.high { background: var(--color-warning-bg); color: var(--color-warning-dark); }
-.history-level.critical { background: var(--color-error-bg); color: var(--color-error-dark); }
+.history-level.critical { background: var(--color-error-bg); color: var(--alert-text); }
 .history-level.unknown { background: var(--bg-tertiary); color: var(--text-secondary); }
 </style>

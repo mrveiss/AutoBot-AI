@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from knowledge.search import SearchMixin
 from knowledge.search_components.hybrid_search import (
     VIEW_STATUS_FAILED,
     VIEW_STATUS_OK,
@@ -89,6 +90,29 @@ class TestProvenanceCapture:
 
         assert built[0]["view_count"] == 2
         assert set(built[0]["view_contributions"]) == {SEM, KW}
+
+    def test_the_knowledge_base_methods_keep_the_provenance(self):
+        """#17239: they dropped ``contributions``, so every result would have said that no view found it."""
+
+        class _KnowledgeBase(SearchMixin):
+            def _get_hybrid_searcher(self):
+                return _searcher()
+
+        kb, scores, found, contributions = _KnowledgeBase(), {}, {}, {}
+        kb._process_rrf_results([_fact("A")], scores, found, K, SEM, contributions)
+        kb._process_rrf_results([_fact("A"), _fact("B")], scores, found, K, KW, contributions)
+        built = {row["metadata"]["fact_id"]: row for row in kb._build_rrf_results(scores, found, 10, contributions)}
+        assert (built["A"]["view_count"], built["B"]["view_count"]) == (2, 1)
+        assert set(built["A"]["view_contributions"]) == {SEM, KW}
+
+    def test_a_later_view_does_not_change_the_result_of_the_first_one(self):
+        first = {"metadata": {"fact_id": "A"}}
+        second = {"metadata": {"fact_id": "A", "source": "keyword"}}
+        found: dict = {}
+        for results, view in (([first], SEM), ([second], KW)):
+            _searcher().process_rrf_results(results, {}, found, K, view)
+        assert found["A"]["metadata"] == {"fact_id": "A", "source": "keyword"}
+        assert first == {"metadata": {"fact_id": "A"}}
 
     def test_legacy_caller_without_contributions_unchanged(self):
         """Omitting the accumulator must behave exactly as before Issue #17207."""

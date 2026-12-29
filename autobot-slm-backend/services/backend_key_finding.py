@@ -21,8 +21,9 @@ from sqlalchemy import select, text
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.status_enums import Severity
 from config import settings
-from models.database import EventSeverity, NodeEvent
+from models.database import NodeEvent
 from services.database import db_service
 
 logger = get_logger(__name__)
@@ -70,7 +71,7 @@ async def report_backend_refused_internal_key(path: str) -> None:
                     event_id=f"keyref-{uuid.uuid4().hex[:16]}",
                     node_id=settings.slm_node_id,
                     event_type=FINDING_EVENT_TYPE,
-                    severity=EventSeverity.ERROR.value,
+                    severity=Severity.ERROR.value,
                     message=FINDING_MESSAGE,
                     details={"path": path, "issue": 20750},
                 )

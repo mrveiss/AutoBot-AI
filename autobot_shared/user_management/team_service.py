@@ -412,14 +412,10 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
             True if removed
 
         Raises:
+            TeamNotFoundError: If the team is not found
             MembershipError: If user is not a member or is the last owner
         """
-        membership = await self._get_membership(team_id, user_id)
-        if not membership:
-            raise MembershipError(f"User {user_id} is not a member of team {team_id}")
-        team = await self.get_team(team_id)
-        if not team:
-            raise TeamNotFoundError(f"Team {team_id} not found")
+        team, membership = await self._membership_in_live_team(team_id, user_id)
 
         # Prevent removing the last owner
         if membership.role == self.ROLE_OWNER:
@@ -502,7 +498,7 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         if new_role not in self.VALID_ROLES:
             raise MembershipError(f"Invalid role '{new_role}'. Must be one of: {self.VALID_ROLES}")
 
-        membership = await self._membership_in_live_team(team_id, user_id)
+        _, membership = await self._membership_in_live_team(team_id, user_id)
         old_role = membership.role
         await self._validate_role_change(team_id, old_role, new_role)
 
@@ -610,16 +606,6 @@ class TeamService(TeamMembershipRequestMixin, BaseService):
         query = self.apply_tenant_filter(query, Team)
 
         result = await self.session.execute(query)
-        return result.scalar_one_or_none()
-
-    async def _get_membership(self, team_id: uuid.UUID, user_id: uuid.UUID) -> TeamMembership | None:
-        """Get membership record."""
-        result = await self.session.execute(
-            select(TeamMembership).where(
-                TeamMembership.team_id == team_id,
-                TeamMembership.user_id == user_id,
-            )
-        )
         return result.scalar_one_or_none()
 
     async def _count_owners(self, team_id: uuid.UUID) -> int:

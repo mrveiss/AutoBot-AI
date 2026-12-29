@@ -241,7 +241,7 @@ def test_a_decision_resolves_the_pending_step_and_publishes_it(
     store.metrics.record_workflow_approval.assert_called_once_with(workflow_type="deploy", decision=decision)
     event = {"workflow_id": "wf-1", "step_id": "s1", "approved": approved, "user_input": {"note": "ok"}}
     store.publish.assert_awaited_once_with(
-        "workflow:wf-1", "workflow_approval", event, persist=workflow_api.PersistStrategy.NONE
+        "workflow:wf-1", "workflow_approval", event, persist=workflow_api.PersistStrategy.BOTH
     )
 
 
@@ -274,7 +274,7 @@ def test_cancelling_marks_the_workflow_cancels_its_approvals_and_publishes(clien
         "workflow:wf-1",
         "workflow_cancelled",
         {"workflow_id": "wf-1", "user_message": "build"},
-        persist=workflow_api.PersistStrategy.NONE,
+        persist=workflow_api.PersistStrategy.BOTH,
     )
 
 

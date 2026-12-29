@@ -25,7 +25,9 @@ from typing import Any, Dict, List, Set, Tuple
 
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config
+from autobot_shared.tls import get_internal_tls_context
 
 logger = get_logger(__name__)
 
@@ -265,14 +267,19 @@ async def _slm_exec(
         logger.error("SLM_URL not configured — cannot exec on node %s", node_id)
         return False, "", "SLM_URL not configured"
 
-    url = f"{base}/api/nodes/{node_id}/exec"
+    url = rest_url(base, f"/api/nodes/{node_id}/exec")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     payload = {"command": command, "timeout": timeout}
     try:
         from autobot_shared.http_client import get_http_client
 
         async with get_http_client().tracked_request(
-            "POST", url, json=payload, headers=headers, ssl=False, guard_egress=EGRESS_POLICY
+            "POST",
+            url,
+            json=payload,
+            headers=headers,
+            ssl=get_internal_tls_context(url),
+            guard_egress=EGRESS_POLICY,
         ) as resp:
             data: Dict[str, Any] = await resp.json()
             return (
