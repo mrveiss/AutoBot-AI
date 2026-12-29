@@ -483,7 +483,7 @@ onMounted(() => {
 .header-icon {
   width: 22px;
   height: 22px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -529,11 +529,11 @@ onMounted(() => {
 }
 
 .stat-pending {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-approved {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-rejected {
@@ -564,7 +564,7 @@ onMounted(() => {
 .bulk-count {
   font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-family: var(--font-sans);
 }
 
@@ -699,7 +699,7 @@ onMounted(() => {
 
 .url-link {
   font-size: var(--text-xs);
-  color: var(--color-info);
+  color: var(--info-fg);
   text-decoration: none;
   font-family: var(--font-mono);
   overflow: hidden;
@@ -709,7 +709,7 @@ onMounted(() => {
 
 .url-link:hover {
   text-decoration: underline;
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 /* Card Actions */

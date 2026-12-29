@@ -19,8 +19,8 @@ stored, and never with the firewall's data frame.
 
 from __future__ import annotations
 
+from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.secret_redaction import redact_url_userinfo
 
 logger = get_logger(__name__)
 
@@ -51,7 +51,7 @@ async def ingest_markdown(
     still succeeds so the caller gets the markdown even when ingest fails.
     """
     if not markdown or not markdown.strip():
-        logger.warning("ingest_markdown: empty content for %s, skipping", url)
+        logger.warning("ingest_markdown: empty content for %s, skipping", _url_for_log(url))
         return False
 
     try:
@@ -80,19 +80,18 @@ async def ingest_markdown(
             "ingest_markdown: indexed %d/%d chunks for %s",
             indexed,
             total,
-            url,
+            _url_for_log(url),
         )
         return indexed > 0
 
     except Exception as exc:
-        logger.warning("ingest_markdown failed for %s: %s", url, exc)
+        logger.warning("ingest_markdown failed for %s: %s", _url_for_log(url), exc)
         return False
 
 
 def _url_for_log(url: str) -> str:
     """*url* without query, fragment or userinfo, cut to a bounded length."""
-    bare = url.split("?", 1)[0].split("#", 1)[0]
-    return redact_url_userinfo(bare, mask_username=True)[:_LOG_URL_MAX_CHARS]
+    return url_without_query(url)[:_LOG_URL_MAX_CHARS]
 
 
 def _settled(content: str) -> str | None:
@@ -154,6 +153,13 @@ async def _storable_text(content: str, url: str) -> str | None:
     except Exception:
         note_withheld("web", UNCHECKED)
         raise
+
+
+async def storable_page_text(markdown: str, url: str, title: str = "") -> str | None:
+    """The stored form of a fetched page, or None when it is empty or the content firewall refuses it."""
+    if not markdown or not markdown.strip():
+        return None
+    return await _storable_text(_prepend_title(markdown, title), url)
 
 
 def _url_to_rel_path(url: str) -> str:

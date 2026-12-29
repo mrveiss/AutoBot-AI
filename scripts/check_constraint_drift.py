@@ -30,12 +30,18 @@ installing it outside this repo cannot read ``constraints/shared.txt``; it must 
 shared floor. An in-repo app lists the package bare or reads the floor from the SSOT (``code_analysis/setup.py``
 ``_ssot_floor``).
 
-Not covered (stated gaps): ``setup.cfg`` (none exists today); a manifest requirement built by an f-string
-or other code (``setup.py`` ``_ssot_floor`` reads the SSOT itself, so there is nothing to compare);
-``[project.optional-dependencies]`` and ``dependencies`` are not told apart, both are read; package names
-inside ansible ``pip: name:`` lists and Dockerfile / shell ``pip install`` lines (their parity is
-``repo_tests/ansible_requirements_parity_test.py``'s job); and ``autobot_shared/pyproject.toml`` is
-additionally guarded by ``repo_tests/autobot_shared_restates_no_constrained_floor_20092_test.py``.
+A ``pip install`` command in a workflow, an action, a shell script or a Dockerfile, and an action's
+``extra-packages`` input, must not state a version of a constrained package either (#18060): it lists the name bare
+and passes ``-c constraints/shared.txt``.
+
+Not covered (stated gaps): an install line whose bare name has no ``-c`` (many install into an environment that
+already holds the package); a version or a package list kept in a shell variable;
+packages on the lines after a folded ``run: >`` or a multi-line ``extra-packages:``; ``setup.cfg`` (none exists today);
+a manifest requirement built by an f-string or other code (``setup.py`` ``_ssot_floor`` reads the SSOT itself, so
+there is nothing to compare); ``[project.optional-dependencies]`` and ``dependencies`` are not told apart, both are
+read; package names inside ansible ``pip: name:`` lists (``repo_tests/ansible_requirements_parity_test.py`` reads
+those); version numbers in prose documents; and ``autobot_shared/pyproject.toml`` is additionally guarded by
+``repo_tests/autobot_shared_restates_no_constrained_floor_20092_test.py``.
 
 Runs from any directory: the scan is anchored to the repo root (``autobot_shared.paths.project_root``), so the
 examined set never depends on the invoking CWD.
@@ -55,6 +61,7 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from autobot_shared.paths import project_root  # noqa: E402
+from tools.lint._comment_syntax import code_lines  # noqa: E402
 from tools.lint._scan_helpers import tracked_paths  # noqa: E402
 
 ROOT = project_root()
@@ -89,6 +96,13 @@ MANIFESTS = ("pyproject.toml", "setup.py")
 # A quoted requirement carrying a version: ``"httpx>=0.27"``; the specifier runs to the closing quote.
 _QUOTED_REQ = re.compile(
     r"""["']\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*((?:===|==|>=|~=|<=|!=|>|<)[^"';]*)["';]"""
+)
+# Files whose install commands are read, and what one looks like: the command, or the input of setup-python-ci.
+_INSTALLERS = (".github/workflows/*.y*ml", ".github/actions/**/*.y*ml", "**/*.sh", "**/*Dockerfile*")
+# ``pip`` may end a quoted path or a variable (``"$DIR/venv/bin/pip"``, ``$PIP``) and carry options of its own.
+_INSTALL = re.compile(r"""(?<![a-zA-Z])(?i:pip)[\d.]*[}"']*(?:\s+-[-\w=./]+)*\s+install\b|\bextra-packages:\s""")
+_INLINE_REQ = re.compile(
+    r"(?<![\w./=-])([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?(\s*\(?\s*(?:===|==|>=|~=|<=|!=|>|<)\s*\d[\w.,<>=!*]*)"
 )
 _FLOOR = re.compile(r"(?:===|==|>=|~=)\s*([0-9][^\s,;]*)")
 
@@ -159,6 +173,26 @@ def manifest_violations(files: list[pathlib.Path], specs: dict[str, str]) -> lis
                 floor = _FLOOR.search(spec)
                 if pkg in specs and not (floor and _satisfies(floor.group(1), specs[pkg])):
                     out.append(f"{f}:{n}: '{m.group(1)}{spec}' restates a constrained package outside {CONSTRAINTS}")
+    return out
+
+
+def installer_files() -> list[pathlib.Path]:
+    """Every tracked workflow, action, shell script and Dockerfile outside vendored trees."""
+    found = {pathlib.Path(p) for pattern in _INSTALLERS for p in tracked_paths(ROOT, f":(glob){pattern}")}
+    return sorted(p for p in found if not any(part in _EXCLUDE_DIRS for part in p.parts))
+
+
+def installer_violations(files: list[pathlib.Path], pinned: set[str]) -> list[str]:
+    """Install commands that state their own version of a constrained package (continued lines read as one)."""
+    out = []
+    for f in files:
+        for line in code_lines(ROOT / f, strip_trailing=True, join_continuations=True):
+            if _INSTALL.search(line.text):
+                out += [
+                    f"{f}:{line.lineno}: installs '{m.group(0)}', a constrained package, with a version of its own"
+                    for m in _INLINE_REQ.finditer(line.text)
+                    if _norm(m.group(1)) in pinned
+                ]
     return out
 
 
@@ -305,6 +339,7 @@ def main() -> int:
     violations = find_violations(_declarations(files), pinned)
     violations += unconstrained_bare_names(files, pinned)
     violations += manifest_violations(manifest_files(), specs)
+    violations += installer_violations(installer_files(), pinned)
     return _report(violations, files, pinned)
 
 

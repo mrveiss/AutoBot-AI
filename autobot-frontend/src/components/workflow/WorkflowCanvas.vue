@@ -2662,7 +2662,7 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
 .canvas-tab.active { background: var(--bg-tertiary); border-color: var(--color-primary); color: var(--text-primary); }
 
 .branch-labels { display: flex; justify-content: space-between; font-size: var(--text-xs); margin-top: var(--spacing-1); }
-.branch-true { color: var(--color-success); font-weight: 600; }
+.branch-true { color: var(--ok-fg); font-weight: 600; }
 .branch-false { color: var(--alert-text); font-weight: 600; }
 .switch-cases { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .switch-case-row { display: flex; gap: var(--spacing-1); align-items: center; }
@@ -2823,7 +2823,7 @@ function runContextMenuAction(action: CanvasContextMenuAction): void {
    alone, and deliberately distinct from `.selected`'s own solid ring so the
    two states never look identical on the same node. */
 .workflow-node.multi-selected { outline: 2px dashed var(--color-info); outline-offset: 2px; }
-.multi-select-badge { display: inline-flex; color: var(--color-info); }
+.multi-select-badge { display: inline-flex; color: var(--info-fg); }
 
 /* #14612: the node's own context-menu trigger — mirrors `.delete-btn`'s
    existing header-icon-button styling. */

@@ -403,7 +403,7 @@ onMounted(() => {
 }
 
 .modal-title-inner i {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .form-label {

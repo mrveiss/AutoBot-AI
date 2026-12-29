@@ -32,7 +32,7 @@ export const WithStubSetup: Story = {
     components: { ManPageManager },
     template: `
       <div>
-        <p style="color: var(--color-warning, #f39c12); margin-bottom: 8px; font-size: 0.85rem;">
+        <p style="color: var(--warn-fg); margin-bottom: 8px; font-size: 0.85rem;">
           Note: ManPageManager fetches live data on mount. Connect to a running backend to see populated state.
         </p>
         <ManPageManager />

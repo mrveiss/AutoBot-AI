@@ -50,7 +50,7 @@ from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.node_proxy import key_headers
+from autobot_shared.node_proxy import key_headers_for
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
@@ -444,6 +444,13 @@ open_listings(entry[0] for entry in _BRIDGE_MODULE_REGISTRY)  # #22474
 # ============================================================================
 
 
+async def _get_listing(http_client, backend_url: str, endpoint: str):
+    """The request for one bridge's tool listing, naming this caller where the key may be sent (#22474)."""
+    headers = await key_headers_for(backend_url)
+    url = f"{backend_url}{endpoint}"
+    return await http_client.get(url, headers=headers, timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY)
+
+
 async def _fetch_bridge_tools(
     http_client,
     backend_url: str,
@@ -454,9 +461,7 @@ async def _fetch_bridge_tools(
 ) -> tuple:
     """Fetch tools from a single bridge. Returns (tools_list, success). (Issue #315 - extracted)"""
     try:
-        async with await http_client.get(
-            f"{backend_url}{endpoint}", headers=key_headers(), timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY
-        ) as response:
+        async with await _get_listing(http_client, backend_url, endpoint) as response:
             if response.status != 200:
                 logger.warning("MCP bridge %s returned status %s", bridge_name, response.status)
                 return [], False
@@ -548,12 +553,7 @@ async def _fetch_bridges_info() -> Metadata:
             bridge_info["error"] = "no endpoint configured"
         else:
             try:
-                async with await http_client.get(
-                    f"{backend_url}{endpoint}",
-                    headers=key_headers(),
-                    timeout=_PROBE_TIMEOUT,
-                    guard_egress=EGRESS_POLICY,
-                ) as response:
+                async with await _get_listing(http_client, backend_url, endpoint) as response:
                     if response.status == 200:
                         tools = await response.json()
                         bridge_info["status"] = "healthy"
@@ -816,9 +816,7 @@ async def _fetch_tools_from_bridge(backend_url: str, endpoint: str) -> list:
         HTTPException: If bridge returns non-200 status
     """
     http_client = get_http_client()
-    async with await http_client.get(
-        f"{backend_url}{endpoint}", headers=key_headers(), timeout=_PROBE_TIMEOUT, guard_egress=EGRESS_POLICY
-    ) as response:
+    async with await _get_listing(http_client, backend_url, endpoint) as response:
         if response.status != 200:
             raise HTTPException(
                 status_code=502,

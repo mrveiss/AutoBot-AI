@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from autobot_shared import release_info
 from autobot_shared.release_info import DEPLOYED_COMMIT_MARKER, describe_analyzed_tree
 from autobot_shared.ssot_config import config
 
@@ -77,3 +78,12 @@ def test_an_install_root_without_a_marker_has_no_commit(tmp_path, monkeypatch):
         (install / name).mkdir(parents=True)
     _configure_code_source(monkeypatch, None)
     assert describe_analyzed_tree(install) == {"kind": "install", "commit": None}
+
+
+def test_a_deployed_copy_inside_a_checkout_names_its_own_commit(tmp_path, monkeypatch):
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    deployed = _tree(checkout / "code_source", "autobot-backend")
+    monkeypatch.setattr(release_info, "_git_output", lambda root, *args: "cd34" * 10)  # git finds the outer checkout
+    _configure_code_source(monkeypatch, deployed)
+    assert describe_analyzed_tree(deployed) == {"kind": "code_source", "commit": _SHA[:12]}

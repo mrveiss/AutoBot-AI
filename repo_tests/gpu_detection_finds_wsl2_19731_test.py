@@ -88,6 +88,7 @@ def test_a_wsl2_stub_with_no_gpu_reads_as_none(tmp_path) -> None:
 
 @pytest.mark.parametrize("role", ["llm", "backend"])
 def test_both_roles_use_the_shared_probe(role: str) -> None:
-    source = code_text(_ANSIBLE / "roles" / role / "tasks" / "main.yml")
+    tasks = "gpu_torch.yml" if role == "backend" else "main.yml"  # #23757: shared with the update
+    source = code_text(_ANSIBLE / "roles" / role / "tasks" / tasks)
     assert "_shared/tasks/detect_nvidia_gpu.yml" in source
     assert "nvidia-smi --query" not in source, f"{role} has a bare probe of its own again"

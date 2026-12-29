@@ -60,7 +60,7 @@ def _chat(*, held_now: str = "admin"):
         patch("services.mcp_isolated_runtime.get_isolated_registry", return_value=registry),
         patch("auth_middleware.get_auth_middleware", return_value=auth, create=True),
         patch("services.mcp_admin_access.current_role_of", AsyncMock(return_value=held_now)),
-        patch("services.mcp_admin_access.record_committed", AsyncMock(return_value=True)) as recorded,
+        patch("services.audit.audit.record_committed", AsyncMock(return_value=True)) as recorded,
     ):
         yield recorded
 

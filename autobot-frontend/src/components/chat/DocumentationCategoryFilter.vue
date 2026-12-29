@@ -247,7 +247,7 @@ const selectDocumentation = () => {
 
 .clear-btn {
   font-size: 0.6875rem;
-  color: var(--color-info);
+  color: var(--info-fg);
   background: none;
   border: none;
   cursor: pointer;
@@ -276,7 +276,7 @@ const selectDocumentation = () => {
 
 .retry-btn {
   font-size: 0.6875rem;
-  color: var(--color-info);
+  color: var(--info-fg);
   background: none;
   border: none;
   cursor: pointer;
