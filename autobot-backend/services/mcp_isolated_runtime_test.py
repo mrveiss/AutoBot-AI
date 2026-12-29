@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from services import mcp_isolated_runtime
 from services.mcp_isolated_runtime import (
     IsolatedBridgeClient,
     IsolatedBridgeRegistry,
@@ -97,6 +98,15 @@ class TestIsolatedBridgeClient:
             result = await client.call_tool("bad", {})
         assert result["success"] is False
         assert "boom" in result["result"]
+
+    @pytest.mark.asyncio
+    async def test_a_reply_with_neither_result_nor_error_is_no_success(self) -> None:
+        fake_proc = _make_fake_proc(b'{"jsonrpc": "2.0", "id": 1}\n')
+        client = IsolatedBridgeClient("filesystem_mcp", _make_policy())
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+            result = await client.call_tool("read_file", {})
+        assert result["success"] is False
+        assert result["may_have_run"] is True
 
     @pytest.mark.asyncio
     async def test_worker_restart_on_crash(self) -> None:
@@ -192,8 +202,9 @@ class TestConcurrentRequestIds:
 
         # readline returns a unique success payload on every call so
         # _raw_request can parse it without crashing.
-        async def _readline():
-            return (json.dumps({"jsonrpc": "2.0", "id": 0, "result": {"pong": True}}) + "\n").encode("utf-8")
+        async def _readline():  # a reply carries the id of the request it answers (#22474)
+            reply = {"jsonrpc": "2.0", "id": captured_ids[-1], "result": {"pong": True}}
+            return (json.dumps(reply) + "\n").encode("utf-8")
 
         proc.stdout = MagicMock()
         proc.stdout.readline = AsyncMock(side_effect=_readline)
@@ -323,3 +334,10 @@ class TestIsolatedBridgeRegistry:
     def test_singleton_instance(self) -> None:
         """get_isolated_registry returns the same object."""
         assert get_isolated_registry() is get_isolated_registry()
+
+
+def test_a_worker_gets_the_temporary_folder_this_process_uses(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TMPDIR", raising=False)
+    monkeypatch.setattr(mcp_isolated_runtime.tempfile, "tempdir", str(tmp_path))
+
+    assert mcp_isolated_runtime._resolved_paths_env("")["TMPDIR"] == str(tmp_path)

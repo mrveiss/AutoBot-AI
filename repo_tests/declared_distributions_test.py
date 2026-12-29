@@ -19,7 +19,6 @@ asserted for by name.
 
 from __future__ import annotations
 
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from pathlib import Path
 
 from repo_tests._paths import repo_root
@@ -31,21 +30,15 @@ from repo_tests.declared_distributions import (
     declared_distributions,
 )
 
-from autobot_shared.paths import scrubbed_git_env
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO_ROOT = repo_root()
 
 
 def _tracked_manifests() -> set[str]:
     """Repository-relative paths of every tracked requirements manifest."""
-    out = subprocess.run(  # nosec B603  # fixed argv, no shell
-        ["git", "-C", str(_REPO_ROOT), "ls-files", "-z", "--", "*requirements*.txt"],
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    return {rel for rel in out.split("\0") if rel and not any(part in SKIP_PARTS for part in Path(rel).parts)}
+    paths = tracked_paths(_REPO_ROOT, "*requirements*.txt")
+    return {rel for rel in paths if not any(part in SKIP_PARTS for part in Path(rel).parts)}
 
 
 def test_the_oracle_reads_every_tracked_manifest() -> None:

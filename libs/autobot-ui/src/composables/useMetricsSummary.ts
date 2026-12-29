@@ -38,14 +38,21 @@ export interface MetricsSummary {
   memoryUsage: ComputedRef<number>
   diskUsage: ComputedRef<number>
   gpuUsage: ComputedRef<number>
-  npuUsage: ComputedRef<number>
+  /** null: there may be an NPU, but nobody reported how busy it is (#24111). */
+  npuUsage: ComputedRef<number | null>
   healthScore: ComputedRef<number>
   activeAlertCount: ComputedRef<number>
 }
 
 /** A device that is absent or unavailable reads as 0% busy. */
-function utilisation(device: GPUMetrics | NPUMetrics | null): number {
+function utilisation(device: GPUMetrics | null): number {
   return device?.available ? (device.utilization_percent ?? 0) : 0
+}
+
+/** The same for an NPU, whose figure can be missing: that is unknown, not idle (#24111). */
+function npuUtilisation(device: NPUMetrics | null): number | null {
+  if (!device || device.available === false) return 0
+  return device.available ? device.utilization_percent : null
 }
 
 export function useMetricsSummary(sources: MetricsSummarySources): MetricsSummary {
@@ -56,7 +63,7 @@ export function useMetricsSummary(sources: MetricsSummarySources): MetricsSummar
     memoryUsage: computed(() => dashboard.value?.system_metrics?.memory_percent ?? 0),
     diskUsage: computed(() => dashboard.value?.system_metrics?.disk_percent ?? 0),
     gpuUsage: computed(() => utilisation(gpuDetails.value)),
-    npuUsage: computed(() => utilisation(npuDetails.value)),
+    npuUsage: computed(() => npuUtilisation(npuDetails.value)),
     healthScore: computed(() => dashboard.value?.analysis?.performance_score ?? 0),
     activeAlertCount: computed(() => alerts.value?.total_count ?? 0),
   }

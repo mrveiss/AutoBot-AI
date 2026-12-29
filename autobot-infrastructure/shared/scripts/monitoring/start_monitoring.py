@@ -277,9 +277,9 @@ class PerformanceMonitoringManager:
                 summary_parts.append(f"GPU: {gpu.get('utilization_percent', 0):.0f}%")
 
             # NPU summary
-            if dashboard_data.get("npu"):
-                npu = dashboard_data["npu"]
-                summary_parts.append(f"NPU: {npu.get('acceleration_ratio', 0):.1f}x")
+            npu_ratio = (dashboard_data.get("npu") or {}).get("acceleration_ratio")
+            if npu_ratio is not None:
+                summary_parts.append(f"NPU: {npu_ratio:.1f}x")
 
             # System summary
             if dashboard_data.get("system"):

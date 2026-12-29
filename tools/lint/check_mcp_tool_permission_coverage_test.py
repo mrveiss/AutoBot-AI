@@ -117,3 +117,12 @@ def test_a_declared_ahead_of_time_tool_going_live_is_flagged(checker, tmp_path):
     problems = checker.declared_ahead_of_time_problems(base=tmp_path)
 
     assert problems and "delete_file" in problems[0]
+
+
+def test_an_undeclared_external_server_tool_is_blocked(checker, tmp_path):
+    """#13228: a new tool on the external MCP server fails the audit like a bridge tool does."""
+    (tmp_path / "server.py").write_text('_TOOLS = {\n    "kb.brand_new": {\n    },\n}\n', encoding="utf-8")
+
+    assert checker.undeclared_tools(base=tmp_path) == {"autobot_server": ["kb.brand_new"]}
+    _, problems = checker.audit(base=tmp_path)
+    assert any("kb.brand_new" in p for p in problems)

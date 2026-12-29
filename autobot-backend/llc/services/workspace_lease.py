@@ -33,13 +33,14 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional, Sequence
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from sqlalchemy import func, not_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int
 from llc.models.workspace_lease import LLCWorkspaceLease
+from utils.workspaces_root import session_workspace_path
 
 logger = logging.getLogger(__name__)
 
@@ -161,16 +162,6 @@ async def lease_for_path(session: AsyncSession, path: str, lock: bool = False) -
 #: Written to a chat session's lease when the session closes.
 SESSION_RELEASE_REASON = "chat session closed: workspace released (#23105)"
 SESSION_PURPOSE = "chat session workspace (#23105)"
-
-
-def session_workspace_path(root: Path, company_id: UUID, owner: str) -> str:
-    """The directory a session's workspace lease is on: ``<root>/<company>/<id derived from the owner>``.
-
-    Session-scoped, not company-scoped: a lease is one holder per path, so two concurrent chats of one company
-    sharing a directory would collide on it, and one chat's close would release the other's workspace. The name is
-    derived from the owner, so it is stable across the session and never carries caller-chosen characters.
-    """
-    return str(root / str(company_id) / str(uuid5(company_id, owner)))
 
 
 def _closed_elsewhere(held: Optional[LLCWorkspaceLease], owner: str, holder: str) -> bool:
@@ -472,7 +463,6 @@ __all__ = [
     "SESSION_RELEASE_REASON",
     "acquire_session_workspace",
     "release_holder",
-    "session_workspace_path",
     "expired_lease_select",
     "lease_for_path",
     "lock_workspace_path",

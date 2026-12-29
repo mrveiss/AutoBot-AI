@@ -10,13 +10,22 @@ import types
 import pytest
 
 from autobot_shared.plugin_sdk import plugin_manager as pm_module
+from autobot_shared.plugin_sdk.base import PluginManifest
 from autobot_shared.plugin_sdk.plugin_manager import PluginManager
 
 _SCHEMA = {"type": "object", "properties": {"endpoint": {"type": "string"}}, "required": ["endpoint"]}
 
 
 def _manifest(name: str, schema: dict | None = None):
-    return types.SimpleNamespace(name=name, config_schema=schema, entry_point="x", version="1")
+    return PluginManifest(
+        name=name,
+        version="1.0.0",
+        display_name=name,
+        description="boot config test",
+        author="test",
+        entry_point="x",
+        config_schema=schema or {},
+    )
 
 
 def _booted(monkeypatch, provider, manifest):

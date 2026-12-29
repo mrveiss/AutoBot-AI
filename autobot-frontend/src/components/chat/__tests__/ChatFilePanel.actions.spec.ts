@@ -50,6 +50,8 @@ describe('ChatFilePanel file actions (#22349)', () => {
     vi.clearAllMocks()
     fns.confirm.mockResolvedValue(true)
     fns.getFileContent.mockResolvedValue('body')
+    fns.createFile.mockResolvedValue(true)
+    fns.updateFileContent.mockResolvedValue(true)
     document.body.innerHTML = ''
   })
 

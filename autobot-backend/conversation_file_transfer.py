@@ -9,6 +9,8 @@ serves), reached only through the shared sandbox resolver so a target path canno
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
 import os
 import shutil
 import uuid
@@ -17,6 +19,7 @@ from typing import Dict, List
 
 import aiofiles
 
+from autobot_shared.generated_file_output import fit_filename
 from autobot_shared.scoping import ScopeLevel
 from autobot_shared.security.path_validator import resolve_within_sandbox
 from knowledge_factory import get_knowledge_base_async
@@ -32,35 +35,46 @@ def _shared_target(info: Dict, target_path: str | None) -> Path:
     """The destination file inside the shared root. An absolute ``target_path`` is refused, not re-rooted."""
     if target_path and PurePosixPath(target_path).is_absolute():
         raise ValueError("target_path must be relative to the shared root")
-    name = PurePosixPath(info["original_filename"]).name
+    name = fit_filename(PurePosixPath(info["original_filename"]).name)
     relative = str(PurePosixPath(target_path or "") / name)
     return resolve_within_sandbox(relative, shared_root())
 
 
-def _copy_into_place(source: str, target: Path) -> None:
+def _copy_into_place(source: str, target: Path) -> str:
     """Copy ``source`` to ``target`` without ever overwriting it or leaving a partial file there.
+
+    Returns the SHA-256 of the bytes published, which a move compares its source against (#24161).
 
     The bytes go to a temp file this call creates (exclusive create) beside the target, then ``os.link``
     publishes it: link fails with ``FileExistsError`` if anything, even a symlink, is already at the
     target, so a concurrent transfer can never be overwritten. Only the temp is ever unlinked.
     """
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp = target.parent / f".{target.name}.{uuid.uuid4().hex}.transfer"
+    temp = target.parent / f".{uuid.uuid4().hex}.transfer"  # not the target's name, which may fill the name limit
     try:
         with open(source, "rb") as src, open(temp, "xb") as dst:
             shutil.copyfileobj(src, dst)
+        with open(temp, "rb") as sent:
+            digest = hashlib.file_digest(sent, "sha256").hexdigest()
         try:
             os.link(temp, target)
         except FileExistsError:
             raise FileExistsError(f"'{target.relative_to(shared_root())}' already exists in shared storage") from None
     finally:
         temp.unlink(missing_ok=True)
+    return digest
 
 
 async def _to_shared(info: Dict, target_path: str | None) -> Dict[str, str]:
     target = _shared_target(info, target_path)
-    await asyncio.to_thread(_copy_into_place, info["file_path"], target)
-    return {"file_id": info["file_id"], "destination": "shared", "path": str(target.relative_to(shared_root()))}
+    sent = await asyncio.to_thread(_copy_into_place, info["file_path"], target)
+    path = str(target.relative_to(shared_root()))
+    return {"file_id": info["file_id"], "destination": "shared", "path": path, "sent_sha256": sent}
+
+
+def _decode_and_hash(raw: bytes) -> tuple[str, str]:
+    """The text as a text-mode read gives it (newlines), and the SHA-256 of the raw bytes."""
+    return io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read(), hashlib.sha256(raw).hexdigest()
 
 
 async def _to_knowledge_base(
@@ -72,8 +86,9 @@ async def _to_knowledge_base(
     if kb is None:
         raise RuntimeError("Knowledge base is not available")
     try:
-        async with aiofiles.open(info["file_path"], "r", encoding="utf-8") as handle:
-            text = await handle.read()
+        async with aiofiles.open(info["file_path"], "rb") as handle:
+            raw = await handle.read()
+        text, digest = await asyncio.to_thread(_decode_and_hash, raw)  # up to 50 MiB: not on the loop
     except UnicodeDecodeError:
         raise ValueError("Only text files can be added to the knowledge base")
     if not owner_id:
@@ -92,7 +107,7 @@ async def _to_knowledge_base(
     result = await kb.add_document(text, metadata, info["file_id"])
     if result.get("status") != "success":
         raise RuntimeError(result.get("message") or f"Knowledge base ingest {result.get('status')}")
-    return {"file_id": info["file_id"], "destination": "kb"}
+    return {"file_id": info["file_id"], "destination": "kb", "sent_sha256": digest}
 
 
 async def transfer_one(
@@ -103,7 +118,10 @@ async def transfer_one(
     user_id: str | None,
     owner_id: str | None = None,
 ) -> Dict[str, str]:
-    """Copy one conversation file to ``destination`` ("kb" or "shared"); raises on any failure."""
+    """Copy one conversation file to ``destination`` ("kb" or "shared"); raises on any failure.
+
+    The entry carries ``sent_sha256``, the hash of the bytes sent; the caller takes it out before answering.
+    """
     if destination == "shared":
         return await _to_shared(info, target_path)
     if destination == "kb":
