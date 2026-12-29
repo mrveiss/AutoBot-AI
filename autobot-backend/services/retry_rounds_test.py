@@ -35,6 +35,15 @@ async def test_the_first_result_is_returned():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("empty", [0, False, []])
+async def test_an_empty_result_is_a_result(empty):
+    one_round = AsyncMock(return_value=(empty, None))
+
+    assert await retry_rounds(one_round, max_attempts=3, base_delay_s=0.0, label="t") == (empty, None)
+    assert one_round.await_count == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("raised", [KeyError("bug"), asyncio.CancelledError()])
 async def test_what_a_round_raises_is_not_retried(raised):
     one_round = AsyncMock(side_effect=raised)

@@ -33,7 +33,7 @@ async def retry_rounds(
 
     async def attempt() -> T:
         result, failure = await one_round(next(attempts))
-        if not result:
+        if result is None:
             failures.append(failure)
             raise _NoResult()
         return result
