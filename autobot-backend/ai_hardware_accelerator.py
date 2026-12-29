@@ -37,6 +37,7 @@ from constants.threshold_constants import (
     TimingConstants,
 )
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
+from knowledge.search_filters import SYSTEM_SCOPE, filter_for_principal
 from llm_shared.torch_loader import LazyAttr, build_or_none, cuda_available, lazy_torch, modules_available
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
@@ -789,13 +790,10 @@ class AIHardwareAccelerator:
             }
 
     async def _gpu_semantic_search(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Perform semantic search via the knowledge base. Issue #10716.
+        """Semantic search via the knowledge base, filtered for ``input_data["principal"]``. #10716, #16654.
 
-        Wires the previously-stubbed GPU semantic search path to the canonical
-        knowledge base factory, matching the pattern used in async_chat_workflow.
-        The 'device' label is kept as 'GPU' because this path is only reached
-        when the accelerator routes to the GPU processor — the KB back-end may
-        use CPU vectors, but the dispatch decision was GPU.
+        With no principal only non-private facts are returned. The 'device' label is kept as 'GPU' because
+        this path is only reached when the accelerator routes to the GPU processor.
         """
         _EMPTY: Dict[str, Any] = {"search_results": [], "total_results": 0, "search_time_ms": 0, "device": "GPU"}
 
@@ -815,6 +813,8 @@ class AIHardwareAccelerator:
 
             t0 = time.perf_counter()
             raw: List[Dict[str, Any]] = await kb.search(query=query, top_k=top_k)
+            principal = input_data.get("principal") or SYSTEM_SCOPE
+            raw = await filter_for_principal(raw, principal, getattr(kb, "ownership_manager", None))
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
             results = [map_kb_result_to_dict(r) for r in raw]  # Issue #10740

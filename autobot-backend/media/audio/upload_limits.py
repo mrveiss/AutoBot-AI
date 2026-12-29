@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
@@ -37,10 +38,14 @@ def _checked_name(upload: UploadFile, mime: str | None) -> str | None:
     return f"{name or 'upload'}{suffix_for_mime(mime.split(';')[0].strip())}"
 
 
-async def read_capped_audio(upload: UploadFile, *, name_from_mime: str | None = None) -> bytes:
-    """Read *upload* fully: HTTP 400 for a name outside the audio allow-list, 413 once it passes the cap.
+async def read_capped_audio(
+    upload: UploadFile, *, name_from_mime: str | None = None, content_code: str | None = None
+) -> bytes:
+    """Read *upload* fully: HTTP 400 for a name outside the audio allow-list, 413 once it passes the cap, 415 for
+    content that is no audio or video container or not the one the name says (#17993).
 
     *name_from_mime*: the content type, for a route whose handling is MIME-driven (see ``_checked_name``).
+    *content_code*: makes the 415 detail ``{code, message}``, for a route whose errors are coded.
     """
     require_safe_upload(_checked_name(upload, name_from_mime), AUDIO_EXTENSIONS)  # #19088: every audio route
     cap = max_upload_bytes()
@@ -51,7 +56,39 @@ async def read_capped_audio(upload: UploadFile, *, name_from_mime: str | None = 
         if total > cap:
             raise HTTPException(status_code=413, detail=f"Audio upload exceeds the {cap}-byte limit")
         chunks.append(chunk)
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    if data:  # an empty body is the route's own 400
+        hint = _checked_name(upload, name_from_mime) or ""
+        await asyncio.to_thread(_require_content, data, upload.filename or "", hint, content_code)
+    return data
+
+
+def judged_mime(upload: UploadFile) -> str:
+    """The type a voice upload was accepted as, for the steps that see no file name.
+
+    MP3 alone is judged partly by its name, so that name is what has to travel on.
+    """
+    from media.audio.container import claimed_extension  # noqa: PLC0415 -- not inert
+
+    if claimed_extension(upload.filename or "") == ".mp3":
+        return "audio/mpeg"
+    return upload.content_type or "audio/webm"
+
+
+def _require_content(data: bytes, filename: str, hint: str, code: str | None = None) -> None:
+    """415 unless *data* is audio or video, and of the type *filename* names when it names one (#17993)."""
+    from media.audio.container import (  # noqa: PLC0415 -- not inert
+        ContainerMismatchError,
+        refusal_message,
+        require_bytes_match,
+    )
+
+    try:
+        require_bytes_match(data, filename, hint=hint)
+    except ContainerMismatchError as exc:
+        message = refusal_message(exc.claimed, exc.content)
+        detail = {"code": code, "message": message} if code else message
+        raise HTTPException(status_code=415, detail=detail) from exc
 
 
 async def read_audio_upload(upload: UploadFile) -> bytes:

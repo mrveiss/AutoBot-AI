@@ -28,12 +28,11 @@ def require_real_chromadb():
     signature reported in #13239.
 
     Detection probes ``__file__`` through ``vars()`` rather than ``getattr()``.
-    ``_make_pkg_stub`` builds a bare ``ModuleType`` and installs a PEP 562
-    module-level ``__getattr__`` that answers *any* attribute with a MagicMock,
-    dunders included — so ``getattr(stub, "__file__", None)`` is a MagicMock,
-    never ``None``. ``__dict__`` is a getset descriptor resolved before
-    ``__getattr__`` is consulted, so ``vars()`` is the one lookup the stub
-    cannot intercept. Every real installed package carries a ``__file__``.
+    A hand-made stub can carry a PEP 562 module-level ``__getattr__`` that
+    answers *any* attribute with a MagicMock, ``__file__`` included
+    (``make_pkg_stub`` stopped doing that with #13234). ``__dict__`` is a getset
+    descriptor resolved before ``__getattr__`` is consulted, so ``vars()`` is the
+    one lookup no stub can intercept. Every real installed package carries a ``__file__``.
 
     Testing for the presence of ``__getattr__`` instead would be fragile: PEP 562
     module ``__getattr__`` is an ordinary feature (stdlib ``unittest`` defines
