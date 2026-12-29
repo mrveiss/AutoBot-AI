@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { BaseAlert, BaseButton, isHttpError } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useKnowledgeCollaboration } from '@/composables/useKnowledgeCollaboration'
@@ -28,20 +28,22 @@ const props = defineProps<{ factId: string; factTitle: string }>()
 const logger = createLogger('KnowledgeShareAction')
 const userStore = useUserStore()
 const { getAccessInfo, error } = useKnowledgeCollaboration()
-const canShare = ref(false)
+/** The server's `can_share`; null until the entry is known to be readable. */
+const ownerMayShare = ref<boolean | null>(null)
+const canShare = computed(() => ownerMayShare.value !== null && (ownerMayShare.value || userStore.isAdmin))
 const open = ref(false)
 const accessError = ref<string | null>(null)
 
 watch(
   () => props.factId,
   async (factId) => {
-    canShare.value = false
+    ownerMayShare.value = null
     open.value = false
     accessError.value = null
     try {
       const access = await getAccessInfo(factId)
       // A late answer for the entry shown before must not decide this one.
-      if (factId === props.factId) canShare.value = access.can_share || userStore.isAdmin
+      if (factId === props.factId) ownerMayShare.value = access.can_share
     } catch (err) {
       logger.warn('Access information could not be read: %o', err)
       const noSuchFact = isHttpError(err) && err.status === 404

@@ -16,6 +16,7 @@ established for change-password. Both gates are declared dependencies, so
 """
 
 import uuid
+from collections import Counter
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -146,9 +147,13 @@ async def _search_users_from_db(user_service: UserService, q: str, limit: int) -
         logger.exception("search_users_for_sharing: database query failed")
         return UserSearchResponse(users=[], available=False, message="User search temporarily unavailable")
 
+    shown = Counter(user.full_name for user in users)
     results = [
-        # #13957: full_name is the canonical rule, not a sixth copy of it.
-        UserSearchResult(id=str(user.id), name=user.full_name, type="user")
+        # #13957: full_name is the canonical rule. Two people of one name are told apart by username (#18906).
+        UserSearchResult(
+            id=str(user.id),
+            name=user.full_name if shown[user.full_name] == 1 else f"{user.full_name} ({user.username})",
+        )
         for user in users
     ]
     logger.debug("search_users_for_sharing: found %d results for %r", len(results), q)

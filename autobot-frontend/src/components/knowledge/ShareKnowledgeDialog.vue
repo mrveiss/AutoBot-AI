@@ -4,8 +4,8 @@
 
   ShareKnowledgeDialog — who a knowledge entry is shared with (#679, #18906). Each add and remove
   is sent at once. People are found by search; the teams offered are the person's own. Only the
-  names the visibility puts in force are listed (#24137), and nothing can be added to an entry that
-  everyone in its audience already reads: the server would store a name that changes nothing.
+  names the visibility puts in force are listed (#24137), and nothing can be added where the server
+  would store a name that changes nothing: its audience already reads it, or its visibility has no shares.
 -->
 <template>
   <BaseModal
@@ -127,11 +127,17 @@ const teamRefused = ref(false)
 const failure = computed(() => (teamRefused.value ? t('knowledge.share.teamNotFound') : error.value))
 
 // The server's rule (#24137): `shared` reads both lists, `group` the teams only, any other
-// visibility neither. A stored name outside that gives no access.
-const peopleInForce = computed(() => (access.value?.visibility === 'shared' ? access.value.shared_with : []))
-const teamsInForce = computed(() =>
-  access.value && ['shared', 'group'].includes(access.value.visibility) ? access.value.group_ids : [],
+// visibility neither. A stored name outside that, or on an entry everyone reads, decides nothing.
+const openToAll = computed(
+  () =>
+    OPEN_ACCESS_LEVELS.includes(access.value?.access_level ?? '') ||
+    ['public', 'system'].includes(access.value?.visibility ?? ''),
 )
+function inForce(ids: 'shared_with' | 'group_ids', visibilities: string[]): string[] {
+  return access.value && !openToAll.value && visibilities.includes(access.value.visibility) ? access.value[ids] : []
+}
+const peopleInForce = computed(() => inForce('shared_with', ['shared']))
+const teamsInForce = computed(() => inForce('group_ids', ['shared', 'group']))
 
 const shares = computed<Share[]>(() => {
   const named = (type: Share['type']) => (id: string) => ({ id, type, name: names.value[id] || id })
@@ -147,13 +153,8 @@ const candidates = computed(() =>
 const teamCandidates = computed(() =>
   myTeams.value.filter((team) => !teamsInForce.value.includes(team.id)),
 )
-const openToAll = computed(
-  () =>
-    OPEN_ACCESS_LEVELS.includes(access.value?.access_level ?? '') ||
-    ['public', 'system'].includes(access.value?.visibility ?? ''),
-)
 const canAdd = computed(
-  () => !!access.value && !openToAll.value && access.value.visibility !== 'organization',
+  () => !!access.value && !openToAll.value && ['private', 'group', 'shared'].includes(access.value.visibility),
 )
 /** Who reads the entry beyond the shares listed below it, or that nobody else does. */
 const audience = computed(() => {
@@ -190,7 +191,7 @@ async function loadNames(): Promise<void> {
   if (users.status === 'fulfilled') remember(users.value.users)
   else {
     logger.warn('User names could not be read: %o', users.reason)
-    searchError.value = searchFailure(users.reason)
+    if (!searchQuery.value) searchError.value = searchFailure(users.reason)
   }
   if (teams.status === 'fulfilled') {
     myTeams.value = teams.value as Named[]
@@ -203,7 +204,12 @@ async function attempt(action: () => Promise<unknown>): Promise<void> {
   teamRefused.value = false
   try {
     await action()
-    access.value = await getAccessInfo(props.factId)
+    try {
+      access.value = await getAccessInfo(props.factId)
+    } catch (err) {
+      access.value = null // the list shown before may no longer be the access there is
+      throw err
+    }
   } catch (err) {
     logger.warn('Sharing request failed: %o', err)
   }

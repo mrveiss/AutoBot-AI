@@ -36,7 +36,7 @@ from autobot_shared.models.pagination import PaginationParams, apply_pagination
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
 from knowledge.organization_write import require_own_teams, require_writable_organization
-from knowledge.ownership import AccessLevel, VisibilityLevel
+from knowledge.ownership import AccessLevel, VisibilityLevel, decode_id_list
 from knowledge.search_filters import (
     authorize_fact_write,
     can_read_fact,
@@ -160,8 +160,8 @@ def _build_access_response(fact_id: str, metadata: Dict, user_id: str) -> Dict:
         "visibility": metadata.get("visibility", VisibilityLevel.PRIVATE),
         "access_level": metadata.get("access_level", AccessLevel.USER),  # "general" and "autobot" open it to all
         "organization_id": metadata.get("organization_id"),
-        "group_ids": metadata.get("group_ids", []),
-        "shared_with": metadata.get("shared_with", []),
+        "group_ids": decode_id_list(metadata.get("group_ids")),  # stored as a list or comma-joined (#16662)
+        "shared_with": decode_id_list(metadata.get("shared_with")),
         "can_edit": is_owner,
         "can_share": is_owner,
         "can_delete": is_owner,

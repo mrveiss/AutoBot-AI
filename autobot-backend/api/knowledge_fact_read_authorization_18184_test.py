@@ -68,6 +68,14 @@ async def test_the_answer_names_the_access_level_that_the_read_check_uses(stored
 
 
 @pytest.mark.asyncio
+async def test_the_answer_lists_the_names_of_a_comma_joined_entry():
+    """#16662: such an entry is readable by those it names, so its owner can open the share dialog too."""
+    body = await _call(_kb({**META, "visibility": "shared", "shared_with": "bob,cid", "group_ids": "t1"}))
+    answer = mod.KnowledgeAccessInfoResponse.model_validate(body)
+    assert (answer.shared_with, answer.group_ids, answer.access_level) == (["bob", "cid"], ["t1"], "user")
+
+
+@pytest.mark.asyncio
 async def test_an_admin_reads_any_fact():
     kb = _kb(META)
     await _call(kb, {**USER, "role": "admin"})

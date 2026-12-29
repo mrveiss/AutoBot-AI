@@ -111,12 +111,14 @@ describe('KnowledgeShareAction', () => {
     expect(wrapper.text()).toBe('')
   })
 
-  it('adds one of the own teams', async () => {
+  it('adds one of the own teams and lists it', async () => {
     const wrapper = await openDialog()
+    api.get.mockResolvedValue(accessInfo({ shared_with: [], group_ids: ['t-ops'] }))
     await wrapper.get('[data-testid="share-add-team"]').trigger('click')
     await flushPromises()
 
     expect(api.post).toHaveBeenCalledWith(`${BASE}/share`, { group_ids: ['t-ops'] })
+    expect(wrapper.get('[data-testid="share-remove"]').attributes('aria-label')).toBe('Remove access for Ops')
   })
 
   it('removes a team, naming it on the button', async () => {
@@ -172,7 +174,9 @@ describe('KnowledgeShareAction', () => {
     { visibility: 'public' },
     { visibility: 'system' },
     { visibility: 'private', access_level: 'general' },
-  ])('offers nothing to add where the audience already reads: %o', async (state) => {
+    { visibility: 'shared', access_level: 'general' },
+    { visibility: 'session' },
+  ])('offers nothing where a name would change nothing: %o', async (state) => {
     api.get.mockResolvedValue(accessInfo({ ...state, group_ids: ['t-ops'] }))
     const wrapper = await openDialog()
 
@@ -250,6 +254,16 @@ describe('KnowledgeShareAction', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Access denied')
+  })
+
+  it('shows no list when the access cannot be read again after a change', async () => {
+    const wrapper = await openDialog()
+    api.get.mockRejectedValue(new Error('Unavailable'))
+    await wrapper.get('[data-testid="share-remove"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.find('[data-testid="share-remove"]').exists()).toBe(false)
   })
 
   it('offers nothing to a reader who is neither owner nor administrator', async () => {
