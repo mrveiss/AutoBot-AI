@@ -261,7 +261,7 @@
             >
               <div class="dir-path">{{ dir.directory_path }}</div>
               <div class="dir-meta">
-                <span class="dir-owner">{{ dir.primary_owner || 'Unknown' }}</span>
+                <span class="dir-owner">{{ dir.primary_owner || $t('analytics.codebase.shared.unknown') }}</span>
                 <span class="dir-pct">{{ dir.ownership_percentage }}%</span>
                 <span class="dir-bus-factor" :class="dir.bus_factor <= 1 ? 'low' : ''">
                   <Icon name="users" /> {{ dir.bus_factor }}
@@ -288,7 +288,7 @@
             >
               <div class="file-path">{{ file.file_path }}</div>
               <div class="file-meta">
-                <span class="file-owner">{{ file.primary_owner || 'Unknown' }}</span>
+                <span class="file-owner">{{ file.primary_owner || $t('analytics.codebase.shared.unknown') }}</span>
                 <span class="file-pct">{{ file.ownership_percentage }}%</span>
                 <span class="file-bus-factor" :class="file.bus_factor <= 1 ? 'low' : ''">
                   <Icon name="users" /> {{ file.bus_factor }}

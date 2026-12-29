@@ -50,7 +50,7 @@
           </span>
           <span class="project-meta-item" :class="'status-' + (selectedSource.status || 'unknown')">
             <Icon name="circle" />
-            {{ selectedSource.status || 'unknown' }}
+            {{ selectedSource.status || $t('analytics.codebase.shared.statusUnknown') }}
           </span>
         </div>
       </div>

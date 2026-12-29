@@ -5,7 +5,7 @@
     :class="{ 'has-findings': count > 0 }"
     role="button"
     tabindex="0"
-    :aria-label="`Unwired trackers: ${count} modules with zero production callers. Click to view details.`"
+    :aria-label="$t('analytics.codeQuality.unwired.tileLabel', { count }, count)"
     @click="navigateToProblems"
     @keydown.enter="navigateToProblems"
     @keydown.space.prevent="navigateToProblems"
@@ -20,7 +20,7 @@
     <!-- Count -->
     <div class="tile-count" :class="countClass">
       <span class="count-value">{{ count }}</span>
-      <span class="count-unit">{{ count === 1 ? 'module' : 'modules' }}</span>
+      <span class="count-unit">{{ $t('analytics.codeQuality.unwired.modules', { count }, count) }}</span>
     </div>
 
     <!-- Sparkline (7 points, newest right) -->
@@ -44,7 +44,7 @@
 
     <!-- Footer hint -->
     <div class="tile-footer">
-      <span class="footer-hint">{{ count > 0 ? 'Click to view →' : 'All wired in' }}</span>
+      <span class="footer-hint">{{ $t(count > 0 ? 'analytics.codeQuality.unwired.open' : 'analytics.codeQuality.unwired.allWired') }}</span>
     </div>
   </div>
 </template>
