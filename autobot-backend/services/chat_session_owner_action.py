@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import delete_if_holder
 from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from chat_history import ChatHistoryManager
 from models.approval import ApprovalComment
@@ -137,7 +138,7 @@ async def _owner_elsewhere(manager, validator, session_id: str, owner: str) -> s
 
 async def _release_claim(validator, session_id: str, owner: str) -> None:
     try:
-        await validator.redis.delete(validator._get_ownership_key(session_id))
+        await delete_if_holder(validator.redis, validator._get_ownership_key(session_id), owner)
         await validator.redis.srem(validator._get_user_sessions_key(owner), session_id)
     except Exception as exc:  # the failure that brought us here is the one to raise
         logger.warning("Could not release the claim on session %s: %s", session_id, type(exc).__name__)

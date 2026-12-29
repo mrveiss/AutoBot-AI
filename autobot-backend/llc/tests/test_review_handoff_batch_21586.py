@@ -80,7 +80,7 @@ async def effects(factory):  # noqa: ANN001, ANN201
         ),
         patch("llc.services.handoff.get_async_redis_client", new=AsyncMock(return_value=MagicMock())),
         patch("llc.services.handoff.release_agent_fence", new=AsyncMock()) as fence,
-        patch("llc.services.handoff.delete_if_value", new=AsyncMock(return_value=True)) as human_fence,
+        patch("llc.services.handoff.delete_if_holder", new=AsyncMock(return_value=True)) as human_fence,
         patch("llc.services.handoff.wake_for_item_changes", new=AsyncMock()),
         patch.object(HandoffService, "_record_a2h_activity", new=AsyncMock()),
         patch.object(HandoffService, "_record_h2a_activity", new=AsyncMock()),
