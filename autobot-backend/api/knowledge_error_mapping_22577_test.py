@@ -11,7 +11,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
+from api import knowledge_ownership as ownership_api
 from api import knowledge_verification
+from api.knowledge_collaboration import _write_fact_metadata
 from api.knowledge_error_mapping import (
     raise_assign_error,
     raise_category_kb_error,
@@ -104,3 +106,39 @@ async def test_assigning_a_missing_fact_returns_the_constant_and_the_id_separate
     with patch.object(_KB, "_get_category_data", AsyncMock(return_value={"path": "tech"})):
         result = await kb.assign_fact_to_category("f-missing", "c1")
     assert result == {"success": False, "message": FACT_NOT_FOUND, "fact_id": "f-missing"}
+
+
+def test_an_update_that_update_fact_reports_as_done_answers_success():
+    done = {"status": "success", "fact_id": "f1", "action": "updated"}
+    assert _handle_update_fact_result(done, "f1")["status"] == "success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale", [True, False])
+async def test_the_permissions_write_shows_only_the_stale_search_message(stale):
+    kb = AsyncMock()
+    kb.update_fact.return_value = {"status": "error", "message": "fixed text", "search_stale": stale}
+
+    with pytest.raises(HTTPException) as raised:
+        await _write_fact_metadata(kb, "f1", {})
+
+    assert (raised.value.detail == "fixed text") is stale
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale", [True, False])
+async def test_the_visibility_route_shows_only_the_stale_search_message(stale):
+    kb = AsyncMock()
+    kb.update_fact.return_value = {"status": "error", "message": "fixed text", "search_stale": stale}
+    fact = {"metadata": {"owner_id": "a"}}
+    body = SimpleNamespace(visibility="private")
+
+    with (
+        patch.object(ownership_api, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
+        patch.object(ownership_api, "_get_fact_with_ownership", AsyncMock(return_value=fact)),
+        patch.object(ownership_api, "_get_user_from_request", lambda _r: "a"),
+        pytest.raises(HTTPException) as raised,
+    ):
+        await ownership_api.update_fact_visibility.__wrapped__("f1", body, None)
+
+    assert (raised.value.detail == "fixed text") is stale

@@ -50,6 +50,11 @@ def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
     settings``) imports that module instead of answering with the mock, so the
     result does not depend on whether the real package happened to be imported
     before the stub was installed (#17850).
+
+    The catch-all answers names with two underscores as well: ``__version__`` of a stub is a mock, never missing.
+    ``__file__`` is the one exception (#13234). A stub has no file, so
+    ``getattr(mod, "__file__", None) is None`` tells a stub from a real module. With a mock there, that check
+    called every stub real, and 68 tests ran against mocks unnoticed (#13233).
     """
     mod = types.ModuleType(name)
     mod.__path__ = [] if real_dir is None else [str(real_dir)]  # marks this as a package to the import system
@@ -57,6 +62,8 @@ def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:
     mock_attr = MagicMock()
 
     def _getattr(attr: str) -> MagicMock:  # noqa: ANN001
+        if attr == "__file__":
+            raise AttributeError(f"{name} is a test stub and has no __file__")
         if real_dir is not None and not attr.startswith("__") and (real_dir / f"{attr}.py").is_file():
             return importlib.import_module(f"{name}.{attr}")
         return mock_attr

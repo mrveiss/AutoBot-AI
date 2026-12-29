@@ -24,6 +24,7 @@ by ``ConversationHandlerMixin._register_user_message_in_history``.
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CategoryDefaults
 
 logger = get_logger(__name__)
 
@@ -38,7 +39,7 @@ _PROSE_REPLY_TYPES = frozenset({"response", "llm_response", "default", "terminal
 
 def _is_prose_reply(message: Dict[str, Any]) -> bool:
     """True for an assistant entry whose text is a reply the LLM gave."""
-    if message.get("sender") != "assistant" or not (message.get("text") or "").strip():
+    if message.get("sender") != CategoryDefaults.ROLE_ASSISTANT or not (message.get("text") or "").strip():
         return False
     metadata = message.get("metadata")
     if isinstance(metadata, dict) and metadata.get("message_type") == "llm_response":
@@ -49,6 +50,7 @@ def _is_prose_reply(message: Dict[str, Any]) -> bool:
 def _close_pair(pairs: List[Tuple[int, Dict[str, str]]], start: int, user: str | None, replies: List[str]) -> None:
     """Append the exchange being collected (it began at message index *start*), if it is a completed one."""
     if user and replies:
+        # The keys of a stored pair, not the role of a message (#14902).
         pairs.append((start, {"user": user, "assistant": "\n\n".join(replies)}))
 
 
@@ -68,7 +70,7 @@ def project_indexed_pairs(messages: List[Dict[str, Any]], start: int = 0) -> Lis
         message = messages[index]
         if not isinstance(message, dict):
             continue
-        if message.get("sender") == "user":
+        if message.get("sender") == CategoryDefaults.ROLE_USER:
             _close_pair(pairs, user_at, user, replies)
             text = message.get("text") or ""
             user, user_at, replies = (text if text.strip() else None), index, []

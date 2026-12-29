@@ -53,6 +53,7 @@ SKIPPED [1] repo_tests/chromadb_missing_key_serving_where_18820_test.py:27: chro
 SKIPPED [1] repo_tests/knowledge_own_store_23775_test.py:20: chromadb is stubbed, not the real library
 SKIPPED [1] scripts/lint_conventions_test.py:379: shallow checkout: the object store cannot answer whether these commits exist
 SKIPPED [1] repo_tests/python_filter_covers_its_guards_test.py:384: cannot compare against the base revision, so direction is UNCHECKED: none of ['origin/main', 'main'] resolves in this clone (shallow or detached?)
+SKIPPED [1] repo_tests/migration_revisions_unique_15866_test.py:87: cannot read main's migrations in this checkout
 """
 
 
@@ -83,7 +84,7 @@ def test_exactly_the_skips_the_suite_has_today_are_success_with_skips(tmp_path) 
     assert result["status"] == "success_with_skips", result["problems"]
     assert [s["allowed"] for s in result["skipped_tests"]] == [True] * len(observed)
     classes = result["skip_classes"]
-    assert classes == {"covered-by-dedicated-step": 5, "equivalent-to-suite": 13, "unreviewed": 0}
+    assert classes == {"covered-by-dedicated-step": 6, "equivalent-to-suite": 13, "unreviewed": 0}
     assert sum(classes.values()) == len(observed) and result["unreviewed_skips"] == 0
 
 

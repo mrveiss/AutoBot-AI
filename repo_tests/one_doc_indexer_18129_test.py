@@ -34,6 +34,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 #: imports. The shared helper is the other section splitter it calls. These two are the ONLY files
 #: allowed to split markdown on headings.
 _SERVICE = "autobot-backend/services/knowledge/doc_indexer.py"
+_CHUNKER_MODULE = "services.knowledge.doc_markdown_chunks"
 _ALLOWED = {
     "autobot-backend/services/knowledge/doc_markdown_chunks.py",
     "autobot_shared/doc_chunking.py",
@@ -121,9 +122,31 @@ def test_the_scan_is_not_vacuous() -> None:
     assert set(found) >= _ALLOWED, f"expected {sorted(_ALLOWED)} among {list(found)} ({parsed} parsed)"
 
 
+def _imports_from(source: str, module: str) -> bool:
+    """True when *source* has a `from <module> import ...` statement."""
+    return any(
+        isinstance(node, ast.ImportFrom) and node.module == module and not node.level
+        for node in ast.walk(parse_cache.parse(source))
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "source", "expected"),
+    [
+        ("an import", f"from {_CHUNKER_MODULE} import split\n", True),
+        ("an import inside a function", f"def f():\n    from {_CHUNKER_MODULE} import split\n", True),
+        ("a comment naming it", f"# from {_CHUNKER_MODULE} import split\nx = 1\n", False),
+        ("a docstring naming it", f'"""from {_CHUNKER_MODULE} import split"""\nx = 1\n', False),
+        ("an import of a neighbour", f"from {_CHUNKER_MODULE}_old import split\n", False),
+    ],
+)
+def test_the_import_check_tells_an_import_from_a_mention(label: str, source: str, expected: bool) -> None:
+    assert _imports_from(source, _CHUNKER_MODULE) is expected, label
+
+
 def test_the_service_imports_its_chunker_module() -> None:
     """The allow-listed chunker is the service's own: the service must still import it."""
-    assert "services.knowledge.doc_markdown_chunks import" in _read(_SERVICE)
+    assert _imports_from(_read(_SERVICE), _CHUNKER_MODULE)
 
 
 def test_only_the_canonical_service_chunks_markdown() -> None:

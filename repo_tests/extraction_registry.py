@@ -116,6 +116,7 @@ def inlines_wav_duration(tree: ast.AST) -> bool:
 
 _GOVERNOR = "egress_governor"
 _DENIAL = "egress_denied"
+_DENIAL_CONSTANT = "EGRESS_DENIED_ERROR"
 
 
 def _governor_names(tree: ast.AST) -> set[str]:
@@ -147,14 +148,21 @@ def _direct_operands(cmp: ast.Compare) -> list[ast.AST]:
     return out
 
 
+def _names_denial(node: ast.AST) -> bool:
+    """The denial written out, or read from the governor's constant (an import is neither)."""
+    if isinstance(node, ast.Constant):
+        return node.value == _DENIAL
+    return _DENIAL_CONSTANT in (getattr(node, "id", None), getattr(node, "attr", None))
+
+
 def _denial_constants_outside_comparisons(tree: ast.AST) -> bool:
-    """An ``"egress_denied"`` literal that is not a direct operand of a comparison.
+    """An ``"egress_denied"`` literal, or its constant, that is not a direct operand of a comparison.
 
     ``x["error"] == "egress_denied"`` or ``code in ("egress_denied", ...)`` CONSUMES the
     payload; a dict value, keyword, return or assignment BUILDS it. Only builders are copies.
     """
     consumed = {id(o) for cmp in ast.walk(tree) if isinstance(cmp, ast.Compare) for o in _direct_operands(cmp)}
-    return any(isinstance(n, ast.Constant) and n.value == _DENIAL and id(n) not in consumed for n in ast.walk(tree))
+    return any(_names_denial(n) and id(n) not in consumed for n in ast.walk(tree))
 
 
 def inlines_egress_decision(tree: ast.AST) -> bool:

@@ -52,7 +52,7 @@ from .claude_result_failure import (
 from .heartbeat_prompt import agent_api_tool_pattern
 from .subprocess_base import DEFAULT_OUTPUT_DIR as _DEFAULT_OUTPUT_DIR
 from .subprocess_base import SIGTERM_GRACE_SECONDS as _SIGTERM_GRACE_SECONDS
-from .subprocess_base import SubprocessLifecycleAdapter, placeholder_run_id
+from .subprocess_base import SubprocessLifecycleAdapter, build_run_state, placeholder_run_id
 from .subprocess_base import resolve_cli_binary as _resolve_cli_binary
 from .subprocess_base import resolve_first_output_deadline as _resolve_first_output_deadline
 from .subprocess_base import resolve_stall_deadline as _resolve_stall_deadline
@@ -64,7 +64,6 @@ from .subprocess_support import (
     is_rate_limit_output,
     read_output_tail,
     serialize_invoke_context,
-    spawn_create_time,
     spawn_with_workspace_retry,
 )
 
@@ -339,37 +338,7 @@ class ClaudeCodeAdapter(SubprocessLifecycleAdapter):
         inject_agent_credentials(env, context)
         return env, workspace_dir
 
-    def _build_state(
-        self,
-        proc,
-        session_id: str,
-        agent_id: str,
-        output_file: str,
-        stderr_file: str | None,
-        timeout_sec: int,
-        first_output_sec: int,
-        stall_sec: int,
-    ) -> dict:
-        """Assemble the run's persisted state, including its psutil create_time
-        (PR#16284 review) — the PID-reuse guard every later signal/status check
-        verifies against before ever acting on this PID again. Reused by
-        :class:`ClaudeCodeSubscriptionAdapter`, which has no stderr sidecar
-        file (``stderr_file=None`` omits that key, matching its own shape).
-        """
-        state = {
-            "pid": proc.pid,
-            "session_id": session_id,
-            "agent_id": agent_id,
-            "output_file": output_file,
-            "started_at": time.time(),
-            "create_time": spawn_create_time(proc.pid),  # PR#16284 review
-            "timeout_seconds": timeout_sec,
-            "first_output_deadline_seconds": first_output_sec,  # GH#13099
-            "stall_deadline_seconds": stall_sec,  # GH#13099
-        }
-        if stderr_file is not None:
-            state["stderr_file"] = stderr_file  # GH#9992
-        return state
+    _build_state = staticmethod(build_run_state)  # also used by ClaudeCodeSubscriptionAdapter
 
     async def status(self, agent_config: dict, run_id: str) -> AdapterRunStatus:
         """Base status, plus how a finished run was billed (#20266)."""

@@ -140,9 +140,12 @@ def test_doc_indexer_has_one_writer_whose_metadata_has_no_collection_key():
 
 def test_rag_benchmarks_reads_only_in_process_ephemeral_collections():
     source = (_REPO / "autobot-backend/knowledge/rag_benchmarks.py").read_text(encoding="utf-8")
-    assert "chromadb.EphemeralClient()" in source
-    for opener in ("get_async_default_client", "get_async_chromadb_client", "PersistentClient", "HttpClient"):
-        assert opener not in source
+    openers = ("get_async_default_client", "get_async_chromadb_client", "PersistentClient", "HttpClient", "chromadb.")
+    for opener in openers:
+        assert opener not in source, f"it opens a store itself: {opener}"
+    caller = (_REPO / "autobot-backend/api/knowledge_rag.py").read_text(encoding="utf-8")
+    assert "run_benchmark_suite(collection," in caller
+    assert "client = chromadb.EphemeralClient()\n    collection = client.create_collection(" in caller
 
 
 def test_every_proof_names_an_existing_reader():

@@ -136,9 +136,9 @@ def test_only_a_chosen_server_engine_may_load_by_name(monkeypatch, choice, asked
 
     built = []
     monkeypatch.setattr(selection, "recognition_choice", lambda: choice)
-    monkeypatch.setattr(pipeline, "_local_copy", lambda model_id: "/cache/snapshot")
-    monkeypatch.setattr(pipeline.cpu_fallback, "load_kwargs", lambda detect: {"device": "cpu"})
-    monkeypatch.setattr(pipeline.cpu_fallback, "build_with_fallback", lambda build, again: build())
+    monkeypatch.setattr(pipeline.model_load, "local_copy", lambda model_id: "/cache/snapshot")
+    monkeypatch.setattr(pipeline.cpu_fallback, "load_kwargs", lambda detect, on_cpu: {"device": "cpu"})
+    monkeypatch.setattr(pipeline.cpu_fallback, "build_with_fallback", lambda build, again, off: build(off))
     monkeypatch.setattr(pipeline, "hf_pipeline", lambda task, **kwargs: built.append(kwargs["model"]))
 
     pipeline.build_speech_pipeline("openai/whisper-base", "a-revision")

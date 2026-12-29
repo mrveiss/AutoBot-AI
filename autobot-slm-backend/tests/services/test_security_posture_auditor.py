@@ -29,7 +29,7 @@ if str(_slm_root) not in sys.path:
     sys.path.insert(0, str(_slm_root))
 
 # The slm-backend conftest stubs `models`/`services` as MagicMocks for API tests,
-# but this module's logic depends on the real SecurityEventSeverity enum. Load the
+# but this module's logic depends on the real SlmSecurityEvent model. Load the
 # real models.database (self-contained: stdlib + sqlalchemy only), swap it in while
 # executing the auditor, then restore the stub so sibling test files are unaffected.
 _real_md_spec = importlib.util.spec_from_file_location("models.database", _slm_root / "models" / "database.py")

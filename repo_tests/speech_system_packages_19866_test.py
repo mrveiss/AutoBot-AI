@@ -7,6 +7,8 @@ from __future__ import annotations
 import yaml
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_text
+
 _LIST = "autobot-backend/media/audio/system-packages.txt"
 _ROLE = "autobot-slm-backend/ansible/roles/backend"
 
@@ -15,9 +17,13 @@ def _read(relative: str) -> str:
     return (repo_root() / relative).read_text(encoding="utf-8")
 
 
+def _words(relative: str) -> list[str]:
+    """What the file says outside its comments."""
+    return code_text(_read(relative), name=relative).split()
+
+
 def _declared() -> list[str]:
-    lines = (line.strip() for line in _read(_LIST).splitlines())
-    return [line for line in lines if line and not line.startswith("#")]
+    return _words(_LIST)
 
 
 def test_the_list_holds_what_speech_needs_to_run() -> None:
@@ -36,9 +42,7 @@ def test_the_role_names_the_list_and_installs_what_it_reads() -> None:
 def test_neither_installer_restates_a_declared_package() -> None:
     restated = []
     for relative in (f"{_ROLE}/tasks/main.yml", "docker/backend/Dockerfile"):
-        words = {
-            word for line in _read(relative).splitlines() if not line.lstrip().startswith("#") for word in line.split()
-        }
+        words = set(_words(relative))
         restated += [f"{relative}: {name}" for name in _declared() if name in words]
 
     assert restated == []

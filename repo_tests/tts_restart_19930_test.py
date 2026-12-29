@@ -59,6 +59,7 @@ def _restarts(tmp_path: Path, venv: str, check: bool = True) -> list[bool]:
         "ansible_become": False,
     }
     args = [_PLAYBOOK, "-i", str(inventory), str(play), "-e", json.dumps(facts)]
+    # Fixed argv, no shell: this repository's own task files in a temporary folder.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
     assert done.returncode == 0, done.stdout[-1500:]
     return [f"RESTART-{index}" in done.stdout for index in (0, 1)]
@@ -117,6 +118,7 @@ def test_a_node_said_to_have_no_card_keeps_speech_off_it(tmp_path: Path, setting
     task = {"ansible.builtin.debug": {"msg": line}}
     play.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": [task]}]), encoding="utf-8")
     args = [_PLAYBOOK, "-i", "localhost,", "-c", "local", str(play), "-e", json.dumps({"tts_has_gpu": setting})]
+    # Fixed argv, no shell: this repository's own task files in a temporary folder.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
     assert f"TTS_FORCE_CPU={forced}" in done.stdout, done.stdout[-1500:]
@@ -162,6 +164,7 @@ def test_an_update_that_changed_a_worker_file_restarts_it_once(tmp_path: Path, f
     (tmp_path / "inventory").write_text("[npu]\nlocalhost ansible_connection=local\n", encoding="utf-8")
     facts = json.dumps({"tts_worker_can_start": True})
     args = [_PLAYBOOK, "-i", str(tmp_path / "inventory"), str(tmp_path / "play.yml"), "-e", facts, *flags]
+    # Fixed argv, no shell: this repository's own task files in a temporary folder.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
     assert done.returncode == 0, done.stdout[-1500:]
@@ -216,6 +219,7 @@ def test_applying_a_secret_restarts_also_on_an_unchanged_file_and_succeeds_only_
         "redis_address_readable": readable,
     }
     args = [_PLAYBOOK, "-i", str(tmp_path / "inventory"), str(tmp_path / "play.yml"), "-e", json.dumps(facts)]
+    # Fixed argv, no shell: this repository's own task files in a temporary folder.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
 
     assert (done.returncode == 0) is applied, done.stdout[-1500:]

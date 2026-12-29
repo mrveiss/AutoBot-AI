@@ -103,12 +103,11 @@ register_env_var(
         type=float,
         default=10.0,
         description=(
-            "Bound, in seconds, on the single pricing refresh awaited at startup before the app "
-            "serves traffic (#16230). Without it the scheduler's first tick raced incoming "
-            "requests, and budget.py refuses a cost event against a cold cache rather than "
-            "recording zero. Exceeding the bound is non-fatal: the cache begins cold, which every "
-            "caller already handles, and the next scheduled tick fills it. The same bound applies to the one "
-            "read a realtime voice call waits for when the list is cold or stale (#16326)."
+            "Bound, in seconds, on a pricing refresh that somebody waits for: the first one at startup "
+            "(#16230), the one a cost event asks for on a cold cache (#24192), and the one a realtime "
+            "voice call asks for when the list is cold or stale (#16326). Exceeding the bound is "
+            "non-fatal: the cache stays as it was, budget.py refuses the cost event rather than "
+            "recording zero, and the next scheduled tick fills the cache."
         ),
         component="pricing",
     )

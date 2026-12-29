@@ -137,6 +137,9 @@ python:
   - 'autobot-backend/config/permission_rules.yaml'
   - 'autobot-backend/static/error_messages.yaml'
   - 'autobot-monitoring/prometheus.yml'
+  # #22763: promtool_rules_test.py checks the alert rules and runs their tests.
+  - 'autobot-monitoring/alerts-*.yml'
+  - '**/*.promtool-test.yml'
   - 'autobot-monitoring/grafana/provisioning/datasources/prometheus.yml'
   - 'autobot-backend/config/llm_models.yaml'
   # #20884: claude_model_id_ssot_20884_test.py holds this table to the Claude ID SSOT; the pinned-ID
@@ -422,6 +425,8 @@ python:
   # #19324: browser_port_single_home_19324_test.py pins this file's browser-port
   # fallback to ssot_config.port.browser; an edit confined to it must run that guard.
   - 'autobot-frontend/vite.config.js'
+  # #22763: sync_env_targets_read_test.py reads the `vite.config.*` of each frontend for the settings it uses.
+  - '**/vite.config.*'
   # #13841: `preroll_reset_is_complete_13841_test.py` reads this composable by literal
   # path, comparing the fields `_preroll` declares against the fields its `reset()`
   # clears -- a property nothing behavioural catches, since dropping a field leaves all

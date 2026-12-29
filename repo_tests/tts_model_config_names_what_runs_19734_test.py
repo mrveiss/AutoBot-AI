@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 import types
 
@@ -25,10 +26,13 @@ def _read(rel: str) -> str:
 
 def test_no_setting_names_a_model() -> None:
     """The engine takes no model id, so a setting that named one would name a model that may not load."""
-    for path in (repo_root() / _ROLE).rglob("*"):
-        if path.is_file() and "__pycache__" not in path.parts:  # bytecode is not the role's text, nor UTF-8
-            text = path.read_text(encoding="utf-8")
-            assert "tts_model_id" not in text and "TTS_MODEL_ID" not in text, path.name
+    role = repo_root() / _ROLE
+    texts = [role / part / name for part in os.listdir(role) for name in os.listdir(role / part)]
+    texts = [path for path in texts if path.is_file() and path.suffix != ".pyc"]  # bytecode is not the role's text
+    assert role / "defaults/main.yml" in texts
+    for path in texts:
+        text = path.read_text(encoding="utf-8")
+        assert "tts_model_id" not in text and "TTS_MODEL_ID" not in text, path.name
 
 
 @pytest.mark.parametrize(

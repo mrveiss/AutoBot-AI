@@ -11,6 +11,8 @@ the count and is seen, or waits for the delete and is then refused by the foreig
 left without a parent.
 
 A sprint may be deleted with items in it: :func:`release_sprints` takes them out of it.
+
+The same holds for a company and what is written into it: :func:`keep_company` (#24103).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from llc.company_scope import belongs_to_company
 from llc.models.board import LLCBoard
 from llc.models.sprint import LLCSprint
 from llc.models.work_item import LLCWorkItem
+from user_management.models.organization import Organization
 
 #: The stable refusal code a page matches on; the text beside it is English.
 NOT_EMPTY_CODE = "not_empty"
@@ -59,6 +62,18 @@ async def load_in_org(
     if not belongs_to_company(row, org_id):
         raise HTTPException(status_code=404, detail=f"{name} not found")
     return row
+
+
+async def keep_company(session: AsyncSession, company_id: uuid.UUID) -> None:
+    """Let nobody delete the company until this transaction ends; 404 when it is deleted already.
+
+    For a write that a deletion has to see and that no foreign key ties to the company, such as a contact: it is
+    committed before the deletion removes the contacts, or it finds the company gone. Writers do not wait for each
+    other.
+    """
+    live = select(Organization.id).where(Organization.id == company_id, Organization.deleted_at.is_(None))
+    if await session.scalar(live.with_for_update(read=True, key_share=True)) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Company not found")
 
 
 def refuse_not_empty(children: str, count: int) -> None:

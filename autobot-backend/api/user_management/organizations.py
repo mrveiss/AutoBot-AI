@@ -41,6 +41,7 @@ from autobot_shared.user_management.revocation_outcome import (
 from user_management.services import OrganizationService, TenantContext
 from user_management.services.organization_service import (
     DuplicateOrganizationError,
+    OrganizationDeletionRefusedError,
     OrganizationNotFoundError,
 )
 
@@ -232,6 +233,8 @@ async def delete_organization(
             message=f"Organization {org_id} deleted successfully",
         )
 
+    except OrganizationDeletionRefusedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.public_detail) from exc
     except OrganizationNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

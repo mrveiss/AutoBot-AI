@@ -1,5 +1,5 @@
 ---
-type: change
+type: feat
 scope: pricing
 issue: 16326
 ---

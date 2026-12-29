@@ -17,6 +17,7 @@ AC3).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -162,3 +163,83 @@ async def test_refresh_snapshot_replaces_a_stale_snapshot_with_a_fresh_one(monke
 # (#16230): it is the only test here that touches `autobot_shared.poll_loop_scheduler`, and
 # importing it took this whole file down at collect time below Python 3.11 --
 # including the 14 tests that need nothing of the sort.
+
+
+# --- refresh_if_cold: an async caller that cannot come back (#24192) ------
+
+
+def _store_answering(answer) -> tuple:
+    """Stand in for the Redis store; returns (patcher, the awaited mock)."""
+    fails_or_runs = callable(answer) or isinstance(answer, Exception)
+    read = AsyncMock(side_effect=answer) if fails_or_runs else AsyncMock(return_value=answer)
+    store = type("Store", (), {"get_all_by_model": read})
+    return patch("llm_shared.pricing.redis_store.PricingRedisStore", return_value=store), read
+
+
+@pytest.mark.asyncio
+async def test_two_callers_on_a_cold_cache_share_one_read():
+    patcher, read = _store_answering({"claude-sonnet-4-0": _PRICE})
+    with patcher:
+        await asyncio.gather(sync_cache.refresh_if_cold(), sync_cache.refresh_if_cold())
+    assert read.await_count == 1
+    assert sync_cache.get_cached_price("claude-sonnet-4-0") is _PRICE
+
+
+@pytest.mark.asyncio
+async def test_a_slow_read_does_not_replace_the_list_of_a_later_one():
+    begun, release = asyncio.Event(), asyncio.Event()
+
+    async def _slow():
+        begun.set()
+        await release.wait()
+        return {}
+
+    patcher, _ = _store_answering(_slow)
+    with patcher:
+        slow = asyncio.create_task(sync_cache.refresh_snapshot())
+        await begun.wait()
+    _populate({"claude-sonnet-4-0": _PRICE}, age_s=-1.0)
+    release.set()
+    await slow
+    assert sync_cache.get_cached_price("claude-sonnet-4-0") is _PRICE
+
+
+@pytest.mark.asyncio
+async def test_a_usable_price_list_is_not_read_again():
+    _populate({"claude-sonnet-4-0": _PRICE})
+    patcher, read = _store_answering({})
+    with patcher:
+        await sync_cache.refresh_if_cold()
+    read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_store_that_fails_leaves_the_cache_cold_and_the_next_call_reads_again():
+    patcher, _ = _store_answering(ConnectionError("redis down"))
+    with patcher:
+        await sync_cache.refresh_if_cold()
+    with pytest.raises(sync_cache.PricingCacheCold):
+        sync_cache.get_cached_price("claude-sonnet-4-0")
+
+    patcher, _ = _store_answering({"claude-sonnet-4-0": _PRICE})
+    with patcher:
+        await sync_cache.refresh_if_cold()
+    assert sync_cache.get_cached_price("claude-sonnet-4-0") is _PRICE
+
+
+@pytest.mark.asyncio
+async def test_a_store_that_never_answers_holds_the_caller_only_for_the_bound(monkeypatch):
+    never = asyncio.Event()
+
+    async def _hang():
+        await never.wait()
+        return {}
+
+    monkeypatch.setattr(sync_cache, "FIRST_REFRESH_TIMEOUT_S", 0.1)
+    patcher, _ = _store_answering(_hang)
+    with patcher:
+        await sync_cache.refresh_if_cold()
+        assert sync_cache.is_snapshot_populated() is False
+        read = sync_cache._cold_reads.live("snapshot")
+        never.set()
+        await read

@@ -100,7 +100,7 @@ _MIN_TEST_FUNCTIONS = 25000
 # method. Pinned at the exact measured count: the exemption is a convention rule
 # ("a leading underscore means a helper"), and a convention rule with no ceiling
 # is a bypass waiting to be used.
-_INTERFACE_STUBS = 2
+_INTERFACE_STUBS = 3
 
 
 def test_the_population_is_present_and_large_enough_to_mean_anything() -> None:

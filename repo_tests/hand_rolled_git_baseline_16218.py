@@ -35,8 +35,6 @@ BASELINE: dict[str, int] = {
     "repo_tests/_guard_import.py": 1,
     "repo_tests/_ratchet_base.py": 3,
     "repo_tests/_reach_base.py": 1,
-    "repo_tests/fixture_fixed_path_teardown_guard.py": 1,
-    "repo_tests/unprefixed_placeholder_scan.py": 1,
     "scripts/ci/build_wiki.py": 2,
     "scripts/migrate_tests.py": 2,
     "scripts/repin_reach_floors.py": 2,

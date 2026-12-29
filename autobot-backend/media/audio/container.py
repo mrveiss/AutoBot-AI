@@ -134,7 +134,7 @@ def _behind_tag(source: BinaryIO, head: bytes) -> str | None:
     found = _at_start(window[:_HEAD_BYTES])
     if found in _TAG_CARRIERS:
         return found
-    if b"fLaC" in window:  # padding between the tag and the stream
+    if window.lstrip(b"\x00").startswith(b"fLaC"):  # padding between the tag and the stream
         return ".flac"
     return ".mp3" if _two_frames(window) else None
 

@@ -201,3 +201,12 @@ async def _shared_load(key: str, load: Callable[[], Any]) -> Any:
         if stalled(needed):
             raise pipeline.SpeechModelStalledError()
     return task.result()
+
+
+def local_copy(model_id: str) -> str:
+    """The cached directory of *model_id*: loading from it asks the hub nothing (#20110)."""
+    from autobot_shared.pinned_model_registry import cached_snapshot
+
+    if (folder := cached_snapshot(model_id)) is None:
+        raise FileNotFoundError(f"{model_id} is not completely in the model cache")
+    return folder

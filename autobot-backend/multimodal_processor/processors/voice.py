@@ -32,7 +32,7 @@ from media.audio.pipeline import (
     whisper_device,
     whisper_loadable,
 )
-from media.audio.speech_input import pcm_for_model
+from media.audio.speech_input import samples_from_file
 from voice_processing import by_choice
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
@@ -338,8 +338,6 @@ class VoiceProcessor(BaseModalProcessor):
             # #17778: these are a FILE's bytes (WAV/webm from the upload route),
             # not raw samples; reinterpreting them as float32 transcribed noise.
             audio_array = decode_audio_bytes(input_data.data)
-        elif isinstance(input_data.data, str):
-            audio_array = pcm_for_model(input_data.data)
         elif isinstance(input_data.data, np.ndarray):
             audio_array = input_data.data
         else:
@@ -398,6 +396,8 @@ class VoiceProcessor(BaseModalProcessor):
 
         try:
             # Prepare audio data (Issue #315 - extracted method)
+            if isinstance(input_data.data, str):  # read on the loop: a timeout then stops the decoder as well
+                input_data = dataclasses.replace(input_data, data=await samples_from_file(input_data.data))
             audio_array, sampling_rate = await asyncio.to_thread(self._prepare_audio_data, input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)
@@ -429,8 +429,8 @@ class VoiceProcessor(BaseModalProcessor):
                 audio_embedding,
             )
 
-        except by_choice.RecognitionRefused:
-            raise
+        except (by_choice.RecognitionRefused, MediaLimitError):
+            raise  # process() answers each in its own words
         except Exception as e:
             self.logger.error("Error during GPU-accelerated audio processing: %s", e)
             # Clear GPU cache on error
