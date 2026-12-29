@@ -39,6 +39,7 @@ from autobot_shared.user_management.revocation_outcome import (
     REVOCATION_NOT_REPEATABLE_MESSAGE,
 )
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
+from user_management.services.organization_service import OrganizationService
 
 ORG = uuid.uuid4()
 MEMBERS = ("alice", "bob")
@@ -134,6 +135,16 @@ def bumps(monkeypatch):
     monkeypatch.setattr(membership_epoch, "MEMBERSHIP_EPOCH_BUMP_BACKOFF_SECONDS", 0.0)
     monkeypatch.setattr(membership_epoch, "_bump_once", bump_once)
     return state
+
+
+@pytest.fixture(autouse=True)
+def no_package_part(monkeypatch):
+    """The part of an installed package is tested in ``llc/tests/test_organization_deletion_24103.py``."""
+
+    async def nothing(_self, _org_id):
+        return None
+
+    monkeypatch.setattr(OrganizationService, "before_deletion", nothing)
 
 
 @pytest.fixture

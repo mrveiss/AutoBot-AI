@@ -12,18 +12,18 @@ over ``RankedResult`` objects -- there is no second visibility model. The caches
 by :func:`cache_scope`, which also carries the ACL epoch so a revoked share orphans every entry.
 """
 
+import dataclasses
 from typing import List
 
 from advanced_rag_optimizer import RankedResult
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import settle_search, was_degraded
 from knowledge.acl_epoch import principal_scope_key, trusted_acl_epoch
+from knowledge.identical_passages import VISIBILITY_OVERFETCH  # noqa: F401 -- the legs read it from here
+from knowledge.identical_passages import ALSO_IN, one_place_per_text
 from knowledge.search_filters import KbPrincipal, filter_for_principal, require_kb_principal
 
 logger = get_llm_logger("rag_visibility")
-
-#: A post-filter can only remove results, so each leg asks its source for this multiple of what
-#: the caller wants; the top-k then survives the facts the caller may not read.
-VISIBILITY_OVERFETCH = 2
 
 #: Key under which a semantic-cache hit keeps the top result's ownership metadata, so the hit
 #: can be post-filtered like any other result.
@@ -58,3 +58,20 @@ async def filter_ranked(results: List[RankedResult], principal: KbPrincipal, own
     if dropped:
         logger.debug("RAG visibility dropped %d/%d result(s)", dropped, len(wrapped))
     return [results[w["idx"]] for w in kept]
+
+
+def _without_stored_names(result: RankedResult) -> RankedResult:
+    """*result* without a stored ``also_in``; a copy, since the object may sit in a cache."""
+    if ALSO_IN not in (result.metadata or {}):
+        return result
+    return dataclasses.replace(result, metadata={k: v for k, v in result.metadata.items() if k != ALSO_IN})
+
+
+def one_place_ranked(results: List[RankedResult], limit: int) -> List[RankedResult]:
+    """``one_place_per_text`` over ``RankedResult`` objects (#24060): after :func:`filter_ranked`, as the cut.
+
+    No copy is named: these results ground a chat answer, which is kept in the conversation.
+    """
+    wrapped = [{"content": r.content, "metadata": r.metadata or {}, "idx": i} for i, r in enumerate(results)]
+    kept = [_without_stored_names(results[hit["idx"]]) for hit in one_place_per_text(wrapped, limit)]
+    return settle_search(kept, bool(kept) and was_degraded(results) and not was_degraded(kept))

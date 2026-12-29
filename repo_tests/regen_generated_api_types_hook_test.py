@@ -22,14 +22,12 @@ from repo_tests._paths import repo_root
 _ROOT = repo_root()
 _SCRIPT = "scripts/regen-generated-api-types.sh"
 _GATE = ".github/workflows/_gate-generated-types.yml"
+_AUTOFIX = ".github/actions/generated-types-autofix/action.yml"
 _HOOKS = {"regen-generated-api-types-main": "main", "regen-generated-api-types-slm": "slm"}
 # Each recipe fragment must appear in both the gate and the script, or the hook and CI disagree.
 _RECIPE = (
     "scripts/audit_api_wiring.py --dump-openapi",
-    "--no-websocket-paths",
-    "scripts/audit_api_wiring.py --dump-slm-openapi",
-    "x-websocket-paths",
-    "sort_keys=True",
+    "--dump-slm-openapi autobot-slm-frontend/openapi.json --no-websocket-paths",
     "openapi-typescript",
     "-o src/types/generated/api.ts --additional-properties",
 )
@@ -56,6 +54,15 @@ def test_the_script_runs_the_gates_recipe(fragment: str) -> None:
     script = (_ROOT / _SCRIPT).read_text(encoding="utf-8")
     assert fragment in gate, f"the gate no longer runs {fragment!r}; update {_SCRIPT} to match it"
     assert fragment in script, f"{_SCRIPT} does not run the gate's {fragment!r}"
+
+
+@pytest.mark.parametrize("path", [_SCRIPT, _GATE, _AUTOFIX])
+def test_only_the_dumper_drops_the_websocket_paths(path: str) -> None:
+    """#21050: each place used to strip the key itself; every dump now asks the dumper to leave it out."""
+    text = (_ROOT / path).read_text(encoding="utf-8")
+    assert "pop(" not in text, f"{path} edits the schema after the dump; use --no-websocket-paths"
+    dumps = len(re.findall(r"--dump-(?:slm-)?openapi \S+", text))
+    assert dumps == len(re.findall(r"--dump-(?:slm-)?openapi \S+ --no-websocket-paths", text)) == 2, path
 
 
 @pytest.mark.parametrize(

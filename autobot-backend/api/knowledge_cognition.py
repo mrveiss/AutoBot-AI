@@ -40,7 +40,7 @@ _DEFAULT_MANIFEST = "cognition_seed.yaml"
     operation="get_cognition_store_status",
     error_code_prefix="KNOWLEDGE_COGNITION",
 )
-async def get_cognition_store_status():
+async def get_cognition_store_status(_user: bool = Depends(check_admin_permission)):
     """Return seed status for all ChromaDB collections that contain seeded docs.
 
     Issue #4679: surfaces which collections are seeded, when, and how many

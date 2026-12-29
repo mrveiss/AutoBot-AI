@@ -11,20 +11,17 @@ Optimizes model execution across different hardware targets.
 
 import os
 import platform
-import subprocess  # nosec B404  # hardware detection requires subprocess
-from typing import Any, Dict
+from typing import Any, Callable, Dict, List
 
 import psutil
 
-from autobot_shared.gpu_telemetry import parse_nvidia_value, query_nvidia_gpus, run_vendor_tool
+from autobot_shared.gpu_telemetry import parse_nvidia_value, query_nvidia_gpus
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.singleton_factory import lazy_singleton
+from utils.hardware_presence import Accelerator, detected_gpus, usable_npus
 
 logger = get_logger(__name__)
-
-# Performance optimization: O(1) lookup for NPU hardware keywords (Issue #326)
-NPU_HARDWARE_KEYWORDS = {"neural", "npu", "ai"}
-
 
 # nvidia-smi fields behind get_device_status's per-GPU load. #16280: parsed by
 # autobot_shared.gpu_telemetry, the one nvidia-smi parser.
@@ -74,6 +71,7 @@ class HardwareAccelerationManager:
         self.current_config = {}
         self.npu_available = False
         self.gpu_available = False
+        self.detection_failed = set()
         self.cpu_cores = psutil.cpu_count()
 
         # Initialize device detection
@@ -85,15 +83,15 @@ class HardwareAccelerationManager:
 
     def _detect_available_hardware(self):
         """Detect available hardware acceleration options."""
-        # Detect NPU
-        self.npu_available = self._detect_npu()
-        if self.npu_available:
-            self.available_devices[AccelerationType.NPU] = self._get_npu_info()
+        npus = self._detect(AccelerationType.NPU, usable_npus)
+        self.npu_available = bool(npus)
+        if npus:
+            self.available_devices[AccelerationType.NPU] = self._get_npu_info(npus)
 
-        # Detect GPU
-        self.gpu_available = self._detect_gpu()
-        if self.gpu_available:
-            self.available_devices[AccelerationType.GPU] = self._get_gpu_info()
+        gpus = self._detect(AccelerationType.GPU, detected_gpus)
+        self.gpu_available = bool(gpus)
+        if gpus:
+            self.available_devices[AccelerationType.GPU] = self._get_gpu_info(gpus)
 
         # CPU is always available
         self.available_devices[AccelerationType.CPU] = self._get_cpu_info()
@@ -102,158 +100,39 @@ class HardwareAccelerationManager:
             f"Hardware detection complete - NPU: {self.npu_available}, " f"GPU: {self.gpu_available}, CPU: Available"
         )
 
-    def _detect_npu(self) -> bool:
-        """Detect Intel NPU availability."""
+    def _detect(self, kind: AccelerationType, detect: Callable[[], List[Accelerator]]) -> List[Accelerator]:
+        """The devices of one kind. A failure is noted, so that it is not reported as "absent" (#22160)."""
         try:
-            return self._check_npu_device_files() or self._check_npu_via_lspci() or self._check_npu_via_openvino()
+            return detect()
         except Exception as e:
-            logger.error("NPU detection error: %s", e)
-            return False
+            logger.error("%s detection error: %s", kind.value, describe_failure(e))
+            self.detection_failed.add(kind)
+            return []
 
-    def _check_npu_device_files(self) -> bool:
-        """Check for NPU device files in /dev."""
-        if not os.path.exists("/dev"):
-            return False
-
-        npu_devices = [device for device in os.listdir("/dev") if "intel_npu" in device or "npu" in device.lower()]
-
-        if npu_devices:
-            logger.info("Intel NPU devices detected: %s", npu_devices)
-            return True
-        return False
-
-    def _check_npu_via_lspci(self) -> bool:
-        """Check for NPU hardware via lspci command."""
-        try:
-            # Fixed lspci argv, no user input.
-            result = subprocess.run(["lspci"], capture_output=True, text=True, timeout=5)  # nosec B603 B607
-            if result.returncode == 0:
-                output = result.stdout.lower()
-                if any(keyword in output for keyword in NPU_HARDWARE_KEYWORDS):
-                    logger.info("NPU hardware detected via lspci")
-                    return True
-        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
-            logger.debug("lspci NPU detection unavailable: %s", e)
-        return False
-
-    def _check_npu_via_openvino(self) -> bool:
-        """Check for NPU support via OpenVINO."""
-        try:
-            from openvino.runtime import Core
-
-            core = Core()
-            npu_devices = [d for d in core.available_devices if "NPU" in d]
-            if npu_devices:
-                logger.info("NPU devices available via OpenVINO: %s", npu_devices)
-                return True
-        except ImportError:
-            logger.debug("OpenVINO not available for NPU detection")
-        except Exception as e:
-            logger.debug("OpenVINO NPU detection failed: %s", e)
-        return False
-
-    def _check_nvidia_gpu(self) -> bool:
-        """Check for NVIDIA GPU via nvidia-smi. Issue #620."""
-        if query_nvidia_gpus(("name",)):
-            logger.info("NVIDIA GPU detected")
-            return True
-        return False
-
-    def _check_amd_gpu(self) -> bool:
-        """Check for AMD GPU via rocm-smi. Issue #620."""
-        if run_vendor_tool(["rocm-smi", "--showproductname"]) is not None:
-            logger.info("AMD GPU detected")
-            return True
-        return False
-
-    def _check_intel_gpu(self) -> bool:
-        """Check for Intel GPU via intel_gpu_top. Issue #620."""
-        try:
-            result = subprocess.run(  # nosec B603 B607  # fixed intel_gpu_top argv, no user input
-                ["intel_gpu_top", "-l"], capture_output=True, text=True, timeout=3
-            )
-            if result.returncode == 0:
-                logger.info("Intel GPU detected")
-                return True
-        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
-            logger.debug("intel_gpu_top not available: %s", e)
-        return False
-
-    def _check_gpu_via_lspci(self) -> bool:
-        """Check for GPU hardware via lspci command. Issue #620."""
-        try:
-            result = subprocess.run(  # nosec B603 B607  # fixed lspci argv, no user input
-                ["lspci", "-nn"], capture_output=True, text=True, timeout=5
-            )
-            if result.returncode == 0:
-                output = result.stdout.lower()
-                gpu_indicators = ["vga", "3d", "display", "nvidia", "amd", "intel"]
-                if any(indicator in output for indicator in gpu_indicators):
-                    logger.info("GPU hardware detected via lspci")
-                    return True
-        except (subprocess.TimeoutExpired, FileNotFoundError) as e:
-            logger.debug("lspci GPU detection unavailable: %s", e)
-        return False
-
-    def _detect_gpu(self) -> bool:
-        """Detect GPU availability."""
-        try:
-            return (
-                self._check_nvidia_gpu()
-                or self._check_amd_gpu()
-                or self._check_intel_gpu()
-                or self._check_gpu_via_lspci()
-            )
-        except Exception as e:
-            logger.error("GPU detection error: %s", e)
-            return False
-
-    def _get_npu_info(self) -> Dict[str, Any]:
+    def _get_npu_info(self, npus: List[Accelerator]) -> Dict[str, Any]:
         """Get NPU information."""
-        info = {
+        return {
             "type": "NPU",
             "available": True,
             "recommended_models": ["1b", "3b"],  # NPU optimized for smaller models
             "memory_efficient": True,
             "power_efficient": True,
+            "devices": [npu.label for npu in npus if npu.label],
+            "openvino_support": True,
         }
 
-        try:
-            from openvino.runtime import Core
-
-            core = Core()
-            npu_devices = [d for d in core.available_devices if "NPU" in d]
-            info["devices"] = npu_devices
-            info["openvino_support"] = True
-        except ImportError:
-            info["openvino_support"] = False
-            info["devices"] = ["NPU (detected)"]
-        except Exception as e:
-            logger.debug("NPU info gathering error: %s", e)
-            info["devices"] = ["NPU (detected)"]
-
-        return info
-
-    def _get_gpu_info(self) -> Dict[str, Any]:
+    def _get_gpu_info(self, gpus: List[Accelerator]) -> Dict[str, Any]:
         """Get GPU information (Issue #315 - refactored depth 5 to 3)."""
-        info = {
+        return {
             "type": "GPU",
             "available": True,
             "recommended_models": ["3b", "7b"],
             "memory_efficient": False,
             "power_efficient": False,
+            "name": gpus[0].name,
+            "devices": [gpu.label for gpu in gpus if gpu.label],
+            "vendor": gpus[0].vendor,
         }
-
-        rows = query_nvidia_gpus(("name", "memory.total"))
-        if rows is not None:
-            info["devices"] = [f"{row['name']} ({row['memory.total']}MB)" for row in rows]
-            info["vendor"] = "NVIDIA"
-            return info
-
-        # Fallback generic GPU info
-        info["devices"] = ["GPU (detected)"]
-        info["vendor"] = "Generic"
-        return info
 
     def _get_cpu_info(self) -> Dict[str, Any]:
         """Get CPU information."""

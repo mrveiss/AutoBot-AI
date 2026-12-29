@@ -38,6 +38,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
+from services.worker_call_context import sent_values
 
 logger = get_logger(__name__)
 
@@ -85,9 +86,14 @@ async def _get_lock_record(session_id: str) -> tuple[dict | None, bool]:
     Returns:
         (record, redis_ok). ``record`` is None when no lock is held (or on
         error). ``redis_ok`` is False when Redis itself could not be reached
-        (as opposed to "reached but no lock present").
+        (as opposed to "reached but no lock present"). A bridge worker has no
+        Redis: it answers from what the backend sent with the call (#24191),
+        and nothing sent reads as unreachable.
     """
     key = _lock_key(session_id)
+    if (sent := sent_values()) is not None:
+        record, redis_ok = sent.get(key, (None, False))
+        return record, redis_ok
     try:
         redis = await get_async_redis_client(database="main")
         if redis is None:
@@ -99,6 +105,11 @@ async def _get_lock_record(session_id: str) -> tuple[dict | None, bool]:
     except Exception as e:
         logger.error("desktop_control_lock: Redis error reading %s: %s", key, e)
         return None, False
+
+
+async def control_lock_call_context(session_id: str) -> dict:
+    """The backend's read of a session's lock, for a worker-run call (#24191)."""
+    return {_lock_key(session_id): list(await _get_lock_record(session_id))}
 
 
 async def acquire_human_control(session_id: str, owner: str) -> dict:

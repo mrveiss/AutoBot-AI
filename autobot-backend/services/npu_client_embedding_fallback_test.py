@@ -101,7 +101,7 @@ class TestFailureIsSurfacedAndRetried:
         # Retried the requested number of attempts before giving up.
         assert calls["n"] == 3
         # Every failed attempt is logged with its reason (no silent fall-through).
-        assert sum("attempt" in r.message.lower() for r in caplog.records) >= 3
+        assert sum(r.getMessage().startswith("Embedding attempt ") for r in caplog.records) == 3
         assert any("503" in r.getMessage() for r in caplog.records)
         # Terminal give-up is a loud ERROR naming the model + reason.
         errors = [r for r in caplog.records if r.levelno >= logging.ERROR]

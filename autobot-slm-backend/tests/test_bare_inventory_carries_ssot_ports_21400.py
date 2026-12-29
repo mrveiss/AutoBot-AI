@@ -28,7 +28,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _BARE_LITERAL = re.compile(r"""["']-i["'],\s*f?["']([^"'\n]*),["']""")
 # One fixed `localhost,` provisioning run of a role that reads neither port (python_interpreter): the file
 # may spell exactly these bare-inventory hosts, so a second one, or one naming another host, is still caught.
-_FIXED_LOCALHOST = {"api/code_sync.py": ["localhost"]}
+_FIXED_LOCALHOST = {"api/code_sync_paths.py": ["localhost"]}
 
 
 def _ports_in(cmd: list[str]) -> dict:
@@ -147,10 +147,10 @@ def test_no_command_builder_spells_a_bare_inventory_outside_the_shared_builder()
 
 def test_contrast_the_permitted_localhost_run_passes_and_any_other_host_or_a_second_is_rejected() -> None:
     local = 'cmd += ["--tags", "x", "-i", "localhost,", "--connection", "local"]'
-    assert _bare_offenders("api/code_sync.py", local) == []
+    assert _bare_offenders("api/code_sync_paths.py", local) == []
     remote = 'cmd += ["-i", "10.0.0.5,"]'
-    assert _bare_offenders("api/code_sync.py", local + remote) != []
-    assert _bare_offenders("api/code_sync.py", remote) != [], "a remote host takes the place of the permitted one"
-    assert _bare_offenders("api/code_sync.py", local + local) != [], "a second localhost run is still caught"
+    assert _bare_offenders("api/code_sync_paths.py", local + remote) != []
+    assert _bare_offenders("api/code_sync_paths.py", remote) != [], "a remote host takes the place of the permitted one"
+    assert _bare_offenders("api/code_sync_paths.py", local + local) != [], "a second localhost run is still caught"
     assert _bare_offenders("api/other.py", local) != [], "the exemption belongs to the one file"
-    assert _bare_offenders("api/code_sync.py", 'cmd += ["-i", f"{host},"]') != []
+    assert _bare_offenders("api/code_sync_paths.py", 'cmd += ["-i", f"{host},"]') != []

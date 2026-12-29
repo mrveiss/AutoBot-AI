@@ -97,7 +97,10 @@ async def test_hired_agent_can_be_manually_triggered(session_factory) -> None:  
     scheduler = LLCHeartbeatScheduler()
     # #19240: the gate fails closed without Redis, so give it one with no pause flag set.
     redis = AsyncMock(exists=AsyncMock(return_value=0))
-    with patch("llc.scheduler.dispatch_gate.get_async_redis_client", AsyncMock(return_value=redis)):
+    with (
+        patch("llc.scheduler.dispatch_gate.get_async_redis_client", AsyncMock(return_value=redis)),
+        patch("llc.scheduler.dispatch_gate._organization_off_reason", AsyncMock(return_value=None)),
+    ):
         async with session_factory() as session:
             run, agent_cfg = await scheduler.trigger_manual(session, agent_id)
             await session.commit()

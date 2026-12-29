@@ -23,7 +23,7 @@ import { POLLED_READ_MAX_RETRIES } from '@/constants/api-timeouts'
 import type { GPUNodeStatus } from '@/types/slm'
 import { HttpError, useMetricsSummary, createLogger } from '@autobot/ui'
 // Types and the pure summary helper live in fleetMetricsModel.ts (#18225).
-import { summariseGpus } from './fleetMetricsModel'
+import { summariseGpus, summariseNpus } from './fleetMetricsModel'
 import type {
   DashboardViewModel,
   NodeMetricsDetailed,
@@ -244,27 +244,10 @@ export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
     // Issue #835 - query actual NPU node status from SLM backend
     try {
       const data = await slmApiClient.get<NpuNodesWire>('/npu/nodes', POLL_OPTS)
-      const nodes = data.nodes || []
-      if (nodes.length > 0) {
-        const activeNodes = nodes.filter(
-          (n: Record<string, unknown>) => n.status === 'online'
-        )
-        npuDetails.value = {
-          available: activeNodes.length > 0,
-          utilization_percent: 0,
-          acceleration_ratio: 0,
-          inference_count: activeNodes.length,
-        }
-        return
-      }
+      npuDetails.value = summariseNpus(data.nodes ?? [])
     } catch (err) {
       logger.error('Failed to fetch NPU details:', err)
-    }
-    npuDetails.value = {
-      available: false,
-      utilization_percent: 0,
-      acceleration_ratio: 0,
-      inference_count: 0,
+      npuDetails.value = summariseNpus(null)
     }
   }
 

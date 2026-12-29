@@ -57,7 +57,7 @@ def connector(tmp_path: Path, monkeypatch) -> FileServerConnector:
     monkeypatch.setattr(made, "_ingest_content", _take)
     for name in ("_write_progress", "_write_checkpoint", "_clear_checkpoint"):
         monkeypatch.setattr(made, name, AsyncMock())
-    monkeypatch.setattr(made, "_read_checkpoint", AsyncMock(return_value=set()))
+    monkeypatch.setattr(made, "_read_checkpoint", AsyncMock(return_value={}))
     return made
 
 
