@@ -319,7 +319,7 @@ function handleMigrateClick() {
 <style scoped>
 .header-icon {
   font-size: var(--text-xl);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin-right: 10px;
   flex-shrink: 0;
 }
@@ -410,11 +410,11 @@ function handleMigrateClick() {
 }
 
 .section-title--warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .section-title--safe {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .role-row {
@@ -514,7 +514,7 @@ function handleMigrateClick() {
 }
 
 .status-block--success {
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-weight: 500;
 }
 

@@ -174,7 +174,7 @@ onMounted(() => {
           :class="[
             'px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2',
             isAutoRefresh
-              ? 'bg-autobot-success-bg text-autobot-success-hover'
+              ? 'bg-autobot-success-bg text-autobot-success'
               : 'bg-autobot-bg-tertiary text-autobot-text-secondary hover:bg-autobot-bg-active'
           ]"
         >

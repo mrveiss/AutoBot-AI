@@ -60,7 +60,7 @@
 }
 
 .access-option--active i {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .access-option span {
