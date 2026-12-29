@@ -487,17 +487,17 @@ onMounted(async () => {
 
 .summary-icon.success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .summary-icon.emerging {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .summary-icon.declining {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .summary-icon.refactor {
@@ -627,7 +627,7 @@ onMounted(async () => {
   margin-bottom: var(--spacing-2);
 }
 
-.trend-value.improving { color: var(--color-success); }
+.trend-value.improving { color: var(--ok-fg); }
 .trend-value.declining { color: var(--alert-text); }
 .trend-value.stable { color: var(--text-primary); }
 
@@ -641,7 +641,7 @@ onMounted(async () => {
   margin-bottom: var(--spacing-1);
 }
 
-.trend-change.improving { color: var(--color-success); }
+.trend-change.improving { color: var(--ok-fg); }
 .trend-change.declining { color: var(--alert-text); }
 .trend-change.stable { color: var(--text-secondary); }
 
@@ -697,8 +697,8 @@ onMounted(async () => {
   gap: var(--spacing-2);
 }
 
-.icon-success { color: var(--color-success); }
-.icon-info { color: var(--color-info); }
+.icon-success { color: var(--ok-fg); }
+.icon-info { color: var(--info-fg); }
 
 .cell-primary {
   font-weight: var(--font-medium);

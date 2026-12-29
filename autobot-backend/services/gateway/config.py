@@ -11,7 +11,7 @@ Contains configuration settings for the Gateway service.
 
 from dataclasses import dataclass
 
-from autobot_shared.env_utils import blank_to_none
+from autobot_shared.env_utils import blank_to_none, truthy
 from autobot_shared.ssot_config import config
 
 
@@ -67,7 +67,7 @@ class GatewayConfig:
             session_timeout_seconds=int(config.gateway_session_timeout),
             max_message_size_bytes=int(config.gateway_max_message_size),
             max_sessions_per_user=_int_or_default(config.gateway_max_sessions_user, defaults.max_sessions_per_user),
-            enable_sandbox_mode=config.gateway_enable_sandbox.lower() == "true",
+            enable_sandbox_mode=truthy(config.gateway_enable_sandbox),
             heartbeat_interval_seconds=_int_or_default(
                 config.gateway_heartbeat_interval, defaults.heartbeat_interval_seconds
             ),

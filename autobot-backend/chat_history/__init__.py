@@ -21,6 +21,8 @@ Architecture:
     ├── SessionListingMixin (session listing, orphan recovery)
     └── MessagesMixin (message operations)
 
+    What the mixins use from one another is declared once, in ``manager_interface``.
+
 Usage:
     from chat_history import ChatHistoryManager
 

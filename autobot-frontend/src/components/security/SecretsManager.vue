@@ -1930,7 +1930,7 @@ watch(selectedScope, () => {
 
 .badge.chat {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .badge.expired {
@@ -1962,7 +1962,7 @@ watch(selectedScope, () => {
 }
 
 .meta-item.text-warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .card-tags {
@@ -2467,7 +2467,7 @@ watch(selectedScope, () => {
 }
 
 .text-warning {
-  color: var(--color-warning) !important;
+  color: var(--warn-fg) !important;
 }
 
 /* Transfer & Delete Modals */
