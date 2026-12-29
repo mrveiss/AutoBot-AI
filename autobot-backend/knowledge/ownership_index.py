@@ -23,7 +23,7 @@ SYSTEM_FACTS_INDEX = "kb:system:facts"
 
 #: The metadata fields ``set_owner`` indexes a fact by.
 OWNERSHIP_KEYS = ("visibility", "source_type", "shared_with", "organization_id", "group_ids", "access_level")
-_OWNER_KEYS = ("owner_id", "user_id")
+OWNER_KEYS = ("owner_id", "user_id")
 
 
 def ownership_changed(old: Dict[str, Any], new: Dict[str, Any]) -> bool:
@@ -32,7 +32,7 @@ def ownership_changed(old: Dict[str, Any], new: Dict[str, Any]) -> bool:
     Compared by value, not by presence: callers routinely write the whole metadata dict
     back with only a flag changed, and that must not cost a reindex.
     """
-    return any(old.get(key) != new.get(key) for key in OWNERSHIP_KEYS + _OWNER_KEYS)
+    return any(old.get(key) != new.get(key) for key in OWNERSHIP_KEYS + OWNER_KEYS)
 
 
 #: Metadata values that give a fact the reach of every signed-in user (owner decision, #16654).
@@ -59,7 +59,7 @@ def is_ownerless_platform_fact(metadata: Optional[Dict[str, Any]]) -> bool:
     system job acting for no user (#19296); anything else is someone's data.
     """
     meta = metadata or {}
-    if any(meta.get(key) for key in _OWNER_KEYS + _PRINCIPAL_KEYS):
+    if any(meta.get(key) for key in OWNER_KEYS + _PRINCIPAL_KEYS):
         return False
     visibility = _norm(meta.get("visibility"))
     if visibility and visibility not in PLATFORM_WIDE_VISIBILITY:
@@ -88,7 +88,7 @@ def drop_ownership_unless_admin(metadata: Optional[Dict[str, Any]], caller_role:
     """
     if is_admin_role(caller_role):
         return dict(metadata or {})
-    return {key: value for key, value in (metadata or {}).items() if key not in OWNERSHIP_KEYS + _OWNER_KEYS}
+    return {key: value for key, value in (metadata or {}).items() if key not in OWNERSHIP_KEYS + OWNER_KEYS}
 
 
 async def index_ownership(ownership_manager, fact_id: str, metadata: Dict[str, Any]) -> bool:

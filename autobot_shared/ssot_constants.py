@@ -421,9 +421,9 @@ class SecurityConstants:
     # either, leaving the KB route rejecting .avi that the connector it feeds
     # accepted. Collapsed to one (owner, 2026-10-05).
     #
-    # Adding one here widens a security boundary -- `upload_security` gates on
-    # extension alone -- and needs an EXTENSION_TO_FORMAT entry, or the demuxer
-    # goes unpinned.
+    # Adding one here widens a security boundary. It needs an EXTENSION_TO_FORMAT
+    # entry and a signature in `media/audio/container.py`, or every upload of it
+    # is refused: the content is checked, not only the name (#17993).
     ALLOWED_AUDIO_EXTENSIONS: Set[str] = {
         ".wav",
         ".mp3",
@@ -678,12 +678,6 @@ class HardwareAcceleratorConfig:
 
     NPU_MAX_MODEL_SIZE_MB = 2000
     NPU_MAX_RESPONSE_TIME_S = 2.0
-    NPU_BASE_TEMPERATURE_C = 45.0
-    NPU_TEMP_UTILIZATION_FACTOR = 0.3
-    NPU_BASE_POWER_W = 2.0
-    NPU_MAX_POWER_W = 10.0
-    NPU_MEMORY_MB = 1024.0
-    NPU_UTILIZATION_PER_MODEL = 25.0
     HARDWARE_CHECK_INTERVAL_S = 30
     UNIFIED_EMBEDDING_DIM = 512
     MINILM_OUTPUT_DIM = 384

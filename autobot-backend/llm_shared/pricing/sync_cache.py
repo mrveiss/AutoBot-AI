@@ -48,12 +48,14 @@ takes", not up to a full refresh interval.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 
 if TYPE_CHECKING:
     from llm_shared.pricing.sources import ModelPricing
@@ -107,6 +109,12 @@ if MAX_SNAPSHOT_AGE_S < LOCAL_CACHE_REFRESH_INTERVAL_S * _MIN_AGE_MULTIPLE:
     MAX_SNAPSHOT_AGE_S = _raised
 
 
+#: Bound on one refresh that somebody waits for: the first one at start, and the one a cost event asks for
+#: when the snapshot is cold. Long enough for a healthy Redis round-trip, short enough that an unreachable
+#: one holds nobody up. Clamped to > 0 (#16230 review): with 0 or less the refresh would end at once.
+FIRST_REFRESH_TIMEOUT_S: float = env_float_clamped("AUTOBOT_PRICING_FIRST_REFRESH_TIMEOUT_S", 10.0, min_v=0.1)
+
+
 class PricingCacheCold(Exception):
     """The local pricing snapshot has never been populated.
 
@@ -132,7 +140,7 @@ class PricingCacheStale(PricingCacheCold):
 
 @dataclass(frozen=True)
 class _Snapshot:
-    """The cached prices plus when they were fetched, so age is part of the value.
+    """The cached prices plus when their read began, so age is part of the value.
 
     `time.monotonic()`, not wall-clock: this is only ever compared against
     another `time.monotonic()` reading taken in the same process, and must
@@ -150,6 +158,9 @@ class _Snapshot:
 # cold-cache rule above requires.
 _snapshot: "_Snapshot | None" = None
 
+# Callers that find the snapshot cold at the same moment share one read (#24192).
+_cold_reads: SingleFlight[str, int] = SingleFlight()
+
 
 async def refresh_snapshot() -> int:
     """Re-read `PricingRedisStore`'s by-model index into `_snapshot`.
@@ -164,9 +175,33 @@ async def refresh_snapshot() -> int:
     from llm_shared.pricing.redis_store import PricingRedisStore
 
     store = PricingRedisStore()
+    started = time.monotonic()
     new_prices = await store.get_all_by_model()
-    _snapshot = _Snapshot(prices=new_prices, fetched_at=time.monotonic())
+    if _snapshot is not None and _snapshot.fetched_at > started:
+        return len(_snapshot.prices)  # a read that began later is already in place (#24192)
+    _snapshot = _Snapshot(prices=new_prices, fetched_at=started)
     return len(new_prices)
+
+
+async def refresh_if_cold() -> None:
+    """Read the price list now if no usable one is in memory; for an async caller that cannot come back (#24192).
+
+    A cost event that arrives before the scheduler's first read would be refused although its price is known
+    in Redis. Never raises: when the read fails or takes too long the snapshot stays cold, and the price
+    readers below refuse as before.
+    """
+    try:
+        _live_snapshot()
+        return
+    except PricingCacheCold:
+        pass
+    try:
+        read = _cold_reads.start("snapshot", refresh_snapshot)
+        if not await _cold_reads.wait(read, FIRST_REFRESH_TIMEOUT_S):
+            raise asyncio.TimeoutError
+        read.result()
+    except Exception as exc:  # noqa: BLE001 -- stays cold, which every reader handles
+        logger.warning("pricing snapshot is cold and could not be read now: %s", type(exc).__name__)
 
 
 def _live_snapshot() -> _Snapshot:

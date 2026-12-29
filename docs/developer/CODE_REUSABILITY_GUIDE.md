@@ -406,7 +406,7 @@ The codebase has excellent composable organization in `src/composables/`:
 - `useDocumentChanges.ts` - Document lifecycle tracking
 - `useKnowledgeBase.ts` - Knowledge base operations
 - `useKnowledgeVectorization.ts` - Vectorization state
-- `useConversationFiles.ts` - Conversation file management
+- `useConversationFiles.ts` - Conversation file management; its parts are the `useConversationFile*.ts` modules beside it
 - `useUploadProgress.ts` - File upload progress
 
 ### **UI State**

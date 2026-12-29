@@ -24,6 +24,8 @@ from knowledge.upload_rejections import UploadRejection
 from services import chunked_upload as uploads
 
 _DATA = b"sound" * 100
+#: A transcript upload is judged by its content (#17993), so it has to start like the MP4 its name says.
+_MEDIA = b"\x00\x00\x00\x20ftypisom" + _DATA
 ALICE = {"user_id": "alice", "role": "admin"}
 
 
@@ -33,12 +35,14 @@ def _staging(tmp_path, monkeypatch):
 
 
 async def _uploaded(filename: str = "talk.mp4", **params) -> uploads.UploadSession:
-    async def body():
-        yield _DATA
-
     params = {"target": "transcript", **params}
-    session = uploads.create_session("alice", filename, len(_DATA), uploads.MAX_TOTAL_BYTES, params)
-    return await uploads.write_chunk(session, 0, body(), hashlib.sha256(_DATA).hexdigest())
+    data = _MEDIA if params["target"] == "transcript" else _DATA
+
+    async def body():
+        yield data
+
+    session = uploads.create_session("alice", filename, len(data), uploads.MAX_TOTAL_BYTES, params)
+    return await uploads.write_chunk(session, 0, body(), hashlib.sha256(data).hexdigest())
 
 
 def _stored(session: uploads.UploadSession) -> uploads.UploadSession:

@@ -14,6 +14,9 @@ source-id round trips, config parsing, schemas and the discover/fetch/detect flo
 One deliberate normalisation: ``json`` is omitted from a recorded request when it is ``None``
 (the old Confluence ``_get`` did not pass the keyword, the shared transport passes ``json=None``,
 which aiohttp treats as absent) -- the bytes on the wire are identical.
+
+One deliberate change since the recording (#24189): ``detect_changes`` no longer stores the last-modified
+time, so ``stored_ts`` holds only the one that ``fetch_content`` stores.
 """
 
 import json
@@ -130,6 +133,7 @@ def _dump(obj):
         return None
     data = dict(vars(obj))
     data.pop("timestamp", None)
+    data.pop("version", None)  # newer than the recording (#24183); sync_marks_test.py holds it
     return json.loads(json.dumps(data, default=str, sort_keys=True))
 
 

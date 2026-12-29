@@ -210,7 +210,7 @@ def _try_publish(event_type: str, payload: dict) -> None:
 
         try:
             loop = asyncio.get_running_loop()
-            task = loop.create_task(get_event_bus().publish(channel, event_type, payload, persist=PersistStrategy.NONE))
+            task = loop.create_task(get_event_bus().publish(channel, event_type, payload, persist=PersistStrategy.BOTH))
             task.add_done_callback(
                 lambda t: (
                     logger.debug("cot_events: publish error: %s", t.exception())

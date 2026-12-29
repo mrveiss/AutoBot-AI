@@ -43,17 +43,15 @@ PRE_COMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
 
 #: Frontend source files this gate does NOT measure, over MAX_LINES, recorded
 #: so the gap is a stated finding rather than an unstated one. The gate covers
-#: ``.ts`` and ``.vue``; the frontends also carry 15 ``.js`` files under
-#: ``src/``, and this is the only one over the limit today. Widening the gate
+#: ``.ts`` and ``.vue``; the frontends also carry ``.js`` files under ``src/``,
+#: and none is over the limit today (#16258 brought the last one under). Widening the gate
 #: to ``*.js`` repo-wide is a different change with a different exclusion
 #: problem -- tracked at #17936, not done silently here.
 #:
 #: This mapping is the instrument for the gap. Without it "the gate found
 #: nothing outside .ts/.vue" and "the gate never looked outside .ts/.vue" are
 #: the same observation (MEASUREMENT_DISCIPLINE.md).
-_UNCOVERED_OVERSIZED: dict[str, int] = {
-    "autobot-frontend/src/config/AppConfig.js": 610,  # #23392: -1 net (a VNC import paid by a doc collapse)
-}
+_UNCOVERED_OVERSIZED: dict[str, int] = {}
 
 #: Suffixes the uncovered-population sweep enumerates. Everything a frontend
 #: tree can hold that is source and is not already gated by this hook or by
@@ -169,22 +167,18 @@ def test_both_measured_suffixes_are_actually_reached(hook):
 def test_a_long_frontend_file_outside_the_two_suffixes_is_not_measured(hook):
     """THE SUBJECT CONTROL. It passes, and that is the finding, not the pass.
 
-    The file below has the property this gate's name describes — a hand-written
-    frontend source file over the limit — while lacking the spelling the code
-    checks. The gate says nothing about it. So this gate measures `.ts` and
-    `.vue`, not "frontend file length", and the docstring and #17936 say so
-    rather than leaving a reader to infer coverage from a green run.
+    A hand-written ``.js`` file over the limit has the property this gate's name
+    describes while lacking the spelling the code checks. The walk reaches none of
+    those suffixes, so this gate measures ``.ts`` and ``.vue``, not "frontend file
+    length" (#17936). It holds whether or not such a file is oversized today.
 
     If this ever starts FAILING, the gate was widened and this test should be
     deleted along with ``_UNCOVERED_OVERSIZED``.
     """
-    for rel, size in _UNCOVERED_OVERSIZED.items():
-        assert (REPO_ROOT / rel).is_file(), f"{rel} no longer exists — update _UNCOVERED_OVERSIZED"
-        assert hook.count_lines(REPO_ROOT / rel) == size, f"{rel} changed size — re-record it in _UNCOVERED_OVERSIZED"
-        assert size > hook.MAX_LINES, f"{rel} is no longer oversized — drop it from _UNCOVERED_OVERSIZED"
-        assert rel not in hook.tracked_frontend_files(
-            hook.repo_root()
-        ), f"{rel} is now inside the walk — the gate was widened, so delete this control"
+    reached = hook.tracked_frontend_files(hook.repo_root())
+    assert reached, "the walk reached nothing, so this control looked at nothing"
+    widened = [rel for rel in reached if rel.endswith(_UNCOVERED_SUFFIXES)]
+    assert not widened, f"{widened} are now inside the walk: the gate was widened, so delete this control"
 
 
 def test_the_uncovered_oversized_population_has_not_grown(hook):
@@ -195,7 +189,7 @@ def test_the_uncovered_oversized_population_has_not_grown(hook):
     grow for ever without anything noticing.
     """
     root = hook.repo_root()
-    found = {}
+    found, examined = {}, 0
     # #15926: one enumeration helper, not a private `git ls-files`. The helper
     # also scrubs the git env and roots the pathspec, which this call spelled
     # out for itself -- a second spelling of one question is how the two drift.
@@ -203,8 +197,11 @@ def test_the_uncovered_oversized_population_has_not_grown(hook):
         if not rel.endswith(_UNCOVERED_SUFFIXES) or rel.startswith(hook.EXCLUDED_PREFIXES):
             continue
         measured = hook.count_lines(root / rel)
+        examined += measured is not None
         if measured is not None and measured > hook.MAX_LINES:
             found[rel] = measured
+    # With nothing recorded, an empty walk would equal the record: require that files were read.
+    assert examined, "no unmeasured frontend file was read, so an empty result says nothing"
     assert found == _UNCOVERED_OVERSIZED, (
         "the frontend source files this gate does NOT measure have changed.\n"
         f"  recorded: {_UNCOVERED_OVERSIZED}\n"

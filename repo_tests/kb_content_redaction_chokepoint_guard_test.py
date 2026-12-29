@@ -108,6 +108,7 @@ _KNOWN_TO_REDACT = frozenset(
         "update_fact",  # calls sanitize_fact_content itself, before any sink call
         "_apply_version_to_fact",  # calls redact_content itself, right before the hset
         "_durable_update_or_adopt",  # pass-through: update_fact() is its only caller, already redacted
+        "carry_update_to_vectors",  # pass-through: update_fact() is its only caller, already redacted (#16654)
         "_project_fact_to_redis",  # pass-through: both its callers (below) already covered
         # bulk.py's backup restore: _store_restored_fact calls store_fact (redacts),
         # then passes store_fact's own RETURNED (redacted) content -- not its own
@@ -170,10 +171,6 @@ _EXEMPT_INFRASTRUCTURE = frozenset(
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "add"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "upsert"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "update"),
-        # knowledge/rag_benchmarks.py: a pytest fixture seeding an ephemeral,
-        # in-memory ChromaDB client with a hardcoded synthetic corpus for benchmark
-        # timing -- no production write path, no user-controllable content.
-        ("autobot-backend/knowledge/rag_benchmarks.py", "chroma_collection"),
     }
 )
 

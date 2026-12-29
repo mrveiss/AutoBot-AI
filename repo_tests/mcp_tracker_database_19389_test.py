@@ -151,7 +151,10 @@ def test_an_old_database_without_tracker_keys_is_silent() -> None:
 
 
 @_node
-@pytest.mark.parametrize(("value", "port"), [("", 1234), ("false", 1234), ("0", 1234), ("TRUE", 2345), ("1", 2345)])
+@pytest.mark.parametrize(
+    ("value", "port"),
+    [("", 1234), ("false", 1234), ("0", 1234), ("off", 1234), ("TRUE", 2345), ("1", 2345), ("yes", 2345)],
+)
 def test_tls_is_on_or_off_only_when_the_value_says_so(value: str, port: int) -> None:
     env = {**_ENV, "AUTOBOT_REDIS_TLS_PORT": "2345", "AUTOBOT_REDIS_TLS_ENABLED": value}
     assert json.loads(_node_run("console.log(JSON.stringify(c.redisSocket()));", env).stdout)["port"] == port
@@ -161,7 +164,6 @@ def test_tls_is_on_or_off_only_when_the_value_says_so(value: str, port: int) -> 
 @pytest.mark.parametrize(
     ("env", "expected"),
     [
-        ({"AUTOBOT_REDIS_TLS_ENABLED": "yes"}, "AUTOBOT_REDIS_TLS_ENABLED must be"),
         ({"AUTOBOT_REDIS_TLS_ENABLED": "ture"}, "AUTOBOT_REDIS_TLS_ENABLED must be"),
         (
             {"AUTOBOT_REDIS_TLS_ENABLED": "true"},

@@ -18,12 +18,12 @@ function firstSet(...names) {
   return names.map((name) => (process.env[name] || '').trim()).find(Boolean);
 }
 
-// A value that is not clearly on or off stops the tracker: guessing "off" would connect in plain text.
+// The words autobot_shared/env_utils.py reads. Any other value stops the tracker: guessing "off" would connect in plain text.
 function redisTls() {
   const value = (firstSet('AUTOBOT_REDIS_TLS_ENABLED') || '').toLowerCase();
-  if (['true', '1'].includes(value)) return true;
-  if (['', 'false', '0'].includes(value)) return false;
-  throw new Error('AUTOBOT_REDIS_TLS_ENABLED must be true, false, 1, 0 or empty');
+  if (['1', 'true', 'yes', 'on'].includes(value)) return true;
+  if (['', '0', 'false', 'no', 'off'].includes(value)) return false;
+  throw new Error('AUTOBOT_REDIS_TLS_ENABLED must be 1, true, yes, on, 0, false, no, off or empty');
 }
 
 // Host and port only: safe to show in a report.
