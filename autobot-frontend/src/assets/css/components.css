@@ -344,13 +344,13 @@
 
 .badge-success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
   border: 1px solid var(--color-success-border);
 }
 
 .badge-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border: 1px solid var(--color-warning-border);
 }
 
@@ -364,7 +364,7 @@
 .badge-info,
 .badge-primary {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border: 1px solid rgba(59, 130, 246, 0.3);
 }
 
@@ -550,19 +550,19 @@
 .alert-warning {
   background: var(--color-warning-bg);
   border-color: var(--color-warning-border);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .alert-success {
   background: var(--color-success-bg);
   border-color: var(--color-success-border);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .alert-info {
   background: var(--color-info-bg);
   border-color: rgba(59, 130, 246, 0.3);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* ============================================================
@@ -1091,7 +1091,7 @@ html[data-ui="minimal"] .only-min {
 
 .kb-optin-content > i {
   font-size: var(--text-xl);
-  color: var(--color-success);
+  color: var(--ok-fg);
   flex-shrink: 0;
 }
 
