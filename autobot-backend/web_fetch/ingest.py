@@ -51,7 +51,7 @@ async def ingest_markdown(
     still succeeds so the caller gets the markdown even when ingest fails.
     """
     if not markdown or not markdown.strip():
-        logger.warning("ingest_markdown: empty content for %s, skipping", url)
+        logger.warning("ingest_markdown: empty content for %s, skipping", _url_for_log(url))
         return False
 
     try:
@@ -80,12 +80,12 @@ async def ingest_markdown(
             "ingest_markdown: indexed %d/%d chunks for %s",
             indexed,
             total,
-            url,
+            _url_for_log(url),
         )
         return indexed > 0
 
     except Exception as exc:
-        logger.warning("ingest_markdown failed for %s: %s", url, exc)
+        logger.warning("ingest_markdown failed for %s: %s", _url_for_log(url), exc)
         return False
 
 
