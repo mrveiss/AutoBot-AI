@@ -1,0 +1,108 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What the voice routes answer when speech output cannot be produced.
+
+Every answer carries a fixed code and message: a worker's or a socket's error text goes to the log only.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import aclosing, contextmanager
+
+import aiohttp
+from fastapi import HTTPException
+from starlette.requests import ClientDisconnect
+
+from autobot_shared.logging_manager import get_logger
+from services.tts_client import TTSReferenceAudioRejected, TTSVoiceNotFound, TTSWorkerUnavailable
+from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFailed
+
+logger = get_logger(__name__)
+
+SPEECH_UNAVAILABLE_CODE = "voice.speech_unavailable"
+#: How often a request that waits for its first audio is asked whether its client is still there.
+_CLIENT_CHECK_SECONDS = 0.5
+
+#: The speech service cannot answer: none is installed, it is not reachable, it is too slow, or it failed itself.
+#: A request it refused is not one of these.
+SPEECH_SERVICE_DOWN = (TTSWorkerUnavailable, aiohttp.ClientError, asyncio.TimeoutError, OSError)
+
+
+def speech_unavailable(exc: BaseException) -> HTTPException:
+    """The coded 503 for a speech service that is down (#19866)."""
+    logger.warning("Speech output is not available: %s: %s", type(exc).__name__, exc)
+    return HTTPException(
+        status_code=503,
+        detail={"code": SPEECH_UNAVAILABLE_CODE, "message": "Speech output is not available on this server"},
+    )
+
+
+def reference_rejected(exc: TTSReferenceAudioRejected) -> HTTPException:
+    """The worker could not decode the reference either: the client's file, a coded 422, never a 500 (#18477)."""
+    # Function-local: the media package import chain is not inert (see voice._whisper_sync).
+    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
+
+    logger.warning("TTS worker rejected the reference audio: %s", exc)
+    return HTTPException(
+        status_code=422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": "The audio could not be decoded"}
+    )
+
+
+def voice_not_found() -> HTTPException:
+    """The coded 404 for a voice the speech service does not have."""
+    logger.warning("Speech was asked for with a voice the speech service does not have")
+    return HTTPException(status_code=404, detail={"code": STREAM_VOICE_NOT_FOUND_CODE, "message": "Voice not found"})
+
+
+@contextmanager
+def speech_failures() -> Iterator[None]:
+    """Answer a coded 404 for an unknown voice, and a coded 503 for a service that is down or a broken stream."""
+    try:
+        yield
+    except SPEECH_SERVICE_DOWN as exc:
+        raise speech_unavailable(exc) from exc
+    except TTSVoiceNotFound as exc:
+        raise voice_not_found() from exc
+    except TTSStreamFailed as exc:  # before the first chunk; the code is the worker's own
+        if exc.code == STREAM_VOICE_NOT_FOUND_CODE:
+            raise voice_not_found() from exc
+        raise speech_unavailable(exc) from exc
+
+
+async def _first_chunk(chunks: AsyncIterator[bytes], client_left: Callable[[], Awaitable[bool]]) -> bytes | None:
+    """The first of *chunks*, None when it holds none; ``ClientDisconnect`` once nobody waits for it any more."""
+    pulling = asyncio.ensure_future(anext(chunks, None))
+    try:
+        while not pulling.done():
+            await asyncio.wait({pulling}, timeout=_CLIENT_CHECK_SECONDS)
+            if not pulling.done() and await client_left():
+                raise ClientDisconnect()
+        return pulling.result()
+    finally:
+        if not pulling.done():  # ends the synthesis: the cancelled generator closes its request to the worker
+            pulling.cancel()
+            await asyncio.wait({pulling})
+
+
+async def with_first_chunk(
+    chunks: AsyncIterator[bytes], client_left: Callable[[], Awaitable[bool]]
+) -> AsyncIterator[bytes]:
+    """*chunks* again, with the first one already pulled; a stream that holds none raises ``TTSStreamFailed``.
+
+    A streamed response commits its status before its body, so a service that is down, or one that answers with no
+    audio, has to fail here to be answered with a status at all (#19866). Nothing watches the client before that body
+    begins, so *client_left* is asked here.
+    """
+    first = await _first_chunk(chunks, client_left)
+    if first is None:
+        raise TTSStreamFailed("TTS stream held no audio")
+
+    async def _replayed() -> AsyncIterator[bytes]:
+        async with aclosing(chunks):
+            yield first
+            async for chunk in chunks:
+                yield chunk
+
+    return _replayed()
