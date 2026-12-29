@@ -24,6 +24,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -315,14 +316,8 @@ _INLINE_FLAG_PARSERS: dict[str, int] = {
 
 
 def _own_nodes(scope: ast.AST) -> list[ast.AST]:
-    """Every node of *scope*, not descending into the functions nested in it."""
-    nodes, pending = [], list(ast.iter_child_nodes(scope))
-    while pending:
-        node = pending.pop()
-        if not isinstance(node, _SCOPES):
-            nodes.append(node)
-            pending.extend(ast.iter_child_nodes(node))
-    return nodes
+    """Every node of *scope*, with class bodies and lambdas, not descending into the functions nested in it."""
+    return list(scope_nodes(scope, enter=(ast.ClassDef, ast.Lambda)))
 
 
 def _flag_words(node: ast.AST) -> bool:
