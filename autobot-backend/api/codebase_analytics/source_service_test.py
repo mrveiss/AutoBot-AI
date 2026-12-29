@@ -34,9 +34,9 @@ class TestDeleteSourceAndCleanupReportsAFailedRemoval:
 
     @pytest.mark.asyncio
     async def test_a_failed_rmtree_keeps_the_record_marked_cleanup_failed(self, monkeypatch, tmp_path):
-        clone_dir = tmp_path / "clone-1"
+        clone_dir = tmp_path / "src-1"
         clone_dir.mkdir()
-        source = CodeSource(name="x", clone_path=str(clone_dir))
+        source = CodeSource(id="src-1", name="x", clone_path=str(clone_dir))
 
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
 
@@ -75,9 +75,9 @@ class TestDeleteSourceAndCleanupReportsAFailedRemoval:
 
     @pytest.mark.asyncio
     async def test_a_successful_removal_still_deletes_the_record(self, monkeypatch, tmp_path):
-        clone_dir = tmp_path / "clone-2"
+        clone_dir = tmp_path / "src-2"
         clone_dir.mkdir()
-        source = CodeSource(name="y", clone_path=str(clone_dir))
+        source = CodeSource(id="src-2", name="y", clone_path=str(clone_dir))
 
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
 
@@ -136,8 +136,8 @@ class TestDeletingASourceDeletesItsCodeGraph:
 
     @pytest.mark.asyncio
     async def test_deleting_the_source_runs_the_graph_purge(self, monkeypatch, tmp_path):
-        (tmp_path / "clone-3").mkdir()
-        source = CodeSource(name="z", clone_path=str(tmp_path / "clone-3"))
+        (tmp_path / "src-3").mkdir()
+        source = CodeSource(id="src-3", name="z", clone_path=str(tmp_path / "src-3"))
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
         purge = AsyncMock()
 
@@ -155,8 +155,8 @@ class TestDeletingASourceDeletesItsCodeGraph:
 
     @pytest.mark.asyncio
     async def test_a_failed_source_delete_keeps_the_graph(self, monkeypatch, tmp_path):
-        (tmp_path / "clone-4").mkdir()
-        source = CodeSource(name="z", clone_path=str(tmp_path / "clone-4"))
+        (tmp_path / "src-4").mkdir()
+        source = CodeSource(id="src-4", name="z", clone_path=str(tmp_path / "src-4"))
         monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
         purge = AsyncMock()
 
