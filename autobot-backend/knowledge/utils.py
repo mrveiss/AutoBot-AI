@@ -9,6 +9,7 @@ Shared helper functions for knowledge base operations.
 """
 
 import json
+import uuid
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
@@ -96,6 +97,14 @@ def lists_not_in_force(visibility: Any) -> tuple[str, ...]:
     if visibility == ScopeLevel.SHARED:
         return ()
     return ("shared_with",) if visibility == ScopeLevel.GROUP else ("shared_with", "group_ids")
+
+
+def compared_team_id(team_id: str) -> str:
+    """A team id in the one spelling memberships are compared in; what is no UUID stays, and is no known team."""
+    try:
+        return str(uuid.UUID(team_id))
+    except ValueError:
+        return team_id
 
 
 def decode_id_list(value: Any) -> list[str]:

@@ -20,7 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.scoping import Principal, ResourceDescriptor, ScopeLevel, is_visible
 from knowledge.acl_epoch import bump_acl_epoch
-from knowledge.utils import decode_id_list, lists_not_in_force
+from knowledge.utils import compared_team_id, decode_id_list, lists_not_in_force
 
 logger = get_logger(__name__)
 
@@ -352,13 +352,12 @@ class KnowledgeOwnership:
         return removed_users
 
     async def _unshare_from_groups(self, fact_id: str, group_ids: List[str], fact_group_ids: set) -> List[str]:
-        """Helper for unshare_fact (#1088): remove and unindex *group_ids*; returns the removed."""
-        removed_groups = []
-        for group_id in group_ids:
-            if group_id in fact_group_ids:
-                fact_group_ids.remove(group_id)
-                removed_groups.append(group_id)
-                await asyncio.to_thread(self.redis_client.srem, f"group:kb:facts:{group_id}", fact_id)
+        """Helper for unshare_fact (#1088): remove and unindex *group_ids*, however spelled; returns the removed."""
+        named = {compared_team_id(group_id) for group_id in group_ids}
+        removed_groups = [group_id for group_id in fact_group_ids if compared_team_id(group_id) in named]
+        for group_id in removed_groups:
+            fact_group_ids.remove(group_id)
+            await asyncio.to_thread(self.redis_client.srem, f"group:kb:facts:{group_id}", fact_id)
         return removed_groups
 
     async def drop_lists_not_in_force(self, fact_id: str, fact_metadata: Dict) -> None:
