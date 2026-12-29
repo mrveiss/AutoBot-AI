@@ -126,11 +126,11 @@ async def test_run_now_targets_only_outdated_nodes(maker, monkeypatch, sid):
 async def test_timed_run_targets_only_outdated_nodes(maker, monkeypatch, sid):
     seen: list = []
 
-    async def _run_fleet_sync_job(job):
+    async def start_fleet_sync_job(job):
         return None
 
     fake = types.ModuleType("api.code_sync")
-    fake.queue_schedule_job, fake._run_fleet_sync_job = _queue_spy(seen), _run_fleet_sync_job
+    fake.queue_schedule_job, fake.start_fleet_sync_job = _queue_spy(seen), start_fleet_sync_job
     monkeypatch.setitem(sys.modules, "api.code_sync", fake)
     monkeypatch.setattr(_executor, "db_service", SimpleNamespace(session=maker))
     target_type, target_nodes, expected = _CASES[sid]

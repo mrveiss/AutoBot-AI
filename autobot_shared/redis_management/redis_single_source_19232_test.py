@@ -275,6 +275,97 @@ def test_the_three_readers_share_one_upper_bound():
     assert _inventory_module()._MAX_DATABASE_INDEX == MAX_DATABASE_INDEX
 
 
+def _yaml_declaring(tmp_path, value: str):
+    """A redis-databases.yaml whose ``knowledge`` database declares *value*, beside a sound ``main``."""
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text(f"redis_databases:\n  main:\n    db: 0\n  knowledge:\n    db: {value}\n", encoding="utf-8")
+    return path
+
+
+def _shell_declared(path, database: str):
+    """``autobot_redis_db DATABASE`` with *path* as the YAML: the finished process."""
+    import shutil
+    import subprocess  # nosec B404  # fixed argv, no shell string from input
+    from pathlib import Path
+
+    bash = shutil.which("bash")
+    assert bash, "bash is required to check the shell SSOT library"
+    lib = Path(__file__).resolve().parents[2] / "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
+    script = 'source "$1"; _AUTOBOT_REDIS_DATABASES_YAML="$2"; autobot_redis_db "$3"'
+    env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(lib.parents[4])}
+    argv = [bash, "-c", script, "bash", str(lib), str(path), database]
+    return subprocess.run(  # nosec B603  # fixed argv, no shell string from input
+        argv, env=env, capture_output=True, text=True
+    )
+
+
+@pytest.mark.parametrize("value", ["1.9", "-1", "16", "0 invalid"])
+def test_every_reader_refuses_a_declared_number_redis_does_not_have(value, tmp_path, monkeypatch, caplog):
+    """#19751: ``int()`` read 1.9 as database 1. Each reader refuses it and names the database."""
+    path = _yaml_declaring(tmp_path, value)
+
+    monkeypatch.setattr(_types, "_yaml_candidates", lambda: [str(path)])
+    with caplog.at_level("ERROR", logger=_types.logger.name):
+        assert _types.load_database_mapping_from_yaml() == {"main": 0}
+    assert "'knowledge'" in caplog.text and value in caplog.text
+
+    inventory = _inventory_module()
+    monkeypatch.setattr(inventory, "_DATABASES_YAML", path)
+    with pytest.raises(inventory.DatabasesUnreadable, match="'knowledge'"):
+        inventory.resolved_databases()
+
+    refused = _shell_declared(path, "knowledge")
+    assert refused.returncode != 0 and refused.stdout == ""
+    assert "'knowledge'" in refused.stderr and value in refused.stderr
+    assert _shell_declared(path, "main").stdout.strip() == "0"
+
+
+def test_the_shell_refuses_a_declared_number_with_a_leading_zero(tmp_path):
+    """YAML reads 010 as 8 and the shell read it as 10: two readers, two databases."""
+    refused = _shell_declared(_yaml_declaring(tmp_path, "010"), "knowledge")
+    assert refused.returncode != 0 and refused.stdout == ""
+    assert "010" in refused.stderr
+
+
+def test_the_shell_reads_a_number_with_a_comment_behind_it(tmp_path):
+    assert _shell_declared(_yaml_declaring(tmp_path, "3  # facts"), "knowledge").stdout.strip() == "3"
+
+
+def test_an_empty_entry_does_not_bring_back_the_built_in_table(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text("redis_databases:\n  cache:\n    db: 12\n  knowledge:\n", encoding="utf-8")
+    monkeypatch.setattr(_types, "_yaml_candidates", lambda: [str(path)])
+    with caplog.at_level("ERROR", logger=_types.logger.name):
+        assert _types.load_database_mapping_from_yaml() == {"cache": 12}
+    assert "'knowledge'" in caplog.text
+
+
+def test_one_refused_database_leaves_the_settings_of_the_others(tmp_path, monkeypatch):
+    """The tuning loader used to answer {} for the whole file when one name was not a known database."""
+    from autobot_shared.redis_management import config as loader
+
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text(
+        "redis_databases:\n  main:\n    db: 0\n    max_connections: 7\n  knowledge:\n    db: 16\n", encoding="utf-8"
+    )
+    monkeypatch.delitem(_types.DATABASE_MAPPING, "knowledge")
+    endpoint = {"host": "redis.example", "port": 6379, "password": None, "username": None}
+    configs = loader.RedisConfigLoader.load_from_yaml(str(path), endpoint=endpoint)
+    assert {name: entry.max_connections for name, entry in configs.items()} == {"main": 7}
+
+
+def test_every_reader_takes_the_highest_declared_number(tmp_path, monkeypatch):
+    """The contrast: 15 is a database, so the refusals above are about the number and not the file."""
+    path = _yaml_declaring(tmp_path, "15")
+    monkeypatch.setattr(_types, "_yaml_candidates", lambda: [str(path)])
+    monkeypatch.delenv("AUTOBOT_REDIS_DB_KNOWLEDGE", raising=False)
+    inventory = _inventory_module()
+    monkeypatch.setattr(inventory, "_DATABASES_YAML", path)
+    assert _types.load_database_mapping_from_yaml()["knowledge"] == 15
+    assert inventory.resolved_databases()["knowledge"] == 15
+    assert _shell_declared(path, "knowledge").stdout.strip() == "15"
+
+
 _NO_PROJECT_ROOT_PROBE = """
 import builtins, os, sys
 import autobot_shared.paths as paths

@@ -29,6 +29,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from constants.path_constants import PATH
 from constants.threshold_constants import TimingConstants
+from utils.command_utils import execute_command_sync
 
 # Add AutoBot paths
 sys.path.append(str(PATH.PROJECT_ROOT))
@@ -750,49 +751,34 @@ class ExistingOperationMigrator:
 
     def _run_single_test(self, test_file: Path) -> Dict[str, Any]:
         """Run a single test file (placeholder implementation)"""
-        import subprocess  # nosec B404  # controlled pytest execution
         import time
 
         start_time = time.time()
-
-        try:
-            # Run pytest on single file
-            result = subprocess.run(  # nosec B603 B607  # sys.executable with fixed pytest args, no user input
-                ["python", "-m", "pytest", str(test_file), "-v"],
-                capture_output=True,
-                text=True,
-                timeout=TimingConstants.VERY_LONG_TIMEOUT,
-                cwd=str(PATH.PROJECT_ROOT),
-            )
-
-            duration = time.time() - start_time
-
-            return {
-                "file": str(test_file),
-                "status": "PASS" if result.returncode == 0 else "FAIL",
-                "duration": duration,
-                "output": result.stdout,
-                "errors": result.stderr,
-                "exit_code": result.returncode,
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            }
-
-        except subprocess.TimeoutExpired:
-            return {
-                "file": str(test_file),
-                "status": "TIMEOUT",
-                "duration": time.time() - start_time,
-                "error": f"Test timed out after {TimingConstants.VERY_LONG_TIMEOUT}s",
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            }
-        except Exception:
-            return {
-                "file": str(test_file),
-                "status": "ERROR",
-                "duration": time.time() - start_time,
-                "error": "Internal server error",
-                "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            }
+        # Run pytest on single file
+        result = execute_command_sync(
+            ["python", "-m", "pytest", str(test_file), "-v"],
+            timeout=TimingConstants.VERY_LONG_TIMEOUT,
+            cwd=str(PATH.PROJECT_ROOT),
+            raw_output=True,
+            redact_errors=True,
+        )
+        report = {
+            "file": str(test_file),
+            "duration": time.time() - start_time,
+            "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+        }
+        if result.status == "timeout":
+            error = f"Test timed out after {TimingConstants.VERY_LONG_TIMEOUT}s"
+            return {**report, "status": "TIMEOUT", "error": error}
+        if result.error_type:
+            return {**report, "status": "ERROR", "error": "Internal server error"}
+        return {
+            **report,
+            "status": "PASS" if result.return_code == 0 else "FAIL",
+            "output": result.stdout,
+            "errors": result.stderr,
+            "exit_code": result.return_code,
+        }
 
     def _check_vulnerability_patterns(self, content: str, vulnerabilities: List[Dict[str, Any]]) -> None:
         """Check for common vulnerability patterns in file content. Issue #620."""

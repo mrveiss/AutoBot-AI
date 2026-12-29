@@ -178,7 +178,6 @@ autobot-backend/tasks/knowledge_tasks.py::prune_sync_queue_done::return-dict::76
 autobot-backend/tasks/man_page_indexing.py::run_man_page_indexing::return-dict::f198836b
 autobot-backend/tasks/memory_tasks.py::update_graph_task::return-dict::f198836b
 autobot-backend/theme_install.py::_read_manifest::HTTPException::94ef6933
-autobot-backend/tools/code_interpreter.py::execute_code::return-dict::e62a6a2c
 autobot-backend/tools/kb_read_tools.py::KnowledgeReadToolsMixin.get_fact::return-dict::0fd48c11
 autobot-backend/tools/kb_read_tools.py::KnowledgeReadToolsMixin.search_knowledge_base::return-dict::eee34b07
 autobot-backend/tools/kb_write_tools.py::KnowledgeWriteToolsMixin.add_file_to_knowledge_base::return-dict::e096a172

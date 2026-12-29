@@ -6,12 +6,14 @@
 /**
  * #22219 — the Data hygiene page previews which stored OAuth sign-ins hold a copy of the app's own
  * credentials: one GET when asked, counts per provider, and nothing on the section that writes.
+ * The proposal it offers beside removable copies has its own spec, OauthBundleStripProposal.test.ts.
  * Transport is mocked with the shared `mockAutobotBackendClient` double, as DataHygieneView.test.ts does.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import OauthBundleStripProposal from './OauthBundleStripProposal.vue'
 import OauthBundleStripSection from './OauthBundleStripSection.vue'
 import { HttpError } from '@autobot/ui'
 import { backendClient } from '@/testing/mockAutobotBackendClient'
@@ -23,6 +25,7 @@ vi.mock('@/utils/ApiClient', async (importOriginal) =>
 
 const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const texts = en.dataHygiene.oauthBundles
+const global = { plugins: [i18n], stubs: { OauthBundleStripProposal: true } }
 
 const PREVIEW = {
   outcomes: {
@@ -40,7 +43,7 @@ async function check(wrapper: VueWrapper): Promise<void> {
 }
 
 async function mountAndCheck(): Promise<VueWrapper> {
-  const wrapper = mount(OauthBundleStripSection, { global: { plugins: [i18n] } })
+  const wrapper = mount(OauthBundleStripSection, { global })
   await check(wrapper)
   return wrapper
 }
@@ -56,7 +59,7 @@ describe('OauthBundleStripSection (#22219)', () => {
   })
 
   it('asks for nothing until somebody wants the count, because each count is recorded on every sign-in', async () => {
-    const wrapper = mount(OauthBundleStripSection, { global: { plugins: [i18n] } })
+    const wrapper = mount(OauthBundleStripSection, { global })
     await flushPromises()
 
     expect(backendClient.get).not.toHaveBeenCalled()
@@ -120,6 +123,42 @@ describe('OauthBundleStripSection (#22219)', () => {
     expect(wrapper.text()).toContain('admin only')
     expect(wrapper.text()).not.toContain(texts.empty)
     expect(wrapper.find('table').exists()).toBe(false)
+  })
+
+  it('offers the proposal only where a copy can be removed (#24102)', async () => {
+    backendClient.get.mockResolvedValueOnce(PREVIEW)
+    const wrapper = await mountAndCheck()
+    const offered = () => wrapper.find('oauth-bundle-strip-proposal-stub').exists()
+    expect(offered()).toBe(true)
+
+    backendClient.get.mockResolvedValueOnce({ outcomes: { clean: { google: 3 }, stripped: { gitlab: 0 } }, bundle_ids: {} })
+    await check(wrapper)
+    expect(offered()).toBe(false)
+  })
+
+  it('keeps the approval that was created over a new count, so it is not proposed twice (#24102)', async () => {
+    backendClient.get.mockResolvedValue(PREVIEW)
+    const wrapper = await mountAndCheck()
+    wrapper.getComponent(OauthBundleStripProposal).vm.$emit('update:approvalId', 'appr-7')
+
+    await check(wrapper)
+    expect(backendClient.get).toHaveBeenCalledTimes(2)
+    expect(wrapper.getComponent(OauthBundleStripProposal).props('approvalId')).toBe('appr-7')
+  })
+
+  it('does not count again while the proposal is being sent (#24102)', async () => {
+    backendClient.get.mockResolvedValue(PREVIEW)
+    const wrapper = await mountAndCheck()
+    const proposal = wrapper.getComponent(OauthBundleStripProposal)
+    const button = wrapper.get('[data-testid="oauth-bundle-check"]')
+
+    proposal.vm.$emit('update:proposing', true)
+    await flushPromises()
+    expect(button.attributes('disabled')).toBeDefined()
+
+    proposal.vm.$emit('update:proposing', false)
+    await flushPromises()
+    expect(button.attributes('disabled')).toBeUndefined()
   })
 
   it('writes nothing: its only button reads the preview again', async () => {

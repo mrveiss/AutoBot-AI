@@ -102,23 +102,13 @@ regen_main() {
     openapi_ts autobot-frontend "$SCRATCH/main.json" "$PY_MAIN"
 }
 
-# The SLM schema is written the way the gate writes it: x-websocket-paths dropped, keys sorted, indent 2.
+# The SLM schema comes from the dumper with the gate's own flags, so both write the same file.
 # The dump already has prose stripped (strip_prose, #22745); the file is git-ignored input, never committed.
 regen_slm() {
     mkdir -p data logs static config autobot-slm-backend/data
     PYTHONPATH="$ROOT:$ROOT/autobot-slm-backend${PYTHONPATH:+:$PYTHONPATH}" \
-        "$PY_SLM" scripts/audit_api_wiring.py --dump-slm-openapi "$SCRATCH/slm.raw.json"
-    "$PY_SLM" -I - "$SCRATCH/slm.raw.json" autobot-slm-frontend/openapi.json <<'EOF'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as src:
-    schema = json.load(src)
-schema.pop("x-websocket-paths", None)
-with open(sys.argv[2], "w", encoding="utf-8") as out:
-    json.dump(schema, out, indent=2, sort_keys=True, ensure_ascii=False)
-    out.write("\n")
-EOF
+        "$PY_SLM" scripts/audit_api_wiring.py \
+        --dump-slm-openapi autobot-slm-frontend/openapi.json --no-websocket-paths
     openapi_ts autobot-slm-frontend openapi.json "$PY_SLM"
 }
 
