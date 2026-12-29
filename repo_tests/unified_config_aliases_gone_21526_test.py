@@ -15,8 +15,8 @@ proxy (`autobot_shared.ssot_config.config`) under that name, which has no manage
 
 Scope, stated so an empty result is read correctly: every git-tracked `.py` file (comment lines
 excluded, via the shared comment helper) and every tracked `.md` file, minus this file, changelogs
-and `docs/archives/` (history is allowed to say what it said). Markdown lines that start with
-the dated `> **Correction (<date>, #15206)` banners and quoted-verbatim lines (`_ALLOWED`, markdown or Python: a status-report transcript and a legacy migration table's rename key) are skipped. The matcher is a whole-word
+and `docs/archives/` (history is allowed to say what it said). Quoted-verbatim lines (`_ALLOWED`, markdown or Python:
+a status-report transcript and a legacy migration table's rename key) are skipped. The matcher is a whole-word
 match on the three class/function names. The two instance names are lowercase identifiers that also occur as
 legitimate locals, parameters and module spellings, so they are hits only in the forms that name the config
 package's attribute or bind the old spelling as a name:
@@ -59,15 +59,12 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _THIS_FILE = "repo_tests/unified_config_aliases_gone_21526_test.py"
 _EXCLUDE = ("*CHANGELOG*", "*Changelog*", "*changelog*", "docs/archives")
-_BANNER = re.compile(r"^> \*\*Correction \(\d{4}-\d{2}-\d{2}, #15206\)")
 
-#: Verbatim text that quotes an old name on purpose -- a heading, a logged warning and a command transcript from
-#: status reports, and the old-name key of a legacy rename table. Matched by exact line text, not path.
+#: Verbatim text that quotes an old name on purpose -- a command transcript from a status report, and the old-name
+#: key of a legacy rename table. Matched by exact line text, not path.
 #: An entry no sweep line matched is STALE and fails (``test_no_allowed_line_is_stale``).
 _ALLOWED: frozenset[str] = frozenset(
     {
-        "**1. Missing UnifiedConfigManager Method**",
-        "- Warning: `'UnifiedConfigManager' object has no attribute 'get_distributed_services_config'`",
         '$ grep "unified_config_manager" src/utils/redis_helper.py',
         '"global_config_manager": "config",  # main config -> consolidated config',
     }
@@ -178,13 +175,13 @@ REACH = declare(
 def hits_in(
     text: str, rel: str, allowed: frozenset[str] = _ALLOWED, used: set[str] | None = None
 ) -> list[tuple[int, str]]:
-    """Removed-name hits in *text*, as (line number, name); comments and banners excluded.
+    """Removed-name hits in *text*, as (line number, name); comments excluded.
 
     Each allowed line met is added to *used*, so a caller can tell an entry that matched from one that went stale.
     """
     parsed = None if rel.endswith(".md") else import_hits(text, rel)
     if rel.endswith(".md"):
-        lines = [(n, ln) for n, ln in enumerate(text.splitlines(), 1) if not _BANNER.match(ln)]
+        lines = list(enumerate(text.splitlines(), 1))
     else:
         lines = [(c.lineno, c.text) for c in code_lines(text, name=rel)]
     if used is not None:
@@ -320,11 +317,9 @@ def test_the_sweep_finished_a_real_tree() -> None:
     REACH.completed(_live()[2], repo_root())
 
 
-def test_comments_and_banners_are_not_hits() -> None:
+def test_a_comment_is_no_hit_and_a_correction_banner_is() -> None:
     assert not hits_in("# was UnifiedConfigManager\n", "x.py")
-    assert not hits_in("> **Correction (2026-08-30, #15206):** names `UnifiedConfigManager`\n", "x.md")
-    assert hits_in("> **Correction (2026-08-30):** names `UnifiedConfigManager`\n", "x.md")
-    assert hits_in("> **Correction (2026-08-30, #1):** names `UnifiedConfigManager`\n", "x.md")
+    assert hits_in("> **Correction (2026-08-30, #15206):** names `UnifiedConfigManager`\n", "x.md")
 
 
 def test_the_sweep_reaches_python_and_markdown_and_skips_history() -> None:

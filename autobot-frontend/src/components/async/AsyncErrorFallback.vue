@@ -302,7 +302,7 @@ if (props.error) {
 
 .error-message {
   margin: 0 0 var(--spacing-6) 0;
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   line-height: var(--leading-relaxed);
   font-size: var(--text-base);
 }
@@ -342,7 +342,7 @@ if (props.error) {
 
 .error-info {
   margin-top: var(--spacing-3);
-  color: var(--color-error-hover);
+  color: var(--alert-text);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
 }

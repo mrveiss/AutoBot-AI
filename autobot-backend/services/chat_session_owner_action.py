@@ -17,6 +17,8 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import delete_if_holder
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from chat_history import ChatHistoryManager
 from models.approval import ApprovalComment
 from security.session_owner_errors import SessionOwnerUnreadable
@@ -76,7 +78,7 @@ async def active_user_id(session: "AsyncSession", username: str, lock: bool = Fa
     *lock* takes the row ``FOR UPDATE`` until the transaction ends, as user removal does
     (``session_successor``): a removal then waits for the assignment, or the assignment sees it.
     """
-    query = select(User.id).filter_by(username=username, is_active=True, deleted_at=None)
+    query = select(User.id).where(User.username == username, *usable_account_criteria(User))
     found = (await session.execute(query.with_for_update() if lock else query)).scalars().first()
     return str(found) if found else None
 
@@ -136,7 +138,7 @@ async def _owner_elsewhere(manager, validator, session_id: str, owner: str) -> s
 
 async def _release_claim(validator, session_id: str, owner: str) -> None:
     try:
-        await validator.redis.delete(validator._get_ownership_key(session_id))
+        await delete_if_holder(validator.redis, validator._get_ownership_key(session_id), owner)
         await validator.redis.srem(validator._get_user_sessions_key(owner), session_id)
     except Exception as exc:  # the failure that brought us here is the one to raise
         logger.warning("Could not release the claim on session %s: %s", session_id, type(exc).__name__)

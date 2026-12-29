@@ -94,6 +94,17 @@ REGISTRY: list[ScheduledJob] = [
         startup_marker="start_background_workers",
     ),
     ScheduledJob(
+        name="ConversationFileCleanupScheduler",
+        interval_seconds="env:AUTOBOT_CONVERSATION_FILE_CLEANUP_PROPOSAL_INTERVAL_S",
+        owner_file="services/conversation_file_cleanup_scheduler.py",
+        runtime="asyncio_per_worker",
+        description=(
+            "Proposes the removal of deleted conversation files whose retention time has passed (#20487). A "
+            "proposal waits for a person in the Approvals inbox; the job removes and approves nothing. Default 1 h."
+        ),
+        startup_marker="start_background_workers",
+    ),
+    ScheduledJob(
         name="WorkflowScheduler",
         interval_seconds=10,
         owner_file="workflow_scheduler.py",
@@ -145,12 +156,12 @@ REGISTRY: list[ScheduledJob] = [
     ),
     ScheduledJob(
         name="MeshReembedConsumer",
-        interval_seconds=30,
+        interval_seconds="env:AUTOBOT_MESH_REEMBED_INTERVAL_S",
         owner_file="services/mesh_brain/reembed_consumer.py",
         runtime="leader_elected",
         description=(
             "Drains mesh:reembed_queue into the document re-index queue under a LeaderLease; "
-            "retries, then dead-letters to mesh:reembed_dead. Interval: AUTOBOT_MESH_REEMBED_INTERVAL_S."
+            "retries, then dead-letters to mesh:reembed_dead. Default 30 s."
         ),
         startup_marker="initialization/lifespan.py::start_mesh_reembed_consumer",
     ),
@@ -201,10 +212,11 @@ REGISTRY: list[ScheduledJob] = [
         name="BackupScheduler",
         interval_seconds=86400,
         owner_file="backup/scheduler.py",
-        runtime="asyncio_per_worker",
+        runtime="leader_elected",
         description=(
             "Daily knowledge-base backup. Wakes once per day at AUTOBOT_BACKUP_SCHEDULE_HOUR "
-            "(default 02:00 UTC) and calls KnowledgeBase.create_backup(). "
+            "(default 02:00 UTC); the worker that gets the lease (backup/daily_run.py) calls "
+            "KnowledgeBase.create_backup(), and its result is shared with the others (GH#24082). "
             "Implemented in GH#7912."
         ),
         startup_marker="_init_backup_scheduler",

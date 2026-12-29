@@ -81,10 +81,18 @@ async def _run_rsync(cmd: Sequence[str]) -> Tuple[Optional[int], bytes]:
 
 
 async def sync_slm_locale_inputs(repo_path: str, source_user: str, source_ip: str, ssh_key: Optional[str]) -> bool:
-    """Copy the generator and its translation source from the code source; False (logged) when it fails."""
+    """Copy the generator and its translation source from the code source; False (logged) when it fails.
+
+    It writes into other components' directories, so it takes them first; one that is in use fails it (#23746).
+    """
+    from api._tree_copies import copy_window  # lazy: the record of running copies belongs to the api layer
+
     try:
-        cmd = _rsync_inputs_cmd(repo_path, source_user, source_ip, ssh_key, read_slm_locale_inputs())
-        returncode, stdout = await _run_rsync(cmd)
+        inputs = read_slm_locale_inputs()
+        cmd = _rsync_inputs_cmd(repo_path, source_user, source_ip, ssh_key, inputs)
+        trees = {Path(FLEET_INSTALL_ROOT, entry.split("/", 1)[0]) for entry in inputs}
+        async with copy_window(trees, "the copy of the locale inputs"):
+            returncode, stdout = await _run_rsync(cmd)
     except asyncio.TimeoutError:
         logger.error("SLM self-sync: rsync of the locale inputs timed out")
         return False

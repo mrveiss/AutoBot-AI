@@ -157,7 +157,7 @@ async def test_the_route_answers_garbage_with_a_4xx_and_never_calls_the_worker()
         patch.object(reference_wav, "get_ffmpeg_service", return_value=service),
     ):
         with pytest.raises(HTTPException) as caught:
-            await voice_create_api(name="n", audio=_upload(b"garbage bytes", "memo.m4a"), **_CONSENTED)
+            await voice_create_api(name="n", audio=_upload(b"\x00\x00\x00\x20ftypgarbage", "memo.m4a"), **_CONSENTED)
     assert 400 <= caught.value.status_code < 500 and caught.value.detail["code"] == UNSUPPORTED_AUDIO_CODE
     tts.create_voice.assert_not_called()
 
@@ -328,7 +328,7 @@ async def test_the_clone_route_sends_the_worker_wav_and_answers_garbage_with_a_4
     failing = type("S", (), {"extract_audio": AsyncMock(side_effect=RuntimeError("FFmpeg extraction failed: bad"))})()
     with patch.object(reference_wav, "get_ffmpeg_service", return_value=failing):
         with pytest.raises(HTTPException) as caught:
-            await _clone(tts, _upload(b"garbage bytes", "memo.m4a"))
+            await _clone(tts, _upload(b"\x00\x00\x00\x20ftypgarbage", "memo.m4a"))
     assert 400 <= caught.value.status_code < 500 and caught.value.detail["code"] == UNSUPPORTED_AUDIO_CODE
     tts.clone_voice.assert_not_called()
 

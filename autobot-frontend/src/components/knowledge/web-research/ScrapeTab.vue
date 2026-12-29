@@ -117,6 +117,13 @@ function reset() {
       </div>
     </form>
 
+    <!-- Why the page was not stored. The region is always there, so a screen reader announces the text. -->
+    <div role="status">
+      <span v-if="result && !result.indexed && result.notIndexedReason" class="wr-result__meta">
+        {{ result.notIndexedReason }}
+      </span>
+    </div>
+
     <!-- Loading skeleton -->
     <div v-if="isLoading" class="wr-skeleton-block" aria-label="Loading" aria-busy="true">
       <div class="wr-skeleton wr-skeleton--title" />

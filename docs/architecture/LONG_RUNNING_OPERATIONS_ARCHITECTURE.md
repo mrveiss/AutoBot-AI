@@ -79,7 +79,7 @@ OPERATION_TIMEOUTS = {
 **Features:**
 - **Automatic Checkpointing**: Saves state at configurable intervals
 - **Dual Storage**: Redis for speed, filesystem for persistence
-- **Resume Capability**: Restart from exact point of interruption
+- **Resume Capability**: An operation function that reads its checkpoint can continue from it
 - **Context Preservation**: Maintains operation state and intermediate results
 
 **Checkpoint Data Structure:**
@@ -124,15 +124,15 @@ class OperationProgress:
 #### 4. FastAPI Integration (`autobot-backend/api/long_running_operations.py`)
 
 **API Endpoints:**
-- `POST /api/operations/codebase/index` - Start codebase indexing
-- `POST /api/operations/testing/comprehensive` - Start test suite
-- `POST /api/operations/knowledge-base/populate` - Populate KB
-- `POST /api/operations/security/scan` - Security scanning
-- `GET /api/operations/{operation_id}` - Get operation status
-- `GET /api/operations/` - List operations with filtering
-- `POST /api/operations/{operation_id}/cancel` - Cancel operation
-- `POST /api/operations/{operation_id}/resume` - Resume from checkpoint
-- `WebSocket /api/operations/{operation_id}/progress` - Real-time updates
+- `POST /api/long-running/codebase/index` - Answers 501: indexing is not started here until #17023
+- `POST /api/long-running/testing/comprehensive` - Start test suite
+- `POST /api/long-running/knowledge-base/populate` - Answers 501 until #17023
+- `POST /api/long-running/security/scan` - Answers 501 (#17023)
+- `GET /api/long-running/{operation_id}` - Get operation status
+- `GET /api/long-running/` - List operations with filtering
+- `POST /api/long-running/{operation_id}/cancel` - Cancel operation
+- `POST /api/long-running/{operation_id}/resume` - Resume from checkpoint
+- `WebSocket /api/long-running/{operation_id}/progress` - Real-time updates
 
 ### Architecture Benefits
 
@@ -142,7 +142,9 @@ class OperationProgress:
 
 #### 2. Resilient Operations
 - **Before**: Lost all work on timeout/failure
-- **After**: Resume from checkpoint, never lose progress
+- **After**: An operation can be queued again from a checkpoint
+
+Resume queues the operation again with the checkpoint attached. Finished work is skipped only if the operation function reads the checkpoint, and none of the operations the served routes start does: they run from the beginning.
 
 #### 3. User Visibility
 - **Before**: No progress indication
@@ -219,13 +221,13 @@ result = await index_codebase("/path/to/code", ["*.py"])
 
 ```javascript
 // Frontend WebSocket integration
-const ws = new WebSocket(`ws://localhost:8001/api/operations/${operationId}/progress`);
+const ws = new WebSocket(`wss://<backend-ip>:8443/api/long-running/${operationId}/progress`);
 
 ws.onmessage = (event) => {
     const update = JSON.parse(event.data);
     if (update.type === 'progress_update') {
-        updateProgressBar(update.data.progress_percentage);
-        updateStatusMessage(update.data.status_message);
+        updateProgressBar(update.data.progress);
+        updateStatusMessage(update.data.current_step);
     }
 };
 ```
@@ -336,8 +338,8 @@ python3 autobot-infrastructure/shared/scripts/test_long_running_operations.py --
 
 The long-running operations framework is integrated into AutoBot's backend:
 
-1. **Backend Integration**: Added to `backend/fast_app_factory_fix.py`
-2. **API Endpoints**: Available at `/api/operations/*`
+1. **Backend Integration**: Mounted by `autobot-backend/initialization/router_registry/feature_routers.py`
+2. **API Endpoints**: Available at `/api/long-running/*`
 3. **WebSocket Support**: Real-time progress updates
 4. **Migration Examples**: Ready-to-use migration patterns
 
@@ -355,7 +357,7 @@ The long-running operations architecture transforms AutoBot's timeout-prone oper
 
 Key benefits:
 - ✅ **No More Premature Timeouts**: Dynamic timeouts based on operation complexity
-- ✅ **Zero Work Loss**: Checkpoint/resume ensures no lost progress
+- ✅ **Checkpoints**: An operation can be queued again from one (see Resume above for what is skipped)
 - ✅ **Full Visibility**: Real-time progress with detailed metrics
 - ✅ **Resource Control**: Proper concurrent operation management
 - ✅ **Easy Migration**: Simple patterns to upgrade existing operations

@@ -312,6 +312,19 @@ _MODULE = {"autobot-backend/pkg/planted.py": "VALUE = 1\n"}
 _DECLARED = {"autobot-backend/pkg/connection_points.json": '{"planted.point": "pkg.planted:VALUE"}\n'}
 _HOOK = {"autobot-backend/api/planted_hook.py": _ROUTER.format(prefix="webhooks", verb="post", path="planted")}
 _QUEUE = {"autobot-backend/services/planted_queue.py": 'async def put(r, x):\n    await r.lpush("planted:work", x)\n'}
+#: A class that runs one Lua command on the key its method is given.
+_LUA_HELPER = """SCRIPT = '''
+return redis.call('{command}', KEYS[1], ARGV[1])
+'''
+
+
+class Worker:
+    async def _run(self, key):
+        return await self.r.eval(SCRIPT, 1, key, "x")
+
+    async def step(self):
+        return await self._run("{key}")
+"""
 _TABLE = {"autobot-backend/database/schemas/planted.sql": "CREATE TABLE IF NOT EXISTS planted_jobs (id INTEGER);\n"}
 
 
@@ -359,6 +372,11 @@ def test_a_planted_unconnected_case_fires(tmp_path: Path, label: str, files: dic
         ("route called by a script", {**_ROUTE, **_WIRED}, {"scripts/probe.py": 'URL = "/api/planted/orphan"\n'}),
         ("route under a declared external prefix", {**_HOOK, **_WIRED}, {}),
         ("queue read by a consumer", {**_QUEUE, **_WIRED}, {"scripts/w.py": 'x = await r.brpop("planted:work")\n'}),
+        (
+            "queue read by a Lua script through a helper",
+            {**_QUEUE, **_WIRED},
+            {"scripts/w.py": _LUA_HELPER.format(command="LPOP", key="planted:work")},
+        ),
         ("table read by production code", _TABLE, {"scripts/j.py": 'q = "SELECT * FROM planted_jobs"\n'}),
     ],
 )
@@ -416,6 +434,21 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a test reading the queue",
             {**_QUEUE, **_WIRED},
             {"scripts/w_test.py": 'r.brpop("planted:work")\n'},
+            "queue:",
+        ),
+        (
+            "a Lua script that only pushes to the queue",
+            {**_QUEUE, **_WIRED},
+            {"scripts/w.py": _LUA_HELPER.format(command="RPUSH", key="planted:work")},
+            "queue:",
+        ),
+        (
+            "a push beside a Lua script that reads another key",
+            {**_QUEUE, **_WIRED},
+            {
+                "scripts/w.py": _LUA_HELPER.format(command="LPOP", key="planted:other")
+                + '\n    async def back(self):\n        await self.r.rpush("planted:work", "x")\n'
+            },
             "queue:",
         ),
         (
@@ -506,6 +539,7 @@ def test_a_parenthesised_import_with_comments_keeps_every_name_20907() -> None:
         "import os; marker = '#'; import sys, pkg.planted",
         'import os; marker = "; it\'s"; from pkg import planted  # last',
         "import os; from pkg import (  # noqa: F401\n    planted,\n)",
+        "from os import (\n    path,\n); import sys, pkg.planted",
     ],
 )
 def test_a_statement_after_an_import_on_its_line_is_read_too_21146(line: str) -> None:

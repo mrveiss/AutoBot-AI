@@ -1,623 +1,270 @@
-#!/usr/bin/env python3
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """
-Integration Tests for Knowledge Manager API (Sprints 1 & 2: #161, #162)
+Knowledge API flows over the served routes (#161, #162).
 
-Tests end-to-end flows:
-- Category filter → search → display
-- Vectorization status → badge update
-- Failed job → retry → success
+The route functions are real; only the stores behind them are stand-ins: Redis,
+the vector store and the knowledge base object.
 """
 
-import asyncio
-from unittest.mock import AsyncMock, patch
+import json
+from fnmatch import fnmatchcase
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
-import aiohttp
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-# ============================================================================
-# TEST FIXTURES
-# ============================================================================
+import api.knowledge as kn
+from api import knowledge_categories, knowledge_search, knowledge_vectorization
+from auth_middleware import check_admin_permission, get_current_user
+from knowledge.ownership import KnowledgeOwnership
+from knowledge.search import SearchMixin
+from knowledge.vector_search_engine import VectorSearchResult
+from testkit.fake_redis_pipeline import FakeAsyncPipeline, FakePipeline
+
+BASE = "/api/knowledge_base"
+ADMIN = {"user_id": "root", "role": "admin"}
+USER = {"user_id": "alice", "role": "user"}
+CATEGORY_OF = {"t1": "tools", "t2": "tools", "s1": "security"}
+
+
+class _Store:
+    """An in-memory Redis: fact hashes, category index sets and job strings."""
+
+    def __init__(self):
+        self.hashes = {
+            f"fact:{fact_id}": {"content": f"text of {fact_id}", "metadata": json.dumps({"category": category})}
+            for fact_id, category in CATEGORY_OF.items()
+        }
+        self.sets = {"category:index:tools": {"t1", "t2"}, "category:index:security": {"s1"}}
+        self.strings: dict = {}
+
+    def get(self, key):
+        return self.strings.get(key)
+
+    def setex(self, key, _ttl, value):
+        self.strings[key] = value
+
+    def hget(self, key, field):
+        return self.hashes.get(key, {}).get(field)
+
+    def hstrlen(self, key, field):
+        return len(self.hashes.get(key, {}).get(field, ""))
+
+    def hgetall(self, key):
+        return dict(self.hashes.get(key, {}))
+
+    def exists(self, key):
+        return int(key in self.hashes or key in self.strings)
+
+    def smembers(self, key):
+        return set(self.sets.get(key, set()))
+
+    def scan(self, _cursor=0, match="*", count=None):
+        return 0, [key for key in [*self.hashes, *self.strings] if fnmatchcase(key, match)]
+
+    def pipeline(self):
+        return FakePipeline(self)
+
+
+class _AsyncStore:
+    """The async client over the same data, as ``KnowledgeBase.redis()`` returns."""
+
+    def __init__(self, store: _Store):
+        self.store = store
+
+    def pipeline(self, transaction: bool = True):
+        return FakeAsyncPipeline(self.store, transaction=transaction)
+
+    async def scan_iter(self, match="*", count=None):
+        for key in self.store.scan(match=match)[1]:
+            yield key
+
+
+class _VectorEngine:
+    """The vector store's query: one hit per fact, narrowed by a ``category`` clause."""
+
+    async def search(self, query, top_k, filters=None, hardware_backend="auto"):
+        clauses = (filters or {}).get("$and", [filters or {}])
+        wanted = {clause["category"] for clause in clauses if "category" in clause}
+        return [
+            VectorSearchResult(
+                text=f"text of {fact_id}",
+                score=0.9,
+                metadata={"category": category, "owner_id": "root", "visibility": "system"},
+                source=fact_id,
+            )
+            for fact_id, category in CATEGORY_OF.items()
+            if not wanted or category in wanted
+        ]
+
+
+class _KB(SearchMixin):
+    """The real ``KnowledgeBase.search`` over stand-in stores."""
+
+    def __init__(self):
+        super().__init__()
+        self.redis_client = _Store()
+        self.ownership_manager = KnowledgeOwnership(None)
+        self.vector_store = object()
+        self.vectors: set = set()
+        self.unembeddable: set = set()
+
+    def redis(self):
+        return _AsyncStore(self.redis_client)
+
+    def redis_ready(self):
+        return True
+
+    def ensure_initialized(self):
+        """No-op: the stand-in store is always ready."""
+
+    async def get_stats(self):
+        return {"total_facts": len(CATEGORY_OF), "categories": ["tools", "security", "unused"]}
+
+    async def get_category(self, category_id):
+        return {"success": False, "message": f"Category not found: {category_id}"}
+
+    async def record_fact_access(self, fact_ids):
+        return None
+
+    async def _scan_redis_keys_async(self, pattern):
+        return self.redis_client.scan(match=pattern)[1]
+
+    async def vectorize_existing_fact(self, fact_id):
+        if fact_id in self.unembeddable:
+            return {"status": "error", "message": "Fact could not be vectorized"}
+        self.vectors.add(fact_id)
+        return {"status": "success", "vector_indexed": True, "fact_id": fact_id}
 
 
 @pytest.fixture
-def backend_url():
-    """Base URL the HTTP client is bound to.
+def kb(monkeypatch):
+    stand_in = _KB()
+    for module in (kn, knowledge_categories, knowledge_search, knowledge_vectorization):
+        monkeypatch.setattr(module, "get_or_create_knowledge_base", AsyncMock(return_value=stand_in))
 
-    Every request in this module patches ``aiohttp.ClientSession.get``, so no
-    traffic leaves the process — the session still needs a syntactically valid
-    base URL though. It used to come from a conftest that only covers
-    autobot-infrastructure/, so under this tree the fixture simply did not
-    exist and every test in the file errored at setup.
-    """
-    from constants.network_constants import ServiceURLs
+    async def held(kb_instance, fact_ids):
+        return kb_instance.vectors.intersection(fact_ids)
 
-    return ServiceURLs.BACKEND_LOCAL
-
-
-@pytest.fixture
-async def api_client(backend_url):
-    """Create async HTTP client for API testing"""
-    async with aiohttp.ClientSession(base_url=backend_url) as session:
-        yield session
+    monkeypatch.setattr(knowledge_vectorization, "vectorized_ids", held)
+    monkeypatch.setattr(
+        "knowledge.search_components.basic_vector_search.get_vector_search_engine",
+        AsyncMock(return_value=_VectorEngine()),
+    )
+    no_docs = SimpleNamespace(initialize=AsyncMock(return_value=False))
+    monkeypatch.setattr("services.knowledge.doc_indexer.get_doc_indexer_service", lambda: no_docs)
+    return stand_in
 
 
 @pytest.fixture
-def sample_knowledge_data():
-    """Sample knowledge base data for testing"""
-    return {
-        "categories": [
-            {"name": "tools", "count": 15},
-            {"name": "security", "count": 23},
-            {"name": "automation", "count": 12},
-        ],
-        "facts": {
-            "tools": [
-                {
-                    "id": "t1",
-                    "content": "nmap network scanner",
-                    "category": "tools",
-                    "vectorized": True,
-                },
-                {
-                    "id": "t2",
-                    "content": "wireshark packet analyzer",
-                    "category": "tools",
-                    "vectorized": False,
-                },
-            ],
-            "security": [
-                {
-                    "id": "s1",
-                    "content": "Use strong passwords",
-                    "category": "security",
-                    "vectorized": True,
-                },
-                {
-                    "id": "s2",
-                    "content": "Enable 2FA authentication",
-                    "category": "security",
-                    "vectorized": True,
-                },
-            ],
-        },
-    }
-
-
-# ============================================================================
-# CATEGORY FILTER → SEARCH → DISPLAY TESTS
-# ============================================================================
-
-
-class TestCategoryFilterSearchFlow:
-    """Test complete category filtering and search workflow"""
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_full_category_filter_workflow(self, api_client, sample_knowledge_data):
-        """
-        Test complete workflow:
-        1. Fetch categories
-        2. Filter by category
-        3. Search within category
-        4. Display results
-        """
-        # Step 1: Fetch categories
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "categories": sample_knowledge_data["categories"],
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/categories") as response:
-                assert response.status == 200
-                data = await response.json()
-                categories = data["categories"]
-                assert len(categories) == 3
-
-        # Step 2: Filter by "tools" category
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "facts": sample_knowledge_data["facts"]["tools"],
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/category/tools") as response:
-                assert response.status == 200
-                data = await response.json()
-                facts = data["facts"]
-                assert len(facts) == 2
-                assert all(f["category"] == "tools" for f in facts)
-
-        # Step 3: Search within "tools" category
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "results": [sample_knowledge_data["facts"]["tools"][0]],
-                    "count": 1,
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get(
-                "/api/knowledge_base/search",
-                params={"query": "nmap", "category": "tools"},
-            ) as response:
-                assert response.status == 200
-                data = await response.json()
-                results = data["results"]
-                assert len(results) == 1
-                assert "nmap" in results[0]["content"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_category_filter_with_empty_results(self, api_client):
-        """Test category filter when no results found"""
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(return_value={"status": "success", "facts": []})
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/category/empty_category") as response:
-                assert response.status == 200
-                data = await response.json()
-                assert data["facts"] == []
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_search_across_all_categories(self, api_client, sample_knowledge_data):
-        """Test search without category filter (all categories)"""
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            all_facts = []
-            for category_facts in sample_knowledge_data["facts"].values():
-                all_facts.extend(category_facts)
-
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "results": all_facts,
-                    "count": len(all_facts),
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/search", params={"query": "security"}) as response:
-                assert response.status == 200
-                data = await response.json()
-                assert data["count"] > 0
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_category_cache_behavior(self, api_client, sample_knowledge_data):
-        """Test category list caching behavior"""
-        # First request - cache miss
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.headers = {"X-Cache-Status": "MISS"}
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "categories": sample_knowledge_data["categories"],
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/categories") as response:
-                assert response.status == 200
-                # First request should miss cache
-                assert response.headers.get("X-Cache-Status") == "MISS"
-
-        # Second request - cache hit (simulated)
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.headers = {"X-Cache-Status": "HIT"}
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "categories": sample_knowledge_data["categories"],
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/categories") as response:
-                assert response.status == 200
-                # Second request should hit cache
-                assert response.headers.get("X-Cache-Status") == "HIT"
-
-
-# ============================================================================
-# VECTORIZATION STATUS → BADGE UPDATE TESTS
-# ============================================================================
-
-
-class TestVectorizationStatusFlow:
-    """Test vectorization status tracking and badge updates"""
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_vectorization_status_badge_update(self, api_client):
-        """
-        Test workflow:
-        1. Fetch facts with vectorization status
-        2. Update badge based on status
-        3. Track status changes
-        """
-        fact_ids = ["fact_1", "fact_2", "fact_3"]
-
-        # Step 1: Fetch vectorization status
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "statuses": {
-                        "fact_1": {
-                            "vectorized": True,
-                            "timestamp": "2025-11-28T10:00:00",
-                        },
-                        "fact_2": {"vectorized": False, "timestamp": None},
-                        "fact_3": {
-                            "vectorized": True,
-                            "timestamp": "2025-11-28T10:05:00",
-                        },
-                    },
-                }
-            )
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post(
-                "/api/knowledge_base/vectorization_status", json={"fact_ids": fact_ids}
-            ) as response:
-                assert response.status == 200
-                data = await response.json()
-                statuses = data["statuses"]
-
-                # Verify badge states
-                assert statuses["fact_1"]["vectorized"] is True  # Green badge
-                assert statuses["fact_2"]["vectorized"] is False  # Yellow badge
-                assert statuses["fact_3"]["vectorized"] is True  # Green badge
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_batch_vectorization_status_tracking(self, api_client):
-        """Test tracking vectorization progress for batch operation"""
-        # Start vectorization job
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "job_id": "vec_job_123",
-                    "total": 100,
-                }
-            )
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post("/api/knowledge_base/vectorize_facts", json={"batch_size": 50}) as response:
-                assert response.status == 200
-                data = await response.json()
-                data["job_id"]
-
-        # Poll job status
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            # Simulate progress updates
-            progress_states = [
-                {"status": "in_progress", "completed": 25, "total": 100},
-                {"status": "in_progress", "completed": 50, "total": 100},
-                {"status": "in_progress", "completed": 75, "total": 100},
-                {"status": "completed", "completed": 97, "total": 100, "failed": 3},
-            ]
-
-            for state in progress_states:
-                mock_response = AsyncMock()
-                mock_response.status = 200
-                mock_response.json = AsyncMock(return_value=state)
-                mock_get.return_value.__aenter__.return_value = mock_response
-
-                async with api_client.get("/api/knowledge_base/vectorization/status") as response:
-                    assert response.status == 200
-                    data = await response.json()
-
-                    if data["status"] == "completed":
-                        assert data["completed"] + data["failed"] == data["total"]
-                        break
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_real_time_status_updates(self, api_client):
-        """Test real-time status updates during vectorization"""
-        fact_id = "fact_dynamic"
-
-        # Initial status: pending
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={"statuses": {fact_id: {"vectorized": False, "timestamp": None}}}
-            )
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post(
-                "/api/knowledge_base/vectorization_status", json={"fact_ids": [fact_id]}
-            ) as response:
-                data = await response.json()
-                assert data["statuses"][fact_id]["vectorized"] is False
-
-        # Start vectorization
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(return_value={"status": "success", "job_id": f"vec_{fact_id}"})
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post(f"/api/knowledge_base/vectorize_fact/{fact_id}") as response:
-                assert response.status == 200
-
-        # Poll until completed
-        # Updated status: vectorized
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "statuses": {
-                        fact_id: {
-                            "vectorized": True,
-                            "timestamp": "2025-11-28T10:10:00",
-                        }
-                    }
-                }
-            )
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post(
-                "/api/knowledge_base/vectorization_status", json={"fact_ids": [fact_id]}
-            ) as response:
-                data = await response.json()
-                assert data["statuses"][fact_id]["vectorized"] is True
-
-
-# ============================================================================
-# FAILED JOB → RETRY → SUCCESS TESTS
-# ============================================================================
-
-
-class TestFailedJobRetryFlow:
-    """Test failed vectorization job retry workflow"""
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_failed_job_retry_success(self, api_client):
-        """
-        Test workflow:
-        1. Start vectorization job
-        2. Job fails
-        3. Retry failed facts
-        4. Retry succeeds
-        """
-        # Step 1: Start vectorization (simulate failure)
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(return_value={"status": "success", "job_id": "vec_job_fail_123"})
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post("/api/knowledge_base/vectorize_facts") as response:
-                data = await response.json()
-                data["job_id"]
-
-        # Step 2: Check status - job failed
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "completed",
-                    "total": 10,
-                    "completed": 7,
-                    "failed": 3,
-                    "failed_facts": [
-                        {"id": "fact_1", "error": "Timeout"},
-                        {"id": "fact_5", "error": "Timeout"},
-                        {"id": "fact_9", "error": "Connection error"},
-                    ],
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/vectorization/status") as response:
-                data = await response.json()
-                failed_facts = data["failed_facts"]
-                assert len(failed_facts) == 3
-
-        # Step 3: Retry failed facts
-        failed_fact_ids = ["fact_1", "fact_5", "fact_9"]
-
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "success",
-                    "job_id": "vec_job_retry_456",
-                    "retry_count": 3,
-                }
-            )
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post(
-                "/api/knowledge_base/retry_vectorization",
-                json={"fact_ids": failed_fact_ids},
-            ) as response:
-                assert response.status == 200
-                data = await response.json()
-                assert data["retry_count"] == 3
-
-        # Step 4: Verify retry succeeded
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "completed",
-                    "total": 3,
-                    "completed": 3,
-                    "failed": 0,
-                }
-            )
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/vectorization/status") as response:
-                data = await response.json()
-                assert data["failed"] == 0
-                assert data["completed"] == 3
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_retry_with_exponential_backoff(self, api_client):
-        """Test retry mechanism with exponential backoff"""
-        fact_ids = ["fact_persistent"]
-        max_retries = 3
-
-        for attempt in range(max_retries):
-            expected_delay = 2**attempt  # 1s, 2s, 4s
-
-            with patch("aiohttp.ClientSession.post") as mock_post:
-                mock_response = AsyncMock()
-                mock_response.status = 200
-                mock_response.json = AsyncMock(
-                    return_value={
-                        "status": ("retry_scheduled" if attempt < max_retries - 1 else "failed"),
-                        "attempt": attempt + 1,
-                        "delay": expected_delay,
-                        "can_retry": attempt < max_retries - 1,
-                    }
-                )
-                mock_post.return_value.__aenter__.return_value = mock_response
-
-                async with api_client.post(
-                    "/api/knowledge_base/retry_vectorization",
-                    json={"fact_ids": fact_ids},
-                ) as response:
-                    data = await response.json()
-                    assert data["delay"] == expected_delay
-
-                    if not data["can_retry"]:
-                        assert data["status"] == "failed"
-                        break
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_partial_retry_success(self, api_client):
-        """Test retry where some facts succeed and some fail"""
-        failed_facts = ["fact_1", "fact_2", "fact_3"]
-
-        with patch("aiohttp.ClientSession.post") as mock_post:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(
-                return_value={
-                    "status": "completed",
-                    "total": 3,
-                    "completed": 2,
-                    "failed": 1,
-                    "succeeded_facts": ["fact_1", "fact_2"],
-                    "failed_facts": [{"id": "fact_3", "error": "Persistent error"}],
-                }
-            )
-            mock_post.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.post(
-                "/api/knowledge_base/retry_vectorization",
-                json={"fact_ids": failed_facts},
-            ) as response:
-                data = await response.json()
-                assert data["completed"] == 2
-                assert data["failed"] == 1
-                assert len(data["failed_facts"]) == 1
-
-
-# ============================================================================
-# ERROR HANDLING AND EDGE CASES
-# ============================================================================
-
-
-class TestIntegrationErrorHandling:
-    """Test error handling in integration scenarios"""
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_api_timeout_handling(self, api_client):
-        """Test handling of API timeouts"""
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_get.side_effect = asyncio.TimeoutError()
-
-            with pytest.raises(asyncio.TimeoutError):
-                async with api_client.get(
-                    "/api/knowledge_base/categories",
-                    timeout=aiohttp.ClientTimeout(total=1),
-                ):
-                    pass
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_invalid_category_name(self, api_client):
-        """Test handling of invalid category names"""
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 404
-            mock_response.json = AsyncMock(return_value={"status": "error", "message": "Category not found"})
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            async with api_client.get("/api/knowledge_base/category/invalid🔧category") as response:
-                assert response.status == 404
-
-    @pytest.mark.asyncio
-    @pytest.mark.requires_backend
-    async def test_concurrent_api_requests(self, api_client):
-        """Test handling concurrent API requests"""
-        # Simulate multiple concurrent requests
-        tasks = []
-
-        with patch("aiohttp.ClientSession.get") as mock_get:
-            mock_response = AsyncMock()
-            mock_response.status = 200
-            mock_response.json = AsyncMock(return_value={"status": "success", "categories": []})
-            mock_get.return_value.__aenter__.return_value = mock_response
-
-            for _ in range(10):
-                task = api_client.get("/api/knowledge_base/categories")
-                tasks.append(task)
-
-            # All should complete successfully
-            responses = await asyncio.gather(*[task.__aenter__() for task in tasks])
-
-            assert len(responses) == 10
-            assert all(r.status == 200 for r in responses)
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+def client(kb):
+    app = FastAPI()
+    for module in (kn, knowledge_search, knowledge_categories):
+        app.include_router(module.router, prefix=BASE)
+    app.dependency_overrides[check_admin_permission] = lambda: True
+    app.dependency_overrides[get_current_user] = lambda: ADMIN
+    return TestClient(app)
+
+
+def _keys(response) -> dict:
+    assert response.status_code == 200
+    return {name: [f["key"] for f in facts] for name, facts in response.json()["categories"].items()}
+
+
+def test_categories_are_listed_with_their_fact_counts(client):
+    body = client.get(f"{BASE}/categories").json()
+
+    assert {c["name"]: c["count"] for c in body["categories"]} == {"tools": 2, "security": 1, "unused": 0}
+    assert (body["total"], body["degraded"]) == (3, False)
+
+
+def test_a_category_filter_returns_only_that_categorys_facts(client):
+    response = client.get(f"{BASE}/facts/by_category", params={"category": "tools"})
+
+    assert _keys(response) == {"tools": ["fact:t1", "fact:t2"]}
+
+
+def test_a_category_without_facts_answers_empty(client):
+    response = client.get(f"{BASE}/facts/by_category", params={"category": "empty_category"})
+
+    assert _keys(response) == {}
+    assert response.json()["total_facts"] == 0
+
+
+@pytest.mark.parametrize("category, found", [("tools", ["t1", "t2"]), (None, ["t1", "t2", "s1"])])
+def test_search_is_narrowed_to_the_category_or_spans_all(client, category, found):
+    client.app.dependency_overrides[get_current_user] = lambda: USER
+
+    response = client.post(f"{BASE}/search", json={"query": "scanner", "mode": "semantic", "category": category})
+
+    assert response.status_code == 200
+    assert [hit["doc_id"] for hit in response.json()["results"]] == found
+
+
+@pytest.mark.parametrize("category_id, status", [("missing-id", 404), ("invalid🔧category", 400)])
+def test_an_unknown_or_malformed_category_id_is_refused(client, category_id, status):
+    assert client.get(f"{BASE}/categories/{category_id}").status_code == status
+
+
+def test_a_batch_run_accounts_for_every_fact(client, kb):
+    kb.redis_client.strings["llama_index/vector_t1"] = "stored"
+    kb.unembeddable.add("s1")
+
+    response = client.post(f"{BASE}/vectorize_facts", params={"batch_size": 50, "batch_delay": 0})
+
+    body = response.json()
+    assert response.status_code == 200
+    assert (body["processed"], body["success"], body["failed"], body["skipped"]) == (3, 1, 1, 1)
+    assert kb.vectors == {"t2"}
+
+
+def _status(client, fact_id: str) -> bool:
+    response = client.post(f"{BASE}/vectorization_status", json={"fact_ids": [fact_id], "use_cache": False})
+    assert response.status_code == 200
+    return response.json()["statuses"][fact_id]["vectorized"]
+
+
+def _job(client, job_id: str) -> dict:
+    response = client.get(f"{BASE}/vectorize_job/{job_id}")
+    assert response.status_code == 200
+    return response.json()["job"]
+
+
+def test_vectorizing_one_fact_changes_its_status(client):
+    assert _status(client, "t1") is False
+
+    started = client.post(f"{BASE}/vectorize_fact/t1")
+
+    assert started.status_code == 200
+    assert _job(client, started.json()["job_id"])["status"] == "completed"
+    assert _status(client, "t1") is True
+
+
+def _failed_jobs(client) -> list:
+    response = client.get(f"{BASE}/vectorize_jobs/failed")
+    assert response.status_code == 200
+    return response.json()["failed_jobs"]
+
+
+def _retry(client, job_id: str) -> dict:
+    response = client.post(f"{BASE}/vectorize_jobs/{job_id}/retry")
+    assert response.status_code == 200
+    return _job(client, response.json()["new_job_id"])
+
+
+def test_a_retried_job_succeeds_or_fails_on_its_own(client, kb):
+    kb.unembeddable.update({"t1", "t2"})
+    jobs = {f: client.post(f"{BASE}/vectorize_fact/{f}").json()["job_id"] for f in ("t1", "t2")}
+    assert sorted(job["fact_id"] for job in _failed_jobs(client)) == ["t1", "t2"]
+
+    kb.unembeddable.discard("t1")
+    retried = {f: _retry(client, job_id) for f, job_id in jobs.items()}
+
+    assert (retried["t1"]["status"], retried["t1"]["fact_id"]) == ("completed", "t1")
+    assert (retried["t2"]["status"], retried["t2"]["error"]) == ("failed", "Fact could not be vectorized")
+    assert kb.vectors == {"t1"}

@@ -60,6 +60,12 @@ class OperationStatus(Enum):
     TIMEOUT = "timeout"
 
 
+#: An operation in one of these has ended: nothing changes its state again.
+TERMINAL_OPERATION_STATUSES = frozenset(
+    {OperationStatus.COMPLETED, OperationStatus.FAILED, OperationStatus.CANCELLED, OperationStatus.TIMEOUT}
+)
+
+
 class OperationPriority(Enum):
     """Operation priority levels"""
 

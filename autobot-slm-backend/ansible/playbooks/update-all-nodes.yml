@@ -1170,6 +1170,18 @@
       when: "'backend' in group_names"
       tags: [backend, shared, symlink]
 
+    # #23815: after the autobot_shared link, so the script and the backend see the same package.
+    - name: "[PLAY 2] Backend | Move config.yaml values to the config home (#23815)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: config_adopt
+        apply:
+          tags: [backend]
+      vars:
+        backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
+      when: "'backend' in group_names"
+      tags: [backend]
+
     - name: "[PLAY 2] Backend | Remove legacy backend symlink"
       file:
         path: "{{ autobot.base_dir }}/autobot-backend/backend"
@@ -2912,6 +2924,7 @@
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
+          - "  config.yaml move: {{ groups['backend'] | default([]) | map('extract', hostvars, 'backend_config_move_report') | select('defined') | join(' | ') or 'nothing to move' }}"
           - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
           - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"

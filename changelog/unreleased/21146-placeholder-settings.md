@@ -3,4 +3,4 @@ type: fix
 scope: backend
 issue: 21146
 ---
-The backend refuses to start with an unfilled `YOUR_*` value also when that value comes from a `.env` file; before, only the environment was checked.
+The check for unfilled `YOUR_*` values also reads the settings in effect, so a tool or a start that does not load its `.env` file into the environment is stopped by it as well.

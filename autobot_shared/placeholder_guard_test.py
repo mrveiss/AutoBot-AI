@@ -7,6 +7,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import AliasChoices, BaseModel, Field
 
 from autobot_shared import ssot_config
 from autobot_shared.placeholder_guard import (
@@ -60,9 +61,33 @@ def test_a_placeholder_that_only_the_settings_hold_is_found(tmp_path: Path, monk
         enforce_no_placeholders()
 
 
-def test_settings_that_are_filled_in_or_not_ours_do_not_block(tmp_path: Path) -> None:
-    held = _settings_from(tmp_path, "AUTOBOT_REDIS_HOST=redis.internal\nSOME_TOOL_TOKEN=YOUR_TOKEN\n")
+def test_a_placeholder_for_a_number_is_named_with_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The settings cannot load with a port that is no number, so the environment's findings come before them."""
+    monkeypatch.setattr(ssot_config, "get_config", ssot_config.AutoBotConfig)
+    monkeypatch.setenv("AUTOBOT_REDIS_PORT", "YOUR_REDIS_PORT")
+    monkeypatch.setenv("AUTOBOT_REDIS_HOST", "YOUR_REDIS_IP")
+    with pytest.raises(PlaceholderConfigError, match="AUTOBOT_REDIS_HOST, AUTOBOT_REDIS_PORT"):
+        enforce_no_placeholders()
+
+
+def test_a_setting_that_is_filled_in_does_not_block(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AUTOBOT_REDIS_HOST", raising=False)
+    held = _settings_from(tmp_path, "AUTOBOT_REDIS_HOST=redis.internal\n")
+    assert held.redis == "redis.internal"
     assert "AUTOBOT_REDIS_HOST" not in find_placeholder_settings(held)
+
+
+class _Named(BaseModel):
+    """The three ways in which a field of the settings gets its name, and a name that is not AutoBot's."""
+
+    plain: str = Field(default="YOUR_HOST", alias="AUTOBOT_ONE")
+    read_as: str = Field(default="YOUR_HOST", validation_alias="AUTOBOT_TWO")
+    one_of: str = Field(default="YOUR_HOST", validation_alias=AliasChoices("AUTOBOT_THREE", "THREE"))
+    of_a_tool: str = Field(default="YOUR_HOST", alias="SOME_TOOL_HOST")
+
+
+def test_each_of_our_settings_is_named_as_a_person_sets_it_and_no_other_is_judged() -> None:
+    assert set(find_placeholder_settings(_Named())) == {"AUTOBOT_ONE", "AUTOBOT_TWO", "AUTOBOT_THREE"}
 
 
 def test_startup_enforcement_fails_on_a_placeholder(monkeypatch: pytest.MonkeyPatch) -> None:

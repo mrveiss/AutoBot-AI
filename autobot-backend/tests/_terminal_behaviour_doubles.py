@@ -64,7 +64,8 @@ def break_connections(ns: SimpleNamespace) -> None:
 
 
 def terminal_client(router, extra_overrides: dict | None = None):
-    """A client for *router* with the user and admin gates overridden (the gates are covered elsewhere)."""
+    """A client for *router* with the user, admin and socket gates overridden (they are covered elsewhere)."""
     overrides = {terminal_api.get_current_user: lambda: USER, terminal_api.check_admin_permission: lambda: USER}
+    overrides[terminal_api.require_ws_terminal] = lambda: None
     overrides.update(extra_overrides or {})
     return behaviour_client(build_app(router, BASE, overrides))

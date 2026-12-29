@@ -21,6 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.ssot_config import config
 from constants.threshold_constants import TimingConstants
+from utils.command_utils import execute_command_sync
 
 logger = get_logger(__name__)
 
@@ -257,22 +258,23 @@ class GUIController:
         """
         try:
             result = await asyncio.to_thread(
-                subprocess.run,  # nosec B603 B607  # fixed argv, app_title passed as a single arg (no shell)
+                execute_command_sync,
                 ["/usr/bin/xdotool", "search", "--name", app_title, "windowactivate"],
-                capture_output=True,
                 timeout=5,
+                redact_errors=True,
             )
-            if result.returncode == 0:
-                logger.debug("Brought window '%s' to front", app_title)
-                return {"status": "success", "message": "GUI window bring to front completed"}
-            logger.warning("xdotool could not find/activate window '%s'", app_title)
-            return {"status": "error", "message": f"Window not found: {app_title}"}
-        except FileNotFoundError:
-            logger.error("xdotool not installed; cannot bring window '%s' to front", app_title)
-            return {"status": "error", "message": "xdotool not installed"}
         except Exception as e:
             logger.error("Error bringing window '%s' to front: %s", app_title, e)
             return {"status": "error", "message": "Operation failed"}
+        if result.status == "success":
+            logger.debug("Brought window '%s' to front", app_title)
+            return {"status": "success", "message": "GUI window bring to front completed"}
+        if not result.error_type:
+            logger.warning("xdotool could not find/activate window '%s'", app_title)
+            return {"status": "error", "message": f"Window not found: {app_title}"}
+        logger.error("xdotool could not bring window '%s' to front: %s", app_title, result.error_type)
+        missing = result.error_type == "FileNotFoundError"
+        return {"status": "error", "message": "xdotool not installed" if missing else "Operation failed"}
 
     async def locate_element_by_image(self, image_path, confidence=0.8):
         """Locate an element on the screen by matching an image."""

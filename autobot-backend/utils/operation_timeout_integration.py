@@ -9,8 +9,7 @@ Integration layer for Long-Running Operations Framework with AutoBot
 This module provides seamless integration between the new long-running operations
 framework and existing AutoBot components, including:
 
-- FastAPI endpoints for operation management
-- WebSocket support for real-time progress updates
+- Operation creation and progress broadcast for the routes in api/long_running_operations.py
 - Redis integration for distributed operation tracking
 - Migration utilities for existing timeout-sensitive operations
 - Monitoring and alerting integration
@@ -19,40 +18,33 @@ framework and existing AutoBot components, including:
 import asyncio
 from typing import Any, Callable, Dict, List
 
-from fastapi import APIRouter, BackgroundTasks, WebSocket
+from fastapi import WebSocket
 from pydantic import BaseModel
 
-from autobot_shared.async_compat import run_or_schedule
-from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
+from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import DROP_NS_LONG_RUNNING, DROP_REASON_CLIENT_SEND_FAILED
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.subprocess_reap import communicate_or_kill
 from constants.threshold_constants import TimingConstants
-from utils.catalog_http_exceptions import (
-    raise_catalog_error_simple,
-    raise_server_error,
-    raise_validation_error,
-)
+from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
+from utils.catalog_http_exceptions import raise_server_error, raise_validation_error
 
+from .long_running_operations.progress_tracker import ALL_OPERATIONS
+from .long_running_operations.views import operation_view
 from .long_running_operations_framework import (
     LongRunningOperation,
     LongRunningOperationManager,
     OperationPriority,
     OperationStatus,
     OperationType,
-    execute_codebase_indexing,
-    execute_comprehensive_test_suite,
 )
 
 logger = get_logger(__name__)
 
 # Performance optimization: O(1) lookup for operation status checks (Issue #326)
 FAILED_OPERATION_STATUSES = {OperationStatus.FAILED, OperationStatus.TIMEOUT}
-TERMINAL_OPERATION_STATUSES = {
-    OperationStatus.COMPLETED,
-    OperationStatus.FAILED,
-    OperationStatus.CANCELLED,
-}
 
 
 # Pydantic models for API
@@ -67,41 +59,6 @@ class CreateOperationRequest(BaseModel):
     created_by: str | None = None  # #17017: whose operation this is
 
 
-class OperationResponse(BaseModel):
-    operation_id: str
-    operation_type: str
-    name: str
-    description: str
-    status: str
-    priority: str
-    created_at: str
-    started_at: str | None = None
-    completed_at: str | None = None
-    progress_percentage: float
-    processed_items: int
-    total_items: int
-    current_step: str
-    estimated_completion: str | None = None
-    error_info: str | None = None
-
-
-class OperationListResponse(BaseModel):
-    operations: List[OperationResponse]
-    total_count: int
-    active_count: int
-    completed_count: int
-    failed_count: int
-
-
-class ProgressUpdateRequest(BaseModel):
-    operation_id: str
-    current_step: str
-    processed_items: int
-    total_items: int | None = None
-    performance_metrics: Dict[str, Any] | None = None
-    status_message: str = ""
-
-
 class OperationIntegrationManager:
     """Integration manager for long-running operations with AutoBot"""
 
@@ -109,13 +66,8 @@ class OperationIntegrationManager:
         """Initialize operation integration manager (Redis is the ``temp`` database)."""
         self.redis_client = None
         self.operation_manager = None
-        self.websocket_connections: Dict[str, List[WebSocket]] = {}
-        self.router = APIRouter(prefix="/operations", tags=["long-running-operations"])
-
-        # Lock for thread-safe access to websocket_connections
-        self._ws_lock = asyncio.Lock()
-
-        self._setup_routes()
+        #: operation id -> its viewers' senders, each with the socket it writes to.
+        self.websocket_connections: Dict[str, Dict[ClientSender, WebSocket]] = {}
 
     async def initialize(self):
         """Initialize the integration manager (idempotent)."""
@@ -135,19 +87,12 @@ class OperationIntegrationManager:
         await self.operation_manager.start_background_processor()
 
         # Subscribe to progress updates for WebSocket broadcasting
-        # Note: OperationProgressTracker uses subscribe_to_progress method
-        # We use "*" as wildcard operation_id for global subscriptions
         async def progress_callback(operation):
             """Broadcast progress updates to connected WebSocket clients."""
-            progress_data = {
-                "operation_id": operation.operation_id,
-                "progress": operation.progress.progress_percent,
-                "current_step": operation.progress.current_step,
-            }
-            await self._broadcast_progress_update(progress_data)
+            await self._broadcast_progress_update(operation_view(operation))
 
         # Register callback for global progress updates
-        await self.operation_manager.progress_tracker.subscribe_to_progress("*", progress_callback)
+        await self.operation_manager.progress_tracker.subscribe_to_progress(ALL_OPERATIONS, progress_callback)
 
     async def shutdown(self):
         """Shutdown the integration manager"""
@@ -180,16 +125,6 @@ class OperationIntegrationManager:
             logger.error("Failed to create operation: %s", e)
             raise_server_error("API_0003", "Internal server error")
 
-    def _calculate_operation_stats(self) -> tuple[int, int, int, int]:
-        """Calculate operation statistics."""
-        all_operations = self.get_all_operations()
-        return (
-            len(all_operations),
-            len([op for op in all_operations if op.status == OperationStatus.RUNNING]),
-            len([op for op in all_operations if op.status == OperationStatus.COMPLETED]),
-            len([op for op in all_operations if op.status in FAILED_OPERATION_STATUSES]),
-        )
-
     # Issue #321: Helper methods to reduce message chains (Law of Demeter)
     def get_all_operations(self) -> List[LongRunningOperation]:
         """Get all operations as a list, reducing operation_manager.operations.values() chain."""
@@ -214,194 +149,6 @@ class OperationIntegrationManager:
         if self.operation_manager and self.operation_manager.checkpoint_manager:
             return await self.operation_manager.checkpoint_manager.list_checkpoints(operation_id)
         return []
-
-    async def update_operation_progress(
-        self,
-        operation: LongRunningOperation,
-        current_step: str,
-        processed_items: int,
-        total_items: int | None = None,
-        performance_metrics: Dict[str, Any] | None = None,
-        status_message: str = "",
-    ) -> None:
-        """Update operation progress, reducing progress_tracker.update_progress chain."""
-        if self.operation_manager:
-            await self.operation_manager.progress_tracker.update_progress(
-                operation,
-                current_step,
-                processed_items,
-                total_items,
-                performance_metrics,
-                status_message,
-            )
-
-    async def _handle_websocket_connection(self, websocket: WebSocket, operation_id: str):
-        """Handle WebSocket connection for progress updates."""
-        await websocket.accept()
-        async with self._ws_lock:
-            self.websocket_connections.setdefault(operation_id, []).append(websocket)
-        try:
-            operation = self.operation_manager.get_operation(operation_id)
-            if operation:
-                response_data = self._convert_operation_to_response(operation).dict()
-                await websocket.send_json({"type": "current_progress", "data": response_data})
-            while True:
-                try:
-                    await asyncio.wait_for(websocket.receive_text(), timeout=TimingConstants.SHORT_TIMEOUT)
-                except asyncio.TimeoutError:
-                    await websocket.send_json({"type": "ping"})
-        except PEER_CLOSED_ERRORS as disconnect:
-            log_client_disconnect(logger, disconnect, "_handle_websocket_connection")
-        finally:
-            async with self._ws_lock:
-                if operation_id in self.websocket_connections and websocket in self.websocket_connections[operation_id]:
-                    self.websocket_connections[operation_id].remove(websocket)
-
-    async def _handle_resume_operation(self, operation_id: str) -> Dict[str, str]:
-        """Handle resume operation from latest checkpoint."""
-        try:
-            # Issue #321: Use helper method to reduce message chains
-            checkpoints = await self.list_operation_checkpoints(operation_id)
-            if not checkpoints:
-                raise_catalog_error_simple("API_0002", "No checkpoints found for operation")
-            latest_checkpoint = checkpoints[-1]
-            new_operation_id = await self.operation_manager.resume_operation(latest_checkpoint.checkpoint_id)
-            return {
-                "status": "resumed",
-                "new_operation_id": new_operation_id,
-                "resumed_from": latest_checkpoint.checkpoint_id,
-            }
-        except Exception as e:
-            logger.error("Failed to resume operation: %s", e)
-            raise_server_error("API_0003", "Failed to resume operation")
-
-    async def _handle_update_progress(self, operation_id: str, request: ProgressUpdateRequest) -> Dict[str, str]:
-        """Handle update progress request."""
-        operation = self.operation_manager.get_operation(operation_id)
-        if not operation:
-            raise_catalog_error_simple("API_0002", "Operation not found")
-        # Issue #321: Use helper method to reduce message chains
-        await self.update_operation_progress(
-            operation,
-            request.current_step,
-            request.processed_items,
-            request.total_items,
-            request.performance_metrics,
-            request.status_message,
-        )
-        return {"status": "updated"}
-
-    async def _handle_start_indexing(
-        self, codebase_path: str, file_patterns: List[str] | None = None
-    ) -> Dict[str, str]:
-        """Handle start codebase indexing request."""
-        try:
-            operation_id = await execute_codebase_indexing(codebase_path, self.operation_manager, file_patterns)
-            return {"operation_id": operation_id, "status": "started"}
-        except Exception as e:
-            logger.error("Failed to start codebase indexing: %s", e)
-            raise_server_error("API_0003", "Failed to start codebase indexing")
-
-    async def _handle_start_testing(
-        self, test_suite_path: str, test_patterns: List[str] | None = None
-    ) -> Dict[str, str]:
-        """Handle start comprehensive testing request."""
-        try:
-            operation_id = await execute_comprehensive_test_suite(
-                test_suite_path, self.operation_manager, test_patterns
-            )
-            return {"operation_id": operation_id, "status": "started"}
-        except Exception as e:
-            logger.error("Failed to start comprehensive testing: %s", e)
-            raise_server_error("API_0003", "Failed to start comprehensive testing")
-
-    def _setup_routes(self):
-        """Setup FastAPI routes for operation management. Issue #620."""
-        self._setup_crud_routes()
-        self._setup_lifecycle_routes()
-        self._setup_specialized_routes()
-
-    def _setup_crud_routes(self):
-        """Setup CRUD routes for operation management. Issue #620."""
-
-        @self.router.post("/create", response_model=Dict[str, str])
-        async def create_operation(request: CreateOperationRequest):
-            """Create a new long-running operation."""
-            return await self._handle_create_operation(request)
-
-        @self.router.get("/{operation_id}", response_model=OperationResponse)
-        async def get_operation(operation_id: str):
-            """Get operation details by ID."""
-            operation = self.operation_manager.get_operation(operation_id)
-            if not operation:
-                raise_catalog_error_simple("API_0002", "Operation not found")
-            return self._convert_operation_to_response(operation)
-
-        @self.router.get("/", response_model=OperationListResponse)
-        async def list_operations(
-            status: str | None = None,
-            operation_type: str | None = None,
-            limit: int = 50,
-        ):
-            """List operations with optional status and type filters."""
-            status_filter = OperationStatus(status) if status else None
-            type_filter = OperationType(operation_type) if operation_type else None
-            operations = self.operation_manager.list_operations(status_filter, type_filter)[:limit]
-            operation_responses = [self._convert_operation_to_response(op) for op in operations]
-            total, active, completed, failed = self._calculate_operation_stats()
-            return OperationListResponse(
-                operations=operation_responses,
-                total_count=total,
-                active_count=active,
-                completed_count=completed,
-                failed_count=failed,
-            )
-
-    def _setup_lifecycle_routes(self):
-        """Setup operation lifecycle routes (cancel, resume, progress). Issue #620."""
-
-        @self.router.post("/{operation_id}/cancel")
-        async def cancel_operation(operation_id: str):
-            """Cancel a running operation."""
-            if not await self.operation_manager.cancel_operation(operation_id):
-                raise_catalog_error_simple("API_0002", "Operation not found")
-            return {"status": "cancelled"}
-
-        @self.router.post("/{operation_id}/resume")
-        async def resume_operation_from_latest_checkpoint(operation_id: str):
-            """Resume a paused operation from its latest checkpoint."""
-            return await self._handle_resume_operation(operation_id)
-
-        @self.router.post("/{operation_id}/progress")
-        async def update_operation_progress(operation_id: str, request: ProgressUpdateRequest):
-            """Update progress for a running operation."""
-            return await self._handle_update_progress(operation_id, request)
-
-        @self.router.websocket("/{operation_id}/progress")
-        async def websocket_progress_updates(websocket: WebSocket, operation_id: str):
-            """WebSocket endpoint for real-time progress updates."""
-            await self._handle_websocket_connection(websocket, operation_id)
-
-    def _setup_specialized_routes(self):
-        """Setup specialized operation routes (indexing, testing). Issue #620."""
-
-        @self.router.post("/codebase/index")
-        async def start_codebase_indexing(
-            codebase_path: str,
-            file_patterns: List[str] | None = None,
-            background_tasks: BackgroundTasks = None,
-        ):
-            """Start a codebase indexing operation."""
-            return await self._handle_start_indexing(codebase_path, file_patterns)
-
-        @self.router.post("/testing/comprehensive")
-        async def start_comprehensive_testing(
-            test_suite_path: str,
-            test_patterns: List[str] | None = None,
-            background_tasks: BackgroundTasks = None,
-        ):
-            """Start a comprehensive testing operation."""
-            return await self._handle_start_testing(test_suite_path, test_patterns)
 
     def _get_operation_function(self, operation_type: OperationType, context: Dict[str, Any]):
         """Get the appropriate operation function based on type"""
@@ -549,34 +296,53 @@ class OperationIntegrationManager:
 
         return operation_func
 
-    def _convert_operation_to_response(self, operation: LongRunningOperation) -> OperationResponse:
-        """Convert internal operation to API response format (Issue #372 - uses model method)"""
-        return OperationResponse(**operation.to_response_dict())
+    def connect_viewer(self, operation_id: str, websocket: WebSocket) -> ClientSender:
+        """A queued sender for *websocket*, told of this operation's progress until it is disconnected.
 
-    async def _broadcast_progress_update(self, progress_data: Dict[str, Any]):
-        """Broadcast progress update to WebSocket connections (thread-safe)"""
+        The caller has already decided that this socket's user may see the operation.
+        """
+
+        async def on_drop(sender: ClientSender, reason: str) -> None:
+            logger.warning("Dropping a progress viewer of operation %s: %s", operation_id, reason)
+            self._forget_viewer(operation_id, sender)
+            await self._close_viewer(websocket)
+
+        sender = ClientSender(
+            websocket.send_json,
+            namespace=DROP_NS_LONG_RUNNING,
+            failure_reason=DROP_REASON_CLIENT_SEND_FAILED,
+            on_drop=on_drop,
+        )
+        self.websocket_connections.setdefault(operation_id, {})[sender] = websocket
+        return sender
+
+    async def disconnect_viewer(self, operation_id: str, sender: ClientSender) -> None:
+        """Forget *sender* and stop its writer."""
+        self._forget_viewer(operation_id, sender)
+        await sender.aclose()
+
+    def _forget_viewer(self, operation_id: str, sender: ClientSender) -> None:
+        viewers = self.websocket_connections.get(operation_id, {})
+        viewers.pop(sender, None)
+        if not viewers:
+            self.websocket_connections.pop(operation_id, None)
+
+    @staticmethod
+    async def _close_viewer(websocket: WebSocket) -> None:
+        """Close a dropped viewer's socket, so its client knows to connect again."""
+        try:
+            await asyncio.wait_for(websocket.close(code=WS_CLOSE_TRY_AGAIN_LATER), CLIENT_SEND_TIMEOUT_S)
+        except Exception as e:
+            logger.debug("Closing a dropped progress viewer failed: %s", describe_failure(e))
+
+    async def _broadcast_progress_update(self, progress_data: Dict[str, Any]) -> None:
+        """Queue the update for each viewer of that operation; a slow viewer holds up nothing."""
         operation_id = progress_data["operation_id"]
-
-        # Get a copy of connections under lock
-        async with self._ws_lock:
-            if operation_id not in self.websocket_connections:
-                return
-            connections = list(self.websocket_connections[operation_id])
-
-        # Send to connections outside lock (avoid holding lock during I/O)
-        disconnected = []
-        for websocket in connections:
-            try:
-                await websocket.send_json({"type": "progress_update", "data": progress_data})
-            except Exception:
-                disconnected.append(websocket)
-
-        # Remove disconnected websockets under lock
-        if disconnected:
-            async with self._ws_lock:
-                for ws in disconnected:
-                    if operation_id in self.websocket_connections and ws in self.websocket_connections[operation_id]:
-                        self.websocket_connections[operation_id].remove(ws)
+        message = {"type": "progress_update", "data": progress_data}
+        for sender, websocket in list(self.websocket_connections.get(operation_id, {}).items()):
+            if not sender.enqueue(message):  # its queue is full: it has stopped reading
+                self._forget_viewer(operation_id, sender)
+                fire_and_forget(self._close_viewer(websocket), name="progress-viewer-close")
 
 
 # Singleton instance for global access

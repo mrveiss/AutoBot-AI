@@ -33,6 +33,17 @@ This helper keys the decision on ``models.schemas`` (the object actually used
 by the router), AST-derives the class list from ``api/code_sync.py`` so it can
 never rot, forces a fresh ``api.code_sync`` import when it installs stand-ins,
 and restores the original ``models`` entries afterwards.
+
+The stand-ins carry the fields of the real classes (#14006)
+-----------------------------------------------------------
+A stand-in without fields silently dropped everything an endpoint gave it, so no
+test could assert what an endpoint returns. The names and plain defaults are now
+read from the source under ``models/``. The types are not: a test may pass a mock
+for a value, and a required field left out is ``None``.
+
+A test that reads an answer calls ``bind_stand_ins`` first: several test files put
+``dict`` in place of the models before they import ``api.code_sync``, and the module
+stays cached with what its first importer gave it.
 """
 
 from __future__ import annotations
@@ -43,7 +54,7 @@ import importlib.util
 import sys
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 from autobot_shared.paths import project_root
@@ -53,6 +64,7 @@ if TYPE_CHECKING:
 
 _BACKEND_ROOT = project_root() / "autobot-slm-backend"
 _CODE_SYNC_SRC = _BACKEND_ROOT / "api" / "code_sync.py"
+_MODELS_DIR = _BACKEND_ROOT / "models"
 _DEPLOYED_DIR_RESOLVER_SRC = _BACKEND_ROOT / "services" / "deployed_dir_resolver.py"
 
 
@@ -69,6 +81,49 @@ def _schema_class_names() -> list[str]:
         if isinstance(node, ast.ImportFrom) and node.module == "models.schemas":
             names |= {alias.name for alias in node.names}
     return sorted(names)
+
+
+def _model_classes(models_dir: Path = _MODELS_DIR) -> dict[str, ast.ClassDef]:
+    """Every class at the top of a file under ``models/``, by name."""
+    classes: dict[str, ast.ClassDef] = {}
+    for source in sorted(models_dir.glob("*.py")):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        classes.update({node.name: node for node in tree.body if isinstance(node, ast.ClassDef)})
+    return classes
+
+
+def _plain_default(value: ast.expr | None) -> Any:
+    """The default written in the source, or ``None`` for a required field and for one that is computed."""
+    if isinstance(value, ast.Call):  # Field(...)
+        named = {keyword.arg: keyword.value for keyword in value.keywords}
+        value = value.args[0] if value.args else named.get("default")
+    try:
+        default = ast.literal_eval(value) if value is not None else None
+    except ValueError:
+        return None
+    return None if default is ... else default
+
+
+def _stand_in(name: str, classes: dict[str, ast.ClassDef]) -> type:
+    """A Pydantic model with the field names of the real class *name*, its bases' included, and no types."""
+    from pydantic import BaseModel, ConfigDict, create_model
+
+    fields: dict[str, Any] = {}
+    pending = [name]
+    while pending:
+        node = classes.get(pending.pop())
+        if node is None:
+            continue
+        for item in node.body:
+            if (
+                isinstance(item, ast.AnnAssign)
+                and isinstance(item.target, ast.Name)
+                and item.target.id != "model_config"
+            ):
+                fields.setdefault(item.target.id, (Any, _plain_default(item.value)))
+        pending.extend(base.id for base in reversed(node.bases) if isinstance(base, ast.Name))
+    lenient = type("_Lenient", (BaseModel,), {"model_config": ConfigDict(protected_namespaces=())})
+    return create_model(name, __base__=lenient, **fields)
 
 
 def _schemas_are_real() -> bool:
@@ -109,13 +164,12 @@ def import_code_sync() -> types.ModuleType:
     if _schemas_are_real():
         return importlib.import_module("api.code_sync")
 
-    from pydantic import BaseModel as _BaseModel
-
     snapshot = {key: sys.modules.get(key) for key in ("models", "models.schemas")}
 
     schemas = types.ModuleType("models.schemas")
+    classes = _model_classes()
     for class_name in _schema_class_names():
-        setattr(schemas, class_name, type(class_name, (_BaseModel,), {}))
+        setattr(schemas, class_name, _stand_in(class_name, classes))
 
     models = sys.modules.get("models")
     if models is None or isinstance(models, MagicMock):
@@ -138,8 +192,17 @@ def import_code_sync() -> types.ModuleType:
         restored_schemas = sys.modules.get("models.schemas")
         if restored is not None and restored_schemas is not None and not isinstance(restored, MagicMock):
             restored.schemas = restored_schemas  # type: ignore[attr-defined]
+        elif restored is models and restored_schemas is None:
+            del models.schemas  # a real package must not keep the stand-in as its attribute
 
     return module
+
+
+def bind_stand_ins(monkeypatch: "pytest.MonkeyPatch", module: types.ModuleType) -> None:
+    """Give ``api.code_sync`` the stand-ins with fields for one test, whichever file imported it first (#14006)."""
+    classes = _model_classes()
+    for class_name in _schema_class_names():
+        monkeypatch.setattr(module, class_name, _stand_in(class_name, classes))
 
 
 def patch_real_deployed_root(monkeypatch: "pytest.MonkeyPatch", root: "Path | None" = None) -> None:

@@ -8,8 +8,9 @@ from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
 
 from knowledge import fact_store
+from knowledge.facts import FactsMixin
 from knowledge.ownership import KnowledgeOwnership
-from tests.helpers.fake_kb import FactsFakeKB
+from tests.helpers._fake_kb import FactsFakeKB
 
 
 class _DictRedis:
@@ -18,6 +19,7 @@ class _DictRedis:
     def __init__(self):
         self.strings: dict = {}
         self.hashes: dict = {}
+        self.sets: dict = {}
 
     def get(self, key):
         return self.strings.get(key)
@@ -31,8 +33,18 @@ class _DictRedis:
     def hgetall(self, key):
         return dict(self.hashes.get(key, {}))
 
-    def sadd(self, key, *values):
+    def delete(self, key):
+        self.strings.pop(key, None)
+        self.hashes.pop(key, None)
+
+    def exists(self, key):
+        return key in self.hashes or key in self.strings
+
+    def expire(self, key, ttl):
         pass
+
+    def sadd(self, key, *values):
+        self.sets.setdefault(key, set()).update(values)
 
 
 class StoringFakeKB(FactsFakeKB):
@@ -51,6 +63,12 @@ class StoringFakeKB(FactsFakeKB):
     async def _vectorize_fact_in_chromadb(self, *_args, **_kwargs):
         pass
 
+    async def _fact_to_replace(self, fact_id):
+        return await self._read_fact_for_write(fact_id)
+
+    async def _still_holds(self, fact_id, digest):
+        return await FactsMixin._still_holds(self, fact_id, digest)
+
     @contextmanager
     def rows_patched(self):
         async def persist(fact_id, content, metadata, *, hash_content=None):
@@ -66,7 +84,21 @@ class StoringFakeKB(FactsFakeKB):
         async def by_unique_key(key):
             return [fact_id for fact_id, row in self.rows.items() if row["metadata"].get("unique_key") == key]
 
+        async def hashes(fact_ids):
+            held = {fact_id: self.rows[fact_id] for fact_id in fact_ids if fact_id in self.rows}
+            return {fact_id: (row["content_hash"], row["metadata"]) for fact_id, row in held.items()}
+
+        async def of_file(folder_id, file_path):
+            place = {"folder_id": folder_id, "file_path": file_path}
+            return [(i, row["metadata"]) for i, row in self.rows.items() if place.items() <= row["metadata"].items()]
+
+        async def of_document(doc_id, chunk_prefix):
+            return [row["metadata"] for i, row in self.rows.items() if i == doc_id or i.startswith(chunk_prefix)]
+
         with (
+            patch.object(fact_store, "metadata_of_document", of_document),
+            patch.object(fact_store, "digests_and_metadata", hashes),
+            patch.object(fact_store, "facts_of_watched_file", of_file),
             patch.object(fact_store, "persist_fact", persist),
             patch.object(fact_store, "load_fact", load),
             patch.object(fact_store, "facts_for_content_hash", by_hash),

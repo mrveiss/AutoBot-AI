@@ -21,7 +21,6 @@ from __future__ import annotations
 import ast
 import builtins
 import string
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -30,8 +29,8 @@ from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 from repo_tests._paths import repo_root
 
 from autobot_shared.ast_own_scope import scope_nodes
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -490,16 +489,7 @@ def emitted_bare_interpolations(source: str) -> Findings:
 
 def placeholder_sweep_python_files() -> Tuple[str, ...]:
     """Every tracked ``.py`` path, git-enumerated so a stray local file cannot join the sweep."""
-    listed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "ls-files", "*.py"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-        env=scrubbed_git_env(),
-    )
-    paths = [line.replace("\\", "/") for line in listed.stdout.splitlines() if line.strip()]
+    paths = tracked_paths(REPO_ROOT, "*.py")
     return tuple(p for p in paths if not any(part in EXCLUDED_DIR_NAMES for part in Path(p).parts))
 
 

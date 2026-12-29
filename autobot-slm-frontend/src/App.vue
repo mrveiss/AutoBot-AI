@@ -101,19 +101,23 @@ onMounted(async () => {
 
   <!-- Authenticated pages - with sidebar -->
   <template v-else>
-    <div class="flex min-h-screen bg-autobot-bg-tertiary">
-      <Sidebar />
-      <div class="flex-1 flex flex-col overflow-hidden">
-        <!-- Issue #741: Top-bar notification for code updates -->
-        <UpdateNotification />
-        <OptionalStepWarnings />
-        <main
-          id="main-content"
-          class="flex-1 overflow-auto"
-          :aria-label="$t('common.app.mainContentAria')"
-        >
-          <RouterView />
-        </main>
+    <div class="flex flex-col min-h-screen bg-autobot-bg-tertiary">
+      <!-- #24116: the stripe that sets the SLM apart from the main app at first sight -->
+      <div class="h-1 shrink-0 bg-(--slm-stripe)" aria-hidden="true"></div>
+      <div class="flex flex-1">
+        <Sidebar />
+        <div class="flex-1 flex flex-col overflow-hidden">
+          <!-- Issue #741: Top-bar notification for code updates -->
+          <UpdateNotification />
+          <OptionalStepWarnings />
+          <main
+            id="main-content"
+            class="flex-1 overflow-auto"
+            :aria-label="$t('common.app.mainContentAria')"
+          >
+            <RouterView />
+          </main>
+        </div>
       </div>
     </div>
   </template>

@@ -7,10 +7,9 @@ EventBus routing after the socket consolidation (#14816, #14822).
 
 Two properties are load-bearing for the frontend's move onto a single socket:
 
-* ``PersistStrategy.NONE`` must still reach WebSocket clients.  It did before —
-  through the single global broadcast slot inside ``EventManager`` — so if it
-  did not also reach the channel, migrating the frontend to ``/ws/live`` would
-  silently drop workflow, chain-of-thought and approval events.
+* An event for in-process listeners must also reach WebSocket clients, or the
+  frontend on ``/ws/live`` would silently miss workflow, chain-of-thought and
+  approval events.
 * ``PersistStrategy.REDIS`` must publish rather than drop.  It previously logged
   critical and returned.
 """
@@ -35,11 +34,11 @@ def buses():
 
 
 @pytest.mark.asyncio
-async def test_none_reaches_the_channel_so_the_single_socket_still_sees_it(buses):
-    """#14822: without this the frontend migration loses every NONE event."""
+async def test_both_reaches_the_channel_so_the_single_socket_still_sees_it(buses):
+    """#14822: without this the frontend loses every event published for in-process listeners."""
     event_manager, live_manager = buses
 
-    await EventBus().publish("global", "workflow_step_started", {"step": 1}, persist=PersistStrategy.NONE)
+    await EventBus().publish("global", "workflow_step_started", {"step": 1}, persist=PersistStrategy.BOTH)
 
     live_manager.publish.assert_awaited_once()
     assert live_manager.publish.await_args.args[0] == "global"
@@ -71,10 +70,19 @@ async def test_redis_publishes_durably_instead_of_dropping(buses):
 
 
 @pytest.mark.asyncio
-async def test_both_reaches_listeners_and_channel(buses):
+async def test_every_strategy_reaches_a_different_set_of_backends(buses):
+    """#14894: two members did the same thing. A member that repeats another one's reach fails here."""
     event_manager, live_manager = buses
-
-    await EventBus().publish("global", "evt", {}, persist=PersistStrategy.BOTH)
-
-    event_manager.publish.assert_awaited_once()
-    live_manager.publish.assert_awaited_once()
+    reach = {}
+    for strategy in PersistStrategy:
+        event_manager.publish.reset_mock()
+        live_manager.publish.reset_mock()
+        await EventBus().publish("global", "evt", {}, persist=strategy)
+        durable = bool(live_manager.publish.await_args.kwargs.get("durable"))
+        reach[strategy] = (event_manager.publish.await_count, live_manager.publish.await_count, durable)
+    assert reach == {
+        PersistStrategy.MEMORY: (0, 1, False),
+        PersistStrategy.BOTH: (1, 1, False),
+        PersistStrategy.REDIS: (0, 1, True),
+    }
+    assert len(set(reach.values())) == len(PersistStrategy.__members__), "a second name for one strategy"

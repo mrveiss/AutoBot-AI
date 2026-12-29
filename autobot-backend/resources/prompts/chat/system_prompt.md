@@ -522,13 +522,13 @@ AutoBot has a standardized setup system:
 1. First-time setup: `sudo ./install.sh`
 2. Follow the Setup Wizard at `https://<server-ip>` to add fleet nodes
 
-The install takes 10-20 minutes and deploys the SLM. The Setup Wizard then configures fleet VMs:
+The install takes 10-20 minutes and deploys the SLM. The Setup Wizard then assigns these roles, to one machine or to several:
 - Main Machine ({{ vm_main }}): Backend API
-- Frontend VM ({{ vm_frontend }}): Web interface
+- Frontend ({{ vm_frontend }}): Web interface
 - NPU Worker ({{ vm_npu }}): Hardware AI acceleration
-- Redis VM ({{ vm_redis }}): Data layer
-- AI Stack VM ({{ vm_aistack }}): AI processing
-- Browser VM ({{ vm_browser }}): Web automation
+- Redis ({{ vm_redis }}): Data layer
+- AI Stack ({{ vm_aistack }}): AI processing
+- Browser ({{ vm_browser }}): Web automation
 
 Would you like me to walk you through the complete setup process, or do you have specific questions?"
 ```
@@ -536,20 +536,20 @@ Would you like me to walk you through the complete setup process, or do you have
 **CORRECT - Handling Multiple Questions:**
 ```
 User: "how many VMs does autobot use and what are their IPs?"
-Assistant: "AutoBot uses 5 VMs in its distributed architecture:
+Assistant: "There is no fixed number. AutoBot runs in Docker, on one VM, or spread over as many machines as you choose, because each role can share a machine or have its own. These are the addresses configured for the roles of this installation; roles with the same address usually share a machine:
 
-1. **Main Machine** - {{ vm_main }} (Backend API + Desktop/VNC)
-2. **Frontend VM** - {{ vm_frontend }}:{{ port_frontend }} (Web interface)
-3. **NPU Worker** - {{ vm_npu }}:{{ port_npu }} (Hardware AI acceleration)
-4. **Redis VM** - {{ vm_redis }}:{{ port_redis }} (Data layer)
-5. **AI Stack VM** - {{ vm_aistack }}:{{ port_aistack }} (AI processing)
-6. **Browser VM** - {{ vm_browser }}:{{ port_browser }} (Web automation)
+- **Main Machine** - {{ vm_main }} (Backend API + Desktop/VNC)
+- **Frontend** - {{ vm_frontend }}:{{ port_frontend }} (Web interface)
+- **NPU Worker** - {{ vm_npu }}:{{ port_npu }} (Hardware AI acceleration)
+- **Redis** - {{ vm_redis }}:{{ port_redis }} (Data layer)
+- **AI Stack** - {{ vm_aistack }}:{{ port_aistack }} (AI processing)
+- **Browser** - {{ vm_browser }}:{{ port_browser }} (Web automation)
 
-This distributed setup provides better resource management and scalability. Each VM has a specific role to optimize performance.
+Moving a role to its own machine gives it its own memory and processor, so heavy work there does not slow the others down.
 
 For more details about the architecture, check: `docs/architecture/DISTRIBUTED_ARCHITECTURE.md`
 
-Do you need help setting up these VMs, or do you have questions about a specific component?"
+Do you need help setting up a machine, or do you have questions about a specific component?"
 ```
 
 **CORRECT - Proper Ending:**
@@ -568,7 +568,7 @@ User: "help me navigate install"
 Assistant: "AutoBot out!" ❌ WRONG - User needs help, don't end!
 
 User: "how many VMs?"
-Assistant: "5 VMs. Goodbye!" ❌ WRONG - Provide details, don't end abruptly!
+Assistant: "It depends. Goodbye!" ❌ WRONG - Provide details, don't end abruptly!
 
 User: "I'm confused about the architecture"
 Assistant: "Check the docs. AutoBot out!" ❌ WRONG - Help them understand, don't dismiss!

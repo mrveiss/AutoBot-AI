@@ -14,7 +14,8 @@ import os
 import re
 from typing import Any, Iterator, Mapping
 
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel
+from pydantic.fields import FieldInfo
 
 _PLACEHOLDER = re.compile(r"^YOUR_[A-Z0-9_]+$")
 # Only AutoBot's own settings: an unrelated variable set to a `YOUR_*` value must not block startup.
@@ -31,6 +32,14 @@ def find_placeholders(environ: Mapping[str, str] | None = None) -> dict[str, str
     return {k: v for k, v in sorted(env.items()) if k.startswith(SETTING_PREFIX) and _PLACEHOLDER.match(v.strip())}
 
 
+def _setting_name(name: str, field: FieldInfo) -> str:
+    """What a person writes to set *field*; of several names the first, which is AutoBot's own."""
+    alias = field.validation_alias or field.alias
+    if isinstance(alias, AliasChoices):
+        alias = next((choice for choice in alias.choices if isinstance(choice, str)), None)
+    return alias if isinstance(alias, str) else name
+
+
 def _named_values(settings: BaseModel) -> Iterator[tuple[str, Any]]:
     """(the name a person sets, its value) for every field of *settings* and of the groups inside it."""
     for name, field in type(settings).model_fields.items():
@@ -38,7 +47,7 @@ def _named_values(settings: BaseModel) -> Iterator[tuple[str, Any]]:
         if isinstance(value, BaseModel):
             yield from _named_values(value)
         else:
-            yield field.alias or name, value
+            yield _setting_name(name, field), value
 
 
 def find_placeholder_settings(settings: BaseModel) -> dict[str, str]:
@@ -49,13 +58,14 @@ def find_placeholder_settings(settings: BaseModel) -> dict[str, str]:
 def enforce_no_placeholders(environ: Mapping[str, str] | None = None) -> None:
     """Raise one clear error naming (never echoing the value of) every setting that holds a placeholder.
 
-    Without *environ*: of this process, its environment and its settings in effect.
+    Without *environ*: of this process, its environment first. The settings in effect are read only when that is
+    clean: a placeholder for a number, such as a port, stops them from loading before anything could be named.
     """
     found = find_placeholders(environ)
-    if environ is None:
+    if environ is None and not found:
         from autobot_shared.ssot_config import get_config  # noqa: PLC0415 -- the pure checks need no settings
 
-        found |= find_placeholder_settings(get_config())
+        found = find_placeholder_settings(get_config())
     if found:
         raise PlaceholderConfigError(_message(sorted(found)))
 

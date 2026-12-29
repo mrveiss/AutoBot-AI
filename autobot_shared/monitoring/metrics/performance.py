@@ -30,6 +30,11 @@ LOCAL_NODE = socket.gethostname()
 _GPU_LABELS = ("node", "gpu_id", "gpu_name")
 
 
+def _or_nan(value: float | None) -> float:
+    """A gauge without labels always exports a value; NaN is the one for "unknown"."""
+    return float("nan") if value is None else float(value)
+
+
 class PerformanceMetricsRecorder(BaseMetricsRecorder):
     """Recorder for GPU/NPU performance and hardware acceleration metrics."""
 
@@ -126,6 +131,8 @@ class PerformanceMetricsRecorder(BaseMetricsRecorder):
             "NPU WSL limitation active (1=limited, 0=full support)",
             registry=self.registry,
         )
+        for gauge in (self.npu_utilization, self.npu_acceleration_ratio, self.npu_available):
+            gauge.set(float("nan"))  # a gauge without labels starts at 0, and nobody measured that (#24111)
 
     def _init_npu_worker_status_metrics(self) -> None:
         """
@@ -329,16 +336,16 @@ class PerformanceMetricsRecorder(BaseMetricsRecorder):
 
     def update_npu_metrics(
         self,
-        utilization: float,
-        acceleration_ratio: float,
+        utilization: float | None,
+        acceleration_ratio: float | None,
     ) -> None:
-        """Update NPU utilization and acceleration metrics."""
-        self.npu_utilization.set(utilization)
-        self.npu_acceleration_ratio.set(acceleration_ratio)
+        """Update NPU utilization and acceleration metrics; None is unmeasured, exported as NaN (#24111)."""
+        self.npu_utilization.set(_or_nan(utilization))
+        self.npu_acceleration_ratio.set(_or_nan(acceleration_ratio))
 
-    def set_npu_available(self, available: bool) -> None:
-        """Set NPU availability status."""
-        self.npu_available.set(1 if available else 0)
+    def set_npu_available(self, available: bool | None) -> None:
+        """Set NPU availability status; None is unknown, exported as NaN (#22160)."""
+        self.npu_available.set(_or_nan(available))
 
     def set_npu_wsl_limitation(self, limited: bool) -> None:
         """Set NPU WSL limitation status."""

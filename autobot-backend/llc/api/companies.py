@@ -47,7 +47,7 @@ from autobot_shared.user_management.models.user import resolve_display_name
 from llc.api._common import acting_user_id
 from llc.api.company_member_schemas import CompanyMembersResponse
 from llc.deps import SESSION_DEP, assert_company_access, log_unexpected, logged_server_error, service_dep
-from llc.kb.collections import KbCollectionManager, company_id_of
+from llc.kb.collections import company_id_of
 from llc.models.company import CompanyAncestor, CompanyCreate, CompanyRead, CompanyTreeNode, CompanyUpdate
 from llc.models.enums import (
     AssigneeType,
@@ -69,6 +69,7 @@ from llc.services.company import (
     CompanyNotFoundError,
     CompanyService,
 )
+from llc.services.company_deletion import drop_company_collections
 from llc.services.company_move_lock import CompanyMoveContendedError
 from llc.services.member_standing import member_people, person_is_active, viewer_standing
 from llc.services.membership_service import MembershipService
@@ -83,8 +84,6 @@ logger = get_logger(__name__)
 _backlog_svc = service_dep(BacklogService)
 
 router = APIRouter(prefix="/companies", tags=["llc-companies"])
-
-_kb_manager = KbCollectionManager()
 
 
 # ------------------------------------------------------------------
@@ -293,12 +292,7 @@ async def delete_company(
     try:
         await svc.delete(company_id, actor_user_id=_current_user_id(_current_user))
         await svc.session.commit()
-        # #13920: drop the three collections a company's writes can make
-        # (base, agents, decisions). Derived from the same constants
-        # rather than restated, so a fourth suffix cannot be created and then
-        # silently never cleaned up.
-        for suffix in (None, KbCollectionManager.AGENTS_SUFFIX, KbCollectionManager.DECISIONS_SUFFIX):
-            await _kb_manager.drop_collection(KbCollectionManager.COMPANY_PREFIX, company_id, suffix)
+        await drop_company_collections(company_id)
     except CompanyNotFoundError:
         await svc.session.rollback()
         raise fixed_refusal(status.HTTP_404_NOT_FOUND)
