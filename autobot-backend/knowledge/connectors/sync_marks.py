@@ -1,0 +1,145 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What a connector notes in Redis about the sources it has read, so that a run reads only what it must.
+
+* The checkpoint (#8146): the sources read since the last run without an error. The next run leaves them
+  out. Each has the version that was read, so a source that changed since then is read again (#24183).
+* The last-modified time of each source (#12659), by which a connector finds what changed. It is written
+  when the source's text is stored: a source whose reading failed is found again by the next run (#24189).
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Dict, Iterator, Mapping
+
+from autobot_shared.redis_utils import decode_redis_value
+from knowledge.connectors.models import ChangeInfo, ConnectorConfig
+
+# Issue #8146: Checkpoint TTL — 24h prevents stale state on repeated crash loops.
+_CHECKPOINT_TTL_SECONDS = 86400
+
+# Issue #12659: TTL for per-source last-modified timestamps (_store_ts()/_load_ts()).
+_TS_REDIS_TTL_SECONDS = 86400 * 30  # 30 days
+
+_noted_ts: ContextVar[Dict[str, str] | None] = ContextVar("connector_noted_ts", default=None)
+
+
+def was_read(change: ChangeInfo, checkpoint: Mapping[str, str]) -> bool:
+    """Whether this version of the source was read already. A source without versions counts as unchanged."""
+    if change.change_type == "deleted" or change.source_id not in checkpoint:
+        return False
+    return checkpoint[change.source_id] == (change.version or "")
+
+
+@contextmanager
+def ts_only_noted() -> Iterator[Dict[str, str]]:
+    """Inside the block, ``_store_ts`` writes nothing: it notes the times in the mapping the block receives."""
+    noted: Dict[str, str] = {}
+    token = _noted_ts.set(noted)
+    try:
+        yield noted
+    finally:
+        _noted_ts.reset(token)
+
+
+class SyncMarks:
+    """The part of ``AbstractConnector`` that reads and writes these notes."""
+
+    config: ConnectorConfig
+    logger: logging.Logger
+    connector_type: str
+
+    # Issue #12659: Redis key prefix used by _load_ts()/_store_ts(). Defaults to "connector:<connector_type>:ts:";
+    # override when a connector's Redis namespace differs from its connector_type (e.g. GiteaConnector shares
+    # GitLabConnector's "connector:gitlab:ts:" prefix).
+    _ts_redis_prefix: str | None = None
+
+    def _checkpoint_key(self) -> str:
+        """A hash: source ID -> version. The set of IDs of earlier versions is ``...:checkpoint``, and expires."""
+        return "connector:%s:checkpoint:versions" % self.config.connector_id
+
+    async def _write_checkpoint(self, source_id: str, version: str | None = "") -> None:
+        """Record that this version of *source_id* is processed."""
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            redis = await get_async_redis_client()
+            if redis is None:
+                return
+            await redis.hset(self._checkpoint_key(), source_id, version or "")
+            await redis.expire(self._checkpoint_key(), _CHECKPOINT_TTL_SECONDS)
+        except Exception as exc:
+            self.logger.warning("checkpoint write failed for %s: %s", source_id, exc)
+
+    async def _read_checkpoint(self) -> Dict[str, str]:
+        """The processed sources, each with the version that was read."""
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            redis = await get_async_redis_client()
+            if redis is None:
+                return {}
+            stored = await redis.hgetall(self._checkpoint_key())
+            return {decode_redis_value(k): decode_redis_value(v) for k, v in stored.items()}
+        except Exception as exc:
+            self.logger.warning("checkpoint read failed: %s", exc)
+            return {}
+
+    async def _clear_checkpoint(self) -> None:
+        """Delete the Redis checkpoint for this connector."""
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            redis = await get_async_redis_client()
+            if redis is None:
+                return
+            await redis.delete(self._checkpoint_key())
+        except Exception as exc:
+            self.logger.warning("checkpoint clear failed: %s", exc)
+
+    def _ts_redis_key(self, source_id: str) -> str:
+        prefix = self._ts_redis_prefix or ("connector:%s:ts:" % self.connector_type)
+        return "%s%s:%s" % (prefix, self.config.connector_id, source_id)
+
+    async def _load_ts(self, source_id: str) -> str | None:
+        """Load the stored last-modified timestamp for *source_id* from Redis.
+
+        Extracted from 6 byte-identical per-connector copies (Issue #12659):
+        confluence, gitlab (+ gitea), jira, slack, gdrive, nextcloud.
+        """
+        try:
+            from autobot_shared.redis_client import get_redis_client
+
+            redis = get_redis_client(database="knowledge")
+            value = redis.get(self._ts_redis_key(source_id))
+            if hasattr(value, "__await__"):
+                value = await value
+            return decode_redis_value(value)
+        except Exception as exc:
+            self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
+            return None
+
+    async def _store_ts(self, source_id: str, ts: str) -> None:
+        """Keep the last-modified time of *source_id*; inside :func:`ts_only_noted` it is only noted."""
+        noted = _noted_ts.get()
+        if noted is None:
+            await self._write_ts(source_id, ts)
+        else:
+            noted[source_id] = ts
+
+    async def _write_ts(self, source_id: str, ts: str) -> None:
+        """Persist the last-modified timestamp for *source_id* in Redis."""
+        try:
+            from autobot_shared.redis_client import get_redis_client
+
+            redis = get_redis_client(database="knowledge")
+            result = redis.set(self._ts_redis_key(source_id), ts, ex=_TS_REDIS_TTL_SECONDS)
+            if hasattr(result, "__await__"):
+                await result
+        except Exception as exc:
+            self.logger.warning("Redis store_ts failed for %s: %s", source_id, exc)

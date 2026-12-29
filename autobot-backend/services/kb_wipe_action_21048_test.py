@@ -104,6 +104,7 @@ WIPED = {
     "connector:gitlab:ts:c1:p": "x",
     "connector:notion:hash:c1:p": "x",
     "connector:c1:checkpoint": "x",
+    "connector:c1:checkpoint:versions": "x",
     "connector:c1:external_state": "x",
     "bm25:corpus_stats": "x",
     "context:summary:d": "x",
