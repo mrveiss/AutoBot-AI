@@ -208,7 +208,8 @@ class KnowledgeOwnership:
             scope=scope,
             group_ids=frozenset(fact_group_ids),
         )
-        listed = user_id in shared_with or bool(resource.group_ids & principal.group_ids)
+        same_org = resource.company_id in (None, principal.company_id)  # a stored team of another one gives nothing
+        listed = user_id in shared_with or (same_org and bool(resource.group_ids & principal.group_ids))
         return is_visible(principal, resource, lambda: scope is ScopeLevel.SHARED and listed)
 
     async def check_access(

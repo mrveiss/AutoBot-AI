@@ -274,6 +274,16 @@ async def test_the_store_filter_admits_a_share_and_the_result_filter_decides_who
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("fact_org", "readable"), [(_ORG, True), (None, True), (_OTHER_ORG, False)])
+async def test_a_stored_team_share_reaches_only_the_organisation_of_the_fact(knowledge, fact_org, readable):
+    metadata = {"visibility": "shared", "owner_id": _OWNER_ID, "organization_id": fact_org, "group_ids": [_TEAM]}
+
+    answer = await knowledge.ownership_manager.check_access("f", _MEMBER_ID, metadata, _ORG, [_TEAM])
+
+    assert answer is readable
+
+
+@pytest.mark.asyncio
 async def test_a_team_named_on_a_shared_fact_keeps_it_out_of_the_orphans():
     metadata = {"visibility": "shared", "group_ids": [_TEAM]}
 
