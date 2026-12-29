@@ -326,50 +326,50 @@ python3 -m playwright install webkit
 
 ## Python Package Dependencies
 
-Version floors for packages shared across components (PyJWT, bcrypt, cryptography, opentelemetry, ...) are declared once in `constraints/shared.txt`; the lists below show the floors, which that file may raise (#18060).
+Versions are not repeated here (#18060). A package that several components use has its version in `constraints/shared.txt`; one that a single component uses has it in the file named above its list.
 
 
 ### Backend Common (autobot_shared)
 ```python
 # See autobot_shared/pyproject.toml (canonical since #7022 / #7113)
-redis>=5.0.0
-pydantic>=2.5.0
-PyJWT[crypto]>=2.15.1
-bcrypt>=5.1.0
+redis
+pydantic
+PyJWT[crypto]
+bcrypt
 ```
 
 ### User Backend
 ```python
 # See autobot-backend/requirements.txt
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-sqlalchemy>=2.0.0
-asyncpg>=0.29.0
-redis>=5.0.0
-chromadb>=0.4.0
-langchain>=0.1.0
-openai>=1.6.0
-anthropic>=0.8.0
-playwright>=1.40.0
-celery>=5.3.0
-pydantic>=2.5.0
-python-multipart>=0.0.6
-aiohttp>=3.9.0
+fastapi
+uvicorn[standard]
+sqlalchemy
+asyncpg
+redis
+chromadb
+langchain
+openai
+anthropic
+playwright
+celery
+pydantic
+python-multipart
+aiohttp
 ```
 
 ### SLM Backend
 ```python
 # See autobot-slm-backend/requirements.txt
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-sqlalchemy>=2.0.0
-asyncpg>=0.29.0
-redis>=5.0.0
-pydantic>=2.5.0
-PyJWT[crypto]>=2.15.1
-bcrypt>=5.1.0
-python-multipart>=0.0.6
-aiohttp>=3.9.0
+fastapi
+uvicorn[standard]
+sqlalchemy
+asyncpg
+redis
+pydantic
+PyJWT[crypto]
+bcrypt
+python-multipart
+aiohttp
 ```
 
 ---

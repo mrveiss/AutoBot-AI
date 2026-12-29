@@ -147,9 +147,13 @@ constraint-drift:
   - 'constraints/shared.txt'
   - '**/pyproject.toml'
   - '**/setup.py'
+  # #18060: the check also reads the packages that these install by name.
+  - '.github/workflows/**'
+  - '.github/actions/**'
+  - '**/*.sh'
+  - '**/*Dockerfile'
   - 'scripts/check_constraint_drift.py'
   - 'scripts/check_websockets_floor.py'
-  - '.github/workflows/constraint-drift.yml'
 coverage:
   # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
   # trees whose tests it runs (the roots of its two pytest invocations) runs the threshold (`fail_under` in

@@ -291,7 +291,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python -m pip install pytest pytest-asyncio pytest-xdist==3.8.0 'fakeredis[lua]'
+          python -m pip install -c constraints/shared.txt pytest pytest-asyncio pytest-xdist 'fakeredis[lua]'
 
       - name: Create necessary directories and config files
         run: |
