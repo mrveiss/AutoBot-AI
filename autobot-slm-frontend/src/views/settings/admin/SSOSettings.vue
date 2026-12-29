@@ -23,7 +23,7 @@ import {
   type SSOProviderHealthResponse,
 } from '@/composables/useSsoApi'
 import { getStatusBadgeClass, getStatusLabel } from '@/utils/node-status'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 const api = useSsoApi()
@@ -42,7 +42,7 @@ const editingProvider = ref<SSOProviderResponse | null>(null)
 const healthMap = ref<Record<string, SSOProviderHealthResponse>>({})
 
 function providerHealth(providerId: string): SSOProviderHealthResponse | null {
-  return healthMap.value[providerId] ?? null
+  return ownValue(healthMap.value, providerId, null)
 }
 
 // Provider types with their endpoint templates

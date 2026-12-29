@@ -22,6 +22,7 @@ from knowledge.acl_epoch import principal_scope_key, trusted_acl_epoch
 from knowledge.identical_passages import VISIBILITY_OVERFETCH  # noqa: F401 -- the legs read it from here
 from knowledge.identical_passages import ALSO_IN, one_place_per_text
 from knowledge.search_filters import KbPrincipal, filter_for_principal, require_kb_principal
+from knowledge.tenant_groups import teams_unknown, with_team_groups
 
 logger = get_llm_logger("rag_visibility")
 
@@ -34,17 +35,24 @@ RESULT_METADATA_KEY = "result_metadata"
 scope_key = principal_scope_key
 
 
+async def resolve_reader(principal: KbPrincipal) -> KbPrincipal:
+    """A real principal with its teams looked up once, for the cache key and the filter alike (#24137)."""
+    return await with_team_groups(require_kb_principal(principal))
+
+
 async def cache_scope(principal: KbPrincipal) -> str | None:
     """The cache scope key for *principal*, or ``None`` when the epoch cannot be trusted.
 
     ``None`` means every cache tier is skipped for this search -- read and write alike -- since an
     entry cannot be shown to predate a revocation: the epoch is unreadable, or a KB write's epoch
-    bump failed in this process and has not yet succeeded (#20958).
+    bump failed in this process and has not yet succeeded (#20958). The same when the
+    principal's teams could not be looked up (#24137).
     """
     epoch = await trusted_acl_epoch()
-    if epoch is None:
+    principal = await resolve_reader(principal)
+    if epoch is None or teams_unknown(principal):
         return None
-    return scope_key(require_kb_principal(principal), epoch)
+    return scope_key(principal, epoch)
 
 
 async def filter_ranked(results: List[RankedResult], principal: KbPrincipal, ownership_manager) -> List[RankedResult]:
