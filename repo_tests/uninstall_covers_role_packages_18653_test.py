@@ -160,6 +160,18 @@ def test_a_new_role_package_in_no_list_is_caught() -> None:
     assert uncovered_packages({"autobot-new-daemon": "x", "nginx": "y"}, _removed_or_kept()) == ["autobot-new-daemon"]
 
 
+def test_a_pin_is_known_by_its_name_when_its_version_is_a_lookup() -> None:
+    """#19329: the Grafana version is read from the image list, which no vars mapping states."""
+    task_file = _ROOT / "autobot-slm-backend/ansible/roles/contrast/tasks/main.yml"
+    tasks = [
+        {"apt": {"name": "contrast={{ contrast_version }}"}},
+        {"apt": {"name": "{{ contrast_name }}-server={{ contrast_version }}"}},
+    ]
+    found = set(_role_packages([(task_file, tasks)]))
+    assert "contrast" in found
+    assert [n for n in found if "{{" in n], "a name that is a lookup itself stays unresolved"
+
+
 def test_role_package_discovery_contrast(tmp_path) -> None:
     """_role_packages() finds a present/latest apt install, looped or not, and ignores an absent one."""
     task_file = _ROOT / "autobot-slm-backend/ansible/roles/contrast/tasks/main.yml"
@@ -171,18 +183,6 @@ def test_role_package_discovery_contrast(tmp_path) -> None:
     ]
     found = _role_packages([(task_file, tasks)])
     assert set(found) == {"contrast-present", "contrast-looped"}
-
-
-def test_a_pin_is_known_by_its_name_when_its_version_is_a_lookup() -> None:
-    """#19329: the Grafana version is read from the image list, which no vars mapping states."""
-    task_file = _ROOT / "autobot-slm-backend/ansible/roles/contrast/tasks/main.yml"
-    tasks = [
-        {"apt": {"name": "contrast={{ contrast_version }}"}},
-        {"apt": {"name": "{{ contrast_name }}-server={{ contrast_version }}"}},
-    ]
-    found = set(_role_packages([(task_file, tasks)]))
-    assert "contrast" in found
-    assert [n for n in found if "{{" in n], "a name that is a lookup itself stays unresolved"
 
 
 def test_an_unresolved_expression_that_merely_contains_the_operator_name_is_not_exempt() -> None:
