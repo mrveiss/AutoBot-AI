@@ -35,6 +35,12 @@ describe('ownValue', () => {
     expect(counts.constructor).toBe(2)
   })
 
+  it('counts by __proto__ too in a table without a prototype', () => {
+    const counts: Record<string, number> = Object.create(null)
+    for (const kind of ['__proto__', '__proto__']) counts[kind] = ownValue(counts, kind, 0) + 1
+    expect(Object.entries(counts)).toEqual([['__proto__', 2]])
+  })
+
   it('is read again when a reactive table gets the key later', () => {
     // fails if only the own-key check runs: that one is not tracked
     const table = reactive<Record<string, string>>({})

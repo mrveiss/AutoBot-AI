@@ -592,7 +592,7 @@ const addingNode = ref(false)
 
 // ── Connection testing ────────────────────────────────────────────────────
 
-const connectionResults = ref<Record<string, string>>({})
+const connectionResults = ref<Record<string, string>>(Object.create(null))
 const testingConnections = ref(false)
 const isTested = (node: Node) => ['success', 'failed'].includes(connectionResults.value[node.node_id])
 const allConnectionsTested = computed(() => nodes.value.length > 0 && nodes.value.every(isTested))
@@ -628,7 +628,7 @@ const INFRA_ROLES = ['autobot_shared', 'slm-agent']
 const SLM_ROLES = ['slm-backend', 'slm-frontend', 'slm-database', 'slm-monitoring']
 
 const availableRoles = ref<WizardRoleOption[]>([])
-const nodeRoles = ref<Record<string, string[]>>({})
+const nodeRoles = ref<Record<string, string[]>>(Object.create(null))
 const savingRoles = ref(false)
 
 const requiredRoles = computed(() => availableRoles.value.filter(r => r.required))

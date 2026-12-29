@@ -11,7 +11,8 @@ export const ISSUE = "#24005";
 //: table reached through a chain the file does not declare (`store.statuses[id]`) or kept in a class field or an
 //: object; a literal looked up in place (`{...}[key] ?? x`); a member of the entry (`table[key]?.length ?? 0`); a
 //: fallback in another statement (`if (table[key])`, `table[key] ? a : b`); filling a table by such keys
-//: (`if (!groups[key]) groups[key] = []`, which `Object.create(null)` makes safe).
+//: (`if (!groups[key]) groups[key] = []`, which `Object.create(null)` makes safe); a lookup in parentheses of its
+//: own (`(table[key]) ?? x`); a key whose name ends in `Index`, which is taken for a number.
 export const SEVERITY = "block";
 //: The components and the configuration of the main app follow in the second part of #24005.
 export const TARGETS = [

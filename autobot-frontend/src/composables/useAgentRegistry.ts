@@ -83,7 +83,7 @@ export function useAgentRegistry(options: UseAgentRegistryOptions = {}) {
   // ----- Computed -----
 
   const agentCategories = computed(() => {
-    const counts: Record<string, number> = {}
+    const counts: Record<string, number> = Object.create(null)
     for (const agent of specializedAgents.value) {
       counts[agent.category] = ownValue(counts, agent.category, 0) + 1
     }
