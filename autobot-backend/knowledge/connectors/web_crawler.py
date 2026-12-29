@@ -29,6 +29,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector, RetryableError
+from knowledge.connectors.checked_pages import CheckedPageText
 from knowledge.connectors.claim import new_tally
 from knowledge.connectors.models import (
     ChangeInfo,
@@ -155,7 +156,7 @@ async def _ingest_results_to_kb(
 
 
 @ConnectorRegistry.register("web_crawler")
-class WebCrawlerConnector(AbstractConnector):
+class WebCrawlerConnector(CheckedPageText, AbstractConnector):
     """Connector that crawls web pages using the web_fetch foundation.
 
     Config keys (all under ``config.config``):

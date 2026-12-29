@@ -83,6 +83,17 @@ async def _fetch_source(url: str, timeout: float) -> Any:
     return result if result.success and result.markdown.strip() else None
 
 
+async def _checked_text(text: str, url: str, title: str = "") -> str | None:
+    """The form of fetched *text* that may be stored, or None. A failed check stores nothing (#23753)."""
+    from web_fetch.ingest import storable_page_text  # noqa: PLC0415
+
+    try:
+        return await storable_page_text(text, url, title)
+    except Exception as exc:  # noqa: BLE001 — one source must not sink the run
+        logger.warning("ResearchOrchestrator: content check failed: %s", type(exc).__name__)
+        return None
+
+
 def _claim_unique_key(url: str, claim_text: str) -> str:
     """Stable dedup key: same (source, claim) across runs collapses to one fact."""
     digest = hashlib.sha256(f"{url}::{claim_text.strip().lower()}".encode("utf-8")).hexdigest()
@@ -97,8 +108,11 @@ async def _store_source_document(kb: Any, url: str, title: str, markdown: str) -
         "title": title,
         "collection": config.research_quarantine_collection,
     }
+    content = await _checked_text(markdown, url, title)
+    if content is None:
+        return None
     with internal_write_scope():
-        result = await kb.add_document(content=markdown, metadata=metadata)
+        result = await kb.add_document(content=content, metadata=metadata)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: add_document failed for %s: %s", url, result)
         return None
@@ -115,15 +129,18 @@ async def _store_claim(kb: Any, claim: ExtractedClaim) -> StoredFact | None:
         "confidence": claim.confidence,
         "unique_key": _claim_unique_key(claim.source_url, claim.content),
     }
+    content = await _checked_text(claim.content, claim.source_url)
+    if content is None:
+        return None
     with internal_write_scope():
-        result = await kb.store_fact(claim.content, metadata=metadata, near_match=True)
+        result = await kb.store_fact(content, metadata=metadata, near_match=True)
     if result.get("status") not in ("success", "duplicate"):
         logger.warning("ResearchOrchestrator: store_fact failed: %s", result)
         return None
     is_new = result.get("status") == "success"
     return StoredFact(
         fact_id=result["fact_id"],
-        content=claim.content,
+        content=content,
         confidence=claim.confidence,
         source_url=claim.source_url,
         source_doc_id=claim.source_doc_id,

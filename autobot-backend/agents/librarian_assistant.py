@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List
 from urllib.parse import urlparse
 
-from agents.librarian_assistant_documents import build_document_content, build_document_metadata
+from agents.librarian_assistant_documents import build_document_metadata, storable_document
 from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
@@ -330,7 +330,9 @@ class LibrarianAssistant:
             True if stored successfully
         """
         try:
-            document_content = build_document_content(content_data)
+            document_content = await storable_document(content_data)
+            if document_content is None:
+                return False
             metadata = build_document_metadata(content_data, assessment)
 
             kb = self.knowledge_base or await get_knowledge_base()

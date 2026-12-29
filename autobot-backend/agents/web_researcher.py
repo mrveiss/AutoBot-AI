@@ -1191,6 +1191,8 @@ class WebResearcher:
 
     async def search_and_store_knowledge(self, query: str, knowledge_base) -> Dict[str, Any]:
         """Research query and store high-quality results in KB."""
+        from web_fetch.ingest import storable_page_text  # lazy: loads the content firewall
+
         research_results = await self.research_query(query)
         if research_results.get("status") != "success":
             return research_results
@@ -1198,7 +1200,9 @@ class WebResearcher:
         stored_count = 0
         for source in research_results.get("stored_in_kb", []):
             try:
-                kb_content = self._format_for_kb(source, query)
+                kb_content = await storable_page_text(self._format_for_kb(source, query), source["url"])
+                if kb_content is None:
+                    continue
                 await knowledge_base.add_document(
                     content=kb_content,
                     metadata={
