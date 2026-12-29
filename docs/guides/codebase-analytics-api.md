@@ -475,7 +475,7 @@ neither, or with both, is rejected with HTTP 422).
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `source_id` | string | null | Code source registry ID (resolves to clone_path). Exclusive with `root_path` |
-| `root_path` | string | null | Dev mode: absolute path under an allowed project root. Exclusive with `source_id` |
+| `root_path` | string | null | Dev mode: absolute path under an allowed project root, but not inside `data/code-sources` (index a registered source by its `source_id`). Exclusive with `source_id` |
 
 **Response** (started):
 
@@ -1349,7 +1349,8 @@ that scopes analytics data.
 
 ### GET /sources
 
-List all registered code sources.
+List the registered code sources the caller may access: their own, those shared with them, public ones and
+those without an owner.
 
 **Response:**
 
@@ -1455,8 +1456,8 @@ Update access control for a source.
 
 ### GET /sources/summary
 
-Batch-fetch summaries (last_indexed + last_commit) for all sources in one
-request. Replaces N+1 per-source calls from the landing page.
+Batch-fetch summaries (last_indexed + last_commit) for every source the caller
+may access in one request. Replaces N+1 per-source calls from the landing page.
 
 **Response:**
 
