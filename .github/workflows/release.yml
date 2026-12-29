@@ -148,12 +148,11 @@ jobs:
           # or collides. Never release a version <= any existing tag: fall back
           # to patch-bump of the highest existing tag instead.
           HIGHEST_TAG="$(git tag --list 'v[0-9]*' | sort -V | tail -1)"
-          # When the guard rewrites the version, the notes step's `--latest`
-          # range is computed from git-cliff's OWN version view and no longer
-          # matches the guard-overridden tag. Pin the notes range to
-          # <highest_tag>..HEAD so the published notes cover exactly what the
-          # new tag ships (#11861). Empty when the guard is inert -> `--latest`.
-          NOTES_RANGE=""
+          # #24340: the notes step is always told its range. The new tag does not
+          # exist yet, so git-cliff's `--latest` is the PREVIOUS release. When the
+          # guard below fires, the range starts at the highest tag instead (#11861).
+          # Empty only when there is no tag at all: then all history is new.
+          NOTES_RANGE="${CURRENT_TAG:+${CURRENT_TAG}..HEAD}"
           if [[ -n "$HIGHEST_TAG" ]] && \
              [[ "$(printf '%s\n%s\n' "$NEXT_VERSION" "$HIGHEST_TAG" | sort -V | tail -1)" == "$HIGHEST_TAG" ]]; then
             IFS=. read -r MAJ MIN PAT <<<"${HIGHEST_TAG#v}"
@@ -174,9 +173,8 @@ jobs:
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff  # v4
         with:
           config: cliff.toml
-          # Guard-fire pins an explicit <highest_tag>..HEAD range so notes match
-          # the published version; inert guard keeps git-cliff's --latest (#11861).
-          args: ${{ steps.check.outputs.notes_range != '' && format('{0} --strip header', steps.check.outputs.notes_range) || '--latest --strip header' }}
+          # The commits since the previous tag, under the new version's heading (#24340, #11861).
+          args: ${{ steps.check.outputs.notes_range }} --tag ${{ steps.check.outputs.version }} --strip header
         env:
           OUTPUT: RELEASE_NOTES.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
