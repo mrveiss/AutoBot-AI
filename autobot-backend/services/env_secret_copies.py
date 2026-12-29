@@ -27,6 +27,7 @@ from pydantic import BaseModel
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_redaction import is_credential_entry
+from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.ssot_config import get_config
 from config import config_manager
 from config.config_removal import KeyPath, drop_config_path, has_path
@@ -115,7 +116,7 @@ def _is_copy(stored: Any, filled: str) -> bool:
     secret = _secret_in(filled)
     if not secret:  # nothing is supplied, so nothing stored is a copy of it
         return False
-    return str(stored) == filled or _url_password(stored) == secret
+    return str(stored) == filled or secure_compare(_url_password(stored), secret)
 
 
 def _copies_in(data: Dict[str, Any], fills: Dict[KeyPath, str]) -> List[KeyPath]:
