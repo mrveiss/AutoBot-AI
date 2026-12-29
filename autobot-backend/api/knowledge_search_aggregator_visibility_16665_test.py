@@ -49,6 +49,22 @@ async def test_multi_source_search_hides_another_users_private_fact():
 
 
 @pytest.mark.asyncio
+async def test_multi_source_search_returns_the_owners_own_private_fact():
+    from api.knowledge_search_aggregator import search
+    from api.schemas_knowledge import SearchRequest
+
+    mine = {"id": "f1", "content": "mine", "metadata": {"owner_id": "u1", "visibility": "private"}}
+    kb = _make_kb([mine])
+
+    with patch("api.knowledge_search_aggregator.get_or_create_knowledge_base", new=AsyncMock(return_value=kb)):
+        result = await search(
+            MagicMock(), SearchRequest(query="test", include_sources=["facts"]), current_user=_current_user("u1")
+        )
+
+    assert [f["id"] for f in result["facts"]] == ["f1"]
+
+
+@pytest.mark.asyncio
 async def test_multi_source_search_lets_an_admin_read_another_users_private_fact():
     from api.knowledge_search_aggregator import search
     from api.schemas_knowledge import SearchRequest

@@ -497,7 +497,7 @@ it and this entry be removed.
 | owner | `owner_user_id`; a read sees only its own entities | `owner_id`; one input among several to `check_access` |
 | org | the owner's own entities inside an org context (org narrows, never grants) | `organization` visibility grants every member of the org, whoever owns the fact |
 | shared | `__shared__` owner: readable by every signed-in user | `shared` visibility: readable only by the users named in the fact's share list |
-| system | `__system__` owner: readable by NO scoped read, only `UNSCOPED_ALL_USERS` | `system` visibility: readable by every signed-in user |
+| system | `__system__` owner: readable by NO scoped read, only `UNSCOPED_ALL_USERS` | `system` visibility: readable by every signed-in user, and grounds every signed-in user's chat |
 | admin | no bypass | explicit read APIs may pass `is_admin`; chat grounding never does |
 | group / access level | not modelled | `group` membership and `access_level` grant reads |
 

@@ -62,6 +62,19 @@ async def test_advanced_search_hides_another_users_private_fact():
 
 
 @pytest.mark.asyncio
+async def test_advanced_search_returns_the_owners_own_private_fact():
+    rag_service = _make_rag_service([_result("f1", owner_id="u1")])
+
+    result = await advanced_search(
+        request=AdvancedSearchRequest(query="test"),
+        rag_service=rag_service,
+        current_user=_current_user("u1"),
+    )
+
+    assert [r["metadata"]["id"] for r in result["results"]] == ["f1"]
+
+
+@pytest.mark.asyncio
 async def test_advanced_search_gives_an_admin_no_bypass_of_another_users_private_fact():
     """Negative control for #16716/#16665/#16654/#16745: an ADMIN caller must not see another
     user's private fact either. Exercises the real ``filter_search_results_by_permission`` ->
