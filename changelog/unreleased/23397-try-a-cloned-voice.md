@@ -1,5 +1,5 @@
 ---
-type: feature
+type: feat
 scope: voice
 issue: 23397
 ---

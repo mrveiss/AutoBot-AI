@@ -33,7 +33,7 @@ KB_WIPE_DATABASES: tuple[str, ...] = ("knowledge",)
 #:   tag:, category:facts:, collection:facts:           membership sets of fact ids (``tags.py``, ``categories.py``,
 #:                                                      ``collections.py``)
 #:   connector:*:ts:, connector:*:checkpoint, connector:*:external_state, connector:notion:hash:
-#:       connector sync state (``connectors/base.py:271,283``, ``notion.py:45,218``): left behind, the connectors
+#:       connector sync state (``connectors/sync_marks.py``, ``notion.py``): left behind, the connectors
 #:       would see "unchanged" and never re-ingest into the emptied KB
 #:   bm25:corpus_stats    ``search_components/keyword_search.py:26`` via the KB's ``_aioredis_client`` (``base.py:352``)
 #:   context:summary:     ``pipeline/cognifiers/context_generator.py:42,76`` (summaries keyed by dropped doc ids)
