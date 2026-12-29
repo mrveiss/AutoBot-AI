@@ -82,6 +82,12 @@ def test_a_mount_in_the_default_of_a_method_is_followed_and_not_reported_too(tmp
     assert paths == ["/api/b/{x}", "/api/a/{x}"] and not unresolved
 
 
+def test_a_mount_in_the_default_of_a_lambda_is_followed_and_not_reported_too(tmp_path):
+    main = "reg = lambda result=app.include_router(rb, prefix='/api'): result\napp.include_router(ra, prefix='/api')\n"
+    paths, unresolved = _run(tmp_path, _IMPORTS + main)
+    assert paths == ["/api/b/{x}", "/api/a/{x}"] and not unresolved
+
+
 def test_a_lambda_with_no_mount_in_main_reports_nothing(tmp_path):
     main = _IMPORTS + "key = lambda x: x\napp.include_router(ra, prefix='/api')\n"
     paths, unresolved = _run(tmp_path, main)

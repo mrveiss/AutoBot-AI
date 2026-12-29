@@ -103,8 +103,11 @@ def _parameters(fn: ast.AST) -> List[str]:
 
 
 def _lambda_mounts(node: ast.AST, param: str) -> bool:
-    """Whether a lambda mounts on *param*, or on an app it takes itself (``lambda app: app.include_router(...)``)."""
-    return any(_mounts_on(node, name) for name in {param, *_parameters(node)})
+    """Whether a lambda mounts on *param*, or on an app it takes itself (``lambda app: app.include_router(...)``).
+
+    Only its body counts: its defaults run around it, where `app_mount_calls` follows them.
+    """
+    return any(_mounts_on(node.body, name) for name in {param, *_parameters(node)})  # type: ignore[attr-defined]
 
 
 def _method_mounts(cls: ast.AST, param: str) -> List[int]:
