@@ -208,9 +208,28 @@ def _unlink_contained(storage_dir: Path, stored_path: str) -> str:
     return "removed"
 
 
-async def _remove_validated(connection, manager, file_id: str, row) -> Dict[str, Any]:
+async def content_differs(manager, stored_path: str, approved_hash: str | None) -> str | None:
+    """Why the bytes stored now are not shown to be the approved ones, or ``None`` when they are."""
+    if not approved_hash:
+        return "there is no record of the approved content"
+    target = await asyncio.to_thread(_contained_file, manager.storage_dir, stored_path)
+    if target is None:
+        return "path is outside the conversation file store"
+    try:
+        content = await asyncio.to_thread(target.read_bytes)
+    except OSError as exc:
+        logger.warning("A conversation file cannot be read, so it stays: %s", type(exc).__name__)
+        return "its content cannot be read"
+    if await manager.hash_content(content) != approved_hash:
+        return "its content was changed after the request"
+    return None
+
+
+async def _remove_validated(connection, manager, file_id: str, row, approved_hash: str | None) -> Dict[str, Any]:
     """Unlink one validated file and mark its queue rows processed, or return the refusal."""
     reason = await _refusal(connection, file_id, row)
+    if not reason and approved_hash is not None:  # the last look: what is unlinked is what was approved
+        reason = await content_differs(manager, row["file_path"], approved_hash)
     if reason:
         return {"removed": False, "reason": reason, "size": 0}
     outcome = await asyncio.to_thread(_unlink_contained, manager.storage_dir, row["file_path"])
@@ -227,12 +246,13 @@ async def _remove_validated(connection, manager, file_id: str, row) -> Dict[str,
     return {"removed": removed, "reason": None if removed else BYTES_ABSENT, "size": row["file_size"]}
 
 
-async def remove_approved_file(manager, file_id: str) -> Dict[str, Any]:
+async def remove_approved_file(manager, file_id: str, approved_hash: str | None = None) -> Dict[str, Any]:
     """Remove the bytes of one approved file, re-validated now; a refusal is a result, not a raise.
 
     Returns ``{"removed": bool, "reason": str | None, "size": int}``. A refused file keeps its
     queue row unprocessed, so it stays visible in the storage stats, and the refusal is counted
     (an unlink error too, which still raises) so a permanent one stops being proposed (#20234).
+    With *approved_hash* (the SHA-256 the approver's request was about), bytes that differ are not removed.
     """
     async with manager._lock:
         connection = await manager._get_async_db_connection()
@@ -242,7 +262,7 @@ async def remove_approved_file(manager, file_id: str) -> Dict[str, Any]:
             ) as cursor:
                 row = await cursor.fetchone()
             try:
-                result = await _remove_validated(connection, manager, file_id, row)
+                result = await _remove_validated(connection, manager, file_id, row, approved_hash)
             except OSError as exc:
                 await _record_failure(connection, file_id, f"unlink failed: {exc}")
                 raise

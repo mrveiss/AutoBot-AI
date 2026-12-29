@@ -13,9 +13,10 @@ only reads. :func:`charge_to_owners` rewrites stored rows, so it runs only for a
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from autobot_shared.logging_manager import get_logger
+from chat_history.session_lease import CHAT_LEASE_BEST_EFFORT_WAIT_S, SessionLeaseError, session_lease
 from conversation_file_quota import STILL_STORED, remaining_bytes
 from security.session_owner_errors import SessionOwnerUnreadable
 from services.approval_execution import ActionRefused
@@ -25,22 +26,28 @@ logger = get_logger(__name__)
 # What tells an agent's file from a person's: the MCP tool writes as "agent" and marks the file as generated, the
 # other agent route keeps the agent's name beside the file. A person's file has neither. Constants only (B608).
 _AGENT_FILE_WITHOUT_OWNER = (
-    f"quota_owner IS NULL AND {STILL_STORED} AND file_id IN ("  # nosec B608
+    f"quota_owner IS NULL AND {STILL_STORED} AND file_id IN ("  # nosec B608  # constants only, values are bound
     "SELECT m.file_id FROM file_metadata m JOIN conversation_files w ON w.file_id = m.file_id "
     "WHERE (m.metadata_key = 'agent_name' AND m.metadata_value = w.uploaded_by) "
     "OR (m.metadata_key = 'file_type' AND m.metadata_value = 'generated' AND w.uploaded_by = 'agent'))"
 )
 _PER_CONVERSATION_SQL = (
-    "SELECT session_id, GROUP_CONCAT(DISTINCT uploaded_by) AS writers, COUNT(*) AS files, "  # nosec B608
-    f"SUM(file_size) AS size FROM conversation_files WHERE {_AGENT_FILE_WITHOUT_OWNER} "
+    "SELECT session_id, "  # nosec B608  # constants only, values are bound
+    "GROUP_CONCAT(DISTINCT uploaded_by) AS writers, COUNT(*) AS files, SUM(file_size) AS size "
+    f"FROM conversation_files WHERE {_AGENT_FILE_WITHOUT_OWNER} "
     "GROUP BY session_id ORDER BY session_id"
 )
-_OWN_NAME_SQL = (
-    "SELECT COALESCE(SUM(file_size), 0) FROM conversation_files "  # nosec B608
-    f"WHERE session_id = ? AND uploaded_by = ? AND {_AGENT_FILE_WITHOUT_OWNER}"
+_PER_WRITER_SQL = (
+    "SELECT uploaded_by, SUM(file_size) "  # nosec B608  # constants only, values are bound
+    f"FROM conversation_files WHERE session_id = ? AND {_AGENT_FILE_WITHOUT_OWNER} GROUP BY uploaded_by"
+)
+_IN_SCOPE_SQL = (
+    "SELECT COUNT(*), COALESCE(SUM(file_size), 0) "  # nosec B608  # constants only, values are bound
+    f"FROM conversation_files WHERE session_id = ? AND {_AGENT_FILE_WITHOUT_OWNER}"
 )
 _CHARGE_SQL = (
-    f"UPDATE conversation_files SET quota_owner = ? WHERE session_id = ? AND {_AGENT_FILE_WITHOUT_OWNER}"  # nosec B608
+    "UPDATE conversation_files SET quota_owner = ? "  # nosec B608  # constants only, values are bound
+    f"WHERE session_id = ? AND {_AGENT_FILE_WITHOUT_OWNER}"
 )
 
 
@@ -62,17 +69,21 @@ class QuotaOwnerPlan:
     files_left: int
     #: Owners these files would take over their quota: they keep what they have and can store nothing more.
     over_quota: frozenset[str] = frozenset()
+    #: Per owner, how much more counts against that name afterwards (less than nothing when more leaves it).
+    added_by_owner: Counter[str] = field(default_factory=Counter)
 
     @property
     def files(self) -> int:
         return sum(item.files for item in self.conversations)
 
-    @property
-    def size_by_owner(self) -> Counter[str]:
-        sizes: Counter[str] = Counter()
-        for item in self.conversations:
-            sizes[item.owner] += item.size
-        return sizes
+
+@dataclass(frozen=True)
+class ApprovedCharge:
+    """What the approver saw of one conversation."""
+
+    owner: str
+    files: int
+    size: int
 
 
 async def stored_session_owner(chats, session_id: str) -> str | None:
@@ -85,20 +96,24 @@ async def stored_session_owner(chats, session_id: str) -> str | None:
     return owner if owner and isinstance(owner, str) else None
 
 
-async def _charged_already(connection, item: AgentFiles) -> int:
-    """Bytes of these files the owner pays for now: those of an agent that has the owner's name."""
-    if item.owner not in item.writers.split(","):
-        return 0
-    async with connection.execute(_OWN_NAME_SQL, (item.session_id, item.owner)) as cursor:
-        (size,) = await cursor.fetchone()
-    return size
+async def _added_by_owner(connection, conversations: tuple[AgentFiles, ...]) -> Counter[str]:
+    """What moves to each owner, less what leaves that name: files of an agent that is called like the owner."""
+    added: Counter[str] = Counter()
+    leaving: Counter[str] = Counter()
+    for item in conversations:
+        added[item.owner] += item.size
+        async with connection.execute(_PER_WRITER_SQL, (item.session_id,)) as cursor:
+            for writer, size in await cursor.fetchall():
+                leaving[writer] += size
+    for owner in added:
+        added[owner] -= leaving[owner]
+    return added
 
 
 async def _over_quota(connection, plan: QuotaOwnerPlan) -> frozenset[str]:
-    added = plan.size_by_owner
-    for item in plan.conversations:
-        added[item.owner] -= await _charged_already(connection, item)
-    return frozenset([owner for owner, size in added.items() if await remaining_bytes(connection, owner) < size])
+    return frozenset(
+        [owner for owner, size in plan.added_by_owner.items() if await remaining_bytes(connection, owner) < size]
+    )
 
 
 async def agent_files_without_owner(manager) -> list:
@@ -119,33 +134,55 @@ async def plan_quota_owners(manager, rows: list, chats) -> QuotaOwnerPlan:
             owned.append(AgentFiles(row["session_id"], owner, row["writers"], row["files"], row["size"]))
         else:
             files_left += row["files"]
-    plan = QuotaOwnerPlan(tuple(owned), files_left)
     connection = await manager._get_async_db_connection()
     try:
+        added = await _added_by_owner(connection, tuple(owned))
+        plan = QuotaOwnerPlan(tuple(owned), files_left, added_by_owner=added)
         return replace(plan, over_quota=await _over_quota(connection, plan))
     finally:
         await connection.close()
 
 
-async def charge_to_owners(manager, owners: dict[str, str], approved_files: dict[str, int]) -> int:
-    """Charge the agent files of each conversation in *owners* to its owner, all or none; how many were changed.
+async def _refuse_changed(connection, session_id: str, approved: ApprovedCharge) -> None:
+    """Refuse when the conversation's files are not the number and size the approver saw."""
+    async with connection.execute(_IN_SCOPE_SQL, (session_id,)) as cursor:
+        files, size = await cursor.fetchone()
+    if (files, size) != (approved.files, approved.size):
+        raise ActionRefused(
+            f"{approved.files} files ({approved.size} bytes) of conversation {session_id} were approved and "
+            f"{files} ({size} bytes) are in scope; nothing was changed"
+        )
 
-    *approved_files* counts per conversation. More files in one of them means the approver saw something else:
-    nothing is changed then, in any of them.
+
+async def _charge_one(connection, chats, session_id: str, approved: ApprovedCharge) -> int | None:
+    """Charge one conversation while its lease is held, so its owner cannot change between the look and the update.
+
+    None when the owner is not the approved one, or cannot be shown to be. The wait for the lease is short: the
+    caller holds the database's write lock, which the holder of the lease may be waiting for.
+    """
+    try:
+        async with session_lease(session_id, "charge_quota_owner", CHAT_LEASE_BEST_EFFORT_WAIT_S):
+            if await stored_session_owner(chats, session_id) != approved.owner:
+                return None
+            await _refuse_changed(connection, session_id, approved)
+            return (await connection.execute(_CHARGE_SQL, (approved.owner, session_id))).rowcount
+    except SessionLeaseError as exc:
+        logger.warning("Quota owner: conversation %s stays as it is, its lease: %s", session_id, type(exc).__name__)
+        return None
+
+
+async def charge_to_owners(manager, chats, approved: dict[str, ApprovedCharge]) -> tuple[int, int]:
+    """Charge the agent files of each approved conversation to its owner; ``(files, conversations)`` changed.
+
+    A conversation with another owner by now is left out. One whose files differ in number or size from what was
+    approved means the approver saw something else: nothing is changed then, in any of them.
     """
     connection = await manager._get_async_db_connection()
     try:
-        changed = 0
-        for session_id, owner in owners.items():
-            files = (await connection.execute(_CHARGE_SQL, (owner, session_id))).rowcount
-            if files > (approved := approved_files[session_id]):
-                await connection.rollback()
-                raise ActionRefused(
-                    f"{approved} files of conversation {session_id} were approved and {files} are in scope; "
-                    "nothing was changed"
-                )
-            changed += files
+        await connection.execute("BEGIN IMMEDIATE")
+        charged = [await _charge_one(connection, chats, session_id, item) for session_id, item in approved.items()]
         await connection.commit()
-        return changed
+        done = [files for files in charged if files is not None]
+        return sum(done), len(done)
     finally:
-        await connection.close()
+        await connection.close()  # an unfinished transaction is rolled back with it

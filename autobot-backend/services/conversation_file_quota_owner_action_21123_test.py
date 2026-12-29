@@ -16,6 +16,7 @@ import pytest
 
 import conversation_file_quota as quota
 import conversation_file_quota_owner_existing as existing
+from chat_history.session_lease import SessionLeaseTimeout
 from conversation_file_manager import ConversationFileManager
 from models.approval import Approval, ApprovalComment
 from security.session_owner_errors import SessionOwnerUnreadable
@@ -67,18 +68,8 @@ class _Chats:
         return owner
 
 
-@pytest.fixture
-async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
-    manager = ConversationFileManager(storage_dir=tmp_path / "storage", db_path=tmp_path / "files.db")
-    manager._initialize_schema()
-    manager._invalidate_session_cache = AsyncMock()
-    session = _session()
-    seen = SimpleNamespace(manager=manager, session=session, chain=approval_chain, audit=[], audit_ok=True)
-    seen.owners = {"s-a": "alice", "s-b": "bob", "s-c": None, "s-d": _UNREADABLE}
-
-    @asynccontextmanager
-    async def opened():
-        yield session
+def _audit_fakes(seen):
+    """Stand-ins for the two audit writes; they keep what was written."""
 
     async def attempt(operation, **fields):
         seen.audit.append((operation, "attempted", fields))
@@ -86,7 +77,27 @@ async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
 
     async def outcome(event, result, failure=None, details=None):
         seen.audit.append((event.operation, result, failure or details))
-        return True
+        return seen.outcome_ok
+
+    return attempt, outcome
+
+
+@pytest.fixture
+async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
+    manager = ConversationFileManager(storage_dir=tmp_path / "storage", db_path=tmp_path / "files.db")
+    manager._initialize_schema()
+    manager._invalidate_session_cache = AsyncMock()
+    session = _session()
+    seen = SimpleNamespace(
+        manager=manager, session=session, chain=approval_chain, audit=[], audit_ok=True, outcome_ok=True
+    )
+    seen.owners = {"s-a": "alice", "s-b": "bob", "s-c": None, "s-d": _UNREADABLE}
+
+    @asynccontextmanager
+    async def opened():
+        yield session
+
+    attempt, outcome = _audit_fakes(seen)
 
     approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     monkeypatch.setattr("services.approval_execution._DECLINED_HANDLERS", {})
@@ -145,6 +156,7 @@ async def test_the_request_names_the_files_of_agents_with_their_owner_and_change
         "action": action.ACTION,
         "files": {"s-a": 2, "s-b": 1},
         "owners": {"s-a": "alice", "s-b": "bob"},
+        "sizes": {"s-a": 15, "s-b": 20},
     }
     assert "3 files in 2 conversations." in request.description
     assert "2 files in conversations without a known owner stay as they are." in request.description
@@ -172,6 +184,7 @@ async def test_files_the_owner_pays_for_already_are_not_counted_twice(world, mon
     monkeypatch.setattr(quota, "USER_QUOTA_BYTES", 30)
     await action.propose_quota_owners(world.manager)
     assert "over the limit" not in world.session.approval.description
+    assert "- scribe: 0 B more" in world.session.approval.description
 
 
 async def test_every_owner_over_the_limit_is_listed_before_the_others(world, monkeypatch):
@@ -254,6 +267,90 @@ async def test_fewer_files_in_one_conversation_do_not_make_room_for_more_in_anot
     await _sql(world.manager, "UPDATE conversation_files SET quota_owner = NULL")
     await _decide(world, "approve")
     assert await _charged(world) == {}, "3 files were approved and 3 are in scope, but not the same per conversation"
+
+
+async def test_what_leaves_a_name_counts_off_what_comes_to_it(world, monkeypatch):
+    """An agent is called "alice": its 90 bytes go to bob while 20 bytes come to alice."""
+    world.owners.update({"s-a": "bob", "s-b": "alice"})
+    await world.manager.create_file("s-a", "f.txt", "x" * 90, created_by="alice", metadata={"agent_name": "alice"})
+    await world.manager.create_file("s-b", "g.txt", "y" * 20, created_by="scribe", metadata={"agent_name": "scribe"})
+    await _sql(world.manager, "UPDATE conversation_files SET quota_owner = NULL")
+    monkeypatch.setattr(quota, "USER_QUOTA_BYTES", 100)
+    await action.propose_quota_owners(world.manager)
+    description = world.session.approval.description
+    assert "- alice: 70 B less" in description and "- bob: 90 B more" in description
+    assert "over the limit" not in description
+
+
+async def test_files_that_grew_since_the_request_change_nothing(world):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    await _sql(world.manager, "UPDATE conversation_files SET file_size = 999 WHERE original_filename = 'b.txt'")
+    await _decide(world, "approve")
+    assert await _charged(world) == {}
+    assert world.audit[-1][:2] == ("conversation_file.quota_owner_assign", "failed")
+
+
+async def test_an_owner_that_changes_while_the_run_is_on_is_not_charged(world, monkeypatch):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    attempt = action.record_control_attempt
+
+    async def change_then_record(operation, **fields):
+        world.owners["s-b"] = "carol"
+        return await attempt(operation, **fields)
+
+    monkeypatch.setattr(action, "record_control_attempt", change_then_record)
+    await _decide(world, "approve")
+    assert await _charged(world) == {"a1.txt": "alice", "a2.txt": "alice"}
+
+
+async def test_a_conversation_whose_lease_is_taken_stays_as_it_is(world, monkeypatch):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    lease = existing.session_lease
+
+    @asynccontextmanager
+    async def busy(session_id, operation, wait_s=None):
+        if session_id == "s-b":
+            raise SessionLeaseTimeout(session_id, None, wait_s)
+        async with lease(session_id, operation, wait_s) as held:
+            yield held
+
+    monkeypatch.setattr(existing, "session_lease", busy)
+    await _decide(world, "approve")
+    assert await _charged(world) == {"a1.txt": "alice", "a2.txt": "alice"}
+
+
+async def test_no_request_is_raised_while_an_approved_one_runs(world, monkeypatch):
+    """The run holds the lock that every proposer takes first."""
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    steps = []
+
+    @asynccontextmanager
+    async def locked(name):
+        steps.append(f"lock {name}")
+        yield
+        steps.append("unlock")
+
+    async def charge(*_args):
+        steps.append("charge")
+        return 0, 0
+
+    monkeypatch.setattr(action, "no_proposal_while", locked)
+    monkeypatch.setattr(action, "charge_to_owners", charge)
+    await _decide(world, "approve")
+    assert steps == [f"lock {action.ACTION}", "charge", "unlock"]
+
+
+async def test_a_missing_outcome_entry_is_said_on_the_approval(world):
+    await _older_files(world)
+    await action.propose_quota_owners(world.manager)
+    world.outcome_ok = False
+    await _decide(world, "approve")
+    comments = [o.body for o in world.session.added if isinstance(o, ApprovalComment)]
+    assert any("audit entry for this outcome" in body for body in comments)
 
 
 async def test_without_an_audit_entry_nothing_is_changed(world):

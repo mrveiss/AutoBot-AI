@@ -19,22 +19,23 @@ from typing import TYPE_CHECKING
 from autobot_shared.logging_manager import get_logger
 from chat_history import ChatHistoryManager
 from conversation_file_quota_owner_existing import (
+    ApprovedCharge,
     QuotaOwnerPlan,
     agent_files_without_owner,
     charge_to_owners,
     plan_quota_owners,
-    stored_session_owner,
 )
 from models.approval import ApprovalComment
 from services.approval_execution import register_post_approval_action
 from services.audit.outcome import FAILED, SUCCESS, record_control_attempt, record_control_outcome
 from services.audit.taxonomy import AuditAction
-from services.kb_approved_delete import require_approved, the_only_proposer
+from services.kb_approved_delete import no_proposal_while, require_approved, the_only_proposer
 from services.kb_cleanup_proposals import (
     cleanup_proposal,
     propose_logged,
     record_cleanup_proposed,
     record_cleanup_refused,
+    report_missing_outcome,
     require_context,
     standing_contexts,
 )
@@ -66,14 +67,15 @@ def _listed(lines: list[str], always: int = 0) -> str:
     return "\n".join([*lines[:shown], *more])
 
 
-def _owner_line(plan: QuotaOwnerPlan, owner: str, size: int) -> str:
+def _owner_line(plan: QuotaOwnerPlan, owner: str, added: int) -> str:
     over = " (over the limit then: nothing new can be stored until files are deleted)"
-    return f"- {owner}: {human_size(size)} more{over if owner in plan.over_quota else ''}"
+    change = f"{human_size(abs(added))} {'more' if added >= 0 else 'less'}"
+    return f"- {owner}: {change}{over if owner in plan.over_quota else ''}"
 
 
 def _description(plan: QuotaOwnerPlan) -> str:
-    over_first = sorted(plan.size_by_owner.most_common(), key=lambda item: item[0] not in plan.over_quota)
-    owners = [_owner_line(plan, owner, size) for owner, size in over_first]
+    over_first = sorted(plan.added_by_owner.most_common(), key=lambda item: item[0] not in plan.over_quota)
+    owners = [_owner_line(plan, owner, added) for owner, added in over_first]
     sample = [
         f"- {item.session_id}: {item.files} by {item.writers}, {human_size(item.size)}, charged to {item.owner}"
         for item in plan.conversations
@@ -113,6 +115,7 @@ async def _raise_request(db: "AsyncSession", plan: QuotaOwnerPlan) -> str:
             "action": ACTION,
             "files": {item.session_id: item.files for item in plan.conversations},
             "owners": {item.session_id: item.owner for item in plan.conversations},
+            "sizes": {item.session_id: item.size for item in plan.conversations},
         },
         approval_id=approval_id,
     )
@@ -121,21 +124,20 @@ async def _raise_request(db: "AsyncSession", plan: QuotaOwnerPlan) -> str:
 
 async def propose_quota_owners(manager) -> str | None:
     """Raise the one request, if there is something to charge and nobody was asked yet; its id, or None."""
-    if not (rows := await agent_files_without_owner(manager)):
+    if not await agent_files_without_owner(manager):
         return None
     from user_management.database import get_async_session_factory
 
-    sessions = get_async_session_factory()
-    async with sessions() as db:
+    async with get_async_session_factory()() as db:
+        await the_only_proposer(db, ACTION)  # an approved request that is running holds this too
         if await _asked_already(db):
             return None
-    plan = await plan_quota_owners(manager, rows, await asyncio.to_thread(ChatHistoryManager))
-    if not plan.conversations:
-        return None
-    logger.info("Quota owners: %d agent files have an owner, %d have none", plan.files, plan.files_left)
-    async with sessions() as db:
-        await the_only_proposer(db, ACTION)
-        return None if await _asked_already(db) else await _raise_request(db, plan)
+        rows = await agent_files_without_owner(manager)  # again: a run that just ended has changed them
+        plan = await plan_quota_owners(manager, rows, await asyncio.to_thread(ChatHistoryManager))
+        if not plan.conversations:
+            return None
+        logger.info("Quota owners: %d agent files have an owner, %d have none", plan.files, plan.files_left)
+        return await _raise_request(db, plan)
 
 
 async def propose_quota_owners_logged(manager) -> None:
@@ -143,7 +145,9 @@ async def propose_quota_owners_logged(manager) -> None:
     await propose_logged(propose_quota_owners(manager), "the quota owner proposal", "rows")
 
 
-async def _charge_audited(approval: "Approval", owners: dict[str, str], files: dict[str, int]) -> int:
+async def _charge_audited(
+    approval: "Approval", session: "AsyncSession", approved: dict[str, ApprovedCharge]
+) -> tuple[int, int]:
     """The ``attempted`` row, then the change, then its outcome; no committed row, no change (#22130)."""
     from conversation_file_manager import get_conversation_file_manager
 
@@ -153,35 +157,37 @@ async def _charge_audited(approval: "Approval", owners: dict[str, str], files: d
         resource=_RESOURCE,
         details={
             "approval_id": str(approval.id),
-            "conversations": len(owners),
-            "files": sum(files[sid] for sid in owners),
+            "conversations": len(approved),
+            "files": sum(item.files for item in approved.values()),
         },
     )
     if attempt is None:
         raise RuntimeError(f"the audit entry for approval {approval.id} could not be written; nothing was changed")
     try:
-        changed = await charge_to_owners(await get_conversation_file_manager(), owners, files)
+        chats = await asyncio.to_thread(ChatHistoryManager)
+        changed, conversations = await charge_to_owners(await get_conversation_file_manager(), chats, approved)
     except BaseException as exc:  # a cancelled change is an outcome too; the error that raised stays the one raised
-        await record_control_outcome(attempt, FAILED, type(exc).__name__)
+        if not await record_control_outcome(attempt, FAILED, type(exc).__name__):
+            await report_missing_outcome(approval, session, _RESOURCE)
         raise
-    await record_control_outcome(attempt, SUCCESS, details={"changed": changed})
-    return changed
+    if not await record_control_outcome(attempt, SUCCESS, details={"changed": changed}):
+        await report_missing_outcome(approval, session, _RESOURCE)
+    return changed, conversations
 
 
 async def execute_quota_owner_assign(approval: "Approval", session: "AsyncSession") -> None:
     """Charge the files of the approved conversations, except where the owner is not the approved one any more."""
     require_approved(approval, ACTION, "charging files to an owner")
-    owners, files = require_context(approval, "owners", "files")
-    chats = await asyncio.to_thread(ChatHistoryManager)
-    current = {
-        session_id: owner
-        for session_id, owner in owners.items()
-        if await stored_session_owner(chats, session_id) == owner
-    }
-    changed = await _charge_audited(approval, current, files)
-    body = f"{changed} files in {len(current)} conversations are charged to the owners of the conversations now."
-    if left := len(owners) - len(current):
-        body += f" {left} conversations have a different owner than the approved one, or none, and stay as they are."
+    owners, files, sizes = require_context(approval, "owners", "files", "sizes")
+    approved = {sid: ApprovedCharge(owner, files[sid], sizes[sid]) for sid, owner in owners.items()}
+    async with no_proposal_while(ACTION):
+        changed, conversations = await _charge_audited(approval, session, approved)
+    body = f"{changed} files in {conversations} conversations are charged to the owners of the conversations now."
+    if left := len(owners) - conversations:
+        body += (
+            f" {left} conversations stay as they are: their owner is not the approved one any more, "
+            "or could not be checked."
+        )
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()
 

@@ -204,6 +204,11 @@ async def _audit_outcome(
     if written:
         return
     logger.error("Cleanup outcome for approval %s (%s) was NOT audit-logged", approval.id, resource)
+    await report_missing_outcome(approval, session, resource)
+
+
+async def report_missing_outcome(approval: "Approval", session: "AsyncSession", resource: str) -> None:
+    """Say on the approval that the audit entry for its outcome is missing."""
     session.add(
         ApprovalComment(
             approval_id=approval.id,

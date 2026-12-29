@@ -8,10 +8,11 @@ Real SQLite with the real schema, the real storage folder, proposer, gate and ex
 fake that keeps what was added, and the chats are files in a folder.
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -74,19 +75,16 @@ class _Chats:
         (self.folder / f"{session_id}_chat.json").write_text("{}", encoding="utf-8")
 
 
-@pytest.fixture
-async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
-    manager = ConversationFileManager(storage_dir=tmp_path / "storage", db_path=tmp_path / "files.db")
-    manager._initialize_schema()
-    manager._invalidate_session_cache = AsyncMock()
-    (tmp_path / "chats").mkdir()
-    seen = SimpleNamespace(manager=manager, session=_session(), chain=approval_chain, audit=[], audit_ok=True)
-    seen.chats = _Chats(tmp_path / "chats")
-    seen.chats.write("s-kept")
+def _transcript_folder(tmp_path, monkeypatch) -> Path:
+    folder = tmp_path / "transcripts"
+    folder.mkdir()
+    for module in ("conversation_file_gone_chat", "chat_history.legacy_transcripts"):
+        monkeypatch.setattr(f"{module}.legacy_conversation_transcripts_dir", lambda: folder)
+    return folder
 
-    @asynccontextmanager
-    async def opened():
-        yield seen.session
+
+def _audit_fakes(seen):
+    """Stand-ins for the two audit writes; they keep what was written."""
 
     async def attempt(operation, **fields):
         seen.audit.append((operation, "attempted", fields))
@@ -94,7 +92,29 @@ async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
 
     async def outcome(event, result, failure=None, details=None):
         seen.audit.append((event.operation, result, details))
-        return True
+        return seen.outcome_ok
+
+    return attempt, outcome
+
+
+@pytest.fixture
+async def world(tmp_path, monkeypatch, approval_chain):  # noqa: F811
+    manager = ConversationFileManager(storage_dir=tmp_path / "storage", db_path=tmp_path / "files.db")
+    manager._initialize_schema()
+    manager._invalidate_session_cache = AsyncMock()
+    (tmp_path / "chats").mkdir()
+    seen = SimpleNamespace(
+        manager=manager, session=_session(), chain=approval_chain, audit=[], audit_ok=True, outcome_ok=True
+    )
+    seen.chats = _Chats(tmp_path / "chats")
+    seen.chats.write("s-kept")
+    seen.transcripts = _transcript_folder(tmp_path, monkeypatch)
+
+    @asynccontextmanager
+    async def opened():
+        yield seen.session
+
+    attempt, outcome = _audit_fakes(seen)
 
     approval_chain.capture_audit("services.kb_cleanup_proposals.audit_log")
     monkeypatch.setenv("AUTOBOT_CONVERSATION_FILE_GONE_CHAT_MIN_AGE_SECONDS", "3600")
@@ -167,6 +187,7 @@ async def test_the_request_names_the_files_and_removes_nothing(world):
             files["bb.txt"]["file_id"]: "bb.txt (6 B, chat s-gone-2)",
         },
         "hashes": {files[name]["file_id"]: files[name]["file_hash"] for name in ("a.txt", "bb.txt")},
+        "transcripts": "present",
     }
     assert request.title == "Remove 2 files without a chat (11 B)"
     assert "- a.txt (5 B, chat s-gone)" in request.description
@@ -231,6 +252,7 @@ async def test_what_does_not_fit_in_one_request_is_named_in_the_next(world, monk
 async def test_a_yes_removes_the_named_files_and_no_others(world):
     files = await _left_behind(world)
     await action.propose_gone_chat_files(world.manager)
+    world.manager._invalidate_session_cache.reset_mock()  # storing the files dropped the cached lists too
     await _decide(world, "approve")
 
     assert await _live(world) == {"kept.txt"}
@@ -323,6 +345,100 @@ async def test_without_an_audit_entry_nothing_is_removed(world):
     await _decide(world, "approve")
     assert len(await _live(world)) == 3 and len(_bytes_of(world)) == 3
     assert [entry[:2] for entry in world.audit] == [(_CLEANUP, "attempted")], "it stopped at the entry, not before"
+
+
+def _on_disk(world, content: bytes) -> Path:
+    (path,) = [p for p in world.manager.storage_dir.rglob("*") if p.is_file() and p.read_bytes() == content]
+    return path
+
+
+def _comments(world) -> list[str]:
+    return [o.body for o in world.session.added if isinstance(o, ApprovalComment)]
+
+
+async def test_bytes_that_differ_from_the_approved_content_stay_although_the_record_does_not_say_so(world):
+    files = await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    await asyncio.to_thread(_on_disk(world, b"a.txt").write_bytes, b"newer")
+    await _decide(world, "approve")
+
+    assert await _live(world) == {"a.txt", "kept.txt"}
+    assert _bytes_of(world) == {b"newer", b"kept.txt"}
+    assert world.audit[-1][2]["kept"] == {files["a.txt"]["file_id"]: "its content was changed after the request"}
+
+
+async def test_bytes_that_change_after_the_marking_are_not_unlinked(world, monkeypatch):
+    await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    marked = gone_chat.mark_gone_chat_file
+
+    async def mark_then_change(manager, chats, look, file_id, approved_hash):
+        reason = await marked(manager, chats, look, file_id, approved_hash)
+        for path in await asyncio.to_thread(lambda: list(manager.storage_dir.rglob("*"))):
+            if path.name.endswith("_a.txt"):
+                await asyncio.to_thread(path.write_bytes, b"newer")
+        return reason
+
+    monkeypatch.setattr(action, "mark_gone_chat_file", mark_then_change)
+    await _decide(world, "approve")
+    assert b"newer" in _bytes_of(world)
+
+
+async def test_a_transcript_folder_that_went_away_after_the_request_keeps_every_file(world):
+    await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    world.transcripts.rmdir()
+    await _decide(world, "approve")
+    assert len(await _live(world)) == 3
+    assert set(world.audit[-1][2]["kept"].values()) == {"the folder of older transcripts is missing now"}
+
+
+async def test_a_server_without_a_transcript_folder_says_so_and_can_still_remove(world):
+    world.transcripts.rmdir()
+    await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    assert world.session.approval.context["transcripts"] == "missing"
+    assert "folder of older chat transcripts does not exist" in world.session.approval.description
+    await _decide(world, "approve")
+    assert await _live(world) == {"kept.txt"}
+
+
+async def test_the_folders_are_listed_once_for_a_run(world, monkeypatch):
+    await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    listed = Mock(side_effect=gone_chat._names)
+    monkeypatch.setattr(gone_chat, "_names", listed)
+    await _decide(world, "approve")
+    assert listed.call_count == 2, "the chat folder and the transcript folder"
+
+
+async def test_no_request_is_raised_while_an_approved_one_runs(world, monkeypatch):
+    """The run holds the lock that every proposer takes first."""
+    await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    steps = []
+
+    @asynccontextmanager
+    async def locked(name):
+        steps.append(f"lock {name}")
+        yield
+        steps.append("unlock")
+
+    async def remove(*_args):
+        steps.append("remove")
+
+    monkeypatch.setattr(action, "no_proposal_while", locked)
+    monkeypatch.setattr(action, "_remove_each", remove)
+    await _decide(world, "approve")
+    assert steps == [f"lock {action.ACTION}", "remove", "unlock"]
+
+
+async def test_a_missing_outcome_entry_is_said_on_the_approval(world):
+    await _left_behind(world)
+    await action.propose_gone_chat_files(world.manager)
+    world.outcome_ok = False
+    await _decide(world, "approve")
+    assert any("audit entry for this outcome" in body for body in _comments(world))
 
 
 async def test_the_sweep_of_the_server_raises_the_request(world, monkeypatch):

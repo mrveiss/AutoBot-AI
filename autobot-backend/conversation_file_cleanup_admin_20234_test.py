@@ -87,6 +87,15 @@ async def test_status_counts_the_files_whose_chat_is_gone(manager, request_for, 
     assert (status["gone_chat_files"], status["gone_chat_bytes"]) == (1, 5)
 
 
+async def test_status_keeps_its_figures_when_the_chats_cannot_be_looked_up(manager, request_for, monkeypatch):
+    req, _ = request_for
+    await _stuck_file(manager)
+    monkeypatch.setattr(admin, "gone_chat_files", AsyncMock(side_effect=PermissionError("folder")))
+    status = await admin.get_cleanup_status(req)
+    assert (status["stuck_cleanup_files"], status["pending_cleanup_files"]) == (1, 1)
+    assert (status["gone_chat_files"], status["gone_chat_bytes"]) == (None, None)
+
+
 async def test_reset_clears_the_count_audits_and_removes_no_bytes(manager, request_for):
     req, audit = request_for
     file_id = await _stuck_file(manager)

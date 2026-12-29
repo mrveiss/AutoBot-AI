@@ -10,7 +10,7 @@ without this module nothing showed it to anyone. Mounted at ``/api/conversation-
 shown by ``components/llc/StuckFileCleanupPanel.vue``.
 
 * ``GET /cleanup/status`` -- pending and stuck counts, bytes, the stuck list, and how many files belong to
-  chats that are gone (#24033). Read only.
+  chats that are gone (#24033; null when that cannot be looked up). Read only.
 * ``POST /cleanup/{file_id}/reset`` -- a person lets a stuck file be proposed again. It zeroes the
   refusal counter and audits who did it. It removes no bytes: the new proposal still needs an approval.
 """
@@ -46,12 +46,17 @@ def _manager(request: Request):
 async def get_cleanup_status(request: Request) -> Dict[str, Any]:
     """Deleted files whose bytes still await removal, those stuck after repeated refusals, and those of gone chats."""
     manager = _manager(request)
-    left = (await gone_chat_files(manager, lambda: get_chat_history_manager(request))).files
-    return {
-        **await cleanup_status(manager),
-        "gone_chat_files": len(left),
-        "gone_chat_bytes": sum(item["size"] for item in left),
-    }
+    return {**await cleanup_status(manager), **await _gone_chat_status(manager, request)}
+
+
+async def _gone_chat_status(manager, request: Request) -> Dict[str, int | None]:
+    """Count and size of the files of gone chats; None for both when they cannot be looked up, never zero."""
+    try:
+        left = (await gone_chat_files(manager, lambda: get_chat_history_manager(request))).files
+    except Exception as exc:  # the figures on deleted files are still to be had
+        logger.warning("The files of gone chats cannot be counted: %s", type(exc).__name__)
+        return {"gone_chat_files": None, "gone_chat_bytes": None}
+    return {"gone_chat_files": len(left), "gone_chat_bytes": sum(item["size"] for item in left)}
 
 
 @router.post("/{file_id}/reset")
