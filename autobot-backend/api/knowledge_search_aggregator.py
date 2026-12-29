@@ -49,7 +49,7 @@ from knowledge.graph_limits import GRAPH_MAX_OFFSET
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, is_quarantined_hash
 from knowledge.relations import relations_by_direction
 from knowledge.root_read import admin_read_audit
-from knowledge.search_filters import extract_user_context_from_request, filter_search_results_by_permission
+from knowledge.search_filters import filter_search_results_by_permission, request_user_context
 from knowledge.serving import is_servable
 from knowledge_factory import get_or_create_knowledge_base
 
@@ -335,7 +335,7 @@ async def search(req: Request, body: SearchRequest, current_user: Dict = Depends
     Returns results from all sources with source attribution (#620).
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-    user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+    user_id, user_org_id, user_group_ids = await request_user_context(current_user)
     async with admin_read_audit(current_user, user_id, "kb.multi_source_search") as is_admin:  # #19860
 
         result = {
@@ -461,7 +461,7 @@ async def get_llm_context(req: Request, body: ContextRequest, current_user: Dict
     2026-10-26: an admin is an ordinary caller here, with no visibility bypass.
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-    user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+    user_id, user_org_id, user_group_ids = await request_user_context(current_user)
 
     context_parts: List[str] = []
     citations: List[Dict] = []
@@ -815,7 +815,7 @@ async def get_multi_source_graph(req: Request, body: GraphRequest, current_user:
     - relations: List of edges with from, to, type, strength
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
-    user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
+    user_id, user_org_id, user_group_ids = await request_user_context(current_user)
     async with admin_read_audit(current_user, user_id, "kb.multi_source_graph") as is_admin:  # #19860
         nodes: List[Dict[str, Any]] = []
         edges: List[Dict[str, Any]] = []

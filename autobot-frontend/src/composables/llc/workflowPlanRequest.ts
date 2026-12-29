@@ -9,6 +9,7 @@
  */
 import type { paths } from '@/types/generated/api'
 import type { useApiClient } from '@/plugins/api'
+import { ownValue } from '@autobot/ui'
 
 type Client = ReturnType<typeof useApiClient>
 type Verb = 'get' | 'post' | 'put' | 'patch' | 'delete'
@@ -36,7 +37,7 @@ export type PlanResponse<P extends PlanPath, V extends Verb> = paths[P][V] exten
 
 /** Fills `{name}` placeholders of a declared path; every value is URL-encoded. */
 export function fillPath(template: string, params: Record<string, string>): string {
-  return template.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? ''))
+  return template.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(ownValue(params, name, '')))
 }
 
 export async function planRequest<P extends PlanPath, V extends Verb & keyof paths[P]>(

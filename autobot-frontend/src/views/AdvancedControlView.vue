@@ -406,7 +406,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, ownValue } from '@autobot/ui'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { formatUptime, createDateFormatter } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
@@ -521,7 +521,7 @@ const priorityBadgeClasses: Record<TakeoverPriority, string> = {
 }
 
 function priorityBadgeClass(priority: TakeoverPriority): string {
-  return priorityBadgeClasses[priority] ?? 'badge-bundle'
+  return ownValue(priorityBadgeClasses, priority, 'badge-bundle')
 }
 
 const statusBadgeClasses: Record<TakeoverStatus, string> = {
@@ -534,7 +534,7 @@ const statusBadgeClasses: Record<TakeoverStatus, string> = {
 }
 
 function statusBadgeClass(status: TakeoverStatus): string {
-  return statusBadgeClasses[status] ?? 'badge-bundle'
+  return ownValue(statusBadgeClasses, status, 'badge-bundle')
 }
 
 const systemStatusLabel = computed(() => {
@@ -574,7 +574,7 @@ const streamingStatusBadgeClasses: Record<StreamingSession['status'], string> = 
 }
 
 function streamingStatusBadgeClass(status: StreamingSession['status']): string {
-  return streamingStatusBadgeClasses[status] ?? 'badge-bundle'
+  return ownValue(streamingStatusBadgeClasses, status, 'badge-bundle')
 }
 
 const showCreateForm = ref(false)

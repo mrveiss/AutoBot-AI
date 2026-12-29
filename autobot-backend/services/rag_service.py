@@ -33,7 +33,7 @@ from services.rag_config import RAGConfig, get_rag_config
 from services.rag_derived_context import RAGDerivedContextMixin
 from services.rag_learning import RAGLearningMixin
 from services.rag_legs import RAGLegsMixin
-from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, one_place_ranked
+from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, one_place_ranked, resolve_reader
 from services.retrieval_contract import DEFAULT_PLAN, RetrievalPlan, finalize_hits, require_plan
 from services.session_adaptive_reranker import get_session_adaptive_reranker, session_adapted_weights
 from type_defs.common import Metadata
@@ -374,7 +374,7 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
 
         Every hit carries ``get_provenance(hit)``: bucket, leg, per-leg scores and final score.
         """
-        principal = require_kb_principal(principal)  # before any read (#16664)
+        principal = await resolve_reader(principal)  # before any read (#16664, #24137)
         plan = require_plan(plan)
         results, metrics = await self._search_under_plan(
             query,
