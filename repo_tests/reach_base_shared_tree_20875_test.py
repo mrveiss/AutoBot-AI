@@ -82,6 +82,14 @@ def test_the_tree_is_not_a_registered_worktree(cache: Path) -> None:
     assert tree.name not in _worktrees() and (tree / ".git").is_dir()
 
 
+def test_the_tree_holds_the_files_an_archive_leaves_out(cache: Path) -> None:
+    """#24307: ``export-ignore`` keeps a file out of an update, not out of the guards' comparison."""
+    tree = _reach_base.base_tree()
+    listed = _reach_base._git("ls-files", "--deleted", cwd=tree)
+    assert (listed.returncode, listed.stdout) == (0, "")
+    assert (tree / "autobot-backend/config/config.yaml").is_file()
+
+
 def test_a_second_call_for_the_same_commit_reuses_the_tree(cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     first = _reach_base.base_tree()
     monkeypatch.setattr(_reach_base, "_TREE", {})
