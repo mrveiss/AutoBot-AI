@@ -1462,7 +1462,7 @@ class MonitoringStatus(BaseModel):
     active: bool
     uptime_seconds: float
     collection_interval: float
-    hardware_acceleration: Dict[str, bool]
+    hardware_acceleration: Dict[str, bool]  # a kind whose detection failed is left out (#22160)
     metrics_collected: int
     alerts_count: int
 

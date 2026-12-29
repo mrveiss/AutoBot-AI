@@ -81,7 +81,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/vision/ScreenCaptureViewer.vue": 826,
     "autobot-frontend/src/components/vision/VideoProcessor.vue": 863,
     "autobot-frontend/src/components/visualizations/AgentActivityVisualization.vue": 909,
-    "autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue": 1874,
+    "autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue": 1867,
     "autobot-frontend/src/components/visualizations/WorkflowVisualization.vue": 1014,  # #16744: 1020 -> 1019
     "autobot-frontend/src/components/workflow/PhaseProgressionIndicator.vue": 618,
     "autobot-frontend/src/components/workflow/WorkflowCanvas.vue": 2849,  # #20682: -38 (CanvasDetachButton)
@@ -104,8 +104,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/composables/useVoiceConversation.ts": 936,
     "autobot-frontend/src/composables/useVoiceOutput.ts": 1089,
     "autobot-frontend/src/composables/useWorkflowBuilder.ts": 1269,  # #17677: 1293 -> 1292 -> 1284; #21033: -> 1278
-    "autobot-frontend/src/config/__tests__/ssot-config.spec.ts": 626,
-    "autobot-frontend/src/config/ssot-config.ts": 771,  # #22750 -31, #23392 -1
+    "autobot-frontend/src/config/ssot-config.ts": 765,  # #22750 -31, #23392 -1, #16258 -6
     "autobot-frontend/src/models/controllers/ChatController.ts": 1071,
     "autobot-frontend/src/models/repositories/ChatRepository.ts": 622,
     "autobot-frontend/src/models/repositories/KnowledgeRepository.ts": 861,

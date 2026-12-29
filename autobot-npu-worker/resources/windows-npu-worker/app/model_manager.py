@@ -221,6 +221,11 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
 
         return embedding.tolist()
 
+    @property
+    def selected_device(self) -> str | None:
+        """What the last loaded model runs on (NPU, GPU, DirectML, CUDA or CPU); None before one was loaded."""
+        return self._selected_device
+
     def get_device_info(self) -> Dict[str, Any]:
         """Get information about the selected device and available providers"""
         try:
