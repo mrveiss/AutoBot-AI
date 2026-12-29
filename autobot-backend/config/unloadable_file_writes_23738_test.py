@@ -403,6 +403,14 @@ def test_a_reload_while_the_cache_is_built_makes_the_next_read_rebuild_it(manage
     assert _Service.get_full_config()["ui"]["theme"] == "reloaded"
 
 
+def test_a_cache_built_while_the_manager_was_stale_serves_the_next_read(manager):
+    manager._sync_cache_timestamp = None  # as after its cache time: the build itself loads the files again
+
+    built = _Service.get_full_config()
+
+    assert _Service.get_full_config() is built
+
+
 def test_a_cache_built_from_the_defaults_is_not_saved_over_a_repaired_file(manager, tmp_path):
     """A read cached the defaults, the file was repaired, and another reader loaded it."""
     (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
