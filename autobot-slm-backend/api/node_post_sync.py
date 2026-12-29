@@ -20,10 +20,11 @@ mounted on those two in ``api/__init__.py``.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import uuid
 from dataclasses import dataclass, field
-from typing import Annotated, List
+from typing import Annotated, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -31,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api._post_sync_plan import _RESTART_LAST_UNITS, ordered_post_sync_plan
 from api._role_sync_runs import FINISHED, RUNNING, live_state, recorded_state, run_or_leave_running
+from api._tree_copies import CopyInProgress, copy_window
 from api.roles import PostSyncAction, _classify_post_sync
 from autobot_shared.async_compat import fire_and_forget
 from models.database import Node, NodeRole, Role, RoleStatus
@@ -49,6 +51,7 @@ from services.post_sync_plan_runner import (
 )
 from services.post_sync_recorder import RunContext
 from services.post_sync_timeouts import ROLE_SYNC_RESPONSE_WAIT_S
+from services.role_shared_sync import sync_targets
 from services.service_restart import wait_for_response_flush
 from services.sync_orchestrator import get_sync_orchestrator
 
@@ -111,11 +114,35 @@ async def _load_roles(names: List[str]) -> List[Role]:
         return list(result.scalars().all())
 
 
-async def _sync_role_files(orchestrator, node_id: str, role_names: List[str], commit: str):
+async def _nodes_here(host_id: str) -> List[str]:
+    """The nodes registered at this machine's address: several can share one machine (#15475)."""
+    from api.code_sync import _colocated_node_ids  # lazy: code_sync is its one home
+
+    return await _colocated_node_ids(host_id)
+
+
+async def _directories_here(node_id: str, host_id: str | None, role_names: List[str]) -> Dict[str, List[str]]:
+    """Role -> the directories its files go to, for a node that is the SLM's own machine; empty for another one."""
+    if host_id is None or (node_id != host_id and node_id not in await _nodes_here(host_id)):
+        return {}
+    roles = await _load_roles(role_names)
+    return {role.name: sync_targets(role.name, role.target_path) for role in roles if role.target_path}
+
+
+async def _sync_files_of(orchestrator, node_id: str, name: str, commit: str, directories: List[str] | None):
+    """File-sync one role; into *directories* of this machine only while no other copy uses them (#23746)."""
+    try:
+        async with copy_window(directories, f"the file sync of {name}") if directories else contextlib.nullcontext():
+            return await orchestrator.sync_role_files(node_id, name, commit)
+    except CopyInProgress as why:
+        return False, str(why), None
+
+
+async def _sync_role_files(orchestrator, node_id: str, role_names: List[str], commit: str, here: Dict[str, List[str]]):
     """File-sync each role; returns (per-role results, synced role names, connection of the node)."""
     results, synced, conn = [], [], None
     for name in role_names:
-        ok, msg, ctx = await orchestrator.sync_role_files(node_id, name, commit)
+        ok, msg, ctx = await _sync_files_of(orchestrator, node_id, name, commit, here.get(name))
         results.append({"role_name": name, "success": ok, "message": msg if not ok else "files synced"})
         if ok:
             synced.append(name)
@@ -134,7 +161,9 @@ async def sync_node_roles(
     """
     orchestrator = get_sync_orchestrator()
     outcome = NodeSyncOutcome(node_id)
-    outcome.roles, synced, conn = await _sync_role_files(orchestrator, node_id, role_names, commit)
+    outcome.roles, synced, conn = await _sync_role_files(
+        orchestrator, node_id, role_names, commit, await _directories_here(node_id, host_id, role_names)
+    )
     if not synced:
         return outcome
     plan = ordered_post_sync_plan(build_node_actions(await _load_roles(synced), restart))
