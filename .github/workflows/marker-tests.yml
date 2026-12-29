@@ -441,7 +441,8 @@ jobs:
       # or slow or ..."` legitimately matches nothing under `tools` or
       # `scripts`, but a root that collects nothing at all is never legitimate.
       # Roots are derived from this file, so a root added above is checked the
-      # moment it is added and none is listed twice.
+      # moment it is added and none is listed twice. Each command above gets a
+      # collection process of its own, as the two backends cannot share one.
       - name: Every named pytest root must collect something
         if: ${{ !cancelled() }}
         run: python pipeline-scripts/pytest_root_collection_floor.py
