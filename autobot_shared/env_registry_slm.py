@@ -513,6 +513,7 @@ register_env_var(
             "holds 443 (#18593, #20620)."
         ),
         component="slm",
+        range=(1, 65535),
     )
 )
 

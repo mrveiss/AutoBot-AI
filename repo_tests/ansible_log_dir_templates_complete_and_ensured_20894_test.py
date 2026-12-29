@@ -198,13 +198,32 @@ def _keys(path: Path) -> set[str]:
     return set(data) if isinstance(data, dict) else set()
 
 
-def _assigned(tasks: list[dict]) -> set[str]:
-    """Names a task file sets itself: set_fact keys, `register:`, task and play `vars:`, loop variables."""
+def _loaded_vars(task: dict, path: Path) -> set[str]:
+    """Names an `include_vars` task loads: the keys of its file, or the one name it puts them under.
+
+    Only a literal file name is followed, looked up as Ansible does: in the role's `vars/`, then beside the task
+    file. A templated name, or a file that is not there, defines nothing.
+    """
+    spec = _action(task, ("ansible.builtin.include_vars", "include_vars"))
+    name = spec.get("file") if isinstance(spec, dict) else spec
+    if not isinstance(name, str) or "{{" in name:
+        return set()
+    role = _role_of(path)
+    places = [role / "vars" / name] if role else []
+    found = next((p for p in (*places, path.parent / name) if p.is_file()), None)
+    if found is None:
+        return set()
+    return {str(spec["name"])} if isinstance(spec, dict) and "name" in spec else _keys(found)
+
+
+def _assigned(tasks: list[dict], path: Path) -> set[str]:
+    """Names the task file *path* sets itself: set_fact keys, `register:`, `vars:`, loop variables, loaded files."""
     names: set[str] = {"item"}
     for task in tasks:
         fact = _action(task, ("ansible.builtin.set_fact", "set_fact"))
         names |= {k for k in fact if k != "cacheable"} if isinstance(fact, dict) else set()
         names |= {task["register"]} if "register" in task else set()
+        names |= _loaded_vars(task, path)
         names |= set(task["vars"]) if isinstance(task.get("vars"), dict) else set()
         control = task.get("loop_control")
         names |= {control["loop_var"]} if isinstance(control, dict) and "loop_var" in control else set()
@@ -237,7 +256,7 @@ def _closure(path: Path) -> set[Path]:
 
 
 def _assigned_in(files: set[Path]) -> set[str]:
-    return set().union(*(_assigned(_tasks(f)) for f in files)) if files else set()
+    return set().union(*(_assigned(_tasks(f), f) for f in files)) if files else set()
 
 
 def _caller_names(file: Path, role: Path) -> set[str]:
@@ -258,7 +277,7 @@ def _caller_names(file: Path, role: Path) -> set[str]:
                 continue
             seen.add(caller.resolve())
             before = tasks[: hits[0]]
-            names |= _assigned(before)
+            names |= _assigned(before, caller)
             names |= _assigned_in({c for t in before if (x := _target(t, caller)) for c in _closure(x)})
             todo.append(caller.resolve())
     return names
@@ -394,6 +413,29 @@ def test_control_a_variable_defined_nowhere_is_reported_and_each_source_clears_i
     facts = "- set_fact:\n    known: 1\n    svc_app_log_dir: /l\n"
     _plant(base, {"roles/r/tasks/main.yml": facts + _RENDER.format(src="t.env.j2")})
     assert undefined_for(file, template) == set()
+
+
+def test_control_a_loaded_vars_file_defines_its_keys_and_a_missing_one_nothing(tmp_path: Path) -> None:
+    """Control: `include_vars` with a literal file, in the entry or in a file it includes (#19876)."""
+    base = tmp_path / _ANSIBLE
+    render, load = _RENDER.format(src="t.env.j2"), "- include_vars:\n    file: {}\n"
+    both = {"known", "svc_app_log_dir"}
+    _plant(
+        base,
+        {
+            "roles/r/templates/t.env.j2": _TEMPLATE,
+            "roles/r/tasks/main.yml": "- include_tasks: load.yml\n" + render,
+            "roles/r/tasks/load.yml": load.format("../../../_shared/vars/d.yml"),
+        },
+    )
+    file, template, _ = renderings(tmp_path)[0]
+    assert undefined_for(file, template) == both, "the file it names is not there"
+    _plant(base, {"_shared/vars/d.yml": "known: 1\nsvc_app_log_dir: /l\n"})
+    assert undefined_for(file, template) == set()
+    _plant(base, {"roles/r/tasks/load.yml": load.format('"{{ which }}.yml"')})
+    assert undefined_for(file, template) == both, "a templated name is not followed"
+    _plant(base, {"roles/r/tasks/load.yml": load.format("../../../_shared/vars/d.yml") + "    name: known\n"})
+    assert undefined_for(file, template) == {"svc_app_log_dir"}, "the keys are under the one name"
 
 
 def test_control_a_playbook_is_complete_only_through_its_vars_file(
