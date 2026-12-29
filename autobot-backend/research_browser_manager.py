@@ -239,9 +239,8 @@ class ResearchBrowserSession:
         if await is_public_url_async(url):
             return None
         logger.warning(
-            "research_browser_manager: navigation to %s blocked by SSRF guard "
-            "immediately before page.goto (#13018 mitigation -- narrows, does "
-            "not close, the Playwright DNS-rebind TOCTOU)",
+            "research_browser_manager: navigation to %s blocked by SSRF guard immediately before page.goto "
+            "(#13018 mitigation -- narrows, does not close, the Playwright DNS-rebind TOCTOU)",
             url_without_query(url),
         )
         return {
