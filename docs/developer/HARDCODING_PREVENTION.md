@@ -427,7 +427,7 @@ AUTOBOT_DEFAULT_LLM_MODEL=qwen3.5:9b
 **Step 1**: Add to `.env` file (never commit this file):
 
 ```bash
-AUTOBOT_API_BASE_URL=http://api.example.com
+AUTOBOT_CUSTOM_LLM_ENDPOINT=https://llm.example.com/v1
 AUTOBOT_API_KEY=sk-abc123...
 AUTOBOT_CUSTOM_SETTING=value
 ```
@@ -440,7 +440,7 @@ api_url = "http://api.example.com"
 
 # GOOD - Use SSOT config for standard values
 from autobot_shared.ssot_config import config
-backend_url = config.backend.url
+backend_url = config.backend_url
 
 # GOOD - Use os.getenv for custom values
 import os
@@ -451,7 +451,7 @@ api_key = os.getenv("AUTOBOT_API_KEY")  # NEVER hardcode secrets!
 
 ```bash
 # API Configuration
-AUTOBOT_API_BASE_URL=http://api.example.com
+AUTOBOT_CUSTOM_LLM_ENDPOINT=https://llm.example.com/v1
 AUTOBOT_API_KEY=your-api-key-here
 ```
 

@@ -75,14 +75,19 @@ def _ids(root: Path, blobs: dict[str, str]) -> dict[str, str]:
     return {path: revision_of(_git(root, "show", meta.split()[2]) or "") or "" for path, meta in blobs.items()}
 
 
-def _renames(root: Path, old: str, new: str) -> list[tuple[str, str]]:
-    """``(before, after)`` for each migration that *new* holds under another name than *old*, as a merge sees it."""
+def _renames(root: Path, old: str, new: str) -> list[tuple[str, str]] | None:
+    """``(before, after)`` for each migration that *new* holds under another name than *old*, as a merge sees it.
+
+    None if git cannot compare the two.
+    """
     listing = _git(root, "diff", "--find-renames", "--diff-filter=R", "--name-status", old, new, "--", _MIGRATIONS)
-    return [(before, after) for _, before, after in (line.split("\t") for line in (listing or "").splitlines())]
+    if listing is None:
+        return None
+    return [(before, after) for _, before, after in (line.split("\t") for line in listing.splitlines())]
 
 
 def merged_with_main(here: dict[str, str], root: Path, main: str = _MAIN) -> dict[str, str] | None:
-    """``{path: id}`` as a merge of ``main`` would leave it, from the ids *here*; None if history is short.
+    """``{path: id}`` as a merge of ``main`` would leave it, from the ids *here*; None if git cannot answer.
 
     What only ``main`` did to a migration since this branch left it holds: added, removed, renamed or renumbered. If
     both sides gave one file a new id, both ids are kept: git reports that conflict, and either may win.
@@ -93,8 +98,11 @@ def merged_with_main(here: dict[str, str], root: Path, main: str = _MAIN) -> dic
         return None
     assert on_main, f"{main} lists no migration: the path is wrong"
     old, new = _ids(root, dict(at_fork.items() - on_main.items())), _ids(root, dict(on_main.items() - at_fork.items()))
+    renames = _renames(root, fork.strip(), main)
+    if renames is None:
+        return None
     merged = dict(here)
-    for was, now in _renames(root, fork.strip(), main):
+    for was, now in renames:
         if was in merged and was in old and now in new and now not in merged:  # what this branch did to it moves along
             merged[now], old[now] = merged.pop(was), old.pop(was)
     for path in old.keys() | new.keys():
@@ -186,6 +194,17 @@ def test_what_main_did_since_the_fork_counts(tmp_path: Path, mine: dict, theirs:
     found = shared_ids(merged_with_main(here, tmp_path, "trunk"))
     short = {name: [path.replace(f"{_MIGRATIONS}/", "").replace(".py", "") for path in found[name]] for name in found}
     assert short == shared
+
+
+def test_a_failed_comparison_is_no_answer_and_not_no_renames(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read as "no renames", it would report the renamed file of the case above as a clash (#24231 review)."""
+    make_repo(tmp_path, default_branch="trunk")
+    _commit(tmp_path, a="1_1")
+    here = _ids(tmp_path, _blobs_at(tmp_path, "HEAD"))
+    assert merged_with_main(here, tmp_path, "trunk") == here
+    answer = _git
+    monkeypatch.setitem(globals(), "_git", lambda root, *args: None if args[0] == "diff" else answer(root, *args))
+    assert merged_with_main(here, tmp_path, "trunk") is None
 
 
 def test_a_history_without_main_gives_no_answer(tmp_path: Path) -> None:

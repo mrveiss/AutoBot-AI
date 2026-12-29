@@ -37,12 +37,13 @@ _MIN_REGISTERED = 10  # bootstrap registers 12 today; far fewer means discovery 
 
 
 def _registered_classes(source: str) -> list[type]:
-    """Provider classes the bootstrap source imports from ``llm_shared.providers.*``."""
+    """Provider classes the bootstrap source imports from ``llm_shared.providers.*``; its functions are left out."""
     classes: list[type] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(_PROVIDERS_PREFIX):
             module = importlib.import_module(node.module)
-            classes += [getattr(module, alias.name) for alias in node.names]
+            imported = [getattr(module, alias.name) for alias in node.names]
+            classes += [item for item in imported if isinstance(item, type)]
     return classes
 
 

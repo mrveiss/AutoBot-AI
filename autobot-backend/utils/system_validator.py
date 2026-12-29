@@ -852,7 +852,7 @@ class SystemValidator:
                     f"{service_name} service port inaccessible: {host}:{port}",
                 )
 
-    async def _init_hybrid_search_kb(self, component: str):
+    async def _init_hybrid_search_kb(self, component: str) -> Any | None:
         """
         Initialize the knowledge base whose hybrid-mode search is the hybrid search.
 

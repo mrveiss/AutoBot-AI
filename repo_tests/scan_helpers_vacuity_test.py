@@ -501,8 +501,8 @@ def test_nosec_format_does_not_pass_when_git_exits_nonzero(monkeypatch: pytest.M
 
     class _Failed:
         returncode = 128
-        stdout = ""
-        stderr = "fatal: not a git repository"
+        stdout = b""
+        stderr = b"fatal: not a git repository"
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Failed())
 
@@ -514,8 +514,8 @@ def test_script_exec_bits_does_not_pass_when_git_exits_nonzero(monkeypatch: pyte
 
     class _Failed:
         returncode = 128
-        stdout = ""
-        stderr = "fatal: not a git repository"
+        stdout = b""
+        stderr = b"fatal: not a git repository"
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Failed())
 

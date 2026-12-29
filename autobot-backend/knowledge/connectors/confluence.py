@@ -158,7 +158,7 @@ class ConfluenceConnector(AtlassianConnector):
             pages = await self._list_pages(space_key)
             for page in pages:
                 page_id = page.get("id", "")
-                change = await self._classify_change(page_id, since)
+                change = await self._classify_change(page_id, page.get("version", {}).get("when", ""), since)
                 if change:
                     changes.append(change)
         return changes
@@ -193,14 +193,15 @@ class ConfluenceConnector(AtlassianConnector):
             start += self._page_size
         return pages
 
-    async def _classify_change(self, page_id: str, since: Optional[datetime]) -> Optional[ChangeInfo]:
-        """Return ChangeInfo when the page is new or has a newer version than stored."""
+    async def _classify_change(self, page_id: str, listed: str, since: Optional[datetime]) -> Optional[ChangeInfo]:
+        """Return ChangeInfo when the page is new or has a newer version than stored; *listed* is the list's."""
         if since is None:
             return ChangeInfo(
                 source_id=_build_source_id(self.config.connector_id, page_id),
                 change_type="added",
                 timestamp=now_utc(),
                 details={"page_id": page_id},
+                version=listed,
             )
 
         result = await self._get("/rest/api/content/%s?expand=version" % page_id)
@@ -211,12 +212,12 @@ class ConfluenceConnector(AtlassianConnector):
         stored = await self._load_ts(page_id)
         if stored is None or version_when > stored:
             change_type = "added" if stored is None else "modified"
-            await self._store_ts(page_id, version_when)
             return ChangeInfo(
                 source_id=_build_source_id(self.config.connector_id, page_id),
                 change_type=change_type,
                 timestamp=now_utc(),
                 details={"page_id": page_id, "version_when": version_when},
+                version=version_when,
             )
         return None
 

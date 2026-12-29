@@ -238,15 +238,14 @@ def _ls_files(repo_root: Path, git_args: Sequence[str], described: str) -> List[
     result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
         ["git", "ls-files", "-z", *git_args],  # NUL-separated: every name comes back as it is, never quoted
         cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
+        capture_output=True,  # as bytes: text mode turns a carriage return in a name into a newline
         check=False,
         env=scrubbed_git_env(),
     )
     if result.returncode != 0:
-        raise GitEnumerationFailed(f"git ls-files {described} failed in {repo_root}: {result.stderr.strip()}")
-    entries = [entry for entry in result.stdout.split("\0") if entry]
+        reason = result.stderr.decode("utf-8", "replace").strip()
+        raise GitEnumerationFailed(f"git ls-files {described} failed in {repo_root}: {reason}")
+    entries = [entry for entry in result.stdout.decode("utf-8", "surrogateescape").split("\0") if entry]
     if not entries:
         raise EmptyEnumeration(
             f"git ls-files {described} listed nothing in {repo_root} — refusing to "

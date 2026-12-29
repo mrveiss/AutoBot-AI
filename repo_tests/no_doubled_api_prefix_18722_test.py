@@ -112,6 +112,7 @@ def _inside(node: ast.FunctionDef | ast.AsyncFunctionDef, outer: dict[str, set[s
     }
 
 
+# scope-walk: enters every function too, and hands each call the names as they stand at its place
 def _calls_with_names(tree: ast.AST) -> Iterator[tuple[ast.Call, set[str], set[str]]]:
     """Every call with the names that are a router and the names that are the app where it stands.
 

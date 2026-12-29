@@ -202,7 +202,7 @@ def dump_slm_openapi(out_path: str, include_websocket_paths: bool = True) -> int
     except Exception as e:  # noqa: BLE001
         print(f"[dump-slm-openapi] FAILED to build app: {e}", file=sys.stderr)
         return 1
-    out.write_text(json.dumps(spec, indent=1))
+    out.write_text(json.dumps(spec, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
     print(
         f"[dump-slm-openapi] wrote {len(spec.get('paths', {}))} paths "
         f"(+{len(spec.get('x-websocket-paths', []))} websocket) to {out}"
