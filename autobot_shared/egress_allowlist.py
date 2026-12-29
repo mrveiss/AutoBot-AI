@@ -357,7 +357,15 @@ async def _provider_origins() -> frozenset[str]:
 
 
 async def internal_origins() -> frozenset[str]:
-    """Static SSOT origins plus the (TTL-cached) provider origins."""
+    """Static SSOT origins plus the (TTL-cached) provider origins.
+
+    What a package added counts by its state, which another process may have changed: it is read again first, as
+    before a hook runs (#23844). The synchronous snapshots use the state last read.
+    """
+    if _entry_owners:
+        from autobot_shared.plugin_sdk.hooks import refresh_plugin_activity  # noqa: PLC0415  (as in _in_force)
+
+        await refresh_plugin_activity()
     return static_internal_origins() | await _provider_origins()
 
 

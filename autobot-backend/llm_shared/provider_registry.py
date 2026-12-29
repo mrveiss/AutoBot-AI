@@ -373,13 +373,13 @@ class ProviderRegistry(ProviderOwnership, NpuPipelineDispatch, CredentialGatedRe
         selection = await self._candidate_selection(provider_name, conversation_id, None)
         run_ctx = get_run_credentials()
         degradation = get_degradation_store()
-        return [
-            self._providers[name]
+        asked = [
+            name
             for name in only_allowed(selection.candidates)
-            if name in self._providers
-            and not (run_ctx and run_ctx.get_credentials(name))
-            and not await degradation.needs_reauth(name, model_name)
+            if not (run_ctx and run_ctx.get_credentials(name)) and not await degradation.needs_reauth(name, model_name)
         ]
+        # A package may have been disabled or unloaded during those awaits.
+        return [provider for name in self._offered(asked) if (provider := self._providers.get(name)) is not None]
 
     async def get_provider_for_request(
         self,

@@ -8,6 +8,7 @@ Two kinds of reason. What the files on disk decide (an invalid manifest, an unsu
 a name nothing provides) and what an operator or this process decides (a parent that is disabled or not loaded).
 """
 
+import asyncio
 from typing import Any, Callable, Collection, Dict, List, Mapping, NoReturn, Tuple
 
 from fastapi import HTTPException, status
@@ -202,7 +203,8 @@ async def discovery_listing(loader: PluginLoader, store: Any) -> PluginDiscoverR
             logger.warning("Plugin enable state unreadable; shared claims are not judged: %r", exc)
             reasons.update(dict.fromkeys(shared, _CLAIM_UNCHECKED))
     reasons.update(refused)
-    reasons.update(connections.refusals())  # packages that only fill connection points (#23844)
+    # packages that only fill connection points (#23844); the first read walks the source tree
+    reasons.update(await asyncio.to_thread(connections.refusals))
     return PluginDiscoverResponse(
         discovered=[manifest.model_dump(mode="json") for manifest in manifests],
         count=len(manifests),

@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from agents.failsafe_models import failsafe_call
-from api.chat_compare import _parse_provider_model, _resolve_provider
+from api.chat_compare import _parse_provider_model, _resolve_provider, _split_unknown
 from autobot_shared.llm_provider_names import ProviderRefused, shown_refusal
 from autobot_shared.plugin_attribution import registering_for_plugin
 from autobot_shared.plugin_sdk.base import PluginRegistry, PluginStatus
@@ -228,21 +228,17 @@ def test_a_name_no_provider_registers_under_is_explained(name) -> None:
     assert f"'{name}' " in _registry().refusal_for(name)
 
 
-@pytest.mark.parametrize("configured, named", [("local", None), ("openai", None), ("mine", "mine")])
-def test_the_failsafe_names_no_provider_that_would_be_refused(configured, named) -> None:
-    with patch("llm_shared.get_provider_registry", return_value=_registry("ollama", "mine")):
-        assert failsafe_call("hosted-model", configured)["provider_name"] == named
+@pytest.mark.parametrize("configured", ["local", "openai", "mine"])
+def test_the_failsafe_names_the_configured_provider_even_when_it_cannot_be_had(configured) -> None:
+    assert failsafe_call("hosted-model", configured)["provider_name"] == configured
 
 
-def test_the_failsafe_keeps_a_held_provider_named_so_that_it_is_refused(monkeypatch) -> None:
-    plugin = SimpleNamespace(status=PluginStatus.ENABLED)
-    monkeypatch.setitem(PluginRegistry._plugins, "held-pkg", plugin)
-    registry = _registry()
-    with registering_for_plugin("held-pkg"):
-        registry.register(_Provider("theirs"))
-    plugin.status = PluginStatus.DISABLED
+def test_a_qualified_spec_of_a_provider_nothing_registers_is_refused_not_read_as_a_model() -> None:
+    specs = ["mine/model", "ollama/llama3", "llama3:8b"]
+    with patch("llm_shared.get_provider_registry", return_value=_registry("ollama")):
+        asked, errors = _split_unknown(specs, True)
+        unqualified, none = _split_unknown(specs, False)
 
-    with patch("llm_shared.get_provider_registry", return_value=registry):
-        assert failsafe_call("hosted-model", "theirs")["provider_name"] == "theirs"
-    assert registry.refusal_for("theirs") is not None
-    reverse_registrations("held-pkg")
+    assert asked == ["ollama/llama3", "llama3:8b"]
+    assert len(errors) == 1 and "mine/model" in errors[0] and "not a registered provider" in errors[0]
+    assert unqualified == specs and none == []

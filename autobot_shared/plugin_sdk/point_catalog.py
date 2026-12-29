@@ -45,7 +45,8 @@ SECURITY_AGENT_NOT_FOUND = "security.agent_not_found"
 #: ``async (session, org_id, actor_user_id)`` before an organization is deleted, in the same transaction. It raises
 #: ``OrganizationDeletionRefusedError`` to forbid it.
 ORGANIZATION_DELETION = "organization.deletion"
-#: Who may read a code source, and the per-codebase nodes of the knowledge graph.
+#: Who may read a code source (``async (source_id, user)``: returns None when they may, raises to refuse; any
+#: other return grants nothing), and the per-codebase nodes of the knowledge graph.
 KNOWLEDGE_SOURCE_ACCESS = "knowledge.source_access"
 KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"
 KNOWLEDGE_CODE_NODES = "knowledge.graph_code_nodes"

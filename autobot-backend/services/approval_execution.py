@@ -72,6 +72,14 @@ class ActionRefused(ValueError):
     """
 
 
+class ActionUnavailable(ActionRefused):
+    """An approval nothing here may run: it stays pending, and rejecting it stays possible (#23844)."""
+
+    @property
+    def public_detail(self) -> str:
+        return str(self)
+
+
 PostApprovalAction = Callable[["Approval", "AsyncSession"], Awaitable[None]]
 DecisionReview = Callable[["Approval", "AsyncSession"], Awaitable[bool]]
 
@@ -117,9 +125,15 @@ _ADMIN_ONLY: set[str] = set()
 
 #: ``("action" | "resume", name)`` -> the package that registered it (#23844). It outlives the package: the name stays
 #: that package's, and an approval naming it stays frozen, until the base registers the name itself.
-#: This, and the limits it stands for, last for the process: one that never loaded the package has none of them.
+#: This, and the limits it stands for, last for the process: one that never loaded the package has none of them,
+#: so it approves nothing of that package's (:func:`unapprovable_reason`).
 _PACKAGE_OWNERS: dict[tuple[str, str], str] = {}
 _PACKAGE_NOT_ENABLED = "the package that registered it is not enabled"
+_NOT_APPROVABLE_NOT_LOADED = (
+    "nothing loaded here handles this action, so it cannot be approved: load the package that proposes it, "
+    "or reject the request"
+)
+_NOT_APPROVABLE_NOT_ENABLED = f"{_PACKAGE_NOT_ENABLED}, so it cannot be approved: enable it, or reject the request"
 
 
 def _claim_name(kind: str, name: str, *, taken: bool) -> None:
@@ -152,7 +166,7 @@ def _remove_package_handlers(owner: str) -> None:
 async def _package_off(kind: str, name: str) -> bool:
     """Whether *name* was registered by a package that is not enabled now, so its handler does not run (#23844).
 
-    Its decider check in ``_DECISION_REVIEWS`` runs all the same: that one only restricts.
+    Such an action cannot be approved either, so its decider check does not run (:func:`unapprovable_reason`).
     """
     if (kind, name) not in _PACKAGE_OWNERS:
         return False
@@ -172,14 +186,29 @@ async def add_system_comment(approval: "Approval", session: "AsyncSession", body
     await session.commit()
 
 
+async def unapprovable_reason(action: object) -> str | None:
+    """Why an approval naming *action* cannot be approved here, or None; one naming no action can (#23844).
+
+    Who may approve is known only from the loaded registration: without it, nobody does.
+    """
+    if not isinstance(action, str) or not action:
+        return None
+    if action not in _REGISTRY:
+        return _NOT_APPROVABLE_NOT_LOADED
+    return _NOT_APPROVABLE_NOT_ENABLED if await _package_off("action", action) else None
+
+
 async def review_decision(approval: "Approval", session: "AsyncSession", decider: "uuid.UUID | None") -> bool:
     """Run the action's decider check before the decision commits; True for a flagged self-approval.
 
     A refusal raises, and the caller rolls back so the approval stays pending for someone who may decide it.
-    An approval naming no reviewed action passes unflagged.
+    An approval naming no reviewed action passes unflagged; one naming an action that is not loaded or whose
+    package is not enabled is refused (:class:`ActionUnavailable`).
     """
     set_verified_decider(approval, decider)
     action = (approval.context or {}).get("action")
+    if reason := await unapprovable_reason(action):
+        raise ActionUnavailable(reason)
     review = _DECISION_REVIEWS.get(action) if isinstance(action, str) else None
     return await review(approval, session) if review is not None else False
 

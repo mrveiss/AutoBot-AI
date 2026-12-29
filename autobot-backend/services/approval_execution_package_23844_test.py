@@ -165,3 +165,35 @@ async def test_no_handler_of_a_disabled_package_runs_and_that_is_recorded(packag
     package.status = PluginStatus.ENABLED
     assert await decide() == (ae.OUTCOME_DONE, None)
     assert len(ran) == 3
+
+
+@pytest.mark.asyncio
+async def test_an_action_that_is_not_loaded_cannot_be_approved():
+    """As after a restart without the package: neither its limits nor its review are known."""
+    approval = SimpleNamespace(id=uuid.uuid4(), context={"action": ACTION})
+
+    with pytest.raises(ae.ActionUnavailable) as refused:
+        await ae.review_decision(approval, None, uuid.uuid4())
+
+    assert "cannot be approved" in refused.value.public_detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unloaded", [False, True])
+async def test_the_review_of_a_stopped_package_does_not_run_and_the_approval_is_refused(package, unloaded):
+    ran = []
+
+    async def review(approval, session):
+        ran.append(approval)
+        return False
+
+    _register(PACKAGE, review=review)
+    if unloaded:
+        reverse_recorded(PACKAGE)
+    else:
+        package.status = PluginStatus.DISABLED
+
+    with pytest.raises(ae.ActionUnavailable):
+        await ae.review_decision(SimpleNamespace(id=uuid.uuid4(), context={"action": ACTION}), None, uuid.uuid4())
+
+    assert ran == []

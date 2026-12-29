@@ -82,6 +82,33 @@ def _parse_provider_model(spec: str) -> tuple[str, str]:
     return "", spec.strip()
 
 
+def _split_unknown(specs: List[str], qualified: bool) -> tuple[List[str], List[str]]:
+    """``(specs to ask, error events)``. From a caller that sends ``provider/model``, a spec whose provider is not
+    one is refused here: read as a model's name it would go to the default provider (#23844)."""
+    from llm_shared import get_provider_registry
+
+    registry = get_provider_registry()
+    asked, errors = [], []
+    for spec in specs:
+        head, slash, _ = spec.strip().partition("/")
+        unnamed = qualified and slash and head.strip() and not _parse_provider_model(spec)[0]
+        why = registry.refusal_for(head.strip()) if unnamed else None
+        if why:
+            errors.append(_sse({"model": spec, "error": str(why), "done": True}))
+        else:
+            asked.append(spec)
+    return asked, errors
+
+
+async def _after(events: List[str], stream: AsyncIterator[str]) -> AsyncIterator[str]:
+    """*events*, then *stream*, which is closed with this one."""
+    async with aclosing(stream):
+        for event in events:
+            yield event
+        async for item in stream:
+            yield item
+
+
 def _build_compare_request(model_spec: str, messages: List[Dict], user_id: str | None):
     """The streaming chat request for one model of a comparison, with its spend attribution (#16924)."""
     from llm_shared.models import LLMRequest
@@ -254,11 +281,12 @@ async def compare_models(
     # Before the SSE headers go out: a refusal is a 402, not a 200 stream of per-model errors (#16845).
     await enforce_chat_budget(user_id, str(current_user.get("org_id") or ""))
 
+    asked, refused = _split_unknown(body.models, body.provider_qualified)
     return StreamingResponse(
         # #19241: each fanned-out call prefers this user's own signed-in provider token, for this response only.
         stream_with_llm_principal(
             (user_id or "", str(current_user.get("org_id") or "")),
-            _fan_out_stream(body.models, messages, user_id),
+            _after(refused, _fan_out_stream(asked, messages, user_id)),
         ),
         media_type="text/event-stream",
         headers={

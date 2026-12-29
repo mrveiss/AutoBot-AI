@@ -11,6 +11,7 @@ import pytest
 from autobot_shared import egress_allowlist as al
 from autobot_shared.plugin_attribution import registering_for_plugin, reverse_recorded
 from autobot_shared.plugin_sdk.base import PluginRegistry, PluginStatus
+from autobot_shared.plugin_sdk.hooks import set_activity_refresher
 
 BASE = "http://10.0.0.5:11434"
 ADDED = "http://10.0.0.6:11434"
@@ -135,3 +136,22 @@ def test_a_source_the_base_adds_after_a_package_is_the_bases(package):
     reverse_recorded(PACKAGE)
 
     assert BASE in al.static_internal_origins()
+
+
+@pytest.mark.asyncio
+async def test_a_disable_made_elsewhere_is_read_before_the_origins_are_answered(package):
+    async def provider():
+        return [ADDED]
+
+    async def disabled_by_another_process():
+        package.status = PluginStatus.DISABLED
+
+    with registering_for_plugin(PACKAGE):
+        al.register_internal_origin_provider(provider)
+    assert ADDED in await al.internal_origins()
+
+    set_activity_refresher(disabled_by_another_process)
+    try:
+        assert ADDED not in await al.internal_origins()
+    finally:
+        set_activity_refresher(None)

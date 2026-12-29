@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from autobot_shared.plugin_sdk import PluginLoader
-from autobot_shared.plugin_sdk.hooks import HookRegistry
+from autobot_shared.plugin_sdk.hooks import HOOK_REGISTRY, HookRegistry
 from autobot_shared.plugin_sdk.point_catalog import (
     CHAT_TOOL,
     CONTRACTS,
@@ -107,3 +107,34 @@ def _subscriptions(plugin_name: str) -> list:
         for entry in entries
         if entry["plugin_name"] == plugin_name
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["logger-plugin", "kb-event-plugin"])
+async def test_the_shipped_plugin_event_subscriptions_run_when_their_hook_is_dispatched(name, monkeypatch) -> None:
+    loader, plugin = await _started(name)
+    monkeypatch.setattr(plugin, "_sink_enabled", False, raising=False)  # the logger plugin writes no file here
+    ran: list = []
+    try:
+        registry = HookRegistry()
+        own = [(h, e) for h, entries in registry._hooks.items() for e in entries if e["plugin_name"] == name]
+        for hook, entry in own:
+            monkeypatch.setitem(entry, "callback", _recording(hook, entry["callback"], ran))
+        for hook in {h for h, _entry in own}:
+            values = {param: "planted" for param in HOOK_REGISTRY[hook].params}
+            await registry.call_hook(hook, **values)
+
+        assert own and sorted(ran) == sorted(hook for hook, _entry in own)
+    finally:
+        monkeypatch.undo()
+        await loader.unload_plugin(name)
+
+
+def _recording(hook: str, callback, ran: list):
+    """*callback*, noting *hook* once it has run through without raising."""
+
+    async def call(**kwargs):
+        await callback(**kwargs)
+        ran.append(hook)
+
+    return call

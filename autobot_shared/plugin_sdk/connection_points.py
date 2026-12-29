@@ -10,7 +10,8 @@ manifests are read on the first lookup in whichever process asks (API, worker, s
 wired at startup and no import order matters. A declaration may name only modules inside its own package, and
 counts only when every directory from the source root down to that package is a Python package. Directories
 that hold data rather than code are never looked in, and a symlinked directory is never read from. A package
-written for a contract version this base does not serve fills nothing, and :meth:`refusals` says why.
+written for a contract version this base does not serve, or with any declaration that is refused, fills none of
+its points, and :meth:`refusals` says why.
 
 Two ways a point can be empty, and a caller that guards something must refuse in both:
 
@@ -27,6 +28,7 @@ import importlib
 import json
 import os
 import stat
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -57,6 +59,7 @@ class ConnectionPoints:
         self._targets: dict[str, str] | None = None
         self._unreadable = False
         self._refusals: dict[str, str] = {}
+        self._lock = threading.Lock()  # the first read may be on a worker thread
 
     def refusals(self) -> dict[str, str]:
         """``{package: why}`` for every declaration that was read and is not honoured."""
@@ -94,14 +97,15 @@ class ConnectionPoints:
         return found
 
     def _load(self) -> dict[str, str]:
-        if self._targets is None:
-            targets: dict[str, str] = {}
-            self._refusals = {}
-            read = [self._read(path, targets) for path in self._declaration_files(self._root, depth=2)]
-            packages = [package for package in read if package]
-            self._targets = targets
-            logger.info("Connection point declarations read from %s: %s", packages, sorted(targets))
-        return self._targets
+        with self._lock:
+            if self._targets is None:
+                targets: dict[str, str] = {}
+                self._refusals = {}
+                read = [self._read(path, targets) for path in self._declaration_files(self._root, depth=2)]
+                packages = [package for package in read if package]
+                self._targets = targets
+                logger.info("Connection point declarations read from %s: %s", packages, sorted(targets))
+            return self._targets
 
     def _declaration_files(self, directory: Path, *, depth: int) -> Iterator[Path]:
         """The declaration files of the packages at most *depth* levels below *directory*."""
@@ -191,14 +195,24 @@ class ConnectionPoints:
             self._refusals[package] = "has an invalid plugin.json"
             targets.update(dict.fromkeys(provided, _REFUSED))
             return package
+        refusal = _package_refusal(manifest, package, targets)
+        if refusal:
+            logger.error("Package %s fills no connection point: it %s", manifest.name, refusal)
+            self._refusals[manifest.name] = refusal
         for point, entry in manifest.provides.items():
-            refusal = base_version_refusal(manifest.base_version) or _contract_refusal(point, entry.contract)
-            refusal = refusal or _declaration_refusal(point, entry.target, package, taken=point in targets)
-            if refusal:
-                logger.error("Connection point %s refused for %s: it %s", point, manifest.name, refusal)
-                self._refusals[manifest.name] = refusal
             targets[point] = _REFUSED if refusal else entry.target
         return package
+
+
+def _package_refusal(manifest: PluginManifest, package: str, targets: dict[str, str]) -> str | None:
+    """Why *package* fills none of its points: the first reason any one of its declarations is refused."""
+    base = base_version_refusal(manifest.base_version)
+    for point, entry in manifest.provides.items():
+        refusal = base or _contract_refusal(point, entry.contract)
+        refusal = refusal or _declaration_refusal(point, entry.target, package, taken=point in targets)
+        if refusal:
+            return refusal
+    return None
 
 
 def _contract_refusal(point: str, wanted: str) -> str | None:

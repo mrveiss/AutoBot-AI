@@ -244,3 +244,16 @@ def test_a_refused_target_is_not_repeated_in_the_reason(tmp_path) -> None:
     reason = ConnectionPoints(tmp_path).refusals()[PACKAGE]
 
     assert POINT in reason and "somewhere.private" not in reason
+
+
+def test_one_refused_declaration_closes_every_point_of_its_package(tmp_path, monkeypatch) -> None:
+    targets = {"company.member_check": f"{PACKAGE}:VALUE", "chat.tool_dispatch": f"{PACKAGE}:VALUE"}
+    manifest = _manifest(PACKAGE, targets)
+    manifest["provides"]["company.member_check"]["contract"] = "2.0"
+    _package(tmp_path, json.dumps(manifest))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    points = ConnectionPoints(tmp_path)
+
+    assert points.declared("chat.tool_dispatch")
+    assert points.provider("chat.tool_dispatch") is None
+    assert "company.member_check" in points.refusals()[PACKAGE]
