@@ -183,12 +183,19 @@ jobs:
         if: steps.check.outputs.release_needed == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}  # via env, never interpolated into the script
+          # The asset "Create GitHub Release" attaches below.
+          FULL_NOTES_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.check.outputs.version }}/CHANGELOG-${{ steps.check.outputs.version }}.md
         run: |
+          # #18538: GitHub cuts a long page text, so the script writes a bounded one (breaking
+          # changes and Security first) that links to the full file, published as an asset:
+          # the tag is made on the commit BEFORE the changelog, so no file at the tag has it.
           python3 scripts/compile_changelog.py \
             --version "${VERSION}" \
-            --cliff-notes RELEASE_NOTES.md
-          # Use the compiled per-version file as the GitHub Release body
-          cp "changelog/${VERSION}.md" RELEASE_NOTES.md
+            --cliff-notes RELEASE_NOTES.md \
+            --release-body RELEASE_NOTES.md \
+            --full-notes-url "${FULL_NOTES_URL}"
+          mkdir -p dist
+          cp "changelog/${VERSION}.md" "dist/CHANGELOG-${VERSION}.md"
 
       # #18958: orhun/git-cliff-action always exports the generated changelog as the step
       # output `content`; for the FULL history that exceeds the Actions object-size limit
@@ -354,6 +361,7 @@ jobs:
           # #18666: the pinned installer, its checksum and its signature.
           # The signature exists only when the key is real (signkey); list it only then.
           files: |
+            dist/CHANGELOG-${{ steps.check.outputs.version }}.md
             dist/install.sh
             dist/install.sh.sha256
             ${{ steps.signkey.outputs.real == 'true' && 'dist/install.sh.sig' || '' }}
