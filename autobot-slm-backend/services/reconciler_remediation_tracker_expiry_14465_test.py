@@ -293,7 +293,9 @@ class _CountingAsyncReturns(_AsyncReturns):
 
 
 def _degraded_node() -> SimpleNamespace:
-    return SimpleNamespace(node_id="node-14465", hostname="node-14465", ansible_target="node-14465")
+    return SimpleNamespace(
+        node_id="node-14465", hostname="node-14465", ansible_target="node-14465", ip_address="node.example.test"
+    )
 
 
 def test_a_node_whose_restart_never_gets_a_heartbeat_accepted_reaches_max_attempts():
@@ -522,9 +524,7 @@ def test_ordinary_heartbeat_processing_never_touches_the_remediation_tracker():
     cannot reach into remediation state.
     """
     node = SimpleNamespace(
-        node_id="node-14465",
-        hostname="node-14465",
-        ansible_target="node-14465",
+        **vars(_degraded_node()),
         status=reconciler.NodeStatus.DEGRADED.value,
         cpu_percent=0.0,
         memory_percent=0.0,

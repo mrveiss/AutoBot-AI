@@ -71,7 +71,9 @@ def clock(monkeypatch) -> _Clock:
 
 
 def _dead_node(node_id: str) -> SimpleNamespace:
-    return SimpleNamespace(node_id=node_id, hostname=node_id, ansible_target=node_id, status="degraded")
+    return SimpleNamespace(
+        node_id=node_id, hostname=node_id, ansible_target=node_id, ip_address="node.example.test", status="degraded"
+    )
 
 
 def _service(clock: _Clock) -> tuple:
@@ -80,7 +82,7 @@ def _service(clock: _Clock) -> tuple:
     service._is_remediation_suppressed = AsyncMock(return_value=False)
     restarted: list[str] = []
 
-    async def _restart(target, unit, timeout_s):
+    async def _restart(target, unit, timeout_s, address):
         restarted.append(target if unit == "slm-agent" else unit)
         clock.advance(timeout_s)
         return True, None
@@ -117,7 +119,9 @@ def test_a_pass_over_dead_nodes_ends_within_the_bound(clock, monkeypatch, count)
 def test_a_pass_over_failed_services_ends_within_the_bound(clock, monkeypatch):
     service, restarted = _service(clock)
     rows = [SimpleNamespace(node_id="n0", service_name=f"autobot-{i}", extra_data=None) for i in range(20)]
-    node = SimpleNamespace(node_id="n0", hostname="n0", ansible_target="n0", status="online")
+    node = SimpleNamespace(
+        node_id="n0", hostname="n0", ansible_target="n0", ip_address="node.example.test", status="online"
+    )
 
     _run(monkeypatch, service._remediate_failed_services, [[_ON], rows, *[[node]] * len(rows)])
 
@@ -195,10 +199,10 @@ def test_a_node_whose_attempt_raises_gives_up_its_place(clock, monkeypatch):
     service, restarted = _service(clock)
     works = service._restart_service_via_ansible
 
-    async def _raises_for_the_first(target, unit, timeout_s):
+    async def _raises_for_the_first(target, unit, timeout_s, address):
         if target == "bad":
             raise RuntimeError("simulated")
-        return await works(target, unit, timeout_s)
+        return await works(target, unit, timeout_s, address)
 
     service._restart_service_via_ansible = _raises_for_the_first
     nodes = [_dead_node("bad"), _dead_node("good")]

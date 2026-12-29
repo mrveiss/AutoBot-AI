@@ -85,12 +85,21 @@
       />
     </div>
 
-    <ChatFileEditorDialog v-model:open="showCreateDialog" mode="create" @submit="handleCreateFile" />
+    <ChatFileEditorDialog
+      :open="showCreateDialog"
+      mode="create"
+      :error="createRefusal"
+      :saving="creating"
+      @update:open="closeCreate"
+      @submit="handleCreateFile"
+    />
     <ChatFileEditorDialog
       :open="editingFileId !== null"
       mode="edit"
       :filename="editingFileName"
       :content="editingContent"
+      :error="editRefusal"
+      :saving="savingEdit"
       @update:open="closeEdit"
       @submit="handleSaveEdit"
     />
@@ -147,10 +156,45 @@ async function handleBulkDelete(): Promise<void> {
   }
 }
 
+/**
+ * The saves of one dialog. Only a save that the server made closes it: a refusal keeps the draft and shows its reason
+ * in the dialog. Closing it, also by a conversation switch, revokes a save that is still on its way, so its answer
+ * cannot close a dialog that was opened later (#24258).
+ */
+function useDraftSave(close: () => void) {
+  const request = useLatestRequest()
+  const refusal = ref('')
+  const saving = ref(false)
+  const drop = (): void => {
+    request.invalidate()
+    refusal.value = ''
+    saving.value = false
+  }
+  const save = async (send: () => Promise<boolean>): Promise<void> => {
+    const token = request.begin()
+    refusal.value = ''
+    saving.value = true
+    const saved = await send()
+    if (!request.isCurrent(token)) return
+    saving.value = false
+    if (saved) return close()
+    refusal.value = error.value ?? ''
+    clearError()
+  }
+  return { refusal, saving, drop, save }
+}
+
+const { refusal: createRefusal, saving: creating, drop: dropCreateSave, save: saveNewFile } = useDraftSave(closeCreate)
+const { refusal: editRefusal, saving: savingEdit, drop: dropEditSave, save: saveEditedFile } = useDraftSave(closeEdit)
+
+function closeCreate(): void {
+  showCreateDialog.value = false
+  dropCreateSave()
+}
+
 async function handleCreateFile(draft: { name: string; content: string }): Promise<void> {
   if (!draft.name) return
-  await createFile(draft.name, draft.content)
-  showCreateDialog.value = false
+  await saveNewFile(() => createFile(draft.name, draft.content))
 }
 
 /** Only the latest edit-open may fill the editor; a session switch or a newer open revokes the one in flight (#21337). */
@@ -170,12 +214,13 @@ function closeEdit(): void {
   editingFileId.value = null
   editingContent.value = ''
   editingFileName.value = ''
+  dropEditSave()
 }
 
 async function handleSaveEdit(draft: { content: string }): Promise<void> {
-  if (!editingFileId.value) return
-  await updateFileContent(editingFileId.value, draft.content)
-  closeEdit()
+  const fileId = editingFileId.value
+  if (!fileId) return
+  await saveEditedFile(() => updateFileContent(fileId, draft.content))
 }
 
 // Keyboard shortcuts: Ctrl+N opens the create dialog, Delete removes the selection.
@@ -201,9 +246,10 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown))
 
 watch(() => props.sessionId, (newSessionId) => {
   resetForSession()
-  // A draft belongs to the file of the previous conversation; saving it here would write into the new one (#21337).
+  // A draft belongs to the previous conversation; saving it here would write into the new one (#21337, #24258).
   editOpen.invalidate()
   closeEdit()
+  closeCreate()
   if (newSessionId) loadFiles()
 })
 </script>
