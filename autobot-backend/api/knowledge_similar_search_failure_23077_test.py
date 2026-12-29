@@ -120,7 +120,8 @@ async def test_a_gpu_leg_that_searched_and_found_nothing_is_not_retried():
 @pytest.mark.parametrize(
     "search, failed", [(AsyncMock(return_value=[]), False), (AsyncMock(side_effect=SearchFailedError("x")), True)]
 )
-async def test_a_claim_whose_search_failed_is_marked_and_not_cached(search, failed):
+async def test_a_claim_whose_search_failed_is_marked_and_not_cached(monkeypatch, search, failed):
+    monkeypatch.setattr("services.claim_classifier.trusted_acl_epoch", AsyncMock(return_value="e1"))
     classifier = ClaimClassifier(SimpleNamespace(search=search))
     classifier._initialized = True
     classifier._redis_client = SimpleNamespace(get=AsyncMock(return_value=None), setex=AsyncMock())
