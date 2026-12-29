@@ -12,7 +12,16 @@ import { describe, it, expect, vi } from 'vitest'
 const { env } = vi.hoisted(() => ({ env: {} as Record<string, string> }))
 vi.mock('vite', () => ({ defineConfig: (config: unknown) => config, loadEnv: () => env }))
 vi.mock('@vitejs/plugin-vue', () => ({ default: () => ({ name: 'vue' }) }))
-vi.mock('node:url', () => ({ fileURLToPath: (url: unknown) => String(url), URL: globalThis.URL }))
+// Under jsdom import.meta.url is no file URL and a real URL refuses it, so this one only keeps the path it is given.
+vi.mock('node:url', () => ({
+  fileURLToPath: (url: unknown) => String(url),
+  URL: class {
+    constructor(private readonly path: string) {}
+    toString(): string {
+      return this.path
+    }
+  },
+}))
 vi.mock('vite-plugin-vue-devtools', () => ({ default: () => ({ name: 'devtools' }) }))
 vi.mock('../../../../libs/autobot-ui/vite-resolve', () => ({ autobotUiResolve: () => ({ alias: [], dedupe: [] }) }))
 
