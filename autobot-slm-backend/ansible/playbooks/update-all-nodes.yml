@@ -947,6 +947,9 @@
     backend_may_restart: "{{ not backend_venv_blocked | bool and backend_venv_imports | default(true) | bool }}"  # #23757: also its migrations
     backend_venv_put_back: "{{ (autobot.base_dir ~ '/autobot-backend/venv') in venv_put_back_paths | default([]) }}"
     tts_update_restarts: true  # this play restarts the speech worker itself: its handler stands down (#19930)
+    # Which nodes the speech steps run on: by the worker, never by a group. A tts-worker node need not be in `npu`.
+    tts_worker_installed: "{{ tts_worker_file.stat.exists | default(false) }}"
+    tts_worker_here: "{{ role_tts_worker_active | default(false) | bool or tts_worker_installed | bool }}"
 
   pre_tasks:
     - name: "[PLAY 2] Resolve the SLM admin password (#19318)"
@@ -1978,6 +1981,13 @@
       tags: [npu, npu-worker, restart]
 
     # ----- TTS Worker -----
+    - name: "[PLAY 2] TTS | Find a deployed speech worker (#19930)"
+      ansible.builtin.stat:
+        path: "{{ tts_install_dir | default(autobot.base_dir ~ '/autobot-tts-worker') }}/tts-worker.py"
+      register: tts_worker_file
+      become: true
+      tags: [always]
+
     # #12886: the worker had no update path, so the backend called routes an older worker did not have.
     # Code: the role's code_only file. Packages: its packages_update file, the same tasks a new install
     # runs (#19930). Never the full role: the account, the venv and the model download stay provisioning.
@@ -1990,7 +2000,7 @@
         apply:
           become: true
           tags: [always]  # every run that can restart the worker recovers first
-      when: "'npu' in group_names"
+      when: "tts_worker_here | bool"
       tags: [always]
 
     - name: "[PLAY 2] TTS | Refresh deployed TTS worker service files (#12886)"
@@ -2000,7 +2010,7 @@
         apply:
           become: true
           tags: [tts, tts-worker, deploy]
-      when: "'npu' in group_names"
+      when: "tts_worker_installed | bool"
       tags: [tts, tts-worker, deploy]
 
     # Before the restart below, so the worker starts with them.
@@ -2011,7 +2021,7 @@
         apply:
           become: true
           tags: [tts, tts-worker, deps]
-      when: "'npu' in group_names"
+      when: "tts_worker_here | bool"
       tags: [tts, tts-worker, deps]
 
     # A task, not the role's handler (#12886): a handler is lost when the play dies later (#12912) and never
@@ -2023,7 +2033,7 @@
         apply:
           become: true
           tags: [always]  # whatever restarts the worker reads this, the handler at the end of the play too
-      when: "'npu' in group_names"
+      when: "tts_worker_here | bool"
       tags: [always]
 
     - name: "[PLAY 2] TTS | Restart service"
@@ -2033,7 +2043,7 @@
           tags: [tts, tts-worker, restart]
       vars:
         restart_unit_name: autobot-tts-worker
-      when: "'npu' in group_names and tts_worker_can_start | default(false) | bool"  # #19930
+      when: "tts_worker_installed | default(false) | bool and tts_worker_can_start | default(false) | bool"  # #19930
       tags: [tts, tts-worker, restart]
 
     # ----- Browser Worker -----
@@ -2471,7 +2481,7 @@
       become: true
       changed_when: false
       failed_when: false
-      when: "'npu' in group_names"
+      when: "tts_worker_installed | bool"
       tags: [tts, verify]
 
     - name: "[PLAY 2] Verify | Fail if the TTS worker was not refreshed (#12886, #12959)"
@@ -2487,7 +2497,7 @@
       # this node at all — that is a provisioning gap (#12872), not a delivery
       # regression, so it is not this assertion's failure to report.
       when:
-        - "'npu' in group_names"
+        - "tts_worker_installed | bool"
         - tts_stream_route.rc | default(1) == 0
       tags: [tts, verify]
 

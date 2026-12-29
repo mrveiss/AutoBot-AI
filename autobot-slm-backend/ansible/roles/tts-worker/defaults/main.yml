@@ -45,9 +45,11 @@ tts_pip_tmp_dir: "{{ tts_install_dir }}/pip-tmp"
 
 # The longest one pip run may take on the node, in seconds. A CUDA build of torch is several times larger than the
 # other packages; AudioSeal pulls omegaconf and einops.
-tts_pip_torch_cuda_timeout: 1800
-tts_pip_timeout: 600
-tts_pip_watermark_timeout: 900
+tts_pip_torch_cuda_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TORCH_CUDA_TIMEOUT') | default(1800, true) | int }}"
+tts_pip_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TIMEOUT') | default(600, true) | int }}"
+tts_pip_watermark_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_WATERMARK_TIMEOUT') | default(900, true) | int }}"
+# Longest a pip run, or the recovery of an interrupted update, waits for an earlier one's folder lock, in seconds.
+venv_lock_wait: 60
 
 # What the venv is filled with besides torch. These follow constraints/shared.txt:
 tts_constrained_python_packages:

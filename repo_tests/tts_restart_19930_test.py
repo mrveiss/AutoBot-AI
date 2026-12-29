@@ -57,6 +57,7 @@ def _restarts(tmp_path: Path, venv: str, check: bool = True) -> list[bool]:
         "tts_user": "nobody",
         "tts_worker_import_check": "import pocket_tts",
         "ansible_become": False,
+        "tts_worker_installed": True,
     }
     args = [_PLAYBOOK, "-i", str(inventory), str(play), "-e", json.dumps(facts)]
     # Fixed argv, no shell: this repository's own task files in a temporary folder.
@@ -162,7 +163,7 @@ def test_an_update_that_changed_a_worker_file_restarts_it_once(tmp_path: Path, f
     }
     (tmp_path / "play.yml").write_text(yaml.safe_dump([stub]), encoding="utf-8")
     (tmp_path / "inventory").write_text("[npu]\nlocalhost ansible_connection=local\n", encoding="utf-8")
-    facts = json.dumps({"tts_worker_can_start": True})
+    facts = json.dumps({"tts_worker_can_start": True, "tts_worker_installed": True})
     args = [_PLAYBOOK, "-i", str(tmp_path / "inventory"), str(tmp_path / "play.yml"), "-e", facts, *flags]
     # Fixed argv, no shell: this repository's own task files in a temporary folder.
     done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
@@ -225,3 +226,64 @@ def test_applying_a_secret_restarts_also_on_an_unchanged_file_and_succeeds_only_
     assert (done.returncode == 0) is applied, done.stdout[-1500:]
     assert ("RESTART-handler" in done.stdout) is applied
     assert ("The secret is not in use" in done.stdout) is not applied
+
+
+_SPEECH_STEPS = {
+    "[PLAY 2] TTS | Put back a venv an interrupted update left (#19930)": "here",
+    "[PLAY 2] TTS | Refresh deployed TTS worker service files (#12886)": "installed",
+    "[PLAY 2] TTS | Bring the speech packages to what a new install has (#19930)": "here",
+    "[PLAY 2] TTS | See that the worker can start before any restart (#19930)": "here",
+    "[PLAY 2] TTS | Restart service": "installed",
+    "[PLAY 2] Verify | TTS worker carries the streaming route (#12886, #12959)": "installed",
+    "[PLAY 2] Verify | Fail if the TTS worker was not refreshed (#12886, #12959)": "installed",
+}
+
+
+@pytest.mark.parametrize(
+    ("group", "roles", "deployed", "here", "installed"),
+    [
+        ("ai_stack", ["tts-worker"], True, True, True),  # the speech worker alone, in no npu group
+        ("npu", ["npu-worker"], True, True, True),  # served before this, with no tts-worker token
+        ("ai_stack", ["tts-worker"], False, True, False),  # assigned, not installed: told so, nothing restarted
+        ("npu", ["npu-worker"], False, False, False),
+        ("ai_stack", ["ai-stack"], False, False, False),
+    ],
+    ids=["speech-only", "npu-with-worker", "assigned-not-installed", "npu-without", "neither"],
+)
+def test_the_speech_steps_follow_the_worker_not_a_group(
+    tmp_path: Path, group: str, roles: list[str], deployed: bool, here: bool, installed: bool
+) -> None:
+    plays = yaml.safe_load((_ANSIBLE / "playbooks/update-all-nodes.yml").read_text(encoding="utf-8"))
+    play = next(
+        p for p in plays if any(t.get("name") == "[PLAY 2] TTS | Restart service" for t in p.get("tasks") or [])
+    )
+    by_name = {t.get("name"): t for t in play["tasks"]}
+    group_vars = yaml.safe_load((_ANSIBLE / "inventory/group_vars/all.yml").read_text(encoding="utf-8"))
+    find = {k: v for k, v in by_name["[PLAY 2] TTS | Find a deployed speech worker (#19930)"].items() if k != "become"}
+    if deployed:
+        (tmp_path / "autobot-tts-worker").mkdir()
+        (tmp_path / "autobot-tts-worker/tts-worker.py").write_text("", encoding="utf-8")
+    facts_of_a_good_run = {"tts_worker_can_start": True, "tts_stream_route": {"rc": 0, "stdout": "1"}}
+    asked = [
+        {"ansible.builtin.debug": {"msg": f"STEP{{{{ '-{index}' }}}}"}, "when": by_name[name]["when"]}
+        for index, name in enumerate(_SPEECH_STEPS)
+    ]
+    stub = {
+        "hosts": group,
+        "gather_facts": False,
+        "vars": {
+            **{key: play["vars"][key] for key in ("tts_worker_installed", "tts_worker_here")},
+            "role_tts_worker_active": group_vars["role_tts_worker_active"],
+        },
+        "tasks": [find, *asked],
+    }
+    (tmp_path / "play.yml").write_text(yaml.safe_dump([stub]), encoding="utf-8")
+    (tmp_path / "inventory").write_text(f"[{group}]\nlocalhost ansible_connection=local\n", encoding="utf-8")
+    facts = {"autobot": {"base_dir": str(tmp_path)}, "node_roles": roles, **facts_of_a_good_run}
+    args = [_PLAYBOOK, "-i", str(tmp_path / "inventory"), str(tmp_path / "play.yml"), "-e", json.dumps(facts)]
+    # Fixed argv, no shell: this repository's own task files in a temporary folder.
+    done = subprocess.run(args, capture_output=True, text=True, timeout=120, cwd=tmp_path, check=False)  # nosec B603
+
+    assert done.returncode == 0, done.stdout[-1500:]
+    ran = [f"STEP-{index}" in done.stdout for index in range(len(_SPEECH_STEPS))]
+    assert ran == [here if needs == "here" else installed for needs in _SPEECH_STEPS.values()]

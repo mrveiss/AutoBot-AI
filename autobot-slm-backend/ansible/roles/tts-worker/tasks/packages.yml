@@ -133,7 +133,7 @@
         - name: "TTS Worker | Install torch from the index for this node"
           ansible.builtin.command:
             argv: >-
-              {{ ['flock', '-w', '60', tts_install_dir,
+              {{ ['flock', '-w', venv_lock_wait | string, tts_install_dir,
                   'timeout', '-k', '30', (tts_pip_torch_cuda_timeout if _tts_torch_cuda | bool else tts_pip_timeout) | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
                   '--upgrade', '--index-url', backend_torch_cuda_index_url if _tts_torch_cuda | bool else tts_torch_cpu_index_url,
                   '--timeout', '300', _tts_torch_pin] }}
@@ -166,7 +166,7 @@
         - name: "TTS Worker | Replace a CUDA build of torch on a node with no card (#19930)"
           ansible.builtin.command:
             argv: >-
-              {{ ['flock', '-w', '60', tts_install_dir,
+              {{ ['flock', '-w', venv_lock_wait | string, tts_install_dir,
                   'timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
                   '--force-reinstall', '--no-deps', '--index-url', tts_torch_cpu_index_url, '--timeout', '300',
                   _tts_torch_pin] }}
@@ -284,7 +284,7 @@
     - name: "TTS Worker | Install the packages constrained by constraints/shared.txt (#18060)"
       ansible.builtin.command:
         argv: >-
-          {{ ['flock', '-w', '60', tts_install_dir,
+          {{ ['flock', '-w', venv_lock_wait | string, tts_install_dir,
               'timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
               '--upgrade', '--timeout', '300', '-c', autobot.base_dir ~ '/constraints/shared.txt'] + tts_constrained_python_packages }}
         chdir: "{{ tts_install_dir }}/venv"
@@ -302,7 +302,7 @@
     - name: "TTS Worker | Install pocket-tts and audio dependencies"
       ansible.builtin.command:
         argv: >-
-          {{ ['flock', '-w', '60', tts_install_dir,
+          {{ ['flock', '-w', venv_lock_wait | string, tts_install_dir,
               'timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
               '--timeout', '300', '-c', autobot.base_dir ~ '/constraints/shared.txt'] + tts_speech_python_packages }}
         chdir: "{{ tts_install_dir }}/venv"

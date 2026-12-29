@@ -63,6 +63,7 @@ _FACTS = {
     "tts_install_dir": "/worker",
     "tts_pip_torch_cuda_timeout": 1800,
     "tts_pip_timeout": 600,
+    "venv_lock_wait": 60,
     "autobot": {"base_dir": "/base"},
     "backend_torch_cuda_index_url": "CUDA",
     "tts_torch_cpu_index_url": "CPU",
@@ -413,7 +414,8 @@ def test_every_pip_run_is_bounded_on_the_node_and_uses_the_folder_beside_the_ven
         argv = task["ansible.builtin.command"]["argv"]
         assert "'timeout', '-k', '30', " in argv and "tts_pip_" in argv, task["name"]
         # The recovery of an interrupted update waits for the folder this lock is on.
-        assert re.match(r"\{\{ \['flock', '-w', '60', tts_install_dir,\s+'timeout'", argv), task["name"]
+        locked = r"\{\{ \['flock', '-w', venv_lock_wait \| string, tts_install_dir,\s+'timeout'"
+        assert re.match(locked, argv), task["name"]
         assert task["environment"]["TMPDIR"] == "{{ tts_pip_tmp_dir }}", task["name"]
         assert task["changed_when"] == f"'Successfully installed' in {task['register']}.stdout", task["name"]
 
@@ -424,8 +426,10 @@ def test_each_step_keeps_the_time_limit_it_had(cuda: bool, limit: str) -> None:
     defaults = _defaults()
 
     assert argv[argv.index("timeout") + 3] == limit
-    assert (defaults["tts_pip_torch_cuda_timeout"], defaults["tts_pip_timeout"]) == (1800, 600)
-    assert defaults["tts_pip_watermark_timeout"] == 900
+    for name, seconds in (("torch_cuda_", 1800), ("", 600), ("watermark_", 900)):
+        setting = f"AUTOBOT_TTS_PIP_{name.upper()}TIMEOUT"
+        assert f"lookup('env', '{setting}') | default({seconds}, true)" in defaults[f"tts_pip_{name}timeout"]
+    assert defaults["venv_lock_wait"] == 60
     watermark = _task_file("watermark_packages.yml")
     assert "tts_pip_watermark_timeout | string" in str(_all_tasks(watermark))
 
