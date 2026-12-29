@@ -13,12 +13,12 @@ import ast
 import asyncio
 import re
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 
+from api.analytics_performance_files import get_files_to_analyze
 from api.analytics_shared import no_data_response
 from api.schemas_analytics import (
     AnalyticsPerformanceAnalyzeData,
@@ -40,7 +40,7 @@ from api.schemas_common import DataResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
+from autobot_shared.security.path_validator import validate_project_path
 from utils.line_index import LineIndex  # #12884
 
 logger = get_logger(__name__)
@@ -432,27 +432,6 @@ def analyze_with_regex(
 # ============================================================================
 
 
-async def _get_files_to_analyze(target_path: Path) -> list[Path]:
-    """Get list of Python files to analyze (Issue #398: extracted).
-
-    Args:
-        target_path: Target file or directory path
-
-    Returns:
-        List of Python file paths to analyze
-    """
-    is_file = await asyncio.to_thread(target_path.is_file)
-    if is_file:
-        return [target_path]
-
-    is_dir = await asyncio.to_thread(target_path.is_dir)
-    if is_dir:
-        all_py_files = await asyncio.to_thread(lambda: list(target_path.rglob("*.py")))
-        return all_py_files[:100]  # Limit files
-
-    return []  # Path not found
-
-
 def _deduplicate_issues(issues: list[PerformancePatternIssue]) -> list[PerformancePatternIssue]:
     """Remove duplicate issues by file/line/pattern (Issue #398: extracted)."""
     seen = set()
@@ -502,9 +481,9 @@ async def analyze_path(
     start_time = datetime.now(tz=timezone.utc)
 
     # Validate path stays within allowed roots before analysis (#3164, narrowed #15238)
-    safe_path = validate_path(path, allowed_roots=PROJECT_ALLOWED_ROOTS)
+    safe_path = validate_project_path(path)
     # Issue #398: Use extracted helper
-    files_to_analyze = await _get_files_to_analyze(safe_path)
+    files_to_analyze = await get_files_to_analyze(safe_path)
 
     # Return no_data response if no files to analyze
     if not files_to_analyze:

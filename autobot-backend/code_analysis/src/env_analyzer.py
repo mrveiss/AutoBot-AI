@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
 from autobot_shared.paths import project_root
 from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.slug import sanitize_token
 from autobot_shared.ssot_config import QUALITY_MODEL, config
 from autobot_shared.ssot_constants import TTL_1_HOUR
@@ -524,7 +525,8 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
         if file_name.endswith(".md"):
             return True
 
-        return False
+        # A `..` in a glob pattern or a link can lead out of the scan root (#12358).
+        return root is not None and not stays_in_root(file_path, root)
 
     async def _scan_file_for_hardcoded_values(self, file_path: str) -> list[HardcodedValue]:
         """Scan a single file for hardcoded values"""

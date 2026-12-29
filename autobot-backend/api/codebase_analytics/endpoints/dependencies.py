@@ -31,7 +31,7 @@ from utils.chromadb_client import get_all_paginated
 
 from ..run_status import with_run_state
 from ..storage import get_code_collection
-from .shared import COMMON_THIRD_PARTY, EXCLUDED_DIRS, STDLIB_MODULES, resolve_scan_root
+from .shared import COMMON_THIRD_PARTY, STDLIB_MODULES, resolve_scan_root, source_python_files
 
 logger = get_logger(__name__)
 
@@ -444,10 +444,7 @@ async def _scan_filesystem_imports(
 
     Ref: #1088. Issue #1197: also collects runtime_rels for circular detection.
     """
-    # Issue #358 - avoid blocking (use lambda to defer rglob to thread)
-    python_files = await asyncio.to_thread(lambda: list(project_root.rglob("*.py")))
-    # Root-relative: a project root that is itself a worktree must not exclude every file (#13602).
-    python_files = [f for f in python_files if EXCLUDED_DIRS.isdisjoint(f.relative_to(project_root).parts)]
+    python_files = await asyncio.to_thread(source_python_files, project_root)  # Issue #358 - avoid blocking
     # Prioritize source directories over infrastructure/tooling (#1197)
     _priority = {"autobot-backend", "autobot_shared"}
     python_files.sort(key=lambda f: 0 if _priority & set(f.parts) else 1)
