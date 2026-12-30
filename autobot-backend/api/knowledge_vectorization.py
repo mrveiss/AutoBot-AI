@@ -1505,6 +1505,52 @@ def _build_pipeline_context(doc_id: str, chunks: list) -> PipelineContext:
     return context
 
 
+def _unwrap_collection(collection):
+    """The raw ChromaDB collection behind an async collection wrapper."""
+    return getattr(collection, "_collection", collection)
+
+
+def _collection_embedding_function(collection):
+    """The embedding function that matches the collection's stored vectors.
+
+    Prefers the raw ChromaDB collection's embedding function; falls back to
+    the collection's own ``embedding_function`` attribute (wrappers and test
+    fakes expose it that way). Raises ``RuntimeError`` naming the
+    collection when no embedding function can be determined, so a
+    documents-only upsert never silently embeds with the wrong model.
+    """
+    raw = _unwrap_collection(collection)
+    for candidate in (
+        getattr(raw, "_embedding_function", None),
+        getattr(raw, "embedding_function", None),
+        getattr(collection, "embedding_function", None),
+    ):
+        if callable(candidate):
+            return candidate
+    name = getattr(collection, "name", None) or "<unknown>"
+    raise RuntimeError(
+        f"Cannot determine the embedding function for collection '{name}': "
+        "no embedding function is set on the collection"
+    )
+
+
+def _embed_texts_with_collection_model(collection, texts: list) -> list:
+    """Embed each text with the collection's own embedding function.
+
+    The embedding function is called with the list of input texts and must
+    return one embedding vector per text (the ChromaDB embedding-function
+    protocol).
+    """
+    embedding_function = _collection_embedding_function(collection)
+    return list(embedding_function(texts))
+
+
+def _note_reindex_failure(message: str) -> None:
+    """Record a reindex failure in the task state (first failure wins)."""
+    if _reindex_state.get("error") is None:
+        _reindex_state["error"] = message
+
+
 async def _upsert_enriched_chunks(collection, original_chunks: list, context: PipelineContext) -> int:
     """Upsert enriched chunks back to ChromaDB (#1513)."""
     update_ids = []
@@ -1519,8 +1565,12 @@ async def _upsert_enriched_chunks(collection, original_chunks: list, context: Pi
             update_metas.append(updated_meta)
 
     if update_ids:
+        # #23802 CodeRabbit: the enriched text must be embedded with the
+        # collection's own model, not the collection's default one.
+        embeddings = _embed_texts_with_collection_model(collection, update_docs)
         await collection.upsert(
             ids=update_ids,
+            embeddings=embeddings,
             documents=update_docs,
             metadatas=update_metas,
         )
@@ -1539,8 +1589,11 @@ async def _process_id_batch(collection, cognifier, chunk_ids: list) -> int:
     for did, group in doc_groups.items():
         try:
             enriched += await _enrich_document_group(collection, cognifier, did, group)
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to enrich doc '%s'", did)
+            _note_reindex_failure(
+                "Collection '%s' doc '%s' could not be enriched: %s" % (getattr(collection, "name", "?"), did, exc)
+            )
     return enriched
 
 
@@ -1567,8 +1620,8 @@ async def _reindex_with_context_task(
 
 async def _open_reindex_collection(collection_name: str):
     """Open an existing collection in the store it lives in; never create one (#23802)."""
-    client = await explorer_view(await get_async_chromadb_client())
     try:
+        client = await explorer_view(await get_async_chromadb_client())
         return await client.get_collection(collection_name)
     except Exception as exc:
         logger.exception("Failed to open collection '%s'", collection_name)
@@ -1598,8 +1651,11 @@ async def _run_reindex(collection_name: str, batch_size: int) -> None:
             count = await _process_id_batch(collection, cognifier, batch_ids)
             enriched_total += count
             _reindex_state["enriched_count"] = enriched_total
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed batch at index %d", i)
+            _note_reindex_failure(
+                "Collection '%s' batch at index %d could not be processed: %s" % (collection_name, i, exc)
+            )
 
     logger.info(
         "Reindex complete: enriched %d/%d chunks in '%s'",

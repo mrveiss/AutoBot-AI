@@ -43,13 +43,28 @@ def _matches(metadata: dict[str, Any], where: dict[str, Any] | None) -> bool:
     return True
 
 
+def _fake_embedding_function(texts: list[str]) -> list[list[float]]:
+    """A stand-in for the KB's own embedding model (nomic-embed-text, 768 dims)."""
+    return [[float(index)] * 768 for index in range(len(texts))]
+
+
 class _Collection:
-    def __init__(self, name: str, ids: list[str], metadatas: dict[str, dict[str, Any]] | None = None):
+    def __init__(
+        self,
+        name: str,
+        ids: list[str],
+        metadatas: dict[str, dict[str, Any]] | None = None,
+        embedding_function=None,
+        embedding_dim: int | None = None,
+    ):
         self.name = name
         self.ids = list(ids)
         self.metadatas = {cid: dict((metadatas or {}).get(cid, {})) for cid in self.ids}
         self.documents = {cid: f"chunk {cid}" for cid in self.ids}
+        self.embedding_function = embedding_function
+        self.embedding_dim = embedding_dim
         self.upserts: list[list[str]] = []
+        self.upsert_embeddings: list[list[list[float]]] = []
         self.read_error: Exception | None = None
 
     def count(self) -> int:
@@ -78,8 +93,20 @@ class _Collection:
             result["metadatas"] = [dict(self.metadatas[cid]) for cid in selected]
         return result
 
-    def upsert(self, ids, documents=None, metadatas=None, **_):
+    def upsert(self, ids, embeddings=None, documents=None, metadatas=None, **_):
+        if embeddings is None:
+            raise ValueError(
+                f"upsert on collection '{self.name}' requires embeddings: "
+                "a documents-only upsert would embed with the wrong model"
+            )
+        for vector in embeddings:
+            if self.embedding_dim is not None and len(vector) != self.embedding_dim:
+                raise ValueError(
+                    f"upsert on collection '{self.name}' embedding has dim {len(vector)}, "
+                    f"expected {self.embedding_dim}"
+                )
         self.upserts.append(list(ids))
+        self.upsert_embeddings.append(list(embeddings))
         for index, cid in enumerate(ids):
             if cid not in self.ids:
                 self.ids.append(cid)
@@ -159,7 +186,13 @@ def stores(tmp_path, monkeypatch):
     own.mkdir()
     (own / "chroma.sqlite3").touch()
     meta = {"document_id": _DOC_ID}
-    own_main = _Collection("autobot_memory", ["own-1", "own-2"], {"own-1": meta, "own-2": meta})
+    own_main = _Collection(
+        "autobot_memory",
+        ["own-1", "own-2"],
+        {"own-1": meta, "own-2": meta},
+        embedding_function=_fake_embedding_function,
+        embedding_dim=768,
+    )
     default_main = _Collection("autobot_memory", ["default-1"], {"default-1": meta})
     knowledge = _Collection("knowledge_vectors", ["k-1"], {"k-1": meta})
     company = _Collection("company_a", ["c-1"], {"c-1": meta})
@@ -215,6 +248,24 @@ async def test_the_knowledge_base_collection_is_reindexed_in_its_own_store(store
     assert stores.own_main.upserts == [["own-1", "own-2"]]
     assert stores.default_main.upserts == []
     assert all(stores.own_main.metadatas[cid].get("has_context") is True for cid in ("own-1", "own-2"))
+    # The enriched chunks are upserted with embeddings from the collection's
+    # own model (768 dims), not documents-only with the default model.
+    assert len(stores.own_main.upsert_embeddings) == 1
+    assert stores.own_main.upsert_embeddings[0] == [[0.0] * 768, [1.0] * 768]
+    assert stores.own_main.documents["own-1"] == "context: chunk own-1"
+    assert stores.own_main.documents["own-2"] == "context: chunk own-2"
+
+
+async def test_a_collection_without_an_embedding_function_fails_the_reindex_with_an_error(stores):
+    state = await _run("knowledge_vectors")
+
+    assert state["error"] and "knowledge_vectors" in state["error"]
+    assert "embedding function" in state["error"]
+    assert state["enriched_count"] == 0
+    assert state["total_count"] == 1
+    assert stores.knowledge.upserts == []
+    assert stores.knowledge.upsert_embeddings == []
+    assert state["is_running"] is False
 
 
 async def test_a_collection_whose_ids_cannot_be_read_shows_the_error(stores):
@@ -235,3 +286,35 @@ async def test_an_unopenable_collection_shows_the_error(stores):
     assert state["error"] and "company_a" in state["error"]
     assert "store offline" in state["error"]
     assert state["is_running"] is False
+
+
+def test_fake_collection_upsert_rejects_documents_only(stores):
+    with pytest.raises(ValueError, match="requires embeddings"):
+        stores.own_main.upsert(ids=["own-1"], documents=["chunk own-1"])
+
+
+def test_fake_collection_upsert_rejects_wrong_dimension(stores):
+    with pytest.raises(ValueError, match="expected 768"):
+        stores.own_main.upsert(ids=["own-1"], embeddings=[[0.1, 0.2]])
+
+
+async def test_a_failure_to_get_the_client_shows_the_error_naming_the_collection(stores, monkeypatch):
+    async def _boom(*_args, **_kwargs):
+        raise RuntimeError("client factory failed")
+
+    monkeypatch.setattr(vectorization, "get_async_chromadb_client", _boom)
+
+    state = await _run("autobot_memory")
+
+    assert state["error"] and "autobot_memory" in state["error"]
+    assert "client factory failed" in state["error"]
+    assert state["is_running"] is False
+
+
+def test_collection_embedding_function_prefers_the_raw_embedding_function(stores):
+    stores.own_main.embedding_function = None
+    stores.own_main._embedding_function = lambda texts: [[0.0] for _ in texts]
+
+    embedding_function = vectorization._collection_embedding_function(stores.own_main)
+
+    assert embedding_function(["a", "b"]) == [[0.0], [0.0]]
