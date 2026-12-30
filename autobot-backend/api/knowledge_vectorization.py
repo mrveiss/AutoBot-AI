@@ -25,7 +25,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 from background_vectorization import get_background_vectorizer
 from exceptions import InternalError
-from knowledge.backends import get_async_default_client
+from knowledge.own_store import explorer_view
 from knowledge.pipeline.base import PipelineContext
 from knowledge.pipeline.cognifiers.context_generator import ContextGeneratorCognifier
 from knowledge.pipeline.models.chunk import ProcessedChunk
@@ -51,6 +51,7 @@ from knowledge.search_filters import parse_fact_metadata
 from knowledge.vector_membership import vectorized_ids
 from knowledge_factory import get_or_create_knowledge_base
 from type_defs.common import Metadata
+from utils.async_chromadb_client import get_async_chromadb_client
 from utils.chroma_paging import gather_pages
 
 # Set up logging
@@ -1564,22 +1565,26 @@ async def _reindex_with_context_task(
         _reindex_state["completed_at"] = utc_timestamp()
 
 
+async def _open_reindex_collection(collection_name: str):
+    """Open an existing collection in the store it lives in; never create one (#23802)."""
+    client = await explorer_view(await get_async_chromadb_client())
+    try:
+        return await client.get_collection(collection_name)
+    except Exception as exc:
+        logger.exception("Failed to open collection '%s'", collection_name)
+        raise RuntimeError(f"Collection '{collection_name}' could not be opened: {exc}") from exc
+
+
 async def _run_reindex(collection_name: str, batch_size: int) -> None:
     """Core reindex logic, separated for testability (#1513)."""
+    collection = await _open_reindex_collection(collection_name)
     cognifier = ContextGeneratorCognifier()
-    client = await get_async_default_client()
-
-    try:
-        collection = await client.get_or_create_collection(name=collection_name)
-    except Exception:
-        logger.exception("Failed to get collection '%s'", collection_name)
-        return
 
     try:
         all_ids = await _fetch_unenriched_ids(collection, batch_size)
-    except Exception:
+    except Exception as exc:
         logger.exception("Failed to fetch unenriched chunk IDs")
-        return
+        raise RuntimeError(f"Collection '{collection_name}' ids could not be read: {exc}") from exc
 
     if not all_ids:
         logger.info("No unenriched chunks in '%s'", collection_name)
