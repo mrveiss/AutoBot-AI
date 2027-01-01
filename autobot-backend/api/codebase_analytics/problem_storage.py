@@ -127,7 +127,8 @@ async def _store_problems_batch_to_chromadb(
     the watchdog needs.
 
     A single chunk that still exceeds the watchdog window is killed by design:
-    that is the hang detector working.  ``CHROMADB_BATCH_SIZE`` is the knob.
+    that is the hang detector working.  ``CHROMADB_BATCH_SIZE`` is already lowered
+    to fit that window at ``AUTOBOT_INDEXING_MIN_WRITE_RATE`` (``write_budget``).
 
     **Fail-closed on a bad source_id, deliberately.**  Document preparation now
     runs outside the per-chunk ``except``, so the ``ValueError`` that
