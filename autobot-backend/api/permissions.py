@@ -23,6 +23,7 @@ Every route requires an administrator; admin status is never read from the reque
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.schemas_permissions import PermissionStatusResponse
 from api.schemas_system import (
     ApprovalRecordResponse,
     CheckCommandRequest,
@@ -32,7 +33,6 @@ from api.schemas_system import (
     PermissionModeResponse,
     PermissionRuleResponse,
     PermissionRulesResponse,
-    PermissionStatusResponse,
     PermissionStoreApprovalResponse,
     ProjectApprovalsResponse,
 )
@@ -82,6 +82,7 @@ async def get_permission_status(admin_check: bool = Depends(check_admin_permissi
             approval_memory_enabled=config.permission.approval_memory_enabled,
             approval_memory_ttl_days=config.permission.approval_memory_ttl // 86400,
             rules_file=str(matcher.rules_path),
+            extra_rules_error=matcher.extra_rules_error,
             rules_count={
                 "allow": len(rules["allow"]),
                 "ask": len(rules["ask"]),

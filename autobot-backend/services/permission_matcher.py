@@ -188,6 +188,7 @@ class PermissionMatcher:
 
         # Load rules from file
         self.unavailable_reason: str | None = None
+        self.extra_rules_error: str | None = None  # why the configured extra file could not be read
         self.rules_path = Path(rules_file) if rules_file else base_ruleset_path()
         self._load_rules(self.rules_path, base=True)
         if not rules_file and config.permission.rules_file:
@@ -216,6 +217,8 @@ class PermissionMatcher:
             entries = read_rules(rules_path)
         except RulesetUnavailable as e:
             self.unavailable_reason = str(e)
+            if not base:
+                self.extra_rules_error = e.reason
             logger.error("Permission rules unavailable, every command needs approval: %s", e)
             return
 

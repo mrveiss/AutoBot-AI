@@ -1048,15 +1048,6 @@ class ProjectApprovalsResponse(BaseModel):
     approvals: List[ApprovalRecordResponse]
 
 
-class PermissionStatusResponse(BaseModel):
-    enabled: bool
-    mode: str
-    approval_memory_enabled: bool
-    approval_memory_ttl_days: int
-    rules_file: str
-    rules_count: dict
-
-
 class CheckCommandRequest(BaseModel):
     command: str = Field(..., description="Command to check")
     tool: str = Field(default="Bash", description="Tool name")

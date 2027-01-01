@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 import yaml
 
+from api.permissions import get_permission_status
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionAction, PermissionConfig, PermissionMode, config
 from autobot_shared.status_enums import CommandRisk
@@ -151,6 +152,28 @@ def test_an_unusable_configured_file_asks_and_keeps_the_base_deny(tmp_path: Path
 
     assert matcher.match("Bash", "ls")[0] == MatchResult.ASK
     assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
+
+
+@pytest.mark.parametrize(
+    "body, kind",
+    [("{{{", "ParserError"), ("other: {}", "no_deny_list"), ("default_rules: {deny: [1]}", "malformed_rule")],
+)
+def test_an_unusable_configured_file_is_named_by_its_kind(tmp_path: Path, body: str, kind: str) -> None:
+    assert _with_override(tmp_path, body).extra_rules_error == kind
+
+
+def test_a_readable_configured_file_reports_no_error(tmp_path: Path) -> None:
+    assert _with_override(tmp_path, "default_rules: {deny: []}").extra_rules_error is None
+
+
+@pytest.mark.asyncio
+async def test_the_status_route_says_the_configured_file_could_not_be_read(tmp_path: Path) -> None:
+    matcher = _with_override(tmp_path, "secret-looking: [")
+    with patch("api.permissions._admin_matcher", return_value=matcher):
+        status = await get_permission_status(admin_check=True)
+
+    assert status.extra_rules_error == matcher.extra_rules_error is not None
+    assert "secret-looking" not in status.model_dump_json()
 
 
 def test_the_allow_rules_are_kept_for_review() -> None:
