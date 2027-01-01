@@ -23,6 +23,11 @@ tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | 
 tts_host: "0.0.0.0"
 tts_port: 8083  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU worker)
 
+# Slowest and fastest speaking rate a request may ask for, as a factor of the voice's own speed (#23136). The stretch
+# method holds from 0.5 to 2.0, so these can only narrow that.
+tts_rate_min: 0.5
+tts_rate_max: 2.0
+
 # Which torch build the node gets (#13766): "auto" asks nvidia-smi, "true"/"false" override. It follows the
 # backend's setting, so one host answers the question once.
 tts_has_gpu: "{{ backend_has_gpu | default('auto') }}"

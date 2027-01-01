@@ -160,6 +160,7 @@ class VoiceInterface:
         """Say *text* on the audio device, with the configured rate and volume, when the offline engine is the
         chosen provider; None when it is not."""
         from services import speech_output
+        from services.offline_speech import DEFAULT_RATE
         from services.tts_client import TTSWorkerUnavailable
         from voice_processing.synthesis.offline import OfflineSpeechSynthesis
 
@@ -167,7 +168,7 @@ class VoiceInterface:
             tts = await asyncio.to_thread(speech_output.resolve_tts_provider)
             if not isinstance(tts, OfflineSpeechSynthesis):
                 return None
-            rate = self.voice_config.get("pyttsx3_rate", 150)
+            rate = self.voice_config.get("pyttsx3_rate", DEFAULT_RATE)
             volume = self.voice_config.get("pyttsx3_volume", 1.0)
             await asyncio.to_thread(tts.speak, text, rate, volume)
         except TTSWorkerUnavailable as exc:

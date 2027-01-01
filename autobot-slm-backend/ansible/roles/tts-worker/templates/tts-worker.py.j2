@@ -21,11 +21,12 @@ import wave
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Optional
 
 import numpy as np
 import torch
 import tts_device
+import tts_stretch
 import uvicorn
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -47,6 +48,18 @@ TTS_WATERMARK = os.getenv("TTS_WATERMARK", "false").strip().lower() == "true"
 # recognition share the card. The thread count is not set here: pocket-tts sets one thread when it is imported.
 TTS_GPU_MIN_FREE_MB = int(os.getenv("TTS_GPU_MIN_FREE_MB", "{{ tts_gpu_min_free_mb }}"))
 TTS_GPU_RETRY_SECONDS = int(os.getenv("TTS_GPU_RETRY_SECONDS", "{{ tts_gpu_retry_seconds }}"))  # 0: never again
+
+# Speaking rate a request may ask for (#23136): 1.0 is the voice's own speed, 2.0 twice as fast. The stretch method
+# holds from 0.5 to 2.0, so these only narrow that range.
+_OFFERED_RATES = tts_stretch.offered_rates(
+    float(os.getenv("TTS_RATE_MIN", "{{ tts_rate_min }}")), float(os.getenv("TTS_RATE_MAX", "{{ tts_rate_max }}"))
+)
+TTS_RATE_MIN = _OFFERED_RATES[0]
+TTS_RATE_MAX = _OFFERED_RATES[1]
+#: The 422 detail code for a rate outside that range.
+RATE_OUT_OF_RANGE_CODE = "voice.rate_out_of_range"
+#: Answered when a request asked for a rate, so the backend can tell this worker from one that ignores the field.
+RATE_APPLIED_HEADER = "X-TTS-Rate"
 
 # Built-in Pocket TTS voices
 BUILTIN_VOICES = [
@@ -338,6 +351,12 @@ def _watermarked(audio_np, sample_rate: int, mode: str):
     return np.clip(marked, -1.0, 1.0)
 
 
+def _host_samples(audio_tensor):
+    """*audio_tensor* as one channel of float32 in host memory."""
+    audio_np = tts_device.on_host(audio_tensor).numpy().astype(np.float32)
+    return audio_np.squeeze() if audio_np.ndim > 1 else audio_np
+
+
 def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] = None) -> bytes:
     """Convert torch audio tensor to normalized 16-bit WAV bytes.
 
@@ -348,11 +367,20 @@ def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] =
     peak, avoiding audible volume "pumping" between independently-emitted
     chunks; the result is still hard-clipped to [-1.0, 1.0] as a safety net.
     """
+    return _encode_wav(_host_samples(audio_tensor), sample_rate, fixed_scale)
+
+
+def _rated_wav(audio_tensor, sample_rate: int, rate: Optional[float]) -> bytes:
+    """A whole utterance as a WAV at *rate*: stretched first, so the watermark goes into the audio as served."""
+    if rate in (None, 1.0):
+        return _to_wav_bytes(audio_tensor, sample_rate)
+    return _encode_wav(tts_stretch.time_stretched(_host_samples(audio_tensor), rate, sample_rate), sample_rate, None)
+
+
+def _encode_wav(audio_np, sample_rate: int, fixed_scale: Optional[float]) -> bytes:
+    """Scale, watermark and write float samples as a 16-bit WAV (``_to_wav_bytes``)."""
     import soundfile as sf
 
-    audio_np = tts_device.on_host(audio_tensor).numpy().astype(np.float32)
-    if audio_np.ndim > 1:
-        audio_np = audio_np.squeeze()
     if fixed_scale is None:
         peak = max(abs(audio_np.max()), abs(audio_np.min()), 1e-8)
         # Normalize to 90% peak to ensure consistent audible volume (#1394)
@@ -390,19 +418,19 @@ def _resolve_leased(voice_id: str):
         return _on_card_or_cpu(lambda: _get_voice_state(voice_id, _model))
 
 
-def _run_synthesis(text: str, voice_id: str) -> bytes:
+def _run_synthesis(text: str, voice_id: str, rate: Optional[float] = None) -> bytes:
     """Synchronous TTS synthesis with voice profile; the voice is leased for the render (#23315)."""
 
     def render() -> bytes:
         model = _model  # one model for the whole attempt, whatever is adopted meanwhile
         with _voice_lease(voice_id):
             audio = model.generate_audio(_get_voice_state(voice_id, model), text)
-        return _to_wav_bytes(audio, model.sample_rate)
+        return _rated_wav(audio, model.sample_rate, rate)
 
     return _on_card_or_cpu(render)
 
 
-def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None" = None):
+def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None" = None, rate=None):
     """Synchronous generator yielding ~250ms mini-WAV chunks (#12501).
 
     Each chunk is one self-contained WAV at the fixed scale (``_STREAM_FIXED_SCALE``); the last partial batch is
@@ -410,19 +438,24 @@ def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Even
     ``_stream_synthesis_async``. ``cancel_flag`` is a ``threading.Event``, checked at every frame, so a barge-in
     stops generation within a frame instead of running the abandoned utterance to its end (#12501).
     """
-    yield from tts_device.streamed(lambda: _render_stream(text, voice_id, cancel_flag), _card_fall_back())
+    yield from tts_device.streamed(lambda: _render_stream(text, voice_id, cancel_flag, rate), _card_fall_back())
 
 
-def _render_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None"):
+def _render_stream(text: str, voice_id: str, cancel_flag: "threading.Event | None", rate: Optional[float]):
     """One attempt at the stream of ``_run_synthesis_stream``, with the model in use when it starts."""
     model = _model
     with _voice_lease(voice_id):  # released when the generator ends, fails or is closed (#23315)
         frames = model.generate_audio_stream(_get_voice_state(voice_id, model), text)
-        yield from _batched_wav_chunks(frames, model.sample_rate, cancel_flag)
+        yield from _batched_wav_chunks(frames, model.sample_rate, cancel_flag, rate)
 
 
-def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event | None"):
-    """Group decoded *frames* into ~``_STREAM_CHUNK_MS`` mini-WAVs, flushing the final partial batch (#12501)."""
+def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event | None", rate=None):
+    """Group decoded *frames* into ~``_STREAM_CHUNK_MS`` mini-WAVs, flushing the final partial batch (#12501).
+
+    With a ``rate``, one stretcher runs through all the batches, so chunk borders are not seen (#23136). Each chunk
+    is what the audio decoded so far settles, so no chunk waits for more of it than without a rate.
+    """
+    stretcher = None if rate in (None, 1.0) else tts_stretch.TimeStretcher(rate, sample_rate)
     target_samples = int(sample_rate * _STREAM_CHUNK_MS / 1000)
     buffered: list = []
     buffered_samples = 0
@@ -432,11 +465,24 @@ def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event 
         buffered.append(frame)
         buffered_samples += frame.shape[0]
         if buffered_samples >= target_samples:
-            yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+            yield _stream_wav(buffered, sample_rate, stretcher)
             buffered = []
             buffered_samples = 0
-    if buffered:
-        yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+    # A stretcher still holds the end of the utterance; after a barge-in nobody is left to hear it.
+    if buffered or (stretcher is not None and not (cancel_flag is not None and cancel_flag.is_set())):
+        wav = _stream_wav(buffered, sample_rate, stretcher, last=True)
+        if wav:  # no sound at all stays a stream without chunks, which the backend reports
+            yield wav
+
+
+def _stream_wav(buffered: list, sample_rate: int, stretcher, last: bool = False) -> bytes:
+    """One mini-WAV of the *buffered* frames, through *stretcher* when the request has a rate; b"" without audio."""
+    if stretcher is None:
+        return _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+    audio = stretcher.feed(_host_samples(torch.cat(buffered, dim=0))) if buffered else np.zeros(0, np.float32)
+    if last:
+        audio = np.concatenate([audio, stretcher.finish()])
+    return _encode_wav(audio, sample_rate, _STREAM_FIXED_SCALE) if audio.size else b""
 
 
 # Sentinel signalling generator completion across the thread -> loop hop
@@ -444,7 +490,7 @@ def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event 
 _STREAM_DONE = object()
 
 
-async def _stream_synthesis_async(text: str, voice_id: str):
+async def _stream_synthesis_async(text: str, voice_id: str, rate: Optional[float] = None):
     """Bridge the blocking ``_run_synthesis_stream`` generator onto the event loop (#12501).
 
     The generator runs in a worker thread and hands each mini-WAV back through an ``asyncio.Queue``. A thread
@@ -457,7 +503,7 @@ async def _stream_synthesis_async(text: str, voice_id: str):
 
     def _produce() -> None:
         try:
-            for wav_chunk in _run_synthesis_stream(text, voice_id, cancel_flag=cancel_flag):
+            for wav_chunk in _run_synthesis_stream(text, voice_id, cancel_flag=cancel_flag, rate=rate):
                 loop.call_soon_threadsafe(queue.put_nowait, wav_chunk)
         except Exception as e:  # re-raised on the loop side below
             loop.call_soon_threadsafe(queue.put_nowait, e)
@@ -577,6 +623,18 @@ def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
     return _on_card_or_cpu(render)
 
 
+def _checked_rate(rate: Optional[float]) -> Optional[float]:
+    """*rate* if the request gave none or one in range, else the coded 422 (#23136); NaN is in no range."""
+    if rate is None or TTS_RATE_MIN <= rate <= TTS_RATE_MAX:
+        return rate
+    message = f"rate must be from {TTS_RATE_MIN} to {TTS_RATE_MAX}"
+    raise HTTPException(422, detail={"code": RATE_OUT_OF_RANGE_CODE, "message": message})
+
+
+def _rate_headers(rate: Optional[float]) -> dict:
+    return {} if rate is None else {RATE_APPLIED_HEADER: str(rate)}
+
+
 @app.get("/health")
 async def health() -> JSONResponse:
     """Health check with model status.
@@ -610,13 +668,15 @@ async def health() -> JSONResponse:
 async def synthesize(
     text: str = Form(...),
     voice_id: str = Form(DEFAULT_VOICE),
+    rate: Annotated[Optional[float], Form()] = None,
 ) -> StreamingResponse:
     """Synthesize speech from text. Returns audio/wav."""
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
+    rate = _checked_rate(rate)
     loop = asyncio.get_event_loop()
     try:
-        wav = await loop.run_in_executor(None, _run_synthesis, text, voice_id)
+        wav = await loop.run_in_executor(None, _run_synthesis, text, voice_id, rate)
     except VoiceNotFound as e:
         raise HTTPException(404, detail="Voice profile not found") from e
     except Exception as e:
@@ -626,7 +686,7 @@ async def synthesize(
     return StreamingResponse(
         io.BytesIO(wav),
         media_type="audio/wav",
-        headers={"Content-Disposition": "attachment; filename=speech.wav"},
+        headers={"Content-Disposition": "attachment; filename=speech.wav", **_rate_headers(rate)},
     )
 
 
@@ -648,7 +708,7 @@ def _stream_error_frame(error: Exception) -> bytes:
     return STREAM_ERROR_LENGTH.to_bytes(4, "big") + len(body).to_bytes(4, "big") + body
 
 
-async def _framed_stream(text: str, voice_id: str, terminal: bool = True):
+async def _framed_stream(text: str, voice_id: str, terminal: bool = True, rate: Optional[float] = None):
     """The stream body: one ``[length][WAV]`` frame per chunk, then, with *terminal*, the end or error frame.
 
     Without *terminal* (a backend that did not ask) the body ends at EOF, failed or not, as it did before #23372.
@@ -656,7 +716,7 @@ async def _framed_stream(text: str, voice_id: str, terminal: bool = True):
     ``Exception``: nothing more is sent to a socket that is already gone.
     """
     try:
-        async for wav_chunk in _stream_synthesis_async(text, voice_id):
+        async for wav_chunk in _stream_synthesis_async(text, voice_id, rate):
             yield len(wav_chunk).to_bytes(4, "big") + wav_chunk
     except Exception as e:
         # The 200 has already started, so the failure travels in the body as a coded frame.
@@ -673,6 +733,7 @@ async def synthesize_stream(
     text: str = Form(...),
     voice_id: str = Form(DEFAULT_VOICE),
     stream_end: str = Header("", alias=STREAM_END_MARKER_HEADER),
+    rate: Annotated[Optional[float], Form()] = None,
 ) -> StreamingResponse:
     """Stream ~250ms mini-WAV chunks as they're generated (#12501).
 
@@ -691,6 +752,7 @@ async def synthesize_stream(
     """
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
+    rate = _checked_rate(rate)
 
     loop = asyncio.get_event_loop()
     try:
@@ -706,10 +768,11 @@ async def synthesize_stream(
         raise HTTPException(500, detail=f"Synthesis failed: {type(e).__name__}") from e
 
     terminal = stream_end == "1"
+    headers = {**({STREAM_END_MARKER_HEADER: "1"} if terminal else {}), **_rate_headers(rate)}
     return StreamingResponse(
-        _framed_stream(text, voice_id, terminal),
+        _framed_stream(text, voice_id, terminal, rate),
         media_type="application/octet-stream",
-        headers={STREAM_END_MARKER_HEADER: "1"} if terminal else None,
+        headers=headers,
     )
 
 

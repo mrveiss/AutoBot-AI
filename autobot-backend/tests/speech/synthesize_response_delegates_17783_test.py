@@ -8,11 +8,12 @@ import array
 import io
 import sys
 import wave
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
 
 from services.tts_client import TTSReferenceAudioRejected, TTSWorkerUnavailable, raise_for_worker_status
+from services.tts_rate import TTSRateUnsupported
 from voice_processing.system import VoiceProcessingSystem
 from voice_processing.tts_engine import TextToSpeechEngine
 
@@ -93,7 +94,7 @@ async def test_while_speech_output_is_not_configured_nothing_speaks(monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_a_rate_request_is_spoken_by_the_provider_which_cannot_apply_the_rate(offline) -> None:
+async def test_the_default_rate_is_the_voice_s_own_speed_and_is_not_asked_for(offline) -> None:
     system = _system()
     client = MagicMock()
     client.synthesize = AsyncMock(return_value=_tone([10000, -10000]))
@@ -183,3 +184,39 @@ async def test_the_chosen_offline_engine_applies_the_rate_and_its_own_volume(mon
     audio = await system.synthesize_response("hi", {"rate": 120})
     offline.return_value.synthesize_wav.assert_called_once_with("hi", 120)
     assert _peak(audio) == 8000  # the engine's default volume, 0.8
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("wpm", "factor"), [(225, 1.5), ("75", 0.5), (10, 0.5), (900, 2.0)])
+async def test_the_worker_is_asked_for_the_rate_as_a_factor_within_the_range(wpm, factor: float, offline) -> None:
+    system = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(return_value=b"WORKER")
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        assert await system.synthesize_response("hi", {"rate": wpm}) == b"WORKER"
+    client.synthesize.assert_awaited_once_with("hi", voice_id="", rate=factor)
+    offline.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wpm", ["fast", float("nan"), float("inf"), None])
+async def test_an_unparsable_rate_is_ignored(wpm, offline) -> None:
+    system = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(return_value=b"WORKER")
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        assert await system.synthesize_response("hi", {"rate": wpm}) == b"WORKER"
+    client.synthesize.assert_awaited_once_with("hi", voice_id="")
+
+
+@pytest.mark.asyncio
+async def test_a_worker_too_old_for_the_rate_speaks_at_its_own_and_that_is_said(offline) -> None:
+    system = _system()
+    client = MagicMock()
+    client.synthesize = AsyncMock(side_effect=[TTSRateUnsupported("update the speech worker"), b"WORKER"])
+    with patch("services.tts_client.get_tts_client", return_value=client):
+        with patch("voice_processing.tts_engine.logger") as log:
+            assert await system.synthesize_response("hi", {"rate": 225}) == b"WORKER"
+    assert client.synthesize.await_args_list == [call("hi", voice_id="", rate=1.5), call("hi", voice_id="")]
+    log.warning.assert_called_once()
+    offline.assert_not_called()

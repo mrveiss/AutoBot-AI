@@ -344,3 +344,35 @@ register_env_var(
         range=(0.0, 1.0),
     )
 )
+
+#: The speaking rates anything may ask a speech provider for, as factors of the voice's own speed (#23136). The speech
+#: worker's node has no ``autobot_shared``: its module and role defaults repeat it, and a test holds them equal.
+SPEAKING_RATE_RANGE = (0.5, 2.0)
+
+register_env_var(
+    EnvVarSpec(
+        name="TTS_RATE_MIN",
+        type=float,
+        default=SPEAKING_RATE_RANGE[0],
+        description=(
+            "Speech worker: slowest speaking rate a request may ask for, as a factor of the voice's own speed "
+            "(#23136)."
+        ),
+        component="voice",
+        range=SPEAKING_RATE_RANGE,
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="TTS_RATE_MAX",
+        type=float,
+        default=SPEAKING_RATE_RANGE[1],
+        description=(
+            "Speech worker: fastest speaking rate a request may ask for, as a factor of the voice's own speed "
+            "(#23136)."
+        ),
+        component="voice",
+        range=SPEAKING_RATE_RANGE,
+    )
+)

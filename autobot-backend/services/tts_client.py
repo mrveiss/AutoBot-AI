@@ -33,6 +33,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.tts import REALTIME_FACTOR_FLOOR, TtsRoute
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import TTL_5_MINUTES
+from services.tts_rate import require_rate_applied, speech_form
 from services.tts_stream_framing import STREAM_END_MARKER_HEADER, read_stream_frames
 
 logger = get_logger(__name__)
@@ -350,15 +351,10 @@ class TTSClient:
             logger.debug("TTS worker health check failed: %s", e)
         return False
 
-    async def synthesize(self, text: str, voice_id: str = "", language: str = "") -> bytes:
-        """Send text to TTS worker and return WAV bytes."""
+    async def synthesize(self, text: str, voice_id: str = "", language: str = "", rate: float | None = None) -> bytes:
+        """Send text to TTS worker and return WAV bytes; ``rate`` is a factor of the voice's own speed (#23136)."""
         timeout = aiohttp.ClientTimeout(total=SYNTHESIS_TIMEOUT)
-        data = aiohttp.FormData()
-        data.add_field("text", text)
-        if voice_id:
-            data.add_field("voice_id", voice_id)
-        if language:
-            data.add_field("language", language)
+        data = speech_form(text, voice_id, language, rate)
         client = get_http_client()
         async with client.tracked_request(
             "POST", f"{self.base_url}/tts/synthesize", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
@@ -367,9 +363,12 @@ class TTSClient:
                 body = await _error_body(resp)
                 _raise_for_unknown_voice(resp.status, body)
                 raise_for_worker_status(resp.status, body)
+            require_rate_applied(resp.headers, rate)
             return await resp.read()
 
-    async def synthesize_stream(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
+    async def synthesize_stream(
+        self, text: str, voice_id: str = "", language: str = "", rate: float | None = None
+    ) -> AsyncIterator[bytes]:
         """Stream TTS audio from the worker as individually-decodable WAV chunks (#12501).
 
         Consumes the worker's length-prefixed framing
@@ -380,12 +379,7 @@ class TTSClient:
         instead of waiting for the whole utterance.
         """
         timeout = aiohttp.ClientTimeout(total=SYNTHESIS_TIMEOUT)
-        data = aiohttp.FormData()
-        data.add_field("text", text)
-        if voice_id:
-            data.add_field("voice_id", voice_id)
-        if language:
-            data.add_field("language", language)
+        data = speech_form(text, voice_id, language, rate)
         client = get_http_client()
         async with client.tracked_request(
             "POST",
@@ -402,6 +396,7 @@ class TTSClient:
                 raise TTSStreamUnsupported(f"TTS worker error {resp.status}: worker does not serve the stream route")
             if resp.status != 200:
                 raise_for_worker_status(resp.status, await _error_body(resp))
+            require_rate_applied(resp.headers, rate)  # before any chunk: an old worker would speak at its own speed
             marked = resp.headers.get(STREAM_END_MARKER_HEADER) == "1"
             async with aclosing(read_stream_frames(resp.content, marked)) as frames:
                 async for chunk in frames:
@@ -431,7 +426,7 @@ class TTSClient:
         )
 
     async def _stream_tracked(
-        self, text: str, voice_id: str, language: str, throughput: _SynthesisThroughput
+        self, text: str, voice_id: str, language: str, throughput: _SynthesisThroughput, rate: float | None = None
     ) -> AsyncIterator[bytes]:
         """Yield the streamed chunks, timing only the intervals the worker generates in (#12460).
 
@@ -443,7 +438,7 @@ class TTSClient:
         degraded = self._stream_absent_until > 0.0
         try:
             throughput.start()
-            async with aclosing(self.synthesize_stream(text, voice_id=voice_id, language=language)) as stream:
+            async with aclosing(self.synthesize_stream(text, voice_id, language, rate)) as stream:
                 async for chunk in stream:
                     if not emitted and degraded:
                         # Recovery is otherwise silent, leaving an operator
@@ -460,7 +455,9 @@ class TTSClient:
             self._mark_streaming_absent(e)
             throughput.route = TtsRoute.BLOB
 
-    async def stream_or_synthesize(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
+    async def stream_or_synthesize(
+        self, text: str, voice_id: str = "", language: str = "", rate: float | None = None
+    ) -> AsyncIterator[bytes]:
         """Yield WAV chunks, degrading to the whole-utterance route (#12886, #13215).
 
         Prefers ``/tts/synthesize/stream``; a worker that predates it answers 404 before any
@@ -471,14 +468,14 @@ class TTSClient:
         throughput = _SynthesisThroughput(TtsRoute.STREAM)
         try:
             if not self._streaming_known_absent():
-                async with aclosing(self._stream_tracked(text, voice_id, language, throughput)) as chunks:
+                async with aclosing(self._stream_tracked(text, voice_id, language, throughput, rate)) as chunks:
                     async for chunk in chunks:
                         yield chunk
                 if throughput.route is TtsRoute.STREAM:
                     return
             throughput.route = TtsRoute.BLOB
             throughput.start()
-            whole = await self.synthesize(text, voice_id=voice_id, language=language)
+            whole = await self.synthesize(text, voice_id=voice_id, language=language, rate=rate)
             throughput.observe(whole)
             yield whole
         finally:

@@ -430,7 +430,7 @@ def test_the_import_check_covers_what_the_worker_imports() -> None:
     checked = defaults["tts_worker_import_check"]
     imported = set(re.findall(r"^(?:import|from) (\w+)", worker, re.MULTILINE))
 
-    for module in imported - set(sys.stdlib_module_names) - {"tts_device"}:
+    for module in imported - set(sys.stdlib_module_names) - {"tts_device", "tts_stretch"}:
         assert module in checked, module
     assert "multipart" in checked and "soundfile" in checked and "audioseal" in checked
 

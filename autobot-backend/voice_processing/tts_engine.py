@@ -18,7 +18,9 @@ from typing import Any, Dict
 import aiohttp
 
 from autobot_shared.audio_wav import scale_wav_volume
+from autobot_shared.env_registry_voice import SPEAKING_RATE_RANGE
 from autobot_shared.logging_manager import get_logger
+from services.offline_speech import DEFAULT_RATE
 from task_execution_tracker import get_task_tracker
 from voice_processing.models import SpeechSynthesisRequest
 
@@ -42,6 +44,45 @@ def _requested_volume(settings: Dict[str, Any]) -> float | None:
     return min(1.0, max(0.0, volume))
 
 
+def _requested_rate(settings: Dict[str, Any]) -> float | None:
+    """The ``rate`` setting (words per minute) as the providers' factor; None means the voice's own speed.
+
+    A rate outside ``SPEAKING_RATE_RANGE`` is clamped to it and an unparsable one ignored, both logged.
+    """
+    from services.tts_rate import rate_factor_from_wpm  # noqa: PLC0415 -- keeps the speech client off import
+
+    if "rate" not in settings:
+        return None
+    try:
+        factor = rate_factor_from_wpm(float(settings["rate"]))
+    except (TypeError, ValueError, OverflowError):
+        factor = math.nan
+    if not math.isfinite(factor):
+        logger.warning("Ignoring voice rate %r: not a finite number", settings["rate"])
+        return None
+    clamped = min(max(factor, SPEAKING_RATE_RANGE[0]), SPEAKING_RATE_RANGE[1])
+    if clamped != factor:
+        logger.warning(
+            "Voice rate %r is out of range; speaking at %s times the normal speed", settings["rate"], clamped
+        )
+    return None if clamped == 1.0 else clamped
+
+
+async def _spoken_at_rate(tts: Any, text: str, settings: Dict[str, Any]) -> bytes:
+    """The provider's audio at the requested rate; one that cannot change it speaks at its own, and that is said."""
+    from services.tts_rate import TTSRateUnsupported  # noqa: PLC0415
+
+    voice_id = settings.get("voice_id", "")
+    rate = _requested_rate(settings)
+    if rate is None:
+        return await tts.synthesize(text, voice_id=voice_id)
+    try:
+        return await tts.synthesize(text, voice_id=voice_id, rate=rate)
+    except TTSRateUnsupported as exc:
+        logger.warning("Speaking without the requested rate: %s", exc)
+        return await tts.synthesize(text, voice_id=voice_id)
+
+
 async def _at_volume(audio: bytes, settings: Dict[str, Any]) -> bytes:
     """*audio* with the requested gain; b"" rather than audio louder than was asked for."""
     volume = _requested_volume(settings)
@@ -58,8 +99,8 @@ class TextToSpeechEngine:
     """Synthesis for voice responses, through the chosen speech provider."""
 
     def __init__(self):
-        """Initialize with the voice settings of a provider that applies a rate."""
-        self.voice_settings = {"rate": 150, "volume": 0.8, "voice_id": "default"}
+        """Initialize with the engine's default voice settings."""
+        self.voice_settings = {"rate": DEFAULT_RATE, "volume": 0.8, "voice_id": "default"}
 
     @property
     def available(self) -> bool:
@@ -92,7 +133,7 @@ class TextToSpeechEngine:
             return audio_data
 
     async def _synthesize(self, request: SpeechSynthesisRequest) -> bytes:
-        """WAV from the chosen provider; ``volume`` is applied to it as a gain."""
+        """WAV from the chosen provider, which applies ``rate``; ``volume`` is applied to it as a gain."""
         from services import speech_output  # noqa: PLC0415 -- keeps the speech entry off package import
         from services.tts_client import TTSWorkerUnavailable  # noqa: PLC0415
 
@@ -102,17 +143,12 @@ class TextToSpeechEngine:
         try:
             tts = await asyncio.to_thread(speech_output.resolve_tts_provider)
             settings = self._settings_for(tts, request.voice_settings)
-            rate = {"rate": settings["rate"]} if tts.takes_rate else {}
-            audio = await tts.synthesize(request.text, voice_id=settings.get("voice_id", ""), **rate)
+            audio = await _spoken_at_rate(tts, request.text, settings)
         except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
             logger.warning("Speech synthesis failed: %s", exc)
             return b""
         return await _at_volume(audio, settings)
 
     def _settings_for(self, tts: Any, asked: Dict[str, Any]) -> Dict[str, Any]:
-        """The settings *tts* is asked with: over the defaults where it applies a rate, as asked where it cannot."""
-        if tts.takes_rate:
-            return {**self.voice_settings, **asked}
-        if "rate" in asked:  # the speech worker cannot change the speaking rate (#23136), and that is said
-            logger.warning("The speech provider speaks without ['rate'] (#23136)")
-        return asked
+        """The settings *tts* is asked with: over the engine defaults where it takes them, else as asked."""
+        return {**self.voice_settings, **asked} if tts.takes_default_settings else asked

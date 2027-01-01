@@ -26,8 +26,8 @@ class SynthesisProvider(ABC):
     is_external: bool
     #: The languages it speaks; a voice turn in any other is refused.
     supported_languages: Sequence[str]
-    #: True: ``synthesize`` also takes a speaking ``rate``.
-    takes_rate: bool = False
+    #: True: a caller's voice settings are laid over the engine defaults (rate, volume, voice) before it is asked.
+    takes_default_settings: bool = False
     #: True: the personality's voice ids (the speech worker's) mean something to it.
     takes_personality_voices: bool = True
 
@@ -40,12 +40,18 @@ class SynthesisProvider(ABC):
         """Whether it can speak now."""
 
     @abstractmethod
-    async def synthesize(self, text: str, voice_id: str = "", language: str = "") -> bytes:
-        """*text* as one WAV."""
+    async def synthesize(self, text: str, voice_id: str = "", language: str = "", rate: float | None = None) -> bytes:
+        """*text* as one WAV.
+
+        *rate* is a factor of the voice's own speed within ``SPEAKING_RATE_RANGE``; None is that speed. A provider that
+        cannot change it raises ``TTSRateUnsupported`` (``services/tts_rate.py``) and never ignores it (#23136).
+        """
 
     @abstractmethod
-    def stream_or_synthesize(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
-        """*text* as WAV chunks, each as soon as it is made."""
+    def stream_or_synthesize(
+        self, text: str, voice_id: str = "", language: str = "", rate: float | None = None
+    ) -> AsyncIterator[bytes]:
+        """*text* as WAV chunks, each as soon as it is made; *rate* as for ``synthesize``."""
 
     @abstractmethod
     async def clone_voice(self, text: str, reference_audio: bytes) -> bytes:

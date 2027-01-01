@@ -26,20 +26,30 @@ from autobot_shared.paths import project_root
 _ROLE = project_root() / "autobot-slm-backend" / "ansible" / "roles" / "tts-worker"
 _TEMPLATE = _ROLE / "templates" / "tts-worker.py.j2"
 _DEFAULTS = _ROLE / "defaults" / "main.yml"
-_DEVICE_MODULE = _ROLE / "files" / "tts_device.py"
 
 
-def load_tts_device() -> ModuleType:
-    """A fresh copy of the module the role deploys beside the worker; it needs no torch to load (#13766).
+def _load_role_module(name: str) -> ModuleType:
+    """A fresh copy of a module the role deploys beside the worker.
 
     Compiled from its source, not imported: an import writes bytecode into the role's ``files`` directory.
     """
-    module = ModuleType("tts_device")
-    module.__file__ = str(_DEVICE_MODULE)
-    code = compile(_DEVICE_MODULE.read_text(encoding="utf-8"), str(_DEVICE_MODULE), "exec")
+    path = _ROLE / "files" / f"{name}.py"
+    module = ModuleType(name)
+    module.__file__ = str(path)
+    code = compile(path.read_text(encoding="utf-8"), str(path), "exec")
     # Runs our own repo file, never untrusted input.
     exec(code, module.__dict__)  # nosec B102
     return module
+
+
+def load_tts_device() -> ModuleType:
+    """The worker's device module; it needs no torch to load (#13766)."""
+    return _load_role_module("tts_device")
+
+
+def load_tts_stretch() -> ModuleType:
+    """The worker's speaking-rate module (#23136); numpy only."""
+    return _load_role_module("tts_stretch")
 
 
 def render_template(transform: Callable[[str], str] | None = None) -> str:
@@ -106,6 +116,7 @@ def load_tts_worker_template(
     """
     provided = dict(provide or {})
     provided.setdefault("tts_device", load_tts_device())  # the worker's own sibling module, never a fake of it
+    provided.setdefault("tts_stretch", load_tts_stretch())
     tree = ast.parse(render_template(transform))
     body = [n for n in _closure(tree, set(names), set(provided)) if not (_bound_names(n) & set(provided))]
     namespace: dict[str, Any] = {"__name__": "tts_worker_template", **provided}

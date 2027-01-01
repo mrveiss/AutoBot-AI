@@ -16,6 +16,7 @@ from autobot_shared.logging_manager import get_logger
 from services.offline_speech import DEFAULT_RATE, DEFAULT_VOLUME, get_offline_speech_engine
 from services.speech_output import PROVIDER_CANNOT_MESSAGE, SpeechProviderCannot
 from services.tts_client import TTSWorkerUnavailable
+from services.tts_rate import checked_rate, wpm_from_rate_factor
 from voice_processing.synthesis import OFFLINE_PROVIDER_ID, SynthesisProvider
 
 logger = get_logger(__name__)
@@ -41,7 +42,7 @@ class OfflineSpeechSynthesis(SynthesisProvider):
     provider_id = OFFLINE_PROVIDER_ID
     is_external = False
     supported_languages = OFFLINE_SPEECH_LANGUAGES
-    takes_rate = True
+    takes_default_settings = True
     takes_personality_voices = False
 
     def installed(self) -> bool:
@@ -51,14 +52,16 @@ class OfflineSpeechSynthesis(SynthesisProvider):
         return await asyncio.to_thread(self.installed)
 
     async def synthesize(self, text: str, voice_id: str = "", language: str = "", rate: float | None = None) -> bytes:
-        speed = DEFAULT_RATE if rate is None else rate
+        speed = wpm_from_rate_factor(checked_rate(rate))
         audio = await asyncio.to_thread(_ask_engine, get_offline_speech_engine().synthesize_wav, text, speed)
         if not audio:
             raise TTSWorkerUnavailable("The offline speech engine made no audio")
         return audio
 
-    async def stream_or_synthesize(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
-        yield await self.synthesize(text)
+    async def stream_or_synthesize(
+        self, text: str, voice_id: str = "", language: str = "", rate: float | None = None
+    ) -> AsyncIterator[bytes]:
+        yield await self.synthesize(text, rate=rate)
 
     def speak(self, text: str, rate: float = DEFAULT_RATE, volume: float = DEFAULT_VOLUME) -> None:
         """Say *text* on this host's audio device. BLOCKING."""

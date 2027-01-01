@@ -234,7 +234,7 @@ class TestCooperativeCancellation:
         worker = _worker(_frames(0))
         real_run = worker["_run_synthesis_stream"]
 
-        def run_and_report(text, voice_id, cancel_flag=None):
+        def run_and_report(text, voice_id, cancel_flag=None, rate=None):
             for chunk in real_run(text, voice_id, cancel_flag=cancel_flag):
                 yield chunk
                 time.sleep(0.03)  # let the consumer receive it and aclose() first

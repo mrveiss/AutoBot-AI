@@ -37,6 +37,8 @@ ansible-playbook playbooks/deploy-full.yml --tags tts-worker
 | `TTS_GPU_MIN_FREE_MB` | `2048` | Free memory on the NVIDIA card needed before the model is loaded onto it; with less, or when the card fails, the worker runs on the processor (#13766). `/health` names the device |
 | `TTS_GPU_RETRY_SECONDS` | `300` | Seconds after leaving the card before it is tried again; 0 waits for a restart |
 | `TTS_FORCE_CPU` | `false` | `true` keeps the model off the card even with a CUDA build of torch; the role sets it when `tts_has_gpu` is false |
+| `TTS_RATE_MIN` | `0.5` | Slowest speaking rate a request may ask for, as a factor of the voice's own speed (#23136). A value outside 0.5 to 2.0 is cut to it |
+| `TTS_RATE_MAX` | `2.0` | Fastest speaking rate a request may ask for; a rate outside the two is refused with `voice.rate_out_of_range` |
 | `TTS_MODELS_DIR` | `/var/lib/autobot/models/tts` | Model cache directory |
 | `HF_TOKEN` | *(unset)* | HuggingFace auth token — needed for the gated voice-cloning weights. Set via `vault_hf_token` in Ansible vault. |
 

@@ -39,7 +39,7 @@ class _Bytes:
 
 
 def _render(chunks, error: Exception | None = None):
-    async def _stream_synthesis_async(_text, _voice_id):
+    async def _stream_synthesis_async(_text, _voice_id, _rate):
         for chunk in chunks:
             yield chunk
         if error is not None:
@@ -85,7 +85,7 @@ async def test_a_complete_stream_ends_with_the_end_frame_and_reads_back_whole():
 async def test_a_render_that_fails_raises_on_the_backend_with_the_workers_code(before, error, code):
     ns: dict = {}
 
-    async def render(_text, _voice_id):
+    async def render(_text, _voice_id, _rate):
         for chunk in before:
             yield chunk
         raise error(ns)
