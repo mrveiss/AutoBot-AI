@@ -24,7 +24,7 @@
           <p class="activity-time">{{ formatTimeAgo(activity.timestamp) }}</p>
         </div>
       </div>
-      <EmptyState
+      <IconEmptyState
         v-if="filteredActivities.length === 0"
         icon="clock"
         :message="$t('knowledge.stats.noRecentActivity')"
@@ -49,7 +49,7 @@ import { BaseCard, createRecencyFormatter } from '@autobot/ui'
  */
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 

@@ -292,7 +292,7 @@
       </div>
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="language"
       :message="$t('analytics.codebase.crossLanguage.noData')"
@@ -304,7 +304,7 @@
 import Icon from '@/components/ui/Icon.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { createDateFormatter } from '@/utils/formatHelpers'
 

@@ -2,10 +2,10 @@
   Copyright 2025-2026 mrveiss
   SPDX-License-Identifier: Apache-2.0
 
-  EmptyState — thin adapter over the kit's EmptyState (#14776). The kit owns
-  the markup and styling; this file only maps the app's call-site props onto
-  it: `message` -> the kit `description`, and `icon` (an Icon.vue registry
-  name) -> the kit `icon` slot, so the ~48 existing call sites stay untouched.
+  IconEmptyState — thin adapter over the kit's EmptyState that takes an app icon
+  name (#14776). The kit owns the markup and styling; this file only maps the
+  app's call-site props onto it: `message` -> the kit `description`, and `icon`
+  (an Icon.vue registry name) -> the kit `icon` slot.
 -->
 <template>
   <KitEmptyState :title="title" :description="message" :compact="compact">

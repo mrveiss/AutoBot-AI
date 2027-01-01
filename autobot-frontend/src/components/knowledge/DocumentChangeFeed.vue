@@ -177,7 +177,7 @@
     </div>
 
     <!-- Empty State -->
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="inbox"
       :message="$t('knowledge.changeFeed.noRecentChanges')"
@@ -187,7 +187,7 @@
           {{ $t('knowledge.changeFeed.scanForChanges') }}
         </BaseButton>
       </template>
-    </EmptyState>
+    </IconEmptyState>
 
     <!-- Actions -->
     <div class="feed-actions" v-if="recentChanges.length > 0">
@@ -216,7 +216,7 @@ const { t } = useI18n()
 const { confirm } = useConfirmDialog()
 import type { DocumentChange } from '@/composables/useDocumentChanges'
 import { formatBytes } from '@/utils/formatHelpers'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { BaseButton, saveTextFile } from '@autobot/ui'
 
 // Composable

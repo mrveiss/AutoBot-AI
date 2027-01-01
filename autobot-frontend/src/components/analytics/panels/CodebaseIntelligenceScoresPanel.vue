@@ -434,7 +434,7 @@
     </div>
     <CodebaseAnalysisHistoryPanel v-if="userStore.isAdmin" />
 
-    <EmptyState
+    <IconEmptyState
       v-if="!rootPath && !securityScore && !performanceScore && !redisHealth"
       icon="shield-alt"
       :message="$t('analytics.codebase.intelligence.noScoresData')"
@@ -445,7 +445,7 @@
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
 import { ref } from 'vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
 import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
 import FindingItem from './FindingItem.vue'

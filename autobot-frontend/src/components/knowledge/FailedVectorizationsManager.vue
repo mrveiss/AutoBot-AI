@@ -44,7 +44,7 @@
     </div>
 
     <!-- Empty State -->
-    <EmptyState
+    <IconEmptyState
       v-else-if="failedJobs.length === 0"
       icon="check-circle"
       :message="$t('knowledge.failedVectorizations.noFailedJobs')"
@@ -104,7 +104,7 @@ import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { formatDateTime } from '@/utils/formatHelpers'
 import { useFailedVectorizationJobs } from '@/composables/knowledge/useFailedVectorizationJobs'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { BaseButton } from '@autobot/ui'
 
 const { t } = useI18n()

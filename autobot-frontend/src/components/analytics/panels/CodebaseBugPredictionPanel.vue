@@ -299,7 +299,7 @@
       {{ $t('analytics.codebase.bugPrediction.noFilesAnalyzed') }}
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="bug"
       :message="$t('analytics.codebase.bugPrediction.noData')"
@@ -313,7 +313,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, computed } from 'vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { createDateFormatter } from '@/utils/formatHelpers'

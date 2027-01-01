@@ -126,7 +126,7 @@ truncateString('Hello World', 5)       // "Hello..."
 
 ### **Base UI Components** (`src/components/ui/`)
 
-#### 1. **EmptyState.vue**
+#### 1. **IconEmptyState.vue**
 
 Reusable empty state component eliminating duplicate implementations in 11+ components.
 
@@ -139,7 +139,7 @@ Reusable empty state component eliminating duplicate implementations in 11+ comp
 **Usage**:
 ```vue
 <template>
-  <EmptyState
+  <IconEmptyState
     icon="fas fa-inbox"
     title="No documents found"
     message="Start by adding your first document"
@@ -147,11 +147,11 @@ Reusable empty state component eliminating duplicate implementations in 11+ comp
     <template #actions>
       <button @click="addDocument">Add Document</button>
     </template>
-  </EmptyState>
+  </IconEmptyState>
 </template>
 
 <script setup>
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 </script>
 ```
 
@@ -466,11 +466,11 @@ The codebase has excellent composable organization in `src/composables/`:
 **After**:
 ```vue
 <script setup>
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 </script>
 
 <!-- Empty State -->
-<EmptyState
+<IconEmptyState
   v-else
   icon="fas fa-inbox"
   message="No recent changes detected"
@@ -480,7 +480,7 @@ import EmptyState from '@/components/ui/EmptyState.vue'
       Scan for Changes
     </button>
   </template>
-</EmptyState>
+</IconEmptyState>
 
 <!-- No scoped CSS needed -->
 ```
@@ -4177,7 +4177,7 @@ console.log(toasts.value)
 **After** (4 lines, reusable component):
 ```vue
 <script setup>
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 </script>
 
 <template>
@@ -4368,7 +4368,7 @@ import BaseModal from '@/components/ui/BaseModal.vue'
 1. **Identify the pattern** to replace (empty state, modal, badge, table)
 2. **Import the reusable component**:
    ```vue
-   import EmptyState from '@/components/ui/EmptyState.vue'
+   import IconEmptyState from '@/components/ui/IconEmptyState.vue'
    import BaseModal from '@/components/ui/BaseModal.vue'
    import StatusBadge from '@/components/ui/StatusBadge.vue'
    import DataTable from '@/components/ui/DataTable.vue'

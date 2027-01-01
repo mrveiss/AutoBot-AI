@@ -338,7 +338,7 @@
       </div>
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="users-cog"
       :message="$t('analytics.codebase.ownership.noData')"
@@ -351,7 +351,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref } from 'vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 
 interface OwnershipContributor {
   name: string

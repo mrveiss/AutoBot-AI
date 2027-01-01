@@ -18,7 +18,7 @@ import ConnectorStatusCard from './ConnectorStatusCard.vue'
 import ConnectorConfigModal from './ConnectorConfigModal.vue'
 import ConnectorHistoryPanel from './ConnectorHistoryPanel.vue'
 import { BaseAlert, BaseModal, BaseButton } from '@autobot/ui'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/ui/Icon.vue'
@@ -250,7 +250,7 @@ onMounted(() => {
     </div>
 
     <!-- Empty State -->
-    <EmptyState
+    <IconEmptyState
       v-else-if="store.connectors.length === 0"
       icon="plug"
       :title="$t('knowledge.connectors.noConnectorsTitle')"
@@ -261,7 +261,7 @@ onMounted(() => {
           {{ $t('knowledge.connectors.addConnector') }}
           </BaseButton>
           </template>
-          </EmptyState>
+          </IconEmptyState>
 
     <!-- Connector Grid -->
     <div v-else class="connector-grid">

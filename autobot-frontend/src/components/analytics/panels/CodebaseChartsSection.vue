@@ -46,7 +46,7 @@
           <div class="stat-label">{{ $t('analytics.codebase.stats.classes') }}</div>
         </BaseCard>
       </div>
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="chart-bar"
         :message="$t('analytics.codebase.stats.noData')"
@@ -162,7 +162,7 @@
             class="chart-item"
           />
           <div v-else class="chart-empty-slot">
-            <EmptyState
+            <IconEmptyState
               icon="chart-pie"
               :message="
                 selectedCategory === 'all'
@@ -179,7 +179,7 @@
             class="chart-item"
           />
           <div v-else class="chart-empty-slot">
-            <EmptyState icon="signal" message="No severity data" />
+            <IconEmptyState icon="signal" message="No severity data" />
           </div>
         </div>
 
@@ -193,7 +193,7 @@
             class="chart-item"
           />
           <div v-else class="chart-empty-slot">
-            <EmptyState icon="exclamation-circle" message="No race condition data" />
+            <IconEmptyState icon="exclamation-circle" message="No race condition data" />
           </div>
           <TopFilesChart
             v-if="chartData.top_files && chartData.top_files.length > 0"
@@ -204,12 +204,12 @@
             class="chart-item"
           />
           <div v-else class="chart-empty-slot">
-            <EmptyState icon="file-code" message="No file data" />
+            <IconEmptyState icon="file-code" message="No file data" />
           </div>
         </div>
       </div>
 
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="chart-area"
         :message="$t('analytics.codebase.problems.noChartData')"
@@ -219,7 +219,7 @@
             <Icon name="database" /> {{ $t('analytics.codebase.buttons.indexCodebase') }}
           </button>
         </template>
-      </EmptyState>
+      </IconEmptyState>
     </div>
   </div>
 </template>
@@ -229,7 +229,7 @@ import { BaseCard } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import {
   ProblemTypesChart,
   SeverityBarChart,

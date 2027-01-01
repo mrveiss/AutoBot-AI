@@ -18,12 +18,12 @@ import DeclarationsSection from '../DeclarationsSection.vue'
 import HardcodesSection from '../HardcodesSection.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
-const EmptyState = {
+const IconEmptyState = {
   props: ['message'],
   template: '<div class="empty-state">{{ message }}</div>',
 }
 const mountIt = (comp: object, props: Record<string, unknown>) =>
-  mount(comp as never, { props, global: { plugins: [i18n], stubs: { EmptyState } } })
+  mount(comp as never, { props, global: { plugins: [i18n], stubs: { IconEmptyState } } })
 
 const FAILED = 'could not be loaded'
 const cases: Array<[string, object, Record<string, unknown>, string]> = [

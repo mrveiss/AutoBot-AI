@@ -28,7 +28,7 @@
         </button>
       </div>
     </div>
-    <EmptyState
+    <IconEmptyState
       v-if="error"
       icon="exclamation-triangle"
       :message="$t('analytics.codebase.sectionLoadFailed', { error })"
@@ -116,7 +116,7 @@
         </div>
       </div>
     </div>
-    <EmptyState
+    <IconEmptyState
       v-else-if="!loading"
       icon="sparkles"
       :message="$t('analytics.codeSmells.emptyMessage')"
@@ -147,7 +147,7 @@ import { summarizeSmells } from '@/composables/analytics/codeSmellSummary'
 import { SMELL_CATEGORIES, type SmellCategory } from '@/composables/analytics/useCodeSmellProblems'
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 
 interface CodeSmell {
   severity: string

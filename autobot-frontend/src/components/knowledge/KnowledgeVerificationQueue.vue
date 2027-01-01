@@ -107,7 +107,7 @@
     </div>
 
     <!-- Empty State -->
-    <EmptyState
+    <IconEmptyState
       v-else-if="store.pendingVerifications.length === 0"
       icon="shield-alt"
       :title="$t('knowledge.verification.emptyTitle')"
@@ -239,7 +239,7 @@ import type { VerificationConfig } from '@/types/knowledgeBase'
 import { formatDate } from '@/utils/formatHelpers'
 import { useBatchSelection } from '@/composables/useBatchSelection'
 import { BaseButton, BaseSegmented, type SegmentedOption } from '@autobot/ui'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import QualityScoreBadge from './QualityScoreBadge.vue'
 import { createLogger } from '@/utils/debugUtils'
 import Icon from '@/components/ui/Icon.vue'

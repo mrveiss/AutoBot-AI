@@ -36,7 +36,7 @@ function mountPanel(count: number) {
       loading: false,
       error: null,
     },
-    global: { plugins: [i18n], stubs: { Icon: true, EmptyState: true } },
+    global: { plugins: [i18n], stubs: { Icon: true, IconEmptyState: true } },
   })
 }
 

@@ -4,7 +4,7 @@ import TruncationNotice from './TruncationNotice.vue'
 import StaleResultNotice from './StaleResultNotice.vue'
 import { useShowMore, BaseButton } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import DependencyTreemap from '@/components/charts/DependencyTreemap.vue'
 import ModuleImportsChart from '@/components/charts/ModuleImportsChart.vue'
 import Icon from '@/components/ui/Icon.vue'
@@ -155,7 +155,7 @@ const emit = defineEmits<{
           class="chart-item"
         />
         <div v-else class="chart-empty-slot">
-          <EmptyState icon="cube" message="No external dependencies found" />
+          <IconEmptyState icon="cube" message="No external dependencies found" />
         </div>
         <ModuleImportsChart
           v-if="dependencyData.modules && dependencyData.modules.length > 0"
@@ -167,7 +167,7 @@ const emit = defineEmits<{
           class="chart-item"
         />
         <div v-else class="chart-empty-slot">
-          <EmptyState icon="file-import" message="No module data available" />
+          <IconEmptyState icon="file-import" message="No module data available" />
         </div>
       </div>
 
@@ -209,7 +209,7 @@ const emit = defineEmits<{
       </div>
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="project-diagram"
       :message="$t('analytics.codebase.dependencies.noData')"
@@ -219,7 +219,7 @@ const emit = defineEmits<{
           <Icon name="project-diagram" /> {{ $t('analytics.codebase.dependencies.analyze') }}
         </BaseButton>
       </template>
-    </EmptyState>
+    </IconEmptyState>
   </div>
 
   <!-- Import Tree Section -->
@@ -265,7 +265,7 @@ const emit = defineEmits<{
     </div>
 
     <!-- Empty state -->
-    <EmptyState
+    <IconEmptyState
       v-else-if="!importTreeLoading"
       icon="sitemap"
       :message="$t('analytics.codebase.importTree.noData')"
@@ -276,7 +276,7 @@ const emit = defineEmits<{
           <Icon name="sitemap" /> {{ $t('analytics.codebase.importTree.analyze') }}
         </BaseButton>
       </template>
-    </EmptyState>
+    </IconEmptyState>
   </div>
 
   <!-- Function Call Graph Section -->
@@ -322,7 +322,7 @@ const emit = defineEmits<{
     </div>
 
     <!-- Empty state -->
-    <EmptyState
+    <IconEmptyState
       v-else-if="!callGraphLoading"
       icon="project-diagram"
       :message="$t('analytics.codebase.callGraph.noData')"
@@ -333,7 +333,7 @@ const emit = defineEmits<{
           <Icon name="project-diagram" /> {{ $t('analytics.codebase.callGraph.analyze') }}
         </BaseButton>
       </template>
-    </EmptyState>
+    </IconEmptyState>
   </div>
 </template>
 

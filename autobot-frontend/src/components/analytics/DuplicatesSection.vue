@@ -102,12 +102,12 @@
       </div>
     </div>
     <!-- #17983: a failed or never-run scan is not "no duplicates found" -->
-    <EmptyState
+    <IconEmptyState
       v-else-if="scanState === 'failed'"
       icon="exclamation-triangle"
       :message="$t('analytics.duplicates.scanFailed')"
     />
-    <EmptyState
+    <IconEmptyState
       v-else-if="scanState === 'not_scanned'"
       icon="search"
       :message="$t('analytics.duplicates.notScanned')"
@@ -115,7 +115,7 @@
     <!-- #17982: "none found" from a cached result older than the last sync says so too -->
     <template v-else-if="!loading">
       <StaleResultNotice kind="duplicates" />
-      <EmptyState
+      <IconEmptyState
         icon="check-circle"
         :message="$t('analytics.duplicates.emptyMessage')"
         variant="success"
@@ -143,7 +143,7 @@ import TruncationNotice from './TruncationNotice.vue'
 import StaleResultNotice from './StaleResultNotice.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import type { DuplicateScanState } from '@/composables/analytics/duplicatePayload'
 import { useAggregationMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'

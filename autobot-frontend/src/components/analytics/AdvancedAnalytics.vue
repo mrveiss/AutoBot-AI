@@ -89,7 +89,7 @@
             </tr>
           </tbody>
         </table>
-        <EmptyState v-else icon="chart-bar" :message="$t('analytics.advanced.noCostData')" />
+        <IconEmptyState v-else icon="chart-bar" :message="$t('analytics.advanced.noCostData')" />
       </BaseCard>
     </div>
 
@@ -156,7 +156,7 @@
             </tr>
           </tbody>
         </table>
-        <EmptyState v-else icon="robot" :message="$t('analytics.advanced.noAgentData')" />
+        <IconEmptyState v-else icon="robot" :message="$t('analytics.advanced.noAgentData')" />
       </BaseCard>
 
       <!-- Recommendations -->
@@ -261,7 +261,7 @@
             </tr>
           </tbody>
         </table>
-        <EmptyState v-else icon="chart-bar" :message="$t('analytics.advanced.noFeatureData')" />
+        <IconEmptyState v-else icon="chart-bar" :message="$t('analytics.advanced.noFeatureData')" />
       </BaseCard>
 
       <!-- Usage Heatmap -->
@@ -326,7 +326,7 @@ import { formatDuration } from '@/utils/formatHelpers'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 

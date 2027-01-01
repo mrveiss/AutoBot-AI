@@ -24,7 +24,7 @@ import { useRoute } from 'vue-router'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { fetchDocCategories, fetchCategoryDocs, fetchDocContent, type SystemDoc, type DocCategory } from '@/composables/knowledge/useKnowledgeSystemDocs'
 import { BaseButton, saveTextFile } from '@autobot/ui'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('KnowledgeSystemDocs')
@@ -367,13 +367,13 @@ onMounted(() => {
           <span>{{ $t('knowledge.systemDocs.loadingDocs') }}</span>
         </div>
 
-        <EmptyState
+        <IconEmptyState
           v-else-if="!selectedCategory"
           icon="folder-open"
           :message="$t('knowledge.systemDocs.selectCategory')"
         />
 
-        <EmptyState
+        <IconEmptyState
           v-else-if="filteredDocs.length === 0"
           icon="file-alt"
           :message="searchQuery ? $t('knowledge.systemDocs.noSearchResults') : $t('knowledge.systemDocs.noDocs')"

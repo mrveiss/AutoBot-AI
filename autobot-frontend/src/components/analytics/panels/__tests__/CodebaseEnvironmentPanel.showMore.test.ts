@@ -37,7 +37,7 @@ function mountPanel(held: number, total: number) {
       aiFilteringPriority: 'high',
       llmFilteringResult: null,
     },
-    global: { plugins: [i18n], stubs: { Icon: true, EmptyState: true } },
+    global: { plugins: [i18n], stubs: { Icon: true, IconEmptyState: true } },
   })
 }
 

@@ -31,7 +31,7 @@
           </div>
         </div>
       </div>
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="database"
         :message="$t('analytics.grid.noSystemMetrics')"
@@ -39,7 +39,7 @@
         <template #actions>
           <button @click="$emit('load-system-overview')" class="btn-link">{{ $t('analytics.grid.loadMetrics') }}</button>
         </template>
-      </EmptyState>
+      </IconEmptyState>
     </BaseCard>
 
     <!-- Communication Patterns -->
@@ -66,7 +66,7 @@
           <div class="pattern-value">{{ communicationPatterns.data_transfer_rate || 0 }} KB/s</div>
         </div>
       </div>
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="wifi"
         :message="$t('analytics.grid.noCommunicationData')"
@@ -103,7 +103,7 @@
           </div>
         </div>
       </div>
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="star"
         :message="$t('analytics.grid.noQualityMetrics')"
@@ -140,7 +140,7 @@
           </div>
         </div>
       </div>
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="rocket"
         :message="$t('analytics.grid.noPerformanceData')"
@@ -164,7 +164,7 @@ import { BaseCard } from '@autobot/ui'
  */
 
 import Icon from '@/components/ui/Icon.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 
 interface SystemOverview {
   api_requests_per_minute: number

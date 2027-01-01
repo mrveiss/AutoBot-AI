@@ -68,7 +68,7 @@
     <!-- Sessions List -->
     <div class="sessions-list">
       <div v-if="sessions.length === 0" class="empty-state">
-        <EmptyState
+        <IconEmptyState
           icon="window-restore"
           :title="$t('browser.sessionManager.noSessionsTitle')"
           :message="$t('browser.sessionManager.noSessionsMessage')"
@@ -79,7 +79,7 @@
               {{ $t('browser.sessionManager.createSession') }}
             </BaseButton>
           </template>
-        </EmptyState>
+        </IconEmptyState>
       </div>
 
       <div v-else class="sessions-grid">
@@ -225,7 +225,7 @@ import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useBrowserAutomation } from '@/composables/useBrowserAutomation'
 import { BaseModal, BaseButton, createRecencyFormatter } from '@autobot/ui'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import Icon from '@/components/ui/Icon.vue'
 import type { SessionStatus } from '@/types/browser'
 import { createLogger } from '@/utils/debugUtils'
@@ -239,7 +239,7 @@ export default {
     BaseButton,
     BaseModal,
     StatusBadge,
-    EmptyState,
+    IconEmptyState,
     Icon
   },
   setup() {

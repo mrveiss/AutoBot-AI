@@ -117,7 +117,7 @@
               </tr>
             </tbody>
           </table>
-          <EmptyState
+          <IconEmptyState
             v-else
             icon="check-circle"
             :title="t('advancedControl.pending.emptyTitle')"
@@ -176,7 +176,7 @@
               </tr>
             </tbody>
           </table>
-          <EmptyState
+          <IconEmptyState
             v-else
             icon="hand-paper"
             :title="t('advancedControl.active.emptyTitle')"
@@ -290,7 +290,7 @@
               </tr>
             </tbody>
           </table>
-          <EmptyState
+          <IconEmptyState
             v-else
             icon="window-restore"
             :title="t('advancedControl.streaming.emptyTitle')"
@@ -395,7 +395,7 @@
         </section>
       </template>
 
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="tachometer-alt"
         :title="t('advancedControl.monitoring.emptyTitle')"
@@ -415,7 +415,7 @@ import { useAdvancedControl } from '@/composables/useAdvancedControl'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import Icon from '@/components/ui/Icon.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import type {
   TakeoverPriority,
   TakeoverStatus,

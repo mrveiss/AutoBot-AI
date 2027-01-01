@@ -70,7 +70,7 @@
       </div>
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else-if="!props.analysisLoading"
       icon="brain"
       :message="$t('analytics.codebase.intelligence.noData')"
@@ -81,7 +81,7 @@
           {{ $t('analytics.codebase.intelligence.runAnalysis') }}
         </button>
       </template>
-    </EmptyState>
+    </IconEmptyState>
 
     <!-- File Scan Modal -->
     <FileScanModal
@@ -101,7 +101,7 @@ import type {
   PerformanceFinding,
   RedisOptimizationFinding,
 } from '@/types/codeIntelligence'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import SecurityFindingsPanel from '@/components/analytics/code-intelligence/SecurityFindingsPanel.vue'
 import PerformanceFindingsPanel from '@/components/analytics/code-intelligence/PerformanceFindingsPanel.vue'
 import RedisFindingsPanel from '@/components/analytics/code-intelligence/RedisFindingsPanel.vue'

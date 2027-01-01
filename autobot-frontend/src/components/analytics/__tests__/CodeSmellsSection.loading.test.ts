@@ -14,13 +14,13 @@ import en from '@/i18n/locales/en.json'
 import CodeSmellsSection from '../CodeSmellsSection.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
-const EmptyState = { props: ['message'], template: '<div class="empty-state">{{ message }}</div>' }
+const IconEmptyState = { props: ['message'], template: '<div class="empty-state">{{ message }}</div>' }
 const SMELL = { severity: 'high', description: 'too long', file_path: 'a.py', line_number: 3, smell_type: 'long_function' }
 
 const mountIt = (props: Record<string, unknown> = {}) =>
   mount(CodeSmellsSection as never, {
     props: { smells: [SMELL], codeHealthScore: null, ...props },
-    global: { plugins: [i18n], stubs: { EmptyState } },
+    global: { plugins: [i18n], stubs: { IconEmptyState } },
   } as never)
 
 const exportButtons = (w: ReturnType<typeof mountIt>) => w.findAll('.export-btn')

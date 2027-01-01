@@ -48,7 +48,7 @@
 
     <!-- Document List -->
     <div class="document-list">
-      <EmptyState
+      <IconEmptyState
         v-if="documentList.length === 0"
         icon="inbox"
         :message="$t('knowledge.vectorization.noDocuments')"
@@ -109,7 +109,7 @@
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
 import VectorizationStatusBadge from './VectorizationStatusBadge.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { BaseButton, BaseModal, BaseProgress } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import { useI18n } from 'vue-i18n'

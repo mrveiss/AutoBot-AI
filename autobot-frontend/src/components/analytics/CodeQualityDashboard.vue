@@ -30,7 +30,7 @@
     </div>
 
     <!-- Issue #6671: surface backend status:"no_data" instead of silently rendering zeros -->
-    <EmptyState
+    <IconEmptyState
       v-if="noDataState.noData"
       icon="chart-line"
       :message="noDataState.message ?? $t('analytics.codeQuality.noScanData')"
@@ -41,7 +41,7 @@
           {{ $t('analytics.codeQuality.refresh') }}
         </BaseButton>
       </template>
-    </EmptyState>
+    </IconEmptyState>
 
     <!-- Issue #6671: hide all data-driven sections when backend reports no_data -->
     <template v-if="!noDataState.noData">
@@ -448,7 +448,7 @@ import { useCodeQualityData } from '@/composables/analytics/useCodeQualityData';
 import type { QualityDrillDown } from '@/composables/analytics/useCodeQualityData';
 import { useUnwiredTrackers } from '@/composables/analytics/useUnwiredTrackers';
 import UnwiredTrackerTile from '@/components/analytics/UnwiredTrackerTile.vue';
-import EmptyState from '@/components/ui/EmptyState.vue';
+import IconEmptyState from '@/components/ui/IconEmptyState.vue';
 
 const logger = createLogger('CodeQualityDashboard');
 const { t, te } = useI18n();

@@ -33,7 +33,7 @@ const withSourceId = (url: string) => `${url}${url.includes('?') ? '&' : '?'}sou
 function mountPanel(scoper: (url: string) => string = withSourceId) {
   return mount(CodebaseImpactPanel, {
     props: { withSourceId: scoper },
-    global: { plugins: [i18n], stubs: { Icon: true, EmptyState: { props: ['title'], template: '<div class="empty-state">{{ title }}</div>' } } },
+    global: { plugins: [i18n], stubs: { Icon: true, IconEmptyState: { props: ['title'], template: '<div class="empty-state">{{ title }}</div>' } } },
   })
 }
 

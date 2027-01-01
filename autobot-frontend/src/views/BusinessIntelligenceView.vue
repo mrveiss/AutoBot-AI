@@ -138,7 +138,7 @@
               </div>
             </div>
           </div>
-          <EmptyState
+          <IconEmptyState
             v-else
             icon="check-circle"
             :message="$t('analytics.bi.noMaintenance')"
@@ -201,7 +201,7 @@
               </div>
             </div>
           </div>
-          <EmptyState
+          <IconEmptyState
             v-else
             icon="check-circle"
             :message="$t('analytics.bi.noOptimization')"
@@ -241,7 +241,7 @@
               </div>
             </div>
           </div>
-          <EmptyState
+          <IconEmptyState
             v-else
             icon="sparkles"
             :message="$t('analytics.bi.noInsights')"
@@ -313,7 +313,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton, saveTextFile } from '@autobot/ui'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import AdvancedAnalytics from '@/components/analytics/AdvancedAnalytics.vue'
 import AgentCostPanel from '@/components/analytics/AgentCostPanel.vue'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'

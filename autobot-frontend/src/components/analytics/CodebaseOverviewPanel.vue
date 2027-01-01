@@ -32,7 +32,7 @@
             </div>
           </div>
         </div>
-        <EmptyState
+        <IconEmptyState
           v-else
           icon="database"
           :message="$t('analytics.codebase.overview.noMetrics')"
@@ -42,7 +42,7 @@
               {{ $t('analytics.codebase.actions.loadMetrics') }}
             </button>
           </template>
-        </EmptyState>
+        </IconEmptyState>
       </BaseCard>
 
       <!-- Communication Patterns -->
@@ -73,7 +73,7 @@
             <div class="pattern-value">{{ communicationPatterns.unique_endpoints || 0 }}</div>
           </div>
         </div>
-        <EmptyState
+        <IconEmptyState
           v-else
           icon="wifi"
           :message="$t('analytics.codebase.communication.noData')"
@@ -110,7 +110,7 @@
             </div>
           </div>
         </div>
-        <EmptyState
+        <IconEmptyState
           v-else
           icon="star"
           :message="$t('analytics.codebase.quality.noMetrics')"
@@ -147,7 +147,7 @@
             </div>
           </div>
         </div>
-        <EmptyState
+        <IconEmptyState
           v-else
           icon="rocket"
           :message="$t('analytics.codebase.performance.noData')"
@@ -160,7 +160,7 @@
 import { BaseCard } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('CodebaseOverviewPanel')

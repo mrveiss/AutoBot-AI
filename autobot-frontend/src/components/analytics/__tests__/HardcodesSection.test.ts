@@ -68,7 +68,7 @@ const mountSection = (
     props: { hardcodes, loading },
     global: {
       plugins: [i18n],
-      stubs: { EmptyState: { template: '<div class="empty-state" />' } },
+      stubs: { IconEmptyState: { template: '<div class="empty-state" />' } },
     },
   })
 

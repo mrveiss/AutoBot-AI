@@ -129,7 +129,7 @@
       </div>
 
       <!-- Empty State -->
-      <EmptyState
+      <IconEmptyState
         v-else-if="filteredSecrets.length === 0"
         :icon="emptyStateIcon"
         :message="emptyStateMessage"
@@ -142,7 +142,7 @@
             {{ $t('security.secretsManager.clearFilters') }}
           </button>
         </template>
-      </EmptyState>
+      </IconEmptyState>
 
       <!-- Credentials Grid/List -->
       <div v-else ref="containerRef" class="credentials-viewport">
@@ -747,7 +747,7 @@ import { useSessionActivityLogger } from '@/composables/useSessionActivityLogger
 import { useVirtualList } from '@/composables/useVirtualList';
 import { createVncCompanion, infraHostToSecret, snapshotVncCompanion, useSecretsInfraApi, type InfraHostsResponse } from '@/composables/security/useSecretsInfraApi';
 import { useSecretWrites } from '@/composables/security/useSecretWrites';
-import EmptyState from '@/components/ui/EmptyState.vue';
+import IconEmptyState from '@/components/ui/IconEmptyState.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import ShareSecretDialog from '@/components/secrets/ShareSecretDialog.vue';
 import SystemVaultSecrets, { type SystemVaultListing } from '@/components/secrets/SystemVaultSecrets.vue';

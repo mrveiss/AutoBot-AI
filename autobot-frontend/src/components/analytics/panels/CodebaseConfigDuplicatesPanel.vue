@@ -102,7 +102,7 @@
       {{ $t('analytics.codebase.duplicates.noDuplicatesFound') }}
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="clone"
       :message="$t('analytics.codebase.duplicates.noConfigData')"
@@ -111,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import Icon from '@/components/ui/Icon.vue'

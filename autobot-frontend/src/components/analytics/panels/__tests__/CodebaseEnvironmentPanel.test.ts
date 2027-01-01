@@ -25,7 +25,7 @@ function hint(aiFilteringModel: string | null, aiFilteringModelUnavailable: bool
       aiFilteringPriority: 'high',
       llmFilteringResult: null,
     },
-    global: { plugins: [i18n], stubs: { Icon: true, EmptyState: true } },
+    global: { plugins: [i18n], stubs: { Icon: true, IconEmptyState: true } },
   })
   return wrapper.find('.ai-filter-model-hint').text()
 }

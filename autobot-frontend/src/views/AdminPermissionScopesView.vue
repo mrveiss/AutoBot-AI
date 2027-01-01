@@ -9,13 +9,13 @@
   no backend or frontend today, unlike the other two features #16825 named
   (MCP server admin, live pricing), which already ship real pages. This is
   deliberately NOT a working page: no form, no table, no API call -- an
-  EmptyState naming what is coming, with no fabricated version number
+  IconEmptyState naming what is coming, with no fabricated version number
   (#16803's v0.9.0 scope is still an open decision at the time this was
   written; a promised version that slips is worse than none).
 -->
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 
 const { t } = useI18n()
 </script>
@@ -29,7 +29,7 @@ const { t } = useI18n()
       </div>
     </div>
 
-    <EmptyState
+    <IconEmptyState
       icon="shield-check"
       :title="t('admin.permissionScopes.comingSoonTitle')"
       :message="t('admin.permissionScopes.comingSoonMessage')"

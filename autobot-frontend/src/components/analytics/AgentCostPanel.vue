@@ -93,7 +93,7 @@
       </BaseTable>
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else-if="!loading"
       icon="chart-bar"
       :message="$t('analytics.bi.agentCosts.noData')"
@@ -135,7 +135,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseButton, BaseTable, type BaseTableColumn } from '@autobot/ui'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 

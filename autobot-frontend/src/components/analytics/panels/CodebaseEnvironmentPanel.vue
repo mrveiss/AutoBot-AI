@@ -180,7 +180,7 @@
       {{ $t('analytics.codebase.environment.noHardcodedValues') }}
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="leaf"
       :message="$t('analytics.codebase.environment.noData')"
@@ -193,7 +193,7 @@ import { computed } from 'vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 // #5311: canonical HardcodedValue from analyticsTypes — was inline-duplicated here.
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'
 import type { AiFilteringModelState } from '@/composables/analytics/codeIntelTypes'

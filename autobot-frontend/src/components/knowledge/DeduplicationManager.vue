@@ -104,7 +104,7 @@
             </BaseButton>
           </div>
         </div>
-        <EmptyState
+        <IconEmptyState
           v-else
           icon="check-circle"
           :message="$t('knowledge.deduplication.noDuplicatesFound')"
@@ -167,7 +167,7 @@
             </BaseButton>
           </div>
         </div>
-        <EmptyState
+        <IconEmptyState
           v-else
           icon="check-circle"
           :message="$t('knowledge.deduplication.noOrphansFound')"
@@ -190,7 +190,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { formatDate } from '@/utils/formatHelpers'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { BaseButton } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useKnowledgeDeduplication } from '@/composables/knowledge/useKnowledgeDeduplication'

@@ -34,7 +34,7 @@
 
     <!-- "The graph was never built" is a different answer from "no callers",
          and must not render as an empty result. -->
-    <EmptyState
+    <IconEmptyState
       v-else-if="notIndexed"
       icon="database"
       :title="$t('analytics.codebase.impact.notIndexedTitle')"
@@ -95,7 +95,7 @@
           <li v-for="id in result.reached" :key="id"><code>{{ id }}</code></li>
         </ul>
       </div>
-      <EmptyState
+      <IconEmptyState
         v-else
         icon="check-circle"
         :title="$t('analytics.codebase.impact.noCallersTitle')"
@@ -118,7 +118,7 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import CodeGraphRebuild from '@/components/analytics/CodeGraphRebuild.vue'
 import { ref } from 'vue'
 import { useImpactAnalysis } from '@/composables/analytics/useImpactAnalysis'

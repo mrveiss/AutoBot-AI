@@ -79,7 +79,7 @@ async function mountManager(props: SecretsDeepLink = {}): Promise<VueWrapper> {
       plugins: [i18n],
       stubs: {
         Icon: { name: 'Icon', template: '<i class="icon-stub" />', props: ['name'] },
-        EmptyState: true,
+        IconEmptyState: true,
         LoadingSpinner: true,
         ShareSecretDialog: true,
         BaseModal: true,

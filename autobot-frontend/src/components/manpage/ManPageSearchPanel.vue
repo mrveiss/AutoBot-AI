@@ -26,7 +26,7 @@
     <div v-if="results" class="search-results">
       <h4>{{ $t('manpage.searchPanel.resultsFor', { query: lastQuery }) }}</h4>
 
-      <EmptyState
+      <IconEmptyState
         v-if="results.length === 0"
         icon="info-circle"
         :message="$t('manpage.searchPanel.noResults')"
@@ -64,7 +64,7 @@ import { BaseButton, BaseCard } from '@autobot/ui'
  */
 
 import Icon from '@/components/ui/Icon.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 
 interface SearchResult {
   command: string

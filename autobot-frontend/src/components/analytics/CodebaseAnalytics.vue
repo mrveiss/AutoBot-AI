@@ -74,7 +74,7 @@
 
     <!-- Empty state when no cached results exist (#1458) -->
     <div v-if="!analyzing && !scanRunner.running.value && !hasAnyResults" class="empty-state-container">
-      <EmptyState
+      <IconEmptyState
         icon="database"
         :title="$t('analytics.codebase.empty.title')"
         :message="$t('analytics.codebase.empty.description')"
@@ -85,7 +85,7 @@
             {{ $t('analytics.codebase.buttons.indexNow') }}
           </BaseButton>
         </template>
-      </EmptyState>
+      </IconEmptyState>
     </div>
 
     <!-- Enhanced Analytics Dashboard Cards (#1469) -->
@@ -438,7 +438,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, onMounted, onUnmounted, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import PatternAnalysis from '@/components/analytics/PatternAnalysis.vue'
 import KnowledgeBaseOptIn from '@/components/analytics/KnowledgeBaseOptIn.vue'
 import { useNotificationBus } from '@/composables/useNotificationBus'

@@ -218,7 +218,7 @@
       </div>
     </div>
 
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="plug"
       :message="$t('analytics.codebase.apiCoverage.noData')"
@@ -227,7 +227,7 @@
 </template>
 
 <script setup lang="ts">
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import { useShowMore } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { useExpansion } from '@/composables/useExpansion'

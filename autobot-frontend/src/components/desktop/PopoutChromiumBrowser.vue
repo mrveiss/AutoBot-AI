@@ -329,7 +329,7 @@
           </div>
 
           <!-- Getting started -->
-          <EmptyState
+          <IconEmptyState
             v-else
             icon="rocket"
             :message="$t('desktop.popoutBrowser.getStarted')"
@@ -340,7 +340,7 @@
 
       <!-- Manual Browser View (No Session) -->
       <div v-if="!sessionId || sessionId === 'manual-browser'" class="flex items-center justify-center h-full bg-autobot-bg-tertiary">
-        <EmptyState
+        <IconEmptyState
           icon="globe"
           :title="$t('desktop.popoutBrowser.manualBrowserMode')"
           :message="$t('desktop.popoutBrowser.manualBrowserDesc')"
@@ -354,7 +354,7 @@
               {{ $t('desktop.popoutBrowser.launchDesc') }}
             </p>
           </template>
-        </EmptyState>
+        </IconEmptyState>
       </div>
 
       <!-- Session Loading -->
@@ -427,7 +427,7 @@ import type { PlaywrightNavigationResponse, PageRegion, SnapshotWithRegionsResul
 import InteractiveScreenshot from '@/components/browser/InteractiveScreenshot.vue'
 import ScrapeTemplatePanel from '@/components/browser/ScrapeTemplatePanel.vue'
 import LoadingBoundary from '@/components/ui/LoadingBoundary.vue'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
 import { BaseButton, formatLocalTime } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
@@ -466,7 +466,7 @@ export default {
   name: 'PopoutChromiumBrowser',
   components: {
     LoadingBoundary,
-    EmptyState,
+    IconEmptyState,
     StatusBadge,
     BaseButton,
     Icon,

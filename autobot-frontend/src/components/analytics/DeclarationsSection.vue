@@ -18,7 +18,7 @@
       <Icon name="spinner" :spin="true" />
       <span>{{ $t('analytics.codebase.actions.loading') }}</span>
     </div>
-    <EmptyState
+    <IconEmptyState
       v-else-if="error"
       icon="exclamation-triangle"
       :message="$t('analytics.codebase.sectionLoadFailed', { error })"
@@ -82,7 +82,7 @@
         </div>
       </div>
     </div>
-    <EmptyState
+    <IconEmptyState
       v-else-if="!loading"
       icon="code"
       :message="$t('analytics.declarations.emptyMessage')"
@@ -109,7 +109,7 @@ import { useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()

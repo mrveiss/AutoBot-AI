@@ -34,7 +34,7 @@
       @close="emit('close')"
     />
 
-    <EmptyState
+    <IconEmptyState
       v-if="search.searchResults.value.length === 0 && !search.isSearching.value"
       icon="search"
       :message="$t('knowledge.search.noResults')"
@@ -47,7 +47,7 @@
         <router-link to="/knowledge/manage" class="help-link">{{ $t('knowledge.search.indexHelpLink') }}</router-link>
         {{ $t('knowledge.search.indexHelpAfter') }}
       </BaseAlert>
-    </EmptyState>
+    </IconEmptyState>
 
     <BaseAlert
       v-if="search.useRagSearch.value && search.ragError.value"
@@ -63,7 +63,7 @@
 <script setup lang="ts">
 import { knowledgeRepository } from '@/models/repositories'
 import type { SearchResult } from '@/stores/useKnowledgeStore'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import KBSearchResultPanel from './KBSearchResultPanel.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { BaseAlert, BaseBadge, BaseCard } from '@autobot/ui'

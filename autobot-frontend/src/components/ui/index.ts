@@ -13,7 +13,7 @@
 
 export { BaseModal } from '@autobot/ui'
 export { default as CommandPermissionDialog } from './CommandPermissionDialog.vue'
-export { default as EmptyState } from './EmptyState.vue'
+export { default as IconEmptyState } from './IconEmptyState.vue'
 export { default as HostSelectionDialog } from './HostSelectionDialog.vue'
 export { default as HostSelector } from './HostSelector.vue'
 export { default as LoadingSpinner } from './LoadingSpinner.vue'

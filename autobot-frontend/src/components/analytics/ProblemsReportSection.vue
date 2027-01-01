@@ -25,7 +25,7 @@
         </button>
       </div>
     </h3>
-    <EmptyState
+    <IconEmptyState
       v-if="error"
       icon="exclamation-triangle"
       :message="$t('analytics.codebase.sectionLoadFailed', { error })"
@@ -102,7 +102,7 @@
         </div>
       </div>
     </div>
-    <EmptyState
+    <IconEmptyState
       v-else
       icon="check-circle"
       :message="$t('analytics.problems.emptyMessage')"
@@ -129,7 +129,7 @@ import { useShowMore } from '@autobot/ui'
 import TruncationNotice from './TruncationNotice.vue'
 import { useGroupingMemo } from '@/composables/useComputedMemo'
 import { useExpansion } from '@/composables/useExpansion'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 
 interface Problem {
   severity: string

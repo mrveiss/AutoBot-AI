@@ -285,7 +285,7 @@
       <div v-if="searchResults" class="search-results">
         <h4>{{ $t('manpage.manager.resultsFor', { query: lastSearchQuery }) }}</h4>
 
-        <EmptyState
+        <IconEmptyState
           v-if="searchResults.length === 0"
           icon="info-circle"
           :message="$t('manpage.manager.noResults')"
@@ -328,13 +328,13 @@ import { useManPages } from '@/composables/knowledge/useManPages'
 import { useKnowledgeIcons } from '@/composables/knowledge/useKnowledgeIcons'
 import { formatDate } from '@/utils/formatHelpers'
 import { useLoadingState } from '@/composables/useLoadingState'
-import EmptyState from '@/components/ui/EmptyState.vue'
+import IconEmptyState from '@/components/ui/IconEmptyState.vue'
 import Icon from '@/components/ui/Icon.vue'
 
 export default {
   name: 'ManPageManager',
   components: {
-    EmptyState,
+    IconEmptyState,
     BaseButton,
     BaseCard,
     Icon,

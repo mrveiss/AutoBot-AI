@@ -1,15 +1,15 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import type { Meta, StoryObj } from '@storybook/vue3';
-import EmptyState from './EmptyState.vue';
+import IconEmptyState from './IconEmptyState.vue';
 
-// #6874: stories used `description` but the actual prop on EmptyState.vue is `message`.
+// #6874: stories used `description` but the actual prop on IconEmptyState.vue is `message`.
 // DataTable.vue + every other production caller already uses `:message`, so the bug
 // was in this stories file (mismatched prop name made stories render blank body text
 // in Storybook). Realigning to `message`.
 const meta = {
-  title: 'Components/UI/EmptyState',
-  component: EmptyState,
+  title: 'Components/UI/IconEmptyState',
+  component: IconEmptyState,
   argTypes: {
     icon: {
       control: 'text',
@@ -28,7 +28,7 @@ const meta = {
       description: 'Compact mode (smaller spacing)',
     },
   },
-} as Meta<typeof EmptyState>;
+} as Meta<typeof IconEmptyState>;
 
 export default meta;
 // #7273: relaxed to StoryObj<Record<string, unknown>> for render-only stories that don't match component props
@@ -75,9 +75,9 @@ export const CreateNew: Story = {
 
 export const WithSlot: Story = {
   render: () => ({
-    components: { EmptyState },
+    components: { IconEmptyState },
     template: `
-      <EmptyState
+      <IconEmptyState
         icon="fas fa-chart-bar"
         title="No analytics data"
         message="Analytics will appear here once data is available"
@@ -85,7 +85,7 @@ export const WithSlot: Story = {
         <button class="mt-4 px-4 py-2 bg-blue-500 text-white rounded">
           Refresh Data
         </button>
-      </EmptyState>
+      </IconEmptyState>
     `,
   }),
 };
