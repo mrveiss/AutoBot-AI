@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 from langgraph.types import Command
 
 from api import chat as chat_api
@@ -17,7 +18,9 @@ from autobot_shared.coordination import work_claims
 from autobot_shared.coordination.work_claims import ClaimUnavailable
 from autobot_shared.eventually import eventually
 from chat_workflow import graph as graph_module
-from chat_workflow import thread_slot, turn_cancel_bus, turn_control, turn_marks, unfinished_turn
+from chat_workflow import thread_slot
+from chat_workflow import tool_handler as tool_handler_module
+from chat_workflow import turn_cancel_bus, turn_control, turn_marks, unfinished_turn
 from chat_workflow.approval_messages import runs_command
 from testkit import turn_stand_ins
 from testkit.turn_stand_ins import Manager, StandInGraph, end, hang, send
@@ -33,6 +36,25 @@ async def _held_elsewhere() -> thread_slot.Slot:
     other = thread_slot.Slot("s")
     await other.take(lambda: False)
     return other
+
+
+def _watch_takes(monkeypatch) -> list:
+    """For each take of the thread from now on: what its check of this process has answered so far."""
+    takes: list = []
+    real_take = thread_slot.Slot.take
+
+    async def take(slot, local_busy, on_lost=None):
+        answers: list = []
+        takes.append(answers)
+
+        def noted() -> bool:
+            answers.append(local_busy())
+            return answers[-1]
+
+        await real_take(slot, noted, on_lost)
+
+    monkeypatch.setattr(thread_slot.Slot, "take", take)
+    return takes
 
 
 @pytest.mark.parametrize("message", ["again", Command(resume={"approved": True})], ids=["message", "resume"])
@@ -78,6 +100,7 @@ async def test_a_resume_that_finds_the_thread_busy_leaves_the_approval_open(chat
 async def test_a_new_message_does_not_replace_a_resume_that_has_not_started(chat, monkeypatch):
     other = await _held_elsewhere()
     order: list = []
+    takes = _watch_takes(monkeypatch)
 
     async def note(_graph, graph_input):
         order.append("message" if isinstance(graph_input, dict) else "resume")
@@ -86,8 +109,8 @@ async def test_a_new_message_does_not_replace_a_resume_that_has_not_started(chat
     resume = send(Manager(chat), resume_graph, Command(resume={"approved": True}))
     await eventually(lambda: turn_control.has_active_turn("s"))
     message = send(Manager(chat), next_graph, "and?")
-    await eventually(lambda: len(turn_control._REGISTRY.turns.get("s", [])) == 2)
-    await asyncio.sleep(0.3)
+    # a turn asks for the thread only after it has told the earlier ones to stop
+    await eventually(lambda: len(takes) == 2 and takes[1])
 
     assert not resume.task.done() and resume.out == []
     await other.release()
@@ -96,7 +119,7 @@ async def test_a_new_message_does_not_replace_a_resume_that_has_not_started(chat
 
 
 @pytest.mark.asyncio
-async def test_the_next_turn_waits_for_the_record_of_a_cancelled_turn_that_never_started(chat):
+async def test_the_next_turn_waits_for_the_record_of_a_cancelled_turn_that_never_started(chat, monkeypatch):
     record_gate = asyncio.Event()
 
     class _SlowRecord(Manager):
@@ -110,11 +133,13 @@ async def test_the_next_turn_waits_for_the_record_of_a_cancelled_turn_that_never
     await turn_control.cancel_turn("s", wait=False)
     await eventually(lambda: "one" in chat)
     await other.release()
+    takes = _watch_takes(monkeypatch)
     next_graph = StandInGraph()
     second = send(Manager(chat), next_graph, "two")
-    await asyncio.sleep(0.5)
+    # two rounds of asking without starting, or the start that must not happen
+    await eventually(lambda: next_graph.runs or (takes and len(takes[0]) >= 2))
 
-    assert next_graph.runs == 0
+    assert next_graph.runs == 0 and takes[0][:2] == [True, True]
     record_gate.set()
     await asyncio.wait_for(asyncio.gather(first.task, second.task, return_exceptions=True), 5)
     assert next_graph.runs == 1
@@ -260,9 +285,9 @@ async def test_a_turn_whose_thread_another_turn_holds_ends_and_keeps_its_hands_o
     chat, turn_redis, monkeypatch
 ):
     monkeypatch.setattr(thread_slot, "SLOT_TTL_SECONDS", 0.06)
-    request = send(Manager(chat), StandInGraph(hang), "hi")
-    await eventually(lambda: bool(turn_redis.claims))
-    await asyncio.sleep(0.05)
+    graph = StandInGraph(hang)
+    request = send(Manager(chat), graph, "hi")
+    await eventually(lambda: graph.runs)  # the claim is held and renewed by now
 
     turn_redis.claims.update(dict.fromkeys(turn_redis.claims, "another"))
     await asyncio.wait_for(request.task, 5)
@@ -373,6 +398,19 @@ async def test_a_command_held_for_approval_after_the_limit_is_withdrawn_and_said
 
 
 @pytest.mark.asyncio
+async def test_a_compose_approval_wait_that_fails_ends_the_wait(monkeypatch):
+    turn = SimpleNamespace(awaiting_approval=False)
+    turn_marks.CURRENT_TURN.set(turn)  # this test's own context
+    turn_marks.mark_turn("awaiting_approval")
+    monkeypatch.setattr(tool_handler_module, "poll_compose_approval", AsyncMock(side_effect=OSError("down")))
+
+    with pytest.raises(OSError):
+        await tool_handler_module.ToolHandlerMixin._poll_compose_approval(None, "approval")
+
+    assert turn.awaiting_approval is False
+
+
+@pytest.mark.asyncio
 async def test_the_claim_works_against_the_real_work_claim_registry(monkeypatch):
     """The stand-in accepts any argument; the registry does not."""
     pytest.importorskip("lupa")  # its scripts need a real EVAL
@@ -424,6 +462,22 @@ async def test_the_resume_route_hands_its_claim_to_the_stream(monkeypatch):
     assert seen[0].new_message is False
 
 
+async def _send_message(monkeypatch, stream, scope: AsyncMock, **fields):
+    """The message route's answer, with its services stood in."""
+    history = SimpleNamespace(get_session=AsyncMock(return_value={}))
+    monkeypatch.setattr(chat_api, "scan_chat_message", lambda message, _chat_id: message)
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: history)
+    monkeypatch.setattr(chat_api, "get_chat_workflow_manager", AsyncMock(return_value=MagicMock()))
+    monkeypatch.setattr(chat_api, "effective_thinking", lambda *_: (False, 0))
+    monkeypatch.setattr(chat_api, "_validate_and_pin_provider", lambda *_: None)
+    monkeypatch.setattr(chat_api, "attach_scope", scope)
+    monkeypatch.setattr(chat_api, "_stream_chat_workflow_messages", stream)
+    data = {"message": "hi", **fields}
+    return await chat_api.send_chat_message_by_id(
+        "s", request=MagicMock(), request_data=data, current_user={"username": "bob"}, ownership={}
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_message_route_hands_its_claim_to_the_stream(monkeypatch):
     seen: list = []
@@ -432,19 +486,24 @@ async def test_the_message_route_hands_its_claim_to_the_stream(monkeypatch):
         seen.append(turn_marks.claimed())
         yield "data: x\n\n"
 
-    history = SimpleNamespace(get_session=AsyncMock(return_value={}))
-    monkeypatch.setattr(chat_api, "scan_chat_message", lambda message, _chat_id: message)
-    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: history)
-    monkeypatch.setattr(chat_api, "get_chat_workflow_manager", AsyncMock(return_value=MagicMock()))
-    monkeypatch.setattr(chat_api, "effective_thinking", lambda *_: (False, 0))
-    monkeypatch.setattr(chat_api, "_validate_and_pin_provider", lambda *_: None)
-    monkeypatch.setattr(chat_api, "attach_scope", AsyncMock(return_value=None))
-    monkeypatch.setattr(chat_api, "_stream_chat_workflow_messages", stream)
-
-    response = await chat_api.send_chat_message_by_id(
-        "s", request=MagicMock(), request_data={"message": "hi"}, current_user={"username": "bob"}, ownership={}
-    )
+    response = await _send_message(monkeypatch, stream, AsyncMock(return_value=None))
     async for _ in response.body_iterator:
         pass
 
     assert seen[0].user == turn_marks.turn_user({"username": "bob"}) and seen[0].new_message is True
+
+
+@pytest.mark.parametrize(
+    "scope, fields",
+    [(AsyncMock(side_effect=HTTPException(404)), {}), (AsyncMock(return_value=None), {"stream_format": "unknown"})],
+    ids=["attachments-refused", "unknown-format"],
+)
+@pytest.mark.asyncio
+async def test_a_message_that_is_refused_stops_no_earlier_turn(monkeypatch, scope, fields):
+    claim = AsyncMock()
+    monkeypatch.setattr(chat_api, "claim_turn", claim)
+
+    with pytest.raises(HTTPException):
+        await _send_message(monkeypatch, MagicMock(), scope, **fields)
+
+    claim.assert_not_awaited()

@@ -116,6 +116,12 @@ DISTINCT_CONCEPTS: dict[str, str] = {
         "inherits. Nothing is admitted or refused per unit time: membership TTL plus a capped priority "
         "queue, not a request-rate window."
     ),
+    "autobot_shared/coordination/claim_fencing.py": (
+        "Fenced claims: the ZSET holds one member per write a claim holder has in flight, scored by expiry. "
+        "mark_inflight/renew_inflight add or extend a mark, drop_inflight removes it when the write settles, and "
+        "acquire_fenced prunes expired marks and refuses a new claim while ZCARD is above zero. No quota, window "
+        "of past requests or caller throttle, so RateLimiter.acquire_window and WindowQuota cannot express it."
+    ),
 }
 
 
