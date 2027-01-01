@@ -816,10 +816,10 @@ async def _run_background_doc_indexing():
     PersistentClient instances can load the index correctly.
     """
     try:
+        from services.knowledge.doc_index_lease import index_alone
         from services.knowledge.doc_indexer import get_doc_indexer_service
 
-        indexer = get_doc_indexer_service()
-        result = await indexer.index_all(force=False)
+        result = await index_alone(get_doc_indexer_service())  # one worker, not all of them
         logger.info(
             "Doc Index: done — %d indexed, %d skipped in %.1fs",
             result.success,
@@ -855,7 +855,7 @@ async def _auto_index_documentation():
             logger.warning("⚠️ [ 85%] Doc Index: Failed to initialize (non-critical)")
             return
 
-        if not indexer.needs_indexing():
+        if not await asyncio.to_thread(indexer.needs_indexing):  # it lists files and reads the store
             stats = await indexer.get_stats()
             logger.info(
                 "✅ [ 85%%] Doc Index: Collection has %d vectors, skipping",
@@ -864,7 +864,7 @@ async def _auto_index_documentation():
             return
 
         # Fire-and-forget: run indexing in background so startup continues
-        logger.info("✅ [ 85%] Doc Index: Collection empty, " "scheduling background indexing...")
+        logger.info("✅ [ 85%] Doc Index: Documentation missing, " "scheduling background indexing...")
         asyncio.create_task(_run_background_doc_indexing())
 
     except Exception as index_error:
@@ -1531,8 +1531,8 @@ async def _wire_npu_task_queue() -> None:
 
         redis_client = await get_async_redis_client(database="main")
         worker_manager = await get_worker_manager(redis_client=redis_client)
-        task_queue = get_task_queue()
-        task_queue.npu_worker_manager = worker_manager
+        worker_manager.redis_client = worker_manager.redis_client or redis_client  # built while Redis was away
+        get_task_queue().npu_worker_manager = worker_manager
         logger.info("[ 98%%] NPU Task Queue: NPUWorkerManager wired — per-worker task tracking active")
     except Exception as e:
         logger.warning("NPU task queue wiring failed (per-worker tracking disabled): %s", e)

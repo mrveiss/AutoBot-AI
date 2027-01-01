@@ -43,7 +43,7 @@
  */
 
 import { onMounted, ref } from 'vue'
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useVectorStats } from '@/composables/knowledge/useVectorStats'
 import { useKnowledgeStats } from '@/composables/knowledge/useKnowledgeStats'
@@ -69,7 +69,7 @@ onMounted(async () => {
 })
 
 const getCategoryFactCount = (category: string): number => {
-  return categoryFactCounts.value[category] || 0
+  return ownValue(categoryFactCounts.value, category, 0)
 }
 
 const getCategoryPercentage = (category: string): number => {

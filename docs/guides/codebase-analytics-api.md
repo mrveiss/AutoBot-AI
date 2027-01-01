@@ -2081,7 +2081,7 @@ ChromaDB operations from the main FastAPI process. This prevents SIGSEGV
 crashes that occur when ChromaDB's C++ internals run in a forked process.
 
 Key configuration:
-- **Hard timeout:** 30 minutes (`_SUBPROCESS_HARD_TIMEOUT`)
+- **Hard timeout:** the absolute maximum of one run, 24 hours by default (`AUTOBOT_INDEXING_HARD_TIMEOUT`)
 - **Progress timeout:** 5 minutes without progress = stale
   (`_SUBPROCESS_PROGRESS_TIMEOUT`)
 - **Watchdog interval:** 30 seconds (`_SUBPROCESS_WATCHDOG_INTERVAL`)

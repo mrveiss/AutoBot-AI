@@ -70,6 +70,7 @@ class TestDeleteSourceDocuments:
     @pytest.mark.asyncio
     async def test_batches_delete_for_large_id_sets(self, monkeypatch):
         """The scan pages the whole source first, then ``delete`` runs once per 5000-id batch."""
+        monkeypatch.setattr(chromadb_storage, "CHROMADB_BATCH_SIZE", 5000)
         monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 3000)
         ids = [f"id-{i}" for i in range(12_345)]  # 3 batches: 5000 + 5000 + 2345; 5 scan pages
         collection = _source_collection(ids, source_id="source-Z")
@@ -113,21 +114,20 @@ class TestDeleteSourceDocuments:
         collection.delete.assert_not_awaited()
 
 
-class TestReindexAfterAFailedDelete:
-    """#22642: a run must not write over old documents that could not be deleted."""
+class TestNoWriteWithoutItsOwnCollection:
+    """A full run that cannot create its collection gets none, never the shared one (#22642, #24434)."""
 
     @pytest.mark.asyncio
     async def test_no_collection_is_handed_to_the_run(self, monkeypatch):
-        collection = MagicMock()
-        collection.get = AsyncMock(side_effect=ConnectionError("index down"))
         client = MagicMock()
-        client.get_or_create_collection = AsyncMock(return_value=collection)
-        fallback = AsyncMock(return_value=collection)
+        client.get_or_create_collection = AsyncMock(side_effect=ConnectionError("index down"))
+        fallback = AsyncMock()
         monkeypatch.setattr(chromadb_storage, "INCREMENTAL_INDEXING_ENABLED", False)
         monkeypatch.setattr(chromadb_storage, "get_code_collection_async", fallback)
         monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
+        source_id = "0a1b2c3d-0000-4000-8000-000000000007"
 
-        assert await chromadb_storage._open_collection("task-7", AsyncMock(), "source-X") is None
+        assert await chromadb_storage._open_collection("task-7", AsyncMock(), source_id) is None
         fallback.assert_not_awaited()
 
 
