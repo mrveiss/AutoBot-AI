@@ -77,7 +77,7 @@ async def _builtin_voice_ids(service) -> frozenset:
     kept = None if editable else _builtin_ids.get(service)
     if kept and time.monotonic() < kept[0]:
         return kept[1]
-    ids = frozenset(voice.get("id") for voice in await service.list_voices() if voice.get("builtin"))
+    ids = frozenset(voice.get("id") for voice in await service.list_voices() if voice.get("builtin") is True)
     if not editable:
         _builtin_ids[service] = (time.monotonic() + BUILTIN_VOICES_TTL_SECONDS, ids)
     return ids
@@ -91,7 +91,7 @@ async def voices_for(user: dict, voices: list[dict]) -> list[dict]:
     return [
         {field: voice[field] for field in _LISTED_FIELDS if field in voice}
         for voice in voices
-        if voice.get("builtin") or voice.get("id") in chosen
+        if voice.get("builtin") is True or voice.get("id") in chosen
     ]
 
 
