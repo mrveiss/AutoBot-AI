@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 
 import pytest
@@ -146,10 +147,10 @@ def test_a_second_run_changes_nothing(tmp_path) -> None:
 
     assert lift.main([*args, "--check"]) == 1  # nothing generated yet: the check does find a difference
     assert lift.main(args) == 0
-    first = {path.name: path.read_bytes() for path in app.iterdir()}
+    first = {name: (app / name).read_bytes() for name in os.listdir(app)}
     assert lift.main([*args, "--check"]) == 0
     assert lift.main(args) == 0
-    assert {path.name: path.read_bytes() for path in app.iterdir()} == first
+    assert {name: (app / name).read_bytes() for name in os.listdir(app)} == first
 
 
 def _is_prose(value: str) -> bool:
