@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Tuple
 from advanced_rag_optimizer import AdvancedRAGOptimizer, RAGMetrics, RankedResult
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.singleton_factory import async_lazy_singleton
 from constants.ttl_constants import TTL_30_DAYS
 from events.bus import publish_event
 from events.event_types import RAG_RETRIEVAL
@@ -738,30 +739,13 @@ def register_shared_mesh_retriever(retriever: Any) -> None:
     logger.info("NeuralMeshRetriever registered as shared singleton (legacy #4757)")
 
 
-# Global service instance (lazily initialized per knowledge base)
-_rag_service_instance: RAGService | None = None
-_rag_service_lock = asyncio.Lock()
+async def _build_rag_service(knowledge_base: Any) -> RAGService:
+    """A RAGService whose setup succeeded; one whose setup failed is not kept (#24257)."""
+    service = RAGService(knowledge_base)
+    if not await service.initialize():
+        raise RuntimeError("RAG service setup failed")
+    return service
 
 
-async def get_rag_service(knowledge_base: Any) -> RAGService:
-    """
-    Get or create RAG service instance (thread-safe).
-
-    This function is designed for FastAPI dependency injection.
-
-    Args:
-        knowledge_base: KnowledgeBase instance
-
-    Returns:
-        RAGService instance
-    """
-    global _rag_service_instance
-
-    if _rag_service_instance is None:
-        async with _rag_service_lock:
-            # Double-check after acquiring lock
-            if _rag_service_instance is None:
-                _rag_service_instance = RAGService(knowledge_base)
-                await _rag_service_instance.initialize()
-
-    return _rag_service_instance
+# One per process: the knowledge_base that builds it stays, a later one is ignored.
+get_rag_service = async_lazy_singleton(_build_rag_service)

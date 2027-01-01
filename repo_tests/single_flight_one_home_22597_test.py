@@ -35,7 +35,7 @@ bodies were sorted once (2026-12-29) into these classes, plus the rows of ``_JUD
 A second rule covers the worst form of those (#24257): a lazy getter that stores its instance in a shared slot
 (a ``global``, ``cls.x``, ``self.x`` outside a setup method, or a module-level dict) and only then awaits its
 setup, so another caller gets the unfinished object and a failed setup stays. ``_PUBLISHES_EARLY`` is the list
-of those left; it only shrinks. One kept that way on purpose is a row of
+of those left; it only shrinks and is empty now. One kept that way on purpose is a row of
 ``_JUDGED_DIFFERENT``. Not seen: a slot filled through ``setattr`` or a helper call, and a setup whose
 method name is not one of ``_SETUP``'s.
 
@@ -145,11 +145,9 @@ _JUDGED_DIFFERENT = {
     ),
 }
 
-#: Getters that still publish before their setup finished: (file, function) -> why left. This table only shrinks.
-_PUBLISHES_EARLY = {
-    ("autobot-backend/services/rag_service.py", "get_rag_service"): "file held by another open branch",
-    ("autobot-backend/utils/gpu_vector_search.py", "get_hybrid_vector_search"): "#24257, not moved yet",
-}
+#: Getters that still publish before their setup finished: (file, function) -> why left. This table only shrinks;
+#: it is empty now.
+_PUBLISHES_EARLY: dict[tuple[str, str], str] = {}
 
 _SETUP = re.compile(r"^_?(initialize|init|start|connect|load|setup|open|check_health)(_|$)")
 

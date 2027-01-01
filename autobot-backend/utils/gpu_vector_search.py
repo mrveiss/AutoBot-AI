@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.backends import BaseClient, BaseCollection
@@ -1116,9 +1117,17 @@ class HybridVectorSearch(AsyncInitializable):
         return stats
 
 
-# Singleton instance
-_hybrid_search: HybridVectorSearch | None = None
-_hybrid_search_lock = asyncio.Lock()
+async def _build_hybrid_search(
+    chromadb_client: BaseClient | None, config: VectorSearchConfig | None
+) -> HybridVectorSearch:
+    """A hybrid search whose setup succeeded; one whose setup failed is not kept (#24257)."""
+    search = HybridVectorSearch(chromadb_client=chromadb_client, config=config)
+    if not await search.initialize():
+        raise RuntimeError("Hybrid vector search setup failed")
+    return search
+
+
+_shared_hybrid_search = async_lazy_singleton(_build_hybrid_search)
 
 
 async def get_hybrid_vector_search(
@@ -1126,29 +1135,14 @@ async def get_hybrid_vector_search(
     config: VectorSearchConfig | None = None,
 ) -> HybridVectorSearch:
     """
-    Get or create the singleton hybrid vector search instance.
+    The shared hybrid vector search, handed out once its setup has finished.
 
-    Issue #3390: Outer lock guards singleton creation; inner AsyncInitializable
-    lock handles idempotent initialization (double-checked locking).
-
-    Args:
-        chromadb_client: Optional ChromaDB client (uses existing if not provided)
-        config: Optional configuration
-
-    Returns:
-        Initialized HybridVectorSearch instance
+    The arguments of the call that builds it are used; a later client is taken only if it has none.
     """
-    global _hybrid_search
-
-    if _hybrid_search is None:
-        async with _hybrid_search_lock:
-            if _hybrid_search is None:
-                _hybrid_search = HybridVectorSearch(chromadb_client=chromadb_client, config=config)
-
-    if _hybrid_search.chromadb is None:  # first built by a caller that had no client (#23077)
-        _hybrid_search.chromadb = chromadb_client
-    await _hybrid_search.initialize()
-    return _hybrid_search
+    search = await _shared_hybrid_search(chromadb_client, config)
+    if search.chromadb is None:  # first built by a caller that had no client (#23077)
+        search.chromadb = chromadb_client
+    return search
 
 
 __all__ = [

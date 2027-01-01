@@ -10,8 +10,21 @@ a good one, and a first caller that is cancelled. The places that keep a degrade
 
 import asyncio
 import importlib
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
+import pytest_asyncio
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _no_shared_search_or_rag_service():
+    yield
+    from services.rag_service import get_rag_service
+    from utils.gpu_vector_search import _shared_hybrid_search
+
+    await get_rag_service.reset()
+    await _shared_hybrid_search.reset()
 
 
 class _Setup:
@@ -141,7 +154,36 @@ async def _container_getter(monkeypatch, setup):
     return lambda: container.get_service("probe"), lambda service: service.ready
 
 
+async def _rag_service_getter(monkeypatch, setup):
+    """The RAG service, whose ``initialize`` answers False on failure."""
+    from services import rag_service as module
+
+    async def _initialize(service):
+        service.ready = await setup()
+        return True
+
+    monkeypatch.setattr(module.RAGService, "initialize", _initialize)
+    await module.get_rag_service.reset()
+    knowledge_base = MagicMock()
+    return lambda: module.get_rag_service(knowledge_base), lambda service: service.ready
+
+
+async def _hybrid_search_getter(monkeypatch, setup):
+    """The hybrid vector search, an ``AsyncInitializable``."""
+    from utils import gpu_vector_search as module
+
+    async def _initialize_impl(search):
+        search.ready = await setup()
+        return True
+
+    monkeypatch.setattr(module.HybridVectorSearch, "_initialize_impl", _initialize_impl)
+    await module._shared_hybrid_search.reset()
+    return module.get_hybrid_vector_search, lambda search: search.ready
+
+
 GETTERS = [
+    _rag_service_getter,
+    _hybrid_search_getter,
     _singleton_getter,
     _store_getter,
     _gateway_getter,
@@ -489,3 +531,37 @@ async def test_an_unknown_external_provider_name_is_not_healthy(monkeypatch):
     monkeypatch.setattr(module.ExternalProviderFactory, "_name_unknown", False)
 
     assert await module.ExternalProviderFactory.health_check() is False
+
+
+@pytest.mark.asyncio
+async def test_a_rag_service_whose_setup_answers_false_is_not_kept(monkeypatch):
+    from services import rag_service as module
+
+    answers = [False, True]
+
+    async def _initialize(_service):
+        return answers.pop(0)
+
+    monkeypatch.setattr(module.RAGService, "initialize", _initialize)
+    await module.get_rag_service.reset()
+    knowledge_base = MagicMock()
+
+    with pytest.raises(RuntimeError, match="setup failed"):
+        await module.get_rag_service(knowledge_base)
+    assert module.get_rag_service.peek() is None
+
+    service = await module.get_rag_service(knowledge_base)
+    assert await module.get_rag_service(MagicMock()) is service  # the first knowledge base stays
+
+
+@pytest.mark.asyncio
+async def test_the_mesh_wiring_queues_a_rebuild_of_the_shared_rag_service():
+    from initialization.neural_mesh_wiring import requeue_existing_rag_services
+    from services.rag_service import get_rag_service
+
+    service = SimpleNamespace(_mesh_retriever=None, _initialized=True)
+    get_rag_service.set_for_test(service)
+
+    requeue_existing_rag_services(SimpleNamespace(state=SimpleNamespace()))
+
+    assert service._initialized is False

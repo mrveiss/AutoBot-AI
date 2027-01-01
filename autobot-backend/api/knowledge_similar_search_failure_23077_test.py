@@ -125,16 +125,19 @@ async def test_a_refused_embedding_space_does_not_build_the_shared_index():
 async def test_a_shared_index_built_without_a_client_takes_the_first_one_given(monkeypatch):
     from utils import gpu_vector_search as gpu
 
-    monkeypatch.setattr(gpu, "_hybrid_search", None)
+    await gpu._shared_hybrid_search.reset()
     monkeypatch.setattr(gpu.HybridVectorSearch, "initialize", AsyncMock(return_value=True))
     first, second = object(), object()
 
-    built = await gpu.get_hybrid_vector_search()
-    assert built.chromadb is None
-    assert await gpu.get_hybrid_vector_search(chromadb_client=first) is built
-    await gpu.get_hybrid_vector_search(chromadb_client=second)
+    try:
+        built = await gpu.get_hybrid_vector_search()
+        assert built.chromadb is None
+        assert await gpu.get_hybrid_vector_search(chromadb_client=first) is built
+        await gpu.get_hybrid_vector_search(chromadb_client=second)
 
-    assert built.chromadb is first
+        assert built.chromadb is first
+    finally:
+        await gpu._shared_hybrid_search.reset()
 
 
 @pytest.mark.asyncio

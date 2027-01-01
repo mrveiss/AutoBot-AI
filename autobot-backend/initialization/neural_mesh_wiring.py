@@ -56,7 +56,7 @@ def requeue_existing_rag_services(app: FastAPI) -> None:
     import services.rag_service as _rag_mod
 
     for _existing in [
-        _rag_mod._rag_service_instance,
+        _rag_mod.get_rag_service.peek(),
         getattr(
             getattr(
                 getattr(app.state, "chat_workflow_manager", None),
