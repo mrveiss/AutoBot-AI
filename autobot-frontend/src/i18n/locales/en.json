@@ -4613,7 +4613,8 @@
       "scanError": "Scan failed"
     },
     "qualityScore": {
-      "title": "Title"
+      "title": "Quality score: {score}%",
+      "notAssessed": "Not assessed"
     },
     "research": {
       "accept": "Accept",
@@ -4965,7 +4966,13 @@
       "ragAvailable": "RAG Available",
       "ragUnavailable": "RAG Unavailable",
       "ragTipOn": "Retrieval-augmented generation is on: chat answers can cite this knowledge",
-      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
+      "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet",
+      "qualityScore": "Quality Score",
+      "warnings": "Warnings",
+      "unavailable": "Unavailable",
+      "notAssessed": "Not assessed",
+      "warningsTip": "Facts that need attention: not served, not vectorized, out of date, source gone, or a duplicate. Each counts once.",
+      "quarantinedTip": "Quarantined, counted apart: {count}."
     },
     "searchPanel": {
       "alsoIn": "Also in: {titles}",

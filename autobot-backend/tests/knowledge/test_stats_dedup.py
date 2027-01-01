@@ -135,7 +135,7 @@ class TestBothEndpointsShareSameSource:
             mock_req = MagicMock()
             mock_req.app = MagicMock()
 
-            await get_knowledge_stats(admin_check=True, req=mock_req)
+            await get_knowledge_stats(current_user={"role": "admin"}, req=mock_req)
 
         fetch_mock.assert_called_once_with(kb)
 

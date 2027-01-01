@@ -29,6 +29,11 @@ export interface KnowledgeStats {
   // #15502: served by GET /knowledge_base/stats; the frontend holds no model name.
   embedding_model?: string
   embedding_dimensions?: number
+  // #22027: a reader who is not an administrator gets only the first three.
+  quality_status?: 'ok' | 'unavailable'
+  quality_score?: number | null
+  warnings_count?: number | null
+  quarantined_count?: number | null
 }
 
 // ============================================================================

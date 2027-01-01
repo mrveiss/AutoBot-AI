@@ -108,6 +108,27 @@ automatically. To set up a connector:
   (`/knowledge/health?tab=tools`) provides tools to re-index documents, clean
   up orphaned entries, and optimize storage.
 
+### Quality score and warnings
+
+The health strip of the Browser shows two figures to everyone who is signed in:
+
+- **Quality score** (0 to 100) — the weighted score of completeness, consistency, freshness, uniqueness and
+  validity over the stored facts. The quality report and the health dashboard use the same score.
+- **Warnings** — how many facts need attention: not served (rejected, replaced or outside its validity), not
+  vectorized, more than a year old, its source gone, or an extra copy of another fact. A fact counts once,
+  however many of these apply. Administrators see in the tooltip how many facts are quarantined; those are not
+  counted as warnings.
+
+The strip gives counts only: nothing lists the facts behind the warnings. The quality report, for administrators,
+names problems that its own checks find (such as missing tags or short content) for a limited number of facts, and
+leaves quarantined and replaced facts out.
+
+The figures are kept for five minutes (`AUTOBOT_KB_QUALITY_TTL_SECONDS`), so a change shows after that at the
+latest. A figure that could not be read says **Unavailable**, and is tried again after half a minute
+(`AUTOBOT_KB_QUALITY_RETRY_SECONDS`); an empty knowledge base says **Not assessed**.
+
+A fact opened in the Browser shows its own quality. **Not assessed** means nothing has rated it yet.
+
 ## Tips
 
 - Add meaningful titles and tags when uploading. This dramatically improves

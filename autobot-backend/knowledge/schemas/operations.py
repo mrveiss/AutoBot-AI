@@ -21,8 +21,10 @@ from typing import Any, Dict, List
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from knowledge.schemas.quality import KnowledgeQualityFigures
 
-class KnowledgeStatsResponse(BaseModel):
+
+class KnowledgeStatsResponse(KnowledgeQualityFigures):
     """Shape of ``GET /api/knowledge_base/stats``.
 
     Two branches: (a) KB uninitialized — emits zero counts + status

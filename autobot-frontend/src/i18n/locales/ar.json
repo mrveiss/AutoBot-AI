@@ -1040,6 +1040,18 @@
     },
     "chromaExplorer": {
       "subtitle": "تصفح مجموعات المتجهات والبحث فيها"
+    },
+    "healthSummary": {
+      "qualityScore": "درجة الجودة",
+      "warnings": "التحذيرات",
+      "unavailable": "غير متاح",
+      "notAssessed": "لم يُقيَّم",
+      "warningsTip": "حقائق تحتاج إلى انتباه: لا تُقدَّم، أو بلا متجهات، أو قديمة، أو اختفى مصدرها، أو مكررة. تُحسب كل واحدة مرة واحدة.",
+      "quarantinedTip": "في الحجر وتُحسب على حدة: {count}."
+    },
+    "qualityScore": {
+      "title": "درجة الجودة: {score}%",
+      "notAssessed": "لم يُقيَّم"
     }
   },
   "workflow": {

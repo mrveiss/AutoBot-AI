@@ -515,6 +515,18 @@
     },
     "chromaExplorer": {
       "subtitle": "ویکٹر مجموعوں کو براؤز اور تلاش کریں"
+    },
+    "healthSummary": {
+      "qualityScore": "معیار کا اسکور",
+      "warnings": "انتباہات",
+      "unavailable": "دستیاب نہیں",
+      "notAssessed": "جانچا نہیں گیا",
+      "warningsTip": "توجہ طلب حقائق: پیش نہیں کیے جاتے، ویکٹر نہیں بنے، پرانے ہیں، ماخذ غائب ہے یا نقل ہیں۔ ہر ایک ایک بار گنا جاتا ہے۔",
+      "quarantinedTip": "قرنطینہ میں، الگ گنے گئے: {count}۔"
+    },
+    "qualityScore": {
+      "title": "معیار کا اسکور: {score}%",
+      "notAssessed": "جانچا نہیں گیا"
     }
   },
   "workflow": {

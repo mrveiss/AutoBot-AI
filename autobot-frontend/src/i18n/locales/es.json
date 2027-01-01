@@ -3133,6 +3133,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Explorar y buscar colecciones de vectores"
+    },
+    "healthSummary": {
+      "qualityScore": "Puntuación de calidad",
+      "warnings": "Advertencias",
+      "unavailable": "No disponible",
+      "notAssessed": "Sin evaluar",
+      "warningsTip": "Hechos que requieren atención: no se sirven, sin vectorizar, desactualizados, sin su fuente o duplicados. Cada uno cuenta una vez.",
+      "quarantinedTip": "En cuarentena, contados aparte: {count}."
+    },
+    "qualityScore": {
+      "title": "Puntuación de calidad: {score}%",
+      "notAssessed": "Sin evaluar"
     }
   },
   "workflow": {

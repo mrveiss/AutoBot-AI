@@ -2313,6 +2313,18 @@
     },
     "chromaExplorer": {
       "subtitle": "Pārlūkot un meklēt vektoru kolekcijas"
+    },
+    "healthSummary": {
+      "qualityScore": "Kvalitātes vērtējums",
+      "warnings": "Brīdinājumi",
+      "unavailable": "Nav pieejams",
+      "notAssessed": "Nav novērtēts",
+      "warningsTip": "Fakti, kam jāpievērš uzmanība: netiek izsniegti, nav vektorizēti, novecojuši, avots zudis vai dublikāts. Katru skaita vienreiz.",
+      "quarantinedTip": "Karantīnā, skaitīti atsevišķi: {count}."
+    },
+    "qualityScore": {
+      "title": "Kvalitātes vērtējums: {score}%",
+      "notAssessed": "Nav novērtēts"
     }
   },
   "workflow": {

@@ -61339,6 +61339,17 @@ export interface components {
         /** KnowledgeStatsResponse */
         KnowledgeStatsResponse: {
             /**
+             * Quality Status
+             * @default unavailable
+             */
+            quality_status: string;
+            /** Quality Score */
+            quality_score?: number | null;
+            /** Warnings Count */
+            warnings_count?: number | null;
+            /** Quarantined Count */
+            quarantined_count?: number | null;
+            /**
              * Status
              * @default unknown
              */
