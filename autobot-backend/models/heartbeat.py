@@ -71,8 +71,9 @@ class HeartbeatStatus(str, Enum):
 
 
 def new_control_id() -> uuid.UUID:
-    """A fresh ``control_id``: every writer of an agent's status stamps one, so a failed control can tell its
-    own change from any newer one, even one that wrote the same status and actor (#21376)."""
+    """A fresh ``control_id``: every writer of a new status stamps one, so a failed control can tell its own change
+    from any newer one, even one that wrote the same status and actor (#21376). A writer that puts an earlier
+    state back keeps that state's id: it is the same pause, and the approval asked for it stays valid (#8734)."""
     return uuid.uuid4()
 
 
@@ -101,6 +102,11 @@ def holds_automatic_pause(state: Any) -> bool:
     return (
         state.status == HeartbeatStatus.ERROR.value and bool(state.paused_by) and is_automatic_pauser(state.paused_by)
     )
+
+
+def automatic_pause_id(state: Any) -> uuid.UUID | None:
+    """The ``control_id`` of the automatic pause *state* is under, or None (#8734)."""
+    return state.control_id if holds_automatic_pause(state) else None
 
 
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 300

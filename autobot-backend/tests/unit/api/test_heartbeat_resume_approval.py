@@ -21,7 +21,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
-from api import heartbeat, heartbeat_resume_request
+from api import budget_policies, heartbeat, heartbeat_resume_request
 from api.approval_gates_approver import require_action_approver_role
 from api.heartbeat_scope import AgentScope
 from api.schemas_heartbeat import (
@@ -33,7 +33,7 @@ from api.schemas_heartbeat import (
 )
 from models.approval import Approval, ApprovalComment, ApprovalStatus
 from models.heartbeat import AgentRuntimeState, HeartbeatStatus
-from services.approval_execution import is_server_only_action
+from services.approval_execution import is_server_only_action, set_verified_decider
 from services.approval_gate_service import ApprovalGateService
 from services.audit import audit as audit_store
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
@@ -98,6 +98,13 @@ class Harness:
         }
         handler = getattr(heartbeat, f"{route}_agent")
         return await handler(AGENT, bodies[route], self.session, self.scheduler, SCOPE, user)
+
+    async def fail(self) -> None:
+        body = AgentErrorRequest(error_detail="broken", error_code="E1")
+        await heartbeat.set_agent_error(AGENT, body, self.session, self.scheduler, SCOPE)
+
+    async def budget_resume(self):
+        return await budget_policies.resume_paused_agent(AGENT, True, ADMIN, self.session, self.scheduler)
 
     async def configure(self, enabled: bool):
         body = HeartbeatConfigRequest(heartbeat_enabled=enabled)
@@ -308,14 +315,12 @@ async def test_a_rejection_leaves_the_agent_paused(harness):
 async def test_an_approval_does_not_end_a_pause_made_after_the_request(harness, newer):
     harness.agent(BUDGET)
     await harness.call("resume")
-    await harness.call("resume", ADMIN)  # resumed meanwhile, then paused again
-    harness.scheduler.enable_agent.reset_mock()
-    control_id = harness.agent(newer).control_id
+    control_id = harness.agent(newer).control_id  # resumed meanwhile, then paused again
 
     await harness.decide()
 
     _assert_still_paused(harness, newer, control_id)
-    assert heartbeat_resume_request.PAUSE_ENDED_COMMENT in harness.comments
+    assert heartbeat_resume_request.NOT_UNDER_THIS_PAUSE_COMMENT in harness.comments
 
 
 @pytest.mark.asyncio
@@ -371,16 +376,32 @@ async def test_the_config_route_does_not_end_an_automatic_pause(harness, status,
 
 @pytest.mark.asyncio
 async def test_recovering_from_an_error_goes_back_to_the_automatic_pause(harness):
-    harness.agent(BUDGET)
-    error = AgentErrorRequest(error_detail="broken", error_code="E1")
-    await heartbeat.set_agent_error(AGENT, error, harness.session, harness.scheduler, SCOPE)
+    control_id = harness.agent(BUDGET).control_id
+    asked = _body(await harness.call("resume"))
+    await harness.fail()
     assert (harness.state.status, harness.state.paused_by) == (ERROR, BUDGET)
 
     await harness.call("recover")
 
-    _assert_still_paused(harness, BUDGET, harness.state.control_id)
+    _assert_still_paused(harness, BUDGET, control_id)
     assert (harness.state.paused_reason, harness.state.error_detail) == ("over budget", None)
-    _body(await harness.call("resume"))
+    assert _body(await harness.call("resume")) == asked  # the same pause, so the same request
+    await harness.decide()
+    assert harness.state.status == ACTIVE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [ACTIVE, HeartbeatStatus.DISABLED.value])
+async def test_an_error_does_not_bring_back_the_record_of_a_pause_that_is_over(harness, status):
+    control_id = harness.agent(BUDGET, status).control_id
+
+    await harness.fail()
+
+    state = harness.state
+    assert (state.status, state.paused_by, state.paused_reason, state.paused_at) == (ERROR, None, None, None)
+    assert state.control_id not in (None, control_id)
+    await harness.call("recover")
+    assert state.status == ACTIVE
 
 
 @pytest.mark.asyncio
@@ -417,3 +438,73 @@ async def test_pausing_by_hand_an_agent_that_runs_stores_the_person(harness):
         MANAGER["id"],
         "my own pause",
     )
+
+
+# -- a pause that is ended directly, and its request ------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["resume", "budget", "recover"])
+async def test_an_admin_who_ends_the_pause_directly_withdraws_its_request(harness, way):
+    harness.agent(BUDGET)
+    await harness.call("resume")
+    if way == "recover":
+        await harness.fail()
+
+    await (harness.budget_resume() if way == "budget" else harness.call(way, ADMIN))
+
+    (approval,) = harness.approvals
+    assert (approval.status, approval.decided_by_user) == (ApprovalStatus.WITHDRAWN.value, ADMIN["id"])
+    assert harness.state.status == ACTIVE
+    harness.scheduler.enable_agent.assert_awaited_once_with(AGENT, 60)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["resume", "budget"])
+async def test_a_request_that_cannot_be_withdrawn_does_not_undo_the_resume(harness, monkeypatch, way):
+    harness.agent(BUDGET)
+    await harness.call("resume")
+    monkeypatch.setattr(ApprovalGateService, "withdraw", AsyncMock(side_effect=ConnectionError("db down")))
+
+    await (harness.budget_resume() if way == "budget" else harness.call("resume", ADMIN))
+
+    assert harness.state.status == ACTIVE
+    assert harness.approvals[0].status == ApprovalStatus.PENDING.value
+    assert harness.audit.results == ["attempted", "success"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["resume", "budget"])
+async def test_a_direct_resume_the_scheduler_refuses_keeps_the_pause_and_its_request(harness, way):
+    control_id = harness.agent(BUDGET).control_id
+    asked = _body(await harness.call("resume"))
+    harness.scheduler.enable_agent.side_effect = RuntimeError("no loop")
+
+    with pytest.raises(HTTPException) as failed:
+        await (harness.budget_resume() if way == "budget" else harness.call("resume", ADMIN))
+
+    assert failed.value.status_code == 503
+    assert (harness.state.status, harness.state.paused_by, harness.state.control_id) == (PAUSED, BUDGET, control_id)
+    harness.scheduler.enable_agent.side_effect = None
+    assert _body(await harness.call("resume")) == asked
+    await harness.decide()
+    assert harness.state.status == ACTIVE
+
+
+@pytest.mark.asyncio
+async def test_a_failed_reload_does_not_replace_the_error_of_the_resume(harness, monkeypatch):
+    harness.agent(BUDGET)
+    await harness.call("resume")
+    approval = harness.approvals[0]
+    approval.status = ApprovalStatus.APPROVED.value
+    set_verified_decider(approval, uuid.UUID(ADMIN["id"]))
+    harness.scheduler.enable_agent.side_effect = RuntimeError("no loop")
+
+    def no_approval(row):
+        if row is approval:
+            raise ConnectionError("db down")
+
+    harness.session.on_refresh = no_approval
+    with pytest.raises(HTTPException) as failed:
+        await heartbeat_resume_request.resume_approved_agent(approval, harness.session, harness.scheduler)
+    assert failed.value.status_code == 503

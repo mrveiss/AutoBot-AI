@@ -176,11 +176,16 @@ An automatic pause asks for approval before it ends:
   `status` and `message`. The request waits in the approval queue
   (`/api/approval-gates`), and only an administrator may approve it. Asking again
   for the same pause returns the same request. If the request cannot be stored the
-  answer is `503`.
+  answer is `503`. The request itself is visible to administrators; the person who
+  asked follows the agent's status.
 - Approving the request resumes the agent
   (`api/heartbeat_resume_request.py`). The request holds the `control_id` of its
   pause, so it never ends a later one. The audit rows name the approver and the
-  requester.
+  requester. A pause that is put back, after an error or a failed resume, is the
+  same pause, so its request stays valid.
+- An administrator who ends the pause directly withdraws its open request.
+  `POST /api/budget-policies/{agent_id}/resume` uses the same control as the
+  resume route here.
 - `PUT /{agent_id}/config` answers `409`. `POST /{agent_id}/recover` brings an agent
   in error back under its automatic pause, or to active for an administrator.
   Pausing the agent by hand does not change whose pause it is.

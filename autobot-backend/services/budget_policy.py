@@ -47,7 +47,7 @@ _session_factory: Optional[async_sessionmaker] = None
 
 
 def configure_session_factory(factory: async_sessionmaker) -> None:
-    """Inject DB session factory for pause/resume operations (GH#6470)."""
+    """Inject DB session factory for the pause (GH#6470)."""
     global _session_factory
     _session_factory = factory
 
@@ -372,7 +372,7 @@ async def _emit_breach_audit(result: PolicyEvalResult, agent_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pause / resume
+# Pause (the way out is the heartbeat control, ``api.heartbeat_controls.apply_resume``)
 # ---------------------------------------------------------------------------
 
 
@@ -442,59 +442,6 @@ async def pause_agent(agent_id: str, reason: str, paused_by: str = BUDGET_PAUSER
 
     except Exception:
         logger.exception("pause_agent failed for agent=%s", agent_id)
-
-
-async def resume_agent(agent_id: str, approved_by: str) -> bool:
-    """
-    Resume a paused agent at once, without a request in the approval queue.
-
-    Callers must verify that an administrator decided this before calling (#8734).
-    Returns True if the agent was paused and is now active.
-    """
-    if _session_factory is None:
-        logger.error("resume_agent called before configure_session_factory; cannot resume agent=%s", agent_id)
-        return False
-
-    try:
-        async with _session_factory() as session:
-            state_result = await session.execute(
-                select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id)
-            )
-            state = state_result.scalar_one_or_none()
-            if state is None or state.status != "paused":
-                return False
-
-            state.status = "active"
-            state.paused_reason = None
-            state.paused_at = None
-            state.paused_by = None
-            state.control_id = new_control_id()
-            await session.commit()
-
-        logger.info("Agent %s RESUMED by %s", agent_id, approved_by)
-
-        try:
-            from services.audit.audit import AuditCategory, AuditEvent
-            from services.audit.audit import record as record_unified_event
-
-            await record_unified_event(
-                AuditEvent(
-                    category=AuditCategory.GOVERNANCE,
-                    action="agent.budget_resumed",
-                    actor_id=approved_by,
-                    resource_type="agent",
-                    resource_id=agent_id,
-                    metadata={"approved_by": approved_by},
-                )
-            )
-        except Exception:
-            logger.exception("Failed to emit agent.budget_resumed audit for agent=%s", agent_id)
-
-        return True
-
-    except Exception:
-        logger.exception("resume_agent failed for agent=%s", agent_id)
-        return False
 
 
 # ---------------------------------------------------------------------------

@@ -17,13 +17,24 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from api.heartbeat_controls import Control, apply_control, halt_changes, reinstate_pause_changes, resume_changes
+from api.heartbeat_controls import (
+    Control,
+    apply_control,
+    apply_resume,
+    halt_changes,
+    reinstate_pause_changes,
+    resume_changes,
+)
 from api.heartbeat_responses import (
     _run_to_response,
     _state_to_response,
     _wakeup_to_response,
 )
-from api.heartbeat_resume_request import queue_resume_request, register_resume_request_action
+from api.heartbeat_resume_request import (
+    queue_resume_request,
+    register_resume_request_action,
+    withdraw_resume_request,
+)
 from api.heartbeat_scope import AgentScope, manage_scope, may_see_user, read_scope
 from api.schemas_heartbeat import (
     AgentErrorRequest,
@@ -58,6 +69,7 @@ from models.heartbeat import (
     HeartbeatRun,
     HeartbeatStatus,
     WakeupTrigger,
+    automatic_pause_id,
     holds_automatic_pause,
     new_control_id,
 )
@@ -308,7 +320,7 @@ def _actor_id(user: Any) -> str:
     return require_audit_actor_id(_claims_of(user))
 
 
-def _needs_approval(state: AgentRuntimeState, user: Any) -> bool:
+def _must_ask_before_resume(state: AgentRuntimeState, user: Any) -> bool:
     """Whether this caller has to ask before the agent leaves its pause: an automatic one, and no admin (#8734)."""
     return holds_automatic_pause(state) and not is_admin_role(_claims_of(user).get("role") or "")
 
@@ -382,15 +394,15 @@ async def resume_agent(
     """
     state = await _get_or_create_state(session, agent_id, for_update=True)
     _require_resumable(state)
-    if _needs_approval(state, _user):
+    if _must_ask_before_resume(state, _user):
         return await queue_resume_request(session, state, _claims_of(_user))  # type: ignore[return-value]
     # No resumer column on the row (would need a migration); the audit rows name the caller.
     resumer = _actor_id(_user)
-    interval = state.heartbeat_interval_seconds
-    control = Control(AuditAction.AGENT_RESUME, agent_id, resumer, resume_changes())
-    await apply_control(session, state, control, lambda: scheduler.enable_agent(agent_id, interval))
-    logger.info("Agent %s resumed by %s", agent_id, resumer)
-    return await _state_response(session, state, scope)
+    pause_id = automatic_pause_id(state)
+    await apply_resume(session, state, scheduler, resumer)
+    response = await _state_response(session, state, scope)  # first: a failed withdrawal expires the row
+    await withdraw_resume_request(session, agent_id, pause_id, resumer)
+    return response
 
 
 @router.post("/{agent_id}/terminate", response_model=HeartbeatConfigResponse)
@@ -439,19 +451,22 @@ async def set_agent_error(
     """Transition an agent to ERROR status (MVA-1411).
 
     Suspends heartbeat execution and records error metadata.  The agent stays
-    in ERROR until recovered via POST /{agent_id}/recover, and keeps the record
-    of a pause it was under.  TERMINATED agents are not affected.
+    in ERROR until recovered via POST /{agent_id}/recover.  A paused agent keeps
+    its pause; the record of a pause that is over is cleared.  TERMINATED agents
+    are not affected.
     """
     state = await _get_or_create_state(session, agent_id, for_update=True)
     if state.status == HeartbeatStatus.TERMINATED.value:
         raise HTTPException(status_code=409, detail="Agent is terminated; cannot set error state")
     if state.status == HeartbeatStatus.ERROR.value:
         return await _state_response(session, state, scope)
+    if state.status != HeartbeatStatus.PAUSED.value:
+        state.paused_reason = state.paused_at = state.paused_by = None
+        state.control_id = new_control_id()
     state.status = HeartbeatStatus.ERROR.value
     state.error_detail = body.error_detail
     state.error_at = now_utc()
     state.error_code = body.error_code
-    state.control_id = new_control_id()
     await session.commit()
     await session.refresh(state)
     await scheduler.disable_agent(agent_id)
@@ -483,7 +498,9 @@ async def recover_agent(
     state = await _get_or_create_state(session, agent_id, for_update=True)
     if state.status != HeartbeatStatus.ERROR.value:
         raise HTTPException(status_code=409, detail=f"Agent is not in error state (status={state.status})")
-    still_paused = _needs_approval(state, _user)
+    still_paused = _must_ask_before_resume(state, _user)
+    ended = None if still_paused else automatic_pause_id(state)
+    ended_by = _actor_id(_user) if ended else ""  # before the change: a caller without an id changes nothing
     for column, value in (reinstate_pause_changes(state) if still_paused else resume_changes()).items():
         setattr(state, column, value)
     state.error_detail = None
@@ -494,7 +511,9 @@ async def recover_agent(
     if not still_paused:
         await scheduler.enable_agent(agent_id, state.heartbeat_interval_seconds)
     logger.info("Agent %s recovered from error state to %s", agent_id, state.status)
-    return await _state_response(session, state, scope)
+    response = await _state_response(session, state, scope)
+    await withdraw_resume_request(session, agent_id, ended, ended_by)
+    return response
 
 
 async def _paused_by_name(session: AsyncSession, paused_by: str | None) -> str | None:
