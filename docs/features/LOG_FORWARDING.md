@@ -16,8 +16,11 @@ auto-start switched on). The screen is **Settings → Log Forwarding** in the ad
 | `backend.log`, `frontend.log`, `system.log` in the application log directory (`AUTOBOT_LOGS_DIR`) | `Backend-File`, `Frontend-File`, `System-File` |
 | AutoBot containers, when Docker is reachable | `Docker-<container>` |
 
-Only lines written after forwarding starts are sent; rotated files are followed. Credentials are masked in every
-line and its properties before a destination sees them (`autobot_shared/secret_redaction.py`).
+Only lines written after forwarding starts are sent; rotated files are followed, and a container started later is
+picked up within 30 seconds. Credentials are masked in every line and its properties before a destination sees them
+(`autobot_shared/secret_redaction.py`). A private key block is masked from its `BEGIN` to its `END` line; a block
+whose end never comes hides at most 200 lines. Of a line over 64 KiB only the start is sent, with a marker saying
+so. A line that cannot be processed is skipped and counted in the backend log.
 
 ## Destinations
 
@@ -33,6 +36,15 @@ line and its properties before a destination sees them (`autobot_shared/secret_r
 Each destination has a minimum level (`Debug`, `Information`, `Warning`, `Error`, `Fatal`), a batch size and
 timeout, a retry count and delay, and a scope: `global`, or `per_host` with host names (`*` wildcards).
 
+A syslog record is one line: newlines in a message become spaces. A UDP record over 65507 bytes is cut.
+
+A test of a `webhook` sends one real test line, as a webhook has no health check. A destination shows as not
+healthy, with no error, until something has been sent to it or it has been tested.
+
+In an answer the user name, password, every query value and the fragment of a URL are masked; a path is shown as
+saved, so a token written into a path is visible to administrators. An update that sends a masked key, password or
+unchanged masked URL keeps the stored one. A URL that was edited and still holds the mask is refused: enter it whole.
+
 ## Which addresses are allowed
 
 The HTTP types (`seq`, `elasticsearch`, `loki`, `webhook`) go through the guarded HTTP client, with the policy for
@@ -42,7 +54,7 @@ an operator-configured host:
 - private network addresses need `AUTOBOT_CONNECTOR_PRIVATE_NETWORK_EGRESS=true` (off by default);
 - loopback and link-local addresses are refused, and redirects are not followed.
 
-Syslog is not HTTP: private and loopback servers are allowed. With `AUTOBOT_DISABLE_EXTERNAL_APIS` on, a public
+Syslog is not HTTP: private and loopback servers are allowed, link-local and cloud metadata addresses are not. With `AUTOBOT_DISABLE_EXTERNAL_APIS` on, a public
 address is refused for every type.
 
 ## When a destination is down
@@ -50,21 +62,37 @@ address is refused for every type.
 Each destination has its own queue of at most `AUTOBOT_LOG_FORWARDING_QUEUE_SIZE` lines (default 10000). A batch
 is retried as configured and then dropped; lines past a full queue are dropped. Both count as failed. One connect
 or send takes at most `AUTOBOT_LOG_FORWARDING_SEND_TIMEOUT_S` seconds (default 10). Stopping sends what is queued,
-once, within that time.
+once, within that time; lines given up then count as failed.
+
+## Start, stop and auto-start
+
+Start and Stop are saved in the settings file and hold until changed. A restart of one backend worker process
+changes neither: after Stop, nothing is sent again until Start.
+
+After a restart of the backend service, forwarding runs only when auto-start is on, whatever was started or stopped
+before. With auto-start off, press Start again.
+
+Stop is taken at once by the worker that receives it, even when the settings file cannot be written or read (the
+answer then says the stop was not saved). While the file cannot be read, no worker forwards.
+
+A started service with no usable destination left sends nothing, and resumes by itself when one is saved again.
 
 ## Several backend worker processes
 
 The worker processes share one settings file, and only one of them forwards. A start, stop or change made through
-any of them reaches it within a second. The sent and failed counters and the queue size in an answer are those of
-the worker that answered, so they read zero on a worker that does not forward. If the forwarding worker dies,
-forwarding resumes at the next start.
+any of them reaches the others within about a second, and if the forwarding worker dies another takes over. Lines
+written in between are not sent.
+
+The sent and failed counters, the queue size, and each destination's health and last error are those of the worker
+that answered. On a worker that does not forward the counters read zero, and health reflects only tests it ran.
 
 ## Settings file
 
 `<data directory>/log_forwarding.json` (`AUTOBOT_DATA_DIR`), readable by the service user only. It holds the
 destinations' credentials in clear text; their storage is tracked in
 [#22635](https://github.com/mrveiss/AutoBot-AI/issues/22635). API answers never contain a credential or a part of
-one. A file that cannot be read is left untouched and saving is refused. A file left by the former command line
+one. A file that cannot be read is left untouched and saving is refused. An enabled `file` destination with a path
+outside `forwarded/` (possible only in an older or hand-edited file) can be saved once it is disabled. A file left by the former command line
 script (`log_forwarding.json` under `autobot-infrastructure/shared/config/`) is not read: copy it to the data
 directory to keep it.
 
@@ -80,8 +108,10 @@ python -m services.log_forwarding.cli --test-destinations
 python -m services.log_forwarding.cli --start
 ```
 
-It edits the same settings file as the screen. `--start` forwards from the terminal and refuses when the backend
-already does. Certificates are verified unless `--no-ssl-verify` is given.
+Run it as the user the backend service runs as: the settings file and its lock files are that user's. It edits the
+same settings file as the screen. `--start` refuses when forwarding is already running; otherwise it marks
+forwarding as started, so a running backend may be the process that forwards, and it stops again when the command is
+interrupted. Certificates are verified unless `--no-ssl-verify` is given.
 
 ## API Reference
 
@@ -127,7 +157,7 @@ is refused. Turning `ssl_verify` off accepts any server certificate.
 
 ## Troubleshooting
 
-1. **Not started:** no enabled destination has an address (a URL, or a file path).
+1. **Not started:** no enabled destination has an address (a URL, or a file path) that applies to this host.
 2. **"refused by the egress policy":** see *Which addresses are allowed*.
 3. **Nothing arrives:** check the minimum level, that the destination is enabled and applies to this host, and its
    failed count and last error.

@@ -29,7 +29,7 @@ async def forwarder(monkeypatch, tmp_path):
     made = LogForwarder(config_path=str(tmp_path / "log_forwarding.json"), sources=sources)
     monkeypatch.setattr(api, "_forwarder", made)
     yield made
-    await made.stop()
+    await made.close()
 
 
 def _client() -> httpx.AsyncClient:
@@ -89,11 +89,14 @@ async def test_no_answer_carries_any_part_of_a_credential(forwarder) -> None:
         # The page sends the masked address back on save; the stored one must survive that.
         shown = listed.json()[0]["url"]
         updated = await client.put("/log-forwarding/destinations/seq", json={"url": shown, "index": None})
+        edited = await client.put("/log-forwarding/destinations/seq", json={"url": shown.replace("logs.", "other.")})
+        unbounded = await client.put("/log-forwarding/destinations/seq", json={"batch_size": 0})
 
     for answer in (created, listed, updated):
         assert answer.status_code == 200
         assert key[-4:] not in answer.text and password not in answer.text
-    assert listed.json()[0]["api_key_masked"] == REDACTED_PLACEHOLDER
+    assert edited.status_code == 400 and unbounded.status_code == 422
+    assert listed.json()[0]["api_key_masked"] == REDACTED_PLACEHOLDER and not listed.json()[0]["healthy"]
     stored = forwarder.destinations["seq"].config
     assert stored.url == body["url"] and stored.api_key == key and stored.index == "autobot-logs"
 

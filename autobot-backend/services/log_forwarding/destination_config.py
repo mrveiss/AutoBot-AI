@@ -9,8 +9,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit, urlunsplit
 
-from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_url_credentials
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_url_userinfo
 
 #: Lowest first; a destination's ``min_level`` drops everything before it.
 LOG_LEVELS = ("Debug", "Information", "Warning", "Error", "Fatal")
@@ -73,6 +74,28 @@ def _enum_or(kind: type, value: Any, default: Enum) -> Enum:
         return default
 
 
+def _shown_query(query: str) -> str:
+    parts = (part.partition("=") for part in query.split("&"))
+    return "&".join(f"{name}={REDACTED_PLACEHOLDER}" if sep else REDACTED_PLACEHOLDER for name, sep, _ in parts)
+
+
+def shown_url(url: str) -> str:
+    """``url`` as an answer may show it: no user name, password, query value or fragment.
+
+    Any of them can be a token, whatever its name, so none is judged by name.
+    """
+    full = url if "://" in url else f"//{url}"
+    try:
+        urlsplit(full).port  # a "/" inside a password ends the host early, and this then raises
+        parts = urlsplit(redact_url_userinfo(full, mask_username=True))
+    except ValueError:
+        return REDACTED_PLACEHOLDER
+    query = _shown_query(parts.query) if parts.query else ""
+    fragment = REDACTED_PLACEHOLDER if parts.fragment else ""
+    shown = urlunsplit(parts._replace(query=query, fragment=fragment))
+    return shown if "://" in url else shown.removeprefix("//")
+
+
 @dataclass
 class DestinationConfig:
     """Configuration for a log destination."""
@@ -125,7 +148,7 @@ class DestinationConfig:
             if data.get(name):
                 data[name] = REDACTED_PLACEHOLDER
         if data.get("url"):
-            data["url"] = redact_url_credentials(data["url"])
+            data["url"] = shown_url(data["url"])
         return data
 
     @property

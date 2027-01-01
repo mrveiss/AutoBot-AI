@@ -66,4 +66,5 @@ class ForwardedEntry:
     def to_syslog_format(self) -> str:
         """Convert to syslog format."""
         priority = _SYSLOG_USER_FACILITY * 8 + _SYSLOG_SEVERITY.get(self.level, 6)
-        return f"<{priority}>{self.timestamp} {self.source}: {self.message}"
+        line = f"<{priority}>{self.timestamp} {self.source}: {self.message}"
+        return " ".join(line.splitlines())  # a newline would start a second record

@@ -39,6 +39,11 @@ class _HttpDestination(LogDestination):
         ) as response:
             return response.status
 
+    async def _expect_ok(self, url: str, **kwargs: Any) -> None:
+        status = await self._status("GET", url, **kwargs)
+        if status != 200:
+            raise DeliveryError(f"HTTP {status}")
+
     async def _post(self, url: str, accepted: tuple, **kwargs: Any) -> None:
         status = await self._status("POST", url, **kwargs)
         if status not in accepted:
@@ -66,8 +71,8 @@ class SeqDestination(_HttpDestination):
         payload = "\n".join(json.dumps(e.to_seq_format()) for e in entries) + "\n"
         await self._post(f"{self._base_url()}/api/events/raw", (200, 201), headers=headers, data=payload)
 
-    async def _probe(self) -> bool:
-        return await self._status("GET", f"{self._base_url()}/api") == 200
+    async def _probe(self) -> None:
+        await self._expect_ok(f"{self._base_url()}/api")
 
 
 class ElasticsearchDestination(_HttpDestination):
@@ -87,8 +92,8 @@ class ElasticsearchDestination(_HttpDestination):
             data="\n".join(lines) + "\n",
         )
 
-    async def _probe(self) -> bool:
-        return await self._status("GET", f"{self._base_url()}/_cluster/health", auth=self._basic_auth()) == 200
+    async def _probe(self) -> None:
+        await self._expect_ok(f"{self._base_url()}/_cluster/health", auth=self._basic_auth())
 
 
 def _loki_payload(entries: List[ForwardedEntry]) -> Dict[str, Any]:
@@ -111,8 +116,8 @@ class LokiDestination(_HttpDestination):
         url = f"{self._base_url()}/loki/api/v1/push"
         await self._post(url, (200, 204), auth=self._basic_auth(), json=_loki_payload(entries))
 
-    async def _probe(self) -> bool:
-        return await self._status("GET", f"{self._base_url()}/ready") == 200
+    async def _probe(self) -> None:
+        await self._expect_ok(f"{self._base_url()}/ready")
 
 
 class WebhookDestination(_HttpDestination):
@@ -130,5 +135,6 @@ class WebhookDestination(_HttpDestination):
         }
         await self._post(self.config.url, (200, 201, 202, 204), headers=headers, json=payload)
 
-    async def _probe(self) -> bool:
-        return self._healthy  # webhooks have no standard health endpoint
+    async def _probe(self) -> None:
+        # A webhook has no health endpoint, so a test is one real line.
+        await self._deliver([ForwardedEntry.build("AutoBot log forwarding test", "Information", "LogForwarder", None)])

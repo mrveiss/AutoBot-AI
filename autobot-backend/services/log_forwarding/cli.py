@@ -98,29 +98,38 @@ async def _forward_until_interrupted(forwarder: LogForwarder) -> int:
     loop = asyncio.get_running_loop()
     for number in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(number, stop.set)
-    if not await forwarder.start():
-        _say("Not started: no enabled destination has an address, or the backend already forwards.")
+    if await forwarder.is_forwarding():
+        _say("Already forwarding in another process.")
         return 1
+    if not await forwarder.request_start():
+        _say("Not started: no enabled destination has an address.")
+        return 1
+    if not forwarder.running:
+        _say("Started: the backend forwards.")
+        return 0
     _say("Forwarding. Press Ctrl+C to stop.")
+    forwarder.supervise()
     while forwarder.running and not stop.is_set():
         try:
             await asyncio.wait_for(stop.wait(), 1.0)
         except TimeoutError:
             pass
-    await forwarder.stop()
+    if stop.is_set():
+        await forwarder.request_stop()
+    await forwarder.close()
     return 0
 
 
 async def run_forwarder_cli(args: argparse.Namespace) -> int:
     """Do what the options ask; the exit status."""
     forwarder = LogForwarder(config_path=args.config)
-    await forwarder.load()
+    await forwarder.refresh()
     try:
         for config in destinations_to_add(args):
             if refusal := await asyncio.to_thread(destination_refusal, config):
                 _say(f"Not added: {refusal}")
                 return 1
-            await forwarder.add_destination(config)
+            await forwarder.save_destination(config.name, lambda _existing, new=config: new)
             _say(f"Added {config.type.value} destination: {config.name}")
         if args.list:
             _list(forwarder)

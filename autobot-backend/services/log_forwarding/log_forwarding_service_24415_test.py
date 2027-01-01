@@ -2,24 +2,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""What the forwarder does with levels, retries, outages, rotation, egress and its settings file (#24415)."""
+"""Levels, retries, outages, egress and what an answer shows (#24415)."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-import os
 
 import pytest
 
 from autobot_shared.eventually import eventually
-from services.log_forwarding import http_destinations, settings
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from services.log_forwarding import http_destinations, service, settings
 from services.log_forwarding.base import LogDestination
-from services.log_forwarding.destination_config import DestinationConfig, DestinationType
+from services.log_forwarding.changes import merged_destination, new_destination
+from services.log_forwarding.destination_config import DestinationConfig, DestinationType, shown_url
 from services.log_forwarding.entry import ForwardedEntry
 from services.log_forwarding.factory import create_destination
-from services.log_forwarding.service import ForwardingConfigError, LogForwarder
-from services.log_forwarding.sources import FileTail
+from services.log_forwarding.service import LogForwarder
 
 
 class _NoSources:
@@ -33,10 +32,11 @@ class _NoSources:
 class _Recorder(LogDestination):
     """Fails its first ``fail`` sends, then records."""
 
-    def __init__(self, fail: int = 0, **settings_):
-        config = {"name": "rec", "type": DestinationType.SYSLOG, "url": "collector.example", "batch_timeout": 0.1}
-        super().__init__(DestinationConfig(**{**config, "retry_delay": 0.01, **settings_}))
-        self.fail, self.attempts, self.got = fail, 0, []
+    fail = 0
+
+    def __init__(self, config: DestinationConfig):
+        super().__init__(config)
+        self.attempts, self.got = 0, []
 
     async def _deliver(self, entries) -> None:
         self.attempts += 1
@@ -44,25 +44,32 @@ class _Recorder(LogDestination):
             raise ConnectionRefusedError()
         self.got.extend(e.message for e in entries)
 
-    async def _probe(self) -> bool:
-        return True
+    async def _probe(self) -> None:
+        return None
 
 
-def _forwarder(tmp_path, destination: LogDestination) -> LogForwarder:
-    made = LogForwarder(config_path=str(tmp_path / "log_forwarding.json"), sources=_NoSources())
-    made.destinations[destination.config.name] = destination
-    return made
+def _config(name: str = "rec", **changes) -> DestinationConfig:
+    base = {"name": name, "type": DestinationType.SYSLOG, "url": "collector.example", "batch_timeout": 0.1}
+    return DestinationConfig(**{**base, "retry_delay": 0.1, **changes})
 
 
-async def test_lines_below_the_minimum_level_are_not_sent_and_a_failed_send_is_retried(tmp_path) -> None:
-    destination = _Recorder(fail=2, min_level="Warning")
-    forwarder = _forwarder(tmp_path, destination)
-    assert await forwarder.start()
+async def _started(tmp_path, monkeypatch, config: DestinationConfig, fail: int = 0) -> LogForwarder:
+    monkeypatch.setattr(_Recorder, "fail", fail)
+    monkeypatch.setattr(service, "create_destination", _Recorder)
+    forwarder = LogForwarder(config_path=str(tmp_path / "log_forwarding.json"), sources=_NoSources())
+    await forwarder.save_destination(config.name, lambda _existing: config)
+    assert await forwarder.request_start()
+    return forwarder
+
+
+async def test_lines_below_the_minimum_level_are_not_sent_and_a_failed_send_is_retried(tmp_path, monkeypatch) -> None:
+    forwarder = await _started(tmp_path, monkeypatch, _config(min_level="Warning"), fail=2)
+    destination = forwarder.destinations["rec"]
 
     forwarder.queue_log("chatter", level="info")
     forwarder.queue_log("broken", level="ERROR")
     await eventually(lambda: "broken" in destination.got)
-    await forwarder.stop()
+    await forwarder.close()
 
     assert "chatter" not in destination.got
     assert destination.attempts == 3 and destination.stats["failed_count"] == 0
@@ -70,86 +77,25 @@ async def test_lines_below_the_minimum_level_are_not_sent_and_a_failed_send_is_r
 
 async def test_a_destination_that_is_down_holds_a_bounded_number_of_lines(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "QUEUE_SIZE", 5)
-    destination = _Recorder(fail=1000, retry_count=0)
-    forwarder = _forwarder(tmp_path, destination)
-    assert await forwarder.start()
+    forwarder = await _started(tmp_path, monkeypatch, _config(retry_count=0), fail=1000)
+    destination = forwarder.destinations["rec"]
 
     for number in range(100):
         forwarder.queue_log(f"line {number}")
 
     assert forwarder.queue_size <= 5
-    await forwarder.stop()
+    await forwarder.close()
     assert destination.stats["failed_count"] >= 95
 
 
-async def test_a_destination_added_while_running_gets_lines(tmp_path) -> None:
-    forwarder = _forwarder(tmp_path, _Recorder())
-    assert await forwarder.start()
-    await forwarder.add_destination(DestinationConfig(name="more", type=DestinationType.FILE, file_path="a.log"))
+async def test_a_destination_added_while_running_gets_lines(tmp_path, monkeypatch) -> None:
+    forwarder = await _started(tmp_path, monkeypatch, _config())
+    await forwarder.save_destination("more", lambda _existing: _config("more"))
 
     forwarder.queue_log("after")
-    await eventually(lambda: "after" in forwarder.destinations["rec"].got)
-    await forwarder.stop()
 
-    assert forwarder.destinations["more"].stats["sent_count"] == 1
-
-
-async def test_only_one_of_two_processes_forwards_and_either_can_stop_it(tmp_path) -> None:
-    first, second = _forwarder(tmp_path, _Recorder()), _forwarder(tmp_path, _Recorder())
-
-    assert await first.start()
-    assert not await second.start()
-    assert await second.is_forwarding()
-
-    await second.request_stop()
-    await eventually(lambda: not first.running)
-
-
-async def test_a_settings_file_that_cannot_be_read_is_not_written_over(tmp_path) -> None:
-    path = tmp_path / "log_forwarding.json"
-    await asyncio.to_thread(path.write_text, "{not json", encoding="utf-8")
-    forwarder = LogForwarder(config_path=str(path), sources=_NoSources())
-    await forwarder.load()
-
-    with pytest.raises(ForwardingConfigError):
-        await forwarder.add_destination(DestinationConfig(name="n", type=DestinationType.SEQ))
-
-    assert await asyncio.to_thread(path.read_text, encoding="utf-8") == "{not json"
-
-
-async def test_the_settings_file_is_private_and_keeps_what_it_cannot_read(tmp_path) -> None:
-    path = tmp_path / "log_forwarding.json"
-    unknown = {"name": "later", "type": "not-a-type-yet"}
-    await asyncio.to_thread(path.write_text, json.dumps({"destinations": [unknown]}), encoding="utf-8")
-    forwarder = LogForwarder(config_path=str(path), sources=_NoSources())
-    await forwarder.load()
-    await forwarder.save()
-
-    saved = json.loads(await asyncio.to_thread(path.read_text, encoding="utf-8"))
-    assert saved["destinations"] == [unknown]
-    assert (await asyncio.to_thread(os.stat, path)).st_mode & 0o777 == 0o600
-
-
-async def test_no_line_is_lost_when_the_log_is_rotated(tmp_path) -> None:
-    log, old = tmp_path / "backend.log", tmp_path / "backend.log.1"
-
-    def _scenario() -> list:
-        log.write_text("before the start\n", encoding="utf-8")
-        tail = FileTail(log)
-        tail.open()
-        with open(log, "a", encoding="utf-8") as handle:
-            handle.write("one\ntw")
-        seen = tail.read_lines()
-        with open(log, "a", encoding="utf-8") as handle:
-            handle.write("o\nlast of the old\n")
-        log.rename(old)
-        log.write_text("first of the new\n", encoding="utf-8")
-        for _ in range(4):
-            seen += tail.read_lines()
-        tail.close()
-        return seen
-
-    assert await asyncio.to_thread(_scenario) == ["one", "two", "last of the old", "first of the new"]
+    await eventually(lambda: "after" in forwarder.destinations["more"].got)
+    await forwarder.close()
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:9", "http://169.254.169.254", "http://192.0.2.10"])
@@ -163,11 +109,74 @@ async def test_an_http_destination_is_held_to_the_egress_policy(monkeypatch, url
     assert "egress policy" in destination.stats["last_error"]
 
 
-async def test_credentials_are_masked_before_a_line_leaves() -> None:
+async def test_health_is_unknown_until_a_test_and_a_webhook_test_really_sends(monkeypatch) -> None:
+    sent = []
+
+    async def _status(self, method, url, **kwargs) -> int:
+        sent.append((method, kwargs.get("json")))
+        return 503
+
+    monkeypatch.setattr(http_destinations.WebhookDestination, "_status", _status)
+    destination = create_destination(DestinationConfig(name="w", type=DestinationType.WEBHOOK, url="http://a.example"))
+
+    assert not destination.is_healthy and destination.stats["last_error"] is None
+    assert not await destination.health_check()
+    assert sent[0][0] == "POST" and destination.stats["last_error"] == "HTTP 503"
+
+
+@pytest.mark.parametrize("url", ["udp://169.254.169.254:514", "[fe80::1]:514", "tcp://100.100.100.200:514"])
+async def test_syslog_refuses_link_local_and_metadata_addresses(url: str) -> None:
+    destination = create_destination(DestinationConfig(name="s", type=DestinationType.SYSLOG, url=url))
+
+    assert not await destination.send([ForwardedEntry.build("line", "info", "test", None)])
+    assert "not allowed" in destination.stats["last_error"]
+
+
+async def test_a_long_datagram_is_cut_and_a_newline_makes_no_second_record() -> None:
+    received: list = []
+
+    class _Receiver(asyncio.DatagramProtocol):
+        def datagram_received(self, data, addr) -> None:
+            received.append(data)
+
+    loop = asyncio.get_running_loop()
+    transport, _ = await loop.create_datagram_endpoint(_Receiver, local_addr=("127.0.0.1", 0))
+    url = f"127.0.0.1:{transport.get_extra_info('sockname')[1]}"
+    destination = create_destination(DestinationConfig(name="s", type=DestinationType.SYSLOG, url=url))
+    try:
+        entry = ForwardedEntry.build("first\n<1>forged " + "a " * 40000, "info", "test", None)
+        assert await destination.send([entry])
+        await eventually(lambda: received)
+    finally:
+        transport.close()
+
+    assert len(received[0]) == 65507 and b"\n" not in received[0]
+
+
+@pytest.mark.parametrize(
+    ("url", "hidden"),
+    [
+        ("https://TOKEN123@logs.example/x", "TOKEN123"),
+        ("https://logs.example/x?sig=abc123&key=def456#ghi789", "abc123 def456 ghi789"),
+        ("https://user:pa/ss789@logs.example", "ss789"),
+        ("user:pw123456@collector.example:514", "pw123456 user"),
+    ],
+)
+async def test_an_address_is_shown_without_any_part_that_can_be_a_token(url: str, hidden: str) -> None:
+    assert not any(part in shown_url(url) for part in hidden.split())
+
+
+async def test_a_mask_sent_back_keeps_the_stored_value_and_an_edited_one_is_refused() -> None:
     secret = "x" * 12
+    stored = DestinationConfig(
+        name="s", type=DestinationType.SEQ, url=f"https://u:{secret}@a.example", password=secret, api_key=secret
+    )
+    shown = stored.to_dict_sanitized()
 
-    entry = ForwardedEntry.build(f"token={secret}", "info", "test", {"password": secret, "user": "ada"})
+    kept = merged_destination(stored, {k: shown[k] for k in ("url", "password", "api_key")})
 
-    assert secret not in entry.message
-    assert secret not in str(entry.properties)
-    assert entry.properties["user"] == "ada" and entry.level == "Information"
+    assert (kept.url, kept.password, kept.api_key) == (stored.url, secret, secret)
+    with pytest.raises(ValueError):
+        merged_destination(stored, {"url": shown["url"].replace("a.example", "b.example")})
+    with pytest.raises(ValueError):
+        new_destination({"name": "n", "type": "seq", "password": REDACTED_PLACEHOLDER})

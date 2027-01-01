@@ -28,6 +28,7 @@ class DestinationWorker:
     def __init__(self, destination: LogDestination, queue_size: int):
         self.destination = destination
         self.dropped = 0
+        self._sending = 0
         self.queue: asyncio.Queue = asyncio.Queue(maxsize=queue_size)
         self._stopping = asyncio.Event()
         self._task = asyncio.create_task(self._run())
@@ -70,9 +71,11 @@ class DestinationWorker:
 
     async def _deliver(self, batch: List[ForwardedEntry]) -> None:
         config = self.destination.config
+        self._sending = len(batch)
         attempts = 1 if self._stopping.is_set() else 1 + config.retry_count
         for attempt in range(attempts):
             if await self.destination.send(batch):
+                self._sending = 0
                 return
             if attempt + 1 == attempts or self._stopping.is_set():
                 break
@@ -80,6 +83,7 @@ class DestinationWorker:
                 await asyncio.wait_for(self._stopping.wait(), config.retry_delay)
             except TimeoutError:
                 pass
+        self._sending = 0
         self.destination.record_failed(len(batch))
 
     async def _run(self) -> None:
@@ -94,3 +98,6 @@ class DestinationWorker:
         if not done:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
+            lost = self.queue.qsize() + self._sending
+            self.destination.record_failed(lost)
+            logger.warning("Log forwarding gave up %d lines for %s at stop", lost, self.destination.config.name)

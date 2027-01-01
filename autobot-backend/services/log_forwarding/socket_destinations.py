@@ -4,9 +4,10 @@
 # Author: mrveiss
 """The destinations that are not HTTP: syslog over UDP, TCP or TLS, and a file (#24415).
 
-Syslog servers are usually on the same host or network, so private and loopback addresses are allowed; with
-``AUTOBOT_DISABLE_EXTERNAL_APIS`` on, a public one is refused like any other outbound traffic. A file
-destination writes only below the log directory's ``forwarded/`` folder.
+Syslog servers are usually on the same host or network, so private and loopback addresses are allowed.
+Link-local and cloud metadata addresses never are, and with ``AUTOBOT_DISABLE_EXTERNAL_APIS`` on a public one
+is refused like any other outbound traffic. A file destination writes only below the log directory's
+``forwarded/`` folder.
 """
 
 from __future__ import annotations
@@ -23,12 +24,14 @@ from urllib.parse import urlsplit
 from autobot_shared.http_egress_guard import assert_switch_allows
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.tls import MIN_TLS_VERSION
+from autobot_shared.url_safety import is_link_local_or_metadata, resolve_url_addresses_async
 from services.log_forwarding.base import DeliveryError, LogDestination
 from services.log_forwarding.destination_config import SyslogProtocol
 from services.log_forwarding.entry import ForwardedEntry
 from services.log_forwarding.settings import SEND_TIMEOUT_S
 
 SYSLOG_DEFAULT_PORT = 514  # the registered syslog port, used when the address names none
+_MAX_DATAGRAM_BYTES = 65507  # the largest UDP payload over IPv4
 _SYSLOG_PREFIXES = ("syslog://", "udp://", "tcp://", "tcp+tls://", "tls://")
 
 #: Said by the API when a file destination's path is refused.
@@ -76,9 +79,8 @@ class FileLogDestination(LogDestination):
         text = "".join(json.dumps(e.to_elasticsearch_format()) + "\n" for e in entries)
         await asyncio.to_thread(self._append, text)
 
-    async def _probe(self) -> bool:
+    async def _probe(self) -> None:
         await asyncio.to_thread(self._append, "")
-        return True
 
 
 class SyslogDestination(LogDestination):
@@ -103,21 +105,33 @@ class SyslogDestination(LogDestination):
             )
         return context
 
-    async def _address(self) -> Tuple[str, int]:
+    async def _address(self) -> Tuple[str, List[str], int]:
+        """Host name, the addresses to dial (looked up once, IPv4 first) and port; refuses what is not allowed."""
         if not self.config.url:
             raise DeliveryError("no address is set")
         host, port = parse_syslog_address(self.config.url)
-        bracketed = f"[{host}]" if ":" in host else host
-        await assert_switch_allows(f"tcp://{bracketed}:{port}")
-        return host, port
+        url = f"tcp://[{host}]:{port}" if ":" in host else f"tcp://{host}:{port}"
+        await assert_switch_allows(url)
+        found = await resolve_url_addresses_async(url)
+        if not found:
+            raise DeliveryError("the host name does not resolve")
+        if any(is_link_local_or_metadata(address) for address in found):
+            raise DeliveryError("link-local and cloud metadata addresses are not allowed")
+        return host, [str(address) for address in sorted(found, key=lambda a: a.version)], port
 
-    async def _connect(self, host: str, port: int) -> asyncio.StreamWriter:
+    async def _connect(self, host: str, addresses: List[str], port: int) -> asyncio.StreamWriter:
         context = None
         if self.config.syslog_protocol == SyslogProtocol.TCP_TLS:
             context = await asyncio.to_thread(self._create_ssl_context)
-        connecting = asyncio.open_connection(host, port, ssl=context, server_hostname=host if context else None)
-        _, writer = await asyncio.wait_for(connecting, SEND_TIMEOUT_S)
-        return writer
+        for number, address in enumerate(addresses, 1):
+            connecting = asyncio.open_connection(address, port, ssl=context, server_hostname=host if context else None)
+            try:
+                _, writer = await asyncio.wait_for(connecting, SEND_TIMEOUT_S)
+                return writer
+            except OSError:
+                if number == len(addresses):
+                    raise
+        raise DeliveryError("the host name does not resolve")
 
     @staticmethod
     async def _close(writer: asyncio.StreamWriter) -> None:
@@ -125,21 +139,21 @@ class SyslogDestination(LogDestination):
         with contextlib.suppress(OSError, TimeoutError):
             await asyncio.wait_for(writer.wait_closed(), SEND_TIMEOUT_S)
 
-    async def _send_udp(self, entries: List[ForwardedEntry], host: str, port: int) -> None:
+    async def _send_udp(self, entries: List[ForwardedEntry], address: str, port: int) -> None:
         loop = asyncio.get_running_loop()
-        transport, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, remote_addr=(host, port))
+        transport, _ = await loop.create_datagram_endpoint(asyncio.DatagramProtocol, remote_addr=(address, port))
         try:
             for entry in entries:
-                transport.sendto(entry.to_syslog_format().encode("utf-8"))
+                transport.sendto(entry.to_syslog_format().encode("utf-8")[:_MAX_DATAGRAM_BYTES])
         finally:
             transport.close()
 
     async def _deliver(self, entries: List[ForwardedEntry]) -> None:
-        host, port = await self._address()
+        host, addresses, port = await self._address()
         if self.config.syslog_protocol == SyslogProtocol.UDP:
-            await self._send_udp(entries, host, port)
+            await self._send_udp(entries, addresses[0], port)
             return
-        writer = await self._connect(host, port)
+        writer = await self._connect(host, addresses, port)
         try:
             for entry in entries:
                 message = entry.to_syslog_format().encode("utf-8")
@@ -148,8 +162,7 @@ class SyslogDestination(LogDestination):
         finally:
             await self._close(writer)
 
-    async def _probe(self) -> bool:
-        host, port = await self._address()
+    async def _probe(self) -> None:
+        host, addresses, port = await self._address()
         if self.config.syslog_protocol != SyslogProtocol.UDP:  # UDP has no reliable health check
-            await self._close(await self._connect(host, port))
-        return True
+            await self._close(await self._connect(host, addresses, port))

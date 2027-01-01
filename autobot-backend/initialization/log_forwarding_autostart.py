@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Start log forwarding with the backend, only where an administrator set it up (#553, #24407).
+"""Give every worker process its log forwarding supervisor (#553, #24407, #24415).
 
-Logs leave this host, so both have to be true: an administrator switched auto-start on, and at least one enabled
-destination says where to send (an address, or a file).
+The supervisor follows the saved settings: after a start of the service it forwards only when an administrator
+switched auto-start on and an enabled destination says where to send; a restart of one worker changes nothing.
 """
 
 from __future__ import annotations
@@ -16,14 +16,12 @@ logger = get_logger(__name__)
 
 
 async def start_configured_forwarder() -> bool:
-    """True when forwarding was started in this worker process."""
+    """True when this worker process forwards from the start."""
     from api.log_forwarding import _get_forwarder
 
     forwarder = await _get_forwarder()
-    if not forwarder.auto_start:
-        logger.info("Log forwarding: auto-start is off")
-        return False
-    if not await forwarder.start():
-        return False
-    logger.info("Log forwarding: started")
-    return True
+    forwarder.supervise()
+    await forwarder.tick()
+    if forwarder.running:
+        logger.info("Log forwarding: started")
+    return forwarder.running

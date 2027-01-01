@@ -1,0 +1,68 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Changes to destinations: what a caller sent, merged over what is saved (#24415)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any, Dict, Optional
+
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
+from services.log_forwarding.destination_config import DestinationConfig, DestinationScope, SyslogProtocol, shown_url
+
+#: Fields an update may set to null; for any other, null leaves the stored value.
+_CLEARABLE = frozenset(
+    {"url", "api_key", "username", "password", "file_path", "ssl_ca_cert", "ssl_client_cert", "ssl_client_key"}
+)
+_SECRETS = ("api_key", "password")
+
+_MASKED_URL = "the address still holds the mask it was shown with: enter the whole address, or leave it as it was"
+_MASK_AS_VALUE = "a new destination needs the real key or password, not the mask"
+
+
+def parsed_destination(raw: Any) -> Optional[DestinationConfig]:
+    """The saved entry ``raw``, or None when this version cannot read it."""
+    try:
+        return DestinationConfig.from_dict(raw)
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _refuse_mask_in_url(url: Optional[str]) -> None:
+    if url and REDACTED_PLACEHOLDER in url:
+        raise ValueError(_MASKED_URL)
+
+
+def new_destination(raw: Dict[str, Any]) -> DestinationConfig:
+    """A destination from a request to create one; raises ``ValueError`` with a text safe to answer with."""
+    _refuse_mask_in_url(raw.get("url"))
+    if any(raw.get(name) == REDACTED_PLACEHOLDER for name in _SECRETS):
+        raise ValueError(_MASK_AS_VALUE)
+    try:
+        return DestinationConfig.from_dict(raw)
+    except ValueError:
+        raise ValueError(f"Invalid destination type: {raw.get('type')}") from None
+
+
+def merged_destination(existing: DestinationConfig, update: Dict[str, Any]) -> DestinationConfig:
+    """``update`` over ``existing``; name and type are kept.
+
+    A key, password or address sent back as it was shown keeps the stored one.
+    """
+    changes = {k: v for k, v in update.items() if v is not None or k in _CLEARABLE}
+    for name in _SECRETS:
+        if changes.get(name) == REDACTED_PLACEHOLDER:
+            del changes[name]
+    if existing.url and changes.get("url") == shown_url(existing.url):
+        del changes["url"]
+    _refuse_mask_in_url(changes.get("url"))
+    try:
+        if "scope" in changes:
+            changes["scope"] = DestinationScope(changes["scope"])
+        if "syslog_protocol" in changes:
+            changes["syslog_protocol"] = SyslogProtocol(changes["syslog_protocol"])
+    except ValueError:
+        raise ValueError("Invalid scope or syslog protocol") from None
+    return replace(existing, **{**changes, "name": existing.name, "type": existing.type})

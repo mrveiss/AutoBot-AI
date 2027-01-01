@@ -17,7 +17,15 @@ from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.ssot_constants import TimingConstants
 from services.log_forwarding.settings import SEND_TIMEOUT_S
+from services.log_forwarding.text_guard import (
+    CUT_MARKER,
+    MAX_LINE_BYTES,
+    PrivateKeyMask,
+    cut_line,
+    ends_inside_key,
+)
 
 logger = get_logger(__name__)
 
@@ -26,7 +34,7 @@ LOG_FILES = (("backend.log", "Backend-File"), ("frontend.log", "Frontend-File"),
 _CONTAINER_WORDS = ("redis", "seq", "playwright", "npu", "ai-stack")
 _POLL_S = 0.2
 _CHUNK_BYTES = 65536
-_MAX_LINE_BYTES = 65536  # a longer line is forwarded in pieces, so a file with no newline cannot fill memory
+_RESCAN_S = TimingConstants.SHORT_TIMEOUT  # how often containers started since are looked for
 
 #: message, level, source, properties
 Emit = Callable[[str, str, str, Dict[str, Any]], None]
@@ -39,6 +47,16 @@ def _level_in_text(line: str) -> str:
     if "WARN" in upper:
         return "Warning"
     return "Debug" if "DEBUG" in upper else "Information"
+
+
+def _guarded(line: bytes, mask: PrivateKeyMask) -> str:
+    """One raw line as it may be looked at: cut if over-long, and without private key material."""
+    head, rest = cut_line(line)
+    text = mask.mask(head.decode("utf-8", errors="replace").strip())
+    if rest:
+        mask.mask(rest.decode("utf-8", errors="replace"))  # a key may begin or end in what is not sent
+        text += CUT_MARKER
+    return text
 
 
 def parse_log_line(line: str) -> Tuple[str, str, Dict[str, Any]]:
@@ -62,6 +80,8 @@ class FileTail:
         self.path = path
         self._handle: Optional[BinaryIO] = None
         self._partial = b""
+        self._dropping = False  # inside a line whose beginning has been sent
+        self._mask = PrivateKeyMask()
         self._from_end = True
 
     def open(self) -> bool:
@@ -72,8 +92,14 @@ class FileTail:
         except OSError:
             return False
         if from_end:
-            self._handle.seek(0, os.SEEK_END)
+            self._skip_to_end()
         return True
+
+    def _skip_to_end(self) -> None:
+        end = self._handle.seek(0, os.SEEK_END)
+        start = self._handle.seek(max(0, end - MAX_LINE_BYTES))
+        before = self._handle.read(end - start).decode("utf-8", errors="replace")
+        self._mask = PrivateKeyMask(inside=ends_inside_key(before))
 
     def close(self) -> None:
         if self._handle is not None:
@@ -89,12 +115,18 @@ class FileTail:
         return now.st_ino != held.st_ino or now.st_size < self._handle.tell()
 
     def _split(self, data: bytes, final: bool) -> List[str]:
+        if self._dropping:
+            rest, newline, data = data.partition(b"\n")
+            self._mask.mask(rest.decode("utf-8", errors="replace"))
+            if not newline:
+                return []
+            self._dropping = False
         *lines, self._partial = (self._partial + data).split(b"\n")
-        if final or len(self._partial) > _MAX_LINE_BYTES:
+        if final or len(self._partial) > MAX_LINE_BYTES:  # no newline in sight: send its start, drop the rest
             lines.append(self._partial)
+            self._dropping = not final
             self._partial = b""
-        decoded = (line.decode("utf-8", errors="replace").strip() for line in lines)
-        return [line for line in decoded if line]
+        return [text for line in lines if (text := _guarded(line, self._mask))]
 
     def read_lines(self) -> List[str]:
         """The complete lines written since the last call, a bounded amount at a time."""
@@ -114,8 +146,11 @@ class _ContainerStreams:
 
     def __init__(self, emit: Emit):
         self._emit = emit
-        self._streams: list = []
+        self._client: Any = None
+        self._followed: Dict[str, Any] = {}  # container id -> its open stream, or None while it opens
         self._stopping = threading.Event()
+        self._scanner: Optional[asyncio.Task] = None
+        self._unreachable_told = False
 
     def _find(self) -> list:
         try:
@@ -123,51 +158,79 @@ class _ContainerStreams:
         except ImportError:
             return []
         try:
-            containers = docker.from_env().containers.list()
+            self._client = self._client or docker.from_env()
+            containers = self._client.containers.list()
         except Exception as exc:
-            logger.info("Log forwarding: no container logs, Docker is not reachable: %s", describe_failure(exc))
+            if not self._unreachable_told:
+                logger.info("Log forwarding: no container logs, Docker is not reachable: %s", describe_failure(exc))
+            self._unreachable_told = True
             return []
         names = ((c, c.name.lower()) for c in containers)
         return [c for c, n in names if n.startswith("autobot") or any(word in n for word in _CONTAINER_WORDS)]
 
-    async def _accept(self, *line: Any) -> None:
-        self._emit(*line)
+    async def _accept(self, stopping: threading.Event, *line: Any) -> None:
+        if not stopping.is_set():
+            self._emit(*line)
 
-    def _follow(self, container: Any, loop: asyncio.AbstractEventLoop) -> None:
+    def _hand_over(self, container: Any, message: str, loop: Any, stopping: threading.Event) -> None:
+        image = container.image.tags[0] if container.image.tags else "unknown"
+        properties = {"ContainerID": container.id[:12], "ContainerName": container.name, "Image": image}
+        properties["LogType"] = "DockerContainer"
+        handed = self._accept(stopping, message, _level_in_text(message), f"Docker-{container.name}", properties)
+        # Waiting for the loop keeps a chatty container from piling up lines.
+        try:
+            asyncio.run_coroutine_threadsafe(handed, loop).result(SEND_TIMEOUT_S)
+        except TimeoutError:
+            logger.warning("Log forwarding: the backend is busy, still following %s", container.name)
+
+    def _follow(self, container: Any, loop: asyncio.AbstractEventLoop, stopping: threading.Event) -> None:
+        mask = PrivateKeyMask()
         try:
             stream = container.logs(stream=True, follow=True, timestamps=True, tail=0)
-            self._streams.append(stream)
-            image = container.image.tags[0] if container.image.tags else "unknown"
-            properties = {"ContainerID": container.id[:12], "ContainerName": container.name, "Image": image}
+            if not stopping.is_set():
+                self._followed[container.id] = stream
+            if stopping.is_set():  # stopped while the stream was opening
+                stream.close()
+                return
             for raw in stream:
-                if self._stopping.is_set():
+                if stopping.is_set():
                     break
-                _, _, message = raw.decode("utf-8", errors="replace").strip().partition(" ")  # after the timestamp
-                if message:
-                    handed = self._accept(
-                        message,
-                        _level_in_text(message),
-                        f"Docker-{container.name}",
-                        {**properties, "LogType": "DockerContainer"},
-                    )
-                    # Waiting for the loop keeps a chatty container from piling up lines.
-                    asyncio.run_coroutine_threadsafe(handed, loop).result(SEND_TIMEOUT_S)
+                try:
+                    _, _, text = raw.strip().partition(b" ")  # after the timestamp
+                    if message := _guarded(text, mask):
+                        self._hand_over(container, message, loop, stopping)
+                except Exception as exc:
+                    logger.warning("Log forwarding skipped a container line: %s", describe_failure(exc))
         except Exception as exc:
-            if not self._stopping.is_set():
+            if not stopping.is_set():
                 logger.warning("Log forwarding: a container's log stream ended: %s", describe_failure(exc))
+        finally:
+            if not stopping.is_set():
+                self._followed.pop(container.id, None)  # looked for again at the next scan
+
+    async def _scan(self, stopping: threading.Event) -> None:
+        loop = asyncio.get_running_loop()
+        while not stopping.is_set():
+            for container in await asyncio.to_thread(self._find):
+                if container.id not in self._followed and not stopping.is_set():
+                    self._followed[container.id] = None
+                    threading.Thread(target=self._follow, args=(container, loop, stopping), daemon=True).start()
+            await asyncio.sleep(_RESCAN_S)
 
     async def start(self) -> None:
-        loop = asyncio.get_running_loop()
-        self._stopping.clear()
-        for container in await asyncio.to_thread(self._find):
-            threading.Thread(target=self._follow, args=(container, loop), daemon=True).start()
+        self._stopping = threading.Event()  # each start has its own, so an old thread stays stopped
+        self._followed = {}
+        self._scanner = asyncio.create_task(self._scan(self._stopping))
 
-    def stop(self) -> None:
+    async def stop(self) -> None:
         self._stopping.set()
-        for stream in self._streams:
+        if self._scanner is not None:
+            self._scanner.cancel()
+            await asyncio.gather(self._scanner, return_exceptions=True)
+        for stream in list(self._followed.values()):
             with contextlib.suppress(Exception):
-                stream.close()
-        self._streams = []
+                if stream is not None:
+                    stream.close()
 
 
 class LogSources:
@@ -179,19 +242,32 @@ class LogSources:
         self._containers = _ContainerStreams(emit) if containers else None
         self._stopping = asyncio.Event()
         self._tasks: List[asyncio.Task] = []
+        self.skipped = 0  # lines that could not be handed on
+
+    def _hand_on(self, line: str, source: str) -> None:
+        try:
+            message, level, properties = parse_log_line(line)
+            self._emit(message, level, source, properties)
+        except Exception as exc:  # one line must not end the file's tail
+            self.skipped += 1
+            if self.skipped % 1000 == 1:
+                logger.warning("Log forwarding skipped %d lines, the last: %s", self.skipped, describe_failure(exc))
 
     async def _tail(self, tail: FileTail, source: str) -> None:
+        failing = False
         try:
             while not self._stopping.is_set():
-                lines = await asyncio.to_thread(tail.read_lines)
+                try:
+                    lines, failing = await asyncio.to_thread(tail.read_lines), False
+                except Exception as exc:
+                    if not failing:
+                        logger.error("Log forwarding cannot read %s: %s", tail.path.name, describe_failure(exc))
+                    lines, failing = [], True
                 for line in lines:
-                    message, level, properties = parse_log_line(line)
-                    self._emit(message, level, source, properties)
+                    self._hand_on(line, source)
                 if not lines:
                     with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(self._stopping.wait(), _POLL_S)
-        except Exception as exc:
-            logger.error("Log forwarding: stopped reading %s: %s", tail.path.name, describe_failure(exc))
         finally:
             tail.close()
 
@@ -209,6 +285,6 @@ class LogSources:
     async def stop(self) -> None:
         self._stopping.set()
         if self._containers:
-            self._containers.stop()
+            await self._containers.stop()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []

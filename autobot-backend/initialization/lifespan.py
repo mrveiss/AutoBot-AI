@@ -871,12 +871,12 @@ async def _auto_index_documentation():
 
 async def _init_log_forwarding():
     """
-    Initialize log forwarding service if auto-start is enabled (NON-CRITICAL).
+    Start this worker's log forwarding supervisor (NON-CRITICAL).
 
-    Issue #553: Auto-starts log forwarding on backend startup if configured
-    via the GUI settings.
+    Issue #553: after a start of the service it forwards if auto-start is on
+    in the GUI settings; #24415: and it takes over from a worker that died.
     """
-    logger.info("✅ [ 86%] Log Forwarding: Checking auto-start configuration...")
+    logger.info("✅ [ 86%] Log Forwarding: Starting the supervisor...")
     try:
         from initialization.log_forwarding_autostart import start_configured_forwarder
 

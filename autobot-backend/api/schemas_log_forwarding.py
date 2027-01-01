@@ -107,10 +107,10 @@ class LogFwdDestinationUpdate(BaseModel):
     index: str | None = None
     file_path: str | None = None
     min_level: str | None = None
-    batch_size: int | None = None
-    batch_timeout: float | None = None
-    retry_count: int | None = None
-    retry_delay: float | None = None
+    batch_size: int | None = Field(None, ge=1, le=1000)
+    batch_timeout: float | None = Field(None, ge=0.1, le=60.0)
+    retry_count: int | None = Field(None, ge=0, le=10)
+    retry_delay: float | None = Field(None, ge=0.1, le=30.0)
     scope: str | None = None
     target_hosts: List[str] | None = None
     syslog_protocol: str | None = None
@@ -118,26 +118,6 @@ class LogFwdDestinationUpdate(BaseModel):
     ssl_ca_cert: str | None = None
     ssl_client_cert: str | None = None
     ssl_client_key: str | None = None
-
-
-class LogFwdDestinationResponse(BaseModel):
-    name: str
-    type: str
-    enabled: bool
-    url: str | None
-    index: str | None
-    file_path: str | None
-    min_level: str
-    batch_size: int
-    batch_timeout: float
-    scope: str
-    target_hosts: List[str]
-    syslog_protocol: str
-    ssl_verify: bool
-    healthy: bool
-    last_error: str | None
-    sent_count: int
-    failed_count: int
 
 
 class LogFwdMessageResponse(BaseModel):

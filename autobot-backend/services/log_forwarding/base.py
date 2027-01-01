@@ -32,7 +32,7 @@ class LogDestination(ABC):
 
     def __init__(self, config: DestinationConfig):
         self.config = config
-        self._healthy = True
+        self._healthy: Optional[bool] = None  # unknown until the first send or test
         self._last_error: Optional[str] = None
         self._sent_count = 0
         self._failed_count = 0
@@ -42,8 +42,8 @@ class LogDestination(ABC):
         """Send ``entries``; raise when they did not arrive."""
 
     @abstractmethod
-    async def _probe(self) -> bool:
-        """Ask the destination whether it is there."""
+    async def _probe(self) -> None:
+        """Ask the destination whether it is there; raise when it is not."""
 
     async def send(self, entries: List[ForwardedEntry]) -> bool:
         """Send log entries to destination."""
@@ -53,18 +53,20 @@ class LogDestination(ABC):
             self._note_failure(exc)
             return False
         self._sent_count += len(entries)
-        if not self._healthy:
+        if self._healthy is False:
             logger.info("Log destination %s takes lines again", self.config.name)
-        self._healthy = True
+        self._healthy, self._last_error = True, None
         return True
 
     async def health_check(self) -> bool:
         """Check if destination is healthy."""
         try:
-            self._healthy = await self._probe()
+            await self._probe()
         except Exception as exc:
             self._note_failure(exc)
-        return self._healthy
+            return False
+        self._healthy, self._last_error = True, None
+        return True
 
     def record_failed(self, count: int) -> None:
         """Count lines given up on, after every retry."""
@@ -79,20 +81,21 @@ class LogDestination(ABC):
         else:
             text = describe_failure(exc)
         self._last_error = text
-        if self._healthy:  # once per outage: this line is forwarded too
+        if self._healthy is not False:  # once per outage: this line is forwarded too
             logger.warning("Log destination %s failed: %s", self.config.name, text)
         self._healthy = False
 
     @property
     def is_healthy(self) -> bool:
-        return self._healthy
+        """True once a send or a test succeeded and nothing failed since."""
+        return self._healthy is True
 
     @property
     def stats(self) -> Dict[str, Any]:
         return {
             "name": self.config.name,
             "type": self.config.type.value,
-            "healthy": self._healthy,
+            "healthy": self.is_healthy,
             "last_error": self._last_error,
             "sent_count": self._sent_count,
             "failed_count": self._failed_count,

@@ -2,17 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Log forwarding starts with the backend only where an administrator set a destination up (#24407)."""
+"""Log forwarding starts with the backend only where an administrator set a destination up (#24407, #24415)."""
 
 import asyncio
-from pathlib import Path
+import json
 
 import pytest
 
 import api.log_forwarding as log_forwarding
 from initialization import lifespan
-from services.log_forwarding.destination_config import DestinationConfig, DestinationType
-from services.log_forwarding.factory import create_destination
 from services.log_forwarding.service import LogForwarder
 
 
@@ -26,44 +24,28 @@ class _NoSources:
         return None
 
 
-def _forwarder(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    *,
-    auto_start: bool,
-    enabled: list[bool],
-    url: str = "tcp://collector:514",
-) -> asyncio.Event:
-    """Stand a forwarder in for the real one; the event is set when it is started."""
-    started = asyncio.Event()
-    forwarder = LogForwarder(config_path=str(tmp_path / "log_forwarding.json"), sources=_NoSources())
-    for i, on in enumerate(enabled):
-        config = DestinationConfig(name=str(i), type=DestinationType.SYSLOG, enabled=on, url=url)
-        forwarder.destinations[config.name] = create_destination(config)
-    forwarder.auto_start = auto_start
-    real_start = forwarder.start
-
-    async def _start() -> bool:
-        if result := await real_start():
-            started.set()
-            await forwarder.stop()
-        return result
+async def _after_lifespan(monkeypatch, tmp_path, *, auto_start: bool, enabled: list, url: str = "collector:514"):
+    """Run the lifespan step on a saved state; whether this worker then forwards."""
+    path = tmp_path / "log_forwarding.json"
+    destinations = [{"name": str(i), "type": "syslog", "enabled": on, "url": url} for i, on in enumerate(enabled)]
+    saved = {"auto_start": auto_start, "destinations": destinations}
+    await asyncio.to_thread(path.write_text, json.dumps(saved), encoding="utf-8")
+    forwarder = LogForwarder(config_path=str(path), sources=_NoSources(), service_start="start-1")
 
     async def _get() -> LogForwarder:
+        await forwarder.refresh()
         return forwarder
 
-    monkeypatch.setattr(forwarder, "start", _start)
     monkeypatch.setattr(log_forwarding, "_get_forwarder", _get)
-    return started
+    await lifespan._init_log_forwarding()
+    running = forwarder.running
+    await forwarder.close()
+    return running
 
 
 @pytest.mark.asyncio
 async def test_a_configured_destination_is_started(monkeypatch, tmp_path) -> None:
-    started = _forwarder(monkeypatch, tmp_path, auto_start=True, enabled=[True])
-
-    await lifespan._init_log_forwarding()
-
-    assert started.is_set()
+    assert await _after_lifespan(monkeypatch, tmp_path, auto_start=True, enabled=[True])
 
 
 @pytest.mark.asyncio
@@ -71,17 +53,9 @@ async def test_a_configured_destination_is_started(monkeypatch, tmp_path) -> Non
     ("auto_start", "enabled"), [(True, []), (True, [False]), (False, [True])], ids=["none", "disabled", "auto-off"]
 )
 async def test_nothing_is_forwarded_that_nobody_set_up(monkeypatch, tmp_path, auto_start: bool, enabled: list) -> None:
-    started = _forwarder(monkeypatch, tmp_path, auto_start=auto_start, enabled=enabled)
-
-    await lifespan._init_log_forwarding()
-
-    assert not started.is_set()
+    assert not await _after_lifespan(monkeypatch, tmp_path, auto_start=auto_start, enabled=enabled)
 
 
 @pytest.mark.asyncio
 async def test_an_enabled_destination_with_no_address_starts_nothing(monkeypatch, tmp_path) -> None:
-    started = _forwarder(monkeypatch, tmp_path, auto_start=True, enabled=[True], url="")
-
-    await lifespan._init_log_forwarding()
-
-    assert not started.is_set()
+    assert not await _after_lifespan(monkeypatch, tmp_path, auto_start=True, enabled=[True], url="")

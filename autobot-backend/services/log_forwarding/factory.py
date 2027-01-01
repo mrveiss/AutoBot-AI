@@ -34,8 +34,11 @@ def create_destination(config: DestinationConfig) -> LogDestination:
 
 
 def destination_refusal(config: DestinationConfig) -> Optional[str]:
-    """Why ``config`` must not be saved, in words safe to answer with; None when it may. Reads the disk."""
-    if config.type == DestinationType.FILE and config.file_path:
+    """Why ``config`` must not be saved, in words safe to answer with; None when it may. Reads the disk.
+
+    A disabled destination is not refused, so an old one with a path no longer allowed can be switched off.
+    """
+    if config.enabled and config.type == DestinationType.FILE and config.file_path:
         try:
             forwarded_file_path(config.file_path)
         except DeliveryError as exc:
