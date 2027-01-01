@@ -62,3 +62,8 @@ def test_the_json_tagged_fence_wins_over_an_untagged_one():
     reply = 'Run this:\n```\nls -l\n```\nThe result:\n```json\n{"facts": 1}\n```'
 
     assert extract_json_object(reply) == {"facts": 1}
+
+
+@pytest.mark.parametrize("opening", ["``` json", "```\njson"])
+def test_a_json_tag_set_apart_from_the_fence_is_not_part_of_the_reply(opening):
+    assert extract_json_object(f'{opening}\n{{"facts": 1}}\n```') == {"facts": 1}

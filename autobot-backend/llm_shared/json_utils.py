@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 _CONTROL_ESCAPES = {"\n": "\\n", "\t": "\\t", "\r": "\\r"}
 
 #: A code fence tagged ``json``; an unclosed one runs to the end of the reply.
-_JSON_FENCE_RE = re.compile(r"```json\b(.*?)(?:```|\Z)", re.DOTALL | re.IGNORECASE)
+_JSON_FENCE_RE = re.compile(r"```[ \t]*json\b(.*?)(?:```|\Z)", re.DOTALL | re.IGNORECASE)
 
 #: Trailing comma immediately before a closing brace/bracket (#11688).
 _TRAILING_COMMA_RE = re.compile(r",\s*(?=[}\]])")
@@ -73,7 +73,11 @@ def repair_json_syntax(text: str) -> str:
 def _fenced_block(text: str) -> str:
     """The content of the ``json``-tagged fence, else of the first fence (#17274)."""
     tagged = _JSON_FENCE_RE.search(text)
-    return (tagged.group(1) if tagged else text.split("```", 2)[1]).strip()
+    if tagged:
+        return tagged.group(1).strip()
+    block = text.split("```", 2)[1].strip()
+    # The tag may stand on the line below the fence.
+    return block[4:].strip() if block.lower().startswith("json") else block
 
 
 def extract_json_object(raw_text: str) -> Any:
