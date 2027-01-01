@@ -389,6 +389,17 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
     assert not {k for k in fired if k.startswith("module:autobot-backend/pkg")}, label
 
 
+def test_a_role_file_needs_both_its_deploying_task_and_its_importing_template(tmp_path: Path) -> None:
+    role = "autobot-slm-backend/ansible/roles/w"
+    module = {f"{role}/files/planted.py": "VALUE = 1\n"}
+    task = {f"{role}/tasks/main.yml": "- copy:\n    src: planted.py\n"}
+    template = {f"{role}/templates/worker.py.j2": "import planted\n"}
+    alone = {f"module:{role}/files/planted.py"}
+    assert _fired(tmp_path, {**module, **task, **template}) == set()
+    assert _fired(tmp_path, {**module, **task}) == alone
+    assert _fired(tmp_path, {**module, **template}) == alone
+
+
 @pytest.mark.parametrize(
     ("label", "files", "decoy", "kind"),
     [

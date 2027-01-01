@@ -24,6 +24,7 @@ from agent_loop.search.config_declared_provider import (
     _validate_definition,
     load_source_definitions,
 )
+from autobot_shared.testkit.http_responses import streamed_content
 
 
 def _definition(**overrides) -> SourceDefinition:
@@ -42,18 +43,10 @@ def _definition(**overrides) -> SourceDefinition:
     return SourceDefinition(**base)
 
 
-class _FakeContent:
-    def __init__(self, body: bytes) -> None:
-        self._body = body
-
-    async def read(self, _n: int) -> bytes:
-        return self._body
-
-
 class _FakeResponse:
     def __init__(self, status: int, body: bytes = b"", headers: dict | None = None) -> None:
         self.status = status
-        self.content = _FakeContent(body)
+        self.content = streamed_content(body)
         self.headers = headers or {}
 
     async def __aenter__(self) -> "_FakeResponse":
@@ -180,6 +173,22 @@ class TestConfigDeclaredProviderRequestSafety:
         assert results[0].title == "Doc A"
         assert results[0].snippet == "About A"
         assert results[0].source == "test_source"
+
+
+class TestConfigDeclaredProviderReadsTheWholeAnswer:
+    async def test_an_answer_in_several_pieces_is_not_cut_short(self):
+        """#24260: one limited read returned only the first piece, so this was invalid JSON."""
+        body = json.dumps({"results": [{"title": "Doc A", "url": "https://docs.example.com/a"}]}).encode("utf-8")
+
+        response = _FakeResponse(200)
+        response.content = streamed_content(body[:10], body[10:])
+        with (
+            patch("autobot_shared.security.ssrf_guard.pinned_connector", AsyncMock(return_value=_fake_connector())),
+            patch("aiohttp.ClientSession", return_value=_FakeSession(response)),
+        ):
+            results = await ConfigDeclaredSearchProvider(_definition()).search("q", count=5)
+
+        assert [r.url for r in results] == ["https://docs.example.com/a"]
 
 
 class TestConfigDeclaredProviderSSRFHostileCases:

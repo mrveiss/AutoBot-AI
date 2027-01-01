@@ -17,6 +17,28 @@
     filesystem: "ext4"             # Default filesystem type
 
   tasks:
+    # #24498: from df, not ansible_facts['mounts'] -- the mount facts are all missing when one entry cannot be parsed.
+    - name: Read the size of the root filesystem
+      ansible.builtin.command:
+        cmd: df --block-size=1 --output=size /
+      register: root_df
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Stop when the root filesystem size cannot be read
+      ansible.builtin.assert:
+        that:
+          - root_df.rc == 0
+          - (root_df.stdout_lines | default([]) | last | default('0', true) | trim | int) > 0
+        fail_msg: >-
+          Cannot read the size of the root filesystem with df, so the disk cannot be compared with its
+          target size. df said: {{ root_df.stderr | default('no output', true) }}
+
+    - name: Record the size of the root filesystem
+      ansible.builtin.set_fact:
+        root_size_gb: "{{ root_df.stdout_lines | last | trim | int // (1024*1024*1024) }}"
+
     - name: Display current system information
       debug:
         msg: |
@@ -24,7 +46,7 @@
           Target hostname: {{ vm_hostname | default(inventory_hostname) }}
           Target IP: {{ ansible_host }}
           Target disk size: {{ vm_resources.disk_gb | default('N/A') }}GB
-          Current disk usage: {{ ansible_facts['mounts'] | selectattr('mount', 'equalto', '/') | list | first | default({'size_total': 0}) | attr('size_total') | default(0) | int // (1024*1024*1024) }}GB
+          Current disk usage: {{ root_size_gb }}GB
 
     - name: Set hostname
       hostname:
@@ -77,9 +99,9 @@
 
     - name: Check if LVM expansion is needed
       set_fact:
-        current_disk_size: "{{ ansible_facts['mounts'] | selectattr('mount', 'equalto', '/') | list | first | default({'size_total': 0}) | attr('size_total') | default(0) | int // (1024*1024*1024) }}"
+        current_disk_size: "{{ root_size_gb }}"
         target_disk_size: "{{ vm_resources.disk_gb | default(50) }}"
-        expansion_needed: "{{ (ansible_facts['mounts'] | selectattr('mount', 'equalto', '/') | list | first | default({'size_total': 0}) | attr('size_total') | default(0) | int // (1024*1024*1024)) < (vm_resources.disk_gb | default(50)) }}"
+        expansion_needed: "{{ (root_size_gb | int) < (vm_resources.disk_gb | default(50) | int) }}"
       when: vm_resources is defined
 
     - name: Display expansion analysis
@@ -118,7 +140,7 @@
         # Resize the filesystem
         resize2fs /dev/{{ volume_group }}/{{ logical_volume }}
       when:
-        - expansion_needed | bool
+        - expansion_needed | default(false) | bool
         - lv_extend_result is failed
       register: manual_extend
       ignore_errors: true
