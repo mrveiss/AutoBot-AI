@@ -208,6 +208,9 @@ class SessionDeleteMemoryCleanup(BaseModel):
     verbatim_error: str | None = None
     past_questions_deleted: int | None = None
     past_questions_error: str | None = None
+    graph_facts_deleted: int | None = None
+    graph_facts_kept: int | None = None
+    graph_facts_error: str | None = None
 
 
 class SessionDelete(BaseModel):

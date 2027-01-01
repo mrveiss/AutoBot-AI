@@ -1324,6 +1324,7 @@
         "depth": "profondeur atteinte",
         "noCallersTitle": "Aucun appelant trouvé",
         "noCallersBody": "Rien dans le graphe indexé n'appelle ce nœud.",
+        "needsSource": "Sélectionnez d’abord une source de code.",
         "skippedHeading": "Afficher {count} arête(s) non résolue(s)"
       },
       "shared": {

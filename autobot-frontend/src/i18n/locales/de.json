@@ -1328,6 +1328,7 @@
         "depth": "erreichte Tiefe",
         "noCallersTitle": "Keine Aufrufer gefunden",
         "noCallersBody": "Nichts im indexierten Graphen ruft diesen Knoten auf.",
+        "needsSource": "Wählen Sie zuerst eine Codequelle aus.",
         "skippedHeading": "{count} nicht aufgelöste Kante(n) anzeigen"
       },
       "shared": {

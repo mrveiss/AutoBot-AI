@@ -1340,6 +1340,7 @@
         "depth": "profundidad alcanzada",
         "noCallersTitle": "No se encontraron llamadores",
         "noCallersBody": "Nada en el grafo indexado llama a este nodo.",
+        "needsSource": "Seleccione primero una fuente de código.",
         "skippedHeading": "Mostrar {count} arista(s) sin resolver"
       },
       "shared": {

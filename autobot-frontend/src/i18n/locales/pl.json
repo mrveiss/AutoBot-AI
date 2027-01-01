@@ -1284,6 +1284,7 @@
         "depth": "osiągnięta głębokość",
         "noCallersTitle": "Nie znaleziono wywołań",
         "noCallersBody": "Nic w zindeksowanym grafie nie wywołuje tego węzła.",
+        "needsSource": "Najpierw wybierz źródło kodu.",
         "skippedHeading": "Pokaż {count} nierozwiązanych krawędzi"
       },
       "shared": {

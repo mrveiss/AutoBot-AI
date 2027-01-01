@@ -247,6 +247,7 @@
         "depth": "עומק שהושג",
         "noCallersTitle": "לא נמצאו קוראים",
         "noCallersBody": "דבר בגרף המאונדקס אינו קורא לצומת זה.",
+        "needsSource": "בחרו תחילה מקור קוד.",
         "skippedHeading": "הצג {count} קשתות שלא נפתרו"
       }
     },

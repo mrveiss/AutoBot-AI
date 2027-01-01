@@ -186,6 +186,18 @@ async def test_the_version_a_revert_records_holds_the_metadata_the_entry_has_aft
 
 
 @pytest.mark.asyncio
+async def test_a_revert_that_happened_is_not_reported_as_failed_when_the_entry_cannot_be_read_again():
+    kb = _Versioned({"title": "Old title"})
+    kb._read_fact_for_write = AsyncMock(side_effect=ConnectionError("store down"))
+
+    result = await kb.revert_to_version("f", 1)
+
+    assert result["status"] == "success" and result["reverted_to"] == 1
+    recorded = json.loads(kb.redis_client.lpush.call_args.args[1])
+    assert (recorded["content"], recorded["metadata"]) == ("old text", {})
+
+
+@pytest.mark.asyncio
 async def test_a_revert_whose_update_fails_reports_it_and_records_no_version():
     kb = _Versioned({})
     kb.update_fact = AsyncMock(return_value={"status": "error", "message": "no"})

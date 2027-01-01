@@ -1287,6 +1287,7 @@
         "depth": "profundidade alcançada",
         "noCallersTitle": "Nenhum chamador encontrado",
         "noCallersBody": "Nada no grafo indexado chama este nó.",
+        "needsSource": "Selecione primeiro uma fonte de código.",
         "skippedHeading": "Mostrar {count} aresta(s) não resolvida(s)"
       },
       "shared": {

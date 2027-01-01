@@ -569,6 +569,7 @@
         "depth": "العمق المُدرك",
         "noCallersTitle": "لا يوجد مستدعون",
         "noCallersBody": "لا شيء في الرسم المفهرس يستدعي هذه العقدة.",
+        "needsSource": "اختر مصدر الكود أولاً.",
         "skippedHeading": "إظهار {count} حافة غير محلولة"
       },
       "shared": {

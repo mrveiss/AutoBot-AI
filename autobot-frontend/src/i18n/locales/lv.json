@@ -1288,6 +1288,7 @@
         "depth": "sasniegtais dziļums",
         "noCallersTitle": "Izsaucēji nav atrasti",
         "noCallersBody": "Nekas indeksētajā grafā neizsauc šo mezglu.",
+        "needsSource": "Vispirms izvēlieties koda avotu.",
         "skippedHeading": "Rādīt {count} neatrisinātās šķautnes"
       },
       "shared": {

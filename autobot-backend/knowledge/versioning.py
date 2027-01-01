@@ -233,6 +233,21 @@ class VersioningMixin:
         # update_fact, so the durable row, the access epoch, the vector rows and the indexes follow (#19144).
         return await self.update_fact(fact_id, content=target_version["content"], metadata=restored)
 
+    async def _metadata_after_revert(self, fact_id: str) -> Dict[str, Any]:
+        """What the entry holds now: the old version's category and access fields were not applied.
+
+        The entry is already reverted here, so a failed read leaves the history row without metadata; it must
+        not report the revert as failed.
+        """
+        try:
+            stored = await self._read_fact_for_write(fact_id)
+        except Exception as e:
+            logger.warning(
+                "Reverted %s, but its metadata could not be read for the history: %s", fact_id, type(e).__name__
+            )
+            return {}
+        return redact_url_metadata_fields(dict(stored[1] if stored else {}))
+
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:
         """Revert a fact to a previous version (Issue #398: refactored)."""
         try:
@@ -249,12 +264,10 @@ class VersioningMixin:
             if target_version.get("change_summary"):
                 revert_summary += f": {target_version['change_summary']}"
 
-            # What the entry holds now: the old version's category and access fields were not applied.
-            stored = await self._read_fact_for_write(fact_id)
             await self.create_version(
                 fact_id=fact_id,
                 content=target_version["content"],
-                metadata=redact_url_metadata_fields(dict(stored[1] if stored else {})),
+                metadata=await self._metadata_after_revert(fact_id),
                 change_summary=revert_summary,
                 created_by=created_by,
             )
