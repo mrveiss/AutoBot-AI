@@ -57,7 +57,7 @@ class Manager:
         self.stored.extend(m.content for m in messages)
 
 
-class Graph:
+class StandInGraph:
     """*run* stands for the graph's nodes; ``values`` for the thread's checkpoint."""
 
     def __init__(self, run=None):

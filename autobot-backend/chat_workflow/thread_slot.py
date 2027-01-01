@@ -27,7 +27,7 @@ from autobot_shared.coordination.work_claims import ClaimConflict, list_claims, 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 
-from .turn_marks import REDIS_CALL_SECONDS, awaits_approval, write_report
+from .turn_marks import REDIS_CALL_SECONDS, awaits_approval, write_turn_report
 
 logger = get_logger(__name__)
 
@@ -183,7 +183,7 @@ class Slot:
     ) -> None:
         for stray, what in list(strays):
             await asyncio.wait({stray})
-            line = write_report(stray, what)
+            line = write_turn_report(stray, what)
             if awaits_approval(stray):
                 withdrawn = None if withdraw is None else await withdraw()
                 line = f"Not run, it needed an approval after the reply had stopped: {what}." + _WITHDRAWN[withdrawn]
