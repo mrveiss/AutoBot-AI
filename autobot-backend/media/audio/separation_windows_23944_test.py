@@ -297,7 +297,7 @@ async def test_a_cancelled_run_starts_no_further_window(tmp_path, stuck, started
         await work
     release.set()
     assert await asyncio.to_thread(left.wait, 10)
-    await asyncio.sleep(0.1)
+    await asyncio.get_running_loop().shutdown_default_executor()  # every thread of the run has ended
 
     assert len(meeting.calls) == started
 
