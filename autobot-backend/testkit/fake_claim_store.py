@@ -16,10 +16,10 @@ from autobot_shared.coordination import work_claims
 
 @pytest.fixture(autouse=True)
 def claim_store(monkeypatch):
-    client = fakeredis.aioredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
+    server = fakeredis.FakeServer()
 
     async def _client(database: str = "main"):
-        return client
+        # A client per call: a test client runs each request on its own event loop.
+        return fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
 
     monkeypatch.setattr(work_claims, "get_async_redis_client", _client)
-    return client

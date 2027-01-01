@@ -39,15 +39,12 @@ from api.schemas_knowledge import (
     BulkTagRequest,
     FactIdValidator,
     KnowledgeTagBulkResponse,
-    KnowledgeTagDeleteResponse,
     KnowledgeTagDeleteStyleResponse,
     KnowledgeTagFactsByTagResponse,
     KnowledgeTagFactTagsResponse,
     KnowledgeTagGetFactTagsResponse,
     KnowledgeTagInfoResponse,
     KnowledgeTagListResponse,
-    KnowledgeTagMergeResponse,
-    KnowledgeTagRenameResponse,
     KnowledgeTagSearchResponse,
     KnowledgeTagStyleResponse,
     MergeTagsRequest,
@@ -55,6 +52,11 @@ from api.schemas_knowledge import (
     RenameTagRequest,
     SearchByTagsRequest,
     UpdateTagStyleRequest,
+)
+from api.schemas_knowledge_tags import (
+    KnowledgeTagDeleteResponse,
+    KnowledgeTagMergeResponse,
+    KnowledgeTagRenameResponse,
 )
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -438,17 +440,12 @@ async def rename_tag(
     logger.info("Renaming tag '%s' to '%s'", tag_name, request.new_tag)
 
     result = await kb.rename_tag(old_tag=tag_name, new_tag=request.new_tag)
+    raise_if_refused(result)
 
-    if result.get("success"):
-        return {
-            "status": result.get("status", "success"),
-            "old_tag": result.get("old_tag", tag_name),
-            "new_tag": result.get("new_tag", request.new_tag),
-            "affected_count": result.get("affected_count", 0),
-            "message": result.get("message", "Tag renamed successfully"),
-        }
-    else:
+    if not result.get("success"):
         _raise_kb_error(result.get("message", "Unknown error"), 400)
+    answer = {"status": "success", "old_tag": tag_name, "new_tag": request.new_tag, "affected_count": 0}
+    return {**answer, "message": "Tag renamed successfully", **result}
 
 
 @router.delete("/tags/{tag_name}", response_model=KnowledgeTagDeleteResponse)
@@ -494,16 +491,12 @@ async def delete_tag_globally(
     logger.info("Deleting tag '%s' globally", tag_name)
 
     result = await kb.delete_tag_globally(tag=tag_name)
+    raise_if_refused(result)
 
-    if result.get("success"):
-        return {
-            "status": result.get("status", "success"),
-            "tag": result.get("tag", tag_name),
-            "affected_count": result.get("affected_count", 0),
-            "message": result.get("message", "Tag deleted successfully"),
-        }
-    else:
+    if not result.get("success"):
         _raise_kb_error(result.get("message", "Unknown error"))
+    answer = {"status": "success", "tag": tag_name, "affected_count": 0, "message": "Tag deleted successfully"}
+    return {**answer, **result}
 
 
 @router.post("/tags/merge", response_model=KnowledgeTagMergeResponse)
@@ -549,18 +542,12 @@ async def merge_tags(
         source_tags=request.source_tags,
         target_tag=request.target_tag,
     )
+    raise_if_refused(result)
 
-    if result.get("success"):
-        return {
-            "status": result.get("status", "success"),
-            "source_tags": result.get("source_tags", request.source_tags),
-            "target_tag": result.get("target_tag", request.target_tag),
-            "affected_count": result.get("affected_count", 0),
-            "message": result.get("message", "Tags merged successfully"),
-        }
-    else:
-        error_message = result.get("message", "Unknown error")
-        raise HTTPException(status_code=400, detail=error_message)
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("message", "Unknown error"))
+    answer = {"status": "success", "source_tags": request.source_tags, "target_tag": request.target_tag}
+    return {**answer, "affected_count": 0, "message": "Tags merged successfully", **result}
 
 
 @router.get("/tags/{tag_name}/facts", response_model=KnowledgeTagFactsByTagResponse)

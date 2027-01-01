@@ -270,16 +270,20 @@ class TagsMixin(TagStyleMixin):
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, tag_key)
         return [decode_redis_value(fid) for fid in fact_ids]
 
-    async def _change_each(self, fact_ids, change_one) -> tuple[int, set, str]:
-        """``change_one`` on every fact: how many changed, which were refused, and why."""
-        changed, refused_ids, reason = 0, set(), ""
+    async def _change_each(self, fact_ids, change_one) -> tuple[int, set, FactNotWritten | None]:
+        """``change_one`` on every fact: how many changed, which were refused, and the refusal to report.
+
+        An unavailable claim store is reported over a held entry.
+        """
+        changed, refused_ids, worst = 0, set(), None
         for fact_id in fact_ids:
             try:
                 changed += await change_one(fact_id)
             except FactNotWritten as refused:
                 refused_ids.add(fact_id)
-                reason = refused.reason
-        return changed, refused_ids, reason
+                if worst is None or refused.flag == "unavailable":
+                    worst = refused
+        return changed, refused_ids, worst
 
     async def _move_tags(self, fact_id: str, sources: List[str], target: str | None = None) -> bool:
         """Take *sources* off one entry, in its metadata and in their sets, inside its claim.
@@ -300,13 +304,17 @@ class TagsMixin(TagStyleMixin):
                 await asyncio.to_thread(self.redis_client.srem, f"tag:{source}", fact_id)
         return moved
 
-    def _tag_change_outcome(self, changed: int, refused_ids: set, reason: str, message: str) -> Dict[str, Any]:
-        """The counts and message of a tag change over many facts; never reads as full when one was refused."""
+    def _tag_change_outcome(
+        self, changed: int, refused_ids: set, refused: FactNotWritten | None, message: str
+    ) -> Dict[str, Any]:
+        """The answer of a tag change over many facts: a refusal when all it could do was refused."""
+        if refused and not changed:
+            return {**refusal(refused), "success": False, "not_changed_count": len(refused_ids)}
         outcome = {"success": True, "affected_count": changed, "message": message}
-        if refused_ids:
+        if refused:
             outcome["status"] = self._determine_bulk_status(changed, len(refused_ids))
             outcome["not_changed_count"] = len(refused_ids)
-            outcome["message"] = f"{changed} facts updated, {len(refused_ids)} not changed: {reason}"
+            outcome["message"] = f"{changed} facts updated, {len(refused_ids)} not changed: {refused.reason}"
         return outcome
 
     def _validate_rename_tags(self, old_tag: str, new_tag: str) -> tuple[str, str, Dict[str, Any] | None]:
@@ -332,13 +340,13 @@ class TagsMixin(TagStyleMixin):
         return old_tag, new_tag, None
 
     def _finalize_tag_rename(
-        self, old_tag: str, new_tag: str, updated_count: int, refused_ids: set, reason: str
+        self, old_tag: str, new_tag: str, updated_count: int, refused_ids: set, refused: FactNotWritten | None
     ) -> Dict[str, Any]:
         """The answer of a tag rename. Issue #620."""
         logger.info("Renamed tag '%s' to '%s', updated %d facts", old_tag, new_tag, updated_count)
 
         message = f"Tag renamed successfully, {updated_count} facts updated"
-        outcome = self._tag_change_outcome(updated_count, refused_ids, reason, message)
+        outcome = self._tag_change_outcome(updated_count, refused_ids, refused, message)
         return {**outcome, "old_tag": old_tag, "new_tag": new_tag}
 
     async def rename_tag(self, old_tag: str, new_tag: str) -> Dict[str, Any]:
@@ -384,12 +392,12 @@ class TagsMixin(TagStyleMixin):
             fact_ids = await self._get_fact_ids_for_tag_key(tag_key)
 
             remove_one = functools.partial(self._move_tags, sources=[tag])
-            removed_count, refused_ids, reason = await self._change_each(fact_ids, remove_one)
+            removed_count, refused_ids, refused = await self._change_each(fact_ids, remove_one)
 
             logger.info("Deleted tag '%s' globally, removed from %d facts", tag, removed_count)
 
             message = f"Tag '{tag}' deleted, removed from {removed_count} facts"
-            return {**self._tag_change_outcome(removed_count, refused_ids, reason, message), "tag": tag}
+            return {**self._tag_change_outcome(removed_count, refused_ids, refused, message), "tag": tag}
 
         except Exception as e:
             logger.error("Failed to delete tag '%s' globally: %s", tag, e)
@@ -452,12 +460,12 @@ class TagsMixin(TagStyleMixin):
                 }
 
             merge_one = functools.partial(self._move_tags, sources=existing_source_tags, target=target_tag)
-            changed, refused_ids, reason = await self._change_each(all_fact_ids, merge_one)
+            changed, refused_ids, refused = await self._change_each(all_fact_ids, merge_one)
 
             logger.info("Merged tags %s into '%s', updated %d facts", existing_source_tags, target_tag, changed)
 
             message = f"Merged {len(existing_source_tags)} tags into '{target_tag}', {changed} facts updated"
-            outcome = self._tag_change_outcome(changed, refused_ids, reason, message)
+            outcome = self._tag_change_outcome(changed, refused_ids, refused, message)
             return {**outcome, "source_tags": existing_source_tags, "target_tag": target_tag}
 
         except Exception as e:

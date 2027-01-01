@@ -32,10 +32,10 @@ _FACTS = {
 }
 
 
-def _kb():
+def _kb(owned=("f1", "f2", "f3"), shared=("s1", "s2")):
     redis = fakeredis.FakeRedis(decode_responses=True)
-    redis.sadd("user:kb:facts:u1", "f1", "f2", "f3")
-    redis.sadd("user:kb:shared:u1", "s1", "s2")
+    redis.sadd("user:kb:facts:u1", *owned)
+    redis.sadd("user:kb:shared:u1", *shared)
     kb = MagicMock(update_fact=AsyncMock(return_value={"status": "success"}))
     kb.ownership_manager = KnowledgeOwnership(redis)
     kb.get_fact = lambda fact_id: {
@@ -55,8 +55,8 @@ def _signed_in(user={"user_id": "u1", "role": "admin"}):
     return patch.object(routes, "resolve_human_user", autospec=True, return_value=user)
 
 
-async def _mine(include_shared=True):
-    return await routes.get_my_facts(MagicMock(), limit=50, offset=0, include_shared=include_shared, _={})
+async def _mine(include_shared=True, limit=50, offset=0):
+    return await routes.get_my_facts(MagicMock(), limit=limit, offset=offset, include_shared=include_shared, _={})
 
 
 async def _shared():
@@ -75,6 +75,19 @@ async def test_my_facts_lists_what_may_be_listed():
 
     assert [fact["fact_id"] for fact in answer.facts] == ["f1", "s1"]
     assert (answer.user_id, answer.owned_count, answer.shared_count, answer.total_returned) == ("u1", 1, 1, 2)
+    assert answer.total == 5  # what the two indexes hold
+
+
+@pytest.mark.asyncio
+async def test_own_and_shared_entries_are_paged_as_one_list():
+    kb = _kb(owned=("f1", "s1"), shared=("s1", "x1", "x2", "x3"))
+    plain = dict.fromkeys(("f1", "s1", "x1", "x2", "x3"), {"owner_id": "u1"})
+
+    with _knowledge(kb), _signed_in(), patch.dict(_FACTS, plain):
+        pages = [await _mine(limit=2, offset=offset) for offset in (0, 2, 4)]
+
+    assert [[fact["fact_id"] for fact in page["facts"]] for page in pages] == [["f1", "s1"], ["x1", "x2"], ["x3"]]
+    assert [page["total"] for page in pages] == [5, 5, 5]
 
 
 @pytest.mark.asyncio

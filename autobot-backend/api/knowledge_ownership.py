@@ -256,14 +256,13 @@ async def get_my_facts(
             detail="Ownership management not available",
         )
 
-    owned_fact_ids = await kb.ownership_manager.get_user_facts(user_id, limit=limit, offset=offset)
-
-    shared_fact_ids = []
-    if include_shared:
-        shared_fact_ids = await kb.ownership_manager.get_shared_facts(user_id, limit=limit, offset=0)
-
-    all_fact_ids = list(dict.fromkeys(owned_fact_ids + shared_fact_ids))  # a stable order
-    facts = await _fetch_fact_details(kb, all_fact_ids, owned_fact_ids, shared_fact_ids, limit)
+    # Own and shared entries are paged as one list. The indexes are read whole, as they always are
+    # (SMEMBERS); only the records of one page are read.
+    owned_fact_ids = await kb.ownership_manager.get_user_facts(user_id)
+    shared_fact_ids = await kb.ownership_manager.get_shared_facts(user_id) if include_shared else []
+    all_fact_ids = sorted(set(owned_fact_ids) | set(shared_fact_ids))
+    page = all_fact_ids[max(offset, 0) :]
+    facts = await _fetch_fact_details(kb, page, owned_fact_ids, shared_fact_ids, limit)
 
     return {
         "success": True,
@@ -272,6 +271,7 @@ async def get_my_facts(
         "shared_count": sum(fact["is_shared"] for fact in facts),
         "facts": facts,
         "total_returned": len(facts),
+        "total": len(all_fact_ids),  # entries filed under the two indexes
     }
 
 
