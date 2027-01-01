@@ -67,6 +67,8 @@
       </template>
     </BaseAlert>
 
+    <BaseAlert v-if="openFailed" variant="error" :message="t('llc.board.itemLoadFailed')" data-testid="item-open-failed" />
+
     <!-- Table -->
     <div class="backlog-table-wrapper">
       <table class="backlog-table">
@@ -160,8 +162,6 @@
       @assigned="onBulkAssigned"
     />
 
-    <BaseAlert v-if="linkFailed" variant="error" :message="t('llc.board.itemLoadFailed')" data-testid="linked-item-failed" />
-
     <WorkItemDetail
       v-if="detailItem"
       :key="detailItem.id"
@@ -252,24 +252,28 @@ function toggleSelectAll() {
   }
 }
 
-function openDetail(item: WorkItem) {
-  detailItem.value = item
-}
-
-// #14007: `?task=<work item id>`, from a chat task anchor. Fetched by id: the list may be filtered or paged.
-const linkFailed = ref(false)
-let linkSeq = 0
-useQueryTarget(TASK_QUERY_KEY, taskIdFromQuery, async (id) => {
-  const mine = ++linkSeq
-  linkFailed.value = false
+// A list row carries no acceptance criteria or linked PRs (`backlog.py`), so the panel always gets the item
+// fetched by id, as the boards do (#14044). A row click and a `?task=<id>` chat link (#14007) share this; newest wins.
+const openFailed = ref(false)
+let openSeq = 0
+async function openById(id: string): Promise<void> {
+  const mine = ++openSeq
+  openFailed.value = false
+  detailItem.value = null
   try {
     const item = await api.get<WorkItem>(`/api/llc/work-items/${encodeURIComponent(id)}`)
-    if (mine === linkSeq) openDetail(item)
+    if (mine === openSeq) detailItem.value = item
   } catch (err) {
-    logger.error('Failed to open the linked work item', err)
-    if (mine === linkSeq) linkFailed.value = true
+    logger.error('Failed to open the work item', err)
+    if (mine === openSeq) openFailed.value = true
   }
-})
+}
+
+function openDetail(row: WorkItem) {
+  void openById(row.id)
+}
+
+useQueryTarget(TASK_QUERY_KEY, taskIdFromQuery, openById)
 
 function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
@@ -352,7 +356,9 @@ watch(companyId, () => {
   selectedIds.value = new Set()
   projectFilterId.value = ''
   createdRefreshFailed.value = false
-  linkFailed.value = false
+  openSeq++ // an item still loading belongs to the previous company
+  openFailed.value = false
+  detailItem.value = null
   if (!refetchedByFilter) fetchBacklog()
 })
 

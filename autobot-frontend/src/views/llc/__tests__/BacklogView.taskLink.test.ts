@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
-// #14007: `?task=<id>` opens that work item on the backlog, once.
+// #14007: `?task=<id>` opens that work item on the backlog, once. A row click opens through the same fetch.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -26,6 +26,9 @@ import BacklogView from '../BacklogView.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 
+// As the list sends it: no acceptance criteria, no linked PRs.
+const ROW = { id: 'wi-row', identifier: 'A-1', title: 'row', type: 'task', status: 'todo', priority: 'low', story_points: null }
+
 async function mountView() {
   const wrapper = mount(BacklogView, {
     global: { plugins: [i18n], stubs: { LlcBreadcrumb: true, 'router-link': true, BacklogHierarchyPanel: true, WorkItemDetail: true } },
@@ -46,7 +49,7 @@ beforeEach(() => {
     if (url === '/api/llc/work-items/missing') throw new Error('HTTP 404')
     const id = url?.match(/work-items\/([^/?]+)$/)?.[1]
     if (id) return { id, title: id }
-    return url?.includes('/projects') ? [] : { items: [] }
+    return url?.includes('/projects') ? [] : { items: [ROW] }
   })
 })
 
@@ -72,7 +75,7 @@ describe('BacklogView task link (#14007)', () => {
     route.query = { task: 'missing' }
     const wrapper = await mountView()
 
-    expect(wrapper.get('[data-testid="linked-item-failed"]').text()).toContain(en.llc.board.itemLoadFailed)
+    expect(wrapper.get('[data-testid="item-open-failed"]').text()).toContain(en.llc.board.itemLoadFailed)
     expect(opened(wrapper)).toBeNull()
   })
 
@@ -81,5 +84,42 @@ describe('BacklogView task link (#14007)', () => {
 
     expect(opened(wrapper)).toBeNull()
     expect(replace).not.toHaveBeenCalled()
+  })
+})
+
+describe('BacklogView row click', () => {
+  const click = async (wrapper: Awaited<ReturnType<typeof mountView>>) => {
+    await wrapper.get('.backlog-row').trigger('click')
+    await flushPromises()
+  }
+
+  it('opens the fetched item, not the list row', async () => {
+    const wrapper = await mountView()
+    await click(wrapper)
+
+    expect(get).toHaveBeenCalledWith('/api/llc/work-items/wi-row')
+    expect(wrapper.findComponent({ name: 'WorkItemDetail' }).props('item')).toEqual({ id: 'wi-row', title: 'wi-row' })
+  })
+
+  it('says so when the item cannot be loaded, and opens no empty panel', async () => {
+    const wrapper = await mountView()
+    get.mockRejectedValue(new Error('HTTP 500'))
+    await click(wrapper)
+
+    expect(wrapper.find('[data-testid="item-open-failed"]').exists()).toBe(true)
+    expect(opened(wrapper)).toBeNull()
+  })
+
+  it('keeps the newest of two opens when the older answers last', async () => {
+    const wrapper = await mountView()
+    let answer: (item: unknown) => void = () => {}
+    get.mockImplementationOnce(() => new Promise((r) => { answer = r }))
+    await click(wrapper)
+    route.query = { task: 'wi-2' }
+    await flushPromises()
+    answer({ id: 'wi-row' })
+    await flushPromises()
+
+    expect(opened(wrapper)).toBe('wi-2')
   })
 })

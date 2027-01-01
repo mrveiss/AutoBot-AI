@@ -67,10 +67,10 @@
             <button class="btn-notif" @click="showNotifConfig = true" :aria-label="$t('workflow.notifications.title')">
               <Icon name="bell" />
             </button>
-            <BaseButton v-if="!isStarted(currentWorkflow)" variant="primary" size="sm" :disabled="loading" @click="$emit('start-workflow', currentWorkflow.workflow_id)">
+            <BaseButton v-if="!isFinished(currentWorkflow) && !isStarted(currentWorkflow)" variant="primary" size="sm" :disabled="loading" @click="$emit('start-workflow', currentWorkflow.workflow_id)">
               <Icon name="play" /> {{ $t('workflow.runner.start') }}
             </BaseButton>
-            <template v-else>
+            <template v-else-if="!isFinished(currentWorkflow)">
               <BaseButton variant="success" size="sm" v-if="currentWorkflow.is_paused" @click="$emit('resume-workflow', currentWorkflow.workflow_id)">
                 <Icon name="play" /> {{ $t('workflow.runner.resume') }}
               </BaseButton>
@@ -197,6 +197,11 @@ function getProgress(wf: ActiveWorkflow): number {
 /** Started, or the server accepted a start whose status has not been read yet. */
 function isStarted(wf: ActiveWorkflow): boolean {
   return Boolean(wf.started_at) || Boolean(props.acceptedStarts?.has(wf.workflow_id));
+}
+
+/** Over for good: nothing to start, pause or cancel. A failed step only pauses, so that one stays open. */
+function isFinished(wf: ActiveWorkflow): boolean {
+  return Boolean(wf.completed_at) || wf.is_cancelled;
 }
 
 function getStatusClass(wf: ActiveWorkflow): string {
