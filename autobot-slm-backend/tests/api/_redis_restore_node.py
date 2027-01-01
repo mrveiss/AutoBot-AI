@@ -38,6 +38,7 @@ class RedisNode:
         self.role = "master"
         self.copied_bytes: int | None = None
         self.stop_results: list[bool] = []  # what the next stops report; True once it is empty
+        self.stop_answer_lost = False  # the next stop is carried out and reported as failed
         self.start_results: list[bool] = []  # the same for the starts
         self.unit_answers: list[str | None] = []  # to the next questions whether Redis is off; None: the true one
         self.no_sudo: tuple[str, bool] | None = None  # (part of a line in which sudo refuses, whether only once)
@@ -84,6 +85,9 @@ class RedisNode:
                 self.started_by_others -= 1
                 self._load()
                 self.memory += WRITTEN
+            if self.stop_answer_lost:
+                self.stop_answer_lost = False
+                return False, "Connection closed"
         elif self.start_results and not self.start_results.pop(0):
             return False, "sudo: a password is required"
         elif self.memory is None:

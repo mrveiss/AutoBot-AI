@@ -76,13 +76,22 @@ def swap_command(files: RestoreFiles) -> str:
     )
 
 
+def keep_command(files: RestoreFiles) -> str:
+    """Give the data file its second name when the swap was never sent; a start may make Redis write over that file."""
+    staged, previous = shlex.quote(files.staged), shlex.quote(files.previous)
+    return (
+        f"sudo test -e {staged} && "
+        f"{{ sudo test -e {previous} || sudo ln -T -- {shlex.quote(files.data_file)} {previous}; }}"
+    )
+
+
 def put_back_command(files: RestoreFiles, attempt: int) -> str:
     """Undo the swap as far as it came; it ends well only when the data file is the previous one.
 
     The staged copy is renamed first, out of reach of a swap that is still to come. If that worked, or an earlier
     attempt did it, the data file was never replaced. Otherwise whatever differs from the previous file is set aside
-    and the previous file gets a second name in its place. It keeps the first until Redis runs: a Redis that someone
-    starts meanwhile writes its data over the data file when it is stopped, and the next attempt needs it again.
+    and the previous file gets a second name in its place. Both names stay until Redis is known to run on that data: a
+    Redis that someone starts meanwhile, or one that reads another file, writes its own data over the data file.
     """
     staged, unused = shlex.quote(files.staged), shlex.quote(files.unused)
     data_file, previous = shlex.quote(files.data_file), shlex.quote(files.previous)
@@ -92,7 +101,8 @@ def put_back_command(files: RestoreFiles, attempt: int) -> str:
         f"{{ sudo test -e {unused} || sudo test {data_file} -ef {previous} || "
         f"{{ sudo test -e {previous} && "
         f"{{ sudo test ! -e {data_file} || sudo mv -n -T -- {data_file} {aside}; }} && "
-        f"sudo ln -T -- {previous} {data_file}; }}; }} && sudo test -e {data_file}"
+        f"sudo ln -T -- {previous} {data_file}; }}; }} && "
+        f"{{ sudo test -e {previous} || sudo ln -T -- {data_file} {previous}; }} && sudo test -e {data_file}"
     )
 
 

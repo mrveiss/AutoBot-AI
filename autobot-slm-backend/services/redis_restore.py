@@ -49,6 +49,7 @@ from services.redis_cli_auth import config_get_values, redis_cli_auth
 from services.redis_restore_files import (
     RestoreFiles,
     files_in_listing,
+    keep_command,
     put_back_command,
     stage_command,
     swap_command,
@@ -257,7 +258,8 @@ class _Outcome:
     state: str  # _RUNNING, _STOPPED or _UNKNOWN
     detail: str  # Redis's status, or what went wrong last
     restored: bool = False
-    in_place: bool = False  # the data file is the previous one
+    in_place: bool = False  # the data file is the previous one, and was while Redis was off
+    exchanged: bool = False  # the files were put back, whether or not Redis was off then
     confirmed: bool = False  # Redis answers, and said that it keeps its data in the data file
     elsewhere: str = ""  # Redis answers, and said that it keeps its data somewhere else
 
@@ -275,7 +277,7 @@ class _Outcome:
         if self.elsewhere:
             return (
                 f"Redis runs, but not on the data it had before: {self.elsewhere}. That data is in "
-                f"{files.data_file} ({files.as_of})"
+                f"{self._kept_in()} ({files.as_of})"
             )
         if self.in_place:
             redis = {
@@ -283,7 +285,21 @@ class _Outcome:
                 _STOPPED: "Redis is stopped",
                 _UNKNOWN: "Redis may be stopped: the node did not say whether it runs",
             }[self.state]
-            return f"{redis} ({self.detail}). That data is in its place in {files.data_file} ({files.as_of})"
+            return (
+                f"{redis} ({self.detail}). That data was in its place in {files.data_file} when Redis was to be "
+                f"started ({files.as_of})"
+            )
+        if self.exchanged:
+            redis = {
+                _RUNNING: "Redis is running",
+                _STOPPED: "Redis is stopped",
+                _UNKNOWN: "The node did not say whether Redis runs",
+            }[self.state]
+            return (
+                f"The data Redis had before was put back in its place in {files.data_file}, but Redis may have run "
+                f"meanwhile ({self.detail}), on other data such as the restored one, and may have written that over "
+                f"the file. {redis}. The data it had before is in {self._kept_in()} ({files.as_of})"
+            )
         redis = {
             _RUNNING: "Redis is running and may be serving the restored data",
             _STOPPED: "Redis is stopped",
@@ -293,6 +309,13 @@ class _Outcome:
             f"The data Redis had before could not be put back ({self.detail}). {redis}. That data is in "
             f"{files.previous} or, if that file does not exist, still in {files.data_file} ({files.as_of})"
         )
+
+    def _kept_in(self) -> str:
+        """Where the previous data is beyond the reach of Redis, as far as the node listed it."""
+        files = self.files
+        if self.left is None:
+            return f"{files.previous} or, if that file does not exist, in {files.data_file}"
+        return files.previous if files.previous in self.left else f"{files.data_file} only"
 
 
 async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]:
@@ -379,7 +402,7 @@ async def _data_elsewhere(ssh: _SshTarget, files: RestoreFiles) -> str:
     if not data_file or not appendonly:
         raise _StepFailed("Redis did not say after its start where it keeps its data")
     if appendonly != "no":
-        return "since its start it keeps an append-only file, and loads that one"
+        return f"since its start it loads an append-only file, and its next save may replace {files.data_file}"
     return "" if data_file == files.data_file else f"since its start it keeps its data in {data_file}"
 
 
@@ -415,6 +438,7 @@ class _WayBack:
     ssh: _SshTarget
     files: RestoreFiles
     in_place: bool  # the data file is the previous one: from here on Redis is started and asked, not stopped
+    exchanged: bool = False  # the same, although Redis may have run at that moment
     confirmed: bool = False
     elsewhere: str = ""
     trouble: str = ""
@@ -425,6 +449,8 @@ class _WayBack:
         self.tries += 1
         if not self.in_place:
             await self._put_back()
+        elif self.tries == 1:  # Redis did not confirm its stop; it is started whether or not this works
+            await self.ssh.run(keep_command(self.files))
         ok, status = await _start_and_verify_redis(self.ssh)
         if not ok and not (await _redis_answers(self.ssh))[0]:  # it may run although the start was refused
             raise _StepFailed(status)
@@ -436,7 +462,9 @@ class _WayBack:
         ok, output = await systemctl_redis(self.ssh.base(), "stop", timeout=RESTORE_STEP_TIMEOUT_S)
         if not ok:
             raise _StepFailed(f"Redis did not stop: {output}")
+        self.exchanged = False  # until this try has done it, should it be cut off
         ok, output = await self.ssh.run(put_back_command(self.files, self.tries))
+        self.exchanged = ok
         if not ok:
             raise _StepFailed(f"the files could not be exchanged: {output}")
         await _require_redis_off(self.ssh)
@@ -451,5 +479,10 @@ class _WayBack:
             state = await _unit_state(self.ssh)
         ok, listing = await self.ssh.run(f"sudo ls -- {shlex.quote(files.directory)}")
         left = files_in_listing(files, listing) if ok else None
-        known = {"in_place": self.in_place, "confirmed": self.confirmed, "elsewhere": self.elsewhere}
+        known = {
+            "in_place": self.in_place,
+            "exchanged": self.exchanged,
+            "confirmed": self.confirmed,
+            "elsewhere": self.elsewhere,
+        }
         return _Outcome(files, left, state, self.trouble, **known)

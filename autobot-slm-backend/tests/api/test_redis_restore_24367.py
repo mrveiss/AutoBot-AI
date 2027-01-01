@@ -294,7 +294,41 @@ async def test_a_redis_that_reads_another_file_after_its_start_is_no_completed_r
 
     assert not ok and "Redis did not load the restored file" in message
     assert "Redis runs, but not on the data it had before" in message and text in message
-    assert node.files()["data"] == OLD and f"That data is in {node.dump}" in message
+    assert node.files()["before-restore"] == OLD
+    assert f"That data is in {next(node.directory.glob('*.before-restore-*'))}" in message
+
+
+@pytest.mark.parametrize("failed_at", ["stop", "swap"])
+async def test_the_previous_data_survives_a_redis_that_writes_over_the_data_file(node, stored, failed_at):
+    """The configuration names an append-only file: Redis runs on that, and its next save replaces dump.rdb."""
+    node.configured = ("yes", "dump.rdb")
+    node.stop_answer_lost = failed_at == "stop"
+    node.swap = "lost" if failed_at == "swap" else None
+
+    _, message = await _restore(_row(stored))
+    await asyncio.to_thread(node._save)
+
+    kept = next(node.directory.glob("*.before-restore-*"))
+    assert "Redis runs, but not on the data it had before" in message and f"That data is in {kept}" in message
+    assert node.files()["data"] != OLD and node.files()["before-restore"] == OLD
+
+
+@pytest.mark.parametrize(
+    ("started_by_others", "unit_answers", "text"),
+    [(4, [], "Redis is running"), (0, ["Command timed out"] * 5, "did not say whether Redis runs")],
+)
+async def test_files_put_back_while_redis_may_have_run_are_told_as_that(
+    node, stored, started_by_others, unit_answers, text
+):
+    """Each try exchanges the files, and none finds Redis off: the exchange did not fail, and proves little."""
+    node.started_by_others, node.unit_answers = started_by_others, unit_answers
+
+    ok, message = await _restore(_row(stored))
+
+    kept = next(node.directory.glob("*.before-restore-*"))
+    assert not ok and "was put back in its place" in message and "could not be put back" not in message
+    assert text in message and "Redis may have run meanwhile" in message
+    assert f"The data it had before is in {kept}" in message and node.files()["before-restore"] == OLD
 
 
 async def test_a_redis_that_is_back_and_loads_slowly_is_not_stopped_again(node, stored):
@@ -403,7 +437,7 @@ async def test_a_cancel_after_redis_is_back_does_not_take_its_data_away_again(no
     task.cancel()
     await asyncio.wait({task})
 
-    assert _as_before(node) and "failed-restore" not in node.files()
+    assert node.memory == OLD and node.files()["data"] == OLD and "failed-restore" not in node.files()
 
 
 async def test_a_connection_lost_on_the_way_back_is_tried_again(node, stored):

@@ -379,8 +379,8 @@ on the node:
   a person, or the SLM itself when `auto_restart_services` is on and Redis is reported as failed.
 - **Settings that are not in Redis's configuration file.** If `dir`, `dbfilename` or `appendonly` were changed with
   `CONFIG SET` and not written to the file, Redis reads another file after the start. The restore then counts as failed,
-  and its previous data can't be made live by a start either: the answer says which file Redis uses now and where the
-  previous data is. Run `CONFIG REWRITE`, or correct the file, before you restore.
+  and its previous data can't be made live by a start either: the answer says which file Redis uses now. The
+  previous data is then in the `before-restore` file, since Redis may write over `dump.rdb`. Run `CONFIG REWRITE`, or correct the file, before you restore.
 - **The outcome** is a line in the SLM's log. It says whether Redis runs, on which data, and names every file the restore
   left with what that file may hold. What the node did not answer is said to be unknown. The Backups page shows only
   that the restore was started.
