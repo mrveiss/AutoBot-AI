@@ -456,8 +456,7 @@ class ApprovalGateService:
     ) -> bool:
         """The shared atomic transition, on the unscoped queue; resume runs only for the winner."""
         return await claim_approval_transition(
-            *(self.session, approval_id, new_status, decided_by),
-            **{"scope": None, "unexpired_only": unexpired_only, "seen": seen},
+            self.session, approval_id, new_status, decided_by, scope=None, unexpired_only=unexpired_only, seen=seen
         )
 
     async def withdraw(self, approval_id: uuid.UUID, by: str = "system") -> bool:
