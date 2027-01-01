@@ -12,6 +12,10 @@ client calls it before any user session exists. Recorded on #15745 as a
 decision rather than left as an ungated route nobody chose. That ruling
 predates #16247, which records what an anonymous ``/check`` can do to the
 shared detector -- see it before relying on this exception.
+
+The SLM's speech page (#20976) reads the words and configuration with the
+service key, which those two routes admit by name, and changes them with a
+single-use permission (``security/slm_action_gate.py``).
 """
 
 from typing import Any, Callable
@@ -36,8 +40,11 @@ from api.schemas_system import (
     WakeWordToggleResponse,
 )
 from auth_middleware import check_admin_permission
+from auth_service_opt_in import service_opt_in
+from autobot_shared.auth import slm_action
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from security.slm_action_gate import slm_or_admin_change_gate
 from services.wake_word_matching import (
     WakeWordNotFound,
     WakeWordRefused,
@@ -51,6 +58,13 @@ from type_defs.common import Metadata
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["wake_word", "voice"])
+
+_SLM = "slm-voice-proxy"
+_MAY_ADD = slm_or_admin_change_gate(lambda _request: slm_action.WAKE_WORD_ADD)
+_MAY_REMOVE = slm_or_admin_change_gate(lambda request: slm_action.wake_word_removal(request.path_params["wake_word"]))
+_MAY_CONFIGURE = slm_or_admin_change_gate(lambda _request: slm_action.WAKE_WORD_CONFIG)
+_MAY_ENABLE = slm_or_admin_change_gate(lambda _request: slm_action.WAKE_WORD_ENABLE)
+_MAY_DISABLE = slm_or_admin_change_gate(lambda _request: slm_action.WAKE_WORD_DISABLE)
 
 # What a caller is told. The exception itself goes to the log, never into the answer.
 _UNREADABLE = "The wake word settings could not be read."
@@ -119,6 +133,7 @@ async def check_wake_word(request: WakeWordCheckRequest) -> WakeWordCheckRespons
     operation="get_wake_words",
     error_code_prefix="WAKE_WORD",
 )
+@service_opt_in(_SLM)
 async def get_wake_words() -> Metadata:
     """Get list of configured wake words"""
     detector = await _saved_detector()
@@ -128,7 +143,7 @@ async def get_wake_words() -> Metadata:
     }
 
 
-@router.post("/words", response_model=WakeWordMutateResponse, dependencies=[Depends(check_admin_permission)])
+@router.post("/words", response_model=WakeWordMutateResponse, dependencies=[Depends(_MAY_ADD)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="add_wake_word",
@@ -152,9 +167,7 @@ async def add_wake_word(request: AddWakeWordRequest) -> Metadata:
     }
 
 
-@router.delete(
-    "/words/{wake_word}", response_model=WakeWordMutateResponse, dependencies=[Depends(check_admin_permission)]
-)
+@router.delete("/words/{wake_word}", response_model=WakeWordMutateResponse, dependencies=[Depends(_MAY_REMOVE)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="remove_wake_word",
@@ -185,13 +198,14 @@ async def remove_wake_word(wake_word: str) -> Metadata:
     operation="get_wake_word_config",
     error_code_prefix="WAKE_WORD",
 )
+@service_opt_in(_SLM)
 async def get_wake_word_config() -> Metadata:
     """Get current wake word detection configuration"""
     detector = await _saved_detector()
     return detector.get_config()
 
 
-@router.put("/config", response_model=WakeWordConfigUpdateResponse, dependencies=[Depends(check_admin_permission)])
+@router.put("/config", response_model=WakeWordConfigUpdateResponse, dependencies=[Depends(_MAY_CONFIGURE)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="update_wake_word_config",
@@ -282,7 +296,7 @@ async def report_detection_feedback(request: WakeWordReportFeedbackRequest) -> M
     return {"success": True, "message": message, "stats": detector.get_stats()}
 
 
-@router.post("/enable", response_model=WakeWordToggleResponse, dependencies=[Depends(check_admin_permission)])
+@router.post("/enable", response_model=WakeWordToggleResponse, dependencies=[Depends(_MAY_ENABLE)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="enable_wake_word",
@@ -299,7 +313,7 @@ async def enable_wake_word() -> Metadata:
     }
 
 
-@router.post("/disable", response_model=WakeWordToggleResponse, dependencies=[Depends(check_admin_permission)])
+@router.post("/disable", response_model=WakeWordToggleResponse, dependencies=[Depends(_MAY_DISABLE)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="disable_wake_word",

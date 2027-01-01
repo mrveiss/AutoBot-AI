@@ -7,7 +7,7 @@
 A "worker" here is its own detector and its own Redis client over one server.
 """
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import fakeredis.aioredis
@@ -15,6 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import auth_middleware
 from api.wake_word import router
 from auth_middleware import check_admin_permission
 from services import wake_word_store
@@ -49,6 +50,8 @@ def client(server, monkeypatch):
     app = FastAPI()
     app.include_router(router, prefix=_BASE)
     app.dependency_overrides[check_admin_permission] = lambda: True
+    # The changing routes call the check themselves when no SLM permission is sent.
+    monkeypatch.setattr(auth_middleware, "check_admin_permission", AsyncMock(return_value=True))
     reset_wake_word_detector()
     yield TestClient(app)
     reset_wake_word_detector()

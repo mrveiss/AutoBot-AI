@@ -7,6 +7,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton } from '@autobot/ui'
 import SpeechModelsPanel from '@/components/speech/SpeechModelsPanel.vue'
+import WakeWordSection from '@/components/speech/WakeWordSection.vue'
 import { useSpeechSetupApi, type SpeechSetup } from '@/composables/useSpeechSetupApi'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
 
@@ -112,5 +113,6 @@ onMounted(load)
     </fieldset>
 
     <SpeechModelsPanel />
+    <WakeWordSection />
   </div>
 </template>

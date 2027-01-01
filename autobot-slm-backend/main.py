@@ -71,6 +71,7 @@ from api.performance import metrics_router as performance_metrics_router
 from api.performance import router as performance_router
 from api.personality_proxy import router as personality_proxy_router
 from api.voice_proxy import router as voice_proxy_router
+from api.wake_word_proxy import router as wake_word_proxy_router
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import env_flag
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
@@ -621,6 +622,7 @@ app.include_router(code_sync_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(code_source_router, prefix="/api", dependencies=_SM)
 app.include_router(personality_proxy_router, prefix="/api", dependencies=_SM)  # Issue #1145
 app.include_router(voice_proxy_router, prefix="/api", dependencies=_SM)  # Voice proxy for personality voice assignment
+app.include_router(wake_word_proxy_router, prefix="/api", dependencies=_SM)  # Wake word settings (#20976)
 # #12632: memory lifecycle aggregator. Admin-gated like the rest of the node
 # proxies — it exposes what the nightly decay would delete, which is operator
 # information, not user information.

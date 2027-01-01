@@ -32,6 +32,11 @@ SPEECH_CHOOSE = "speech-setup.choose"
 SPEECH_MODEL_DOWNLOAD = "speech-models.download"
 SPEECH_MODEL_STOP = "speech-models.stop"
 SPEECH_MODEL_REMOVE = "speech-models.remove"
+WAKE_WORD_ADD = "wake-word.add"
+WAKE_WORD_REMOVE = "wake-word.remove"
+WAKE_WORD_CONFIG = "wake-word.config"
+WAKE_WORD_ENABLE = "wake-word.enable"
+WAKE_WORD_DISABLE = "wake-word.disable"
 
 #: Why a permission is refused.
 PERMISSION_EXPIRED = "expired"
@@ -45,6 +50,11 @@ class SlmActionRefused(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def wake_word_removal(wake_word: str) -> str:
+    """The action of removing one wake word (#20976): the word is in the path, not in the body."""
+    return f"{WAKE_WORD_REMOVE}:{wake_word}"
 
 
 def _body_sha256(body: bytes) -> str:
