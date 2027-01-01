@@ -30,10 +30,12 @@ import { closeBargeInMonitor, openBargeInMonitor } from '@/composables/bargeInMo
 import { DEFAULT_SILENCE_THRESHOLD_MS, ECHO_TAIL_MS, _silenceMsToOffsetFrames, _silenceMsToRedemptionMs } from '@/composables/voiceEndpointing'
 import { createSpokenMemory } from '@/utils/echoText'
 import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, conversationMode, type Recognition } from '@/composables/browserSpeech'
-import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, type UtteranceRecording } from '@/composables/localSpeech'
+import { isMicRefusal } from '@/composables/localSpeech'
 import { type TranscriptionNotice } from '@/composables/transcriber/queuedTranscription'
 import { transcriptReady } from '@/composables/voiceTiming'
 import { createOwnRecognition, type MicMode } from '@/composables/voiceOwnRecognition'
+import { createWakeGate } from '@/composables/voiceWakeGate'
+import { createWalkieTalkie } from '@/composables/voiceWalkieTalkie'
 import i18n from '@/i18n'
 
 const logger = createLogger('useVoiceConversation')
@@ -78,7 +80,6 @@ let _recognition: Recognition | null = null // from start() to its end, so there
 let _stopAsked = false // the user ended the turn; the recogniser has not reported its end yet
 let _voiceUnsubscribe: (() => void) | null = null
 let _stoppedByHand = false // the person stopped listening: nothing opens the microphone until they ask again
-let _recording: UtteranceRecording | null = null // walkie-talkie: from opening the microphone to its end
 
 // Issue #1371: Cooldown timer to prevent TTS echo from triggering VAD.
 let _ttsCooldownTimer: ReturnType<typeof setTimeout> | null = null // #12505: outlasts the silence window and the echo
@@ -212,6 +213,12 @@ async function _initVad(): Promise<void> {
 
 // ─── Own recognition: speech detector and transcription (#1030) ───
 
+const _wake = createWakeGate({
+  state, isActive, errorMessage,
+  holding: () => _hold.holding,
+  say: (key) => _say(key),
+})
+
 const _own = createOwnRecognition({
   state, mode, isActive, errorMessage, currentTranscript,
   audioLevel, silenceThreshold, micAccessAvailable, transcriptionNotices,
@@ -227,42 +234,17 @@ const _own = createOwnRecognition({
   dispatch: (text) => _dispatchTranscript(text),
   micContextError: (modeKey) => _getMicContextError(modeKey),
   say: (key) => _say(key),
+  wake: _wake,
 })
 
 // ─── Walkie-talkie: record one utterance (#1329) ────────
 
-function _startRecording(): void {
-  if (_recording) return // the browser is still asking for the microphone
-  if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('walkieTalkie')
-    return
-  }
-  if (!canRecord()) {
-    errorMessage.value = _say('browserUnsupported')
-    return
-  }
-  _recording = recordUtterance({
-    started: () => {
-      state.value = 'listening'
-      errorMessage.value = '' // what an earlier turn said is over
-      currentTranscript.value = ''
-    },
-    limitReached: () => {
-      errorMessage.value = i18n.global.t('chat.voice.recordingLimit', { minutes: maxUtteranceMinutes() })
-    },
-    finished: (audio) => {
-      _recording = null
-      if (audio) _own.recognise(audio)
-      else state.value = 'idle'
-    },
-    failed: (error) => {
-      _recording = null
-      logger.error('Microphone could not be opened:', error)
-      errorMessage.value = isMicRefusal(error) ? _getMicContextError('walkieTalkie') : _say('micInitFailed')
-      state.value = 'idle'
-    },
-  })
-}
+const _walkie = createWalkieTalkie({
+  state, errorMessage, currentTranscript, micAccessAvailable,
+  recognise: (audio) => _own.recognise(audio),
+  micContextError: (modeKey) => _getMicContextError(modeKey),
+  say: (key) => _say(key),
+})
 
 // ─── STT helper (shared across modes) ───────────────────
 
@@ -273,7 +255,7 @@ function _startListeningInternal(): void {
   const recogniser = browserRecogniser()
   if (recogniser) _startBrowserRecognition(recogniser)
   else if (mode.value === 'full-duplex') void _own.start()
-  else _startRecording()
+  else _walkie.start()
 }
 
 /** Listen with the browser's own recogniser, which the user has chosen. */
@@ -396,8 +378,7 @@ function _stopRecognition(): void {
     _recognition = null
     _sendWs({ type: 'stop_listening' })
   }
-  _recording?.cancel()
-  _recording = null
+  _walkie.cancel()
   _own.giveUp()
   currentTranscript.value = ''
 }
@@ -421,6 +402,7 @@ function _startCooldown(): void {
 function _resumeAutoListening(): void {
   state.value = 'idle'
   if (!isActive.value || _stoppedByHand) return
+  _wake.replyEnded() // #20976: an answer to it needs no wake word for a while
   if (_own.detecting) {
     // Issue #1371: TTS audio lingers in the Silero VAD buffer, and would be taken for the person's next turn.
     _startCooldown()
@@ -474,6 +456,7 @@ function _dispatchTranscript(text: string): void {
   // of the open chat, and another chat's turn is left to run.
   if (_replies.overheard || _replies.following) _replies.interrupt(null)
   transcriptReady()
+  _wake.close()
   state.value = 'processing'
   _sendWs({ type: 'transcript', text, final: true })
 
@@ -517,7 +500,8 @@ export function _resetForTests(): void {
   _spoken.clear()
   _stoppedByHand = false
   _own.reset()
-  _recording = null
+  _wake.forget()
+  _walkie.reset()
   _ttsCooldownTimer = null
 }
 
@@ -583,7 +567,7 @@ export function useVoiceConversation() {
       case 'idle':
         return auto ? _say('ready') : i18n.global.t('chat.voice.hintTapToSpeak')
       case 'connecting': return _say('connecting')
-      case 'listening': return _say('listening')
+      case 'listening': return _say(_wake.waiting ? 'waitingForWakeWord' : 'listening')
       case 'processing': return i18n.global.t('chat.voice.hintProcessing')
       case 'speaking':
         return _say(mode.value === 'full-duplex' ? 'speakingInterrupt' : 'speaking')
@@ -607,6 +591,7 @@ export function useVoiceConversation() {
       await _initVad()
       if (mode.value === 'full-duplex') _startListeningInternal()
     } else if (mode.value === 'hands-free') {
+      void _wake.refresh()
       await _own.start()
     } else if (mode.value === 'realtime-webrtc') {
       await _realtimeVoice.connect()
@@ -640,6 +625,7 @@ export function useVoiceConversation() {
       _replies.interrupt(_openChat())
       if (_recognition) _stopRecognition() // one started to hear what a sound was: a new one starts below
       state.value = 'idle'
+      _wake.interrupted() // #20976: what follows a tap needs no wake word
     }
     if (state.value !== 'idle') return
     unlockAudio()
@@ -651,9 +637,8 @@ export function useVoiceConversation() {
   }
 
   function stopListening(): void {
-    if (_recording) {
-      _recording.finish()
-    } else if (_recognition && mode.value !== 'full-duplex') {
+    if (_walkie.finish()) return
+    if (_recognition && mode.value !== 'full-duplex') {
       _stopAsked = true
       _recognition.stop()
     } else {
@@ -705,6 +690,7 @@ export function useVoiceConversation() {
       // The mode may have changed again while the microphone opened: only full-duplex starts without a tap.
       _initVad().then(() => { if (mode.value === 'full-duplex') _startListeningInternal() })
     } else if (wasActive && newMode === 'hands-free') {
+      void _wake.refresh()
       _own.start()
     } else if (wasActive && newMode === 'realtime-webrtc') {
       void _realtimeVoice.connect()

@@ -2492,20 +2492,6 @@ class VisionHealthResponse(BaseModel):
     interaction_types_supported: List[str]
 
 
-class WakeWordCheckRequest(BaseModel):
-    """Request to check text for wake word"""
-
-    text: str = Field(..., max_length=1000, description="Text to check for wake word")
-    confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="Recognition confidence")
-
-
-class WakeWordCheckResponse(BaseModel):
-    """Response for wake word check: whether the text matched, and the confidence only (#16247 ruling)."""
-
-    detected: bool
-    confidence: float = 0.0
-
-
 class WakeWordConfigRequest(BaseModel):
     """Request to update wake word configuration"""
 

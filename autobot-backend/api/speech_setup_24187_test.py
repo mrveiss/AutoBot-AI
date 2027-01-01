@@ -103,6 +103,7 @@ async def test_the_status_says_when_the_chosen_local_model_is_not_downloaded(
     monkeypatch.setattr(selection, "recognition_choice", lambda: choice)
     monkeypatch.setattr(speech_setup, "local_models_supported", lambda: supported)
     monkeypatch.setattr(speech_setup.model_gate, "default_model_here", lambda: here)
+    monkeypatch.setattr(speech_setup, "_wake_words", AsyncMock(return_value=[]))
 
     answer = await speech_setup.speech_setup_status({})
 

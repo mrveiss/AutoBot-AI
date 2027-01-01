@@ -40,6 +40,9 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     </label>
     <p :id="browserSpeechHintId" class="m-0 px-[var(--spacing-md)] pb-[var(--spacing-sm)] text-sm text-secondary">{{ $t('voice.browserSpeech.hint') }}</p>
 
+    <!-- Hands-free: answer only after the wake word (#20976) -->
+    <VoiceWakeWordSetting />
+
     <div class="voice-list" v-if="!loading">
       <!-- Default (no profile) -->
       <label
@@ -193,6 +196,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
 import Icon from '@/components/ui/Icon.vue'
 import VoiceBundleInfo from '@/views/voice/VoiceBundleInfo.vue'
 import VoiceCloneTryOut from '@/components/settings/VoiceCloneTryOut.vue'
+import VoiceWakeWordSetting from '@/components/settings/VoiceWakeWordSetting.vue'
 import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import { modeUsesRecognitionChoice } from '@/composables/browserSpeech'
 import { ref, computed, onMounted, useId } from 'vue'

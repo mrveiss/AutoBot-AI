@@ -26,6 +26,8 @@ from media.audio import model_gate
 from media.audio.speech_models import local_models_supported
 from middleware.audit_middleware import audit_log_from_request
 from security.slm_action_gate import speech_change_gate
+from services.wake_word_service import get_wake_word_detector
+from services.wake_word_store import WakeWordStoreUnavailable, wake_word_store
 from voice_processing.providers import selection
 
 router = APIRouter(prefix="/speech-setup", tags=["voice", "speech-setup"])
@@ -40,16 +42,26 @@ async def _setup() -> SpeechSetup:
     return SpeechSetup(choice=await asyncio.to_thread(selection.recognition_choice), providers=providers)
 
 
+async def _wake_words() -> list[str] | None:
+    """The words a person can say (#20976): empty while switched off, None when the settings cannot be read."""
+    try:
+        detector = await wake_word_store().refresh(get_wake_word_detector())
+    except WakeWordStoreUnavailable:
+        return None  # the store has logged why
+    return detector.get_wake_words() if detector.config.enabled else []
+
+
 @router.get("/status", response_model=SpeechSetupStatus)
 @with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="speech_setup_status", error_code_prefix="VOICE")
 async def speech_setup_status(_user: dict = Depends(get_current_user)) -> SpeechSetupStatus:
-    """Whether recognition is configured, and whether audio leaves AutoBot; for every signed-in user."""
+    """Whether recognition is configured, whether audio leaves AutoBot, and the wake words; for signed-in users."""
     choice = await asyncio.to_thread(selection.recognition_choice)
     missing = choice == selection.LOCAL and local_models_supported()
     return SpeechSetupStatus(
         configured=choice is not None,
         external=choice not in (None, selection.LOCAL),
         local_model_missing=missing and not await asyncio.to_thread(model_gate.default_model_here),
+        wake_words=await _wake_words(),
     )
 
 

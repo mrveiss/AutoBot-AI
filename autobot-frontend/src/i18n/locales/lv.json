@@ -611,7 +611,9 @@
         "speaking": "AutoBot runā...",
         "serverError": "Balss pakalpojums ziņoja par kļūdu. Mēģiniet vēlreiz.",
         "sessionLimit": "Balss sesija sasniedza ierobežojumu un tika pārtraukta.",
-        "costUnknown": "Balss sesija tika pārtraukta, jo tās izmaksas nevar aprēķināt, tāpēc izmaksu ierobežojumu nevarēja pārbaudīt."
+        "costUnknown": "Balss sesija tika pārtraukta, jo tās izmaksas nevar aprēķināt, tāpēc izmaksu ierobežojumu nevarēja pārbaudīt.",
+        "waitingForWakeWord": "Gaida aktivizācijas vārdu",
+        "wakeCheckFailed": "Aktivizācijas vārdu neizdevās pārbaudīt, tāpēc nekas netika nosūtīts. Klausīšanās turpinās."
       },
       "realtimeWebrtc": "Reāllaika WebRTC",
       "languageUnclear": "Valoda nav skaidra: atbilde būs šajā valodā: {language}.",
@@ -627,7 +629,13 @@
       "realtimePriceUnknown": "Reāllaika balss modeļa cena nav zināma, tāpēc zvans netika sākts.",
       "realtimePriceSet": "Iestatiet to lapā „Modeļu cenas”; jauna cena stājas spēkā dažu minūšu laikā.",
       "realtimePriceAsk": "Lūdziet administratoram to iestatīt.",
-      "realtimePriceListUnavailable": "Cenu saraksts pašlaik nav pieejams. Mēģiniet vēlreiz pēc brīža."
+      "realtimePriceListUnavailable": "Cenu saraksts pašlaik nav pieejams. Mēģiniet vēlreiz pēc brīža.",
+      "wake": {
+        "waiting": "Sakiet {words} un pēc tam savu ziņu.",
+        "ignored": "Kaut kas tika sadzirdēts bez aktivizācijas vārda un ignorēts.",
+        "open": "Klausos jūs. Tagad aktivizācijas vārds nav vajadzīgs.",
+        "notSetUp": "Aktivizācijas vārds nav iestatīts, tāpēc uz teikto netiek atbildēts. Vērsieties pie administratora vai izslēdziet \"Atbildēt tikai pēc aktivizācijas vārda\" balss iestatījumos."
+      }
     },
     "typing": {
       "aiAssistant": "AI palīgs",
@@ -879,6 +887,10 @@
       "button": "Izmēģināt šo balsi",
       "running": "Notiek ģenerēšana…",
       "failed": "Balsi neizdevās izmēģināt. Mēģiniet vēlreiz."
+    },
+    "wakeWord": {
+      "label": "Brīvroku režīms: atbildēt tikai pēc aktivizācijas vārda",
+      "hint": "Atpazīšana nenotiek jūsu ierīcē: katrs izteikums, ko uztver mikrofons, joprojām tiek nosūtīts AutoBot runas atpazīšanai tā, kā to iestatījis administrators (savā serverī vai pie izvēlētā ārējā pakalpojumu sniedzēja). Izteikuma bez aktivizācijas vārda teksts pēc tam tiek atmests: tas netiek nosūtīts tērzēšanai un netiek parādīts. Pēc atbildes īsu brīdi varat atbildēt bez aktivizācijas vārda."
     }
   },
   "analytics": {

@@ -940,7 +940,15 @@
         "speaking": "AutoBot is speaking...",
         "serverError": "The voice service reported an error. Try again.",
         "sessionLimit": "The voice session reached its limit and was ended.",
-        "costUnknown": "The voice session was ended because its cost cannot be calculated, so the cost limit could not be checked."
+        "costUnknown": "The voice session was ended because its cost cannot be calculated, so the cost limit could not be checked.",
+        "waitingForWakeWord": "Waiting for the wake word",
+        "wakeCheckFailed": "The wake word could not be checked, so nothing was sent. Still listening."
+      },
+      "wake": {
+        "waiting": "Say {words}, then your message.",
+        "ignored": "Something was heard without the wake word and ignored.",
+        "open": "Listening to you. No wake word is needed now.",
+        "notSetUp": "No wake word is set up, so what you say is not answered. Ask your administrator, or turn off \"Answer only after the wake word\" in the voice settings."
       }
     },
     "typing": {
@@ -1399,6 +1407,10 @@
       "speakerLabel": "Name of the speaker who agreed to be cloned",
       "hint": "A voice is cloned only with the speaker's consent. Your attestation is stored with the voice.",
       "notRecorded": "Consent not recorded"
+    },
+    "wakeWord": {
+      "label": "Hands-free: answer only after the wake word",
+      "hint": "This is not recognised on your device: every utterance the microphone picks up is still sent to AutoBot's speech recognition, as your administrator set it up (on its own server or through the chosen external provider). The text of one without the wake word is then dropped: it is not sent to the chat or shown. After a reply you can answer for a short time without the wake word."
     }
   },
   "analytics": {

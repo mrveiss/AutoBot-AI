@@ -1200,7 +1200,6 @@ route:autobot-backend/api/vnc_manager.py:POST /type	#20974
 route:autobot-backend/api/vnc_manager.py:POST /wait-for-image	#20974
 route:autobot-backend/api/vnc_manager.py:POST /wait-for-text	#20974
 route:autobot-backend/api/wake_word.py:GET /stats	#20976
-route:autobot-backend/api/wake_word.py:POST /check	#20976
 route:autobot-backend/api/wake_word.py:POST /feedback	#20976
 route:autobot-backend/api/web_research_settings.py:GET /usage-stats	#20970
 route:autobot-backend/api/web_research_settings.py:POST /test	#20970

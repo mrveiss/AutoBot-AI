@@ -596,7 +596,9 @@
         "speaking": "AutoBot parle...",
         "serverError": "Le service vocal a signalé une erreur. Réessayez.",
         "sessionLimit": "La session vocale a atteint sa limite et a été terminée.",
-        "costUnknown": "La session vocale a été terminée car son coût ne peut pas être calculé ; la limite de coût n'a donc pas pu être vérifiée."
+        "costUnknown": "La session vocale a été terminée car son coût ne peut pas être calculé ; la limite de coût n'a donc pas pu être vérifiée.",
+        "waitingForWakeWord": "En attente du mot d'activation",
+        "wakeCheckFailed": "Le mot d'activation n'a pas pu être vérifié, rien n'a donc été envoyé. L'écoute continue."
       },
       "realtimeWebrtc": "WebRTC en temps réel",
       "languageUnclear": "Langue incertaine : réponse en {language}.",
@@ -612,7 +614,13 @@
       "realtimePriceUnknown": "Le prix du modèle vocal en temps réel est inconnu, l'appel n'a donc pas été lancé.",
       "realtimePriceSet": "Définissez-le sur la page Tarification des modèles ; un nouveau prix s'applique en quelques minutes.",
       "realtimePriceAsk": "Demandez à un administrateur de le définir.",
-      "realtimePriceListUnavailable": "La liste des prix n'est pas disponible pour le moment. Réessayez dans un instant."
+      "realtimePriceListUnavailable": "La liste des prix n'est pas disponible pour le moment. Réessayez dans un instant.",
+      "wake": {
+        "waiting": "Dites {words}, puis votre message.",
+        "ignored": "Quelque chose a été entendu sans le mot d'activation et ignoré.",
+        "open": "Je vous écoute. Le mot d'activation n'est pas nécessaire pour le moment.",
+        "notSetUp": "Aucun mot d'activation n'est configuré, ce que vous dites ne reçoit donc pas de réponse. Adressez-vous à votre administrateur ou désactivez \"Répondre seulement après le mot d'activation\" dans les réglages vocaux."
+      }
     },
     "typing": {
       "aiAssistant": "Assistant IA",
@@ -859,6 +867,10 @@
       "button": "Essayer cette voix",
       "running": "Génération…",
       "failed": "Impossible d'essayer la voix. Réessayez."
+    },
+    "wakeWord": {
+      "label": "Mains libres : répondre seulement après le mot d'activation",
+      "hint": "La reconnaissance ne se fait pas sur votre appareil : chaque phrase captée par le microphone est tout de même envoyée à la reconnaissance vocale d'AutoBot, telle que votre administrateur l'a configurée (sur son propre serveur ou via le fournisseur externe choisi). Le texte d'une phrase sans le mot d'activation est ensuite abandonné : il n'est ni envoyé à la conversation ni affiché. Après une réponse, vous pouvez répondre pendant un court moment sans le mot d'activation."
     }
   },
   "analytics": {

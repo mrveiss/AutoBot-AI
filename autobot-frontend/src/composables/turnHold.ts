@@ -120,6 +120,10 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
       now(false, transcribing)
     },
     next: (): Blob | undefined => deferred.shift(),
+    /** Words are kept back for the rest of the sentence. */
+    get holding(): boolean {
+      return pending !== ''
+    },
     /** Speech is waiting to be transcribed. */
     get waiting(): boolean {
       return deferred.length > 0

@@ -606,7 +606,9 @@
         "speaking": "AutoBot mówi...",
         "serverError": "Usługa głosowa zgłosiła błąd. Spróbuj ponownie.",
         "sessionLimit": "Sesja głosowa osiągnęła limit i została zakończona.",
-        "costUnknown": "Sesja głosowa została zakończona, ponieważ nie można obliczyć jej kosztu, więc nie dało się sprawdzić limitu kosztów."
+        "costUnknown": "Sesja głosowa została zakończona, ponieważ nie można obliczyć jej kosztu, więc nie dało się sprawdzić limitu kosztów.",
+        "waitingForWakeWord": "Czekam na słowo aktywujące",
+        "wakeCheckFailed": "Nie udało się sprawdzić słowa aktywującego, więc nic nie wysłano. Nasłuch trwa."
       },
       "realtimeWebrtc": "WebRTC w czasie rzeczywistym",
       "languageUnclear": "Język niejasny: odpowiedź w języku: {language}.",
@@ -622,7 +624,13 @@
       "realtimePriceUnknown": "Cena modelu głosowego czasu rzeczywistego nie jest znana, więc połączenie nie zostało rozpoczęte.",
       "realtimePriceSet": "Ustaw ją na stronie „Ceny modeli”; nowa cena zaczyna obowiązywać w ciągu kilku minut.",
       "realtimePriceAsk": "Poproś administratora o jej ustawienie.",
-      "realtimePriceListUnavailable": "Cennik jest teraz niedostępny. Spróbuj ponownie za chwilę."
+      "realtimePriceListUnavailable": "Cennik jest teraz niedostępny. Spróbuj ponownie za chwilę.",
+      "wake": {
+        "waiting": "Powiedz {words}, a potem swoją wiadomość.",
+        "ignored": "Usłyszano coś bez słowa aktywującego i zignorowano.",
+        "open": "Słucham. Słowo aktywujące nie jest teraz potrzebne.",
+        "notSetUp": "Nie ustawiono słowa aktywującego, więc to, co mówisz, pozostaje bez odpowiedzi. Zwróć się do administratora lub wyłącz opcję \"Odpowiadaj tylko po słowie aktywującym\" w ustawieniach głosu."
+      }
     },
     "typing": {
       "aiAssistant": "Asystent AI",
@@ -873,6 +881,10 @@
       "button": "Wypróbuj ten głos",
       "running": "Generowanie…",
       "failed": "Nie udało się wypróbować głosu. Spróbuj ponownie."
+    },
+    "wakeWord": {
+      "label": "Tryb bez użycia rąk: odpowiadaj tylko po słowie aktywującym",
+      "hint": "Rozpoznawanie nie odbywa się na Twoim urządzeniu: każda wypowiedź wychwycona przez mikrofon i tak trafia do rozpoznawania mowy AutoBota w sposób ustawiony przez administratora (na własnym serwerze lub przez wybranego dostawcę zewnętrznego). Tekst wypowiedzi bez słowa aktywującego jest potem odrzucany: nie trafia do czatu i nie jest pokazywany. Po odpowiedzi możesz przez krótki czas mówić bez słowa aktywującego."
     }
   },
   "analytics": {

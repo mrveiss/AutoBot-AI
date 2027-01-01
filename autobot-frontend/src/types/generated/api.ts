@@ -75612,6 +75612,8 @@ export interface components {
              * @default false
              */
             local_model_missing: boolean;
+            /** Wake Words */
+            wake_words?: string[] | null;
         } & {
             [key: string]: unknown;
         };
@@ -80989,6 +80991,10 @@ export interface components {
              * @default 0
              */
             confidence: number;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Command */
+            command?: string | null;
         } & {
             [key: string]: unknown;
         };

@@ -131,6 +131,11 @@ default, kept per person and browser). It then serves walkie-talkie, full-duplex
 If the browser's recognition has no network, AutoBot's own takes over; the other way round never happens.
 
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.
+Hands-free mode can answer only after the wake word (a switch in the voice settings, off by default; the words are set
+on the SLM's speech page). Build settings of the frontend: `VITE_VOICE_WAKE_COMMAND_MS` (10000, how long the message may
+follow the wake word said alone, or a tap that interrupted a reply) and `VITE_VOICE_WAKE_FOLLOWUP_MS` (8000, how long
+after a reply the person may answer without it).
+
 One recording is ended after `VITE_VOICE_MAX_UTTERANCE_MS` (300000, five minutes), a build setting of the frontend.
 
 In hands-free and full-duplex the page sends the microphone to AutoBot as it is heard, and the server finds where each

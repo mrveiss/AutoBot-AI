@@ -9,6 +9,7 @@
 <template>
   <div class="flex flex-col gap-2">
     <SpeechRecognitionNotice v-if="modeUsesRecognitionChoice() && !browserSpeechInUse()" />
+    <VoiceWakeStatus />
     <BaseAlert v-if="error" variant="error" size="compact" :message="error" data-testid="voice-error" />
     <BaseAlert
       v-if="languageNotice && modeUsesRecognitionChoice()"
@@ -58,6 +59,7 @@
 <script setup lang="ts">
 import { BaseAlert } from '@autobot/ui'
 import RealtimePriceNotice from '@/components/chat/RealtimePriceNotice.vue'
+import VoiceWakeStatus from '@/components/chat/VoiceWakeStatus.vue'
 import { realtimePriceNotice } from '@/composables/realtimePriceNotice'
 import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import { browserSpeechInUse, modeUsesRecognitionChoice } from '@/composables/browserSpeech'

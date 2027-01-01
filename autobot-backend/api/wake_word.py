@@ -20,12 +20,10 @@ single-use permission (``security/slm_action_gate.py``).
 
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.schemas_system import (
     AddWakeWordRequest,
-    WakeWordCheckRequest,
-    WakeWordCheckResponse,
     WakeWordConfigRequest,
     WakeWordConfigUpdateResponse,
     WakeWordFeedbackResponse,
@@ -39,7 +37,8 @@ from api.schemas_system import (
     WakeWordStatsResponse,
     WakeWordToggleResponse,
 )
-from auth_middleware import check_admin_permission
+from api.schemas_wake_word import WakeWordCheckRequest, WakeWordCheckResponse
+from auth_middleware import check_admin_permission, resolve_human_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth import slm_action
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -50,6 +49,7 @@ from services.wake_word_matching import (
     WakeWordRefused,
     add_word,
     checked_wake_words,
+    command_after,
     remove_word,
 )
 from services.wake_word_service import WakeWordConfig, WakeWordDetector, get_wake_word_detector
@@ -99,19 +99,29 @@ async def _save_settings(change: Callable[[WakeWordConfig], Any]) -> tuple[WakeW
     return detector, result
 
 
-@router.post("/check", response_model=WakeWordCheckResponse)
+async def _signed_in(request: Request) -> bool:
+    """Whether a signed-in person is asking. A sign-in that is refused counts as none: anyone may call /check."""
+    try:
+        return await resolve_human_user(request) is not None
+    except HTTPException as exc:
+        logger.debug("Wake word check answered as anonymous: %s", exc.status_code)
+        return False
+
+
+@router.post("/check", response_model=WakeWordCheckResponse, response_model_exclude_none=True)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="check_wake_word",
     error_code_prefix="WAKE_WORD",
 )
-async def check_wake_word(request: WakeWordCheckRequest) -> WakeWordCheckResponse:
+async def check_wake_word(request: WakeWordCheckRequest, http_request: Request) -> WakeWordCheckResponse:
     """
     Check if text contains a wake word.
 
     This endpoint analyzes the provided text to detect wake words with
-    confidence scoring and false positive reduction.
+    confidence scoring and false positive reduction. Nothing of the text is kept or logged.
     """
+    signed_in = await _signed_in(http_request)
     detector = await _saved_detector()
     # Evaluate only: /check must never change the shared detector's cooldown,
     # history or stats, since anyone may call it (#16247).
@@ -121,10 +131,12 @@ async def check_wake_word(request: WakeWordCheckRequest) -> WakeWordCheckRespons
     # wake word and the threshold stay server-side: anyone may call /check, and
     # returning them would let a caller probe the configured word and tune input
     # against the exact threshold.
-    if event:
-        return WakeWordCheckResponse(detected=True, confidence=event.confidence)
-
-    return WakeWordCheckResponse(detected=False)
+    enabled = detector.config.enabled if signed_in else None
+    if not event:
+        return WakeWordCheckResponse(detected=False, enabled=enabled)
+    # Where the phrase ends is decided here only. It is told to a signed-in person, who is shown the words anyway.
+    command = command_after(request.text, event.wake_word) if signed_in else None
+    return WakeWordCheckResponse(detected=True, confidence=event.confidence, enabled=enabled, command=command)
 
 
 @router.get("/words", response_model=WakeWordGetWordsResponse, dependencies=[Depends(check_admin_permission)])

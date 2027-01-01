@@ -101,7 +101,8 @@ export function createStreamRecognition(hooks: StreamHooks) {
     if (replies.following || state.value === 'speaking') return 'reply'
     if (utterances.wantedSpeech) return 'open'
     const behind = utterances.awaiting && !utterances.continuing
-    if (behind && !hasEndWords(spokenIn(hooks.preferred()))) return 'waiting'
+    const keptForWake = !!hooks.wake?.applies() // it may be the message that follows the wake word (#20976)
+    if (behind && !keptForWake && !hasEndWords(spokenIn(hooks.preferred()))) return 'waiting'
     return hooks.coolingDown() ? 'tail' : 'open'
   }
 

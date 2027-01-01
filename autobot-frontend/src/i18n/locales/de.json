@@ -599,7 +599,9 @@
         "speaking": "AutoBot spricht...",
         "serverError": "Der Sprachdienst hat einen Fehler gemeldet. Versuchen Sie es erneut.",
         "sessionLimit": "Die Sprachsitzung hat ihr Limit erreicht und wurde beendet.",
-        "costUnknown": "Die Sprachsitzung wurde beendet, weil ihre Kosten nicht berechnet werden können und das Kostenlimit daher nicht geprüft werden konnte."
+        "costUnknown": "Die Sprachsitzung wurde beendet, weil ihre Kosten nicht berechnet werden können und das Kostenlimit daher nicht geprüft werden konnte.",
+        "waitingForWakeWord": "Warten auf das Aktivierungswort",
+        "wakeCheckFailed": "Das Aktivierungswort konnte nicht geprüft werden, daher wurde nichts gesendet. Es wird weiter zugehört."
       },
       "realtimeWebrtc": "Echtzeit-WebRTC",
       "languageUnclear": "Sprache nicht eindeutig: Antwort auf {language}.",
@@ -615,7 +617,13 @@
       "realtimePriceUnknown": "Der Preis des Echtzeit-Sprachmodells ist nicht bekannt, daher wurde der Anruf nicht gestartet.",
       "realtimePriceSet": "Legen Sie ihn auf der Seite „Modellpreise“ fest; ein neuer Preis gilt innerhalb weniger Minuten.",
       "realtimePriceAsk": "Bitten Sie einen Administrator, ihn festzulegen.",
-      "realtimePriceListUnavailable": "Die Preisliste ist derzeit nicht verfügbar. Versuchen Sie es in Kürze erneut."
+      "realtimePriceListUnavailable": "Die Preisliste ist derzeit nicht verfügbar. Versuchen Sie es in Kürze erneut.",
+      "wake": {
+        "waiting": "Sagen Sie {words} und dann Ihre Nachricht.",
+        "ignored": "Etwas wurde ohne Aktivierungswort gehört und ignoriert.",
+        "open": "Ich höre Ihnen zu. Jetzt ist kein Aktivierungswort nötig.",
+        "notSetUp": "Es ist kein Aktivierungswort eingerichtet, daher wird Gesprochenes nicht beantwortet. Wenden Sie sich an Ihren Administrator oder schalten Sie \"Nur nach dem Aktivierungswort antworten\" in den Spracheinstellungen aus."
+      }
     },
     "typing": {
       "aiAssistant": "KI-Assistent",
@@ -862,6 +870,10 @@
       "button": "Diese Stimme ausprobieren",
       "running": "Wird erzeugt…",
       "failed": "Die Stimme konnte nicht ausprobiert werden. Versuchen Sie es erneut."
+    },
+    "wakeWord": {
+      "label": "Freisprechen: nur nach dem Aktivierungswort antworten",
+      "hint": "Die Erkennung erfolgt nicht auf Ihrem Gerät: Jede Äußerung, die das Mikrofon aufnimmt, geht weiterhin an die Spracherkennung von AutoBot, so wie Ihr Administrator sie eingerichtet hat (auf dem eigenen Server oder beim gewählten externen Anbieter). Der Text einer Äußerung ohne Aktivierungswort wird danach verworfen: Er wird weder an den Chat gesendet noch angezeigt. Nach einer Antwort können Sie kurze Zeit ohne Aktivierungswort weitersprechen."
     }
   },
   "analytics": {

@@ -73,6 +73,40 @@ def checked_wake_words(raw_words: List[str]) -> List[str]:
     return words
 
 
+#: What is dropped between the wake word and the message; quotes and brackets belong to the message.
+_LEADING_SEPARATORS = (
+    " \t\r\n,.:;!?-\u2013\u2014\u2026\u3001\u3002\uff0c\uff01\uff1f\uff1a\uff1b\u060c\u061f\u061b\u06d4"
+)
+
+
+def _normalized_with_sources(text: str) -> tuple[str, List[int]]:
+    """``normalize_text(text)``, and for each of its characters the index in *text* it came from."""
+    sources = [index for index, char in enumerate(text) for _ in char.lower()]
+    spoken: List[str] = []
+    kept: List[int] = []
+    for char, source in zip(text.lower(), sources):
+        if not (char.isspace() or unicodedata.category(char).startswith("P")):
+            spoken.append(char)
+            kept.append(source)
+        elif spoken and spoken[-1] != " ":
+            spoken.append(" ")
+            kept.append(source)
+    return "".join(spoken), kept
+
+
+def command_after(text: str, wake_word: str) -> str:
+    """What *text* says after the wake word, as it was written; '' when nothing follows (#20976)."""
+    spoken, sources = _normalized_with_sources(text)
+    wanted = normalize_text(wake_word)
+    forms = (wanted, *_common_mishearings(wanted))
+    found = [(spoken.find(form), -len(form)) for form in forms if form and form in spoken]
+    if not found:
+        return ""
+    start, negative_length = min(found)
+    end = spoken.find(" ", start - negative_length)  # the rest of the word the match ends in goes with it
+    return "" if end < 0 else text[sources[end] :].lstrip(_LEADING_SEPARATORS).rstrip()
+
+
 def contains_wake_word(text: str, wake_word: str) -> bool:
     """Check if text contains wake word with fuzzy matching (both already normalized)."""
     if not wake_word:
@@ -139,11 +173,10 @@ def effective_confidence(text: str, wake_word: str, base_confidence: float) -> f
     elif text_ratio > 0.8:  # Wake word is most of text (ideal)
         confidence *= 1.1
 
-    # Penalty for noise words that indicate normal conversation (Issue #380)
-    for noise in _NOISE_INDICATORS:
-        if noise in text:
-            confidence *= 0.5
-            break
+    # Penalty for noise words that indicate normal conversation (Issue #380). What follows a wake word that opens
+    # the utterance is the person's message, which may hold any of them (#20976).
+    if not text.startswith(wake_word) and any(noise in text for noise in _NOISE_INDICATORS):
+        confidence *= 0.5
 
     # Cap confidence at 1.0
     return min(confidence, 1.0)

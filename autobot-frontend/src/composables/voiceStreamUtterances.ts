@@ -27,7 +27,11 @@ export interface UtteranceHooks {
   coolingDown: () => boolean
   say: (key: string) => string
   /** What an utterance was heard to say; '' for no words. */
-  heard: (text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number) => void
+  heard: (
+    text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number, cut: boolean, open: boolean,
+  ) => void
+  /** The wake word of hands-free mode (#20976). */
+  wake?: { applies: () => boolean; isOpen: () => boolean; pending: () => boolean }
   nothingHeard: () => void
   /** Let a reply that was spoken over go on, unless more of the person's speech is about. */
   goOn: () => void
@@ -40,6 +44,8 @@ interface Begun {
   ignored: boolean
   /** It is the rest of an utterance the server cut at its longest. */
   continues: boolean
+  /** It needs no wake word (#20976). */
+  open: boolean
 }
 
 interface Awaited {
@@ -47,6 +53,7 @@ interface Awaited {
   heardAt: number
   /** The server cut it at its longest: the next one goes on with it. */
   cut: boolean
+  open: boolean
 }
 
 export function createStreamUtterances(hooks: UtteranceHooks) {
@@ -57,10 +64,16 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
 
   // The echo cooldown is judged when an utterance ends, as the page's detector did: an answer may begin in it.
   function started(utterance: number): void {
-    const ignored = !replies.overheard && state.value !== 'listening' && awaited.size === 0
-    begun.set(utterance, { overReply: replies.overheard, ignored, continues: cut })
+    const ignored = !replies.overheard && state.value !== 'listening' && awaited.size === 0 && !checking()
+    const open = hooks.wake?.isOpen() ?? true
+    begun.set(utterance, { overReply: replies.overheard, ignored, continues: cut, open })
     cut = false
     hold.speaking()
+  }
+
+  /** What was said before is still being checked for the wake word, with no reply on its way (#20976). */
+  function checking(): boolean {
+    return !!hooks.wake?.pending() && !replies.following
   }
 
   function calledOff(utterance: number): void {
@@ -77,8 +90,9 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
     if (began?.ignored) return false
     if (began?.overReply || began?.continues) return true
     // Speech that ended while the one before is still awaited counts only as the rest of a sentence (#13105).
-    if (awaited.size > 0) return hasEndWords(spokenIn(hooks.preferred()))
-    return state.value === 'listening' && !hooks.coolingDown()
+    // With a wake word it may be the message that follows it (#20976).
+    if (awaited.size > 0) return !!hooks.wake?.applies() || hasEndWords(spokenIn(hooks.preferred()))
+    return (state.value === 'listening' || checking()) && !hooks.coolingDown()
   }
 
   function ended(utterance: number, cutShort: boolean): void {
@@ -90,9 +104,11 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
     }
     const overReply = replies.overheard || !!began?.overReply
     cut = cutShort
-    awaited.set(utterance, { overReply, heardAt: performance.now(), cut: cutShort })
+    const open = began?.open ?? true
+    awaited.set(utterance, { overReply, heardAt: performance.now(), cut: cutShort, open })
     hold.transcribing()
-    if (!replies.overheard) state.value = 'processing' // over a reply, only words change the state
+    // Over a reply only words change the state, and so does speech that still needs the wake word (#20976).
+    if (!replies.overheard && open) state.value = 'processing'
   }
 
   /** Take *utterance* off the list, and tell the hold whether more words are still to come. */
@@ -109,8 +125,7 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
     const waiting = settle(utterance)
     if (!waiting) return
     const text = (message.text ?? '').trim()
-    if (waiting.cut) hold.goesOn() // in every language: one long utterance is one message
-    hooks.heard(text, answeredLanguage(message), waiting.overReply, waiting.heardAt)
+    hooks.heard(text, answeredLanguage(message), waiting.overReply, waiting.heardAt, waiting.cut, waiting.open)
   }
 
   /** An error of one utterance: it brought no words. */
@@ -124,6 +139,9 @@ export function createStreamUtterances(hooks: UtteranceHooks) {
   /** A guess at what is being said: shown, never sent. */
   function guessed(utterance: number, text: string): void {
     const began = begun.get(utterance)
+    // A guess at speech that still needs the wake word is not shown (#20976).
+    const open = awaited.get(utterance)?.open ?? began?.open ?? true
+    if (hooks.wake?.applies() && !open) return
     if (hooks.isActive.value && (awaited.has(utterance) || (began && !began.ignored))) currentTranscript.value = text
   }
 

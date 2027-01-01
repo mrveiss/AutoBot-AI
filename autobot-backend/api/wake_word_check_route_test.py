@@ -15,12 +15,15 @@ check two things:
   ruling on #16247.
 """
 
+from unittest.mock import AsyncMock
+
 import fakeredis
 import fakeredis.aioredis
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from api import wake_word
 from api.wake_word import router
 from services import wake_word_store
 from services.wake_word_service import get_wake_word_detector, reset_wake_word_detector
@@ -37,6 +40,12 @@ def _empty_settings_store(monkeypatch):
         return fakeredis.aioredis.FakeRedis(server=server)
 
     monkeypatch.setattr(wake_word_store, "_STORE", wake_word_store.WakeWordStore(_client))
+
+
+@pytest.fixture(autouse=True)
+def _anonymous(monkeypatch):
+    """Nobody is signed in, unless a test says otherwise."""
+    monkeypatch.setattr(wake_word, "resolve_human_user", AsyncMock(return_value=None))
 
 
 @pytest.fixture
@@ -90,3 +99,62 @@ def test_the_stateful_path_does_change_it(detector):
     before = _state(detector)
     assert detector.check_text_for_wake_word(_MATCHING) is not None
     assert _state(detector) != before
+
+
+def _sign_in(monkeypatch):
+    monkeypatch.setattr(wake_word, "resolve_human_user", AsyncMock(return_value={"username": "someone"}))
+
+
+@pytest.mark.parametrize(
+    ("text", "command"),
+    [
+        ("Hey, AutoBot. Turn on the lights!", "Turn on the lights!"),
+        ("hey auto bot what time is it", "what time is it"),
+        ("Hey AutoBot, what is the file called?", "what is the file called?"),
+        ("Hey AutoBot.", ""),
+    ],
+)
+def test_a_signed_in_person_gets_what_follows_the_wake_word(detector, monkeypatch, text, command):
+    _sign_in(monkeypatch)
+
+    body = _check(text).json()
+
+    assert body["detected"] is True
+    assert body["command"] == command
+    assert body["enabled"] is True
+    assert set(body) == {"detected", "confidence", "enabled", "command"}
+
+
+def test_a_signed_in_miss_says_only_that_the_wake_word_is_on(detector, monkeypatch):
+    _sign_in(monkeypatch)
+
+    assert _check("good morning").json() == {"detected": False, "confidence": 0.0, "enabled": True}
+
+
+def test_a_signed_in_person_is_told_the_wake_word_is_off(detector, monkeypatch):
+    _sign_in(monkeypatch)
+
+    async def _switched_off(found):
+        found.disable()
+        return found
+
+    monkeypatch.setattr(wake_word, "_saved_detector", lambda: _switched_off(detector))
+
+    assert _check(_MATCHING).json() == {"detected": False, "confidence": 0.0, "enabled": False}
+
+
+def test_a_refused_sign_in_is_answered_as_anonymous(detector, monkeypatch):
+    monkeypatch.setattr(wake_word, "resolve_human_user", AsyncMock(side_effect=HTTPException(status_code=401)))
+
+    body = _check(_MATCHING).json()
+
+    assert set(body) == {"detected", "confidence"}
+
+
+def test_a_long_spoken_turn_is_checked(detector, monkeypatch):
+    _sign_in(monkeypatch)
+
+    response = _check("hey autobot " + "word " * 600)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["detected"] is True

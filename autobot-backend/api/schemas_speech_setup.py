@@ -31,6 +31,8 @@ class SpeechSetupStatus(BaseModel):
     external: bool
     #: True while recognition here is chosen but its model is not downloaded (#24022).
     local_model_missing: bool = False
+    #: The wake words a person can say (#20976); empty while switched off, None when that could not be read.
+    wake_words: Optional[list[str]] = None
 
 
 class SpeechChoice(BaseModel):

@@ -608,7 +608,9 @@
         "speaking": "O AutoBot está a falar...",
         "serverError": "O serviço de voz comunicou um erro. Tente novamente.",
         "sessionLimit": "A sessão de voz atingiu o limite e foi terminada.",
-        "costUnknown": "A sessão de voz foi terminada porque não é possível calcular o seu custo, pelo que não se pôde verificar o limite de custo."
+        "costUnknown": "A sessão de voz foi terminada porque não é possível calcular o seu custo, pelo que não se pôde verificar o limite de custo.",
+        "waitingForWakeWord": "A aguardar a palavra de ativação",
+        "wakeCheckFailed": "Não foi possível verificar a palavra de ativação, por isso nada foi enviado. Continua a ouvir."
       },
       "realtimeWebrtc": "WebRTC em tempo real",
       "languageUnclear": "Idioma pouco claro: a responder em {language}.",
@@ -624,7 +626,13 @@
       "realtimePriceUnknown": "O preço do modelo de voz em tempo real não é conhecido, por isso a chamada não foi iniciada.",
       "realtimePriceSet": "Defina-o na página Preços de modelos; um preço novo aplica-se em poucos minutos.",
       "realtimePriceAsk": "Peça a um administrador que o defina.",
-      "realtimePriceListUnavailable": "A lista de preços não está disponível neste momento. Tente novamente dentro de momentos."
+      "realtimePriceListUnavailable": "A lista de preços não está disponível neste momento. Tente novamente dentro de momentos.",
+      "wake": {
+        "waiting": "Diga {words} e depois a sua mensagem.",
+        "ignored": "Algo foi ouvido sem a palavra de ativação e ignorado.",
+        "open": "Estou a ouvir. Agora não é necessária a palavra de ativação.",
+        "notSetUp": "Não há nenhuma palavra de ativação configurada, por isso o que disser não tem resposta. Fale com o seu administrador ou desligue \"Responder apenas após a palavra de ativação\" nas definições de voz."
+      }
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -878,6 +886,10 @@
       "button": "Experimentar esta voz",
       "running": "A gerar…",
       "failed": "Não foi possível experimentar a voz. Tente novamente."
+    },
+    "wakeWord": {
+      "label": "Mãos livres: responder apenas após a palavra de ativação",
+      "hint": "O reconhecimento não é feito no seu dispositivo: cada frase captada pelo microfone continua a ser enviada para o reconhecimento de voz do AutoBot, tal como o seu administrador o configurou (no próprio servidor ou através do fornecedor externo escolhido). O texto de uma frase sem a palavra de ativação é depois descartado: não é enviado para a conversa nem mostrado. Depois de uma resposta pode responder durante algum tempo sem a palavra de ativação."
     }
   },
   "analytics": {

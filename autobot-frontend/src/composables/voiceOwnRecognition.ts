@@ -20,6 +20,7 @@ import type { createReplySlot } from '@/composables/voiceReply'
 import type { ConversationMode, ConversationState } from '@/composables/useVoiceConversation'
 import type { createSpokenMemory } from '@/utils/echoText'
 import { createStreamRecognition } from '@/composables/voiceStreamRecognition'
+import type { WakeGate } from '@/composables/voiceWakeGate'
 import type { TurnLanguage } from '@/utils/turnLanguage'
 import { hasEndWords } from '@/utils/turnEnd'
 import { createLogger } from '@/utils/debugUtils'
@@ -58,11 +59,16 @@ export interface OwnRecognitionHooks {
   dispatch: (text: string) => void
   micContextError: (modeKey: MicMode) => string
   say: (key: string) => string
+  /** The wake word of hands-free mode (#20976). */
+  wake?: WakeGate
 }
 
 export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   const { state, isActive, errorMessage, hold, replies } = hooks
   const heardOverReply = new WeakSet<Blob>() // clips kept for later that were spoken over a reply
+  const needsWakeWord = new WeakSet<Blob>() // clips begun while the wake word was waited for (#20976)
+  let spokenOpen = true // what the detector hears now needs no wake word
+  let life = 0 // moved on when what is in hand is given up: a wake word check then changes nothing
   let inSpeech = false // the detector has heard speech begin and not yet end
   let transcribing = false // one utterance is in hand
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -107,18 +113,34 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     else if (!replies.following) awaitNextSpeech()
   }
 
+  /** Send the words of an utterance, or hold them for the rest of the sentence. */
+  function accept(text: string, language: TurnLanguage | null, heardAt: number, cut: boolean): void {
+    speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
+    heardTurn(language)
+    if (cut) hold.goesOn() // in every language: one long utterance is one message
+    const whole = hooks.wordsToSend(text)
+    if (whole) hooks.dispatch(whole)
+    else awaitNextSpeech() // held: the rest of the sentence is listened for
+  }
+
   /** What an utterance was heard to say: sent, held for the rest of it, or nothing. */
-  function heard(text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number): void {
+  function heard(
+    text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number, cut = false, open = true,
+  ): Promise<void> | void {
     if (!text || !isActive.value) nothingHeard()
     else if (overReply && hooks.spoken.isEcho(text)) {
       nothingHeard()
       if (state.value === 'listening') hooks.startCooldown() // the reply is over: its tail may follow
+    } else if (!hooks.wake?.applies() || hold.holding) {
+      accept(text, language, heardAt, cut)
     } else {
-      speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
-      heardTurn(language)
-      const whole = hooks.wordsToSend(text)
-      if (whole) hooks.dispatch(whole)
-      else awaitNextSpeech() // held: the rest of the sentence is listened for
+      // #20976: only what the wake word lets through goes on; what it does not is used nowhere.
+      const asked = life
+      return hooks.wake.admit(text, open).then((words) => {
+        if (asked !== life) return
+        if (words) accept(words, language, heardAt, cut)
+        else nothingHeard()
+      })
     }
   }
 
@@ -133,15 +155,18 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     const heardAt = performance.now()
     const asked = ++turn
     const overReply = replies.overheard || heardOverReply.has(audio)
+    const open = !needsWakeWord.has(audio)
     transcribing = true
     hold.transcribing()
-    if (!replies.overheard) state.value = 'processing' // over a reply, only words change the state
+    // Over a reply only words change the state, and so does speech that still needs the wake word (#20976).
+    if (!replies.overheard && open) state.value = 'processing'
     transcribe(audio, asked)
       .then(({ text, language }) => {
         if (asked !== turn) return
         transcribing = false
-        heard(text, language ?? null, overReply, heardAt)
-        recogniseNext()
+        const checked = heard(text, language ?? null, overReply, heardAt, false, open)
+        if (checked) void checked.then(recogniseNext)
+        else recogniseNext()
       })
       .catch((err) => {
         if (asked !== turn) return
@@ -157,18 +182,25 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   function onSpeechEnd(audio: Float32Array): void {
     inSpeech = false
     if (!isActive.value) return hold.quiet()
-    if (transcribing) {
-      // Kept for the rest of a sentence (#13105), or because it may be the words that interrupt (#16805).
-      const clip = float32ToWav(audio, 16000)
+    if (transcribing || hooks.wake?.pending()) {
+      // Kept for the rest of a sentence (#13105), because it may be the words that interrupt (#16805), or because
+      // it may be the message that follows the wake word (#20976).
+      const clip = markWake(float32ToWav(audio, 16000))
       if (replies.overheard) heardOverReply.add(clip)
-      return hold.defer(clip, replies.overheard || hasEndWords(spokenIn(hooks.preferred())))
+      const keep = replies.overheard || !!hooks.wake?.applies() || hasEndWords(spokenIn(hooks.preferred()))
+      return hold.defer(clip, keep)
     }
     // Speech over a reply is taken whatever the state: its words decide whether it interrupts (#16805).
     // Issue #1371: Ignore VAD events during TTS cooldown to prevent echo loop.
     // Silero VAD captures TTS speaker audio via mic; without this guard the
     // captured audio would be transcribed and sent back to the LLM.
     if (!replies.overheard && (state.value !== 'listening' || hooks.coolingDown())) return hold.quiet()
-    recognise(float32ToWav(audio, 16000))
+    recognise(markWake(float32ToWav(audio, 16000)))
+  }
+
+  function markWake(clip: Blob): Blob {
+    if (!spokenOpen) needsWakeWord.add(clip)
+    return clip
   }
 
   /** The detector's microphone gives nothing any more: the detector is stopped, and that is said. */
@@ -214,6 +246,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       redemptionMs: _silenceMsToRedemptionMs(hooks.silenceThreshold.value),
       onSpeechStart: () => {
         inSpeech = true
+        spokenOpen = hooks.wake?.isOpen() ?? true
         hold.speaking()
       },
       onVADMisfire: () => {
@@ -325,8 +358,10 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     /** Give up the utterance in hand: its answer changes nothing. */
     giveUp(): void {
       turn++
+      life++
       transcribing = false
       stream.forget()
+      hooks.wake?.reset()
     },
     /** The chat's language or the silence tolerance may have changed. */
     remembered: stream.sync,
@@ -339,6 +374,8 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       closeMicrophone()
       inSpeech = false
       transcribing = false
+      spokenOpen = true
+      life++
       sileroVad = null
       loading = fallingBack = false
       detectorRun++
