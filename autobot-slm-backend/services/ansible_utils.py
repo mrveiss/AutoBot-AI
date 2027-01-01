@@ -382,8 +382,8 @@ def failed_tasks(output: str) -> list[FailedTask]:
 
 def _failure_text(failed: FailedTask) -> str:
     record = failed.detail.split("\n")
-    # #14298: the message is on the failure line under the JSON callback, and on a line of its own otherwise.
-    msg = _msg_from_result_json(record[0]) or _msg_from_following_lines(record[1:10])
+    # #14298: a JSON record is parsed whole, on one line or several; else the message is on a line of its own.
+    msg = _msg_from_result_json(failed.detail) or _msg_from_following_lines(record[1:10])
     verdict = "unreachable" if failed.unreachable else "failed"
     task_part = f' at "{failed.task}"' if failed.task else ""
     msg_part = f": {msg}" if msg else ""

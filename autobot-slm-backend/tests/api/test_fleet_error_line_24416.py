@@ -35,3 +35,9 @@ def test_a_fatal_line_of_another_tool_is_still_named() -> None:
 def test_a_failure_printed_over_several_lines_is_named_with_its_message() -> None:
     record = 'fatal: [vnc]: FAILED! => {\n    "changed": false,\n    "msg": "no space"\n}\n'
     assert _extract_ansible_fatal(_IGNORED + "TASK [install] **\n" + record) == 'vnc failed at "install": no space'
+
+
+def test_the_message_far_down_a_long_record_is_named() -> None:
+    keys = "".join(f'    "key{number}": {number},\n' for number in range(12))
+    record = "fatal: [vnc]: FAILED! => {\n" + keys + '    "msg": "no space"\n}\n'
+    assert _extract_ansible_fatal("TASK [install] **\n" + record) == 'vnc failed at "install": no space'
