@@ -10,8 +10,10 @@
  */
 import type { IconName } from '@/components/ui/Icon.vue'
 import type { ChatMessage } from '@/stores/useChatStore'
-import { KNOWLEDGE_LOOKUP_TYPE } from '@/utils/knowledgeLookup'
 import { ownValue } from '@autobot/ui'
+
+/** `metadata.message_type` of the passages a turn answered with because no model did (#24536). */
+const KNOWLEDGE_LOOKUP_TYPE = 'knowledge_lookup'
 
 type Translate = (key: string) => string
 
@@ -50,9 +52,18 @@ const SENDER_ICONS: Record<string, IconName> = {
   'tool-output': 'terminal',
 }
 
-/** The message's own type, falling back to the backend's `metadata.display_type`. */
+/** The message's own type, falling back to the backend's `metadata.display_type`. A lookup is always one. */
 export function messageTypeOf(message: ChatMessage): string | undefined {
+  if (message.metadata?.message_type === KNOWLEDGE_LOOKUP_TYPE) return KNOWLEDGE_LOOKUP_TYPE
   return message.type || (message.metadata?.display_type as string | undefined) || undefined
+}
+
+/** The text a message shows. The backend starts a lookup with one English sentence: that one is translated (#24536). */
+export function shownText(message: ChatMessage, t: Translate): string {
+  if (messageTypeOf(message) !== KNOWLEDGE_LOOKUP_TYPE) return message.content
+  const [, ...passages] = message.content.split('\n\n')
+  const sentence = t(passages.length ? 'chat.knowledgeLookup.found' : 'chat.knowledgeLookup.nothingFound')
+  return [sentence, ...passages].join('\n\n')
 }
 
 export function getMessageWrapperClass(message: ChatMessage): string {

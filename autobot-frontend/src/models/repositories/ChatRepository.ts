@@ -11,7 +11,6 @@ import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { silenceLimit } from '@/utils/silenceLimit'
 import { clearStoredAuth } from '@/utils/authToken'
 import { isNoticeType, storedMessageText } from '@/utils/attachmentNotice'
-import { KNOWLEDGE_LOOKUP_TYPE } from '@/utils/knowledgeLookup'
 import { withoutContextSummary } from '@/utils/contextSummary'
 import { readSseLines, sseData } from '@/utils/sseReader'
 import { toSource, type StoredSource } from '@/utils/messageCitations'
@@ -388,7 +387,7 @@ export class ChatRepository {
     if (type.includes('source')) return 'sources'
     if (type.includes('json')) return 'json'
     if (type === 'command_approval_request' || type === 'human_question' || isNoticeType(type)) return type // #21022, #17820
-    if (type === 'terminal_output' || type === 'terminal_command' || type === KNOWLEDGE_LOOKUP_TYPE) return type // #24536
+    if (type === 'terminal_output' || type === 'terminal_command') return type
 
     // Default to 'message' for unrecognized types
     return 'message'

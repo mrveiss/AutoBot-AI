@@ -8,8 +8,9 @@ No text is generated. The passages are the ones the turn's own retrieval kept, s
 firewall, the quarantine and the budget have already been applied. One search runs here only when the turn did not
 search, or its search failed.
 
-The message has its own type, ``MessageTypes.KNOWLEDGE_LOOKUP``, in the stream and in the store. No model reads a
-stored message of that type as conversation (``message_schema.NOTICE_MESSAGE_TYPES``, ``turn_projection``).
+The message has its own type, ``KNOWLEDGE_LOOKUP_TYPE``, in the stream and in the store, and again as
+``metadata.message_type``, which the chat page reads. No model reads a stored message of that type as conversation
+(``message_schema.NOTICE_MESSAGE_TYPES``, ``turn_projection``).
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from async_chat_workflow import WorkflowMessage
 from autobot_shared.embedding_model import SEARCH_FAILED_NOTE
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
-from type_defs.common import MessageTypes
+from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE
 
 from .answer_sources import kb_source
 from .models import LLMIterationContext
@@ -92,7 +93,10 @@ def _lookup_message(passages: List[Dict[str, Any]]) -> WorkflowMessage:
     lead = FOUND_TEXT if passages else NOTHING_FOUND_TEXT
     texts = [_passage_text(number, citation) for number, citation in enumerate(passages, 1)]
     return WorkflowMessage(
-        type=MessageTypes.KNOWLEDGE_LOOKUP.value,
+        type=KNOWLEDGE_LOOKUP_TYPE,
         content="\n\n".join([lead, *texts]),
-        metadata={"citations": [kb_source(citation) for citation in passages]},
+        metadata={
+            "message_type": KNOWLEDGE_LOOKUP_TYPE,
+            "citations": [kb_source(citation) for citation in passages],
+        },
     )

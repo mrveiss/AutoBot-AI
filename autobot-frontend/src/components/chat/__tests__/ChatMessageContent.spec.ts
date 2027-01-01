@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import lv from '@/i18n/locales/lv.json'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/utils/chatMessageFormat', () => ({ formatChatMessageHtml: (c: string) => '<p>' + c + '</p>' }))
@@ -15,6 +16,7 @@ vi.mock('@/utils/chatMessageFormat', () => ({ formatChatMessageHtml: (c: string)
 vi.mock('@/utils/sanitize', () => ({ sanitizeChatHtml: (h: string) => '<span data-sanitised>' + h + '</span>' }))
 
 import ChatMessageContent from '../ChatMessageContent.vue'
+import { getMessageTypeBadge, getMessageWrapperClass, getSenderIcon, messageTypeOf } from '@/composables/chat/useChatMessageView'
 import type { ChatMessage } from '@/stores/useChatStore'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en }, missingWarn: false, fallbackWarn: false })
@@ -104,5 +106,44 @@ describe('ChatMessageContent', () => {
     const w = render(msg({ attachments: [{ id: 'a', name: 'f.txt', type: 'text/plain', size: 1, url: '' }] }))
     expect(w.find('.approval').exists()).toBe(true)
     expect(w.find('.attachments').exists()).toBe(true)
+  })
+})
+
+// #24536: a turn no model answered shows passages from the knowledge base, and must not look like a model's answer.
+describe('a knowledge lookup', () => {
+  const LEAD = 'The sentence the backend wrote.'
+  const PASSAGES = '**1. docs/redis.md**\n\nRedis listens on its default port.'
+  const lookup = (content: string, type: string) =>
+    msg({ type, content, metadata: { message_type: 'knowledge_lookup', citations: [] } })
+  const renderIn = (locale: 'en' | 'lv', message: ChatMessage) => {
+    const plugin = createI18n({ legacy: false, locale, messages: { en, lv }, missingWarn: false, fallbackWarn: false })
+    return mount(ChatMessageContent, { props: { message }, global: { plugins: [plugin], stubs } }).get('.message-text').text()
+  }
+
+  // What the page holds: `response` while the turn is streamed, `message` after the chat is loaded again.
+  it.each(['response', 'message'])('is labelled as a lookup when it is held as %s', (type) => {
+    const message = lookup(`${LEAD}\n\n${PASSAGES}`, type)
+    expect(getMessageTypeBadge(message, i18n.global.t)).toEqual({
+      label: en.chat.messages.badgeKnowledgeLookup, icon: 'book', type: 'knowledge_lookup',
+    })
+    expect(getSenderIcon('assistant', messageTypeOf(message))).toBe('book')
+    expect(getMessageWrapperClass(message)).toBe('message assistant-message')
+  })
+
+  it.each([['en', en], ['lv', lv]] as const)('says in the language %s that no model is available', (locale, texts) => {
+    const found = renderIn(locale, lookup(`${LEAD}\n\n${PASSAGES}`, 'response'))
+    expect(found).toContain(texts.chat.knowledgeLookup.found)
+    expect(found).toContain('Redis listens on its default port.')
+    expect(found).not.toContain(LEAD)
+
+    const nothing = renderIn(locale, lookup(LEAD, 'response'))
+    expect(nothing).toContain(texts.chat.knowledgeLookup.nothingFound)
+    expect(nothing).not.toContain(LEAD)
+  })
+
+  it('leaves the text and the label of a model answer alone', () => {
+    const answer = msg({ type: 'response', content: `${LEAD}\n\n${PASSAGES}`, metadata: { message_type: 'llm_response' } })
+    expect(renderIn('en', answer)).toContain(LEAD)
+    expect(getMessageTypeBadge(answer, i18n.global.t)).toBeNull()
   })
 })

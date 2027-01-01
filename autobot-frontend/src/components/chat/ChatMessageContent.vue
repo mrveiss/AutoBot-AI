@@ -124,6 +124,7 @@
  * order is unchanged.
  */
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { BaseBadge, saveUrl } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
@@ -138,11 +139,10 @@ import VideoCell from '@/components/artifact-cells/VideoCell.vue'
 import { createEntityAnchorClickHandler } from '@/composables/chat/useEntityAnchors'
 import { formatMessageContent } from '@/composables/chat/useChatMessageFormat'
 import { sanitizeChatHtml } from '@/utils/sanitize'
-import { getContentClass } from '@/composables/chat/useChatMessageView'
+import { getContentClass, shownText } from '@/composables/chat/useChatMessageView'
 import { compactToolOutput, isLongToolOutput, isToolOutputMessage } from '@/utils/compactToolOutput'
 import { messageCitations, proofIsPartial, unprovenValues } from '@/utils/messageCitations'
 import { shownModel } from '@/utils/internalMessage'
-import { lookupText } from '@/utils/knowledgeLookup'
 import type { ChatMessage } from '@/stores/useChatStore'
 
 const props = withDefaults(defineProps<{
@@ -156,13 +156,14 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ 'citation-step': [stepId: string] }>()
 
+const { t } = useI18n()
 const router = useRouter()
 // #9479: entity anchors rendered by the shared formatter navigate in-app.
 const handleContentClick = createEntityAnchorClickHandler(router)
 
 // Sanitised at the sink: all three v-html bindings read this value (#19118, #21771).
 const isToolOutput = computed(() => isToolOutputMessage(props.message))
-const compact = computed(() => (isToolOutput.value ? compactToolOutput(props.message.content) : lookupText(props.message)))
+const compact = computed(() => (isToolOutput.value ? compactToolOutput(props.message.content) : shownText(props.message, t)))
 const isLong = computed(() => isLongToolOutput(compact.value))
 const html = computed(() => sanitizeChatHtml(formatMessageContent(compact.value, props.message.id)))
 const contentClass = computed(() => getContentClass(props.message))

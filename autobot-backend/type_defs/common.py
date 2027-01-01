@@ -124,7 +124,6 @@ class MessageTypes(str, Enum):
     HINT = "hint"  # Helpful hints/suggestions
     WARNING = "warning"  # Warning messages (non-fatal)
     INFO = "info"  # Informational messages
-    KNOWLEDGE_LOOKUP = "knowledge_lookup"  # Matching passages shown because no model answered (#24536)
 
     # Issue #3232: chain-of-thought reasoning-trace events emitted by
     # chat_workflow/cot_events.py. Live-stream-only signals, never persisted.

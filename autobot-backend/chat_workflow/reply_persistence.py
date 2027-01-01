@@ -37,9 +37,9 @@ import uuid
 from typing import Any, Callable, Dict, Iterable, List
 
 from autobot_shared.text_tokens import word_token_list
+from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE
 from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks
 from chat_workflow.tool_call_args import clean_reply_text, drop_marks, mark_tool_calls
-from type_defs.common import MessageTypes
 
 UNKNOWN_MODEL = "unknown"
 RESPOND_TOOL_TYPE = "respond_tool"
@@ -116,7 +116,7 @@ def model_or_unknown(model: Any) -> str:
 
 def is_knowledge_lookup(entry: Dict[str, Any]) -> bool:
     """True for passages shown because no model answered (#24536): no model wrote them, and they carry their sources."""
-    return entry.get("messageType") == MessageTypes.KNOWLEDGE_LOOKUP.value
+    return entry.get("messageType") == KNOWLEDGE_LOOKUP_TYPE
 
 
 def stamp_model(entry: Dict[str, Any], model: Any) -> None:
