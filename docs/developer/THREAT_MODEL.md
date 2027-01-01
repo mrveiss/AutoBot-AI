@@ -17,6 +17,14 @@ trusted to be inside a root.
 known base · `resolve_within_sandbox` (:345) the file-management sandbox ·
 `require_path_string` (:297) type gate before `Path()` / `os.makedirs`.
 
+**Request check:** [`validation_middleware.py`](../../autobot-backend/middleware/validation_middleware.py)
+matches query values and the strings of JSON request bodies against SQL, command and traversal patterns, and caps the body
+size. It is a first filter, not the path validator, and passing it does not make a value safe to use. `_UNSCANNED_FIELDS`
+names fields its patterns are not applied to (method, whole path, key path, patterns skipped). Declared (#24485): secret
+values and connector credential fields that the receiving route stores, encrypted at rest (a service that uses a key may
+also hold it in memory), and password fields that are only hashed or verified. A new entry is a finding unless neither
+the receiving route nor a later reader puts the text into a command, path or URL unquoted.
+
 **Invariants**
 - `validate_path` is never called without an explicit `allowed_roots`. The default `_DEFAULT_ALLOWED_ROOTS` (:34) is `("/opt/autobot",)` — no `/tmp` (#15238): world-writable and shared, so a default including it let an unprivileged local process plant a file for any fallback-taking handler to read back. Prefer `PROJECT_ALLOWED_ROOTS` (:41) — `str(project_root())` — over the default for a request-supplied path scoped to this project.
 - Decode before resolve: `_canonicalize` (:75) runs `_MAX_DECODE_ROUNDS` unquote passes plus NFKC. `realpath` decodes nothing, so a denylist on the raw string is always wrong.

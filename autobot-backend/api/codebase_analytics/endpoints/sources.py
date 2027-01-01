@@ -15,6 +15,7 @@ import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -71,7 +72,7 @@ async def _resolve_token(credential_id: str) -> str | None:
 def _build_clone_url(repo: str, token: str | None) -> str:
     """Build a GitHub clone URL, injecting token if available."""
     if token:
-        return f"https://{token}@github.com/{repo}"
+        return f"https://{quote(token, safe='')}@github.com/{repo}"  # #24485: no character ends the token early
     return f"https://github.com/{repo}"
 
 
