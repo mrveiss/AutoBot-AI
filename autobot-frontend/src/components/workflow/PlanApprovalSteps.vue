@@ -12,22 +12,24 @@
   <div v-if="planWide.length" class="mt-4 flex flex-col gap-2" data-testid="plan-order-warnings">
     <OrderWarnings :warnings="planWide" />
   </div>
-  <div class="approval-steps">
+  <div class="my-4 flex flex-col gap-2">
     <div
       v-for="step in steps"
       :key="step.step_id"
-      class="approval-step"
-      :class="{ 'high-risk': step.risk_tier === 'high' || step.risk_tier === 'critical' }"
+      class="rounded-lg border-s-[3px] bg-autobot-bg-tertiary p-3"
+      :class="isHighRisk(step) ? 'border-s-autobot-error' : 'border-s-autobot-border'"
       role="group"
       :aria-labelledby="`${uid}-${step.step_id}`"
       :aria-describedby="ofStep(step.step_id).length ? `${uid}-${step.step_id}-warnings` : undefined"
     >
-      <div class="step-header">
-        <span :id="`${uid}-${step.step_id}`" class="step-description">{{ step.description }}</span>
+      <div class="mb-2 flex items-center justify-between">
+        <span :id="`${uid}-${step.step_id}`" class="text-sm text-autobot-text-primary">{{ step.description }}</span>
         <RiskBadge v-if="step.risk_tier" :tier="step.risk_tier" :label="t(`common.riskTier.${step.risk_tier}`)" />
         <BaseBadge v-else size="sm" :label="step.risk_level" />
       </div>
-      <code class="step-command">{{ step.command }}</code>
+      <code
+        class="block overflow-x-auto rounded bg-autobot-bg-primary p-2 font-mono text-xs text-autobot-text-secondary"
+      >{{ step.command }}</code>
       <div v-if="ofStep(step.step_id).length" :id="`${uid}-${step.step_id}-warnings`" class="mt-2 flex flex-col gap-2">
         <OrderWarnings :warnings="ofStep(step.step_id)" />
       </div>
@@ -46,49 +48,9 @@ const props = defineProps<{ steps: AutomationWorkflowStep[]; warnings?: OrderWar
 const { t } = useI18n()
 const uid = useId()
 
+const isHighRisk = (step: AutomationWorkflowStep): boolean => step.risk_tier === 'high' || step.risk_tier === 'critical'
+
 const ofStep = (stepId: string): OrderWarning[] => (props.warnings ?? []).filter((w) => w.step_id === stepId)
 /** Warnings about no listed step, among them one that names a step the plan does not show. */
 const planWide = computed(() => (props.warnings ?? []).filter((w) => !props.steps.some((s) => s.step_id === w.step_id)))
 </script>
-
-<style scoped>
-.approval-steps {
-  margin: var(--spacing-4) var(--spacing-0);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-}
-
-.approval-step {
-  padding: var(--spacing-3);
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
-  border-left: 3px solid var(--border-default);
-}
-
-.approval-step.high-risk {
-  border-left-color: var(--color-error);
-}
-
-.step-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-2);
-}
-
-.step-description {
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-}
-
-.step-command {
-  display: block;
-  padding: var(--spacing-2);
-  background: var(--bg-primary);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  overflow-x: auto;
-}
-</style>
