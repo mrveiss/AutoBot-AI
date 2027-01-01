@@ -36,7 +36,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import ModuleType
 
-from autobot_shared.api_routing.mount_graph import APP_ROOT, ModuleScan, build_graph
+from autobot_shared.api_routing.mount_graph import APP_ROOT, ModuleScan, MountGraph, build_graph
 from tools.lint._parse_cache import parse
 
 #: The router variables whose route decorators the gate reads (``ROUTE_DECORATOR_RE``); ``app`` has no mount.
@@ -96,12 +96,12 @@ class _Walk:
             self.descend(child, f"{mount}{own}", chain | {child})
 
 
-def canonical_edges(backend_dir: Path) -> tuple[set[str], list[tuple[str, str, str]]]:
-    """``(defined router keys, (parent, child, prefix) per mount)``, re-exports followed to the definition."""
+def canonical_edges(backend_dir: Path) -> tuple[MountGraph, list[tuple[str, str, str]]]:
+    """``(graph, (parent, child, prefix) per mount)``, each end's re-exports followed to the definition."""
     graph = build_graph(backend_dir, skip_tests=True)
     canon = _Canon(backend_dir, set(graph.routers))
     edges = [(canon(edge.parent), canon(edge.child), edge.prefix or "") for edge in graph.edges]
-    return set(graph.routers), edges
+    return graph, edges
 
 
 def app_mounts(backend_dir: Path, routing: ModuleType) -> dict[Path, list[str]]:

@@ -9,18 +9,24 @@ answered on two addresses. The duplicate-route guard (#16908) cannot see that: t
 
 Read from source through ``mount_graph``. A mount counts only when its parent is itself reachable from the
 app root, so an aggregating router that nothing mounts is not a second mount. A router below a doubled
-parent is not listed: the parent is the defect. What ``mount_graph`` cannot resolve fails the reach test.
+parent is not listed: the parent is the defect.
+
+A mount the count cannot pair with its twin fails ``test_every_mount_was_read_24382``, for both programs: a
+reference ``mount_graph`` could not resolve, a runtime-computed target outside ``app_factory``'s registry
+loop, or a router with no definition found. ``router_mount_parity_test`` checks the first two for the
+backend only.
 """
 
 from __future__ import annotations
 
 import functools
+from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._unconnected_app_mounts import canonical_edges
 
-from autobot_shared.api_routing.mount_graph import APP_ROOT
+from autobot_shared.api_routing.mount_graph import APP_ROOT, MountGraph
 
 _BACKEND = "autobot-backend"
 _SLM = "autobot-slm-backend"
@@ -65,8 +71,15 @@ def mounts_per_router(edges: list[tuple[str, str, str]]) -> dict[str, int]:
     return counts
 
 
+def unread_mounts(graph: MountGraph, edges: list[tuple[str, str, str]]) -> list[str]:
+    """Every mount the count cannot pair with its twin, as the module docstring lists them."""
+    stray = [f"{site} runtime-computed target" for site in graph.dynamic if not site.startswith("app_factory:")]
+    undefined = {f"{child} has no definition" for _parent, child, _prefix in edges if child not in graph.routers}
+    return sorted([*graph.unresolved, *stray, *undefined])
+
+
 @functools.lru_cache(maxsize=2)
-def _read(app: str) -> tuple[set[str], list[tuple[str, str, str]]]:
+def _read(app: str) -> tuple[MountGraph, list[tuple[str, str, str]]]:
     return canonical_edges(repo_root() / app)
 
 
@@ -88,10 +101,9 @@ def test_the_known_list_only_holds_what_is_still_doubled_24382(app: str) -> None
 
 @pytest.mark.parametrize("app", [_BACKEND, _SLM])
 def test_every_mount_was_read_24382(app: str) -> None:
-    """An unresolved child is a mount the count cannot pair with its twin."""
-    defined, edges = _read(app)
-    unread = sorted({child for _parent, child, _prefix in edges if child not in defined})
-    assert not unread, f"{app}: mounts of a router with no definition found: {unread}"
+    graph, edges = _read(app)
+    unread = unread_mounts(graph, edges)
+    assert not unread, f"{app}: mounts that were not read: {unread}"
     assert sum(mounts_per_router(edges).values()) >= _FLOORS[app]
 
 
@@ -103,3 +115,10 @@ def test_a_nested_and_a_registry_mount_are_two_24382() -> None:
 def test_an_unmounted_aggregate_is_not_a_second_mount_24382() -> None:
     edges = [(APP_ROOT, "c", ""), ("never_mounted", "c", "")]
     assert mounts_per_router(edges) == {"c": 1}
+
+
+def test_an_unresolvable_mount_is_reported_24382(tmp_path: Path) -> None:
+    planted = "app.include_router(make_router())\nfor entry in ENTRIES:\n    app.include_router(entry)\n"
+    (tmp_path / "main.py").write_text(planted, encoding="utf-8")
+    unread = unread_mounts(*canonical_edges(tmp_path))
+    assert [line.split(" ")[0] for line in unread] == ["main:1", "main:3"], unread
