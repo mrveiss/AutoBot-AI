@@ -19,7 +19,21 @@ from sqlalchemy import or_
 
 from models.approval import Approval, ApprovalSource
 
-ADMIN_ONLY_SOURCES: frozenset[str] = frozenset({ApprovalSource.AUTORESEARCH.value})
+ADMIN_ONLY_SOURCES: frozenset[str] = frozenset(
+    {ApprovalSource.AUTORESEARCH.value, ApprovalSource.SKILL_GOVERNANCE.value}
+)
+
+#: Sources whose rows the system files, for a run or a governance check. Nobody is there to revise one:
+#: sent back for revision it would wait for a resubmit that never comes, so it is approved or rejected.
+NO_REVISION_SOURCES: frozenset[str] = frozenset(
+    {ApprovalSource.AUTORESEARCH.value, ApprovalSource.SKILL_GOVERNANCE.value}
+)
+
+
+def refuse_revision_without_reviser(source: str | None) -> None:
+    """Raise ``ValueError`` when nobody could revise and resubmit an approval of *source*."""
+    if source in NO_REVISION_SOURCES:
+        raise ValueError(f"an approval of source {source!r} cannot be sent back for revision: nobody revises it")
 
 
 def is_admin_only_source(source: str | None) -> bool:

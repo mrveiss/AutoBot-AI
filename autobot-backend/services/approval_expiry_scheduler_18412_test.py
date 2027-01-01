@@ -108,6 +108,7 @@ async def test_background_workers_starts_it(monkeypatch):
     ):
         monkeypatch.setattr(bw, name, lambda app: asyncio.sleep(0))
     monkeypatch.setattr(bw, "wire_llm_service", lambda app: None)
+    monkeypatch.setattr(bw, "copy_skill_approvals_into_record", AsyncMock())
     backfilled = []
     monkeypatch.setattr("initialization.code_graph_backfill.start_code_graph_backfill", backfilled.append)
     ivfpq_started = []

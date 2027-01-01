@@ -211,3 +211,25 @@ async def test_the_global_event_of_an_admin_only_row_says_only_that_it_moved(mon
 def test_the_model_declares_the_five_nullable_columns():
     for name in ("source", "risk_tier", "expires_at", "payload_hash", "resume_ref", "owner_user"):
         assert Approval.__table__.c[name].nullable is True
+
+
+@pytest.mark.parametrize("source", ["autoresearch", "skill_governance"])
+async def test_a_row_nobody_can_revise_is_not_sent_back_for_revision(source, monkeypatch):
+    transition = AsyncMock()
+    monkeypatch.setattr(ApprovalGateService, "_transition", transition)
+    service = ApprovalGateService(_session(Approval(source=source, status="pending")))
+
+    with pytest.raises(ValueError, match="revision"):
+        await service.request_revision(uuid.uuid4(), "root", author_type="human")
+
+    transition.assert_not_awaited()
+
+
+async def test_a_row_with_a_requester_is_still_sent_back_for_revision(monkeypatch):
+    transition = AsyncMock()
+    monkeypatch.setattr(ApprovalGateService, "_transition", transition)
+    service = ApprovalGateService(_session(Approval(source="agent_tool", status="pending")))
+
+    await service.request_revision(uuid.uuid4(), "root", author_type="human")
+
+    transition.assert_awaited_once()

@@ -50,7 +50,6 @@ ROOMS: dict[str, str] = {
     "autobot-backend/services/command_execution_queue.py": "terminal command, Redis",
     "autobot-backend/services/knowledge/autonomous_loop.py": "search tuning variant, memory and Redis",
     "autobot-backend/services/workflow_automation/executor.py": "workflow plan, in process memory",
-    "autobot-backend/skills/governance.py": "skill governance, skills database and a channel",
 }
 #: Matched by a shape above, and not a place that waits for an approval.
 NOT_ROOMS: dict[str, str] = {

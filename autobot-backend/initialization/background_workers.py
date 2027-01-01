@@ -127,6 +127,7 @@ async def start_background_workers(app: FastAPI) -> None:
 
     await start_conversation_file_cleanup_scheduler(app)
     await adopt_chat_shares()
+    await copy_skill_approvals_into_record()
     from initialization.code_graph_backfill import start_code_graph_backfill
 
     start_code_graph_backfill(app)  # #21010: refill the per-source graph
@@ -147,6 +148,19 @@ async def adopt_chat_shares() -> None:
         await adopt_redis_shares(await get_redis_client(async_client=True, database="main"))
     except Exception:
         logger.exception("Chat share adoption deferred to first use; old Redis-only shares keep their TTL until then")
+
+
+async def copy_skill_approvals_into_record() -> None:
+    """Copy older pending skill approvals into the approval record (#13421).
+
+    Non-fatal, and safe to repeat: a row that could not be copied is tried again at the next start.
+    """
+    try:
+        from skills.approval_rows import copy_pending_skill_approvals
+
+        await copy_pending_skill_approvals()
+    except Exception:
+        logger.exception("Pending skill approvals were not copied into the approval record; tried again next start")
 
 
 async def start_schedule_reconciler(app: FastAPI) -> None:

@@ -40,7 +40,11 @@ from services.approval_lifecycle import (
     reopen_approval_for_review,
 )
 from services.approval_record_fields import record_fields, stored_form
-from services.approval_source_policy import is_admin_only_source, open_to_non_admins_clause
+from services.approval_source_policy import (
+    is_admin_only_source,
+    open_to_non_admins_clause,
+    refuse_revision_without_reviser,
+)
 
 logger = get_logger(__name__)
 SYSTEM_OF_RECORD = system_of_record("approval")
@@ -174,6 +178,7 @@ class ApprovalGateService:
         author_type: str,
     ) -> Approval:
         """Request revision on a pending approval gate."""
+        refuse_revision_without_reviser((await self._get_or_raise(approval_id)).source)
         return await self._transition(
             approval_id,
             ApprovalStatus.REVISION_REQUESTED,

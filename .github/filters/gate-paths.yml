@@ -44,6 +44,11 @@ migrations:
   - 'autobot-backend/services/approval_lifecycle.py' # #17043
   # #22827: `from services import approval_execution` (test_workflow_step_approval_20917, test_approval_inbox_query_13421)
   - 'autobot-backend/services/approval_execution.py'
+  # #13421: test_skill_approval_rows_13421 runs the skills modules against the migrated schema
+  - 'autobot-backend/skills/approval_rows.py'
+  - 'autobot-backend/skills/db.py'
+  - 'autobot-backend/skills/governance.py'
+  - 'autobot-backend/skills/models.py'
   # #17219: the audit-chain test imports the chain, its writer, the row builder, the model and the verifier
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
