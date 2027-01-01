@@ -50,7 +50,7 @@ const formatTimestamp = createDateFormatter({ kind: 'time' })
       <div v-if="metrics" class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.fleetMetricsCard.updatedValue0', { value0: formatTimestamp(metrics.timestamp) }) }}</div>
     </div>
 
-    <div v-if="loading" class="flex items-center justify-center py-8">
+    <div v-if="loading && !metrics" class="flex items-center justify-center py-8">
       <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
     </div>
 

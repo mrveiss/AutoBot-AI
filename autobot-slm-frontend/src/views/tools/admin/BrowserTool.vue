@@ -330,7 +330,7 @@ onMounted(() => {
       <!-- Browser Viewport -->
       <div class="flex-1 bg-autobot-bg-tertiary overflow-auto flex items-center justify-center">
         <div v-if="loading && !screenshot" class="text-center">
-          <BaseSpinner size="lg" class="text-white" />
+          <BaseSpinner size="lg" class="text-autobot-primary" />
           <p class="mt-4 text-autobot-text-tertiary">{{ $t('tools.admin.browserTool.loading') }}</p>
         </div>
 

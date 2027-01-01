@@ -85,7 +85,7 @@ function getSortIcon(key: SortKey): string {
       <p class="text-sm text-autobot-text-tertiary mt-1">{{ $t('monitoring.nodeMetricsGrid.clickColumnHeadersTo') }}</p>
     </div>
 
-    <div v-if="loading" class="flex items-center justify-center py-12">
+    <div v-if="loading && !nodes?.length" class="flex items-center justify-center py-12">
       <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
     </div>
 

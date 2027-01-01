@@ -117,7 +117,7 @@ function complianceColor(): string {
         <button
           @click="poller.start('')"
           :disabled="loading"
-          class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary rounded-sm transition-colors"
+          class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary rounded-sm transition-colors flex"
           :aria-label="$t('performanceView.refreshPerformanceData')"
         >
           <Icon name="refresh" size="sm" :spin="loading" />
