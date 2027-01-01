@@ -275,7 +275,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/performance_benchmarks_test.py": 661,
     "autobot-backend/phase_progression_manager.py": 850,  # #17089: dedup threshold
     "autobot-backend/planner/planner.py": 877,
-    "autobot-backend/plugin_manager.py": 654,
     "autobot-backend/project_state_manager.py": 998,
     "autobot-backend/prompt_manager.py": 1451,
     "autobot-backend/protocols/agent_communication.py": 645,

@@ -74,6 +74,8 @@ autobot-backend/api/mcp_external_servers.py::update_external_server::HTTPExcepti
 autobot-backend/api/memory.py::create_entity::HTTPException::e28c5f59
 autobot-backend/api/openai_compat.py::_select_provider_or_503::HTTPException::f198836b
 autobot-backend/api/personality.py::delete_profile::HTTPException::b7f90d4c
+autobot-backend/api/plugins.py::approve_plugin_capabilities::HTTPException::df251880
+autobot-backend/api/plugins.py::update_plugin_config::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_persist::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_pinned_connector::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::9205ea50
@@ -140,8 +142,6 @@ autobot-backend/orchestration/orchestrator_legacy_api.py::_DeprecatedRequestMixi
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.execute_coordinated_workflow::return-dict::760f6653
 autobot-backend/orchestration/workflow_executor.py::LegacyWorkflowExecutor.request_plan_approval::return-dict::0cf7275c
 autobot-backend/orchestrator.py::Orchestrator.run_workflow::return-dict::760f6653
-autobot-backend/plugin_manager.py::approve_plugin_capabilities::HTTPException::df251880
-autobot-backend/plugin_manager.py::update_plugin_config::HTTPException::f198836b
 autobot-backend/prompt_manager.py::PromptManager._scan_for_injection::return-dict::760f6653
 autobot-backend/security/domain_security.py::DomainSecurityManager._validate_network_access::return-dict::484531c6
 autobot-backend/security/input_validator.py::WebResearchInputValidator.sanitize_web_content::return-dict::5ba93aef

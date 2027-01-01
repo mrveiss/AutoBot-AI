@@ -551,6 +551,7 @@ route:autobot-backend/api/overseer_handlers.py:GET /status/{session_id}	#10603
 route:autobot-backend/api/overseer_handlers.py:POST /query/{session_id}	#10603
 route:autobot-backend/api/phases.py:POST /validation/run	#10603
 route:autobot-backend/api/playwright.py:POST /automation/quick-test	#10603
+route:autobot-backend/api/plugins.py:GET /plugins/{plugin_name}/env-status	#10603
 route:autobot-backend/api/project_state.py:POST /phase/{phase_id}/activate	#10603
 route:autobot-backend/api/prompts.py:POST /cache/clear	#10603
 route:autobot-backend/api/redis_mcp/router.py:POST /mcp/call	#10603
@@ -715,7 +716,6 @@ route:autobot-backend/llc/api/work_items.py:GET /{work_item_id}/attachments/{att
 route:autobot-backend/llc/api/work_items.py:GET /{work_item_id}/attachments/{attachment_id}/text	#10603
 route:autobot-backend/llc/deps.py:GET /	#10603
 route:autobot-backend/llc/deps.py:POST /	#10603
-route:autobot-backend/plugin_manager.py:GET /plugins/{plugin_name}/env-status	#10603
 route:autobot-backend/routers/code_completion.py:GET /context/{context_id}	#10603
 route:autobot-backend/routers/code_completion.py:GET /patterns/{category}	#10603
 route:autobot-backend/routers/code_completion.py:POST /context/analyze	#10603

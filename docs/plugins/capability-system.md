@@ -367,7 +367,7 @@ No breaking changes for existing plugins — they continue to load, but will fai
 
 ## API Reference
 
-See `/autobot-backend/plugin_manager.py` for full endpoint documentation:
+See `/autobot-backend/api/plugins.py` for full endpoint documentation:
 
 - `GET /plugins/{name}/capabilities` - View capability requirements and approval status
 - `POST /plugins/{name}/approve-capabilities` - Approve capabilities for a plugin
