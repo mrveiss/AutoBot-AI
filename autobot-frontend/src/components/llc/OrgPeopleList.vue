@@ -447,7 +447,7 @@ function groupLabel(group: OrgPeopleGroup): string {
                  neither kind ever renders this button — asserted directly by
                  the People-list contact-edit tests. -->
             <button
-              v-if="!isEditingContact(person) && person.kind === 'contact'"
+              v-if="!isEditingContact(person) && person.kind === 'contact' && !person.editHidden"
               type="button"
               class="shrink-0 rounded border border-autobot-border px-2 py-1 text-xs text-autobot-text-muted hover:text-autobot-text-primary disabled:opacity-50"
               :data-testid="`org-person-edit-${person.key}`"
@@ -471,7 +471,7 @@ function groupLabel(group: OrgPeopleGroup): string {
                  steps, because a contact deleted by mis-click cannot be undone
                  from this screen. -->
             <button
-              v-if="canDeleteContacts && !isEditingContact(person) && person.kind === 'contact' && confirmingDeleteKey !== person.key"
+              v-if="canDeleteContacts && !person.editHidden && !isEditingContact(person) && person.kind === 'contact' && confirmingDeleteKey !== person.key"
               type="button"
               class="shrink-0 rounded border border-autobot-border px-2 py-1 text-xs text-autobot-text-muted hover:text-autobot-text-primary"
               :data-testid="`org-person-delete-${person.key}`"

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -135,7 +135,7 @@ async def authority_set(session: AsyncSession, company_id: uuid.UUID, subject: H
 
 
 class CardAccess:
-    """Decisions for one actor in one company, so a list of cards walks each creator once."""
+    """Decisions for one actor in one company: a list of cards walks each creator and asks each project once."""
 
     def __init__(self, company_id: uuid.UUID, actor_user_id: Optional[uuid.UUID], *, platform_admin: bool) -> None:
         self._company_id = company_id
@@ -143,6 +143,7 @@ class CardAccess:
         self._platform_admin = platform_admin
         self._role: Optional[str] = None
         self._authority: Dict[Holder, Dict[Holder, int]] = {}
+        self._grants: Dict[Tuple[Optional[uuid.UUID], str], bool] = {}
 
     async def decide(self, session: AsyncSession, card: CardRef) -> EditDecision:
         if card.company_id != self._company_id:
@@ -170,8 +171,10 @@ class CardAccess:
         depth = self._authority[card.created_by].get(actor)
         if depth is not None:
             return EditDecision(True, f"manager_depth_{depth}")
-        capability = f"{card.entity_type}.write"
-        if await holds_capability(session, self._company_id, actor, card.project_id, capability):
+        asked = (card.project_id, f"{card.entity_type}.write")
+        if asked not in self._grants:
+            self._grants[asked] = await holds_capability(session, self._company_id, actor, *asked)
+        if self._grants[asked]:
             return EditDecision(True, "project_grant")
         return EditDecision(False, "no_right")
 

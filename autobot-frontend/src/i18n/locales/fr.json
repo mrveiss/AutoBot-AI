@@ -5072,6 +5072,7 @@
       "deleteError": "Échec de la suppression du projet.",
       "archiveToDeleteHint": "Archiver pour permettre la suppression",
       "deleteNeedsArchive": "Archivez le projet avant de le supprimer.",
+      "ownerAdminOnly": "Seul un propriétaire ou un administrateur de l’entreprise peut archiver, restaurer ou supprimer un projet, ou changer son statut.",
       "deleteForbidden": "Vous n'avez pas l'autorisation de supprimer ce projet.",
       "edit": "Modifier",
       "editTitle": "Modifier le projet",

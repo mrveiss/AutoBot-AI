@@ -166,8 +166,26 @@ class ProjectGrantService(LLCServiceBase):
         await session.flush()
         await self._record(session, grant, ActivityEventType.PROJECT_GRANT_REVOKED, actor_user_id)
 
+    async def end_all_of(
+        self, session: AsyncSession, company_id: uuid.UUID, holder: Holder, *, actor_user_id: object
+    ) -> None:
+        """Revoke every active grant *holder* has in the company: leaving ends them, rejoining restores none.
+
+        The caller has authorised the removal.
+        """
+        stmt = select(LLCProjectGrant).where(
+            LLCProjectGrant.company_id == company_id,
+            LLCProjectGrant.holder_type == holder.type,
+            _holder_column(holder.type) == holder.id,
+            LLCProjectGrant.revoked_at.is_(None),
+        )
+        for grant in (await session.execute(stmt)).scalars().all():
+            grant.revoked_at = datetime.now(timezone.utc)
+            await session.flush()
+            await self._record(session, grant, ActivityEventType.PROJECT_GRANT_REVOKED, actor_user_id)
+
     async def _record(
-        self, session: AsyncSession, grant: LLCProjectGrant, event: ActivityEventType, actor_user_id: uuid.UUID
+        self, session: AsyncSession, grant: LLCProjectGrant, event: ActivityEventType, actor_user_id: object
     ) -> None:
         detail = {"holder": f"{grant.holder_type}:{grant.holder_id}", "capability": grant.capability}
         issued = event is ActivityEventType.PROJECT_GRANT_ISSUED

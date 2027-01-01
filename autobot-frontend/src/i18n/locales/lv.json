@@ -4437,6 +4437,7 @@
       "deleteError": "Neizdevās dzēst projektu.",
       "archiveToDeleteHint": "Arhivējiet, lai varētu dzēst",
       "deleteNeedsArchive": "Arhivējiet projektu pirms tā dzēšanas.",
+      "ownerAdminOnly": "Projektu arhivēt, atjaunot, dzēst vai mainīt tā statusu var tikai uzņēmuma īpašnieks vai administrators.",
       "deleteForbidden": "Jums nav atļaujas dzēst šo projektu.",
       "edit": "Rediģēt",
       "editTitle": "Rediģēt projektu",

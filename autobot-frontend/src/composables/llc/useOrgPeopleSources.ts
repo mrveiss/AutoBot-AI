@@ -63,7 +63,7 @@ export function useOrgPeopleSources(deps: OrgPeopleSourcesDeps) {
   // out of the remount), so the cache is only valid for this id.
   let ownerCompanyId = ''
 
-  function applyContacts(result: PromiseSettledResult<PlanResponse<typeof INVOLVED, 'get'>>): void {
+  function applyContacts(result: PromiseSettledResult<PlanResponse<typeof INVOLVED, 'get'>>, cid: string): void {
     if (result.status === 'rejected') {
       // A failed fetch must never be reported as "this company has no people".
       // Absence of data and absence of an answer are different claims (#14064).
@@ -78,7 +78,7 @@ export function useOrgPeopleSources(deps: OrgPeopleSourcesDeps) {
     const body = result.value
     const withRole: ContactSource[] = Array.isArray(body?.with_role) ? body.with_role : []
     const unassigned: ContactSource[] = Array.isArray(body?.unassigned) ? body.unassigned : []
-    contacts.value = [...withRole, ...unassigned]
+    contacts.value = [...withRole, ...unassigned].map((c) => (c.company_id && c.company_id !== cid ? { ...c, otherCompany: true } : c))
     unassignedContactIds.value = new Set(unassigned.map((c) => c.id))
     contactsFailed.value = false
   }
@@ -102,7 +102,7 @@ export function useOrgPeopleSources(deps: OrgPeopleSourcesDeps) {
     ])
     // A switched company owns the state now; its answer is not this one's.
     if (deps.companyId() && cid !== deps.companyId()) return
-    applyContacts(contactsResult)
+    applyContacts(contactsResult, cid)
     applyTeams(teamsResult)
     teamsAttempted.value = true
     // Only a complete answer is cached; a partial one retries on re-entry.

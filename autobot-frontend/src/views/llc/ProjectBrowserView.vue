@@ -124,58 +124,13 @@
         </div>
 
         <!-- GH#11129 P2: lifecycle actions -->
-        <div class="card-lifecycle-actions">
-          <!-- #17681: PATCH /api/llc/projects/{id} has always worked and
-               nothing called it, so projects were write-once at creation.
-               Not gated on lifecycle_state: renaming a project is not a
-               lifecycle operation, and an archived project with a wrong name
-               is exactly the one you need to fix. -->
-          <BaseButton
-            variant="secondary"
-            size="sm"
-            @click="openEdit(p)"
-          >
-            {{ t('llcBrowser.projects.edit') }}
-          </BaseButton>
-          <BaseButton
-            v-if="p.lifecycle_state === 'active' || !p.lifecycle_state"
-            variant="secondary"
-            size="sm"
-            :loading="archivingProject === p.id"
-            :disabled="archivingProject === p.id"
-            @click="archiveProject(p)"
-          >
-            {{ t('llcBrowser.projects.archive') }}
-          </BaseButton>
-          <!-- #17683: the archive-before-delete rule was expressed only by the
-               Delete button's absence, which reads as a broken page rather
-               than as a precondition. -->
-          <span
-            v-if="p.lifecycle_state === 'active' || !p.lifecycle_state"
-            class="field-label-hint"
-          >{{ t('llcBrowser.projects.archiveToDeleteHint') }}</span>
-          <template v-if="p.lifecycle_state === 'archived' || p.lifecycle_state === 'pending_disposal'">
-            <BaseButton
-              variant="secondary"
-              size="sm"
-              :loading="restoringProject === p.id"
-              :disabled="restoringProject === p.id"
-              @click="restoreProject(p)"
-            >
-              {{ t('llcBrowser.projects.restore') }}
-            </BaseButton>
-            <BaseButton
-              variant="secondary"
-              size="sm"
-              :loading="deletingProject === p.id"
-              :disabled="deletingProject === p.id"
-              @click="deleteProject(p)"
-            >
-              {{ t('llcBrowser.projects.delete') }}
-            </BaseButton>
-          </template>
-          <BaseAlert v-if="lifecycleError[p.id]" variant="error" :message="lifecycleError[p.id]" class="browser-error" dismissible :dismiss-label="t('common.dismiss')" />
-        </div>
+        <ProjectLifecycleActions
+          :project="p"
+          :can-manage="viewerCanManage"
+          :standing-known="standingKnown"
+          @edit="openEdit(p)"
+          @changed="loadProjects"
+        />
 
         <!-- GH#11271: findings proposal queue -->
         <div v-if="p.code_source_id" class="card-findings">
@@ -321,11 +276,20 @@
           </label>
           <!-- A select, not a text field: the API accepts only the values of
                `ProjectWorkStatus` and answers 422 to anything else (#17694). -->
-          <select id="edit-project-status" v-model="editForm.status" class="create-textarea">
+          <select
+            id="edit-project-status"
+            v-model="editForm.status"
+            class="create-textarea"
+            :disabled="statusBlocked"
+            :aria-describedby="statusBlocked ? 'edit-project-status-reason' : undefined"
+          >
             <option v-for="value in PROJECT_STATUSES" :key="value" :value="value">
               {{ t(`llcBrowser.projects.status.${value}`) }}
             </option>
           </select>
+          <span v-if="statusBlocked" id="edit-project-status-reason" class="field-label-hint">
+            {{ t('llcBrowser.projects.ownerAdminOnly') }}
+          </span>
         </div>
         <div class="create-field">
           <label class="create-label" for="edit-project-target-date">
@@ -434,6 +398,8 @@ import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcru
 import Sparkline from '@/components/llc/Sparkline.vue'
 import { BaseAlert, BaseButton, BaseInput, BaseModal, ownValue } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
+import ProjectLifecycleActions from '@/components/llc/ProjectLifecycleActions.vue'
+import { useCompanyMembers } from '@/composables/llc/useCompanyMembers'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
 
 // GH#11271: finding proposal returned from the API.
@@ -504,6 +470,9 @@ const { t } = useI18n()
 
 const companyId = computed(() => route.params.companyId as string)
 const programId = computed(() => route.params.programId as string)
+// #15765: status, archive, restore and delete need an owner or admin; the members response says who.
+const { viewerCanManage, standingKnown, load: loadViewerStanding } = useCompanyMembers(api, () => companyId.value)
+const statusBlocked = computed(() => standingKnown.value && !viewerCanManage.value)
 const projects = ref<ProjectResponse[]>([])
 const loading = ref(false)
 const loadError = ref(false)
@@ -575,13 +544,6 @@ const repoFieldError = computed(() => {
 })
 // per-project error messages (keyed by project id)
 const repoError = ref<Record<string, string>>({})
-
-// GH#11129 P2: lifecycle action state
-const archivingProject = ref<string | null>(null)
-const restoringProject = ref<string | null>(null)
-const deletingProject = ref<string | null>(null)
-// per-project lifecycle error messages (keyed by project id)
-const lifecycleError = ref<Record<string, string>>({})
 
 // GH#11271: findings proposal queue state (keyed by project id)
 const proposals = ref<Record<string, FindingProposal[]>>({})
@@ -767,10 +729,9 @@ async function saveProject(): Promise<void> {
     // message says "not found" rather than implying a permission verdict it
     // cannot distinguish.
     const status = (err as { status?: number })?.status
-    editError.value =
-      status === 404
-        ? t('llcBrowser.projects.editNotFound')
-        : t('llcBrowser.projects.editError')
+    if (status === 403) editError.value = t('llcBrowser.projects.ownerAdminOnly')
+    else if (status === 404) editError.value = t('llcBrowser.projects.editNotFound')
+    else editError.value = t('llcBrowser.projects.editError')
   } finally {
     saving.value = false
   }
@@ -887,60 +848,6 @@ async function syncRepo(project: ProjectResponse): Promise<void> {
   }
 }
 
-// GH#11129 P2: lifecycle actions -------------------------------------------
-
-async function archiveProject(project: ProjectResponse): Promise<void> {
-  archivingProject.value = project.id
-  lifecycleError.value = { ...lifecycleError.value, [project.id]: '' }
-  try {
-    await api.post(`/api/llc/projects/${project.id}/archive`)
-    await loadProjects()
-  } catch (err) {
-    logger.error('Failed to archive project', err)
-    lifecycleError.value = { ...lifecycleError.value, [project.id]: t('llcBrowser.projects.archiveError') }
-  } finally {
-    archivingProject.value = null
-  }
-}
-
-async function restoreProject(project: ProjectResponse): Promise<void> {
-  restoringProject.value = project.id
-  lifecycleError.value = { ...lifecycleError.value, [project.id]: '' }
-  try {
-    await api.post(`/api/llc/projects/${project.id}/restore`)
-    await loadProjects()
-  } catch (err) {
-    logger.error('Failed to restore project', err)
-    lifecycleError.value = { ...lifecycleError.value, [project.id]: t('llcBrowser.projects.restoreError') }
-  } finally {
-    restoringProject.value = null
-  }
-}
-
-async function deleteProject(project: ProjectResponse): Promise<void> {
-  if (!window.confirm(t('llcBrowser.projects.confirmDelete'))) return
-  deletingProject.value = project.id
-  lifecycleError.value = { ...lifecycleError.value, [project.id]: '' }
-  try {
-    await api.post(`/api/llc/projects/${project.id}/dispose`)
-    await loadProjects()
-  } catch (err) {
-    logger.error('Failed to delete project', err)
-    // #17683: the backend refuses a non-archived project with a 409 carrying
-    // an actionable reason, and every failure used to collapse to one string,
-    // so a lifecycle violation, a permission refusal and a network fault read
-    // identically. Mapped to localised messages rather than echoing the
-    // backend's own text, which is not translated.
-    const status = (err as { status?: number })?.status
-    let msg = t('llcBrowser.projects.deleteError')
-    if (status === 409) msg = t('llcBrowser.projects.deleteNeedsArchive')
-    else if (status === 403) msg = t('llcBrowser.projects.deleteForbidden')
-    lifecycleError.value = { ...lifecycleError.value, [project.id]: msg }
-  } finally {
-    deletingProject.value = null
-  }
-}
-
 // GH#11271: findings proposal queue actions ---------------------------------
 
 async function loadProposals(projectId: string): Promise<void> {
@@ -1011,7 +918,7 @@ async function loadFindingsPolicy(): Promise<void> {
 }
 
 onMounted(async () => {
-  await Promise.all([loadProjects(), loadFindingsPolicy()])
+  await Promise.all([loadProjects(), loadFindingsPolicy(), loadViewerStanding()])
 })
 </script>
 

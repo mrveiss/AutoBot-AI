@@ -246,3 +246,17 @@ describe('useOrgPeopleSources (#21469)', () => {
     })
   })
 })
+
+describe("another company's contact (#15765)", () => {
+  it('is marked as one, and this company\'s own is not', async () => {
+    const own = { ...contact, id: 'own', company_id: current }
+    const other = { ...contact, id: 'other', company_id: 'another-company' }
+    get.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/involved') ? { with_role: [own, other], unassigned: [] } : { teams: [] }),
+    )
+    const s = setup()
+    await s.load()
+
+    expect(s.contacts.value).toEqual([own, { ...other, otherCompany: true }])
+  })
+})

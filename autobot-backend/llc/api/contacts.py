@@ -38,15 +38,17 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.user_management.dependencies import get_current_user, require_org_context
 from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.http_refusal import http_refusal
 from autobot_shared.singleton_factory import lazy_singleton
-from llc.deps import SESSION_DEP, assert_company_access, load_owned_project
+from llc.deps import SESSION_DEP, assert_company_access
 from user_management.services import TenantContext
 
+from ..models.sprint import LLCProject
 from ..services.authz import GRANTING_ROLES, NotAuthorisedError, membership_role
 from ..services.card_authz import CardAccess, CardEditRefused, CardRef, is_creator, lock_card_rights, may_edit_card
 from ..services.contact import ContactService
@@ -176,8 +178,9 @@ async def _require_filing_right(
     """A new card may go into a project for an owner, an admin or a holder of that project's contact grant."""
     actor = actor_id(current_user)
     await lock_card_rights(session, company_id, actor)
-    project = await load_owned_project(project_id, session, ctx)
-    if project.company_id != company_id:
+    # By the company in the path, not the caller's own organisation: a platform admin files anywhere.
+    in_company = select(LLCProject.id).where(LLCProject.id == project_id, LLCProject.company_id == company_id)
+    if (await session.execute(in_company)).first() is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
     if ctx.is_platform_admin or await membership_role(session, company_id, actor, for_update=False) in GRANTING_ROLES:
         return

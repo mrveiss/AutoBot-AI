@@ -259,3 +259,51 @@ describe('ProjectBrowserView edit (#17681)', () => {
     expect(wrapper.text()).not.toContain(P.editNotFound)
   })
 })
+
+describe('ProjectBrowserView edit by a member (#15765)', () => {
+  beforeEach(() => {
+    get.mockReset()
+    patch.mockReset()
+  })
+
+  async function openAsMember() {
+    get.mockImplementation((url?: string) => {
+      if (url?.endsWith('/members')) {
+        return Promise.resolve({ members: [], viewer_grantable_roles: [], viewer_can_manage: false })
+      }
+      if (url?.endsWith('/projects')) return Promise.resolve([{ ...PROJECT }])
+      return Promise.resolve([])
+    })
+    const wrapper = mount(ProjectBrowserView, mountOpts)
+    await flushPromises()
+    await byText(wrapper, P.edit)!.trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('locks the status with a reason and still saves a new name', async () => {
+    patch.mockResolvedValue({})
+    const wrapper = await openAsMember()
+
+    expect(wrapper.find('select').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain(P.ownerAdminOnly)
+    const nameInput = wrapper.findAll('input').find(i => (i.element as HTMLInputElement).value === 'Original name')!
+    await nameInput.setValue('New name')
+    await byText(wrapper, P.saveAction)!.trigger('click')
+    await flushPromises()
+
+    expect(patch.mock.calls[0][1]).toEqual({ name: 'New name' })
+  })
+
+  it('tells a refused save in words', async () => {
+    patch.mockRejectedValue(Object.assign(new Error('HTTP 403: raw server text'), { status: 403 }))
+    const wrapper = await openAsMember()
+
+    await wrapper.find('#edit-project-target-date').setValue('2027-03-01')
+    await byText(wrapper, P.saveAction)!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(P.ownerAdminOnly)
+    expect(wrapper.text()).not.toContain('raw server text')
+  })
+})

@@ -278,3 +278,20 @@ describe('a contact the server says is not editable (#15765)', () => {
     expect(edit.attributes('disabled')).toBeUndefined()
   })
 })
+
+describe('a contact of another company (#15765)', () => {
+  it('has no edit or delete control and claims nothing about roles', () => {
+    const groups = groupPeopleByTeam(
+      buildOrgPeople([], [{ id: CONTACT_ID, full_name: CONTACT_NAME, can_edit: false, otherCompany: true }]),
+      [],
+    )
+    const wrapper = mount(OrgPeopleList, {
+      props: { groups, counts: { agent: 0, user: 0, contact: 1 }, hasTeams: false, canDeleteContacts: true },
+      global: { plugins: [makeI18n('en')] },
+    })
+
+    expect(wrapper.find(`[data-testid="org-person-edit-${CONTACT_KEY}"]`).exists()).toBe(false)
+    expect(wrapper.find(`[data-testid="org-person-delete-${CONTACT_KEY}"]`).exists()).toBe(false)
+    expect(row(wrapper, CONTACT_KEY).text()).not.toContain(en.llc.orgPeople.editNotAllowed)
+  })
+})

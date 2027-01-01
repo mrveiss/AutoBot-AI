@@ -76,6 +76,10 @@ export interface ContactSource {
   phone?: string | null
   /** Whether the signed-in user may edit the card (#15765); the server checks again on the write. */
   can_edit?: boolean
+  /** The company the card belongs to. */
+  company_id?: string
+  /** Set by the loader on a card of another company: this company's screen cannot edit it. */
+  otherCompany?: boolean
 }
 
 /** One team of the company, as `/companies/{id}/teams` reports it (#13938). */
@@ -117,6 +121,8 @@ export interface OrgPerson {
   contactPhone: string | null
   /** Set on a contact the server says this user may not edit (#15765). */
   editRefused?: boolean
+  /** Set on another company's contact: no edit or delete control, because no role here would allow it. */
+  editHidden?: boolean
 }
 
 /** A team's people, or the honest "not in a team" bucket. */
@@ -220,7 +226,7 @@ export function buildOrgPeople(
       contactEmail: contact.email ?? null,
       contactPhone: contact.phone ?? null,
       // `=== false`: a server that predates the field says nothing, and its own check still runs.
-      ...(contact.can_edit === false ? { editRefused: true } : {}),
+      ...(contact.otherCompany ? { editHidden: true } : contact.can_edit === false ? { editRefused: true } : {}),
     })
   }
   return people

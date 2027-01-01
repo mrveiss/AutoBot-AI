@@ -5563,6 +5563,7 @@
       "deleteError": "Error al eliminar el proyecto.",
       "archiveToDeleteHint": "Archiva para habilitar la eliminación",
       "deleteNeedsArchive": "Archiva el proyecto antes de eliminarlo.",
+      "ownerAdminOnly": "Solo un propietario o administrador de la empresa puede archivar, restaurar o eliminar un proyecto, o cambiar su estado.",
       "deleteForbidden": "No tienes permiso para eliminar este proyecto.",
       "edit": "Editar",
       "editTitle": "Editar proyecto",

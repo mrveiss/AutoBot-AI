@@ -8,11 +8,13 @@ import uuid
 
 import pytest
 
+from api.user_management.dependencies import require_org_context
 from autobot_shared.auth.permissions import Permission, role_has_permission
 from llc.models.project_grant import LLCProjectGrant
 from llc.models.sprint import LLCProject
 from llc.models.work_item import LLCWorkItem
 from llc.services.authz import NotAuthorisedError
+from llc.services.membership_service import MembershipService
 from llc.services.project_scope import (
     GRANTABLE_CAPABILITIES,
     MANAGER_READ_CAPABILITY,
@@ -39,6 +41,7 @@ from llc.tests.test_project_team_15766 import (  # noqa: F401
     seed_project,
 )
 from user_management.models.organization import Organization
+from user_management.services import TenantContext
 
 
 async def _grant(factory, company, project, holder: Holder) -> uuid.UUID:  # noqa: ANN001
@@ -210,3 +213,39 @@ async def test_a_grant_holder_holds_nothing_company_wide(session_factory):  # no
             await ReportingLineService().set_line(
                 session, company_id=company, subject=author, manager=holder, actor_user_id=holder.id
             )
+
+
+@pytest.mark.asyncio
+async def test_removing_a_member_ends_their_grants_and_rejoining_restores_none(session_factory):  # noqa: F811
+    company, holder, _author, inside, _ = await _setting(session_factory)
+    service = MembershipService()
+    async with session_factory() as session:
+        await service.remove_member(session, str(company), str(holder.id), actor_id=str(ADMIN))
+        await service.add_member(session, str(company), str(holder.id), actor_id=str(ADMIN))
+        await session.commit()
+        assert await ProjectGrantService().list_active(session, company, inside) == []
+
+    assert await _holds(session_factory, company, holder, inside, "contact.write") is False
+
+
+@pytest.mark.asyncio
+async def test_a_platform_admin_files_into_a_project_of_the_path_company(session_factory):  # noqa: F811
+    company, _holder, _author, inside, _ = await _setting(session_factory)
+    elsewhere = await seed_project(session_factory, await _company(session_factory))
+    admin = uuid.uuid4()
+
+    async with client_for(session_factory, company, admin) as client:
+        app = client._transport.app  # type: ignore[attr-defined]
+        app.dependency_overrides[require_org_context] = lambda: TenantContext(
+            org_id=uuid.uuid4(), user_id=admin, is_platform_admin=True
+        )
+        codes = [
+            (
+                await client.post(
+                    f"/api/llc/contacts/{company}", json={"full_name": "Filed", "project_id": str(project)}
+                )
+            ).status_code
+            for project in (inside, elsewhere)
+        ]
+
+    assert codes == [201, 404]

@@ -29,6 +29,7 @@ from llc.services.membership_service import (
     MemberNotFoundError,
     MembershipService,
 )
+from llc.services.project_scope import ProjectGrantService
 
 
 def _make_membership(company_id=None, user_id=None, role=MembershipRole.MEMBER) -> MagicMock:
@@ -88,8 +89,10 @@ class TestRemoveMember:
         existing = _make_membership(company_id=company_id, user_id=user_id)
         mock_session._result.scalar_one_or_none.return_value = existing
 
-        await service.remove_member(mock_session, company_id, user_id)
+        with patch.object(ProjectGrantService, "end_all_of", AsyncMock()) as end_grants:
+            await service.remove_member(mock_session, company_id, user_id)
 
+        end_grants.assert_awaited_once()
         # execute called twice: get_member + delete
         assert mock_session.execute.await_count == 2
         mock_session.flush.assert_called_once()
@@ -187,7 +190,10 @@ async def test_role_change_is_logged_as_membership_role_changed_with_before_and_
 @pytest.mark.asyncio
 async def test_remove_is_logged_as_membership_removed_with_actor_and_before():
     svc, log = _service()
-    with patch.object(svc, "get_member", AsyncMock(return_value=_member())):
+    with (
+        patch.object(svc, "get_member", AsyncMock(return_value=_member())),
+        patch.object(ProjectGrantService, "end_all_of", AsyncMock()),
+    ):
         await svc.remove_member(AsyncMock(), str(_COMPANY), str(_TARGET), actor_id=str(_ACTOR))
     kwargs = log.record.await_args.kwargs
     assert kwargs["event_type"] is ActivityEventType.MEMBERSHIP_REMOVED

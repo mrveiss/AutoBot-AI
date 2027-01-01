@@ -17,9 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..exceptions import PublicMessageMixin
 from ..models.activity import ActorType
-from ..models.enums import ActivityEventType, MembershipRole
+from ..models.enums import ActivityEventType, MembershipRole, RoleHolderType
 from ..models.membership import LLCCompanyMembership
 from .base import LLCServiceBase
+from .project_scope import ProjectGrantService
+from .reporting_line import Holder
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +113,7 @@ class MembershipService(LLCServiceBase):
         user_id: str,
         actor_id: Optional[str] = None,
     ) -> None:
-        """Remove a user from a company. Raises MemberNotFoundError if absent."""
+        """Remove a user from a company and end their project grants there. Raises MemberNotFoundError if absent."""
         existing = await self.get_member(session, company_id, user_id)
         if existing is None:
             raise MemberNotFoundError(f"User {user_id} is not a member of company {company_id}")
@@ -130,6 +132,12 @@ class MembershipService(LLCServiceBase):
             )
         )
         await session.flush()
+        await ProjectGrantService(activity_log=self.activity_log).end_all_of(
+            session,
+            uuid.UUID(company_id),
+            Holder(type=RoleHolderType.USER.value, id=uuid.UUID(user_id)),
+            actor_user_id=actor_id or user_id,
+        )
 
     async def get_member(
         self,

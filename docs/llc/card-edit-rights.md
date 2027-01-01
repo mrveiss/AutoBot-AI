@@ -44,3 +44,18 @@ too. Members may still change the rest of a project.
 
 A new contact is filed into a project with `project_id` on create, by an owner, an admin or a holder of that
 project's `contact.write` grant.
+
+## When a grant ends and comes back
+
+- A grant gives nothing while its project is completed, cancelled or archived. The grant itself stays: restoring or
+  reopening the project brings it back. This is intended.
+- Removing a person's membership of the company revokes their grants there, and each revocation is recorded. Rejoining
+  restores none; an owner or admin issues them again.
+- An owner or admin revokes a grant over the grants route.
+
+## Who holds a membership
+
+Editing needs a membership in the company (a platform administrator excepted). Creating a company writes one for its
+creator, and an owner or admin adds the others. Signing up or creating a user account writes none.
+
+A card gets its project when it is created. A card with no project is outside every grant.

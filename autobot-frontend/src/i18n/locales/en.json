@@ -10842,6 +10842,7 @@
       "deleteError": "Failed to delete project.",
       "archiveToDeleteHint": "Archive to enable deletion",
       "deleteNeedsArchive": "Archive the project before deleting it.",
+      "ownerAdminOnly": "Only a company owner or admin can archive, restore or delete a project, or change its status.",
       "deleteForbidden": "You do not have permission to delete this project.",
       "edit": "Edit",
       "editTitle": "Edit project",

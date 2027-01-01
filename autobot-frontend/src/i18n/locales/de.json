@@ -5583,6 +5583,7 @@
       "deleteError": "Projekt konnte nicht gelöscht werden.",
       "archiveToDeleteHint": "Archivieren, um das Löschen zu ermöglichen",
       "deleteNeedsArchive": "Archivieren Sie das Projekt, bevor Sie es löschen.",
+      "ownerAdminOnly": "Nur ein Inhaber oder Administrator des Unternehmens kann ein Projekt archivieren, wiederherstellen oder löschen oder seinen Status ändern.",
       "deleteForbidden": "Sie haben keine Berechtigung, dieses Projekt zu löschen.",
       "edit": "Bearbeiten",
       "editTitle": "Projekt bearbeiten",

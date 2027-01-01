@@ -4437,6 +4437,7 @@
       "deleteError": "Nie udało się usunąć projektu.",
       "archiveToDeleteHint": "Zarchiwizuj, aby umożliwić usunięcie",
       "deleteNeedsArchive": "Zarchiwizuj projekt przed jego usunięciem.",
+      "ownerAdminOnly": "Tylko właściciel lub administrator firmy może zarchiwizować, przywrócić lub usunąć projekt albo zmienić jego status.",
       "deleteForbidden": "Nie masz uprawnień do usunięcia tego projektu.",
       "edit": "Edytuj",
       "editTitle": "Edytuj projekt",

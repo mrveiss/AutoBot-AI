@@ -25,7 +25,7 @@ from llc.models.membership import LLCCompanyMembership
 from llc.models.project_grant import LLCProjectGrant
 from llc.models.project_team import LLCProjectMember
 from llc.models.sprint import LLCProject
-from llc.services.card_authz import CardRef, authority_set, lock_card_rights, may_edit_card
+from llc.services.card_authz import CardAccess, CardRef, authority_set, lock_card_rights, may_edit_card
 from llc.services.project_team import ProjectTeamService
 from llc.services.reporting_line import Holder
 from llc.tests import _e2e_harness as harness
@@ -283,3 +283,28 @@ async def test_the_rights_are_locked_membership_first_then_projects_and_lines(se
     ]
     assert sql[0].endswith("FOR UPDATE")
     assert all(text.endswith("FOR SHARE") for text in sql[1:])
+
+
+@pytest.mark.asyncio
+async def test_a_list_asks_once_per_project(session_factory, engine):  # noqa: F811
+    company = await _company(session_factory)
+    author, reader = await _people(session_factory, company, 2)
+    project = await seed_project(session_factory, company)
+    cards = [await seed_card(session_factory, company, author, project) for _ in range(2)]
+    asked: list[str] = []
+
+    def _watch(_conn, _cursor, statement, *_rest):  # noqa: ANN001, ANN202
+        if "FROM llc_project_grants" in statement:
+            asked.append(statement)
+
+    async with session_factory() as session:
+        access = CardAccess(company, reader.id, platform_admin=False)
+        event.listen(engine.sync_engine, "before_cursor_execute", _watch)
+        try:
+            for card in cards:
+                ref = CardRef(entity_type="contact", company_id=company, created_by=author, project_id=project)
+                assert (await access.decide(session, ref)).allowed is False, card
+        finally:
+            event.remove(engine.sync_engine, "before_cursor_execute", _watch)
+
+    assert len(asked) == 1
