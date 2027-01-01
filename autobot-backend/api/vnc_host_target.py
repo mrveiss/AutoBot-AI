@@ -11,6 +11,7 @@ without VNC is refused; there is no fallback to AutoBot's own display.
 """
 
 import asyncio
+import time
 from dataclasses import dataclass
 
 from fastapi import HTTPException
@@ -19,6 +20,7 @@ from api.infrastructure_host_rules import host_fields_detail, missing_host_field
 from api.user_ssh_hosts import HostViewer, host_of, vnc_password_of
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import TTL_10_SECONDS
 from security.secrets_store_errors import SecretsStoreUnavailable
 from services.slm_vnc_registry import (
     DesktopVmEndpoint,
@@ -40,6 +42,10 @@ HOST_VNC_UNAVAILABLE = "host_vnc_unavailable"
 REGISTRY_UNAVAILABLE = "slm_registry_unavailable"
 DESKTOP_VM_UNAVAILABLE = "desktop_vm_unavailable"
 DESKTOP_MOVED = "desktop_moved"
+
+# A node claim that does not match may force one registry read in this time, however many requests make it.
+_forced_read_lock = asyncio.Lock()
+_forced_read_at = float("-inf")
 
 
 @dataclass(frozen=True)
@@ -149,24 +155,46 @@ async def desktop_vm_password(vm: DesktopVm) -> bytes:
     return password
 
 
+async def _read_again() -> DesktopVm | None:
+    """The desktop VM after a fresh registry read, or the cached one when a read was forced a moment ago.
+
+    Held under a lock, so requests arriving during the read wait for its answer instead of the older one.
+    """
+    global _forced_read_at
+    async with _forced_read_lock:
+        if time.monotonic() - _forced_read_at < TTL_10_SECONDS:
+            return await find_desktop_vm()
+        try:
+            return await find_desktop_vm(force_refresh=True)
+        finally:
+            _forced_read_at = time.monotonic()  # a failed read counts too: an outage is not hammered
+
+
 async def _viewers_desktop_vm(claimed_node_id: str | None) -> DesktopVm:
     """The desktop VM, refused with 409 ``desktop_moved`` when it is no longer the node the viewer shows (#22311).
 
     A request with no claim (a page loaded before this change, a direct API caller) has no viewer to compare with
     and gets the current desktop VM. A mismatch reads the registry once more before refusing, because this
-    worker's cached answer may be the older one.
+    worker's cached answer may be the older one (see :func:`_read_again` for how often).
     """
     if claimed_node_id is None:
         return await resolve_desktop_vm()
     vm = await find_desktop_vm()
     if vm is None or vm.endpoint.node_id != claimed_node_id:
-        vm = await find_desktop_vm(force_refresh=True)
+        vm = await _read_again()
     if vm is None or vm.endpoint.node_id != claimed_node_id:
         raise HTTPException(
             status_code=409,
             detail={"code": DESKTOP_MOVED, "message": "The desktop moved to another node. Reconnect the viewer."},
         )
     return vm
+
+
+async def require_viewers_desktop(viewer: HostViewer, host_id: str) -> None:
+    """Validate *host_id* like :func:`resolve_host_id`, and refuse a desktop VM the viewer no longer shows."""
+    resolve_host_id(viewer, host_id)
+    if host_id == DESKTOP_VM_HOST_ID and viewer.node_id:
+        await _viewers_desktop_vm(viewer.node_id)
 
 
 async def _desktop_vm_target(claimed_node_id: str | None) -> VncTarget:

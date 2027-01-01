@@ -33,9 +33,17 @@ from api.schemas_system import (
 )
 from api.user_ssh_hosts import HostViewer, host_viewer
 from api.vnc_handshake_bridge import get_vnc_password
-from api.vnc_host_target import DesktopVm, desktop_vm_password, find_desktop_vm, resolve_desktop_vm, resolve_host_id
+from api.vnc_host_target import (
+    DesktopVm,
+    desktop_vm_password,
+    find_desktop_vm,
+    require_viewers_desktop,
+    resolve_desktop_vm,
+    resolve_host_id,
+)
 from api.ws_security import enforce_ws_desktop_auth, enforce_ws_origin, require_ws_desktop
 from auth_middleware import get_current_user
+from auth_rbac import Permission, require_permission
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_client import get_http_client
@@ -60,6 +68,8 @@ VNC_STATUS_PROBE_TIMEOUT_S = env_int("AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S", 5)
 VNC_CLIENT_PATH = config.port.vnc_client_path
 
 REGISTRY_VNC_TYPES = frozenset({DESKTOP_VNC})  # the desktop VM is the SLM's registered node (find_desktop_vm)
+# The control lock follows the same rule as opening the desktop (enforce_ws_desktop_auth).
+check_desktop_control_permission = require_permission(Permission.MCP_DESKTOP_CONTROL)
 
 
 def _known_type(vnc_type: str) -> bool:
@@ -178,6 +188,7 @@ async def _audit_control_lock_change(action: str, session_id: str, current_user:
 async def acquire_desktop_control(
     vnc_type: str,
     request: DesktopControlAcquireRequest,
+    allowed: dict = Depends(check_desktop_control_permission),
     current_user: dict = Depends(get_current_user),
     viewer: HostViewer = Depends(host_viewer),
 ):
@@ -188,7 +199,7 @@ async def acquire_desktop_control(
     this is released or its idle-TTL expires.
     """
     _require_known_type(vnc_type)
-    resolve_host_id(viewer, request.session_id)  # the lock key is the selected /secrets host (#22145)
+    await require_viewers_desktop(viewer, request.session_id)  # the lock key is the selected host (#22145, #22311)
 
     owner = current_user.get("username") or "unknown"
     result = await acquire_human_control(request.session_id, owner)
@@ -212,6 +223,7 @@ async def acquire_desktop_control(
 async def release_desktop_control(
     vnc_type: str,
     request: DesktopControlReleaseRequest,
+    allowed: dict = Depends(check_desktop_control_permission),
     current_user: dict = Depends(get_current_user),
     viewer: HostViewer = Depends(host_viewer),
 ):
@@ -221,7 +233,7 @@ async def release_desktop_control(
     The agent resumes actuation immediately once released.
     """
     _require_known_type(vnc_type)
-    resolve_host_id(viewer, request.session_id)  # the lock key is the selected /secrets host (#22145)
+    await require_viewers_desktop(viewer, request.session_id)  # the lock key is the selected host (#22145, #22311)
 
     owner = current_user.get("username") or "unknown"
     result = await release_human_control(request.session_id, owner)

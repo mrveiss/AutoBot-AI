@@ -75,7 +75,7 @@
       <!-- Desktop control-lock toggle (Issue #12002, #11506 T1) -->
       <div class="control-lock" :class="{ 'control-lock-mine': isMine }">
         <button
-          v-if="!humanActive || isMine"
+          v-if="mayControlDesktop && (!humanActive || isMine)"
           @click="handleControlLockToggle"
           class="control-btn"
           :disabled="controlLockLoading"
@@ -89,7 +89,7 @@
 
     <!-- Context Panel (collapsible right-side) -->
     <div v-if="showContextPanel" class="context-panel-overlay">
-      <DesktopContextPanel :host-id="selectedHostId" :scope="scope" @desktop-moved="showDesktopMoved" />
+      <DesktopContextPanel :host-id="selectedHostId" :scope="scope" :moved="desktopMoved" @desktop-moved="showDesktopMoved" />
     </div>
 
     <!-- Desktop Actions Toolbar (Issue #74) -->
@@ -247,12 +247,12 @@ const showContextPanel = ref(false)
 const {
   owner: controlLockOwner,
   humanActive,
-  isMine,
+  isMine, mayControl: mayControlDesktop,
   loading: controlLockLoading,
   refreshStatus: refreshControlLockStatus,
   takeControl,
   releaseControl
-} = useDesktopControlLock(selectedHostId, 'desktop', scope)
+} = useDesktopControlLock(selectedHostId, 'desktop', scope, () => showDesktopMoved())
 
 const controlLockLabel = computed(() => {
   if (!humanActive.value) return t('desktop.controlLock.agentHasControl')
@@ -271,13 +271,12 @@ async function handleControlLockToggle(): Promise<void> {
   }
 }
 
-// Desktop interaction actions (Issue #74)
-const {
+const { // desktop interaction actions (#74)
   showScreenshotModal, screenshotData, textToType, showTypeDialog,
   takeScreenshot, handleTypeText, sendCtrlAltDel, pasteFromClipboard,
 } = useDesktopActions({
   hostId: () => selectedHostId.value,
-  scoped,
+  scope, scoped,
   onMoved: () => showDesktopMoved(),
   onError: (message) => { error.value = message },
 })
@@ -319,6 +318,7 @@ const desktopMoved = ref(false)
 /** #22311: the viewer's node is no longer the desktop. Take it down and ask for a reconnect. */
 const showDesktopMoved = (): void => {
   desktopMoved.value = true
+  if (isMine.value) void releaseControl() // also ends the heartbeat: nothing here is being driven now
   vncUrl.value = ''
   showTypeDialog.value = false
   loading.value = false

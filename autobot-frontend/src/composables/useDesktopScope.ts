@@ -11,11 +11,9 @@
 
 import { ref } from 'vue'
 import { DESKTOP_VM_HOST_ID } from '@/config/vnc-client'
-import { useChatStore } from '@/stores/useChatStore'
 import type { SelectorHost } from '@/composables/useHostSelector'
 
 export function useDesktopScope(host: () => SelectorHost | null | undefined) {
-  const chatStore = useChatStore()
   // Set from the server's answer when the viewer connects, and kept until it connects again.
   const viewerNodeId = ref<string | null>(null)
 
@@ -23,7 +21,8 @@ export function useDesktopScope(host: () => SelectorHost | null | undefined) {
   function scope(): Record<string, string> {
     const shown = host()
     const params: Record<string, string> = {}
-    if (shown?.chatId && chatStore.currentSessionId) params.chat_id = chatStore.currentSessionId
+    // The host's own chat, not the one now selected: a late hand-back still names where the host lives.
+    if (shown?.chatId) params.chat_id = shown.chatId
     if (shown?.id === DESKTOP_VM_HOST_ID && viewerNodeId.value) params.node_id = viewerNodeId.value
     return params
   }

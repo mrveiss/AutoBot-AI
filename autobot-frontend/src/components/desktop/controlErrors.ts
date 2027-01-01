@@ -6,6 +6,11 @@
 /** The viewer shows a node that is no longer the desktop: the page asks for a reconnect (#22311). */
 export const DESKTOP_MOVED_CODE = 'desktop_moved'
 
+/** True when a refusal is about the viewer on screen: one for a node it has since left is old news. */
+export function movedThisViewer(code: string | null, sentNodeId: string | undefined, nowNodeId: string | undefined): boolean {
+  return code === DESKTOP_MOVED_CODE && sentNodeId === nowNodeId
+}
+
 /** The backend's stable desktop-control error codes (api/vnc_host_target.py) mapped to i18n keys (#22191). */
 export const CONTROL_ERROR_KEYS: Record<string, string> = {
   vnc_credential_missing: 'desktop.interface.vncCredentialMissing',

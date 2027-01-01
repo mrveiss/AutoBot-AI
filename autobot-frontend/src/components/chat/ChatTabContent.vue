@@ -104,20 +104,20 @@
       <div class="flex items-center gap-3 border-b border-[var(--aui-color-border)] bg-[var(--surface2)] px-4 py-2 text-sm text-[var(--aui-color-text)]">
         <HostSelector
           ref="sshHostSelectorRef"
-          v-model="selectedSshHost"
+          :model-value="shownSshHost"
           :chat-id="currentSessionId ?? undefined"
           required-capability="ssh"
           @host-selected="onSshHostSelected"
         />
-        <span v-if="selectedSshHost" class="text-xs text-[var(--aui-color-text-muted)]">
-          {{ $t('chat.tabContent.connectedTo', { name: selectedSshHost.name }) }}
+        <span v-if="shownSshHost" class="text-xs text-[var(--aui-color-text-muted)]">
+          {{ $t('chat.tabContent.connectedTo', { name: shownSshHost.name }) }}
         </span>
       </div>
       <!-- SSH Terminal iframe or component -->
       <SSHTerminal
-        v-if="selectedSshHost"
-        :key="`ssh-${selectedSshHost.id}-${currentSessionId}`"
-        :host-id="selectedSshHost.id"
+        v-if="shownSshHost"
+        :key="`ssh-${shownSshHost.id}-${currentSessionId}`"
+        :host-id="shownSshHost.id"
         :chat-session-id="currentSessionId"
         class="flex-1"
       />
@@ -208,10 +208,10 @@ const sshHostSelectorRef = ref<InstanceType<typeof HostSelector>>()
 const vncHostSelectorRef = ref<InstanceType<typeof HostSelector>>()
 
 // #22312: a chat's own host is shown under that chat only; a general host has no chatId and stays.
-const shownVncHost = computed(() => {
-  const host = selectedVncHost.value
-  return !host?.chatId || host.chatId === props.currentSessionId ? host : null
-})
+const inThisChat = (host: InfrastructureHost | null) =>
+  !host?.chatId || host.chatId === props.currentSessionId ? host : null
+const shownSshHost = computed(() => inThisChat(selectedSshHost.value))
+const shownVncHost = computed(() => inThisChat(selectedVncHost.value))
 
 // Host selection handlers
 const onSshHostSelected = (host: InfrastructureHost) => {

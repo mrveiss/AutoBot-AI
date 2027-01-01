@@ -25,6 +25,25 @@ async function pick(picked: Record<string, unknown>) {
   return wrapper
 }
 
+describe('chat terminal host across a chat switch', () => {
+  it("drops a chat's own SSH host under another chat, and keeps a general one", async () => {
+    const wrapper = shallowMount(ChatTabContent, {
+      props: { activeTab: 'terminal', currentSessionId: 'chat-a', novncUrl: '' },
+      global: { mocks: { $t: (k: string) => k } }
+    })
+    const picker = () => wrapper.findComponent(HostSelector)
+    picker().vm.$emit('host-selected', { ...host, capabilities: ['ssh'], chatId: 'chat-a' })
+    await wrapper.vm.$nextTick()
+    expect(picker().props('modelValue')).toMatchObject({ id: 's1' })
+    await wrapper.setProps({ currentSessionId: 'chat-b' })
+    expect(picker().props('modelValue')).toBeNull()
+
+    picker().vm.$emit('host-selected', { ...host, capabilities: ['ssh'] })
+    await wrapper.setProps({ currentSessionId: 'chat-c' })
+    expect(picker().props('modelValue')).toMatchObject({ id: 's1' })
+  })
+})
+
 describe('chat Desktop host across a chat switch', () => {
   it("drops a chat's own host under another chat", async () => {
     const wrapper = await pick({ ...host, chatId: 'chat-a' })

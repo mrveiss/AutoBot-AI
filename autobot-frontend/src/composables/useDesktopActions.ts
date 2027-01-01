@@ -7,9 +7,10 @@
 
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isHttpError } from '@autobot/ui'
 import { useVncControls, type VncActionResponse } from '@autobot/vnc'
 import { getApiBase } from '@/config/ssot-config'
-import { controlErrorText, DESKTOP_MOVED_CODE } from '@/components/desktop/controlErrors'
+import { controlErrorText, DESKTOP_MOVED_CODE, movedThisViewer } from '@/components/desktop/controlErrors'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -18,7 +19,8 @@ const logger = createLogger('useDesktopActions')
 export interface DesktopActionsOptions {
   /** The selected host id (#22145), read on every call. */
   hostId: () => string
-  /** Adds the chat and viewer node to a request path (useDesktopScope). */
+  /** The chat and viewer node a request names, and a path with them appended (useDesktopScope). */
+  scope: () => Record<string, string>
   scoped: (path: string) => string
   /** The viewer's node is no longer the desktop (#22311). */
   onMoved: () => void
@@ -38,14 +40,23 @@ export function useDesktopActions(options: DesktopActionsOptions) {
   const vncControls = useVncControls({
     baseUrl: getApiBase(),
     hostId: options.hostId,
-    request: <T,>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> =>
-      method === 'GET' ? ApiClient.get<T>(options.scoped(path)) : ApiClient.post<T>(options.scoped(path), body),
+    request: async <T,>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> => {
+      const sentAs = options.scope().node_id
+      const url = options.scoped(path)
+      try {
+        return await (method === 'GET' ? ApiClient.get<T>(url) : ApiClient.post<T>(url, body))
+      } catch (err) {
+        // #22311: only a refusal for the node still on screen takes the viewer down.
+        if (isHttpError(err) && movedThisViewer(err.code, sentAs, options.scope().node_id)) options.onMoved()
+        throw err
+      }
+    },
   })
 
   function fail(what: string, result: VncActionResponse): void {
     logger.error(`${what} failed:`, result.message)
-    if (result.code === DESKTOP_MOVED_CODE) options.onMoved()
-    else options.onError(controlErrorText(result, t))
+    // A moved desktop was dealt with where the request was made, which knows the node it named.
+    if (result.code !== DESKTOP_MOVED_CODE) options.onError(controlErrorText(result, t))
   }
 
   async function takeScreenshot() {

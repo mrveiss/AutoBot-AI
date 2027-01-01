@@ -95,7 +95,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { isHttpError } from '@autobot/ui'
-import { DESKTOP_MOVED_CODE } from '@/components/desktop/controlErrors'
+import { movedThisViewer } from '@/components/desktop/controlErrors'
 import type { components } from '@/types/generated/api'
 
 const { t } = useI18n()
@@ -104,8 +104,8 @@ const logger = createLogger('DesktopContextPanel')
 /** The route's own reply type (#22142): a hand-written copy disagreed with it and failed the type check. */
 type DesktopContext = components['schemas']['VncDesktopContextResponse']
 
-/** `scope` names the chat and the viewer's node with each read (useDesktopScope). */
-const props = defineProps<{ hostId: string; scope?: () => Record<string, string> }>()
+/** `scope` names the chat and the viewer's node with each read; no reads while `moved` (useDesktopScope). */
+const props = defineProps<{ hostId: string; scope?: () => Record<string, string>; moved?: boolean }>()
 const emit = defineEmits<{ 'desktop-moved': [] }>()
 
 const context = ref<DesktopContext | null>(null)
@@ -114,6 +114,7 @@ const error = ref<string | null>(null)
 
 const { start: startContextPolling } = usePollingJob<DesktopContext | null>(
   async () => {
+    if (props.moved) return null // #22311: the viewer is down until Reconnect
     loading.value = true
     error.value = null
     const scope = props.scope?.() ?? {}
@@ -125,9 +126,8 @@ const { start: startContextPolling } = usePollingJob<DesktopContext | null>(
       return data
     } catch (err: unknown) {
       logger.error('Failed to fetch desktop context:', err)
-      // A refusal for a node the viewer has since left is old news: only the current one asks for a reconnect.
-      const current = scope.node_id === props.scope?.().node_id
-      if (current && isHttpError(err) && err.code === DESKTOP_MOVED_CODE) emit('desktop-moved')
+      const code = isHttpError(err) ? err.code : null
+      if (movedThisViewer(code, scope.node_id, props.scope?.().node_id)) emit('desktop-moved')
       error.value = t('desktop.contextPanel.error')
       return null
     } finally {

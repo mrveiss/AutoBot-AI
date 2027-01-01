@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { effectScope, nextTick, ref } from 'vue'
 import { flushPromises } from '@vue/test-utils'
+import { HttpError } from '@autobot/ui'
 
 const mockGet = vi.fn(async (..._args: unknown[]) => ({}))
 const mockPost = vi.fn(async (..._args: unknown[]) => ({}))
@@ -266,6 +267,67 @@ describe('useDesktopControlLock', () => {
       expect(error.value).toBe('network down')
     })
     scope.stop()
+  })
+
+  it.each([['admin', true], ['operator', true], ['user', false]])(
+    'offers the lock to a %s only if the role may open the desktop: %s',
+    (role, expected) => {
+      useUserStore().currentUser = { username: 'alice', role } as never
+      const scope = effectScope()
+      expect(scope.run(() => useDesktopControlLock('host-1'))!.mayControl.value).toBe(expected)
+      scope.stop()
+    }
+  )
+
+  describe('what a lock request names (#22311, #22312)', () => {
+    const named = () => ({ chat_id: 'chat-a', node_id: 'node-a' })
+    const refused = (status: number, code: string) => new HttpError(status, 'refused', { detail: { code } })
+
+    it('names the chat and node to take control, and only the chat to hand it back', async () => {
+      mockPost.mockResolvedValue(fakeState())
+      const lock = useDesktopControlLock('host-1', 'desktop', named)
+      await lock.takeControl()
+      await lock.releaseControl()
+      expect(mockPost.mock.calls[0][1]).toMatchObject({ query: { chat_id: 'chat-a', node_id: 'node-a' } })
+      expect((mockPost.mock.calls[1][1] as { query: unknown }).query).toEqual({ chat_id: 'chat-a' })
+    })
+
+    it('asks for a reconnect when taking control is refused because the desktop moved', async () => {
+      const onMoved = vi.fn()
+      mockPost.mockRejectedValueOnce(refused(409, 'desktop_moved'))
+      await useDesktopControlLock('host-1', 'desktop', named, onMoved).takeControl()
+      expect(onMoved).toHaveBeenCalledTimes(1)
+    })
+
+    it('hands back a lock granted after the component is gone, and starts no heartbeat', async () => {
+      vi.useFakeTimers()
+      let grant: (v: unknown) => void = () => {}
+      mockPost.mockImplementationOnce(() => new Promise((resolve) => { grant = resolve }))
+      mockPost.mockResolvedValue(fakeState())
+      const scope = effectScope()
+      const lock = scope.run(() => useDesktopControlLock('host-1'))!
+      const pending = lock.takeControl()
+      scope.stop()
+      grant(fakeState({ owner: 'alice', human_active: true }))
+      expect(await pending).toBeNull()
+      expect(mockPost.mock.calls[1][0]).toBe('/api/vnc-proxy/{vnc_type}/control/release')
+      await vi.advanceTimersByTimeAsync(120000)
+      expect(mockPost).toHaveBeenCalledTimes(2)
+      vi.useRealTimers()
+    })
+
+    it('stops a heartbeat the backend refuses', async () => {
+      vi.useFakeTimers()
+      useUserStore().currentUser = { username: 'alice' } as never
+      mockGet.mockResolvedValue(fakeState({ owner: 'alice', human_active: true }))
+      mockPost.mockRejectedValue(refused(403, 'forbidden'))
+      const scope = effectScope()
+      await scope.run(() => useDesktopControlLock('host-1'))!.refreshStatus()
+      await vi.advanceTimersByTimeAsync(120000)
+      expect(mockPost).toHaveBeenCalledTimes(1)
+      scope.stop()
+      vi.useRealTimers()
+    })
   })
 
   describe('heartbeat (#12002 review fixes)', () => {

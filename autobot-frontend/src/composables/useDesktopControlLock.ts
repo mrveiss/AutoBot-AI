@@ -18,7 +18,10 @@
  */
 
 import { computed, getCurrentScope, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
+import { isHttpClientError, isHttpError } from '@autobot/ui'
 import ApiClient from '@/utils/ApiClient'
+import { usePermissions } from '@/composables/usePermissions'
+import { movedThisViewer } from '@/components/desktop/controlErrors'
 import { createLogger } from '@/utils/debugUtils'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import { useUserStore } from '@/stores/useUserStore'
@@ -42,14 +45,23 @@ export interface DesktopControlLockState {
 
 /**
  * @param hostId the selected /secrets host id; it is the lock key (#22145).
+ * @param scope what each request names besides the host (useDesktopScope).
+ * @param onMoved called when taking control is refused because the viewer's desktop moved (#22311).
  */
 export function useDesktopControlLock(
   hostId: MaybeRefOrGetter<string | null | undefined>,
   vncType: string = 'desktop',
-  scope: () => Record<string, string> = () => ({})
+  scope: () => Record<string, string> = () => ({}),
+  onMoved: () => void = () => {}
 ) {
   // #22312: a chat's own host resolves only when the request names that chat. A general host adds nothing.
-  const scopeInit = (): object => (Object.keys(scope()).length ? { query: scope() } : {})
+  const asInit = (query: Record<string, string>): object => (Object.keys(query).length ? { query } : {})
+  // Handing control back is not an action on the desktop, so it names no node: it must work after a move.
+  const handBackInit = (): object => {
+    const query = { ...scope() }
+    delete query.node_id
+    return asInit(query)
+  }
   // Read on every call: switching the host retargets the lock (the state below is reset on a switch).
   const currentHostId = () => toValue(hostId) ?? ''
   const userStore = useUserStore()
@@ -64,6 +76,10 @@ export function useDesktopControlLock(
     return humanActive.value && !!username && owner.value === username
   })
 
+  // The page's mirror of the backend rule for acquire and release: the one for opening the desktop.
+  const { holdsPermission } = usePermissions()
+  const mayControl = computed(() => holdsPermission('mcp.desktop.control'))
+
   // Typed contract keys: ApiClient.call applies the configured API base (getApiBase) itself.
   const path = { vnc_type: vncType }
 
@@ -71,6 +87,7 @@ export function useDesktopControlLock(
   // Bumped on every host switch: a response that began under an older generation (even for the same host,
   // A -> B -> A) is stale and must not write state, start a heartbeat or leave a lock held.
   let generation = 0
+  let disposed = false
 
   function stopHeartbeat(): void {
     if (heartbeatTimer !== null) {
@@ -81,6 +98,7 @@ export function useDesktopControlLock(
 
   function startHeartbeat(): void {
     stopHeartbeat()
+    if (disposed) return // nothing could stop a timer started after the component was gone
     // Periodic re-acquire refreshes the Redis TTL; does NOT fire immediately
     // (the caller just acquired/confirmed ownership), only on subsequent
     // ticks. `silent: true` so this background refresh never toggles
@@ -94,7 +112,11 @@ export function useDesktopControlLock(
   // Auto-cleanup when the owning component/effect scope disposes, mirroring
   // usePollingJob's guard (no-op outside an active effect scope).
   if (getCurrentScope()) {
-    onScopeDispose(stopHeartbeat)
+    onScopeDispose(() => {
+      disposed = true
+      generation += 1 // an answer still in flight is stale: a lock it grants is handed back
+      stopHeartbeat()
+    })
   }
 
   // A different host is a different lock: drop the old host's state and heartbeat, then read the new one.
@@ -114,7 +136,7 @@ export function useDesktopControlLock(
       await ApiClient.call('post', '/api/vnc-proxy/{vnc_type}/control/release', {
         path,
         body: { session_id: hostId },
-        ...scopeInit()
+        ...handBackInit()
       })
     } catch (err: unknown) {
       logger.warn('Could not release the previous host control lock:', err)
@@ -157,6 +179,7 @@ export function useDesktopControlLock(
     const host = currentHostId()
     if (!host) return null
     const startedIn = generation
+    const sent = scope()
     if (!silent) {
       loading.value = true
     }
@@ -164,7 +187,7 @@ export function useDesktopControlLock(
       const result: DesktopControlLockState = await ApiClient.call(
         'post',
         '/api/vnc-proxy/{vnc_type}/control/acquire',
-        { path, body: { session_id: host }, ...scopeInit() }
+        { path, body: { session_id: host }, ...asInit(sent) }
       )
       if (startedIn !== generation) {
         // The server granted a lock the user has since navigated away from: hand it back on THAT host.
@@ -184,6 +207,9 @@ export function useDesktopControlLock(
         logger.error('Failed to acquire desktop control:', err)
       }
       if (startedIn !== generation) return null
+      // Refused, so asking again every tick cannot help; a rate limit (429) is the one refusal that passes.
+      if (silent && isHttpClientError(err) && err.status !== 429) stopHeartbeat()
+      if (isHttpError(err) && movedThisViewer(err.code, sent.node_id, scope().node_id)) onMoved()
       error.value = extractErrorMessage(err, i18n.global.t('desktop.controlLock.errors.takeControl'))
       return null
     } finally {
@@ -205,6 +231,7 @@ export function useDesktopControlLock(
     error.value = null
     const host = currentHostId()
     if (!host) return null
+    generation += 1 // a heartbeat still in flight must not take the lock back after this
     const startedIn = generation
     loading.value = true
     stopHeartbeat()
@@ -212,7 +239,7 @@ export function useDesktopControlLock(
       const result: DesktopControlLockState = await ApiClient.call(
         'post',
         '/api/vnc-proxy/{vnc_type}/control/release',
-        { path, body: { session_id: host }, ...scopeInit() }
+        { path, body: { session_id: host }, ...handBackInit() }
       )
       if (startedIn !== generation) return null
       owner.value = result.owner ?? null
@@ -235,6 +262,7 @@ export function useDesktopControlLock(
     owner,
     humanActive,
     isMine,
+    mayControl,
     loading,
     error,
     refreshStatus,

@@ -55,7 +55,7 @@ export interface UseHostSelectorOptions {
 
 export function useHostSelector(options: UseHostSelectorOptions = {}) {
   const { t } = useI18n()
-  const { hosts: infraHosts, loading, error, loadHosts: loadInfraHosts } = useHostSelection()
+  const { hosts: infraHosts, loading, error, loadHosts: loadInfraHosts } = useHostSelection({ ownList: true })
 
   // Map InfrastructureHost → SelectorHost; apply client-side capability filter when set
   // The desktop VM's endpoint comes from the backend (the SLM registry), the same source the controls use.

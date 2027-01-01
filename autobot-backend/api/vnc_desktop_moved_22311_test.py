@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 import api.user_ssh_hosts as user_ssh_hosts
 import api.vnc_manager as vnc_manager
+from api.schemas_system import MacroAction, MacroRecording
 from api.vnc_host_target import DESKTOP_VM_HOST_ID
 from services.slm_vnc_registry import DesktopVmEndpoint
 
@@ -42,9 +43,11 @@ def registry(monkeypatch):
 
     class Registry:
         node = cached = NODE_A
+        forced = 0
 
         async def endpoint(self, *, force_refresh: bool = False):
             if force_refresh:
+                self.forced += 1
                 self.cached = self.node
             return self.cached
 
@@ -54,6 +57,7 @@ def registry(monkeypatch):
                 self.cached = node
 
     fake = Registry()
+    monkeypatch.setattr("api.vnc_host_target._forced_read_at", float("-inf"))
     monkeypatch.setattr("api.vnc_host_target.desktop_vnc_endpoint", fake.endpoint)
     monkeypatch.setattr("api.vnc_host_target.desktop_vnc_password", AsyncMock(return_value=b"x" * 12))
     return fake
@@ -150,4 +154,35 @@ def test_every_kind_of_control_answers_with_the_code(registry, sessions, client,
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["code"] == "desktop_moved"
+    assert sessions == []
+
+
+def test_repeated_wrong_claims_force_one_registry_read(registry, sessions, client) -> None:
+    for _ in range(3):
+        assert _click(client, "n-wrong").status_code == 409
+
+    assert registry.forced == 1
+
+
+def test_macro_playback_stops_with_the_code(registry, sessions, client, monkeypatch) -> None:
+    click = MacroAction(action_type="click", params={"x": 1, "y": 1}, timestamp=0.0)
+    monkeypatch.setattr(vnc_manager, "_macros", {"m": MacroRecording(name="m", actions=[click, click])})
+    registry.move(NODE_B)
+
+    response = client.post(
+        "/api/vnc/macro/playback", params={"name": "m", "host_id": DESKTOP_VM_HOST_ID, "node_id": "n-a"}
+    )
+
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "desktop_moved", response.text
+    assert sessions == []
+
+
+def test_a_wait_answers_with_the_code_instead_of_timing_out(registry, sessions, client) -> None:
+    registry.move(NODE_B)
+    body = {"host_id": DESKTOP_VM_HOST_ID, "text": "ready", "timeout_seconds": 1}
+
+    with patch.dict("sys.modules", {"pytesseract": AsyncMock()}):
+        response = client.post("/api/vnc/wait-for-text", params={"node_id": "n-a"}, json=body)
+
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "desktop_moved", response.text
     assert sessions == []

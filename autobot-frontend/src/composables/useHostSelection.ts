@@ -78,42 +78,67 @@ const pendingRequest = ref<HostSelectionRequest | null>(null);
 const selectedHost = ref<InfrastructureHost | null>(null);
 const defaultHostId = ref<string | null>(null);
 const sessionHostId = ref<string | null>(null);
-const hosts = ref<InfrastructureHost[]>([]);
-const error = ref<string | null>(null);
+/**
+ * One list of the /secrets hosts with its own request (Issue #1310, #6089). Which hosts the route answers with
+ * depends on the chat asked for, so a caller that names a chat holds its own list (#22312).
+ */
+function createHostList() {
+  const list = ref<InfrastructureHost[]>([]);
+  const failure = ref<string | null>(null);
+  // Issue #1310: Single source — only user-configured hosts from secrets.
+  // Fleet/system VMs no longer included (they belong in SLM).
+  const endpoint = useFetchEndpoint<HostsApiRaw, InfrastructureHost[]>({
+    path: '/api/infrastructure/hosts',
+    label: 'Infrastructure hosts',
+    pickData: (raw) =>
+      (raw.hosts ?? []).map((h) => ({
+        id: h.id as string,
+        name: h.name as string,
+        host: h.host as string,
+        ssh_port: (h.ssh_port as number) || DEFAULT_SSH_PORT,
+        username: (h.username as string) || '',
+        auth_type: (h.auth_type as 'ssh_key' | 'password') || 'password',
+        capabilities: (h.capabilities as string[]) || [],
+        purpose: (h.purpose as string) || (h.description as string),
+        os: h.os as string | undefined,
+        chatId: (h.chat_id as string) || undefined,
+        metadata: h,
+        _isLegacyHost: false,
+      })),
+    onSuccess: (data) => {
+      list.value = data;
+      logger.info('Loaded infrastructure hosts:', { count: data.length });
+    },
+    onError: (msg) => {
+      logger.error('Failed to load infrastructure hosts:', msg);
+      failure.value = 'Failed to load infrastructure hosts';
+    },
+    fallbackData: [],
+  });
 
-// useFetchEndpoint instance for the shared /api/infrastructure/hosts GET
-// Issue #1310: Single source — only user-configured hosts from secrets.
-// Fleet/system VMs no longer included (they belong in SLM).
-const _hostsEndpoint = useFetchEndpoint<HostsApiRaw, InfrastructureHost[]>({
-  path: '/api/infrastructure/hosts',
-  label: 'Infrastructure hosts',
-  pickData: (raw) =>
-    (raw.hosts ?? []).map((h) => ({
-      id: h.id as string,
-      name: h.name as string,
-      host: h.host as string,
-      ssh_port: (h.ssh_port as number) || DEFAULT_SSH_PORT,
-      username: (h.username as string) || '',
-      auth_type: (h.auth_type as 'ssh_key' | 'password') || 'password',
-      capabilities: (h.capabilities as string[]) || [],
-      purpose: (h.purpose as string) || (h.description as string),
-      os: h.os as string | undefined,
-      chatId: (h.chat_id as string) || undefined,
-      metadata: h,
-      _isLegacyHost: false,
-    })),
-  onSuccess: (data) => {
-    hosts.value = data;
-    logger.info('Loaded infrastructure hosts:', { count: data.length });
-  },
-  onError: (msg) => {
-    logger.error('Failed to load infrastructure hosts:', msg);
-    error.value = 'Failed to load infrastructure hosts';
-  },
-  fallbackData: [],
-});
+  let controller: AbortController | null = null;
 
-const loading = _hostsEndpoint.loading;
+  const load = async (chatId?: string): Promise<InfrastructureHost[]> => {
+    controller?.abort();
+    controller = new AbortController();
+    failure.value = null;
+    try {
+      await endpoint.load(chatId ? { chat_id: chatId } : undefined);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return list.value;
+      throw err;
+    }
+    return list.value;
+  };
+
+  const abort = () => { controller?.abort(); controller = null; };
+
+  return { list, failure, loading: endpoint.loading, load, abort };
+}
+
+// The list every caller that names no chat shares.
+const _shared = createHostList();
+const { list: hosts, failure: error, loading, load: loadHosts } = _shared;
 
 // Terminal-specific host list (HostConfig[] shape for useTerminalStore)
 const terminalHosts = ref<HostConfig[]>([]);
@@ -143,33 +168,14 @@ const _terminalHostsEndpoint = useFetchEndpoint<HostsApiRaw, HostConfig[]>({
 
 const terminalHostsLoading = _terminalHostsEndpoint.loading;
 
-// AbortControllers for in-flight loadHosts / loadTerminalHosts requests.
+// AbortController for in-flight loadTerminalHosts requests.
 // Abort-prior is already handled inside useFetchEndpoint/useApiResource, but
-// these module-scope refs let external callers (e.g. onUnmounted hooks) cancel
+// this module-scope ref lets external callers (e.g. onUnmounted hooks) cancel
 // a pending fetch when no component is left waiting for the result (#6136).
-let _loadController: AbortController | null = null;
 let _terminalLoadController: AbortController | null = null;
 
 // Promise resolvers for async request handling
 let resolveHostSelection: ((result: HostSelectionResult | null) => void) | null = null;
-
-/**
- * Load infrastructure hosts from the secrets API (Issue #1310, #6089)
- */
-const loadHosts = async (chatId?: string): Promise<InfrastructureHost[]> => {
-  _loadController?.abort();
-  _loadController = new AbortController();
-  const signal = _loadController.signal;
-  error.value = null;
-  try {
-    await _hostsEndpoint.load(chatId ? { chat_id: chatId } : undefined);
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') return hosts.value;
-    throw err;
-  }
-  if (signal.aborted) return hosts.value;
-  return hosts.value;
-};
 
 /**
  * Load infrastructure hosts mapped to HostConfig[] format for the terminal
@@ -373,7 +379,9 @@ initialize();
 /**
  * Composable for host selection
  */
-export function useHostSelection() {
+export function useHostSelection(options: { ownList?: boolean } = {}) {
+  // `ownList`: a picker that follows a chat, whose list no other caller can replace (#22312).
+  const picked = options.ownList ? createHostList() : _shared;
   return {
     // State (readonly to prevent external mutations)
     showDialog: readonly(showDialog),
@@ -381,9 +389,9 @@ export function useHostSelection() {
     selectedHost: readonly(selectedHost),
     defaultHostId: readonly(defaultHostId),
     sessionHostId: readonly(sessionHostId),
-    hosts: readonly(hosts),
-    loading: readonly(loading),
-    error: readonly(error),
+    hosts: readonly(picked.list),
+    loading: readonly(picked.loading),
+    error: readonly(picked.failure),
 
     // Computed
     hasDefaultHost: computed(() => !!defaultHostId.value),
@@ -396,7 +404,7 @@ export function useHostSelection() {
     loadTerminalHosts,
 
     // Methods
-    loadHosts,
+    loadHosts: picked.load,
     setDefaultHost,
     clearDefaultHost,
     setSessionHost,
@@ -409,7 +417,7 @@ export function useHostSelection() {
     isHostAvailable,
     getHostById,
     /** Cancel any in-flight loadHosts request (call from onUnmounted if needed). */
-    abortLoadHosts: () => { _loadController?.abort(); _loadController = null; },
+    abortLoadHosts: picked.abort,
     /** Cancel any in-flight loadTerminalHosts request (call from onUnmounted if needed). */
     abortLoadTerminalHosts: () => { _terminalLoadController?.abort(); _terminalLoadController = null; },
 

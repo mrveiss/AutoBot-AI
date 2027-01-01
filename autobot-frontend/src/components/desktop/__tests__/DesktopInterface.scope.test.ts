@@ -14,14 +14,16 @@ import { HttpError } from '@autobot/ui'
 const post = vi.fn<(path: string, body?: unknown) => Promise<unknown>>()
 const lookUp = vi.fn()
 const lockScope = vi.fn()
+const release = vi.fn(async () => null)
+const held = { value: false }
 vi.mock('@/composables/useDesktopVm', () => ({ lookUpDesktopVm: () => lookUp() }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
 vi.mock('@/composables/useDesktopControlLock', () => ({
   useDesktopControlLock: (_host: unknown, _type: string, scope: () => Record<string, string>) => {
     lockScope.mockImplementation(scope)
     return {
-      owner: ref(null), humanActive: ref(false), isMine: ref(false), loading: ref(false),
-      refreshStatus: vi.fn(), takeControl: vi.fn(), releaseControl: vi.fn(),
+      owner: ref(null), humanActive: ref(false), isMine: ref(held.value), mayControl: ref(true), loading: ref(false),
+      refreshStatus: vi.fn(), takeControl: vi.fn(), releaseControl: release,
     }
   }
 }))
@@ -49,6 +51,8 @@ async function mountWith(host: Record<string, unknown>) {
 describe('DesktopInterface request scope', () => {
   beforeEach(() => {
     post.mockReset().mockResolvedValue({ status: 'success', message: 'ok' })
+    release.mockClear()
+    held.value = false
     lookUp.mockReset().mockResolvedValue(node('node-a'))
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, type: 'opaque' })))
   })
@@ -82,6 +86,30 @@ describe('DesktopInterface request scope', () => {
     expect(wrapper.vm.$.setupState.error).toBeNull()
     expect(wrapper.vm.$.setupState.vncUrl).toContain('node-b.example.test')
     expect(post.mock.calls[2][0]).toContain('node_id=node-b')
+    wrapper.unmount()
+  })
+
+  it('ignores a refusal for the old node that arrives after a reconnect', async () => {
+    const wrapper = await mountWith(vmHost)
+    let refuse!: (reason: unknown) => void
+    post.mockImplementationOnce(() => new Promise((_resolve, reject) => { refuse = reject }))
+    const late = wrapper.vm.$.setupState.sendCtrlAltDel()
+    lookUp.mockResolvedValue(node('node-b'))
+    await wrapper.vm.$.setupState.reconnect()
+    await flushPromises()
+    refuse(moved())
+    await late
+    expect(wrapper.vm.$.setupState.vncUrl).toContain('node-b.example.test')
+    expect(wrapper.vm.$.setupState.error).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('hands back a held lock when the desktop moves', async () => {
+    held.value = true
+    const wrapper = await mountWith(vmHost)
+    post.mockRejectedValue(moved())
+    await wrapper.vm.$.setupState.sendCtrlAltDel()
+    expect(release).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
