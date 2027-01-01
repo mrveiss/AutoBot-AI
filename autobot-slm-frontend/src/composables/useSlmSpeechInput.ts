@@ -77,7 +77,6 @@ export function useSlmSpeechInput({ language, heard, error, notice }: SpeechInpu
 
   function begin(): void {
     isListening.value = true
-    transcript.value = ''
   }
 
   async function send(audio: Blob): Promise<void> {
@@ -169,6 +168,8 @@ export function useSlmSpeechInput({ language, heard, error, notice }: SpeechInpu
     if (disposed || recording || browser || isTranscribing.value) return
     error.value = null
     notice.value = null
+    // Cleared here, not on start: a refused recogniser ends without starting, and the old text is not heard again.
+    transcript.value = ''
     if (browserChosen.value) startBrowser()
     else startRecording()
   }

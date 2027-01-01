@@ -32,7 +32,7 @@ class FakeRecognition {
   onstart: (() => void) | null = null
   onresult: ((e: unknown) => void) | null = null
   onend: (() => void) | null = null
-  onerror: (() => void) | null = null
+  onerror: ((e: { error: string }) => void) | null = null
   aborted = false
   constructor() {
     recognitions.push(this)
@@ -242,6 +242,30 @@ describe('VoiceTool says why there is no transcript', () => {
     await micButton(wrapper).trigger('click')
     expect(wrapper.text()).toContain(messages.micUnavailable)
     expect(recognitions).toHaveLength(0)
+  })
+})
+
+describe('VoiceTool keeps each recording to itself', () => {
+  it('does not speak the last transcript again when the next browser recording fails before it starts', async () => {
+    const wrapper = mountTool()
+    await chooseBrowser(wrapper)
+    await micButton(wrapper).trigger('click')
+    const first = recognitions[0]
+    first.onresult?.({ resultIndex: 0, results: { length: 1, 0: { isFinal: true, 0: { transcript: 'hi' } } } })
+    first.onend?.()
+    await flushPromises()
+    players[0].onended?.()
+    await flushPromises()
+    expect(backendClient.rawRequest).toHaveBeenCalledTimes(1)
+
+    vi.spyOn(FakeRecognition.prototype, 'start').mockImplementation(() => {})
+    await micButton(wrapper).trigger('click')
+    recognitions[1].onerror?.({ error: 'not-allowed' })
+    recognitions[1].onend?.()
+    await flushPromises()
+
+    expect(backendClient.rawRequest).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain(messages.micRefused)
   })
 })
 
