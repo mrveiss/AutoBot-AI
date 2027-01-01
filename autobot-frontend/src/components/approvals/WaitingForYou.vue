@@ -15,9 +15,11 @@ import { useI18n } from 'vue-i18n'
 import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
 import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue'
+import OrderWarnings from '@/components/workflow/OrderWarnings.vue'
 import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { useApprovalGatesStore, type ApprovalVerb } from '@/stores/useApprovalGatesStore'
+import type { OrderWarning } from '@/types/workflowTemplates'
 import { needsDetails } from '@/utils/approvalVersion'
 
 const { t } = useI18n()
@@ -40,6 +42,12 @@ async function decide(id: string, verb: ApprovalVerb): Promise<void> {
 function command(row: (typeof rows.value)[number]): string | null {
   const value = row.context?.command
   return typeof value === 'string' ? value : null
+}
+
+/** What a waiting step's approver is to know about its order (#24553); a row filed without it has none. */
+function orderWarnings(row: (typeof rows.value)[number]): OrderWarning[] {
+  const value = row.context?.order_warnings
+  return Array.isArray(value) ? value.filter((w): w is OrderWarning => typeof w?.code === 'string') : []
 }
 </script>
 
@@ -65,6 +73,7 @@ function command(row: (typeof rows.value)[number]): string | null {
       <ApprovalChangedNotice v-if="versions.changed(row)" class="mb-2" :fields="versions.changedFields(row)" @read="details.read(row)" />
       <p v-if="row.description" class="text-autobot-text-secondary">{{ row.description }}</p>
       <code v-if="command(row)" class="block mt-2 text-sm text-autobot-text-primary">{{ command(row) }}</code>
+      <OrderWarnings :warnings="orderWarnings(row)" />
       <ApprovalDetails
         class="mt-2"
         :open="details.isOpen(row)"

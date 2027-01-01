@@ -158,13 +158,16 @@ describe('WorkflowBuilderView plan approval', () => {
   it('shows the plan order warnings inside the envelope, before the approve button (#24553)', () => {
     pendingApproval.value = {
       ...PLAN,
-      order_warnings: [{ code: 'dependencies_not_understood', details: ["task 2: 'x'"] }],
+      order_warnings: [
+        { code: 'dependencies_not_understood', details: [{ code: 'unreadable_reference', step: 2, reference: 'x' }] },
+      ],
     }
     const html = mountView().findComponent(ApprovalEnvelope).text()
     const warned = html.indexOf(en.workflow.builder.planDependenciesNotUnderstood)
     expect(warned).toBeGreaterThanOrEqual(0)
     expect(warned).toBeLessThan(html.search(/Approve & Run|Approve and Run/))
-    expect(html).toContain("task 2: 'x'")
+    const detail = en.workflow.builder.planDetailReference.replace('{task}', 'Step 2').replace('{reference}', 'x')
+    expect(html).toContain(detail)
   })
 
   it('renders no approval when nothing is pending', () => {

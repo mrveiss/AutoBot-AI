@@ -37,7 +37,7 @@ from autobot_shared.workflow import ExecutionStrategy
 from exceptions import WorkflowValidationError
 
 from .dag_executor import WorkflowDAG
-from .plan_dependencies import UNREADABLE_DEPENDENCIES, map_plan_dependencies
+from .plan_dependencies import UNREADABLE_DEPENDENCIES, UNREADABLE_DETAILS, map_plan_dependencies
 from .types import AgentCapability, AgentTask, WorkflowPlan
 
 logger = get_logger(__name__)
@@ -90,7 +90,7 @@ class StrategyPlanner:
         tasks = []
         specs = plan_data.get("tasks", [])
         task_ids = [f"{plan_id}_task_{i}" for i in range(len(specs))]
-        dependencies_graph, unreadable = map_plan_dependencies(specs, task_ids)
+        dependencies_graph, unreadable, coded = map_plan_dependencies(specs, task_ids)
         if unreadable:
             logger.warning("plan %s: dependencies not understood: %s", plan_id, unreadable)
 
@@ -152,7 +152,7 @@ class StrategyPlanner:
             resource_requirements=plan_data.get("resource_requirements", {}),
             success_criteria=plan_data.get("success_criteria", ["All tasks completed"]),
             status=plan_status,
-            metadata={UNREADABLE_DEPENDENCIES: unreadable} if unreadable else {},
+            metadata={UNREADABLE_DEPENDENCIES: unreadable, UNREADABLE_DETAILS: coded} if unreadable else {},
         )
 
     def _get_skill_router(self) -> Any | None:

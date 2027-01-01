@@ -5382,6 +5382,12 @@
       "judgeRefusedUnknown": "Step refused before it ran: the safety check gave no readable judgment.",
       "planPrerequisiteNotOffered": "Needs \"{prerequisite}\" first, which is not a step of this plan.",
       "planDependenciesNotUnderstood": "The order of the steps may be incomplete: some dependencies of the plan were not understood.",
+      "planDetailStep": "Step {step}",
+      "planDetailTask": "“{name}” (not one of the steps)",
+      "planDetailReference": "{task}: “{reference}” could not be matched to a task",
+      "planDetailNoReference": "{task}: one of the things it waits for could not be matched to a task",
+      "planDetailCycle": "These wait for each other in a circle: {tasks}",
+      "planDetailsMore": "Not listed here: {count}",
       "planOrderWarningUnknown": "There is a warning about the order of the steps that cannot be described here.",
       "stepPrerequisiteNotCompleted": "Step \"{step}\" was not run: it needs {missing}, which did not complete."
     },

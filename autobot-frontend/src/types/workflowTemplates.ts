@@ -109,6 +109,8 @@ export interface OrderWarning {
   /** Written by the model, as is `details`: plain text only. */
   prerequisite?: string
   details?: unknown
+  /** How many `details` the backend left out. */
+  more?: number
 }
 
 export interface SecretRequirement {

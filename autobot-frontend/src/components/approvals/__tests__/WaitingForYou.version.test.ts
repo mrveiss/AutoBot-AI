@@ -149,3 +149,27 @@ describe('WaitingForYou approval versions (#23882)', () => {
     expect(post).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('WaitingForYou order warnings (#24553)', () => {
+  const STEP = { ...ROW, source: 'workflow_step' }
+  const needsBackUp = en.workflow.builder.planPrerequisiteNotOffered.replace('{prerequisite}', 'Back up')
+
+  it('shows the warnings a waiting step was filed with', async () => {
+    const order_warnings = [{ code: 'prerequisite_not_offered', step_id: 'step_1', prerequisite: 'Back up' }]
+    get.mockResolvedValue([{ ...STEP, context: { command: 'ls', order_warnings } }])
+    const { wrapper } = await show()
+
+    expect(wrapper.text()).toContain(needsBackUp)
+  })
+
+  it.each([[undefined], [{ command: 'ls' }], [{ order_warnings: 'x' }], [{ order_warnings: [null] }]])(
+    'shows a row filed without them as before (%j)',
+    async (context) => {
+      get.mockResolvedValue([{ ...STEP, context }])
+      const { wrapper } = await show()
+
+      expect(wrapper.text()).toContain('first text')
+      expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    },
+  )
+})

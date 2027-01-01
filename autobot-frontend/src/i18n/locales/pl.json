@@ -2384,6 +2384,12 @@
       "judgeRefusedUnknown": "Krok odrzucono przed wykonaniem: kontrola bezpieczeństwa nie dała czytelnej oceny.",
       "planPrerequisiteNotOffered": "Wymaga najpierw \"{prerequisite}\", które nie jest krokiem tego planu.",
       "planDependenciesNotUnderstood": "Kolejność kroków może być niepełna: niektórych zależności planu nie zrozumiano.",
+      "planDetailStep": "Krok {step}",
+      "planDetailTask": "„{name}” (nie należy do kroków)",
+      "planDetailReference": "{task}: nie udało się dopasować „{reference}” do żadnego zadania",
+      "planDetailNoReference": "{task}: jednej z rzeczy, na które czeka, nie udało się dopasować do żadnego zadania",
+      "planDetailCycle": "Te czekają na siebie nawzajem w kółko: {tasks}",
+      "planDetailsMore": "Nie wymieniono tutaj: {count}",
       "planOrderWarningUnknown": "Istnieje ostrzeżenie dotyczące kolejności kroków, którego nie można tu opisać.",
       "stepPrerequisiteNotCompleted": "Krok \"{step}\" nie został wykonany: wymaga {missing}, które nie zostało ukończone."
     },

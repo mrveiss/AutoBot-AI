@@ -2362,6 +2362,12 @@
       "judgeRefusedUnknown": "Solis noraidīts pirms izpildes: drošības pārbaude nesniedza nolasāmu vērtējumu.",
       "planPrerequisiteNotOffered": "Vispirms vajag \"{prerequisite}\", kas nav šī plāna solis.",
       "planDependenciesNotUnderstood": "Soļu secība var būt nepilnīga: dažas plāna atkarības netika saprastas.",
+      "planDetailStep": "{step}. solis",
+      "planDetailTask": "„{name}” (nav starp soļiem)",
+      "planDetailReference": "{task}: „{reference}” neizdevās saistīt ne ar vienu uzdevumu",
+      "planDetailNoReference": "{task}: vienu no lietām, ko tas gaida, neizdevās saistīt ne ar vienu uzdevumu",
+      "planDetailCycle": "Šie gaida cits citu pa apli: {tasks}",
+      "planDetailsMore": "Šeit nav uzskaitīti: {count}",
       "planOrderWarningUnknown": "Par soļu secību ir brīdinājums, ko šeit nevar aprakstīt.",
       "stepPrerequisiteNotCompleted": "Solis \"{step}\" netika izpildīts: tam vajag {missing}, kas netika pabeigts."
     },

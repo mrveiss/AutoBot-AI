@@ -29,6 +29,10 @@ const missing = (step_id: string): OrderWarning =>
   ({ code: 'prerequisite_not_offered', step_id, prerequisite: 'Back up' })
 const needsBackUp = text.planPrerequisiteNotOffered.replace('{prerequisite}', 'Back up')
 
+const left = (count: number) => text.planDetailsMore.replace('{count}', String(count))
+const unmatched = (task: string, reference: string) =>
+  text.planDetailReference.replace('{task}', task).replace('{reference}', reference)
+
 const plan = (warnings?: OrderWarning[]) =>
   mount(PlanApprovalSteps, { props: { steps: STEPS, warnings }, global: { plugins: [i18n] } })
 const card = (order_warnings?: OrderWarning[]) =>
@@ -55,11 +59,35 @@ describe('plan order warnings (#24553)', () => {
   })
 
   it('says above the steps that dependencies were not understood, with the details', () => {
-    const w = plan([{ code: 'dependencies_not_understood', details: ["task 2: 'x'"] }])
+    const details = [{ code: 'unreadable_reference', step: 2, reference: 'x' }]
+    const w = plan([{ code: 'dependencies_not_understood', details }])
     const above = w.get('[data-testid="plan-order-warnings"]')
 
     expect(above.text()).toContain(text.planDependenciesNotUnderstood)
-    expect(above.find('li').text()).toBe("task 2: 'x'")
+    expect(above.find('li').text()).toBe(unmatched('Step 2', 'x'))
+  })
+
+  it('names a task that is no step by name, and never shows a bare task number', () => {
+    const details = [
+      { code: 'unreadable_reference', name: 'fetch', reference: '' },
+      { code: 'cycle', steps: [1], names: ['sum'], more: 3 },
+    ]
+    const items = plan([{ code: 'dependencies_not_understood', details }]).findAll('li').map((li) => li.text())
+    const task = (name: string) => text.planDetailTask.replace('{name}', name)
+
+    expect(items).toEqual([
+      text.planDetailNoReference.replace('{task}', task('fetch')),
+      text.planDetailCycle.replace('{tasks}', ['Step 1', task('sum'), left(3)].join(', ')),
+    ])
+  })
+
+  it('counts what the backend left out and what it cannot word, without showing the raw text', () => {
+    const details = ['task 7: raw', { code: 'brand_new', task: 7 }]
+    const w = plan([{ code: 'dependencies_not_understood', details, more: 4 }])
+
+    expect(w.findAll('li').map((li) => li.text())).toEqual([left(6)])
+    expect(w.text()).not.toContain('raw')
+    expect(w.text()).not.toContain('brand_new')
   })
 
   it('gives unknown codes one general sentence and never shows the code', () => {
@@ -71,13 +99,14 @@ describe('plan order warnings (#24553)', () => {
 
   it('renders what the model wrote as text, not as markup', () => {
     const markup = '<img src=x onerror=alert(1)>'
+    const unread = { code: 'unreadable_reference', name: markup, reference: markup }
     const w = plan([
       { code: 'prerequisite_not_offered', step_id: 'step_1', prerequisite: markup },
-      { code: 'dependencies_not_understood', details: [markup] },
+      { code: 'dependencies_not_understood', details: [unread] },
     ])
 
     expect(w.find('img').exists()).toBe(false)
-    expect(w.find('li').text()).toBe(markup)
+    expect(w.find('li').text()).toBe(unmatched(text.planDetailTask.replace('{name}', markup), markup))
   })
 
   it.each([[undefined], [[]]])('shows nothing when there are no warnings (%s)', (warnings) => {

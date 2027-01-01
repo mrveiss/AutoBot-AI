@@ -564,6 +564,12 @@
       "judgeRefusedUnknown": "مرحله پیش از اجرا رد شد: بررسی ایمنی داوری خوانایی ارائه نکرد.",
       "planPrerequisiteNotOffered": "ابتدا به \"{prerequisite}\" نیاز دارد که مرحله‌ای از این برنامه نیست.",
       "planDependenciesNotUnderstood": "ترتیب مراحل ممکن است ناقص باشد: برخی وابستگی‌های برنامه فهمیده نشد.",
+      "planDetailStep": "گام {step}",
+      "planDetailTask": "«{name}» (جزو گام‌ها نیست)",
+      "planDetailReference": "{task}: «{reference}» با هیچ وظیفه‌ای مطابقت داده نشد",
+      "planDetailNoReference": "{task}: یکی از مواردی که منتظر آن است با هیچ وظیفه‌ای مطابقت داده نشد",
+      "planDetailCycle": "این‌ها به‌صورت حلقه‌ای منتظر یکدیگرند: {tasks}",
+      "planDetailsMore": "در اینجا فهرست نشده: {count}",
       "planOrderWarningUnknown": "هشداری درباره ترتیب مراحل وجود دارد که در اینجا قابل توصیف نیست.",
       "stepPrerequisiteNotCompleted": "مرحله \"{step}\" اجرا نشد: به {missing} نیاز دارد که کامل نشد."
     },

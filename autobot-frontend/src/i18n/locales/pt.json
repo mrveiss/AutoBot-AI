@@ -2384,6 +2384,12 @@
       "judgeRefusedUnknown": "Passo recusado antes de ser executado: a verificação de segurança não deu um parecer legível.",
       "planPrerequisiteNotOffered": "Precisa primeiro de \"{prerequisite}\", que não é um passo deste plano.",
       "planDependenciesNotUnderstood": "A ordem dos passos pode estar incompleta: algumas dependências do plano não foram compreendidas.",
+      "planDetailStep": "Passo {step}",
+      "planDetailTask": "«{name}» (não é um dos passos)",
+      "planDetailReference": "{task}: não foi possível associar «{reference}» a uma tarefa",
+      "planDetailNoReference": "{task}: não foi possível associar a uma tarefa uma das coisas pelas quais espera",
+      "planDetailCycle": "Estes esperam uns pelos outros em círculo: {tasks}",
+      "planDetailsMore": "Não listados aqui: {count}",
       "planOrderWarningUnknown": "Há um aviso sobre a ordem dos passos que não pode ser descrito aqui.",
       "stepPrerequisiteNotCompleted": "O passo \"{step}\" não foi executado: precisa de {missing}, que não foi concluído."
     },

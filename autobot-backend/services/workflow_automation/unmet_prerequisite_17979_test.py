@@ -5,7 +5,7 @@
 """The approver is told what of a chat plan's order will not be, or was not, as planned (#17979)."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from services.workflow_automation.executor import WorkflowExecutor
 from services.workflow_automation.manager import WorkflowAutomationManager
@@ -26,10 +26,11 @@ def test_the_notice_names_the_step_and_what_it_waited_for():
     assert notice["reason"] == "step_2 (sum) needs step_1 (fetch), which did not complete"
 
 
-async def test_the_executor_sends_the_notice_for_a_step_it_skips():
+async def test_the_executor_announces_and_notifies_once_each_for_a_step_it_skips():
     messenger = SimpleNamespace(send_message=AsyncMock())
     executor = WorkflowExecutor(messenger)
     executor._complete_workflow = AsyncMock()
+    executor.live.announce = MagicMock()
     steps = [
         WorkflowStep(step_id="step_1", command="ls", description="fetch", status=WorkflowStepStatus.SKIPPED),
         WorkflowStep(step_id="step_2", command="ls", description="sum", dependencies=["step_1"]),
@@ -39,6 +40,7 @@ async def test_the_executor_sends_the_notice_for_a_step_it_skips():
     await executor.process_next_step(workflow, {})
 
     messenger.send_message.assert_awaited_once_with("session", unmet_prerequisite_notice(workflow, steps[1]))
+    executor.live.announce.assert_called_once_with(workflow, "workflow_approval", steps[1])
     assert steps[1].status == WorkflowStepStatus.SKIPPED
 
 
@@ -49,7 +51,9 @@ def _task(task_id, command=None, needs=()):
 
 async def test_a_chat_plan_keeps_its_order_says_what_is_missing_and_leaves_the_planner():
     tasks = [_task("a", "ls"), _task("b", needs=["a"]), _task("c", "pwd", needs=["b"])]
-    plan = SimpleNamespace(plan_id="p", tasks=tasks, metadata={"unreadable_dependencies": ["task 2: 'x'"]})
+    coded = [{"code": "unreadable_reference", "task_id": "b", "reference": "x"}]
+    metadata = {"unreadable_dependencies": ["task 2: 'x'"], "unreadable_dependency_details": coded}
+    plan = SimpleNamespace(plan_id="p", tasks=tasks, metadata=metadata)
     manager = WorkflowAutomationManager()
     manager.orchestrator = SimpleNamespace(
         create_workflow_plan=AsyncMock(return_value=plan), active_workflows={"p": plan}
@@ -62,5 +66,8 @@ async def test_a_chat_plan_keeps_its_order_says_what_is_missing_and_leaves_the_p
     presented = manager.executor._create_approval_request(workflow, PlanApprovalMode.FULL_PLAN_APPROVAL, 300)
     assert presented.to_presentation_dict()["order_warnings"] == [
         {"code": "prerequisite_not_offered", "step_id": "step_2", "prerequisite": "do b"},
-        {"code": "dependencies_not_understood", "details": ["task 2: 'x'"]},
+        {
+            "code": "dependencies_not_understood",
+            "details": [{"code": "unreadable_reference", "name": "do b", "reference": "x"}],
+        },
     ]

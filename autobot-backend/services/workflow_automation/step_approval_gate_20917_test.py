@@ -210,3 +210,14 @@ def test_importing_the_approvals_api_registers_the_workflow_step_resume():
 
     assert approval_execution.is_registered_resume_source("workflow_step")
     assert not approval_execution.is_registered_resume_source("no_such_source")  # control
+
+
+def test_the_filed_approval_carries_its_steps_and_the_plan_wide_order_warnings(harness):
+    own = {"code": "prerequisite_not_offered", "step_id": "s1", "prerequisite": "back up"}
+    plan_wide = {"code": "dependencies_not_understood", "details": []}
+    other = {"code": "prerequisite_not_offered", "step_id": "s2", "prerequisite": "stop"}
+    harness.workflow.order_warnings = [own, other, plan_wide]
+
+    harness.park()
+
+    assert _Service.created[0]["context"]["order_warnings"] == [own, plan_wide]

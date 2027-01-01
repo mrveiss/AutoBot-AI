@@ -277,10 +277,13 @@ class ActiveWorkflow:
 
         return asdict(self.notification_config)
 
+    def warnings_for(self, step_id: str) -> List[Metadata]:
+        """The order warnings a step is to be approved with: its own and the plan-wide ones (#24553)."""
+        return [w for w in self.order_warnings if w.get("step_id") in (None, step_id)]
+
     def _step_status(self, step: WorkflowStep) -> Metadata:
         """A step's status with what it is to be approved with: its order warnings and the plan-wide ones (#24553)."""
-        warnings = [w for w in self.order_warnings if w.get("step_id") in (None, step.step_id)]
-        return {**step.to_status_dict(), "order_warnings": warnings}
+        return {**step.to_status_dict(), "order_warnings": self.warnings_for(step.step_id)}
 
     def to_status_dict(self) -> Metadata:
         """Convert workflow to status dictionary (Issue #372 - reduces feature envy)."""

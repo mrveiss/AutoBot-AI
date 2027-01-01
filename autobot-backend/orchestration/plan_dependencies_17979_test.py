@@ -28,7 +28,7 @@ def _spec(deps=None, ident=None, agent="system", action="act"):
 
 
 def _graph(*specs):
-    graph, unreadable = map_plan_dependencies(list(specs), _IDS[: len(specs)])
+    graph, unreadable, _ = map_plan_dependencies(list(specs), _IDS[: len(specs)])
     return [graph[task] for task in _IDS[: len(specs)]], unreadable
 
 
@@ -167,3 +167,12 @@ def test_the_chat_steps_keep_the_dependency_and_put_the_prerequisite_first(monke
     first, second = manager.create_automated_workflow.await_args.kwargs["steps"]
     assert (first.command, second.command) == ("first", "second")
     assert second.dependencies == [first.step_id]
+
+
+@pytest.mark.parametrize("reference, shown", [("nothing", "nothing"), ("task 9", ""), ("", "")])
+def test_an_unread_reference_is_coded_without_a_number_that_would_read_as_a_step(reference, shown):
+    specs = [_spec(ident="t1"), _spec([reference], ident="t2")]
+
+    _, _, coded = map_plan_dependencies(specs, _IDS[:2])
+
+    assert coded == [{"code": "unreadable_reference", "task_id": "g1", "reference": shown}]

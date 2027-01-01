@@ -77,6 +77,7 @@ def _step_context(workflow: "ActiveWorkflow", step: "WorkflowStep") -> dict:
         "step_number": workflow.current_step_index + 1,
         "total_steps": len(workflow.steps),
         "session_id": workflow.session_id,
+        "order_warnings": workflow.warnings_for(step.step_id),
     }
 
 

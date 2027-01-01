@@ -18,10 +18,14 @@ from services.workflow_automation.models import (
     WorkflowStep,
     WorkflowStepStatus,
 )
+from services.workflow_automation.order_warning_details import MAX_ORDER_DETAILS, dependency_warning
 
 _USER = {"user_id": "u-1", "role": "admin"}
 _MISSING = {"code": "prerequisite_not_offered", "step_id": "step_2", "prerequisite": "do b"}
-_UNREAD = {"code": "dependencies_not_understood", "details": ["task 2: 'x'"]}
+_UNREAD = {
+    "code": "dependencies_not_understood",
+    "details": [{"code": "unreadable_reference", "step": 2, "reference": "x"}],
+}
 
 
 def _workflow() -> ActiveWorkflow:
@@ -90,3 +94,31 @@ def test_the_skip_notice_frame_names_the_step_and_what_it_waited_for_by_code():
         ["fetch"],
     )
     assert frame["reason"] == "step_2 (sum) needs step_1 (fetch), which did not complete"
+
+
+def test_unread_dependencies_name_shown_steps_by_number_and_others_by_name():
+    coded = [
+        {"code": "unreadable_reference", "task_id": "t-a", "reference": "x"},
+        {"code": "cycle", "task_ids": ["t-a", "t-b"]},
+    ]
+
+    warning = dependency_warning(coded, 2, {"t-a": 1}, {"t-a": "fetch", "t-b": "sum"})
+
+    assert warning["details"] == [
+        {"code": "unreadable_reference", "step": 1, "reference": "x"},
+        {"code": "cycle", "steps": [1], "names": ["sum"]},
+    ]
+    assert "more" not in warning
+
+
+def test_an_unbounded_list_is_cut_and_says_how_many_were_left_out():
+    count = MAX_ORDER_DETAILS + 3
+    ids = [f"t-{i}" for i in range(count)]
+    actions = {task_id: task_id for task_id in ids}
+    coded = [{"code": "unreadable_reference", "task_id": task_id, "reference": "x"} for task_id in ids]
+    coded[0] = {"code": "cycle", "task_ids": ids}
+
+    warning = dependency_warning(coded, count, {}, actions)
+
+    assert len(warning["details"]) == MAX_ORDER_DETAILS and warning["more"] == 3
+    assert len(warning["details"][0]["names"]) == MAX_ORDER_DETAILS and warning["details"][0]["more"] == 3

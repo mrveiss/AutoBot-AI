@@ -564,6 +564,12 @@
       "judgeRefusedUnknown": "مرحلہ چلنے سے پہلے مسترد ہوا: حفاظتی جانچ نے کوئی قابلِ مطالعہ فیصلہ نہیں دیا۔",
       "planPrerequisiteNotOffered": "پہلے \"{prerequisite}\" درکار ہے، جو اس منصوبے کا مرحلہ نہیں۔",
       "planDependenciesNotUnderstood": "مراحل کی ترتیب نامکمل ہو سکتی ہے: منصوبے کے کچھ انحصار سمجھے نہیں گئے۔",
+      "planDetailStep": "مرحلہ {step}",
+      "planDetailTask": "“{name}” (مراحل میں شامل نہیں)",
+      "planDetailReference": "{task}: “{reference}” کو کسی کام سے ملایا نہیں جا سکا",
+      "planDetailNoReference": "{task}: جن چیزوں کا انتظار ہے ان میں سے ایک کو کسی کام سے ملایا نہیں جا سکا",
+      "planDetailCycle": "یہ دائرے کی صورت میں ایک دوسرے کے منتظر ہیں: {tasks}",
+      "planDetailsMore": "یہاں درج نہیں: {count}",
       "planOrderWarningUnknown": "مراحل کی ترتیب کے بارے میں ایک انتباہ ہے جسے یہاں بیان نہیں کیا جا سکتا۔",
       "stepPrerequisiteNotCompleted": "مرحلہ \"{step}\" نہیں چلایا گیا: اسے {missing} درکار ہے، جو مکمل نہیں ہوا۔"
     },

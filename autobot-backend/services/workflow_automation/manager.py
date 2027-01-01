@@ -14,6 +14,7 @@ from typing import Dict, List
 from autobot_shared.logging_manager import get_logger
 from orchestration.plan_dependencies import (
     UNREADABLE_DEPENDENCIES,
+    UNREADABLE_DETAILS,
     carried_dependencies,
     in_listed_dependency_order,
 )
@@ -34,6 +35,7 @@ from .models import (
     WorkflowControlRequest,
     WorkflowStep,
 )
+from .order_warning_details import dependency_warning
 from .templates import AutomationStepTemplateManager
 from .versioning import INITIAL_VERSION_NOTE, evict_workflow_lock, hold_workflow_lock, record_version
 from .workflow_ownership import is_owner_or_admin
@@ -82,7 +84,9 @@ def _order_warnings(plan) -> List[Metadata]:
         if dep in actions and dep not in step_ids
     ]
     if unreadable := plan.metadata.get(UNREADABLE_DEPENDENCIES):
-        warnings.append({"code": "dependencies_not_understood", "details": unreadable})
+        numbers = {task.task_id: i + 1 for i, task in enumerate(runnable)}
+        coded = plan.metadata.get(UNREADABLE_DETAILS, [])
+        warnings.append(dependency_warning(coded, len(unreadable), numbers, actions))
     return warnings
 
 

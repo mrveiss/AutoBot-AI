@@ -564,6 +564,12 @@
       "judgeRefusedUnknown": "השלב נדחה לפני הרצתו: בדיקת הבטיחות לא החזירה הכרעה קריאה.",
       "planPrerequisiteNotOffered": "נדרש קודם \"{prerequisite}\", שאינו שלב בתוכנית זו.",
       "planDependenciesNotUnderstood": "ייתכן שסדר השלבים חלקי: חלק מהתלויות של התוכנית לא הובנו.",
+      "planDetailStep": "שלב {step}",
+      "planDetailTask": "„{name}” (לא אחד מהשלבים)",
+      "planDetailReference": "{task}: לא ניתן היה להתאים את „{reference}” למשימה",
+      "planDetailNoReference": "{task}: לא ניתן היה להתאים למשימה אחד מהדברים שלהם היא ממתינה",
+      "planDetailCycle": "אלה ממתינים זה לזה במעגל: {tasks}",
+      "planDetailsMore": "לא מפורטים כאן: {count}",
       "planOrderWarningUnknown": "יש אזהרה לגבי סדר השלבים שלא ניתן לתאר כאן.",
       "stepPrerequisiteNotCompleted": "השלב \"{step}\" לא הורץ: הוא זקוק ל-{missing}, שלא הושלם."
     },

@@ -3247,6 +3247,12 @@
       "judgeRefusedUnknown": "Schritt vor der Ausführung abgelehnt: Die Sicherheitsprüfung hat keine lesbare Bewertung geliefert.",
       "planPrerequisiteNotOffered": "Benötigt zuerst \"{prerequisite}\", was kein Schritt dieses Plans ist.",
       "planDependenciesNotUnderstood": "Die Reihenfolge der Schritte ist möglicherweise unvollständig: Einige Abhängigkeiten des Plans wurden nicht verstanden.",
+      "planDetailStep": "Schritt {step}",
+      "planDetailTask": "„{name}“ (keiner der Schritte)",
+      "planDetailReference": "{task}: „{reference}“ konnte keiner Aufgabe zugeordnet werden",
+      "planDetailNoReference": "{task}: Etwas, worauf gewartet wird, konnte keiner Aufgabe zugeordnet werden",
+      "planDetailCycle": "Diese warten im Kreis aufeinander: {tasks}",
+      "planDetailsMore": "Hier nicht aufgeführt: {count}",
       "planOrderWarningUnknown": "Es gibt eine Warnung zur Reihenfolge der Schritte, die hier nicht beschrieben werden kann.",
       "stepPrerequisiteNotCompleted": "Schritt \"{step}\" wurde nicht ausgeführt: Er benötigt {missing}, was nicht abgeschlossen wurde."
     },

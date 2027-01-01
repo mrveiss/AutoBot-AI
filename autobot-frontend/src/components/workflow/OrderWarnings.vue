@@ -5,7 +5,8 @@
   Author: mrveiss
 
   OrderWarnings (#24553): what an approver is to know about the order of the steps, worded from the
-  backend's codes. `prerequisite` and `details` are written by the model: they are rendered as text only.
+  backend's codes. Names and references are written by the model: they are rendered as text only.
+  A code this page does not know gets the general sentence; an unknown detail is only counted.
   Nothing is rendered for an empty list.
 -->
 <template>
@@ -31,17 +32,48 @@ const KEYS = {
 const props = defineProps<{ warnings: OrderWarning[] }>()
 const { t } = useI18n()
 
-const detailsOf = (details: unknown): string[] => {
-  if (Array.isArray(details)) return details.map(String)
-  return details ? [String(details)] : []
+interface Detail {
+  code?: unknown
+  step?: unknown
+  name?: unknown
+  reference?: unknown
+  steps?: unknown
+  names?: unknown
+  more?: unknown
+}
+
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+const leftOut = (count: number): string => t('workflow.builder.planDetailsMore', { count })
+const stepOf = (step: unknown): string => t('workflow.builder.planDetailStep', { step: Number(step) })
+const taskOf = (name: unknown): string => t('workflow.builder.planDetailTask', { name: String(name) })
+
+/** One unread dependency in words, or null when its code is unknown. */
+function worded(detail: unknown): string | null {
+  const d = (detail ?? {}) as Detail
+  if (d.code === 'cycle') {
+    const tasks = [...listOf(d.steps).map(stepOf), ...listOf(d.names).map(taskOf)]
+    if (typeof d.more === 'number') tasks.push(leftOut(d.more))
+    return t('workflow.builder.planDetailCycle', { tasks: tasks.join(', ') })
+  }
+  if (d.code !== 'unreadable_reference') return null
+  const task = typeof d.step === 'number' ? stepOf(d.step) : taskOf(d.name ?? '')
+  if (!d.reference) return t('workflow.builder.planDetailNoReference', { task })
+  return t('workflow.builder.planDetailReference', { task, reference: String(d.reference) })
+}
+
+function detailsOf(warning: OrderWarning): string[] {
+  const given = listOf(warning.details)
+  const lines = given.map(worded).filter((line): line is string => line !== null)
+  const missing = (warning.more ?? 0) + given.length - lines.length
+  return missing > 0 ? [...lines, leftOut(missing)] : lines
 }
 
 /** One line for each warning; equal lines (several unknown codes) are said once. */
 const lines = computed(() => {
-  const worded = props.warnings.map((w) => ({
+  const said = props.warnings.map((w) => ({
     text: t(ownValue(KEYS, w.code, 'workflow.builder.planOrderWarningUnknown'), { prerequisite: w.prerequisite ?? '' }),
-    details: detailsOf(w.details),
+    details: detailsOf(w),
   }))
-  return [...new Map(worded.map((line) => [JSON.stringify(line), line])).values()]
+  return [...new Map(said.map((line) => [JSON.stringify(line), line])).values()]
 })
 </script>

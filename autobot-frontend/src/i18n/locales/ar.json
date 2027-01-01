@@ -1112,6 +1112,12 @@
       "judgeRefusedUnknown": "رُفضت الخطوة قبل تنفيذها: لم يقدم فحص السلامة حكمًا يمكن قراءته.",
       "planPrerequisiteNotOffered": "تحتاج أولًا إلى \"{prerequisite}\"، وهي ليست خطوة في هذه الخطة.",
       "planDependenciesNotUnderstood": "قد يكون ترتيب الخطوات ناقصًا: لم تُفهم بعض تبعيات الخطة.",
+      "planDetailStep": "الخطوة {step}",
+      "planDetailTask": "«{name}» (ليست ضمن الخطوات)",
+      "planDetailReference": "{task}: تعذّرت مطابقة «{reference}» مع أي مهمة",
+      "planDetailNoReference": "{task}: تعذّرت مطابقة أحد الأشياء التي تنتظرها مع أي مهمة",
+      "planDetailCycle": "هذه ينتظر بعضها بعضًا في حلقة مغلقة: {tasks}",
+      "planDetailsMore": "غير مدرجة هنا: {count}",
       "planOrderWarningUnknown": "يوجد تحذير بشأن ترتيب الخطوات لا يمكن وصفه هنا.",
       "stepPrerequisiteNotCompleted": "لم تُنفَّذ الخطوة \"{step}\": فهي تحتاج إلى {missing}، ولم تكتمل."
     },

@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Set, Tuple
 
 # Key of ``plan.metadata``: references that could not be read. Absent when all were.
 UNREADABLE_DEPENDENCIES = "unreadable_dependencies"
+# Key of ``plan.metadata``: the same references, one for one, as codes and task ids (#24553).
+UNREADABLE_DETAILS = "unreadable_dependency_details"
 
 _POSITION = re.compile(r"(?:(?:task|step|t)[ _#-]?|#)?(\d{1,4})", re.IGNORECASE)
 
@@ -79,27 +81,42 @@ def _without_cycles(graph: Dict[str, List[str]]) -> Tuple[Dict[str, List[str]], 
     return kept, [task for task in graph if any(task == edge[0] for edge in on_cycle)]
 
 
-def map_plan_dependencies(specs: List[Dict[str, Any]], task_ids: List[str]) -> Tuple[Dict[str, List[str]], List[str]]:
+def _unread(task_id: str, ref: str) -> Dict[str, Any]:
+    """An unread reference as code and values; a positional one is left out, as it would read as a step number."""
+    return {
+        "code": "unreadable_reference",
+        "task_id": task_id,
+        "reference": "" if _POSITION.fullmatch(ref) else ref[:40],
+    }
+
+
+def map_plan_dependencies(
+    specs: List[Dict[str, Any]], task_ids: List[str]
+) -> Tuple[Dict[str, List[str]], List[str], List[Dict[str, Any]]]:
     """The dependency graph in generated *task_ids*, and what of the model's could not be read.
 
     The graph holds only references that resolve; the edges of a cycle are left out.
+    What could not be read comes twice, one for one: as log text and as codes (#24553).
     """
     ids, names = _index(specs, "id"), _index(specs, "agent", "action")
     references = [(i, _key(ref)) for i, spec in enumerate(specs) for ref in _listed(spec.get("dependencies"))]
     base = None if ids else _position_base([r for r in references if r[1] not in names], len(specs))
     graph: Dict[str, List[str]] = {task_id: [] for task_id in task_ids}
     unreadable: List[str] = []
+    coded: List[Dict[str, Any]] = []
     for i, ref in references:
         target = _resolve(ref, ids, names, base) if ref else None
         if target is None or target == i or not 0 <= target < len(task_ids):
             unreadable.append(f"task {i + 1}: {ref[:40]!r}")
+            coded.append(_unread(task_ids[i], ref))
         elif task_ids[target] not in graph[task_ids[i]]:
             graph[task_ids[i]].append(task_ids[target])
     graph, cyclic = _without_cycles(graph)
     if cyclic:
         numbers = ", ".join(str(task_ids.index(task) + 1) for task in cyclic)
         unreadable.append(f"tasks {numbers} wait for each other in a cycle")
-    return graph, unreadable
+        coded.append({"code": "cycle", "task_ids": cyclic})
+    return graph, unreadable, coded
 
 
 def in_listed_dependency_order(tasks: List[Any]) -> List[Any]:
