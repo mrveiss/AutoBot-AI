@@ -12,7 +12,7 @@ no-__init__ instance so they fail loudly if any attribute regresses.
 """
 
 import enterprise_feature_manager as efm
-from autobot_shared.ssot_config import MiscConfig, PortConfig, config
+from autobot_shared.ssot_config import MiscConfig, PortConfig, config, get_config
 
 
 def _instance() -> efm.EnterpriseFeatureManager:
@@ -74,8 +74,21 @@ class TestRedisPortCanonicalAccessor:
 def test_get_fallback_endpoints_builds_without_attribute_error() -> None:
     eps = _instance()._get_fallback_endpoints()
     assert eps["backend_api"] == f"http://{config.vm.main}:{config.port.backend}/health"
-    assert eps["web_interface"] == (f"http://{config.vm.frontend}:{config.port.frontend}/health")
     assert eps["ai_processing"] == (f"http://{config.vm.aistack}:{config.port.aistack}/health")
+
+
+def test_the_web_interface_endpoint_is_where_the_frontend_is_served(monkeypatch) -> None:
+    """#22153: nginx serves it on its own port, not on the development server's."""
+    monkeypatch.setattr(config.tls, "frontend_tls_enabled", False)
+    for served_by, port in (("nginx", config.port.frontend_http), ("vite", config.port.frontend)):
+        monkeypatch.setattr(get_config(), "frontend_served_by", served_by)
+        expected = f"http://{config.vm.frontend}:{port}/health"
+        assert _instance()._get_fallback_endpoints()["web_interface"] == expected
+
+
+def test_an_unknown_frontend_profile_leaves_only_the_web_interface_out(monkeypatch) -> None:
+    monkeypatch.setattr(get_config(), "frontend_served_by", "something-else")
+    assert set(_instance()._get_fallback_endpoints()) == {"backend_api", "ai_processing"}
 
 
 def test_the_backend_fallback_endpoint_follows_backend_tls(monkeypatch) -> None:

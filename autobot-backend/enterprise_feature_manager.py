@@ -14,6 +14,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List
 
+from autobot_shared.deployment_profile import try_frontend_url
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.service_url import service_url
 from autobot_shared.singleton_factory import lazy_singleton
@@ -863,35 +864,19 @@ class EnterpriseFeatureManager:
         return {name: service_url(node["ip"], node["ports"][0]) for node in nodes for name in node["services"]}
 
     def _get_fallback_endpoints(self) -> Dict[str, str]:
-        """Get fallback service endpoints"""
-
-        backend_host = config.vm.main
-        backend_port = config.port.backend
-        frontend_host = config.vm.frontend
-        frontend_port = config.port.frontend
-        ai_stack_host = config.vm.aistack
-        ai_stack_port = config.port.aistack
-
-        if not all(
-            [
-                backend_host,
-                backend_port,
-                frontend_host,
-                frontend_port,
-                ai_stack_host,
-                ai_stack_port,
-            ]
-        ):
+        """The health URLs to fall back to; the frontend is left out while what serves it is unknown (#19326)."""
+        if not all([config.vm.main, config.port.backend, config.vm.frontend, config.vm.aistack, config.port.aistack]):
             raise ValueError(
                 "Fallback endpoint configuration missing: All AUTOBOT_*_HOST and "
                 "AUTOBOT_*_PORT environment variables must be set"
             )
 
-        return {
-            "backend_api": f"{config.backend_url}/health",
-            "web_interface": service_url(frontend_host, frontend_port, path="/health"),
-            "ai_processing": f"{config.aistack_url}/health",
+        bases = {
+            "backend_api": config.backend_url,
+            "web_interface": try_frontend_url(config),
+            "ai_processing": config.aistack_url,
         }
+        return {name: f"{base}/health" for name, base in bases.items() if base}
 
     def _check_research_capabilities(self) -> bool:
         """Check if research capabilities are enabled"""
