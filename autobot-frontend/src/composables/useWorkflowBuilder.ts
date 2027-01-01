@@ -949,37 +949,28 @@ export function useWorkflowBuilder() {
     });
   }
 
-  /** Pause workflow */
-  async function pauseWorkflow(workflowId: string): Promise<boolean> {
-    const response = await apiClient.controlWorkflow(workflowId, 'pause');
-    if (response.success) {
-      logger.info('Workflow paused:', workflowId);
-      await getWorkflowStatus(workflowId);
-      return true;
-    }
-    return false;
+  /**
+   * Send a run control, then re-read the workflow (latest wins). `accepted` is what the server now holds: it is shown
+   * when that read fails and nothing newer replaced the display, so the same control is not offered again.
+   */
+  async function controlRun(workflowId: string, action: 'pause' | 'resume' | 'cancel', accepted: Partial<ActiveWorkflow>): Promise<boolean> {
+    const response = await apiClient.controlWorkflow(workflowId, action);
+    if (!response.success) return false;
+    logger.info('Workflow control accepted:', action, workflowId);
+    const before = currentWorkflow.value;
+    const read = await statusRefresh.refreshAfterAnswer(workflowId);
+    if (!read && before?.workflow_id === workflowId && currentWorkflow.value === before) currentWorkflow.value = { ...before, ...accepted };
+    return true;
   }
 
-  /** Resume workflow */
-  async function resumeWorkflow(workflowId: string): Promise<boolean> {
-    const response = await apiClient.controlWorkflow(workflowId, 'resume');
-    if (response.success) {
-      logger.info('Workflow resumed:', workflowId);
-      await getWorkflowStatus(workflowId);
-      return true;
-    }
-    return false;
-  }
+  const pauseWorkflow = (workflowId: string) => controlRun(workflowId, 'pause', { is_paused: true });
+  const resumeWorkflow = (workflowId: string) => controlRun(workflowId, 'resume', { is_paused: false });
 
-  /** Cancel workflow */
+  /** Cancel, then reload the list. The re-read goes first: the reload drops a removed workflow and supersedes later reads. */
   async function cancelWorkflow(workflowId: string): Promise<boolean> {
-    const response = await apiClient.controlWorkflow(workflowId, 'cancel');
-    if (response.success) {
-      logger.info('Workflow cancelled:', workflowId);
-      await loadActiveWorkflows();
-      return true;
-    }
-    return false;
+    if (!(await controlRun(workflowId, 'cancel', { is_cancelled: true }))) return false;
+    await loadActiveWorkflows();
+    return true;
   }
 
   /** Answer a waiting step (approve or skip), then re-read its server status; see `useStepAnswerState.answer`. */
