@@ -41,7 +41,10 @@ Operator: "Update All" (POST /api/code-sync/update-all) ──► update-all-nod
   ├─ Play 0: sync code_source, build archives from the deploy ref
   ├─ Play 1: SLM server: unpack, restart, health check,
   │          POST /api/code-source/notify, then mark-synced
-  └─ Play 2: fleet nodes: unpack, restart services, then mark-synced
+  └─ Play 2: fleet nodes, and fleet roles on a machine shared with the SLM:
+             unpack, restart services, then mark-synced
+
+A sync of one node runs the same update-all-nodes.yml, limited to that node (--limit).
 ```
 
 ### Step-by-Step
@@ -76,7 +79,7 @@ Play 1 (SLM server): if the SLM node is in scope
     SLM (not a rollback, no `--tags`, none of the SLM's tags skipped)
   - POST /api/code-sync/nodes/{id}/mark-synced with that commit
 
-Play 2 (fleet nodes): all nodes except the SLM
+Play 2 (fleet nodes): every node with fleet roles, also an SLM host that shares its machine with them
   - unpack the archives, restart the role's services
   - POST /api/code-sync/nodes/{id}/mark-synced with that commit
 ```
@@ -270,12 +273,12 @@ SLM server (.19) manages all other nodes — but it also needs to update itself.
 
 ```
 Play 1 targets: SLM server ONLY
-  - rsync new SLM code from SLM cache → /opt/autobot/
+  - unpack the archives built from code_source → /opt/autobot/
   - restart autobot-slm-backend
   - wait 30s for health check
   → If Play 1 fails: abort entire playbook (don't update broken SLM)
 
-Play 2 targets: ALL OTHER nodes
+Play 2 targets: every node with fleet roles, an SLM host that shares its machine with them included
   - proceed normally
   - SLM is now running new code while deploying to fleet
 ```

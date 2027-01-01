@@ -98,6 +98,18 @@ def test_an_unset_variable_leaves_the_env_files_value(tmp_path) -> None:
     assert tokens.load_slm_settings(_secrets_file(tmp_path))["SLM_SECRET_KEY"] == configured
 
 
+def test_the_secret_is_used_exactly_as_the_slm_uses_it(tmp_path, monkeypatch) -> None:
+    secret = f" {_secret()} "
+    monkeypatch.setenv("SLM_SECRET_KEY", secret)
+    assert tokens.resolve_slm_secret(tokens.load_slm_settings(_secrets_file(tmp_path))) == secret
+
+
+@pytest.mark.parametrize("blank", (" ", "\t  "))
+def test_a_blank_secret_makes_no_token_and_no_other_key_is_taken(tmp_path, blank) -> None:
+    (tmp_path / ".slm_keys").write_text(f"SLM_SECRET_KEY={_secret()}\n", encoding="utf-8")
+    assert tokens.resolve_slm_secret({"SLM_SECRET_KEY": blank, "SLM_DATA_DIR": str(tmp_path)}) == ""
+
+
 def test_without_a_secret_the_command_fails_creates_none_and_prints_no_value(tmp_path, capsys) -> None:
     other = _secret()
     env = _secrets_file(tmp_path, UNRELATED=other, SLM_DATA_DIR=tmp_path / "data")

@@ -149,13 +149,13 @@ def test_self_update_that_raises_fails_the_stage_with_the_error() -> None:
 def test_successful_self_update_leaves_the_stage_to_the_restart() -> None:
     """Success path unchanged: the service restarts and resume reconciliation resolves the stage."""
     job = _new_job()
-    succeeded = AsyncMock(return_value={"success": True, "output": ""})
+    succeeded = AsyncMock(return_value={"success": True, "output": "", "deployed_commit": "a" * 40})
 
     mocks = _run_self_update(_fire_slm_stage(job), succeeded)
 
     assert _get_stage(job, "slm_self_update").status == _StageStatus.RUNNING
     assert job.status == "running"
-    mocks.version.assert_awaited_once_with(_SLM_NODE_ID)
+    mocks.version.assert_awaited_once_with(_SLM_NODE_ID, "a" * 40)
     mocks.clear_plan.assert_not_awaited()
 
 

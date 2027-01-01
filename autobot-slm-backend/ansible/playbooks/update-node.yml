@@ -99,9 +99,9 @@
           rev-parse HEAD
       register: slm_cache_commit
       changed_when: false
-      # #24548: mark-synced names it too. Where it cannot be read, no commit is claimed; the marker task of an
-      # SLM deployment still stops the run on its own.
-      failed_when: false
+      # #24548: mark-synced names it too. An SLM deployment with an unreadable checkout stops here, before anything
+      # is deployed; for other roles no commit is claimed and the run goes on.
+      failed_when: slm_cache_commit.rc != 0 and 'autobot-slm-backend' in resolved_role_names
 
 # ---------------------------------------------------------------------------
 # Play 2 – Deploy cached roles to target node

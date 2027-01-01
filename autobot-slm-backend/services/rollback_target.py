@@ -36,6 +36,8 @@ from autobot_shared.git_refs import is_safe_ref
 FLEET_UPDATE_PLAYBOOK = "update-all-nodes.yml"
 #: The one playbook that takes ``deploy_ref``: the fleet update itself.
 ROLLBACK_PLAYBOOK = FLEET_UPDATE_PLAYBOOK
+#: What the playbook deploys outside a rollback: its own ``deploy_ref`` default (#24548).
+DEFAULT_DEPLOY_REF = "main"
 
 #: A rollback target is always the full 40-hex object name the commit list returned.
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")

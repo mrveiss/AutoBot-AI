@@ -2921,34 +2921,23 @@ async def _fetch_code_source_connection_info(
         return None
 
 
-async def _mark_slm_node_up_to_date(db_service, node_id: str) -> None:
-    """Helper for _sync_slm_from_code_source. Ref: #1088, #1209.
-
-    Persist UP_TO_DATE status for the SLM node after a successful rsync.
-    Uses git_tracker.get_local_commit() for the actual code_source HEAD
-    instead of the potentially-stale NodeCodeSource.last_known_commit.
-    """
+async def _mark_slm_node_up_to_date(db_service, node_id: str, commit: str | None) -> None:
+    """Record the commit the self-sync copied on the SLM node, and in its marker (#1088, #1209, #24548)."""
     from models.database import Node  # avoid circular import
+    from services.code_status import get_latest_code_version, record_synced_commit  # noqa: PLC0415
 
-    git_tracker = get_git_tracker()
-    current_commit = await git_tracker.get_local_commit()
-    if not current_commit:
-        logger.warning("SLM self-sync: could not determine current commit")
+    if not commit:
+        logger.warning("SLM self-sync: could not determine the commit it copied")
         return
 
-    await _write_slm_deployed_commit_marker(current_commit)
+    await _write_slm_deployed_commit_marker(commit)
     try:
         async with db_service.session() as db:
             slm_result = await db.execute(select(Node).where(Node.node_id == node_id))
             slm_node = slm_result.scalar_one_or_none()
             if slm_node:
-                slm_node.code_version = current_commit
-                slm_node.code_status = CodeStatus.UP_TO_DATE.value
-                logger.info(
-                    "SLM self-sync: marked %s as up-to-date at %s",
-                    node_id,
-                    current_commit[:12],
-                )
+                record_synced_commit(slm_node, commit, await get_latest_code_version(db))
+                logger.info("SLM self-sync: recorded %s at %s", node_id, commit[:12])
     except Exception as db_err:
         logger.warning("SLM self-sync: could not update node status: %s", db_err)
 
@@ -3005,6 +2994,7 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
         logger.info("SLM self-sync: pulling from %s@%s:%s", source_user, source_ip, repo_path)
 
     # --- Phase 2: rsync components, then the locale generator's inputs (#22744) ---
+    commit = await get_git_tracker().get_local_commit()  # #24548: once, as the code is taken
     if not await _rsync_slm_sources(repo_path, source_user, source_ip, None if is_local_source else ssh_key):
         logger.error("SLM self-sync had failures; services NOT restarted")
         return
@@ -3029,7 +3019,7 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
         return
 
     # --- Phase 3: mark up-to-date in DB before restarting (#1209) ---
-    await _mark_slm_node_up_to_date(db_service, node_id)
+    await _mark_slm_node_up_to_date(db_service, node_id, commit)
 
     # --- Phase 4: restart services ---
     async with restart_window((), True, reconcile_steps):  # #23746: our restart would cut any running copy off
@@ -3065,7 +3055,7 @@ async def _execute_node_playbook(
     )
 
     if playbook_result["success"]:
-        await _update_node_version_after_sync(db, node, node_id)
+        await _update_node_version_after_sync(db, node, node_id, playbook_result.get("deployed_commit"))
 
     return NodeSyncResponse(
         success=playbook_result["success"],
@@ -3099,20 +3089,18 @@ async def _broadcast_sync_progress(node_id: str, progress: Dict[str, str]) -> No
         logger.debug("Failed to broadcast sync progress: %s", e)
 
 
-async def _update_node_version_after_sync(db: AsyncSession, node: Node, node_id: str) -> None:
+async def _update_node_version_after_sync(db: AsyncSession, node: Node, node_id: str, commit: str | None) -> None:
     """
     Update node version in database after successful sync (Issue #880).
 
     Helper for sync_node.
     """
-    git_tracker = get_git_tracker()
-    current_commit = await git_tracker.get_local_commit()
+    from services.code_status import get_latest_code_version, record_synced_commit  # noqa: PLC0415
 
-    if current_commit:
-        node.code_version = current_commit
-        node.code_status = CodeStatus.UP_TO_DATE
-        await db.commit()
-        logger.info("Updated node %s version to %s", node_id, current_commit[:8])
+    await db.refresh(node)  # the run wrote this row meanwhile (mark-synced, heartbeats)
+    record_synced_commit(node, commit, await get_latest_code_version(db))  # #24548
+    await db.commit()
+    logger.info("Node %s synced at %s", node_id, commit or "an unreported commit")
 
 
 @router.post("/nodes/{node_id}/sync", response_model=NodeSyncResponse)
@@ -3229,7 +3217,7 @@ async def _ansible_self_update(node_id: str, on_failure: Optional[Callable[[str]
         return
     logger.info("Ansible full-machine update complete for %s", node_id)
     try:
-        await _update_fleet_node_version(node_id)  # Issue #9224
+        await _update_fleet_node_version(node_id, result.get("deployed_commit"))  # Issue #9224
     except Exception as exc:
         logger.error("Ansible full-machine update error for %s: %s", node_id, exc)
         await _clear_resume_plan()
@@ -3465,7 +3453,7 @@ async def _sync_single_node(
             node_state.status = "success"
             node_state.message = summarize_playbook_failure(result["output"])
             # Update node version in DB (#1209)
-            await _update_fleet_node_version(node_state.node_id)
+            await _update_fleet_node_version(node_state.node_id, result.get("deployed_commit"))
         else:
             node_state.status = "failed"
             node_state.message = f"Playbook failed: {summarize_playbook_failure(result['output'])}"
@@ -3489,33 +3477,19 @@ async def _sync_single_node(
         )
 
 
-async def _update_fleet_node_version(node_id: str) -> None:
-    """Update a node's code_version in DB after successful fleet sync.
-
-    Issue #1209: The fleet sync path (_sync_single_node) was not updating
-    the DB, so nodes stayed 'outdated' even after successful Ansible runs.
-    """
+async def _update_fleet_node_version(node_id: str, commit: str | None) -> None:
+    """Record on a node the commit its run deployed (#1209, #24548); the status follows from it."""
     from models.database import Node as NodeModel
+    from services.code_status import get_latest_code_version, record_synced_commit  # noqa: PLC0415
     from services.database import db_service
-
-    git_tracker = get_git_tracker()
-    current_commit = await git_tracker.get_local_commit()
-    if not current_commit:
-        logger.warning("Fleet sync: cannot determine commit for %s", node_id)
-        return
 
     try:
         async with db_service.session() as db:
             result = await db.execute(select(NodeModel).where(NodeModel.node_id == node_id))
             node = result.scalar_one_or_none()
             if node:
-                node.code_version = current_commit
-                node.code_status = CodeStatus.UP_TO_DATE.value
-                logger.info(
-                    "Fleet sync: marked %s as up-to-date at %s",
-                    node_id,
-                    current_commit[:12],
-                )
+                record_synced_commit(node, commit, await get_latest_code_version(db))
+                logger.info("Fleet sync: %s recorded at %s", node_id, commit or "an unreported commit")
     except Exception as db_err:
         logger.warning("Fleet sync: could not update %s version: %s", node_id, db_err)
 
@@ -3572,7 +3546,7 @@ async def _advance_node_version_if_fully_synced(component: str) -> None:
             logger.debug("drift resolve %s: local SLM node not found — skipping version advance", component)
             return
 
-        await _update_fleet_node_version(node_id)
+        await _update_fleet_node_version(node_id, await get_git_tracker().get_local_commit())
     except Exception as exc:  # noqa: BLE001 - best-effort side effect, never break the caller
         logger.warning("drift resolve %s: could not advance node code_version: %s", component, exc)
 
@@ -3833,7 +3807,8 @@ async def notify_code_version(
     when a new commit is made. It updates the latest version setting
     and marks all other nodes as outdated.
 
-    No authentication required - agent uses node_id for identification.
+    The router admits only the internal service key or a signed-in administrator; node_id says which
+    node is speaking.
     """
     commit = notification.commit
     node_id = notification.node_id
@@ -4925,7 +4900,7 @@ async def _record_fleet_node_outcome(
     a skip's costume.
     """
     if playbook_result["success"]:
-        await _update_fleet_node_version(node_id)
+        await _update_fleet_node_version(node_id, playbook_result.get("deployed_commit"))
         job.completed_fleet_nodes += 1
         _stage_log(
             stage,

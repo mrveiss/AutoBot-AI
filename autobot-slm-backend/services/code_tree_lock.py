@@ -80,6 +80,8 @@ class TreeUse:
     """What a run knows about the code it runs on."""
 
     commit: str = ""
+    #: The commit the fleet update deploys (its ``deploy_ref``, which need not be ``commit``); "" for other runs.
+    deploy_commit: str = ""
     refreshed: bool = True
     #: Why the last sync of this checkout failed; None when it succeeded.
     failure: str | None = None
@@ -125,6 +127,8 @@ def with_code_used(result: dict, use: TreeUse) -> dict:
     """*result*, saying which commit the run used and, first in its output, when that was not synced for it."""
     if not use.locked:
         return result
+    if use.deploy_commit:
+        result = {**result, "deployed_commit": use.deploy_commit}  # #24548: what the run's records name
     if result.get("returncode") == TREE_BUSY_EXIT:
         return {**result, "output": TREE_BUSY_TEXT}
     output = "\n".join(line for line in (use.notice(), result.get("output")) if line)
@@ -231,15 +235,40 @@ def _same_file(fd: int, inode: int) -> bool:
         return False
 
 
-async def head_commit(root: Path) -> str:
-    """The commit checked out at *root*; empty when git cannot say."""
+async def _git_line(root: Path, *args: str) -> str:
+    """What git prints for *args* in *root*; empty when git cannot say."""
     try:
-        proc = await start_git("-C", str(root), "rev-parse", "HEAD")
+        proc = await start_git("-C", str(root), *args)
         stdout, _ = await communicate_or_kill(proc, timeout=_GIT_TIMEOUT_S, process_group=True)
     except (OSError, asyncio.TimeoutError) as exc:
         logger.warning("Could not read the commit of %s: %s", root, exc)
         return ""
     return stdout.decode("utf-8", errors="replace").strip() if proc.returncode == 0 else ""
+
+
+async def head_commit(root: Path) -> str:
+    """The commit checked out at *root*; empty when git cannot say."""
+    return await _git_line(root, "rev-parse", "HEAD")
+
+
+async def ref_commit(root: Path, ref: str) -> str:
+    """The commit a playbook deploys for *ref*, by the rule of ``point_ref_at_origin`` in ``sync_code_tree.sh``.
+
+    A branch that is not the one checked out is brought to what was fetched before the playbook reads it.
+    """
+    if await _git_line(root, "branch", "--show-current") != ref:
+        fetched = await _git_line(root, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{ref}^{{commit}}")
+        if fetched:
+            return fetched
+    return await _git_line(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+
+
+async def _note_deploy_commit(root: Path, use: TreeUse, purpose: str, commit: str | None) -> None:
+    """For the fleet update, read once, while the checkout is held, the commit the run deploys (#24548)."""
+    from services.rollback_target import DEFAULT_DEPLOY_REF, FLEET_UPDATE_PLAYBOOK  # noqa: PLC0415
+
+    if purpose == FLEET_UPDATE_PLAYBOOK:
+        use.deploy_commit = await ref_commit(root, commit or DEFAULT_DEPLOY_REF)
 
 
 def record_sync(root: Path, failure: str | None) -> None:
@@ -331,6 +360,7 @@ async def tree_for_run(
         else:
             wait_s = min(TIMED_RUN_WAIT_S, READER_WAIT_S) if timed else READER_WAIT_S
             use = await _use_when_free(root, fd, purpose, sync, wait_s)
+        await _note_deploy_commit(root, use, purpose, commit)
         yield use
 
 

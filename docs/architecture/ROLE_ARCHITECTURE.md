@@ -184,7 +184,7 @@ git commit (code-source node)
   ↓ POST /api/code-sync/notify (commit hash)
   ↓ SLM marks the other nodes OUTDATED
   ↓ Operator triggers update (or auto)
-  ↓ Ansible deploys the commit: update-all-nodes.yml (fleet) or update-node.yml (one node)
+  ↓ Ansible deploys the commit: update-all-nodes.yml, for the fleet or for one node (--limit)
   ↓ mark-synced records the deployed commit; the node reads UP_TO_DATE when it is the latest one
 ```
 

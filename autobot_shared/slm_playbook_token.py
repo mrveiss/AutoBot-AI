@@ -115,9 +115,10 @@ def resolve_slm_secret(values: Mapping[str, str]) -> str:
     path = (values.get("SLM_JWT_SECRET_FILE") or "").strip()
     if path:
         return read_secret_file("SLM_JWT_SECRET_FILE", path)
-    configured = (values.get("SLM_SECRET_KEY") or "").strip()
+    configured = values.get("SLM_SECRET_KEY") or ""
     if configured:
-        return configured
+        # Signed with exactly as written, as the SLM verifies. A blank one signs nothing.
+        return configured if configured.strip() else ""
     # "data" is the SLM's own default. A relative directory, an empty one too, is under its working directory.
     data_dir = _SLM_BACKEND_DIR / values.get("SLM_DATA_DIR", "data")
     return read_persisted_keys(data_dir / SLM_KEYS_FILE).get("SLM_SECRET_KEY", "")

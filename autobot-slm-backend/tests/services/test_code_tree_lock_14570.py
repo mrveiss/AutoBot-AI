@@ -26,6 +26,7 @@ from autobot_shared.eventually import eventually
 from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 from autobot_shared.subprocess_reap import kill_and_reap
 from services import code_tree_lock as tree
+from services.rollback_target import DEFAULT_DEPLOY_REF
 
 _SLM = Path(__file__).resolve().parents[2]
 _SCRIPT = _SLM / "scripts" / "sync_code_tree.sh"
@@ -161,6 +162,41 @@ async def test_a_sync_that_is_cut_short_is_not_recorded_as_done(checkout):
         async with _use(checkout, _cancelled):
             pass
     assert "interrupted" in tree.last_failure(checkout) and _free(checkout)
+
+
+# --- the commit a fleet update deploys (#24548) --------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_fleet_update_names_its_deploy_refs_commit_not_the_checkouts_head(checkout):
+    async def _sync_another_branch() -> None:
+        _git(checkout, "fetch", "-q", "origin")
+        _git(checkout, "checkout", "-q", "-b", "other")
+        _commit(checkout, "three")
+
+    async with tree.tree_for_run(_ansible(checkout), "update-all-nodes.yml", _sync_another_branch) as use:
+        result = tree.with_code_used({"output": "", "returncode": 0}, use)
+    assert result["deployed_commit"] == _git(checkout, "rev-parse", "origin/main")
+    assert result["deployed_commit"] != result["code_commit"]
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_names_its_own_commit_and_a_head_that_moves_later_changes_nothing(checkout):
+    commit = _git(checkout, "rev-parse", "HEAD")
+    async with _use(checkout, _Sync(checkout), "update-all-nodes.yml", commit=commit, must_sync=True) as use:
+        _commit(checkout, "three")
+        assert tree.with_code_used({"output": "", "returncode": 0}, use)["deployed_commit"] == commit
+
+
+@pytest.mark.asyncio
+async def test_another_playbook_names_no_deployed_commit(checkout):
+    async with _use(checkout, _Sync(checkout)) as use:
+        assert "deployed_commit" not in tree.with_code_used({"output": "", "returncode": 0}, use)
+
+
+def test_the_default_deploy_ref_is_the_playbooks() -> None:
+    plays = yaml.safe_load((_SLM / "ansible" / "playbooks" / "update-all-nodes.yml").read_text(encoding="utf-8"))
+    assert {p["vars"]["deploy_ref"] for p in plays if "deploy_ref" in p.get("vars", {})} == {DEFAULT_DEPLOY_REF}
 
 
 # --- a self-update is not starved ---------------------------------------------------------

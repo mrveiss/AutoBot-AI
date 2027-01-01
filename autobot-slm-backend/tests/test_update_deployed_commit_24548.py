@@ -3,7 +3,7 @@
 """#24548: one commit, the one the archives are built from, is what an update names everywhere."""
 
 import yaml
-from repo_tests._ansible_tasks import named
+from repo_tests._ansible_tasks import eval_when, named
 from repo_tests._paths import repo_root
 
 _PLAYBOOKS = repo_root() / "autobot-slm-backend" / "ansible" / "playbooks"
@@ -43,3 +43,11 @@ def test_a_single_node_update_names_the_commit_its_marker_records() -> None:
     (mark,) = _mark_synced("update-node.yml")
     assert "slm_cache_commit" in mark["uri"]["body"]
     assert "when" not in named(_tasks("update-node.yml"), "Resolve the commit the SLM cache was built from")
+
+
+def test_only_an_slm_deployment_stops_on_an_unreadable_checkout() -> None:
+    failed = named(_tasks("update-node.yml"), "Resolve the commit the SLM cache was built from")["failed_when"]
+    slm, other = ["autobot-slm-backend"], ["autobot-backend"]
+    assert eval_when(failed, slm_cache_commit={"rc": 128}, resolved_role_names=slm)
+    assert not eval_when(failed, slm_cache_commit={"rc": 128}, resolved_role_names=other)
+    assert not eval_when(failed, slm_cache_commit={"rc": 0}, resolved_role_names=slm)

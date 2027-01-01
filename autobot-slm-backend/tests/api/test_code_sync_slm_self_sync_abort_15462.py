@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _code_sync_import import import_code_sync  # noqa: E402
@@ -34,6 +34,10 @@ def _run(coro):
         loop.close()
 
 
+def _tracker():
+    return MagicMock(get_local_commit=AsyncMock(return_value="a" * 40))
+
+
 def test_build_failure_skips_mark_up_to_date_and_restart() -> None:
     with (
         patch(
@@ -41,6 +45,7 @@ def test_build_failure_skips_mark_up_to_date_and_restart() -> None:
             AsyncMock(return_value=("127.0.0.1", "autobot", "/opt/autobot/code_source")),
         ),
         patch("autobot_shared.network_utils.is_local_ip", return_value=True),
+        patch("api.code_sync.get_git_tracker", return_value=_tracker()),
         patch("api.code_sync._rsync_component_local", AsyncMock(return_value=(True, "ok"))),
         patch("api.code_sync._install_slm_pip_dependencies", AsyncMock(return_value=False)),
         patch("api.code_sync.sync_slm_locale_inputs", AsyncMock(return_value=True)),  # #22744: awaited
@@ -62,6 +67,7 @@ def test_build_success_still_marks_up_to_date_and_restarts() -> None:
             AsyncMock(return_value=("127.0.0.1", "autobot", "/opt/autobot/code_source")),
         ),
         patch("autobot_shared.network_utils.is_local_ip", return_value=True),
+        patch("api.code_sync.get_git_tracker", return_value=_tracker()),
         patch("api.code_sync._rsync_component_local", AsyncMock(return_value=(True, "ok"))),
         patch("api.code_sync._install_slm_pip_dependencies", AsyncMock(return_value=False)),
         patch("api.code_sync.sync_slm_locale_inputs", AsyncMock(return_value=True)),  # #22744: awaited
@@ -72,4 +78,5 @@ def test_build_success_still_marks_up_to_date_and_restarts() -> None:
         _run(_sync_slm_from_code_source("slm-node-1", "job-1"))
 
     mark_mock.assert_awaited_once()
+    assert mark_mock.await_args.args[1:] == ("slm-node-1", "a" * 40)  # #24548: the commit taken with the code
     assert restart_mock.await_count == 2  # autobot-slm-backend + nginx

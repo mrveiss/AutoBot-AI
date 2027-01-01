@@ -31,25 +31,14 @@ def _announces(**state: object) -> bool:
     env = jinja2.Environment(autoescape=False)  # noqa: S701 - a condition, not markup
     env.filters["bool"] = lambda value: str(value).lower() in {"true", "yes", "1"}
     base = {"inventory_hostname": "slm", "slm_manager_node_id": "slm"}
-    return env.from_string(expression).render(**(base | decide["vars"] | state)).strip() == "True"
+    return env.from_string(expression).render(**(base | state)).strip() == "True"
 
 
-def _tags(tasks: list[dict]) -> set[str]:
-    """Every tag of *tasks*, those inside blocks too."""
-    found: set[str] = set()
-    for task in tasks:
-        tags = task.get("tags", [])
-        found |= {tags} if isinstance(tags, str) else set(tags)
-        for part in ("block", "rescue", "always"):
-            found |= _tags(task.get(part, []))
-    return found
-
-
-def test_every_tag_of_the_slms_play_stops_the_announcement_except_the_agents() -> None:
-    for tag in _tags(_play("Play 1 ")) - {"always", "slm-agent"}:
-        assert not _announces(ansible_skip_tags=[tag]), tag
+@pytest.mark.parametrize("tag", ("deploy", "frontend", "slm-backend", "a-tag-nobody-has-yet"))
+def test_any_skipped_tag_but_the_agents_stops_the_announcement(tag) -> None:
     assert _announces(ansible_skip_tags=["slm-agent"])
-    assert _announces(ansible_skip_tags=["another-plays-tag"])
+    assert not _announces(ansible_skip_tags=[tag])
+    assert not _announces(ansible_skip_tags=["slm-agent", tag])
 
 
 def test_it_is_sent_once_and_only_after_the_slm_is_deployed_restarted_and_healthy() -> None:

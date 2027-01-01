@@ -184,10 +184,11 @@ def test_advances_when_fully_synced():
         patch.object(_CS, "_compute_stale_components", AsyncMock(return_value=[])),
         patch.object(_CS, "_get_local_slm_node_id", AsyncMock(return_value="slm-node-1")),
         patch.object(_CS, "_update_fleet_node_version", AsyncMock()) as update_mock,
+        patch.object(_CS, "get_git_tracker", return_value=MagicMock(get_local_commit=AsyncMock(return_value="head"))),
     ):
         _run(_CS._advance_node_version_if_fully_synced("autobot-slm-backend"))
 
-    update_mock.assert_awaited_once_with("slm-node-1")
+    update_mock.assert_awaited_once_with("slm-node-1", "head")
 
 
 def test_does_not_advance_when_the_scan_gave_no_answer():
