@@ -228,7 +228,7 @@ register_env_var(
         description=(
             "Path of the noVNC client page on a websockify host (config.port.vnc_client_path). The backend "
             "proxy route and upstream fetch/probe (api/vnc_proxy.py) and the ssot vnc_url/browser_vnc_url use it; "
-            "sync-env.sh maps it to VITE_VNC_CLIENT_PATH for both frontends."
+            "sync-env.sh maps it to VITE_VNC_CLIENT_PATH for the main frontend (the SLM draws the desktop itself)."
         ),
         component="desktop",
     )

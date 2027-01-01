@@ -19,6 +19,10 @@
 # `alembic -c migrations/alembic.ini upgrade head`. Any failure aborts the
 # deploy. The caller gates this whole include on a Postgres-backed user mode.
 #
+# Last, the SLM's own database role gets its rights on the user tables (migrations/slm_access.py): only here
+# do the tables exist for certain, and only the role that made them can grant. A missing right stops the SLM's
+# pages for AutoBot users and teams, not the backend, so it is reported by name and does not end the update.
+#
 # Caller must set:
 #   migration_code_dir  — absolute path to the backend checkout (chdir/PYTHONPATH).
 #   migration_user      — the user that owns the checkout / runs alembic.
@@ -64,3 +68,25 @@
 - name: "{{ migration_name_prefix }}Display migration result (#10001)"
   ansible.builtin.debug:
     msg: "Migrations applied: {{ migration_result.stdout_lines | default([]) | last | default('up to date') }}"
+
+- name: "{{ migration_name_prefix }}Let the SLM's database role use the user tables"
+  ansible.builtin.shell: |
+    set -a
+    [ -f .env ] && . ./.env
+    set +a
+    exec venv/bin/python -m migrations.slm_access
+  args:
+    chdir: "{{ migration_code_dir }}"
+    executable: /bin/bash
+  become: "{{ migration_become | default(true) }}"
+  become_user: "{{ migration_user }}"
+  environment:
+    PYTHONPATH: "{{ migration_code_dir }}"
+  register: slm_access_result
+  changed_when: false
+  failed_when: slm_access_result.rc not in [0, 5]  # 5: a right is missing, named by the next task
+
+- name: "{{ migration_name_prefix }}Report the rights the SLM still lacks on the user tables"
+  ansible.builtin.debug:
+    msg: "{{ slm_access_result.stderr_lines | default([]) }}"
+  when: slm_access_result.rc | default(0) == 5

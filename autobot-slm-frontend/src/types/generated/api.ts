@@ -6251,6 +6251,11 @@ export interface components {
             severity?: string | null;
             /** Timestamp */
             timestamp?: string | null;
+            /**
+             * Timestamp Inherited
+             * @default false
+             */
+            timestamp_inherited: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -6423,6 +6428,24 @@ export interface components {
             description?: string | null;
             /** Name */
             name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AutobotUserListResponse */
+        AutobotUserListResponse: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+            /**
+             * Unreadable
+             * @default 0
+             */
+            unreadable: number;
+            /** Users */
+            users: components["schemas"]["UserResponse"][];
         } & {
             [key: string]: unknown;
         };
@@ -14123,7 +14146,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UserListResponse"];
+                    "application/json": components["schemas"]["AutobotUserListResponse"];
                 };
             };
             422: {

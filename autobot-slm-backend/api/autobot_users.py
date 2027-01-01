@@ -13,6 +13,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.permissions import Permission
@@ -40,6 +41,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/autobot-users", tags=["autobot-users"])
 
 
+class AutobotUserListResponse(UserListResponse):
+    """A page of AutoBot users, and how many stored on that page could not be read."""
+
+    unreadable: int = 0
+
+
+def _readable_users(users: list) -> list[UserResponse]:
+    """The users that can be shown. One with a damaged record is left out and logged, and hides no other."""
+    readable = []
+    for user in users:
+        try:
+            readable.append(UserResponse.model_validate(user))
+        except ValidationError as exc:
+            fields = sorted({str(error["loc"][0]) for error in exc.errors() if error["loc"]})
+            logger.error("AutoBot user %s cannot be read: %s", user.id, ", ".join(fields))
+    return readable
+
+
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def create_autobot_user(
     user_data: UserCreate,
@@ -65,25 +84,23 @@ async def create_autobot_user(
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST) from e
 
 
-@router.get("", response_model=UserListResponse)
+@router.get("", response_model=AutobotUserListResponse)
 async def list_autobot_users(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
     search: str = Query(None),
     current_user: dict = Depends(require_permission(Permission.ADMIN_USERS_WRITE)),
     db: AsyncSession = Depends(get_autobot_db),
-) -> UserListResponse:
+) -> AutobotUserListResponse:
     """List AutoBot application users with pagination and search."""
     logger.info("Listing AutoBot users (skip=%d, limit=%d, search=%s)", skip, limit, search)
     context = TenantContext(is_platform_admin=True)
     user_service = AutobotDatabaseUserService(db, context)
 
     users, total = await user_service.list_users(limit=limit, offset=skip, search=search)
-    return UserListResponse(
-        users=[UserResponse.model_validate(user) for user in users],
-        total=total,
-        limit=limit,
-        offset=skip,
+    readable = _readable_users(users)
+    return AutobotUserListResponse(
+        users=readable, total=total, limit=limit, offset=skip, unreadable=len(users) - len(readable)
     )
 
 

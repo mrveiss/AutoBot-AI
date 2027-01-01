@@ -17,7 +17,12 @@ pipeline now runs, in order:
    adoption revision when that is provably safe, refuses otherwise;
 2. `pg_dumpall` backup (when Postgres is local to the node);
 3. `python -m alembic -c migrations/alembic.ini upgrade head` — **strict**:
-   failure aborts the deploy.
+   failure aborts the deploy;
+4. `python -m migrations.slm_access` — gives the SLM's database role its
+   rights on the user tables (the list is `SLM_TABLE_RIGHTS` in that
+   module). Without them the SLM answers 503 for AutoBot users and teams.
+   Exit 5 names the rights that are still missing and does not end the
+   deploy: run the command by hand as the role that owns the tables.
 
 A refused adoption (exit 3/4) is **recoverable** — nothing was written.
 A wrong stamp would silently corrupt every future migration. That is why

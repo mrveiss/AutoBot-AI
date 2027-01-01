@@ -565,7 +565,7 @@ class TestWebsocketRefusals:
                 return None
 
         class FakeSession:
-            def ws_connect(self, url):
+            def ws_connect(self, url, **_kwargs):
                 return FakeWs()
 
         class FakeClient:

@@ -13,8 +13,9 @@ of a node that log this way and tail one of their files with the guarded execute
 they are served as ``/api/monitoring/app-logs`` behind monitoring's guards and their own admin one.
 """
 
+import asyncio
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Dict, Iterable, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -67,9 +68,9 @@ _UNIT_PREFIX = "autobot-"
 # A registered name is node-controlled input: one that could leave the directory names no file.
 _LOG_SERVICE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}(?:@[A-Za-z0-9_-]{1,64})?")
 
-# Timestamp prefix at the start of a log line, e.g. "2026-07-23 10:00:00,123"
-# or "2026-07-23T10:00:00.123Z".
-_APP_LOG_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?")
+# The time a log line starts with, e.g. "2026-07-23 10:00:00,123" or "2026-07-23T10:00:00.123Z"; the task
+# queue's workers write theirs in a bracket: "[2026-07-23 10:00:00,123: INFO/MainProcess]".
+_APP_LOG_TS_RE = re.compile(r"\[?(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?)")
 _APP_LOG_LEVEL_RE = re.compile(r"\b(CRITICAL|ERROR|WARNING|WARN|INFO|DEBUG)\b")
 
 
@@ -77,7 +78,10 @@ class AppLogEntry(BaseModel):
     """A single parsed line from an on-node application log file (Issue #11302)."""
 
     line_number: int
+    # None: neither this line nor one before it in the part of the file that was read has a time
     timestamp: datetime | None = None
+    # True when the line has no time of its own, so it is the time of the last line before it that has one
+    timestamp_inherited: bool = False
     severity: str | None = None
     message: str
 
@@ -125,8 +129,8 @@ async def _registered_log_files(db: AsyncSession, node_id: str) -> Dict[str, str
     return app_log_files(units)
 
 
-def _parse_app_log_timestamp(prefix: str) -> datetime | None:
-    """Best-effort parse of a log line's leading timestamp; None if unparseable."""
+def _parse_app_log_timestamp(prefix: str, zone: tzinfo = timezone.utc) -> datetime | None:
+    """Best-effort parse of a log line's time, in *zone* when it names none itself; None if unparseable."""
     candidate = prefix.replace(",", ".")
     if candidate.endswith("Z"):
         candidate = candidate[:-1] + "+00:00"
@@ -135,17 +139,17 @@ def _parse_app_log_timestamp(prefix: str) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=zone)
     return parsed
 
 
-def _parse_app_log_line(raw: str, line_number: int) -> AppLogEntry:
+def _parse_app_log_line(raw: str, line_number: int, zone: tzinfo = timezone.utc) -> AppLogEntry:
     """Parse one raw log line into an AppLogEntry (best-effort timestamp/level, redacted message).
 
     Every returned line passes the one redactor (#12242, #17336): the viewer never shows a secret a service logged.
     """
     ts_match = _APP_LOG_TS_RE.match(raw)
-    timestamp = _parse_app_log_timestamp(ts_match.group(0)) if ts_match else None
+    timestamp = _parse_app_log_timestamp(ts_match.group(1), zone) if ts_match else None
 
     level_match = _APP_LOG_LEVEL_RE.search(raw[:200])
     severity = level_match.group(1).upper() if level_match else None
@@ -196,6 +200,18 @@ async def _tail_app_log_file(node: Node, filename: str) -> List[str] | None:
     return None
 
 
+async def _node_time_zone(node: Node) -> tzinfo:
+    """The node's offset from UTC: the services write local time without naming a zone. UTC when it does not say."""
+    exit_code, stdout, _ = await _run_on_node(node, ["date", "+%z"])
+    try:
+        if exit_code == 0:
+            return datetime.strptime(stdout.strip(), "%z").tzinfo or timezone.utc
+    except ValueError:
+        pass  # not an offset: reported below like a command that failed
+    logger.warning("app-logs: node=%s did not give its time zone (exit=%d), UTC is used", node.node_id, exit_code)
+    return timezone.utc
+
+
 def _filter_app_log_entries(
     entries: List[AppLogEntry],
     severity: str | None,
@@ -222,9 +238,20 @@ def _paginate_app_log_entries(entries: List[AppLogEntry], page: int, per_page: i
     return entries[start : start + per_page], total
 
 
-def _build_app_log_entries(raw_lines: List[str]) -> List[AppLogEntry]:
-    """Parse raw tailed lines into newest-first AppLogEntry objects."""
-    entries = [_parse_app_log_line(line, idx + 1) for idx, line in enumerate(raw_lines)]
+def _build_app_log_entries(raw_lines: List[str], zone: tzinfo = timezone.utc) -> List[AppLogEntry]:
+    """Parse raw tailed lines into newest-first AppLogEntry objects.
+
+    A line without a time (a traceback, a web server's line) was written after the line before it: it takes that
+    line's time and says so. One with no timed line before it keeps none.
+    """
+    entries: List[AppLogEntry] = []
+    last_time: datetime | None = None
+    for line_number, raw in enumerate(raw_lines, start=1):
+        entry = _parse_app_log_line(raw, line_number, zone)
+        if entry.timestamp is None and last_time is not None:
+            entry.timestamp, entry.timestamp_inherited = last_time, True
+        last_time = entry.timestamp
+        entries.append(entry)
     entries.reverse()  # newest-first, matching /logs ordering
     return entries
 
@@ -255,9 +282,10 @@ async def _get_app_logs_core(
 ) -> AppLogsResponse:
     """Core app-logs implementation with plain (non-Query) defaults — unit-testable in isolation (#11302)."""
     filename = await _app_log_file_of(db, node_id, service)
-    raw_lines = await _tail_app_log_file(await _require_online_node(node_id, db), filename)
+    node = await _require_online_node(node_id, db)
+    zone, raw_lines = await asyncio.gather(_node_time_zone(node), _tail_app_log_file(node, filename))
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-    filtered = _filter_app_log_entries(_build_app_log_entries(raw_lines or []), severity, q, cutoff)
+    filtered = _filter_app_log_entries(_build_app_log_entries(raw_lines or [], zone), severity, q, cutoff)
     page_entries, total = _paginate_app_log_entries(filtered, page, per_page)
     return AppLogsResponse(
         entries=page_entries,

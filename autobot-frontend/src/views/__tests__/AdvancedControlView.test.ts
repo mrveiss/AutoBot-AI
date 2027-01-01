@@ -232,6 +232,20 @@ describe('AdvancedControlView.vue', () => {
     expect(mockTerminateStreaming).toHaveBeenCalledWith('s1')
   })
 
+  it('says unknown, not no, when it is not known whether the desktop can be viewed (#22146)', async () => {
+    const cell = async (novnc_available: boolean | null) => {
+      mockStreamingCapabilities.value = {
+        vnc_available: true, novnc_available, max_sessions: 4, supported_resolutions: [], supported_depths: [],
+      }
+      const wrapper = mountView()
+      await flushPromises()
+      await selectStreamingTab(wrapper)
+      const label = wrapper.findAll('.status-label').find((found) => found.text() === 'noVNC Available')
+      return label!.element.parentElement!.querySelector('.status-value')!.textContent
+    }
+    expect([await cell(null), await cell(false), await cell(true)]).toEqual(['Unknown', 'No', 'Yes'])
+  })
+
   it('submits the new-session form with the StreamingSessionRequest shape', async () => {
     const wrapper = mountView()
     await flushPromises()

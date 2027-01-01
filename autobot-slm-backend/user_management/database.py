@@ -17,11 +17,15 @@ import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
+from fastapi import HTTPException, status
 from sqlalchemy import MetaData
+from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from autobot_shared.db_session import async_session_scope
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.user_management.database import (
     LazyEngine,
     UsersDatabaseHealth,
@@ -33,10 +37,21 @@ from user_management.config import get_autobot_db_config, get_slm_db_config
 
 logger = get_logger(__name__)
 
+_DATABASE_NOT_USABLE = (OperationalError, InterfaceError, ProgrammingError, PoolTimeoutError, OSError)
+_AUTOBOT_USERS_NOT_USABLE = "AutoBot's user database refused the SLM or did not answer. The SLM's log names the cause."
+
 # Engine + session maker per database, each behind its own lazy double-checked
 # holder (#2854, shared in #22559).
 _slm = LazyEngine()
 _autobot = LazyEngine()
+
+
+def _database_not_usable(exc: Exception) -> bool:
+    """Whether the database cannot serve any request: closed, out of reach, or refusing the login or its rights.
+
+    A failed connect raises the driver's own error, known by its ``sqlstate``; SQLAlchemy wraps the later ones.
+    """
+    return isinstance(exc, _DATABASE_NOT_USABLE) or isinstance(getattr(exc, "sqlstate", None), str)
 
 
 def _build_slm_engine() -> AsyncEngine:
@@ -101,9 +116,16 @@ async def get_autobot_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def get_autobot_db() -> AsyncGenerator[AsyncSession, None]:
-    """FastAPI dependency yielding an AutoBot database session."""
-    async with get_autobot_session() as session:
-        yield session
+    """FastAPI dependency yielding an AutoBot database session; a database that cannot serve it is a 503."""
+    try:
+        async with get_autobot_session() as session:
+            yield session
+    except Exception as exc:
+        if not _database_not_usable(exc):
+            raise
+        cause = getattr(exc, "orig", None) or exc
+        logger.error("AutoBot's users database could not serve a request: %s", safe_log_text(cause))
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=_AUTOBOT_USERS_NOT_USABLE) from exc
 
 
 async def prepare_slm_users_database(metadata: MetaData) -> None:

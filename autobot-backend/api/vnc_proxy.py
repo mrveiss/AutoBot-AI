@@ -13,7 +13,9 @@ This allows the backend (where agent runs) to observe and log VNC traffic,
 enabling the agent to see what users are viewing in real-time.
 """
 
+import ssl
 import uuid
+from functools import lru_cache
 
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
@@ -42,6 +44,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
+from autobot_shared.tls import get_internal_tls_context
 from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, AiohttpUpstream, relay_authenticated, websockify_url
 from autobot_shared.vnc_rfb_auth import VncAuthError
 from autobot_shared.websocket_subprotocol import accept_websocket
@@ -76,6 +79,14 @@ async def _upstream_endpoint(vnc_type: str, vm: DesktopVm | None = None) -> str:
         vm = vm or await resolve_desktop_vm()
         return f"{VNC_UPSTREAM_SCHEME}://{vm.host}:{vm.web_port}"
     return VNC_ENDPOINTS[vnc_type]
+
+
+@lru_cache(maxsize=8)
+def _node_tls(endpoint: str) -> ssl.SSLContext:
+    """How *endpoint*'s certificate is checked: nodes have theirs from the fleet's own CA, which the default
+    trust store does not hold (#22144). One context per node: a new one for every asset would end connection reuse.
+    """
+    return get_internal_tls_context(endpoint, config.misc.tls_ca_path)
 
 
 async def _proxy_password(vnc_type: str, vm: DesktopVm | None = None) -> bytes:
@@ -292,7 +303,9 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
 
     try:
         http_client = get_http_client()
-        async with await http_client.get(f"{endpoint}{VNC_CLIENT_PATH}", guard_egress=EGRESS_POLICY) as response:
+        async with await http_client.get(
+            f"{endpoint}{VNC_CLIENT_PATH}", ssl=_node_tls(endpoint), guard_egress=EGRESS_POLICY
+        ) as response:
             if response.status == 200:
                 content = await response.read()
                 return Response(
@@ -343,6 +356,7 @@ async def probe_vnc_status(vnc_type: str) -> Metadata:
         async with await http_client.get(
             f"{endpoint}{VNC_CLIENT_PATH}",
             timeout=aiohttp.ClientTimeout(total=VNC_STATUS_PROBE_TIMEOUT_S),
+            ssl=_node_tls(endpoint),
             guard_egress=EGRESS_POLICY,
         ) as response:
             accessible = response.status == 200
@@ -384,7 +398,9 @@ async def proxy_vnc_assets(vnc_type: str, path: str, current_user: dict = Depend
 
     try:
         http_client = get_http_client()
-        async with await http_client.get(f"{endpoint}/{path}", guard_egress=EGRESS_POLICY) as response:
+        async with await http_client.get(
+            f"{endpoint}/{path}", ssl=_node_tls(endpoint), guard_egress=EGRESS_POLICY
+        ) as response:
             if response.status == 200:
                 content = await response.read()
 
@@ -478,7 +494,7 @@ async def websocket_proxy(websocket: WebSocket, vnc_type: str):
         # in-flight request for its full (potentially hours-long) lifetime, so a
         # concurrent pool resize defers recreation instead of closing it mid-stream.
         async with http_client.tracked_session() as session:
-            async with session.ws_connect(ws_url) as vnc_ws:
+            async with session.ws_connect(ws_url, ssl=_node_tls(endpoint)) as vnc_ws:
                 await _authenticate_then_relay(websocket, vnc_ws, vnc_type, vm)
 
     except aiohttp.ClientError as e:

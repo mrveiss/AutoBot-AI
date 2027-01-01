@@ -14,14 +14,18 @@ from __future__ import annotations
 
 import ssl
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.egress_allowlist import invalidate_internal_origin_cache, register_internal_origin_provider
+from autobot_shared.env_registry_tls import DEFAULT_TLS_REMOTE_CERT_DIR
+from autobot_shared.env_utils import env_str
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.tls import get_internal_tls_context
 from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, websockify_url
 from config import settings
 from models.database import Node, NodeCredential
@@ -55,14 +59,16 @@ def vnc_proxy_path(credential_id: str) -> str:
 
 
 def upstream_ssl_context() -> ssl.SSLContext:
-    """TLS policy for the node's ``--ssl-only`` websockify: the SLM's existing node-call policy.
+    """TLS policy for the node's ``--ssl-only`` websockify: verified, against the fleet's own CA.
 
-    The default context verifies the node certificate against the system trust store (which is where a
-    fleet CA is installed, or named by ``SSL_CERT_FILE``). ``SLM_VERIFY_SSL=false`` -- dev and test
-    installs with self-signed certificates only (#2852) -- turns verification off, exactly as the
-    reconciler and blue/green health checks do for the same nodes.
+    Nodes have their certificate from the fleet CA. An update puts that CA's certificate next to the node's own
+    (``place_fleet_ca.yml``) and into no system trust store, so with the default context alone every node was
+    refused and the desktop never showed. Without that file the shared context falls back to the system's
+    store. ``SLM_VERIFY_SSL=false`` -- dev and test installs with self-signed certificates only (#2852) --
+    turns verification off, exactly as the reconciler and blue/green health checks do for the same nodes.
     """
-    ctx = ssl.create_default_context()
+    cert_dir = env_str("AUTOBOT_TLS_REMOTE_CERT_DIR", DEFAULT_TLS_REMOTE_CERT_DIR) or DEFAULT_TLS_REMOTE_CERT_DIR
+    ctx = get_internal_tls_context(ca_path=str(Path(cert_dir) / "ca-cert.pem"))
     if not settings.verify_ssl:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE

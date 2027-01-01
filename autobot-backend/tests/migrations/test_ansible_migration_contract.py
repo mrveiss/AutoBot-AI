@@ -217,6 +217,17 @@ def test_shared_migration_sequence_is_ordered():
     ), "migrate_backend_db.yml: must run backup -> baseline -> upgrade head in order"
 
 
+def test_the_slm_gets_its_table_rights_after_the_upgrade_and_a_missing_one_is_told():
+    """Only then do the tables exist, and both playbooks run the sequence, a first install too."""
+    tasks = yaml.safe_load(MIGRATE_TASKS.read_text(encoding="utf-8"))
+    texts = [_task_text(task) for task in tasks]
+    upgrade = next(i for i, text in enumerate(texts) if "upgrade head" in text)
+    grant = next(i for i, text in enumerate(texts) if "-m migrations.slm_access" in text)
+    assert upgrade < grant
+    told = tasks[grant + 1]
+    assert tasks[grant]["register"] in told["when"] and "ansible.builtin.debug" in told
+
+
 # --- #10045: fail-closed backup contract --------------------------------------
 
 

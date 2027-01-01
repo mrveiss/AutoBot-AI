@@ -21,9 +21,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import advanced_control as control_api
-from api import service_monitor
+from api import desktop_page_availability, service_monitor
 
 SENTINEL = "SENTINEL-internal-detail"
+
+
+@pytest.fixture(autouse=True)
+def _no_desktop_probe(monkeypatch):
+    monkeypatch.setattr(desktop_page_availability, "probe_vnc_status", AsyncMock(return_value={"accessible": True}))
 
 
 def _client() -> TestClient:
