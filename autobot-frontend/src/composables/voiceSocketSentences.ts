@@ -7,12 +7,24 @@
 // (#13299), and the socket audio still on its way to the timeline. Each sentence is known by the id sent with it,
 // which the server echoes: the same text can be asked for twice.
 
-import { notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
+import { effectScope, watch, type EffectScope } from 'vue'
+import { notifySpeechUnavailable, notifyVoiceNotOffered } from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
+/** The backend's code for a named voice this person is not offered (#24385). */
+export const VOICE_NOT_OFFERED_CODE = 'voice.not_offered'
+
+/** Stop asking for a refused voice: the chosen one is let go, and the personality's is read again. */
+export function dropRefusedVoice(voiceId: string): void {
+  const { selectedVoiceId, selectVoice, fetchPersonalityVoice } = useVoiceProfiles()
+  if (selectedVoiceId.value === voiceId) selectVoice('')
+  void fetchPersonalityVoice()
+  notifyVoiceNotOffered()
+}
 
 /** A sentence as it was asked for: saying it again uses the same voice and language. */
 export interface Sentence {
@@ -28,8 +40,24 @@ export function asChosen(text: string): Sentence {
   return { text, voiceId: effectiveVoiceId.value || '', language: language.value || '' }
 }
 
+/** The present sign-in, as what goes with a connection. */
+export const signInNow = (): string => JSON.stringify(buildAuthenticatedWsSubprotocols() ?? null)
+
+let _signInWatch: EffectScope | null = null
+
+/** A connection belongs to one sign-in: *ended* runs once, as soon as the present one ends or gives way to another. */
+export function onSignInEnd(ended: () => void): void {
+  _signInWatch?.stop()
+  const scope = effectScope(true) // not the component's whose sentence happened to connect
+  _signInWatch = scope
+  scope.run(() => watch(signInNow, () => {
+    scope.stop()
+    ended()
+  }, { flush: 'sync' }))
+}
+
 /** `reply` marks a "speak": the server streams it beside its sentence queue. */
-let _awaited: (Sentence & { id: string; reply: boolean })[] = []
+let _awaited: (Sentence & { id: string; reply: boolean; started?: boolean })[] = []
 let _sent = 0
 let _audioScheduled: Promise<void> = Promise.resolve()
 let _lastDecoded: Promise<unknown> = Promise.resolve()
@@ -48,14 +76,19 @@ export function sentenceSent(id: string, sentence: Sentence, reply = false): voi
 export function sentenceStarted(id: unknown): void {
   const at = _at(id)
   if (at < 0) return
+  _awaited[at].started = true
   const { reply } = _awaited[at]
   _awaited = _awaited.filter((sentence, i) => i >= at || sentence.reply !== reply)
 }
 
-/** An end without an id (an older server) settles the oldest one: answers come in the order asked. */
-export function sentenceEnded(id: unknown): void {
+/**
+ * An end without an id (an older server) settles the oldest one: answers come in the order asked.
+ * False for a sentence that never started: its end must not close the audio of the one that did.
+ */
+export function sentenceEnded(id: unknown): boolean {
   const at = id === undefined ? 0 : _at(id)
-  if (at >= 0) _awaited.splice(at, 1)
+  const ended = at >= 0 ? _awaited.splice(at, 1)[0] : undefined
+  return id === undefined || ended?.started === true
 }
 
 /** Whether a frame carrying *id* is still waited for. Without an id (an older server) it cannot be told: take it. */
@@ -116,7 +149,15 @@ export function handleSentenceError(
   const at = _at(msg.sentence_id)
   if (at < 0) return
   // A "speak" that a newer one replaces: neither said again nor reported, also before the newer one starts.
-  if (_awaited[at].reply && _awaited.slice(at + 1).some((later) => later.reply)) return
+  const replaced = _awaited[at].reply && _awaited.slice(at + 1).some((later) => later.reply)
+  if (msg.code === VOICE_NOT_OFFERED_CODE) {
+    // Not spoken, and no end follows: said once more without naming a voice, which is not refused.
+    const [refused] = _awaited.splice(at, 1)
+    dropRefusedVoice(refused.voiceId)
+    if (!replaced) sayAgain({ ...refused, voiceId: '' })
+    return
+  }
+  if (replaced) return
   if (msg.code === 'sentence_queue_full') {
     sayAgain(_awaited.splice(at, 1)[0]) // refused: nothing will end it, and none of it was heard
     return
