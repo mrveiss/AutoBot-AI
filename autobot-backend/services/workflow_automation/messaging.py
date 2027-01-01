@@ -67,7 +67,8 @@ class WorkflowMessenger:
         self.relay: Any = None  # None: the live-event manager's
         self._onward = OrderedBackgroundTasks()
 
-    def _relay(self) -> Any:
+    def linked_relay(self) -> Any:
+        """The relay that links this process to the others."""
         return self.relay or get_live_event_manager().relay
 
     def register_session(self, session_id: str, websocket: Any) -> None:
@@ -92,7 +93,7 @@ class WorkflowMessenger:
         self.session_owners[session_id] = owner
         if principal is not None:
             self.session_principals[session_id] = principal
-        self._relay().on(_NOTICE, self.deliver_relayed)  # this process now has a socket to hand notices to
+        self.linked_relay().on(_NOTICE, self.deliver_relayed)  # this process now has a socket to hand notices to
         return True
 
     def release_session(self, session_id: str, websocket: Any) -> None:
@@ -147,7 +148,7 @@ class WorkflowMessenger:
 
     def _pass_on(self, session_id: str, workflow_id: str | None, message: Metadata) -> bool:
         """Send the notice of a workflow held here to the other processes, if this one is linked to them."""
-        relay = self._relay()
+        relay = self.linked_relay()
         if self._manager is None or not workflow_id or not relay.listening:
             return False
         held = self._manager.active_workflows.get(workflow_id) or self._manager.completed_workflows.get(workflow_id)

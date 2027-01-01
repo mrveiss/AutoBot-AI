@@ -125,6 +125,7 @@ class LiveEventManager:
             if key not in self._client_channels:
                 self._client_channels[key] = set()
             self._client_channels[key].add(channel)
+            self._resume.forget_seen(key, channel)  # a resume sets it anew when it releases (#24508)
         logger.debug("Client subscribed to channel: %s", channel)
         return True
 
@@ -257,12 +258,13 @@ class LiveEventManager:
         for ws in disconnected:  # not awaited: closing one client must not hold up the listener
             fire_and_forget(self.remove_client(ws), name="live-event-remove-client")
 
-    async def _announce_gap(self) -> None:
-        """Tell every subscriber that events of other processes may be missing from its channels."""
+    async def _announce_gap(self, channel: str | None = None) -> None:
+        """Tell the subscribers of *channel*, or of every channel, that events may be missing from it."""
         async with self._lock:
-            subscribed = [(channel, set(clients)) for channel, clients in self._subscriptions.items()]
-        for channel, clients in subscribed:
-            await self._send_to_clients(clients, {"type": "resync", "channel": channel, "reason": "relay_interrupted"})
+            subscribed = [(name, set(ws)) for name, ws in self._subscriptions.items() if channel in (None, name)]
+        self._resume.forget_seen(channel=channel)  # the sequence may have started again
+        for name, clients in subscribed:
+            await self._send_to_clients(clients, {"type": "resync", "channel": name, "reason": "relay_interrupted"})
 
     async def _send_to_clients(self, clients: Set[WebSocket], message: dict, numbered: bool = False) -> tuple:
         """Queue the message per client without awaiting any network send (#23255).
@@ -309,10 +311,12 @@ class LiveEventManager:
             return 0
         draft = {"type": "live_event", "channel": channel, "event_type": event_type, "payload": payload}
         relayed = await self.relay.publish_event(channel, draft, durable)
-        if relayed is None:  # Redis did not take it: this process's clients only, as without a relay
+        if relayed is None:  # Redis wrote nothing: this process's clients only, as without a relay
             message, direct = await self._build_message(channel, event_type, payload, durable), True
         else:
             message, direct = relayed
+        if message is None:
+            return 0  # no answer from Redis, and the listener has already delivered it here
         async with self._lock:
             recipients_copy = self._recipients_for(channel, event_type)
         if not direct:
@@ -320,7 +324,7 @@ class LiveEventManager:
         sent, disconnected = await self._send_to_clients(recipients_copy, message, numbered=relayed is not None)
         for ws in disconnected:
             await self.remove_client(ws)
-        logger.debug("Published %s -> %s (event_id=%d, sent=%d)", event_type, channel, message["event_id"], sent)
+        logger.debug("Published %s -> %s (event_id=%s, sent=%d)", event_type, channel, message.get("event_id"), sent)
         return sent
 
 

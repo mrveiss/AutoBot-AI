@@ -28,11 +28,14 @@ import en from '@/i18n/locales/en.json'
 
 type Callback = (event: { event_type: string; payload: Record<string, unknown> }) => void
 
-const { subscribed, subscribe } = vi.hoisted(() => {
+const { resyncs, subscribed, subscribe } = vi.hoisted(() => {
+  const resyncs = new Map<string, () => void>()
   const subscribed = new Map<string, { callback: Callback; unsubscribe: ReturnType<typeof vi.fn> }>()
   return {
+    resyncs,
     subscribed,
-    subscribe: vi.fn((channel: string, callback: Callback) => {
+    subscribe: vi.fn((channel: string, callback: Callback, onResync: () => void) => {
+      resyncs.set(channel, onResync)
       const unsubscribe = vi.fn()
       subscribed.set(channel, { callback, unsubscribe })
       return unsubscribe
@@ -199,7 +202,16 @@ describe('WorkflowLiveDashboard subscriptions', () => {
     await dashboard.setProps({ activeWorkflows: [workflow('wf-a'), workflow('wf-c')] })
 
     expect(subscribe).toHaveBeenCalledTimes(1)
-    expect(subscribe).toHaveBeenCalledWith('workflow:wf-c', expect.any(Function))
+    expect(subscribe).toHaveBeenCalledWith('workflow:wf-c', expect.any(Function), expect.any(Function))
+  })
+
+  it('reads the workflow and the lists again when the channel must resync', () => {
+    const dashboard = mountWith(['wf-a', 'wf-b'])
+
+    resyncs.get('workflow:wf-b')!()
+
+    expect(dashboard.emitted('refresh')).toHaveLength(1)
+    expect(dashboard.emitted('workflow-update')).toEqual([[{ workflow_id: 'wf-b', event_type: 'resync' }]])
   })
 
   it('unsubscribes everything on unmount', () => {

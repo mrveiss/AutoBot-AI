@@ -896,14 +896,23 @@ and, for a step, `step_id` and `step_index` (from 0); never a command, output or
 subscribe is the status routes' rule: the workflow's owner or an administrator.
 
 **Several backend processes (#24508).** Subscribers are held by the process their socket is on. An
-event reaches all of them: Redis numbers it, records it for replay and publishes it on
-`autobot:events:channel:relay` in one step, so every process delivers a channel's events in number
-order. A workflow notice crosses the same way. The process that holds a workflow records its owner
-under `autobot:workflow:owner:{workflow_id}` (as long as the replay window lives), so the owner can
-subscribe on any process. Without Redis each process serves only its own clients. A process that loses
-Redis retries every `AUTOBOT_LIVE_RELAY_RETRY_SECONDS` (2) and then sends its clients `resync` with
-reason `relay_interrupted`; a notice sent meanwhile is lost. Workflow reads and controls still answer
-only on the process that holds the workflow (#19806).
+event reaches all of them: Redis numbers it, records it for replay and publishes it in one step, so
+every process delivers a channel's events in number order. The pub/sub channel is
+`autobot:events:channel:relay:{database number}`. A workflow notice crosses the same way. The process
+that holds a workflow records its owner under `autobot:workflow:owner:{workflow_id}` and renews the
+record while it holds the workflow, so the owner can subscribe on any process. Without Redis each
+process serves only its own clients.
+
+A client gets an event once or a `resync`, which the interface answers by reading the state again. A
+process that loses Redis, or whose subscription stops answering the ping
+(`AUTOBOT_LIVE_RELAY_PING_SECONDS`, `AUTOBOT_LIVE_RELAY_PING_WAIT_SECONDS`), retries with a growing
+wait (`AUTOBOT_LIVE_RELAY_RETRY_SECONDS` up to `AUTOBOT_LIVE_RELAY_RETRY_MAX_SECONDS`) and then sends
+`resync` with reason `relay_interrupted`; a notice sent meanwhile is lost.
+
+When Redis does not answer a publish, a refused connection included, the publishing process delivers
+the event to its own clients at once, without an `event_id`, and the other processes are sent that
+`resync`. Workflow reads and controls still answer only on the process that holds the workflow
+(#19806).
 
 ### 5.2 Redis Pub/Sub (Cross-Service Alerting)
 

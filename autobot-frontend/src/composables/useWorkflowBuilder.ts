@@ -1094,12 +1094,12 @@ export function useWorkflowBuilder() {
    * so the dashboard can listen to them without the refetch cost #17477
    * objected to.
    *
-   * A workflow that is not in the list is ignored on purpose: membership only
-   * changes on a terminal event, and those refetch.
+   * A workflow not in the list is ignored: membership changes only on a terminal event, which refetches.
    */
   function applyWorkflowProgress(payload: Record<string, unknown>): void {
     const workflowId = payload.workflow_id;
     if (typeof workflowId !== 'string') return;
+    if (payload.event_type === 'resync') return void refreshIfDisplayed(currentWorkflow, workflowId, (id) => apiClient.getWorkflowStatus(id)); // #24508
     const workflow = activeWorkflows.value.find(
       (wf) => wf.workflow_id === workflowId,
     );

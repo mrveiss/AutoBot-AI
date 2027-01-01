@@ -27,6 +27,7 @@ import { createLogger } from '@/utils/debugUtils'
 import liveEventService, {
   type LiveEvent,
   type LiveEventCallback,
+  type LiveEventResyncCallback,
 } from '@/services/LiveEventService'
 import type { ConnectionState } from '@/services/GlobalWebSocketService'
 
@@ -40,8 +41,9 @@ export interface UseEventBusReturn {
   /**
    * Subscribe to a channel.  Returns an unsubscribe function.
    * Auto-cleans up on component unmount.
+   * `onResync` runs when the server says events may be missing: read the state again.
    */
-  subscribe: (channel: string, callback: EventBusCallback) => () => void
+  subscribe: (channel: string, callback: EventBusCallback, onResync?: LiveEventResyncCallback) => () => void
   unsubscribe: (channel: string, callback: EventBusCallback) => void
   connect: (token?: string) => Promise<void>
   disconnect: () => void
@@ -53,8 +55,17 @@ export function useEventBus(): UseEventBusReturn {
   const isConnected = computed(() => liveEventService.isConnected.value)
   const connectionState = computed(() => liveEventService.connectionState.value)
 
-  const subscribe = (channel: string, callback: EventBusCallback): (() => void) => {
-    const unsub = liveEventService.subscribe(channel, callback)
+  const subscribe = (
+    channel: string,
+    callback: EventBusCallback,
+    onResync?: LiveEventResyncCallback,
+  ): (() => void) => {
+    const stopEvents = liveEventService.subscribe(channel, callback)
+    const stopResync = onResync ? liveEventService.onResync(channel, onResync) : undefined
+    const unsub = (): void => {
+      stopEvents()
+      stopResync?.()
+    }
     unsubscribers.push(unsub)
     return unsub
   }

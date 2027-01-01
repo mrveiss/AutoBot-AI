@@ -302,12 +302,9 @@ function formatElapsed(wf: ActiveWorkflow): string {
 
 // Live event subscription, one channel per workflow (#17364).
 //
-// This subscribed to `global`, which carried the workflow publishes until
-// #17358 (`aa2111a0fa`) moved all seven of them to `workflow:{workflow_id}`
-// so a workflow's progress stopped reaching every authenticated client.
-// Nothing subscribed to the new channel, so the events kept arriving on a
-// channel nobody listened to and the list silently stopped refreshing itself
-// on completion. Manual refresh still worked, which is why it went unnoticed.
+// This subscribed to `global` until #17358 moved the workflow publishes to
+// `workflow:{workflow_id}`; nothing subscribed there, so the list silently
+// stopped refreshing itself on completion.
 //
 // Per workflow rather than a wildcard because the channel IS the authorisation
 // boundary: subscribing to what this client is showing is the same set it is
@@ -320,12 +317,9 @@ function formatElapsed(wf: ActiveWorkflow): string {
 // workflow that failed or was cancelled never left the active list without a
 // manual click, and nothing moved mid-run. Only completion got through.
 //
-// They are split by what the event means for the list rather than handled
-// alike: a terminal event changes WHICH workflows are active, so the list is
-// refetched; a progress event leaves membership alone and only moves one
-// card's step counter, so it is applied in place. #17477 and #17364 both read
-// the old uniform handling as a per-step refetch cost -- that cost is real,
-// and this split is where it goes away, rather than by dropping the events.
+// A terminal event changes WHICH workflows are active, so the list is
+// refetched; a progress event only moves one card's step counter, so it is
+// applied in place rather than refetching per step (#17477, #17364).
 const TERMINAL_EVENT_TYPES = new Set([
   'workflow_completed',
   'workflow_failed',
@@ -357,6 +351,12 @@ function onWorkflowEvent(event: LiveEvent): void {
   }
 }
 
+/** Events may be missing (#24508): read the open workflow and the lists again. */
+function onWorkflowResync(id: string): void {
+  emit('workflow-update', { workflow_id: id, event_type: 'resync' });
+  emit('refresh');
+}
+
 function syncSubscriptions(ids: string[]): void {
   const wanted = new Set(ids);
 
@@ -371,7 +371,7 @@ function syncSubscriptions(ids: string[]): void {
   }
   for (const id of wanted) {
     if (!unsubByWorkflow.has(id)) {
-      unsubByWorkflow.set(id, subscribe(`workflow:${id}`, onWorkflowEvent));
+      unsubByWorkflow.set(id, subscribe(`workflow:${id}`, onWorkflowEvent, () => onWorkflowResync(id)));
     }
   }
 }

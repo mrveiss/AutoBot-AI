@@ -6,7 +6,9 @@
 
 While the replay of a channel is sent to a client, the channel's live events for it are held back.
 Afterwards they are handed over without those the replay already carried. A relayed event can also
-arrive here after the replay ended, so the skip stays until the client leaves the channel.
+arrive here after the replay ended, so the skip stays until the client subscribes the channel afresh,
+leaves it, or is told to resync. A number far below what the client had ends it too: no late copy is
+that old, so the sequence started again.
 """
 
 from events.client_sender import CLIENT_QUEUE_MAX
@@ -45,6 +47,11 @@ class ResumeGate:
         held = self._held.pop(slot, [])
         return [message for message, numbered in held if not self._has(slot, message, numbered)]
 
+    def forget_seen(self, client: int | None = None, channel: str | None = None) -> None:
+        """Stop skipping for *client* (or everyone) on *channel* (or every channel). Holds stay."""
+        for slot in [s for s in self._seen if client in (None, s[0]) and channel in (None, s[1])]:
+            del self._seen[slot]
+
     def forget(self, client: int, channel: str | None = None) -> None:
         """Drop the state of *client* for *channel*, or for every channel."""
         for store in (self._held, self._seen):
@@ -54,4 +61,13 @@ class ResumeGate:
     def _has(self, slot: tuple[int, str], message: dict, numbered: bool) -> bool:
         floor, replayed = self._seen.get(slot, _NOTHING_SEEN)
         event_id = message.get("event_id")
-        return numbered and event_id is not None and (event_id <= floor or event_id in replayed)
+        if not numbered or event_id is None:
+            return False
+        if event_id in replayed:
+            return True
+        if event_id > floor:
+            return False
+        if floor - event_id < CLIENT_QUEUE_MAX:
+            return True
+        del self._seen[slot]
+        return False

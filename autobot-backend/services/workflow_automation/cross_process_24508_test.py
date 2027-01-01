@@ -20,6 +20,7 @@ from autobot_shared.eventually import eventually
 from live_event_manager import LiveEventManager
 from testkit.redis_standin import hand_out
 
+from . import live_progress
 from . import manager as manager_module
 from . import owner_record, routes
 from .manager import WorkflowAutomationManager
@@ -174,3 +175,48 @@ async def test_a_foreign_user_on_another_process_is_sent_nothing(redis):
         await other_process.messenger.drain()
 
         assert socket.frames == []
+
+
+async def test_without_a_redis_client_the_permission_rows_decide(other, monkeypatch, grants_everything):
+    hand_out(monkeypatch, None, owner_record)
+
+    assert await owner_record.recorded_workflow_owner("wf-1") is None
+    assert await _may_subscribe(ALICE) is True
+    grants_everything.check_permission.assert_awaited_once_with("u-alice", "wf-1", "view")
+
+
+async def test_a_live_event_writes_the_owner_record(redis, monkeypatch):
+    monkeypatch.setattr(live_progress, "publish_event", AsyncMock())
+    progress = live_progress.WorkflowLiveProgress()
+
+    progress.announce(_workflow(), "workflow_completed")
+    await progress.drain()
+
+    assert await owner_record.recorded_workflow_owner("wf-1") == "u-alice"
+
+
+async def test_a_held_workflow_keeps_its_record_however_long_nothing_happens(redis):
+    holder = WorkflowAutomationManager()
+    holder.active_workflows["wf-1"] = _workflow()
+    renewal = owner_record.OwnerRecordRenewal(holder)
+    await renewal.renew()
+    await redis.delete("autobot:workflow:owner:wf-1")
+
+    await renewal.renew()
+    assert await owner_record.recorded_workflow_owner("wf-1") is None  # not due yet
+    renewal._due = 0.0
+    await renewal.renew()
+
+    assert await owner_record.recorded_workflow_owner("wf-1") == "u-alice"
+
+
+async def test_a_notice_for_a_socket_released_meanwhile_goes_nowhere():
+    messenger = WorkflowAutomationManager().messenger
+    socket = _socket()
+    messenger.claim_session(SESSION, socket, "alice", ALICE)
+    messenger.release_session(SESSION, socket)
+
+    messenger.deliver_relayed({"session_id": SESSION, "owner_id": "u-alice", "frame": {"type": "workflow_paused"}})
+    await messenger.drain()
+
+    assert socket.frames == []

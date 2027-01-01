@@ -271,6 +271,15 @@ describe('useWorkflowBuilder progress index base (#21171)', () => {
   };
   const legacy = (stepIndex: number) => ({ workflow_id: 'wf-p', event_type: 'workflow_step_started', step_index: stepIndex, total_steps: 2 });
 
+  it('a resync reads the displayed workflow again, listed or not (#24508)', async () => {
+    const b = await setup(started);
+    b.activeWorkflows.value = [];
+    http.get.mockClear();
+    b.applyWorkflowProgress({ workflow_id: 'wf-p', event_type: 'resync' });
+    await flush();
+    expect(getUrls()).toContain('workflow_status/wf-p');
+  });
+
   it('a legacy event for 0-based step 0 of 2 shows 1 / 2', async () => {
     const b = await setup({ ...started, current_step: 0 });
     b.applyWorkflowProgress(legacy(0));

@@ -15,6 +15,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from starlette.websockets import WebSocketState
 
 import live_event_manager as manager_module
@@ -31,12 +34,30 @@ CONTENT = "content-of-the-event"
 
 
 class _Link:
-    """One process's Redis client, whose subscription a test can cut."""
+    """One process's Redis client, whose subscription and scripts a test can break."""
 
     def __init__(self, server):
         self.client = fakeredis.FakeAsyncRedis(server=server, decode_responses=True)
         self.down = False
         self.cut = asyncio.Event()
+        self.mute = False  # half open: the connection raises nothing and delivers nothing
+        self.delivering = asyncio.Event()  # cleared: what arrives waits here
+        self.delivering.set()
+        self.script_error = None  # raised by the next script
+        self.script_runs = 1  # how often the next script runs before it answers or fails
+        self.before_error = None  # awaited between the next script's run and its failure
+
+    async def eval(self, *args):
+        error, runs, self.script_error, self.script_runs = self.script_error, self.script_runs, None, 1
+        before, self.before_error = self.before_error, None
+        result = None
+        for _ in range(runs):
+            result = await self.client.eval(*args)
+        if before is not None:
+            await before()
+        if error is not None:
+            raise error
+        return result
 
     async def connect(self):
         return None if self.down else self
@@ -63,7 +84,9 @@ class _Link:
                 if cut in done:
                     self.cut.clear()
                     raise ConnectionError("cut")
-                yield frame.result()
+                await self.delivering.wait()
+                if not self.mute:
+                    yield frame.result()
 
         return frames
 
@@ -78,7 +101,7 @@ def _ws(send_json=None):
 
 
 def _numbers(ws):
-    return [f["event_id"] for f in ws.frames if f["type"] == "live_event"]
+    return [f.get("event_id") for f in ws.frames if f["type"] == "live_event"]
 
 
 @pytest.fixture
@@ -89,6 +112,7 @@ def server(monkeypatch):
     for module in (manager_module, live_events):
         monkeypatch.setattr(module, "get_channel_event_stream", lambda: stream)
     monkeypatch.setattr(relay_module, "LIVE_RELAY_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(relay_module, "LIVE_RELAY_RETRY_MAX_SECONDS", 0.04)
     return server
 
 
@@ -231,3 +255,190 @@ async def test_nothing_of_an_events_content_is_logged(server, caplog):
         await manager.relay._receive('{"kind": "event", "origin": "x", "direct": false}\n{"payload": "' + CONTENT)
     assert "could not be delivered" in caplog.text
     assert CONTENT not in caplog.text
+
+
+def _kinds(ws):
+    return [f["type"] for f in ws.frames]
+
+
+@asynccontextmanager
+async def _watched(server):
+    """Two linked processes, each with one client of the channel."""
+    async with _processes(server) as [(a, link), (b, _)]:
+        on_a, on_b = _ws(), _ws()
+        await a.subscribe(on_a, CHANNEL)
+        await b.subscribe(on_b, CHANNEL)
+        yield a, link, on_a, on_b
+
+
+async def _recorded(link):
+    return await link.client.xlen(stream_module.ChannelEventStream.keys(CHANNEL)[1])
+
+
+async def test_a_refused_script_delivers_here_once_and_tells_the_others_to_resync(server):
+    async with _watched(server) as (a, link, on_a, on_b):
+        link.script_error, link.script_runs = ResponseError("NOPERM"), 0
+
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        await eventually(lambda: "resync" in _kinds(on_b))
+        await a.drain()
+
+        assert _kinds(on_a) == ["live_event"]
+        assert _kinds(on_b) == ["resync"]
+        assert await _recorded(link) == 1
+
+
+@pytest.mark.parametrize("listener_first", [False, True])
+async def test_a_script_that_ran_without_answering_delivers_here_once(server, listener_first):
+    async with _watched(server) as (a, link, on_a, on_b):
+        link.script_error = RedisTimeoutError("answer lost")
+        if listener_first:
+            link.before_error = lambda: eventually(lambda: on_a.frames)
+        else:
+            link.delivering.clear()
+
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        link.delivering.set()
+        await eventually(lambda: on_a.frames and _numbers(on_b) and "resync" in _kinds(on_b))
+        await a.publish(CHANNEL, "step", {}, durable=True)  # by its arrival the first copy has passed
+        await eventually(lambda: 3 in _numbers(on_a) and 3 in _numbers(on_b))
+
+        assert _numbers(on_a) == ([1, 3] if listener_first else [None, 3])
+        assert _kinds(on_a) == ["live_event", "live_event"]
+        assert _numbers(on_b) == [1, 3]
+        assert await _recorded(link) == 2
+        assert (await stream_module.ChannelEventStream().replay_since(CHANNEL, 1)).resync_required
+
+
+async def test_a_refused_connection_serves_the_own_clients_at_once(server):
+    async with _watched(server) as (a, link, on_a, on_b):
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        await eventually(lambda: on_a.frames and on_b.frames)
+        link.script_error, link.script_runs = RedisConnectionError("refused"), 0
+
+        assert await a.publish(CHANNEL, "step", {}, durable=True) == 1
+        await eventually(lambda: len(on_a.frames) == 2 and "resync" in _kinds(on_b))
+
+        assert _kinds(on_a) == ["live_event", "live_event"]
+        assert _numbers(on_a) == [1, None]
+        assert _numbers(on_b) == [1]
+        assert (await stream_module.ChannelEventStream().replay_since(CHANNEL, 1)).resync_required
+
+
+async def test_a_refused_publish_delivers_here_once_under_the_recorded_number(server, monkeypatch):
+    script = relay_module._NUMBER_RECORD_AND_PUBLISH
+    refused = script.replace("'PUBLISH', ARGV[2], ", "'PUBLISH', ")  # one argument short: Redis refuses it
+    assert refused != script
+    monkeypatch.setattr(relay_module, "_NUMBER_RECORD_AND_PUBLISH", refused)
+    async with _watched(server) as (a, link, on_a, on_b):
+        assert await a.publish(CHANNEL, "step", {}, durable=True) == 1
+        await eventually(lambda: on_a.frames)
+
+        assert _numbers(on_a) == [1]
+        assert on_b.frames == []
+        assert await _recorded(link) == 1
+
+
+async def test_a_script_the_client_library_sends_twice_counts_once(server):
+    async with _watched(server) as (a, link, on_a, on_b):
+        link.script_runs = 2
+
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        await eventually(lambda: 2 in _numbers(on_a) and 2 in _numbers(on_b))
+
+        assert (_numbers(on_a), _numbers(on_b)) == ([1, 2], [1, 2])
+        assert await _recorded(link) == 2
+
+
+async def test_an_event_that_cannot_be_recorded_is_delivered_and_breaks_the_replay(server):
+    async with _watched(server) as (a, link, _on_a, on_b):
+        _sequence, stream, broken = stream_module.ChannelEventStream.keys(CHANNEL)
+        await link.client.set(stream, "not a stream")
+
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        await eventually(lambda: _numbers(on_b) == [1])
+
+        assert await link.client.get(broken) == "1"
+
+
+async def test_a_subscription_that_stops_answering_is_replaced(server, monkeypatch):
+    monkeypatch.setattr(relay_module, "LIVE_RELAY_PING_SECONDS", 0.02)
+    monkeypatch.setattr(relay_module, "LIVE_RELAY_PING_WAIT_SECONDS", 0.5)
+    async with _processes(server, count=1) as [(b, link)]:
+        client = _ws()
+        await b.subscribe(client, CHANNEL)
+        link.mute = True
+
+        await eventually(lambda: not b.relay.listening)
+        link.mute = False
+        await eventually(lambda: b.relay.listening and "resync" in _kinds(client))
+
+
+async def test_work_registered_for_the_ping_runs_again_and_again(server, monkeypatch):
+    monkeypatch.setattr(relay_module, "LIVE_RELAY_PING_SECONDS", 0.01)
+    runs = []
+
+    async def work():
+        runs.append(True)
+
+    async with _processes(server, count=1) as [(a, _)]:
+        a.relay.every_ping("work", work)
+        await eventually(lambda: len(runs) >= 2)
+
+
+async def test_the_wait_between_attempts_doubles_up_to_the_maximum(server):
+    async with _processes(server, count=1) as [(b, link)]:
+        link.down = True
+        link.cut.set()
+        await eventually(lambda: b.relay._delay == 0.04)
+
+        link.down = False
+        await eventually(lambda: b.relay.listening)
+
+        assert b.relay._delay == 0.01
+
+
+def test_the_relay_channel_names_the_database(server):
+    client = fakeredis.FakeAsyncRedis(server=server, db=3)
+
+    assert relay_module._relay_channel(client).endswith(":3")
+
+
+async def _resumed(manager, floor):
+    client = _ws()
+    manager.hold(client, CHANNEL)
+    await manager.subscribe(client, CHANNEL)
+    manager.release(client, CHANNEL, floor, [])
+    return client
+
+
+def _event(number):
+    return {"type": "live_event", "channel": CHANNEL, "event_type": "step", "event_id": number, "payload": {}}
+
+
+async def test_a_sequence_lost_after_a_resume_does_not_silence_the_client(server):
+    manager, _link = _process(server)
+    client = await _resumed(manager, 500)
+
+    for number in (1, 2, 3):
+        await manager._deliver_relayed(_event(number))
+    await manager.drain()
+
+    assert _numbers(client) == [1, 2, 3]
+    await manager.shutdown()
+
+
+async def test_a_resync_and_a_fresh_subscribe_end_the_skip(server):
+    manager, _link = _process(server)
+    told, resubscribed = await _resumed(manager, 5), await _resumed(manager, 5)
+
+    await manager.subscribe(resubscribed, CHANNEL)
+    await manager._deliver_relayed(_event(3))
+    await manager._announce_gap()
+    await manager._deliver_relayed(_event(4))
+    await manager.drain()
+
+    assert _numbers(resubscribed) == [3, 4]
+    assert _numbers(told) == [4]
+    await manager.shutdown()

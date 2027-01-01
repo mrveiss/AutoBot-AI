@@ -5,19 +5,26 @@
 """Who owns an automation workflow, for the processes that do not hold it (#24508).
 
 Workflows live in one process's memory. The channel rule of ``workflow:{id}`` can be asked on
-another process, so the holding process records the owner's principal id, and nothing else, for as
-long as the channel's replay window lives. It writes it when the workflow is created and again with
-each live event. An empty value means the workflow has no owner: administrators only.
+another process, so the holding process records the owner's principal id, and nothing else, with
+the lifetime of the channel's replay window. It writes it when the workflow is created, again with
+each live event, and renews it for as long as it holds the workflow, however long nothing happens.
+An empty value means the workflow has no owner: administrators only.
 """
+
+import time
+from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_constants import TTL_1_MINUTE
 from constants.event_stream_constants import CHANNEL_STREAM_TTL_SECONDS
 
 logger = get_logger(__name__)
 
 OWNER_KEY_PREFIX = "autobot:workflow:owner:"
+# Often enough that a record lost with Redis' memory is soon written again.
+_RENEW_SECONDS = min(CHANNEL_STREAM_TTL_SECONDS / 4, TTL_1_MINUTE)
 
 
 async def record_workflow_owner(workflow_id: str, owner_id: str | None) -> None:
@@ -36,3 +43,20 @@ async def recorded_workflow_owner(workflow_id: str) -> str | None:
     if redis is None:
         return None
     return decode_redis_value(await redis.get(OWNER_KEY_PREFIX + workflow_id))
+
+
+class OwnerRecordRenewal:
+    """Writes the records of the workflows *manager* holds again, before they run out."""
+
+    def __init__(self, manager: Any) -> None:
+        self._manager = manager
+        self._due = 0.0
+
+    async def renew(self) -> None:
+        """Called after each ping of the relay's subscription; does nothing until the next renewal is due."""
+        if time.monotonic() < self._due:
+            return
+        self._due = time.monotonic() + _RENEW_SECONDS
+        held = [*self._manager.completed_workflows.values(), *self._manager.active_workflows.values()]
+        for workflow in held:
+            await record_workflow_owner(workflow.workflow_id, workflow.owner_id)
