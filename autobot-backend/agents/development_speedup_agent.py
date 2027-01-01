@@ -27,6 +27,7 @@ from agents.npu_code_search_agent import get_npu_code_search
 from api.source_scope import analysis_scope
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)
@@ -522,20 +523,12 @@ class DevelopmentSpeedupAgent:
                     d
                     for d in dirs
                     if not d.startswith(".")
-                    and d
-                    not in {
-                        "node_modules",
-                        "__pycache__",
-                        ".git",
-                        "dist",
-                        "build",
-                        "target",
-                    }
+                    and d not in {"node_modules", "__pycache__", ".git", "dist", "build", "target"}
+                    and stays_in_root(os.path.join(root, d), root_path)  # #12358: no source checkout
                 ]
 
-                for filename in filenames:
-                    if any(filename.endswith(ext) for ext in extensions):
-                        files.append(os.path.join(root, filename))
+                found = (os.path.join(root, name) for name in filenames if name.endswith(tuple(extensions)))
+                files.extend(path for path in found if stays_in_root(path, root_path))
             return files
 
         return await asyncio.to_thread(_walk_files)
