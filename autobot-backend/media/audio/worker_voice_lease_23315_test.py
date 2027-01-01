@@ -99,7 +99,7 @@ def worker(tmp_path):
             "torch": torch,
             "app": _App(),
             "VOICES_DIR": tmp_path,
-            "_voice_cache": {_VOICE: _STATE},
+            "_voice_cache": {_VOICE: _STATE},  # computed by the model in use
         },
     )
     with patch.dict("sys.modules", {"soundfile": _soundfile()}):
@@ -236,3 +236,45 @@ def test_the_worker_and_the_backend_use_the_same_code(worker):
     from services.tts_client import VOICE_IN_USE_CODE
 
     assert worker.ns["VOICE_IN_USE_CODE"] == VOICE_IN_USE_CODE
+
+
+class _DeleteOnRelease:
+    """The worker's lease lock, with one delete run the moment a holder first lets go of it."""
+
+    def __init__(self):
+        self.lock, self.delete = threading.Lock(), None
+
+    def __enter__(self):
+        self.lock.acquire()
+
+    def __exit__(self, *_exc):
+        self.lock.release()
+        delete, self.delete = self.delete, None
+        if delete:
+            delete()
+
+
+def test_a_voice_deleted_right_after_its_creation_does_not_return_to_the_cache(tmp_path):
+    lock, model = _DeleteOnRelease(), MagicMock()
+    ns = load_tts_worker_template(
+        {"_run_create_voice", "delete_voice", "_voice_cache"},
+        provide={
+            "_model": model,
+            "app": _App(),
+            "VOICES_DIR": tmp_path,
+            "_lease_lock": lock,
+            "_read_reference": lambda _path: None,
+        },
+    )
+    created = []
+    export = lambda _state, path: Path(path).write_bytes(b"x")  # noqa: E731
+
+    def delete():
+        created.extend(json.loads((tmp_path / "metadata.json").read_text(encoding="utf-8"))["voices"])
+        ns["_delete_voice_profile"](created[0])
+
+    lock.delete = delete
+    with patch.dict("sys.modules", {"pocket_tts": types.SimpleNamespace(export_model_state=export)}):
+        vid = ns["_run_create_voice"]("mine", "ref.wav")
+
+    assert created == [vid] and vid not in ns["_voice_cache"]

@@ -40,6 +40,22 @@ async def test_a_job_whose_claim_went_to_another_task_is_cancelled(started, monk
     assert job.cancelled()
 
 
+@pytest.mark.asyncio
+async def test_a_mark_stored_by_redis_whose_reply_was_lost_can_still_be_released(started, monkeypatch):
+    real_set = started.redis.set
+
+    async def apply_then_lose_the_reply(*args, **kwargs):
+        await real_set(*args, **kwargs)
+        raise ConnectionError("reply lost")
+
+    monkeypatch.setattr(started.redis, "set", apply_then_lose_the_reply)
+    token = await index_dedup.claim_admission("source:atlas")
+    mark = f"{index_dedup._QUEUED_PREFIX}source:atlas"
+    assert await started.redis.get(mark) == token
+    await index_dedup.release_queued("source:atlas", token)
+    assert not await started.redis.exists(mark)
+
+
 ATLAS = {"source_id": "atlas", "root_path": "/clone/atlas"}
 BOREALIS = {"source_id": "borealis", "root_path": "/clone/borealis"}
 
