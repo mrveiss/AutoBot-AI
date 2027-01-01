@@ -110,8 +110,8 @@ new/undocumented: both were already present in the custom-TLS bullet below
 that part of #13041's premise was incorrect; only
 ``config_declared_provider.py`` is new. Its raw session pins a
 ``TCPConnector`` via ``autobot_shared.security.ssrf_guard.pinned_connector()``
-fresh on every call (agent_loop/search/config_declared_provider.py:183-187,
-235) — same DNS-rebind-safety shape as ``knowledge/connectors/oauth_flow.py``
+fresh on every call (agent_loop/search/config_declared_provider.py:184-188,
+236) — same DNS-rebind-safety shape as ``knowledge/connectors/oauth_flow.py``
 and ``skills/external_importer.py``. Pooling it would silently discard the
 pinned connector and reopen the #12278 DNS-rebinding hole, so it stays raw and
 the ceiling rises to 13 to record it as a carve-out rather than a violation.

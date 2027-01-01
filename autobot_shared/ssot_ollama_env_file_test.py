@@ -110,3 +110,13 @@ def test_no_answer_is_no_output(env_text):
     code, out = _ask(env_text)
 
     assert code != 0 and out == ""
+
+
+def test_a_service_file_has_no_answer_for_an_exported_address():
+    env_text = "AUTOBOT_OLLAMA_HOST=llm-node\n\n# note\nexport AUTOBOT_OLLAMA_URL=http://other:9\n"
+
+    code, out = _ask(env_text, "--service-env")
+
+    assert code != 0 and out == ""
+    assert _ask(env_text) == (0, "http://other:9")  # a shell's .env: export lines count
+    assert _ask("export OTHER=1\nAUTOBOT_OLLAMA_HOST=llm-node\n", "--service-env") == (0, "http://llm-node:11434")

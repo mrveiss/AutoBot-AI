@@ -1458,7 +1458,9 @@ async def send_chat_message_by_id(
     if model_override:
         context["model"] = model_override
 
-    await claim_turn(chat_id, current_user)  # #16805: this message supersedes the sender's earlier turns here
+    auth_scope = await attach_scope(current_user, chat_id, request, context)  # #18430/#20195: verified
+    stream_format = parse_stream_format(request_data)  # #23257: "delta" opts in; default is cumulative
+    await claim_turn(chat_id, current_user)  # #16805: supersedes the sender's earlier turns, so after every refusal
     return _create_streaming_response(
         _stream_chat_workflow_messages(
             chat_workflow_manager,
@@ -1466,11 +1468,9 @@ async def send_chat_message_by_id(
             message,
             context,
             request_id,
-            # #13821: the RBAC role from the authenticated session, NOT from request_data:
-            # `context` above is the caller's own bag and is explicitly not trusted for this.
-            auth_role=(current_user or {}).get("role"),
-            auth_scope=await attach_scope(current_user, chat_id, request, context),  # #18430/#20195: verified
-            stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
+            auth_role=(current_user or {}).get("role"),  # #13821: the session's; `context` is the caller's own bag
+            auth_scope=auth_scope,
+            stream_format=stream_format,
         )
     )
 

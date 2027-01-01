@@ -10,6 +10,7 @@
  */
 
 import { ref, watch } from 'vue'
+import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import {
   hasVoicesAvailable,
@@ -32,10 +33,7 @@ import {
   handleSentenceError,
   inArrivalOrder,
   nextSentenceId,
-  sentenceEnded,
-  sentenceSent,
-  sentenceStarted,
-  sentencesAwaited,
+  sentenceEnded, sentenceSent, sentenceStarted, sentencesAwaited,
   socketAudio,
   socketAudioScheduled,
   socketClosed,
@@ -43,7 +41,7 @@ import {
   asChosen,
   type Sentence,
 } from '@/composables/voiceSocketSentences'
-import { getBackendWsUrl } from '@/config/ssot-config'
+import { getApiBase, getBackendWsUrl } from '@/config/ssot-config'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 
 const logger = createLogger('useVoiceOutput')
@@ -809,19 +807,22 @@ function _connectTtsWs(): Promise<WebSocket> {
   return connecting
 }
 
+// Not through apiClient: rawRequest stops following `signal` at the headers, so a stop would not end the body.
+async function _postSynthesize(form: FormData, signal: AbortSignal): Promise<Response> {
+  const response = await fetchWithAuth(`${getApiBase()}/voice/synthesize`, { // fetchWithAuth retained: binary audio blob + FormData body — exempt (#6256)
+    method: 'POST', body: form, signal,
+  })
+  return response
+}
+
 /**
  * Synthesize `text` via the HTTP TTS endpoint and play it to completion.
  * Shared by the one-shot speak() and the sequential fallback drainer (#12502).
  * The caller owns the AbortController so it can cancel this request.
- *
- * Requests the chunked variant (#13215): the backend then emits each ~250ms
- * mini-WAV as the worker produces it instead of buffering the whole utterance,
- * which is what made every spoken reply start after 4.7–10.1s of silence. A
- * runtime without ReadableStream support still gets the whole-blob response.
  */
 async function _synthesizeAndPlay(sentence: Sentence, signal: AbortSignal): Promise<boolean> {
   const stopSeq = _stopSeq
-  const response = await requestSpeech(sentence, signal)
+  const response = await requestSpeech(sentence, signal, _postSynthesize)
   if (typeof response === 'boolean') return response
   const { text } = sentence
   if (response.headers.get(FRAMING_HEADER) === FRAMING_VALUE && response.body) {
