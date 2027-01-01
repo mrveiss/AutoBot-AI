@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
+from json import JSONDecodeError
 from typing import Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Tuple
 
 #: Asks for one page: the cursor of that page (None for the first) -> the answer.
@@ -28,6 +29,10 @@ _Following = Callable[[Mapping[str, Any], Any], Any]
 
 _GAPS: ContextVar[List[str] | None] = ContextVar("connector_listing_gaps", default=None)
 _PASSED_OVER: ContextVar[List[str] | None] = ContextVar("connector_listing_passed_over", default=None)
+#: The requests of the run's listing that used up their attempts.
+_USED_UP: ContextVar[List[int] | None] = ContextVar("connector_listing_used_up", default=None)
+#: How often each later request of that listing is tried. A server that is down would else hold up the run for each.
+_ATTEMPTS_AFTER_ONE_USED_UP = 2
 
 
 @contextmanager
@@ -37,10 +42,11 @@ def noting_listing_gaps(passed_over: List[str] | None = None) -> Iterator[List[s
     What :func:`listing_passes_over` names goes to *passed_over*, which is no gap.
     """
     gaps: List[str] = []
-    gap_token, over_token = _GAPS.set(gaps), _PASSED_OVER.set(passed_over)
+    gap_token, over_token, used_token = _GAPS.set(gaps), _PASSED_OVER.set(passed_over), _USED_UP.set([])
     try:
         yield gaps
     finally:
+        _USED_UP.reset(used_token)
         _PASSED_OVER.reset(over_token)
         _GAPS.reset(gap_token)
 
@@ -64,6 +70,27 @@ def listing_passes_over(logger: logging.Logger, what: str) -> None:
     logger.log(logging.DEBUG if passed_over is None else logging.WARNING, "Connector %s", message)
     if passed_over is not None:
         passed_over.append(message)
+
+
+async def listing_answer(connector: Any, ask: Callable[[], Awaitable[Dict[str, Any]]]) -> Mapping[str, Any]:
+    """The answer to one request of a listing, tried again as ``fetch_with_retry`` does.
+
+    When it cannot be had, the status of the failure is the answer. So the caller has a gap for this one project,
+    space or channel, and the run goes on to the next ones instead of ending before them (#24245).
+    """
+    used_up = _USED_UP.get()
+    attempts = {"max_attempts": _ATTEMPTS_AFTER_ONE_USED_UP} if used_up else {}
+    try:
+        return await connector.fetch_with_retry(ask, **attempts)
+    except Exception as exc:
+        status = getattr(exc, "status_code", 0)
+        if connector.should_retry(exc):
+            if used_up is not None:
+                used_up.append(status)
+        elif not isinstance(exc, (TimeoutError, JSONDecodeError)):
+            raise
+        connector.logger.warning("A request of a listing failed for good: %s", type(exc).__name__)
+        return {"status_code": status}
 
 
 def page_fault(result: Mapping[str, Any], holds: str = "") -> str:
@@ -95,16 +122,19 @@ def record_of(result: Mapping[str, Any], *fields: str) -> Dict[str, Any] | None:
     """The record an answer holds; None unless it is HTTP 200 and each of *fields* is there.
 
     A name such as ``version.when`` is a field of a field. A field that is null is not there, one that is
-    empty is: a page without text is a page.
+    empty is: a page without text is a page. With ``?`` at the end, null will do, but the field must be named:
+    an issue may have no description, and an answer that does not speak of one is a part of an issue.
     """
     body = result.get("body")
     if result.get("status_code") != 200 or not isinstance(body, dict):
         return None
     for field in fields:
         value: Any = body
-        for name in field.split("."):
-            value = value.get(name) if isinstance(value, dict) else None
-        if value is None:
+        for name in field.rstrip("?").split("."):
+            if not isinstance(value, dict) or name not in value:
+                return None
+            value = value[name]
+        if value is None and not field.endswith("?"):
             return None
     return body
 

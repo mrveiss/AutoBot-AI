@@ -39,7 +39,7 @@ from knowledge.connectors.atlassian_base import (
     build_atlassian_source_id,
     parse_atlassian_source_id,
 )
-from knowledge.connectors.listing import list_by_cursor, listing_cut_short, record_of
+from knowledge.connectors.listing import list_by_cursor, listing_answer, listing_cut_short, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -123,7 +123,7 @@ class ConfluenceConnector(AtlassianConnector):
             return None
 
         result = await self._get("/rest/api/content/%s?expand=body.storage,space,version" % page_id)
-        page = record_of(result, "body.storage.value", "version.when")
+        page = record_of(result, "title", "body.storage.value", "version.when")
         if page is None:  # a part would replace the page's whole text (#24245)
             self.logger.error("Failed to fetch Confluence page %s: HTTP %s", page_id, result.get("status_code"))
             return None
@@ -178,7 +178,7 @@ class ConfluenceConnector(AtlassianConnector):
 
         async def _ask(start: Any) -> Dict[str, Any]:
             path = "/rest/api/content?spaceKey=%s&type=page&limit=%d&start=%d&expand=version"
-            return await self.fetch_with_retry(lambda: self._get(path % (space_key, self._page_size, start or 0)))
+            return await listing_answer(self, lambda: self._get(path % (space_key, self._page_size, start or 0)))
 
         def _next_start(body: Any, start: Any) -> Any:
             batch = len(body["results"])
@@ -199,7 +199,7 @@ class ConfluenceConnector(AtlassianConnector):
                 version=listed,
             )
 
-        result = await self._get("/rest/api/content/%s?expand=version" % page_id)
+        result = await listing_answer(self, lambda: self._get("/rest/api/content/%s?expand=version" % page_id))
         page = record_of(result, "version.when")
         if page is None:
             what = "the version of Confluence page %s (HTTP %s)" % (page_id, result.get("status_code"))

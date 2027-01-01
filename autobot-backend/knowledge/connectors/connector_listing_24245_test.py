@@ -103,7 +103,7 @@ async def test_a_nextcloud_folder_that_cannot_be_listed_is_no_success(monkeypatc
 async def test_what_was_listed_before_the_page_that_failed_is_taken_in(monkeypatch) -> None:
     store = AsyncMock(return_value={"status": "success"})
     monkeypatch.setattr("knowledge.get_knowledge_base", AsyncMock(return_value=MagicMock(store_fact=store)))
-    issue = {"iid": 1, "updated_at": "2026-02-01", "title": "t"}
+    issue = {"iid": 1, "updated_at": "2026-02-01", "title": "t", "description": None}
     connector = GitLabConnector(_config(project_ids=["7"], sync_merge_requests=False, per_page=1))
     _answering(
         connector,
@@ -149,7 +149,7 @@ async def test_a_notion_page_with_more_blocks_than_one_answer_is_read_to_the_end
     _answering(
         connector,
         "_notion_request",
-        {"status_code": 200, "body": {"last_edited_time": "v1"}},
+        {"status_code": 200, "body": {"last_edited_time": "v1", "properties": {}}},
         {"status_code": 200, "body": first},
         {"status_code": second_status, "body": {"results": [_block("second")]}},
     )

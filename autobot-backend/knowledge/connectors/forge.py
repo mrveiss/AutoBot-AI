@@ -20,7 +20,7 @@ import json
 from typing import Any, Awaitable, Callable, Dict, List, Mapping
 from urllib.parse import quote
 
-from knowledge.connectors.listing import listing_cut_short, page_was_read, record_of
+from knowledge.connectors.listing import listing_answer, listing_cut_short, page_was_read, record_of
 
 _Get = Callable[[str], Awaitable[Dict[str, Any]]]
 
@@ -52,7 +52,7 @@ async def forge_record(connector: Any, get: _Get, path: str) -> Dict[str, Any]:
     Without it nothing says what the project has, so the run has a gap: it is no success, however its listings
     end. The record is then empty, which skips nothing, and what can be listed is still taken in.
     """
-    result = await connector.fetch_with_retry(lambda: get(path))
+    result = await listing_answer(connector, lambda: get(path))
     record = record_of(result, "id")
     if record is None:
         listing_cut_short(connector.logger, "the record of %s (HTTP %s)" % (path, result.get("status_code")))
@@ -77,7 +77,7 @@ async def read_every_page(connector: Any, get: _Get, path: str, page_query: str,
     page, before = 1, None
     while True:
         url = "%s%s%s&page=%d" % (path, separator, page_query, page)
-        result = await connector.fetch_with_retry(lambda url=url: get(url))
+        result = await listing_answer(connector, lambda url=url: get(url))
         what = "%s %s page %d" % (name, path, page)
         if not page_was_read(connector.logger, result, what):
             return items

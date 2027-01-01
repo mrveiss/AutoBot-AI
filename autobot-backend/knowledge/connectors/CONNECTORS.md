@@ -52,6 +52,9 @@ belongs to that category.  The lookup is case-insensitive.
 | The run itself could not go on | `failed` | stays |
 
 - What was listed before a failed page is still taken in. The next run asks for the same span again.
+- A server error, a rate limit or a missing answer that outlasts the retries is a gap for that one project,
+  space, channel, database or search, and the run goes on with the next. After the first such failure in a run,
+  each later request of its listing is tried twice and not five times (`listing_answer` in `listing.py`).
 - HTTP 200 alone is no whole answer. A page must hold its list, and a listing that says there is more must name
   a next page it did not name before; else it was not read to its end. The one rule is in `listing.py`
   (`page_fault`, `read_by_cursor`), for every connector that reads page by page.

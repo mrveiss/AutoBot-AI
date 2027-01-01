@@ -251,12 +251,12 @@ def _answers(connector: AbstractConnector, name: str, body: dict) -> AsyncMock:
 
 async def test_a_page_whose_text_was_read_is_not_found_again_and_one_without_it_is() -> None:
     connector = _notion()
-    page = {"status_code": 200, "body": {"last_edited_time": "v1"}}
+    page = {"status_code": 200, "body": {"last_edited_time": "v1", "properties": {}}}
     connector._notion_request = AsyncMock(side_effect=[page, {"status_code": 429}])
     assert await connector.fetch_content("p1") is None
     assert len(await connector.detect_changes(SINCE)) == 1
 
-    _answers(connector, "_notion_request", {"last_edited_time": "v1", "results": []})
+    _answers(connector, "_notion_request", {"last_edited_time": "v1", "properties": {}, "results": []})
     assert await connector.fetch_content("p1") is not None
     assert await connector.detect_changes(SINCE) == []
 
@@ -265,7 +265,7 @@ async def test_a_page_whose_text_was_read_is_not_found_again_and_one_without_it_
 async def test_an_issue_that_was_read_is_not_found_again(make, request_name) -> None:
     connector = make()
     found = await connector.detect_changes(SINCE)
-    _answers(connector, request_name, {"title": "t", "updated_at": "v1"})
+    _answers(connector, request_name, {"title": "t", "updated_at": "v1", "description": None, "body": ""})
     assert await connector.fetch_content(found[0].source_id) is not None
     assert await connector.detect_changes(SINCE) == []
 

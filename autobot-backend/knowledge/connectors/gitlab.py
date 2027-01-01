@@ -337,7 +337,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
 
     async def _fetch_issue(self, project_id: str, iid: str, source_id: str) -> Optional[ContentResult]:
         result = await self._gl_get("%s/issues/%s" % (gitlab_project(project_id), iid))
-        item = record_of(result, "title")
+        item = record_of(result, "title", "updated_at", "description?")
         if item is None:
             self.logger.error("GitLab fetch issue %s/%s: HTTP %s", project_id, iid, result.get("status_code"))
             return None
@@ -362,7 +362,7 @@ class GitLabConnector(_ClassifiedByUpdateTime):
 
     async def _fetch_mr(self, project_id: str, iid: str, source_id: str) -> Optional[ContentResult]:
         result = await self._gl_get("%s/merge_requests/%s" % (gitlab_project(project_id), iid))
-        item = record_of(result, "title")
+        item = record_of(result, "title", "updated_at", "description?")
         if item is None:
             self.logger.error("GitLab fetch MR %s/%s: HTTP %s", project_id, iid, result.get("status_code"))
             return None
@@ -667,7 +667,7 @@ class GiteaConnector(_ClassifiedByUpdateTime):
 
     async def _fetch_issue(self, owner: str, repo: str, number: str, source_id: str) -> Optional[ContentResult]:
         result = await self._gitea_get("/repos/%s/%s/issues/%s" % (owner, repo, number))
-        item = record_of(result, "title")
+        item = record_of(result, "title", "updated_at", "body?")
         if item is None:
             self.logger.error("Gitea fetch issue %s/%s#%s: HTTP %s", owner, repo, number, result.get("status_code"))
             return None
@@ -693,7 +693,7 @@ class GiteaConnector(_ClassifiedByUpdateTime):
 
     async def _fetch_pr(self, owner: str, repo: str, number: str, source_id: str) -> Optional[ContentResult]:
         result = await self._gitea_get("/repos/%s/%s/pulls/%s" % (owner, repo, number))
-        item = record_of(result, "title")
+        item = record_of(result, "title", "updated_at", "body?")
         if item is None:
             self.logger.error("Gitea fetch PR %s/%s#%s: HTTP %s", owner, repo, number, result.get("status_code"))
             return None

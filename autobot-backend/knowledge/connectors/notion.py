@@ -30,7 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.notion_utils import extract_title as _extract_title
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector, RetryableError
-from knowledge.connectors.listing import list_by_cursor, read_by_cursor, record_of
+from knowledge.connectors.listing import list_by_cursor, listing_answer, read_by_cursor, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -98,7 +98,7 @@ class NotionConnector(AbstractConnector):
     async def fetch_content(self, source_id: str) -> ContentResult | None:
         """Fetch block text for the Notion page identified by *source_id* (page ID)."""
         page_result = await self._notion_request("GET", "/pages/%s" % source_id)
-        page_body = record_of(page_result, "last_edited_time")
+        page_body = record_of(page_result, "last_edited_time", "properties")
         if page_body is None:
             self.logger.error(
                 "Failed to fetch Notion page %s: HTTP %s",
@@ -164,7 +164,8 @@ class NotionConnector(AbstractConnector):
 
         async def _ask(cursor: Any) -> Dict[str, Any]:
             payload = {"page_size": self._page_size, **({"start_cursor": cursor} if cursor else {})}
-            return await self._notion_request("POST", "/databases/%s/query" % database_id, json_data=payload)
+            path = "/databases/%s/query" % database_id
+            return await listing_answer(self, lambda: self._notion_request("POST", path, json_data=payload))
 
         return await list_by_cursor(self.logger, "Notion database %s" % database_id, _ask, "results", _next_cursor)
 

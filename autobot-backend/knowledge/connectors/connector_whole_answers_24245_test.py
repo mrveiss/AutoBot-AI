@@ -20,6 +20,7 @@ from knowledge.connectors.file_server import FileServerConnector
 from knowledge.connectors.gdrive import GoogleDriveConnector
 from knowledge.connectors.gitlab import GiteaConnector, GitLabConnector
 from knowledge.connectors.jira import JiraConnector
+from knowledge.connectors.listing import noting_listing_gaps
 from knowledge.connectors.models import ConnectorConfig
 from knowledge.connectors.nextcloud import NextcloudConnector
 from knowledge.connectors.notion import NotionConnector
@@ -146,6 +147,46 @@ async def test_a_record_without_its_fields_gives_no_text_to_store(name, request_
     assert await redis.keys("*") == [], "the source would count as read"
 
 
+_GITLAB = {"title": "t", "updated_at": "v1"}
+_ONLY_A_HEADER = {  # a record of which the text would be a bare header, and the field that is missing
+    "jira": ("jira", "_get", "jira:c1:issue:P-1", {"fields": {"updated": "v1"}}, "fields.summary"),
+    "gitlab-issue": ("gitlab", "_gl_get", f"gitlab:{_ONE}:issue:1", _GITLAB, "description"),
+    "gitlab-mr": ("gitlab", "_gl_get", f"gitlab:{_ONE}:mr:1", _GITLAB, "description"),
+    "gitea-issue": ("gitea", "_gitea_get", "gitea:c1:repo:o:r:issue:1", _GITLAB, "body"),
+    "gitea-pr": ("gitea", "_gitea_get", "gitea:c1:repo:o:r:pr:1", _GITLAB, "body"),
+}
+
+
+@pytest.mark.parametrize("whole", [False, True], ids=["part", "contrast-whole"])
+@pytest.mark.parametrize("name, request_name, source_id, part, missing", _ONLY_A_HEADER.values(), ids=_ONLY_A_HEADER)
+async def test_a_record_that_gives_only_a_header_does_not_replace_the_text(
+    name, request_name, source_id, part, missing, whole
+) -> None:
+    record = {**part, **({missing: ""} if whole else {})}
+    if whole and missing == "fields.summary":
+        record = {"fields": {**part["fields"], "summary": ""}}
+    connector = _answers(_ASKS[name][0](), request_name, record)
+
+    assert (await connector.fetch_content(source_id) is not None) is whole
+
+
+_MISSING_TITLES = {
+    "confluence": ("confluence", "_get", "confluence:c1:page:1", "title"),
+    "notion": ("notion", "_notion_request", "p1", "properties"),
+}
+
+
+@pytest.mark.parametrize("whole", [False, True], ids=["part", "contrast-whole"])
+@pytest.mark.parametrize("name, request_name, source_id, title", _MISSING_TITLES.values(), ids=_MISSING_TITLES)
+async def test_a_page_without_its_title_does_not_replace_the_text(name, request_name, source_id, title, whole) -> None:
+    page = {"body": {"storage": {"value": "text"}}, "version": {"when": "v1"}, "last_edited_time": "v1"}
+    if whole:
+        page[title] = {} if title == "properties" else "t"
+    connector = _answers(_ASKS[name][0](), request_name, page, {"results": []})
+
+    assert (await connector.fetch_content(source_id) is not None) is whole
+
+
 _GDOC = {"mimeType": "application/vnd.google-apps.document", "modifiedTime": "v1"}
 _DRIVE_RECORDS = {
     "a-google-doc-without-its-name": ("gdrive", "_drive_request", "gdrive:c1:file:f1", _GDOC),
@@ -174,7 +215,7 @@ def _comment(text: str) -> dict:
 )
 async def test_the_comments_a_jira_issue_holds_only_in_part_are_read_to_the_end(last_total, read) -> None:
     part = {"comments": [_comment("one")], "total": 3}
-    issue = {"fields": {"updated": "v1", "comment": part}}
+    issue = {"fields": {"summary": "s", "updated": "v1", "comment": part}}
     pages = [{"comments": [_comment("one"), _comment("two")], "total": 3}]
     pages.append({"comments": [_comment("three")], "total": last_total})
     connector = _answers(JiraConnector(_config()), "_get", issue, *pages, {"comments": [], "total": last_total})
@@ -189,7 +230,7 @@ async def test_the_comments_a_jira_issue_holds_only_in_part_are_read_to_the_end(
 
 async def test_a_page_of_jira_comments_is_asked_for_again_when_the_server_is_busy() -> None:
     """Else one rate limit in a long issue makes the whole source fail."""
-    issue = {"fields": {"updated": "v1", "comment": {"comments": [], "total": 1}}}
+    issue = {"fields": {"summary": "s", "updated": "v1", "comment": {"comments": [], "total": 1}}}
     page = {"comments": [_comment("one")], "total": 1}
     connector = JiraConnector(_config())
     connector.backoff_time = lambda _attempt: 0
@@ -203,7 +244,7 @@ async def test_a_page_of_jira_comments_is_asked_for_again_when_the_server_is_bus
 
 async def test_contrast_jira_comments_without_a_total_are_taken_as_they_are() -> None:
     """Nothing in such an answer says that there is more, so no page is asked for."""
-    issue = {"fields": {"updated": "v1", "comment": {"comments": [_comment("one")]}}}
+    issue = {"fields": {"summary": "s", "updated": "v1", "comment": {"comments": [_comment("one")]}}}
     connector = _answers(JiraConnector(_config()), "_get", issue)
 
     assert (await connector.fetch_content("jira:c1:issue:P-1")).metadata["comment_count"] == 1
@@ -296,3 +337,93 @@ async def test_a_base_folder_that_is_not_there_is_no_empty_one(tmp_path, folder,
     result = await FileServerConnector(_config(base_path=str(tmp_path / folder))).sync()
 
     assert result.status == ("success" if whole else "partial")
+
+
+def _down_for(part: str, answer: dict, asked: list):
+    """A request method that fails for each address or payload that names *part*, and gives *answer* to the others."""
+
+    async def _request(*args, **kwargs) -> dict:
+        asked.append(str((args, kwargs)))
+        if part in asked[-1]:
+            raise RetryableError("down", status_code=503)
+        return {"status_code": 200, "body": answer(args) if callable(answer) else answer}
+
+    return _request
+
+
+_ISSUE = {"iid": 1, "number": 1, "title": "t", "updated_at": "2026-02-01"}
+_TWO_PLACES = {  # a connector with two places to list, its request method, the one that is down, what the other gives
+    "gitlab-project-record": (
+        lambda: GitLabConnector(_config(project_ids=["down", "up"], **_ONLY_ISSUES)),
+        "_gl_get",
+        "/projects/down",
+        lambda args: _RECORD if "?" not in args[0] else [_ISSUE] if args[0].endswith("page=1") else [],
+    ),
+    "gitea-repository-record": (
+        lambda: GiteaConnector(_config(repos=["o/down", "o/up"], **_ONLY_ISSUES)),
+        "_gitea_get",
+        "/repos/o/down",
+        lambda args: _RECORD if "?" not in args[0] else [_ISSUE] if args[0].endswith("page=1") else [],
+    ),
+    "confluence-space": (
+        lambda: ConfluenceConnector(_config(space_keys=["down", "up"])),
+        "_get",
+        "spaceKey=down",
+        lambda args: {"results": [{"id": "1"}]} if "spaceKey" in args[0] else {"version": {"when": "v1"}},
+    ),
+    "confluence-version-of-one-page": (
+        lambda: ConfluenceConnector(_config(space_keys=["S"])),
+        "_get",
+        "/content/down",
+        lambda args: (
+            {"results": [{"id": "down"}, {"id": "1"}]} if "spaceKey" in args[0] else {"version": {"when": "v1"}}
+        ),
+    ),
+    "slack-channel": (
+        lambda: SlackConnector(_config(channel_ids=["down", "up"])),
+        "_slack_post",
+        "down",
+        {"ok": True, "messages": [{"ts": "1800000000.1", "text": "t"}]},
+    ),
+}
+
+
+@pytest.mark.parametrize("make, request_name, down, answer", _TWO_PLACES.values(), ids=_TWO_PLACES)
+async def test_a_place_that_cannot_be_asked_is_a_gap_and_the_next_one_is_listed(
+    monkeypatch, make, request_name, down, answer
+) -> None:
+    connector, asked = make(), []
+    connector.backoff_time = lambda _attempt: 0
+    monkeypatch.setattr(connector, request_name, _down_for(down, answer, asked))
+
+    with noting_listing_gaps() as gaps:
+        changes = await connector.detect_changes(SINCE)
+
+    assert gaps and all("HTTP 503" in gap for gap in gaps)
+    assert len(changes) == 1, "what the other place has is taken in"
+
+
+@pytest.mark.parametrize("error", [RetryableError("down", status_code=503), TimeoutError()], ids=["down", "no-answer"])
+@pytest.mark.parametrize("name", ["jira", "notion"])
+async def test_a_search_that_fails_for_good_is_a_gap(name, error) -> None:
+    connector = _ASKS[name][0]()
+    connector.backoff_time = lambda _attempt: 0
+    setattr(connector, _ASKS[name][1], AsyncMock(side_effect=error))
+
+    assert _has_a_gap(await connector.sync())
+
+
+async def test_a_server_that_is_down_is_not_asked_five_times_for_every_project() -> None:
+    connector = GitLabConnector(_config(project_ids=["1", "2"], **_ONLY_ISSUES))
+    connector.backoff_time = lambda _attempt: 0
+    connector._gl_get = AsyncMock(side_effect=RetryableError("down", status_code=503))
+
+    assert _has_a_gap(await connector.sync())
+    assert connector._gl_get.await_count == 5 + 3 * 2, "two records and two listings, the first tried to the end"
+
+
+async def test_contrast_an_error_of_our_own_still_ends_the_run() -> None:
+    connector = GitLabConnector(_config(project_ids=["1"], **_ONLY_ISSUES))
+    connector._gl_get = AsyncMock(side_effect=KeyError("a mistake in the code"))
+
+    assert (await connector.sync()).status == "failed"

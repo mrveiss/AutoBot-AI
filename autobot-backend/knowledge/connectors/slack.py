@@ -43,7 +43,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.slack_api import SLACK_API_BASE
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector, RetryableError
-from knowledge.connectors.listing import list_by_cursor, read_by_cursor
+from knowledge.connectors.listing import list_by_cursor, listing_answer, read_by_cursor
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -248,7 +248,7 @@ class SlackConnector(AbstractConnector):
     async def _slack_page(self, endpoint: str, asked: Dict[str, Any], cursor: Any) -> Dict[str, Any]:
         """One page of messages. Slack refuses with HTTP 200 and ``ok: false``, which is an answer without any."""
         payload = {**asked, **({"cursor": cursor} if cursor else {})}
-        result = await self.fetch_with_retry(lambda: self._slack_post(endpoint, payload))
+        result = await listing_answer(self, lambda: self._slack_post(endpoint, payload))
         body = result.get("body")
         if isinstance(body, dict) and body.get("ok"):
             return result

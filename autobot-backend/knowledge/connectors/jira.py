@@ -42,7 +42,7 @@ from knowledge.connectors.atlassian_base import (
     build_atlassian_source_id,
     parse_atlassian_source_id,
 )
-from knowledge.connectors.listing import list_by_cursor, read_by_cursor, record_of
+from knowledge.connectors.listing import list_by_cursor, listing_answer, read_by_cursor, record_of
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -138,7 +138,7 @@ class JiraConnector(AtlassianConnector):
             return None
 
         result = await self._get("/rest/api/3/issue/%s" % issue_key)
-        issue = record_of(result, "fields.updated")
+        issue = record_of(result, "fields.summary", "fields.updated")
         if issue is None:  # a part would replace the issue's whole text (#24245)
             self.logger.error("Failed to fetch Jira issue %s: HTTP %s", issue_key, result.get("status_code"))
             return None
@@ -260,7 +260,7 @@ class JiraConnector(AtlassianConnector):
             }
             if token:
                 payload["nextPageToken"] = token
-            return await self.fetch_with_retry(lambda: self._post(_SEARCH_PATH, payload))
+            return await listing_answer(self, lambda: self._post(_SEARCH_PATH, payload))
 
         def _next_token(body: Any, _token: Any) -> Any:
             if body.get("isLast"):
