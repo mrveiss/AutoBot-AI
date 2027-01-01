@@ -83,7 +83,8 @@
              if tts_has_gpu | string == 'auto' else (tts_has_gpu | bool) }}
       tags: ['tts', 'packages', 'deps']
 
-    # #19930: a build that already fits is left alone, so a run that changes nothing downloads nothing.
+    # #19930: a build that already fits is left alone, so a run that changes nothing downloads nothing. On a card it
+    # fits when it carries the CUDA label of the index (any, for an index that names none).
     - name: "TTS Worker | Read the torch build the venv holds before installing (#19930)"
       ansible.builtin.command:
         argv:
@@ -102,7 +103,9 @@
         _tts_torch_fits: >-
           {{ (_tts_torch_before.rc | default(1)) == 0
              and _tts_torch_before.stdout.split('+')[0] == _tts_torch_pin.split('==')[1]
-             and ('+cu' in _tts_torch_before.stdout) == (_tts_torch_cuda | bool) }}
+             and (('+cu' in _tts_torch_before.stdout
+                   and backend_torch_cuda_label in ['', '+' ~ _tts_torch_before.stdout.split('+')[-1]])
+                  if _tts_torch_cuda | bool else '+cu' not in _tts_torch_before.stdout) }}
       tags: ['tts', 'packages', 'deps']
 
     # #13766: a node whose index cannot be reached keeps the torch it has, if that one works; without one the run fails.
@@ -144,7 +147,7 @@
               {{ ['flock', '-w', venv_lock_wait | string, tts_install_dir,
                   'timeout', '-k', '30', (tts_pip_torch_cuda_timeout if _tts_torch_cuda | bool else tts_pip_timeout) | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
                   '--upgrade', '--index-url', backend_torch_cuda_index_url if _tts_torch_cuda | bool else tts_torch_cpu_index_url,
-                  '--timeout', '300', _tts_torch_pin] }}
+                  '--timeout', '300', _tts_torch_pin ~ (backend_torch_cuda_label if _tts_torch_cuda | bool else '')] }}
             chdir: "{{ tts_install_dir }}/venv"
           register: _tts_pip_torch
           changed_when: "'Successfully installed' in _tts_pip_torch.stdout"
@@ -328,7 +331,7 @@
       # A kept torch of another version would be replaced here, from pip's default index and past the checks above.
       when:
         - _tts_dry_run.rc | default(1) != 0
-        - _tts_torch_kept is not defined or _tts_torch_kept.stdout.split('+')[0] == _tts_torch_pin.split('==')[1]
+        - tts_torch_pin_held | bool
       notify: restart tts-worker
       tags: ['tts', 'packages', 'deps']
   always:

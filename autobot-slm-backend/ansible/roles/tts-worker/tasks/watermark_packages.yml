@@ -85,8 +85,22 @@
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
 
+- name: "TTS Worker | Say that the watermark packages are left out beside a kept torch"
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: the watermark packages are not installed on {{ inventory_hostname }}: torch
+      {{ _tts_torch_kept.stdout }} was kept, and pip would replace it from its default index. The watermark is on,
+      so unless the venv already holds them the worker is not started or restarted. Run again once
+      {{ _tts_torch_pin }} can be installed.
+  when:
+    - tts_watermark_enabled | bool
+    - not tts_torch_pin_held | bool
+  tags: ['tts', 'packages']
+
 - name: "TTS Worker | Install the watermark packages with pip's temporary folder beside the venv"
-  when: tts_watermark_enabled | bool
+  when:
+    - tts_watermark_enabled | bool
+    - tts_torch_pin_held | bool
   tags: ['tts', 'packages']
   block:
     - name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"

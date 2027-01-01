@@ -69,6 +69,7 @@ _FACTS = {
     "venv_lock_wait": 60,
     "autobot": {"base_dir": "/base"},
     "backend_torch_cuda_index_url": "CUDA",
+    "backend_torch_cuda_label": "",
     "tts_torch_cpu_index_url": "CPU",
     "_tts_torch_pin": "torch==2.14.1",
 }
@@ -109,6 +110,13 @@ def test_the_install_takes_the_pin_from_the_index_for_the_node(cuda: bool, index
 
     assert argv[argv.index("--index-url") + 1] == index
     assert argv[argv.index("install") + 1] == "--upgrade" and argv[-1] == "torch==2.14.1"
+
+
+@pytest.mark.parametrize(("cuda", "wanted"), [(True, "torch==2.14.1+cu130"), (False, "torch==2.14.1")])
+def test_the_install_names_the_label_of_the_cuda_index_and_only_there(cuda: bool, wanted: str) -> None:
+    argv = _argv("TTS Worker | Install torch from the index", _tts_torch_cuda=cuda, backend_torch_cuda_label="+cu130")
+
+    assert argv[-1] == wanted
 
 
 def test_the_pin_is_the_shared_constraint() -> None:
@@ -178,12 +186,11 @@ def test_a_build_that_does_not_match_the_node_fails_the_run(cuda: bool, installe
     assert _value(check, _tts_torch_cuda=cuda, _tts_torch_build_after={"stdout": installed}) is passes
 
 
-def _fits(cuda: bool, installed: str, rc: int = 0) -> bool:
+def _fits(cuda: bool, installed: str, rc: int = 0, label: str = "+cu132") -> bool:
     expression = _task("TTS Worker | Decide whether the installed torch")["ansible.builtin.set_fact"]
     before = {"rc": rc, "stdout": installed}
-    return _value(
-        expression["_tts_torch_fits"], _tts_torch_before=before, _tts_torch_pin="torch==2.14.1", _tts_torch_cuda=cuda
-    )
+    facts = {"_tts_torch_pin": "torch==2.14.1", "_tts_torch_cuda": cuda, "backend_torch_cuda_label": label}
+    return _value(expression["_tts_torch_fits"], _tts_torch_before=before, **facts)
 
 
 @pytest.mark.parametrize(
@@ -206,6 +213,15 @@ def test_a_build_that_already_fits_is_not_downloaded_again(cuda: bool, installed
 
 
 @pytest.mark.parametrize(
+    ("label", "installed", "fits"),
+    [("+cu130", "2.14.1+cu132", False), ("+cu130", "2.14.1+cu130", True), ("", "2.14.1+cu126", True)],
+    ids=["index-moved", "as-the-index", "index-names-none"],
+)
+def test_a_build_for_another_cuda_release_than_the_index_does_not_fit(label: str, installed: str, fits: bool) -> None:
+    assert _fits(True, installed, label=label) is fits
+
+
+@pytest.mark.parametrize(
     ("cuda", "free", "passes"), [(True, "10240", True), (True, "10239", False), (False, "2048", True)]
 )
 def test_the_disk_is_checked_before_the_download_and_keeps_the_working_torch(
@@ -223,11 +239,22 @@ def test_the_disk_is_checked_before_the_download_and_keeps_the_working_torch(
 
 
 def test_a_kept_torch_of_another_version_is_not_replaced_by_the_speech_library() -> None:
-    condition = _task("TTS Worker | Install pocket-tts")["when"][-1]
-    pin = "torch==2.14.1"
+    assert _task("TTS Worker | Install pocket-tts")["when"][-1] == "tts_torch_pin_held | bool"
+    held, pin = _defaults()["tts_torch_pin_held"], "torch==2.14.1"
 
-    assert _value(condition, _tts_torch_kept={"stdout": "2.14.1+cu132"}, _tts_torch_pin=pin) is True
-    assert _value(condition, _tts_torch_kept={"stdout": "2.13.0+cpu"}, _tts_torch_pin=pin) is False
+    assert _value(held) is True  # nothing was kept
+    assert _value(held, _tts_torch_kept={"stdout": "2.14.1+cu132"}, _tts_torch_pin=pin) is True
+    assert _value(held, _tts_torch_kept={"stdout": "2.13.0+cpu"}, _tts_torch_pin=pin) is False
+
+
+def test_the_watermark_packages_are_not_installed_beside_a_kept_torch_and_the_run_says_so() -> None:
+    tasks = {task["name"]: task for task in _task_file("watermark_packages.yml")}
+    install = tasks["TTS Worker | Install the watermark packages with pip's temporary folder beside the venv"]
+    said = tasks["TTS Worker | Say that the watermark packages are left out beside a kept torch"]
+
+    assert install["when"] == ["tts_watermark_enabled | bool", "tts_torch_pin_held | bool"]
+    assert said["when"] == ["tts_watermark_enabled | bool", "not tts_torch_pin_held | bool"]
+    assert "not started or restarted" in said["ansible.builtin.debug"]["msg"]
 
 
 def test_the_update_runs_the_same_package_tasks_as_an_install_before_the_restart() -> None:
@@ -328,7 +355,10 @@ def test_the_update_restarts_only_a_worker_that_can_import_and_only_once() -> No
     assert _value(condition, tts_update_restarts=True, ansible_run_tags=["deps"]) is True
     assert _value(condition, tts_update_restarts=True, ansible_skip_tags=["restart"]) is True
     assert _value(condition) is True
-    assert handler["when"][2] == "tts_worker_can_start | default(false) | bool"
+    deployed = handler["when"][2]
+    assert _value(deployed, tts_worker_installed=False) is False  # the role, no worker: no unit to restart
+    assert _value(deployed) is True
+    assert handler["when"][3] == "tts_worker_can_start | default(false) | bool"
 
 
 @pytest.mark.parametrize(("can", "starts"), [(True, True), (False, False)], ids=["imports", "does-not-import"])
