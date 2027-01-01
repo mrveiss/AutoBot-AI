@@ -48,14 +48,9 @@
 # reader resolve the FILE field to an unrelated, untouched decoy. The
 # no-growth guard refuses an ambiguous key outright rather than guessing.
 # All 1407 entries below carry exactly three.
-1|other|autobot-backend/a2a/__init__.py|https://a2a-protocol.org/latest/
-1|other|autobot-backend/a2a/agent_card.py|https://backend-host:8443
 1|other|autobot-backend/a2a/agent_card.py|https://github.com/mrveiss/AutoBot-AI
 1|ssot|autobot-backend/a2a/agent_card.py|:8443
-1|other|autobot-backend/a2a/security.py|https://a2a-protocol.org/latest/topics/security/
 1|other|autobot-backend/a2a/trust_score.py|100
-1|other|autobot-backend/a2a/types.py|https://a2a-protocol.org/latest/
-1|other|autobot-backend/acp/protocol.py|https://agentclientprotocol.com
 1|other|autobot-backend/advanced_rag_optimizer.py|"unknown"
 1|other|autobot-backend/advanced_rag_optimizer.py|10
 2|other|autobot-backend/advanced_rag_optimizer.py|5
@@ -141,7 +136,6 @@
 1|other|autobot-backend/api/long_running_operations.py|50
 1|other|autobot-backend/api/marketplace.py|https://github.com/mrveiss/AutoBot-AI
 1|other|autobot-backend/api/nl_database.py|50
-1|other|autobot-backend/api/npu_workers.py|http://192.168.1.100:8082
 2|other|autobot-backend/api/openai_compat.py|"assistant"
 1|other|autobot-backend/api/schemas_code.py|5
 1|other|autobot-backend/api/schemas_workflows.py|50
@@ -191,10 +185,8 @@
 1|other|autobot-backend/config/defaults.py|60
 1|other|autobot-backend/config/npu_pulse_canaries.yaml|30
 1|other|autobot-backend/content_reach/backends/browser.py|https://duckduckgo.com/html/?q={}
-1|other|autobot-backend/content_reach/sources/reddit.py|https://evil.com/?x=reddit.com
-2|other|autobot-backend/content_reach/sources/reddit.py|https://hn.algolia.com/api/v1/search
+1|other|autobot-backend/content_reach/sources/reddit.py|https://hn.algolia.com/api/v1/search
 1|other|autobot-backend/content_reach/sources/reddit.py|https://news.ycombinator.com/item?id={object_id}
-1|other|autobot-backend/content_reach/sources/reddit.py|https://reddit.com.evil.com/
 1|other|autobot-backend/content_reach/sources/reddit.py|https://www.reddit.com
 1|other|autobot-backend/content_reach/sources/reddit.py|https://www.reddit.com/search.json
 1|other|autobot-backend/conversation_context.py|"assistant"
@@ -219,10 +211,7 @@
 1|other|autobot-backend/integrations/monitoring_integration.py|https://api.datadoghq.com/api/v1
 1|other|autobot-backend/integrations/monitoring_integration.py|https://api.newrelic.com/graphql
 1|other|autobot-backend/integrations/monitoring_integration.py|https://api.newrelic.com/v2
-3|other|autobot-backend/integrations/notion_integration.py|https://api.notion.com/v1
-1|other|autobot-backend/integrations/project_management_integration.py|https://api.trello.com/1
-1|other|autobot-backend/integrations/project_management_integration.py|https://app.asana.com/api/1.0
-1|other|autobot-backend/integrations/project_management_integration.py|https://your-domain.atlassian.net
+1|other|autobot-backend/integrations/notion_integration.py|https://api.notion.com/v1
 1|other|autobot-backend/integrations/protocols.py|100
 4|other|autobot-backend/integrations/version_control_integration.py|30
 1|other|autobot-backend/intelligence/intelligent_agent.py|"user"
@@ -243,11 +232,9 @@
 2|other|autobot-backend/knowledge/categories.py|50
 1|other|autobot-backend/knowledge/collections.py|100
 1|other|autobot-backend/knowledge/collections.py|50
-1|other|autobot-backend/knowledge/connectors/confluence.py|https://your-domain.atlassian.net/wiki
 1|other|autobot-backend/knowledge/connectors/gdrive.py|https://www.googleapis.com/drive/v3
-2|other|autobot-backend/knowledge/connectors/gitlab.py|https://gitlab.com
+1|other|autobot-backend/knowledge/connectors/gitlab.py|https://gitlab.com
 1|other|autobot-backend/knowledge/connectors/jira.py|50
-1|other|autobot-backend/knowledge/connectors/jira.py|https://your-domain.atlassian.net
 1|other|autobot-backend/knowledge/connectors/nextcloud.py|http://nextcloud.org/ns}
 1|other|autobot-backend/knowledge/connectors/nextcloud.py|http://owncloud.org/ns
 1|other|autobot-backend/knowledge/connectors/nextcloud.py|http://owncloud.org/ns}
@@ -284,7 +271,6 @@
 1|other|autobot-backend/llc/adapters/codex_subscription_adapter.py|3600
 1|other|autobot-backend/llc/adapters/copilot_local_adapter.py|3600
 2|other|autobot-backend/llc/adapters/copilot_subscription_adapter.py|3600
-1|other|autobot-backend/llc/api/github_webhooks.py|https://github.com
 1|other|autobot-backend/llc/kb/ac_suggester.py|"system"
 1|other|autobot-backend/llc/kb/ac_suggester.py|"user"
 2|other|autobot-backend/llc/kb/handoff_brief.py|"system"
@@ -300,7 +286,6 @@
 1|other|autobot-backend/llm_shared/mock_providers.py|"user"
 1|other|autobot-backend/llm_shared/model_param_registry.py|"user"
 1|other|autobot-backend/llm_shared/models.py|"user"
-1|other|autobot-backend/llm_shared/optimization/connection_pool.py|https://api.openai.com
 1|other|autobot-backend/llm_shared/optimization/token_optimizer.py|"system"
 1|other|autobot-backend/llm_shared/optimization/token_optimizer.py|"user"
 1|other|autobot-backend/llm_shared/provider_auth.py|https://accounts.google.com
@@ -310,11 +295,11 @@
 4|other|autobot-backend/llm_shared/providers/bedrock.py|"system"
 5|other|autobot-backend/llm_shared/providers/bedrock.py|"user"
 1|other|autobot-backend/llm_shared/providers/huggingface.py|https://api-inference.huggingface.co
-2|other|autobot-backend/llm_shared/providers/mistral.py|https://api.mistral.ai/v1
+1|other|autobot-backend/llm_shared/providers/mistral.py|https://api.mistral.ai/v1
 1|other|autobot-backend/llm_shared/providers/nous_portal.py|https://api-inference.huggingface.co/v1
 1|other|autobot-backend/llm_shared/providers/ollama.py|"assistant"
 1|ssot|autobot-backend/llm_shared/providers/ollama_provider.py|:11434
-2|other|autobot-backend/llm_shared/providers/openrouter.py|https://openrouter.ai/api/v1
+1|other|autobot-backend/llm_shared/providers/openrouter.py|https://openrouter.ai/api/v1
 1|other|autobot-backend/llm_shared/providers/vertexai.py|"assistant"
 1|other|autobot-backend/llm_shared/providers/vertexai.py|"system"
 1|other|autobot-backend/llm_shared/providers/vertexai.py|"user"
@@ -329,7 +314,6 @@
 1|other|autobot-backend/memory/storage/task_storage.py|100
 1|other|autobot-backend/memory/verbatim_store.py|"user"
 1|other|autobot-backend/middleware/builtin/permission_enforcement.py|"user"
-1|other|autobot-backend/middleware/builtin/telemetry_prompt_middleware.py|http://192.168.1.10:9090
 1|ssot|autobot-backend/middleware/builtin/telemetry_prompt_middleware.py|:9090
 1|other|autobot-backend/models/document_version.py|10
 1|other|autobot-backend/models/task_context.py|"hybrid"
@@ -380,14 +364,10 @@
 1|other|autobot-backend/services/autoresearch/meta_agent.py|"system"
 1|other|autobot-backend/services/autoresearch/meta_agent.py|"user"
 1|other|autobot-backend/services/autoresearch/osint_engine.py|https://api.weather.gov/alerts/active?status=actual&message_type=alert
-1|other|autobot-backend/services/autoresearch/osint_engine.py|https://blog.gdeltproject.org/gdelt-2-0-our-global-world-in-realtime/
 1|other|autobot-backend/services/autoresearch/osint_engine.py|https://data.gdeltproject.org/gdeltv2/lastupdate.txt
-1|other|autobot-backend/services/autoresearch/osint_engine.py|https://firms.modaps.eosdis.nasa.gov/api/
 1|other|autobot-backend/services/autoresearch/osint_engine.py|https://firms.modaps.eosdis.nasa.gov/api/country/csv
-1|other|autobot-backend/services/autoresearch/osint_engine.py|https://fred.stlouisfed.org/docs/api/fred/
 1|other|autobot-backend/services/autoresearch/osint_engine.py|https://fred.stlouisfed.org/graph/fredgraph.csv?id=A191RL1Q225SBEA
 1|other|autobot-backend/services/autoresearch/osint_engine.py|https://fred.stlouisfed.org/graph/fredgraph.csv?id=A191RL1Q225SBEA&vintage_date=
-1|other|autobot-backend/services/autoresearch/osint_engine.py|https://www.weather.gov/documentation/services-web-api
 1|other|autobot-backend/services/autoresearch/prompt_optimizer.py|"system"
 1|other|autobot-backend/services/autoresearch/prompt_optimizer.py|"user"
 1|other|autobot-backend/services/autoresearch/routes.py|"user"
@@ -423,7 +403,6 @@
 2|other|autobot-backend/services/nl_database_service.py|"sqlite:///"
 1|other|autobot-backend/services/nl_database_service.py|"user"
 1|other|autobot-backend/services/nl_database_service.py|50
-1|other|autobot-backend/services/npu_pipeline/npu_client.py|http://worker-0:8080
 1|ssot|autobot-backend/services/npu_pipeline/npu_client.py|:8080
 1|other|autobot-backend/services/npu_worker_manager.py|30
 1|other|autobot-backend/services/playwright_service.py|5
@@ -463,7 +442,7 @@
 1|other|autobot-backend/services/workflow_automation/models.py|https://172.30.
 1|other|autobot-backend/services/workflow_automation/models.py|https://172.31.
 1|other|autobot-backend/services/workflow_automation/models.py|https://192.168.
-3|other|autobot-backend/services/workflow_automation/models.py|https://hooks.slack.com/
+2|other|autobot-backend/services/workflow_automation/models.py|https://hooks.slack.com/
 1|other|autobot-backend/services/workflow_automation/routes.py|300
 1|other|autobot-backend/services/workflow_automation/safety_limits.py|10
 1|other|autobot-backend/services/workflow_automation/templates.py|https://deb.nodesource.com/setup_lts.x
@@ -992,7 +971,6 @@
 1|ssot|autobot-slm-backend/api/slm_users.py|:5432
 1|other|autobot-slm-backend/api/tls.py|300
 1|other|autobot-slm-backend/api/updates.py|100
-1|other|autobot-slm-backend/middleware/security_headers.py|https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
 1|ssot|autobot-slm-backend/migrations/add_agents.py|qwen3.5:9b
 3|other|autobot-slm-backend/migrations/runner.py|"postgresql://"
 1|other|autobot-slm-backend/migrations/utils.py|"postgresql://"

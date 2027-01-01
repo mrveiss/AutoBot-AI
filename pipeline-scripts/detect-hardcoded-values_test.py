@@ -70,8 +70,8 @@ def _hermetic_repo(tmp_path: Path) -> Path:
     target.chmod(target.stat().st_mode | stat.S_IEXEC)
     lib_dir = root / "scripts" / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(_LIB, lib_dir / "hardcoded-value-rules.sh")
-    shutil.copy(_LIB.with_name("hardcoded-value-prune.sh"), lib_dir / "hardcoded-value-prune.sh")  # #18054
+    for name in (_LIB.name, "hardcoded-value-docstring.sh", "hardcoded-value-prune.sh"):  # #17183, #18054
+        shutil.copy(_LIB.with_name(name), lib_dir / name)
     shutil.copy(_BASELINE, scripts_dir / "hardcoded_values_baseline.txt")
     # Every SCAN_DIRS entry must exist, or the script now refuses to scan a
     # partial tree (#14912 review). The fixture creates them all empty; tests

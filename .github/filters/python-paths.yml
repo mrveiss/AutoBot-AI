@@ -331,10 +331,8 @@ python:
   # checked in each script rather than inferred from the name. Reading only the
   # first spelling is how hardcoded-value-rules.sh was missed on the first pass.
   #
-  # The transitive closure was checked, not assumed, per the issue's "not
-  # verified" note: neither library sources anything. Both look like they might
-  # -- git-scope.sh contains the word `source` four times and
-  # hardcoded-value-rules.sh six -- and every occurrence is prose in a comment.
+  # git-scope.sh sources nothing; hardcoded-value-rules.sh sources
+  # hardcoded-value-docstring.sh (#17183), listed below with it.
   # #17418: closure gate 2, read by pipeline-scripts/check_issue_close_refs_guard_test.py
   # for its exit-code contract -- 1 means findings, 2 means it could not run, and a bare
   # `$(git_repo_root)` used to produce 1 for a run that never looked.
@@ -352,6 +350,7 @@ python:
   - 'scripts/lib/git-scope.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
   - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
+  - 'scripts/lib/hardcoded-value-docstring.sh'  # #17183: sourced by hardcoded-value-rules.sh
   - 'scripts/lib/hook-python.sh'  # #22937: repo_tests/hook_pinned_python_22937_test.py sources it
   - 'scripts/lib/hook-node.sh'  # #22937: repo_tests/hook_pinned_node_22937_test.py sources it
   - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py; #22828: gh_calls_go_through_retry_test.py

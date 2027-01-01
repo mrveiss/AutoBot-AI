@@ -29,7 +29,11 @@ from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GUARD_REL = "pipeline-scripts/check_baseline_no_growth.sh"
 BASELINE_REL = "pipeline-scripts/hardcoded_values_baseline.txt"
-LIBS = ("scripts/lib/git-scope.sh", "scripts/lib/hardcoded-value-rules.sh")
+LIBS = (
+    "scripts/lib/git-scope.sh",
+    "scripts/lib/hardcoded-value-rules.sh",
+    "scripts/lib/hardcoded-value-docstring.sh",  # sourced by the rules (#17183)
+)
 
 
 def _test_git_env() -> dict[str, str]:

@@ -421,6 +421,7 @@ ssot-coverage:
   - 'pipeline-scripts/detect-hardcoded-values.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
   - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
+  - 'scripts/lib/hardcoded-value-docstring.sh'  # #17183: sourced by hardcoded-value-rules.sh
   - 'pipeline-scripts/hardcoded_values_baseline.txt'
   - '.github/workflows/ssot-coverage.yml'
 stylelint-tokens:

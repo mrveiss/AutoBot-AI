@@ -77,6 +77,7 @@ if [ -n "${_AUTOBOT_HV_RULES_LOADED:-}" ]; then
     return 0
 fi
 _AUTOBOT_HV_RULES_LOADED=1
+source "${BASH_SOURCE[0]%/*}/hardcoded-value-docstring.sh" || return 1  # #17183
 
 # ── SSOT mapping tables ──────────────────────────────────────────────────────
 # From detector 2, which was the only one that could tell a developer WHICH
@@ -185,8 +186,7 @@ hv_prefilter_pattern() {
 # `${line,,}` gives the case-insensitive rules a lowercase copy without the
 # global `shopt -s nocasematch` state.
 #
-# So: no subprocess in the per-line path. The extracted match comes from
-# BASH_REMATCH, never from a second `grep -o` pass.
+# So: no per-line subprocess. The match comes from BASH_REMATCH, not `grep -o`.
 
 # 0 when $1 matches ERE $2. Sets HV_MATCH to the matched text.
 _hv_match() {
@@ -357,8 +357,7 @@ _hv_emit() {
 
 # ── the rules ────────────────────────────────────────────────────────────────
 # One function per rule class, each taking (file, lineno, line, lowercased line)
-# and emitting zero or more records. Every skip that any of the three detectors
-# applied to its own version of the rule is applied here.
+# and emitting zero or more records, with every skip any detector applied to it.
 
 _HV_SVG_RE='(<path|fill-rule|clip-rule|d="[Mm])'
 _HV_PORT_CONTEXT_RE=":(${HV_PORTS})[^0-9]"
@@ -415,13 +414,15 @@ _hv_rule_model() {
     # Cost tables, discovery lists and bare string list items (detector 2).
     [[ $3 =~ $_HV_MODEL_TABLE_RE ]] && return 0
     [[ $3 =~ $_HV_MODEL_LIST_ITEM_RE ]] && return 0
+    local value  # a docstring citation is not a value (#17183)
     if _hv_match "$3" "$_HV_MODEL_QUOTED_RE"; then
-        local bare="${HV_MATCH//\"/}"; bare="${bare//\'/}"
-        _hv_emit VIOLATION ssot "$1" "$2" "$bare" "${HV_SSOT_MODELS[$bare]:-config.llm.default_model (AUTOBOT_DEFAULT_LLM_MODEL)}"
-        return 0
+        value="${HV_MATCH//\"/}"; value="${value//\'/}"
+    else
+        _hv_match "$3" "$HV_MODEL_GENERIC" || return 0
+        value="$HV_MATCH"
     fi
-    _hv_match "$3" "$HV_MODEL_GENERIC" || return 0
-    _hv_emit VIOLATION ssot "$1" "$2" "$HV_MATCH" "config.llm.default_model (AUTOBOT_DEFAULT_LLM_MODEL)"
+    _hv_in_docstring "$1" "$2" && return 0
+    _hv_emit VIOLATION ssot "$1" "$2" "$value" "${HV_SSOT_MODELS[$value]:-config.llm.default_model (AUTOBOT_DEFAULT_LLM_MODEL)}"
 }
 
 # AutoBot filesystem paths used as bare literals (detector 3, #3397).
@@ -447,11 +448,9 @@ _hv_rule_url() {
     case "$1" in
         *enterprise*|*sso_integration*|*injection_detector*|*domain_security*|*secure_llm*|*secure_web*) return 0 ;;
         # #16260: a CI workflow's vendor downloads and dashboard links are not
-        # deployment config -- nothing a deployment varies. Only this generic URL
-        # rule stands down here: the IP and port rules still run on workflow
-        # files, so an AutoBot address in a workflow is still reported. A
-        # composite action under .github/actions/ is a piece of a workflow, so
-        # the same holds there (#15515: editing one tripped on its pip index).
+        # deployment config. Only this generic URL rule stands down here: the IP
+        # and port rules still run on workflow files. A composite action is a
+        # piece of a workflow, so the same holds there (#15515).
         .github/workflows/*|*/.github/workflows/*) return 0 ;;
         .github/actions/*|*/.github/actions/*) return 0 ;;
     esac
@@ -460,6 +459,7 @@ _hv_rule_url() {
     # A URL containing a known SSOT IP is reported by _hv_rule_ip instead, with
     # the config key that replaces it — a strictly more useful message.
     [[ $3 =~ $HV_VM_IP ]] && return 0
+    _hv_in_docstring "$1" "$2" && return 0
     _hv_emit VIOLATION other "$1" "$2" "$(_hv_redact_userinfo "$url")" "SSOT config URLs (config.backend_url, config.redis_url, …)"
 }
 
