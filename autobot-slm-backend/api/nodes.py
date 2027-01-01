@@ -118,17 +118,18 @@ async def _process_role_report(db: AsyncSession, node_id: str, role_report: dict
     from models.schemas import RoleReportItem
     from services.pending_role_provisioning import provisioner_holds
 
+    reported = NodeRole.role_name.in_(list(role_report))
+    result = await db.execute(select(NodeRole).where(NodeRole.node_id == node_id, reported))
+    assigned = {row.role_name: row for row in result.scalars()}
     for role_name, report_data in role_report.items():
         if isinstance(report_data, dict):
             report = RoleReportItem(**report_data)
         else:
             report = report_data
 
-        # Only roles already assigned via the wizard are updated (#2900: no SLM-manager roles on every node). A
-        # provisioner-held row (failed/installing) is left untouched: any write moves updated_at, the retry
-        # cooldown's clock (#22262).
-        result = await db.execute(select(NodeRole).where(NodeRole.node_id == node_id, NodeRole.role_name == role_name))
-        node_role = result.scalar_one_or_none()
+        # Only roles the wizard assigned are updated (#2900: no SLM-manager roles on every node). A provisioner-held
+        # row (failed/installing) is left untouched: any write moves updated_at, the retry cooldown's clock (#22262).
+        node_role = assigned.get(role_name)
         if not node_role or await provisioner_holds(db, node_role):
             continue
         node_role.status = report.status
@@ -509,14 +510,11 @@ async def create_node(
 
     # Create NodeRole entries for each registered role (#2747)
     if node_data.roles:
-        for role_name in node_data.roles:
-            existing = await db.execute(
-                select(NodeRole).where(
-                    NodeRole.node_id == node_id,
-                    NodeRole.role_name == role_name,
-                )
-            )
-            if not existing.scalar_one_or_none():
+        wanted = NodeRole.role_name.in_(node_data.roles)
+        found = await db.execute(select(NodeRole.role_name).where(NodeRole.node_id == node_id, wanted))
+        existing = set(found.scalars())
+        for role_name in dict.fromkeys(node_data.roles):
+            if role_name not in existing:
                 db.add(
                     NodeRole(
                         node_id=node_id,

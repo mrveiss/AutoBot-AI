@@ -354,15 +354,10 @@ async def _upsert_tags(
     tags: List[str],
 ) -> None:
     """Insert tags for template; idempotent via ON CONFLICT DO NOTHING."""
-    for tag in tags:
-        await session.execute(
-            sa.text("""
-                INSERT INTO llc_template_tags (template_id, tag)
-                VALUES (:template_id, :tag)
-                ON CONFLICT DO NOTHING
-                """),
-            {"template_id": str(template_id), "tag": tag.lower().strip()},
-        )
+    rows = [{"template_id": str(template_id), "tag": tag.lower().strip()} for tag in tags]
+    if rows:
+        insert = "INSERT INTO llc_template_tags (template_id, tag) VALUES (:template_id, :tag) ON CONFLICT DO NOTHING"
+        await session.execute(sa.text(insert), rows)
 
 
 async def _fetch_row(session: AsyncSession, template_id: uuid.UUID):

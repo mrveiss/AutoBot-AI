@@ -16,7 +16,7 @@ import asyncio
 import math
 import time
 
-from sqlalchemy import delete, exists, literal, select
+from sqlalchemy import delete, exists, literal, select, union_all
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -37,6 +37,8 @@ _SESSION_KEY_PATTERN = SESSION_KEY % "*"
 _USER_KEY_PATTERN = USER_KEY % "*"
 #: ``shared_by`` recorded for a share that predates the table and was copied out of Redis.
 ADOPTED_SHARER = "migrated-from-redis"
+# SQLite takes at most 500 SELECTs in one compound statement.
+_INSERT_BATCH = 500
 #: Name of the durable completion row (``chat_session_share_adoption``): the record that adoption finished.
 ADOPTION_NAME = "redis_shares"
 #: Redis cache (no TTL) of that durable row; losing it is harmless, the row is what stops a re-adoption.
@@ -75,7 +77,7 @@ async def durable_add(session_id: str, user_ids: list[str], shared_by: str) -> N
 
 
 async def durable_add_unless_adopted(session_id: str, user_ids: list[str]) -> None:
-    """Adoption's insert: one statement per row that writes only while no completion row exists.
+    """Adoption's insert: one statement that writes only while no completion row exists.
 
     The check and the insert are a single SQL statement, so a superseded adopter (lease expired, or it read
     its members before an unshare) cannot re-create a share once adoption has been recorded as complete.
@@ -83,9 +85,12 @@ async def durable_add_unless_adopted(session_id: str, user_ids: list[str]) -> No
     async with _factory()() as db:
         insert = pg_insert if db.get_bind().dialect.name == "postgresql" else sqlite_insert
         done = exists().where(SessionShareAdoption.name == ADOPTION_NAME)
-        for user_id in user_ids:
-            row = select(literal(session_id), literal(user_id), literal(ADOPTED_SHARER)).where(~done)
-            stmt = insert(SessionShare).from_select(["session_id", "user_id", "shared_by"], row)
+        for start in range(0, len(user_ids), _INSERT_BATCH):
+            rows = [
+                select(literal(session_id), literal(user_id), literal(ADOPTED_SHARER)).where(~done)
+                for user_id in user_ids[start : start + _INSERT_BATCH]
+            ]
+            stmt = insert(SessionShare).from_select(["session_id", "user_id", "shared_by"], union_all(*rows))
             await db.execute(stmt.on_conflict_do_nothing(index_elements=["session_id", "user_id"]))
         await db.commit()
 

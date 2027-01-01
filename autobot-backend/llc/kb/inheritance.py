@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import QueryDefaults
 
+from ..services.tree_walk import walk_up
 from .collections import company_collection, company_id_of
 from .rag_assembler import AssemblerProfile, LLCRAGAssembler
 
@@ -69,15 +70,16 @@ class KbInheritanceResolver:
             from user_management.models.organization import Organization
 
             company_uuid = uuid.UUID(company_id)
-            stmt = select(Organization).where(Organization.id == company_uuid)
-            result = await session.execute(stmt)
-            company = result.scalar_one_or_none()
+            above = walk_up(Organization.id, Organization.parent_org_id, company_uuid)
+            result = await session.execute(select(Organization).where(Organization.id.in_(select(above.c.id))))
+            companies = {org.id: org for org in result.scalars().all()}
+            company = companies.get(company_uuid)
 
             if not company:
                 raise ValueError(f"Company {company_id} not found")
 
             collections = []
-            current = company
+            current: Optional[Organization] = company
             weight = 1.0
             visited: set[uuid.UUID] = {company_uuid}
 
@@ -94,9 +96,7 @@ class KbInheritanceResolver:
                         break
                     visited.add(current.parent_org_id)
 
-                    stmt = select(Organization).where(Organization.id == current.parent_org_id)
-                    result = await session.execute(stmt)
-                    current = result.scalar_one_or_none()
+                    current = companies.get(current.parent_org_id)
                     weight *= weight_multiplier
                 else:
                     current = None

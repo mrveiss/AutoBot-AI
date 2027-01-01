@@ -24,6 +24,13 @@ def _make_org(org_id: uuid.UUID, parent_id=None, weight=0.6):
     return org
 
 
+def _found(*orgs):
+    """The result of the one query that reads a company and every company above it."""
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = list(orgs)
+    return result
+
+
 @pytest.fixture
 def rag_assembler():
     return MagicMock()
@@ -39,7 +46,7 @@ class TestGetQueryCollections:
     async def test_root_company_returns_single_collection(self, resolver):
         root_org = _make_org(PARENT_ID, parent_id=None)
         session = AsyncMock()
-        session.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=root_org))
+        session.execute.return_value = _found(root_org)
 
         result = await resolver.get_query_collections(session, str(PARENT_ID))
 
@@ -53,12 +60,8 @@ class TestGetQueryCollections:
         parent_org = _make_org(PARENT_ID, parent_id=None, weight=0.6)
         child_org = _make_org(CHILD_ID, parent_id=PARENT_ID, weight=0.6)
 
-        execute_results = [
-            MagicMock(scalar_one_or_none=MagicMock(return_value=child_org)),
-            MagicMock(scalar_one_or_none=MagicMock(return_value=parent_org)),
-        ]
         session = AsyncMock()
-        session.execute.side_effect = execute_results
+        session.execute.return_value = _found(child_org, parent_org)
 
         result = await resolver.get_query_collections(session, str(CHILD_ID))
 
@@ -72,13 +75,8 @@ class TestGetQueryCollections:
         child_org = _make_org(CHILD_ID, parent_id=PARENT_ID, weight=0.6)
         grandchild_org = _make_org(GRANDCHILD_ID, parent_id=CHILD_ID, weight=0.6)
 
-        execute_results = [
-            MagicMock(scalar_one_or_none=MagicMock(return_value=grandchild_org)),
-            MagicMock(scalar_one_or_none=MagicMock(return_value=child_org)),
-            MagicMock(scalar_one_or_none=MagicMock(return_value=parent_org)),
-        ]
         session = AsyncMock()
-        session.execute.side_effect = execute_results
+        session.execute.return_value = _found(grandchild_org, child_org, parent_org)
 
         result = await resolver.get_query_collections(session, str(GRANDCHILD_ID))
 
@@ -90,7 +88,7 @@ class TestGetQueryCollections:
     @pytest.mark.asyncio
     async def test_missing_company_raises_value_error(self, resolver):
         session = AsyncMock()
-        session.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+        session.execute.return_value = _found()
 
         with pytest.raises(ValueError, match="not found"):
             await resolver.get_query_collections(session, str(PARENT_ID))
@@ -100,12 +98,8 @@ class TestGetQueryCollections:
         parent_org = _make_org(PARENT_ID, parent_id=None, weight=0.5)
         child_org = _make_org(CHILD_ID, parent_id=PARENT_ID, weight=0.5)
 
-        execute_results = [
-            MagicMock(scalar_one_or_none=MagicMock(return_value=child_org)),
-            MagicMock(scalar_one_or_none=MagicMock(return_value=parent_org)),
-        ]
         session = AsyncMock()
-        session.execute.side_effect = execute_results
+        session.execute.return_value = _found(child_org, parent_org)
 
         result = await resolver.get_query_collections(session, str(CHILD_ID))
 
@@ -116,7 +110,7 @@ class TestSearchWithInheritance:
     @pytest.mark.asyncio
     async def test_returns_empty_when_no_collections(self, resolver):
         session = AsyncMock()
-        session.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+        session.execute.return_value = _found()
 
         with pytest.raises(ValueError):
             await resolver.search_with_inheritance(session, str(PARENT_ID), "query")
@@ -126,12 +120,8 @@ class TestSearchWithInheritance:
         parent_org = _make_org(PARENT_ID, parent_id=None, weight=0.6)
         child_org = _make_org(CHILD_ID, parent_id=PARENT_ID, weight=0.6)
 
-        execute_results = [
-            MagicMock(scalar_one_or_none=MagicMock(return_value=child_org)),
-            MagicMock(scalar_one_or_none=MagicMock(return_value=parent_org)),
-        ]
         session = AsyncMock()
-        session.execute.side_effect = execute_results
+        session.execute.return_value = _found(child_org, parent_org)
 
         child_context = MagicMock()
         child_context.chunks = [{"id": "doc-1", "content": "child doc", "similarity_score": 0.9}]
@@ -152,12 +142,8 @@ class TestSearchWithInheritance:
         parent_org = _make_org(PARENT_ID, parent_id=None, weight=0.6)
         child_org = _make_org(CHILD_ID, parent_id=PARENT_ID, weight=0.6)
 
-        execute_results = [
-            MagicMock(scalar_one_or_none=MagicMock(return_value=child_org)),
-            MagicMock(scalar_one_or_none=MagicMock(return_value=parent_org)),
-        ]
         session = AsyncMock()
-        session.execute.side_effect = execute_results
+        session.execute.return_value = _found(child_org, parent_org)
 
         child_context = MagicMock()
         child_context.chunks = [{"id": "shared-doc", "content": "child version", "similarity_score": 0.8}]
@@ -178,12 +164,8 @@ class TestSearchWithInheritance:
         parent_org = _make_org(PARENT_ID, parent_id=None, weight=0.6)
         child_org = _make_org(CHILD_ID, parent_id=PARENT_ID, weight=0.6)
 
-        execute_results = [
-            MagicMock(scalar_one_or_none=MagicMock(return_value=child_org)),
-            MagicMock(scalar_one_or_none=MagicMock(return_value=parent_org)),
-        ]
         session = AsyncMock()
-        session.execute.side_effect = execute_results
+        session.execute.return_value = _found(child_org, parent_org)
 
         empty_context = MagicMock()
         empty_context.chunks = []

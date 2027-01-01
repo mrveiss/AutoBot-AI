@@ -15,7 +15,7 @@ import logging
 import uuid
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ssot_constants import QueryDefaults
@@ -198,6 +198,23 @@ class BacklogService(LLCServiceBase):
         )
         return updated
 
+    @staticmethod
+    async def _write_positions(session: AsyncSession, ids: List[uuid.UUID], owned: set) -> List[uuid.UUID]:
+        """Set each owned item's position to its index in *ids*; returns the written ids in that order."""
+        positions = [(LLCWorkItem.id == item_id, index) for index, item_id in enumerate(ids) if item_id in owned]
+        if not positions:
+            return []
+        stmt = (
+            update(LLCWorkItem)
+            .where(LLCWorkItem.id.in_(owned))
+            .values(backlog_position=case(*positions, else_=LLCWorkItem.backlog_position))
+            .returning(LLCWorkItem.id)
+            .execution_options(synchronize_session=False)
+        )
+        # A row deleted since the ownership SELECT is not returned, so it is not counted.
+        written = {row[0] for row in (await session.execute(stmt)).all()}
+        return [item_id for item_id in ids if item_id in written]
+
     async def bulk_reorder(
         self,
         session: AsyncSession,
@@ -215,9 +232,7 @@ class BacklogService(LLCServiceBase):
         company (those are ignored, not treated as errors, so partial lists
         are supported by the callers that hold subset drag-and-drop state).
 
-        The operation is one UPDATE per item but all in a single transaction
-        block (the caller holds the session); N round-trips are acceptable
-        for the expected drag-and-drop payload size (<=500 items).
+        All positions are written by one UPDATE, in the caller's transaction.
         """
         if not ordered_ids:
             return {"updated": 0, "unknown_count": 0}
@@ -241,19 +256,7 @@ class BacklogService(LLCServiceBase):
 
         # Assign positions 0..n-1 only to owned items, preserving caller-supplied
         # order.  Cross-tenant / unknown ids are counted but not written.
-        written_ids: List[uuid.UUID] = []
-        for position, item_id in enumerate(deduped_ids):
-            if item_id not in owned_ids:
-                continue
-            stmt = (
-                update(LLCWorkItem)
-                .where(LLCWorkItem.id == item_id)
-                .values(backlog_position=position)
-                .execution_options(synchronize_session=False)
-            )
-            # A row deleted since the ownership SELECT matches nothing: skip it.
-            if (await session.execute(stmt)).rowcount:
-                written_ids.append(item_id)
+        written_ids = await self._write_positions(session, deduped_ids, owned_ids)
 
         updated = len(written_ids)
         if updated:

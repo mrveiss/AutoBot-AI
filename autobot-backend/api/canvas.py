@@ -189,14 +189,11 @@ async def put_canvas(
             # Upsert provided cells (position/content/type only — state unchanged)
             # #17020: mutated cells announced after commit — see canvas.events.
             touched: list[CanvasCell] = []
+            sent = CanvasCell.id.in_([item.id for item in body.cells])
+            found = await session.execute(select(CanvasCell).where(sent, CanvasCell.canvas_id == canvas_id))
+            stored = {cell.id: cell for cell in found.scalars()}
             for item in body.cells:
-                cell_result = await session.execute(
-                    select(CanvasCell).where(
-                        CanvasCell.id == item.id,
-                        CanvasCell.canvas_id == canvas_id,
-                    )
-                )
-                cell = cell_result.scalar_one_or_none()
+                cell = stored.get(item.id)
                 if cell and cell.user_id == uid:
                     cell.position = item.position
                     cell.content = item.content

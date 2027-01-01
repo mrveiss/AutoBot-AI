@@ -26,6 +26,9 @@ logger = get_logger(__name__)
 
 router = APIRouter(tags=["code-completion"], dependencies=[Depends(get_current_user)])
 
+# Signatures per lookup query when extracted patterns are matched to stored ones.
+_SIGNATURE_BATCH = 500
+
 get_context_analyzer = lazy_singleton(ContextAnalyzer)
 
 
@@ -91,6 +94,39 @@ class PatternSearchRequest(BaseModel):
 # =============================================================================
 
 
+def _pattern_key(signature: str, file_path: str | None, line_number: int | None) -> tuple:
+    """What makes a stored pattern and an extracted one the same."""
+    return signature, file_path, line_number
+
+
+async def _stored_patterns(db, signatures: list) -> dict:
+    """The stored patterns with any of these signatures, by key; read in batches, not one query per pattern."""
+    stored: dict = {}
+    for start in range(0, len(signatures), _SIGNATURE_BATCH):
+        batch = CodePattern.signature.in_(signatures[start : start + _SIGNATURE_BATCH])
+        for row in (await db.execute(select(CodePattern).where(batch))).scalars():
+            stored.setdefault(_pattern_key(row.signature, row.file_path, row.line_number), row)
+    return stored
+
+
+async def _store_patterns(db, extracted: list) -> int:
+    """Count a known pattern again and add a new one; returns how many were added."""
+    stored = await _stored_patterns(db, list(dict.fromkeys(data["signature"] for data in extracted)))
+    added = 0
+    for data in extracted:
+        key = _pattern_key(data["signature"], data["file_path"], data["line_number"])
+        existing = stored.get(key)
+        if existing:
+            # A row added a moment ago has no frequency yet; the column's default is 1.
+            existing.frequency = (existing.frequency or 1) + 1
+            existing.last_seen = func.now()
+        else:
+            stored[key] = CodePattern(**data)
+            db.add(stored[key])
+            added += 1
+    return added
+
+
 @router.post("/extract", response_model=ExtractionResponse)
 async def extract_patterns(request: ExtractionRequest, _: bool = Depends(check_admin_permission)):
     """
@@ -110,28 +146,7 @@ async def extract_patterns(request: ExtractionRequest, _: bool = Depends(check_a
 
         # Store patterns in database
         async with db_session_context() as db:
-            total_stored = 0
-            for pattern_type, patterns in patterns_dict.items():
-                for pattern_data in patterns:
-                    # Check if pattern already exists
-                    result = await db.execute(
-                        select(CodePattern).where(
-                            CodePattern.signature == pattern_data["signature"],
-                            CodePattern.file_path == pattern_data["file_path"],
-                            CodePattern.line_number == pattern_data["line_number"],
-                        )
-                    )
-                    existing = result.scalars().first()
-
-                    if existing:
-                        # Update frequency and last_seen
-                        existing.frequency += 1
-                        existing.last_seen = func.now()
-                    else:
-                        # Create new pattern
-                        pattern = CodePattern(**pattern_data)
-                        db.add(pattern)
-                        total_stored += 1
+            total_stored = await _store_patterns(db, [p for found in patterns_dict.values() for p in found])
             # commit handled by db_session_context()
 
         # Cache hot patterns to Redis

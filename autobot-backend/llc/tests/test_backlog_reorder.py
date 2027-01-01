@@ -24,16 +24,15 @@ _QUIET_LOG = MagicMock(record=AsyncMock())  # these tests drive a mocked session
 # ---------------------------------------------------------------------------
 
 
-def _make_session(owned_ids=None, rowcount=1):
+def _make_session(owned_ids=None):
     """Return a mocked AsyncSession for BacklogService tests."""
     session = AsyncMock()
     session.flush = AsyncMock()
 
-    # execute() returns an object whose .all() returns owned_id rows
+    # execute() returns an object whose .all() returns owned_id rows (the ownership SELECT, and the UPDATE's RETURNING)
     owned_rows = [(oid,) for oid in (owned_ids or [])]
     exec_result = MagicMock()
     exec_result.all.return_value = owned_rows
-    exec_result.rowcount = rowcount
     session.execute = AsyncMock(return_value=exec_result)
     return session
 
@@ -79,8 +78,8 @@ class TestBulkReorderService:
         ids = [uuid.uuid4(), uuid.uuid4()]
         session = _make_session(owned_ids=ids)
         await svc.bulk_reorder(session, company_id=str(uuid.uuid4()), ordered_ids=[str(i) for i in ids])
-        # The ownership SELECT + 2 UPDATE calls = 3 execute() calls total
-        assert session.execute.call_count == 3
+        # The ownership SELECT and one UPDATE for both positions
+        assert session.execute.call_count == 2
 
     async def test_flush_called_when_items_updated(self, svc):
         item_id = uuid.uuid4()
@@ -91,7 +90,9 @@ class TestBulkReorderService:
     async def test_row_deleted_after_ownership_check_is_not_counted(self, svc):
         """An UPDATE that matches no row (deleted since the SELECT) is neither counted nor flushed."""
         item_id = uuid.uuid4()
-        session = _make_session(owned_ids=[item_id], rowcount=0)
+        session = _make_session(owned_ids=[item_id])
+        gone = MagicMock(all=MagicMock(return_value=[]))
+        session.execute.side_effect = [session.execute.return_value, gone]
         result = await svc.bulk_reorder(session, company_id=str(uuid.uuid4()), ordered_ids=[str(item_id)])
         assert result["updated"] == 0
         session.flush.assert_not_called()
@@ -120,8 +121,8 @@ class TestBulkReorderService:
         # 2 unique owned ids → 2 updated; 0 unknown.
         assert result["updated"] == 2
         assert result["unknown_count"] == 0
-        # Ownership SELECT + 2 UPDATE calls = 3 execute() calls (not 4).
-        assert session.execute.call_count == 3
+        # The ownership SELECT and one UPDATE.
+        assert session.execute.call_count == 2
 
 
 # ---------------------------------------------------------------------------

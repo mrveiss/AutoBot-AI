@@ -455,7 +455,7 @@ def _load_process_role_report(monkeypatch):
 
 def _detect(monkeypatch, row, status: str = "active"):
     db = MagicMock()
-    db.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=lambda: row))
+    db.execute = AsyncMock(return_value=MagicMock(scalars=lambda: [row]))
     db.flush = AsyncMock()
     report = {row.role_name: {"status": status, "version": "1.2"}}
     asyncio.run(_load_process_role_report(monkeypatch)(db, "n1", report))

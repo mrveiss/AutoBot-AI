@@ -666,13 +666,13 @@ async def _list_jobs_from_db(limit: int = 10) -> List[FleetSyncJobStatus]:
         result = await db.execute(select(FleetSyncJobModel).order_by(FleetSyncJobModel.created_at.desc()).limit(limit))
         db_jobs = result.scalars().all()
 
+        states: dict = {}
+        of_jobs = FleetSyncNodeStateModel.job_id.in_([job.job_id for job in db_jobs])
+        for ns in (await db.execute(select(FleetSyncNodeStateModel).where(of_jobs))).scalars():
+            states.setdefault(ns.job_id, []).append(ns)
         jobs = []
         for db_job in db_jobs:
-            ns_result = await db.execute(
-                select(FleetSyncNodeStateModel).where(FleetSyncNodeStateModel.job_id == db_job.job_id)
-            )
-            node_states = ns_result.scalars().all()
-
+            node_states = states.get(db_job.job_id, [])
             jobs.append(
                 FleetSyncJobStatus(
                     job_id=db_job.job_id,

@@ -17,7 +17,7 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
@@ -729,27 +729,22 @@ async def get_top_errors(
     )
     rows = result.all()
 
-    # Get affected nodes for each error type
+    # The affected nodes of all listed errors, in one query
+    affected: Dict[tuple, list] = {}
+    if rows:
+        listed = or_(*(and_(NodeEvent.event_type == r.event_type, NodeEvent.message == r.message) for r in rows))
+        found = select(NodeEvent.event_type, NodeEvent.message, NodeEvent.node_id).distinct()
+        for event_type, message, node_id in await db.execute(found.where(NodeEvent.created_at >= cutoff, listed)):
+            affected.setdefault((event_type, message), []).append(node_id)
     top_errors = []
     for row in rows:
-        nodes_result = await db.execute(
-            select(NodeEvent.node_id)
-            .where(
-                NodeEvent.created_at >= cutoff,
-                NodeEvent.event_type == row.event_type,
-                NodeEvent.message == row.message,
-            )
-            .distinct()
-        )
-        affected_nodes = [n for n in nodes_result.scalars().all()]
-
         top_errors.append(
             TopError(
                 event_type=row.event_type,
                 message=row.message[:200],  # Truncate long messages
                 count=row.count,
                 last_occurred=row.last_occurred,
-                affected_nodes=affected_nodes[:10],  # Limit nodes list
+                affected_nodes=affected.get((row.event_type, row.message), [])[:10],  # Limit nodes list
             )
         )
 

@@ -42,7 +42,6 @@ _SECRET_NAME_NO_STATE = re.compile(
 _LABEL_SUFFIX = frozenset({"id", "ids", "name", "type", "alg", "algorithm", "encoding", "scope", "kind", "count"})
 # Reviewed ``==`` / ``!=`` hits that are not a secret compare: ``"path::stripped source line"`` -> one-line reason.
 _COMPARE_ALLOWLIST: dict[str, str] = {
-    'autobot-backend/routers/code_completion.py::CodePattern.signature == pattern_data["signature"],': "SQL predicate on a code-pattern fingerprint, not a credential",
     'autobot-backend/knowledge/document_ingest.py::return record.get("content_digest") == digest': "content-digest dedupe of documents, not authentication",
     "autobot-backend/knowledge/fact_store.py::found = await session.execute(columns.where(KnowledgeFact.content_hash == digest).limit(SAME_CONTENT_LIMIT))": "SQL dedupe predicate on a content hash",
     "autobot-backend/api/auth.py::_owns = (_token_sub and _token_sub == _caller_sub) or (_token_uid and _token_uid == _caller_uid)": "compares decoded identity claims (sub/uid) of a verified JWT, not secret material",

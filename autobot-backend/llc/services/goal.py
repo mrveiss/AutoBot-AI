@@ -22,6 +22,7 @@ from ..models.goal import GoalLevel, GoalStatus, LLCGoal
 from .actor import resolve_actor
 from .base import LLCServiceBase
 from .delete_guard import lock_row, refuse_not_empty
+from .tree_walk import walk_down
 
 logger = get_logger(__name__)
 
@@ -346,13 +347,16 @@ class GoalService(LLCServiceBase):
         root = await self.get(session, goal_id)
         if root is None:
             return []
+        below = walk_down(LLCGoal.id, LLCGoal.parent_goal_id, goal_id)
+        found = await session.execute(select(LLCGoal).where(LLCGoal.parent_goal_id.in_(select(below.c.id))))
+        children: Dict[Optional[uuid.UUID], List[LLCGoal]] = {}
+        for goal in found.scalars().all():
+            children.setdefault(goal.parent_goal_id, []).append(goal)
         result: List[LLCGoal] = [root]
         queue: List[LLCGoal] = [root]
         visited: set = {goal_id}
         while queue:
-            node = queue.pop(0)
-            children_result = await session.execute(select(LLCGoal).where(LLCGoal.parent_goal_id == node.id))
-            for child in children_result.scalars().all():
+            for child in children.get(queue.pop(0).id, []):
                 if child.id not in visited:
                     visited.add(child.id)
                     result.append(child)

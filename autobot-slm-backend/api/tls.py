@@ -314,11 +314,11 @@ async def list_expiring_certificates(
     service = get_tls_credential_service()
     credentials = await service.get_expiring_certificates(db, days)
 
-    # Convert to endpoint responses
+    result = await db.execute(select(Node).where(Node.node_id.in_([c.node_id for c in credentials])))
+    nodes = {node.node_id: node for node in result.scalars()}
     endpoints = []
     for cred in credentials:
-        result = await db.execute(select(Node).where(Node.node_id == cred.node_id))
-        node = result.scalar_one_or_none()
+        node = nodes.get(cred.node_id)
         if node:
             from datetime import datetime, timezone
 

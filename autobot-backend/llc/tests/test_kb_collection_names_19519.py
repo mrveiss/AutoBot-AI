@@ -71,7 +71,7 @@ def test_company_id_parses_back_from_every_company_name() -> None:
 async def test_inheritance_chain_names_are_the_created_names() -> None:
     org = SimpleNamespace(id=uuid.uuid4(), parent_org_id=None, kb_inheritance_weight=0.6)
     session = AsyncMock()
-    session.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=org))
+    session.execute.return_value = MagicMock(**{"scalars.return_value.all.return_value": [org]})
     chain = await KbInheritanceResolver().get_query_collections(session, str(org.id))
     created = KbCollectionManager.collection_name(KbCollectionManager.COMPANY_PREFIX, org.id)
     assert chain == [(created, pytest.approx(1.0))]

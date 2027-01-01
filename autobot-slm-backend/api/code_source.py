@@ -388,67 +388,64 @@ async def _mark_roles_outdated(
 
     Helper for _update_code_sync_state (#926 Phase 5).
     """
-    affected_node_ids: set = set()
-
-    for role_name in changed_roles:
-        # Find nodes that have this role assigned
-        role_result = await db.execute(
-            select(NodeRole).where(
-                NodeRole.role_name == role_name,
-                NodeRole.node_id != source_node_id,
-            )
-        )
-        for node_role in role_result.scalars().all():
-            affected_node_ids.add(node_role.node_id)
-            await _upsert_node_code_version(db, node_role.node_id, role_name, commit, CodeStatus.OUTDATED)
+    result = await db.execute(
+        select(NodeRole).where(NodeRole.role_name.in_(changed_roles), NodeRole.node_id != source_node_id)
+    )
+    node_roles = result.scalars().all()
+    await _upsert_node_code_versions(db, node_roles, commit, CodeStatus.OUTDATED)
 
     # Mark affected nodes OUTDATED at the node level too
-    for affected_id in affected_node_ids:
-        node_result = await db.execute(select(Node).where(Node.node_id == affected_id))
-        node = node_result.scalar_one_or_none()
-        if node:
-            node.code_status = CodeStatus.OUTDATED.value
-
+    affected_node_ids = {node_role.node_id for node_role in node_roles}
+    await _mark_nodes_outdated(db, affected_node_ids)
     return len(affected_node_ids)
 
 
-async def _upsert_node_code_version(
+async def _mark_nodes_outdated(db: AsyncSession, node_ids: set) -> int:
+    """Mark these nodes OUTDATED; returns how many of them exist."""
+    result = await db.execute(select(Node).where(Node.node_id.in_(node_ids)))
+    nodes = result.scalars().all()
+    for node in nodes:
+        node.code_status = CodeStatus.OUTDATED.value
+    return len(nodes)
+
+
+async def _upsert_node_code_versions(
     db: AsyncSession,
-    node_id: str,
-    role_name: str,
+    node_roles: list,
     commit: str,
     status: CodeStatus,
     cache_path: str | None = None,
 ) -> None:
-    """Insert or update a NodeCodeVersion row.
+    """Insert or update the NodeCodeVersion row of each assignment; the stored rows are read in one query.
 
     Helper for Phase 5 code sync (#926).
     """
     result = await db.execute(
         select(NodeCodeVersion).where(
-            NodeCodeVersion.node_id == node_id,
-            NodeCodeVersion.role_name == role_name,
+            NodeCodeVersion.node_id.in_([r.node_id for r in node_roles]),
+            NodeCodeVersion.role_name.in_([r.role_name for r in node_roles]),
         )
     )
-    row = result.scalar_one_or_none()
-    if row:
-        row.commit_hash = commit
-        row.status = status.value
-        if cache_path:
-            row.cache_path = cache_path
-        if status == CodeStatus.UP_TO_DATE:
-            row.deployed_at = datetime.now(timezone.utc)
-    else:
-        db.add(
-            NodeCodeVersion(
-                node_id=node_id,
-                role_name=role_name,
-                commit_hash=commit,
-                status=status.value,
-                cache_path=cache_path,
-                deployed_at=(datetime.now(timezone.utc) if status == CodeStatus.UP_TO_DATE else None),
+    rows = {(row.node_id, row.role_name): row for row in result.scalars()}
+    deployed_at = datetime.now(timezone.utc) if status == CodeStatus.UP_TO_DATE else None
+    for node_role in node_roles:
+        row = rows.get((node_role.node_id, node_role.role_name))
+        if row:
+            row.commit_hash = commit
+            row.status = status.value
+            row.cache_path = cache_path or row.cache_path
+            row.deployed_at = deployed_at or row.deployed_at
+        else:
+            db.add(
+                NodeCodeVersion(
+                    node_id=node_role.node_id,
+                    role_name=node_role.role_name,
+                    commit_hash=commit,
+                    status=status.value,
+                    cache_path=cache_path,
+                    deployed_at=deployed_at,
+                )
             )
-        )
 
 
 async def _broadcast_commit_notification(notification: CodeNotification, outdated_count: int) -> None:
@@ -640,23 +637,10 @@ async def _extract_package_to_cache(data: bytes, role_name: str, commit_hash: st
 
 async def _mark_role_nodes_outdated(db: AsyncSession, role_name: str, commit_hash: str, cache_path: str) -> int:
     """Helper for upload_package. Mark all nodes with the role as OUTDATED. Ref: #1088."""
-    role_result = await db.execute(select(NodeRole).where(NodeRole.role_name == role_name))
-    outdated_count = 0
-    for node_role in role_result.scalars().all():
-        await _upsert_node_code_version(
-            db,
-            node_role.node_id,
-            role_name,
-            commit_hash,
-            CodeStatus.OUTDATED,
-            cache_path=cache_path,
-        )
-        node_result = await db.execute(select(Node).where(Node.node_id == node_role.node_id))
-        node = node_result.scalar_one_or_none()
-        if node:
-            node.code_status = CodeStatus.OUTDATED.value
-            outdated_count += 1
-    return outdated_count
+    result = await db.execute(select(NodeRole).where(NodeRole.role_name == role_name))
+    node_roles = result.scalars().all()
+    await _upsert_node_code_versions(db, node_roles, commit_hash, CodeStatus.OUTDATED, cache_path=cache_path)
+    return await _mark_nodes_outdated(db, {node_role.node_id for node_role in node_roles})
 
 
 @router.post("/upload-package", response_model=PackageUploadResponse)

@@ -21,6 +21,8 @@ from autobot_shared.db_errors import PG_DEADLOCK_DETECTED, sqlstate_of
 from autobot_shared.logging_manager import get_logger
 from user_management.models.organization import Organization
 
+from .tree_walk import walk_up
+
 logger = get_logger(__name__)
 
 #: Most chain-lock passes one move takes before giving up (#19593). A pass repeats
@@ -90,14 +92,17 @@ class CompanyMoveLockMixin:
 
     async def _chain_ids(self, start_id: Optional[uuid.UUID]) -> List[uuid.UUID]:
         """*start_id* and its ancestors, nearest first; :class:`CompanyCycleError` on a loop."""
+        if start_id is None:
+            return []
+        above = walk_up(Organization.id, Organization.parent_org_id, start_id)
+        parents = dict((await self.session.execute(select(above.c.id, above.c.parent_id))).all())
         chain: List[uuid.UUID] = []
-        current_id = start_id
+        current_id: Optional[uuid.UUID] = start_id
         while current_id is not None:
             if current_id in chain:
                 raise CompanyCycleError(f"Company {start_id} has a hierarchy cycle above it")
             chain.append(current_id)
-            result = await self.session.execute(select(Organization.parent_org_id).where(Organization.id == current_id))
-            current_id = result.scalar_one_or_none()
+            current_id = parents.get(current_id)
         return chain
 
     async def _lock_ids(self, ids: set[uuid.UUID]) -> None:

@@ -1,0 +1,256 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Each of these reads as many statements for 10 rows as for 1, against a real SQLite database (#18118)."""
+
+from __future__ import annotations
+
+import uuid
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from api import canvas as canvas_api
+from api.schemas_canvas import CanvasPutRequest
+from autobot_shared.testkit.statement_count import count_statements, selects
+from canvas.models import Canvas, CanvasCell
+from llc.kb.inheritance import KbInheritanceResolver
+from llc.models.enums import WorkItemStatus, WorkItemType
+from llc.models.goal import LLCGoal
+from llc.models.work_item import LLCWorkItem
+from llc.services.backlog import BacklogService
+from llc.services.company_move_lock import CompanyCycleError, CompanyMoveLockMixin
+from llc.services.goal import GoalService
+from llc.services.template import _upsert_tags
+
+# The harness registers the SQLite compile shims and adapts the LLC tables before any schema is built.
+from llc.tests import _e2e_harness as harness
+from models.code_pattern import CodePattern
+from models.session_share import SessionShare, SessionShareAdoption
+from routers.code_completion import _store_patterns
+from security import session_shares
+from user_management.models.base import Base
+from user_management.models.organization import Organization
+
+ROWS = (1, 10)
+
+
+@pytest_asyncio.fixture
+async def database(tmp_path):
+    """(engine, session factory) over a fresh file database with the tables these paths read."""
+    for model in (Canvas, CanvasCell):
+        harness._scrub_pg_server_defaults(model.__table__)
+    url = f"sqlite+aiosqlite:///{tmp_path / 'counts.db'}"
+    engine = create_async_engine(url)  # canonical: ignore py-adhoc-db-engine (test-local engine)
+    await harness.create_loop_schema(engine)
+    tables = [m.__table__ for m in (Canvas, CanvasCell, CodePattern, SessionShare, SessionShareAdoption)]
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all, tables=tables)
+        await conn.execute(
+            text("CREATE TABLE llc_template_tags (template_id TEXT, tag TEXT, PRIMARY KEY (template_id, tag))")
+        )
+    try:
+        maker = async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local factory)
+            engine, expire_on_commit=False
+        )
+        yield engine, maker
+    finally:
+        await engine.dispose()
+
+
+async def _store(maker, *rows) -> None:
+    async with maker() as db:
+        for row in rows:
+            db.add(row)
+            await db.flush()  # parents before children
+        await db.commit()
+
+
+async def _company_chain(maker, length: int) -> list[uuid.UUID]:
+    """Ids of *length* companies, the first at the top, each the parent of the next."""
+    ids = [uuid.uuid4() for _ in range(length)]
+    parents = [None, *ids[:-1]]
+    rows = [Organization(id=i, name=str(i), slug=str(i), parent_org_id=p) for i, p in zip(ids, parents)]
+    await _store(maker, *rows)
+    return ids
+
+
+@pytest.mark.asyncio
+async def test_canvas_autosave_reads_its_cells_at_once(database, monkeypatch) -> None:
+    engine, maker = database
+    monkeypatch.setattr(canvas_api, "_publish_cell", AsyncMock())
+    counts = []
+    for rows in ROWS:
+        canvas = Canvas(id=uuid.uuid4(), user_id="u1")
+        cells = [CanvasCell(id=uuid.uuid4(), canvas_id=canvas.id, user_id="u1") for _ in range(rows)]
+        await _store(maker, canvas, *cells)
+        body = CanvasPutRequest(cells=[{"id": c.id, "position": n + 1, "content": "x"} for n, c in enumerate(cells)])
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                await canvas_api.put_canvas(canvas.id, body, current_user={"user_id": "u1"}, session=db)
+        counts.append(len(sent))
+        async with maker() as db:
+            stored = await db.execute(select(CanvasCell.content).where(CanvasCell.canvas_id == canvas.id))
+            assert list(stored.scalars()) == ["x"] * rows
+    assert counts[0] == counts[1]
+
+
+def _goal(parent: LLCGoal | None, title: str) -> LLCGoal:
+    parent_id = parent.id if parent else None
+    return LLCGoal(id=uuid.uuid4(), company_id="co1", parent_goal_id=parent_id, title=title, level="objective")
+
+
+@pytest.mark.asyncio
+async def test_goal_subtree_is_read_at_once_and_stays_breadth_first(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in ROWS:
+        chain = [_goal(None, "0")]
+        for n in range(1, rows + 1):
+            chain.append(_goal(chain[-1], str(n)))
+        sibling = _goal(chain[0], "sibling")
+        await _store(maker, *chain, sibling)
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                subtree = await GoalService().get_subtree(db, chain[0].id)
+        titles = [g.title for g in subtree]
+        assert titles[0] == "0" and set(titles[1:3]) == {"1", "sibling"}
+        assert titles[3:] == [str(n) for n in range(2, rows + 1)]
+        counts.append(len(sent))
+    assert counts[0] == counts[1]
+
+
+@pytest.mark.asyncio
+async def test_company_chain_is_read_at_once(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in ROWS:
+        ids = await _company_chain(maker, rows)
+        async with maker() as db:
+            mover = CompanyMoveLockMixin()
+            mover.session = db
+            with count_statements(engine) as sent:
+                chain = await mover._chain_ids(ids[-1])
+        assert chain == ids[::-1]
+        counts.append(len(sent))
+    assert counts == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_company_chain_still_refuses_a_loop(database) -> None:
+    _, maker = database
+    ids = await _company_chain(maker, 3)
+    async with maker() as db:
+        (await db.get(Organization, ids[0])).parent_org_id = ids[-1]
+        await db.commit()
+        mover = CompanyMoveLockMixin()
+        mover.session = db
+        with pytest.raises(CompanyCycleError):
+            await mover._chain_ids(ids[-1])
+
+
+@pytest.mark.asyncio
+async def test_kb_collections_of_a_company_chain_are_read_at_once(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in ROWS:
+        ids = await _company_chain(maker, rows)
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                collections = await KbInheritanceResolver().get_query_collections(db, str(ids[-1]))
+        assert len(collections) == rows
+        counts.append(len(sent))
+    assert counts[0] == counts[1]
+
+
+def _work_item(company_id: uuid.UUID) -> LLCWorkItem:
+    item_id = uuid.uuid4()
+    return LLCWorkItem(
+        id=item_id,
+        company_id=company_id,
+        project_id=uuid.uuid4(),
+        identifier=f"WI-{item_id.hex}",
+        type=WorkItemType.TASK.value,
+        title="item",
+        status=WorkItemStatus.BACKLOG.value,
+        labels=[],
+    )
+
+
+@pytest.mark.asyncio
+async def test_backlog_reorder_writes_all_positions_at_once(database) -> None:
+    engine, maker = database
+    service = BacklogService(activity_log=MagicMock(record=AsyncMock()))
+    counts = []
+    for rows in ROWS:
+        company = uuid.uuid4()
+        items = [_work_item(company) for _ in range(rows)]
+        await _store(maker, *items)
+        order = [str(i.id) for i in reversed(items)]
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                result = await service.bulk_reorder(db, str(company), order)
+            await db.commit()
+        assert result == {"updated": rows, "unknown_count": 0}
+        counts.append(len(sent))
+        async with maker() as db:
+            found = await db.execute(
+                select(LLCWorkItem.id).where(LLCWorkItem.company_id == company).order_by(LLCWorkItem.backlog_position)
+            )
+            assert [str(i) for i in found.scalars()] == order
+    assert counts[0] == counts[1]
+
+
+@pytest.mark.asyncio
+async def test_template_tags_are_inserted_at_once(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in ROWS:
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                await _upsert_tags(db, uuid.uuid4(), [f"Tag{n}" for n in range(rows)])
+            await db.commit()
+        counts.append(len(sent))
+    assert counts == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_adopted_shares_are_inserted_at_once(database, monkeypatch) -> None:
+    engine, maker = database
+    monkeypatch.setattr(session_shares, "_factory", lambda: maker)
+    counts = []
+    for rows in ROWS:
+        users = [f"u{n}" for n in range(rows)]
+        with count_statements(engine) as sent:
+            await session_shares.durable_add_unless_adopted(f"chat-{rows}", users)
+        counts.append(len(sent))
+        assert sorted(await session_shares.durable_participants(f"chat-{rows}")) == sorted(users)
+    assert counts == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_extracted_patterns_are_looked_up_at_once(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in ROWS:
+        found = [
+            {"signature": f"def f{rows}_{n}()", "file_path": "a.py", "line_number": n, "pattern_type": "function"}
+            | {"language": "python"}
+            for n in range(rows)
+        ]
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                added = await _store_patterns(db, found + found[:1])
+            await db.commit()
+        assert added == rows
+        counts.append(len(selects(sent)))
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                assert await _store_patterns(db, found) == 0
+            await db.commit()
+        counts.append(len(selects(sent)))
+    assert counts == [1, 1, 1, 1]

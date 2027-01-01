@@ -916,9 +916,12 @@ async def _complete_wizard_deployments(
         return
     try:
         async with db_service.session() as session:
+            ours = Deployment.deployment_id.in_(list(node_to_deployment.values()))
+            found = {
+                dep.deployment_id: dep for dep in (await session.execute(select(Deployment).where(ours))).scalars()
+            }
             for node_id, dep_id in node_to_deployment.items():
-                result = await session.execute(select(Deployment).where(Deployment.deployment_id == dep_id))
-                dep = result.scalar_one_or_none()
+                dep = found.get(dep_id)
                 if not dep:
                     continue
                 node_succeeded = success and (reachable_nodes is None or node_id in reachable_nodes)
@@ -1286,23 +1289,16 @@ async def validate_fleet(
         # should not degrade the fleet health score — report them separately.
         from models.database import Role as RoleModel
 
-        role_required_map: dict[str, bool] = {}
-        for role_name in assigned_roles:
-            role_row = await session.execute(select(RoleModel).where(RoleModel.name == role_name))
-            role_obj = role_row.scalar_one_or_none()
-            # Default required=True when the DB row is missing (fail-safe)
-            role_required_map[role_name] = role_obj.required if role_obj is not None else True
+        # Default required=True when the DB row is missing (fail-safe)
+        named = select(RoleModel.name, RoleModel.required).where(RoleModel.name.in_(assigned_roles))
+        role_required_map = dict((await session.execute(named)).all())
+        active = select(NodeRole.role_name).where(NodeRole.role_name.in_(assigned_roles), NodeRole.status == "active")
+        active_roles = set((await session.execute(active.distinct())).scalars())
 
         missing_required_roles: list[str] = []
         inactive_optional_roles: list[str] = []
         for role_name in assigned_roles:
-            active = await session.execute(
-                select(func.count(NodeRole.id)).where(
-                    NodeRole.role_name == role_name,
-                    NodeRole.status == "active",
-                )
-            )
-            if (active.scalar() or 0) == 0:
+            if role_name not in active_roles:
                 if role_required_map.get(role_name, True):
                     missing_required_roles.append(role_name)
                 else:
