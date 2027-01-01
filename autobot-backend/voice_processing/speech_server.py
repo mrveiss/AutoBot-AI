@@ -40,7 +40,7 @@ from autobot_shared.egress_allowlist import register_internal_origin_source, str
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.url_safety import browser_target_allowed, resolve_url_addresses_async
+from autobot_shared.url_safety import browser_target_allowed, resolve_egress_addresses, resolve_url_addresses_async
 
 logger = get_logger(__name__)
 _Saved = TypeVar("_Saved")
@@ -169,9 +169,23 @@ async def checked_server(base_url: str) -> Optional[CheckedServer]:
     if not private:
         if urlsplit(base_url).scheme.lower() != "https":
             return None
-        if not found or not all(browser_target_allowed(ip) for ip in found):
-            raise EgressBlockedError("The speech server's address is not allowed or does not resolve")
+        await _refuse_unless_public(urlsplit(base_url).hostname or "", found)
     return CheckedServer(base_url, tuple(str(ip) for ip in found), private)
+
+
+async def _refuse_unless_public(host: str, found: list) -> None:
+    """The public-only rules for *host* on the addresses *found*, its name included (``.internal``, ``.lan``).
+
+    The egress guard sees only the address being asked, so the name is judged here, with no second lookup.
+    """
+
+    async def already_found(_host: str, _timeout: float) -> list:
+        return found
+
+    try:
+        await resolve_egress_addresses(host, resolve=already_found)
+    except ValueError as exc:
+        raise EgressBlockedError("The speech server's address is not allowed or does not resolve") from exc
 
 
 _Answer = TypeVar("_Answer")
@@ -182,13 +196,13 @@ async def at_checked_addresses(
 ) -> _Answer:
     """``attempt(url, request_arguments)`` at each checked address in turn, until one takes a connection.
 
-    Only a failure to connect moves on: nothing was sent then.
+    Only a failure to connect, refused or timed out while connecting, moves on: nothing was sent then.
     """
     *earlier, last = server.addresses
     for address in earlier:
         try:
             return await _at_address(server, address, path, headers, attempt)
-        except aiohttp.ClientConnectorError:
+        except (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError):  # never a total or read timeout
             continue
     return await _at_address(server, last, path, headers, attempt)
 

@@ -138,6 +138,8 @@ speech. A server that wants a key has it stored on the secrets page as `OPENAI_C
   the egress policy and `AUTOBOT_DISABLE_EXTERNAL_APIS` for any other address, and no redirects.
 - The request connects to the addresses that were checked; `https` still checks the certificate against the name.
 - The address is shown only to who may change it. A stored key is sent to whatever address is saved.
+- A server name with several addresses is tried at each in turn while none takes the connection;
+  `AUTOBOT_TTS_SERVER_CONNECT_TIMEOUT_SECONDS` limits the wait for one.
 - One request may take `AUTOBOT_TTS_SERVER_TIMEOUT_SECONDS`, and an answer is read up to
   `AUTOBOT_TTS_SERVER_ANSWER_MAX_BYTES`. The answer must be PCM WAV.
 - A voice AutoBot asks for that the server does not list is spoken with its default voice.

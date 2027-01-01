@@ -7,6 +7,7 @@
 The name is looked up once. A different second answer gets nothing, and the ``Host`` header and TLS keep the name.
 """
 
+import asyncio
 import ipaddress
 from unittest.mock import AsyncMock, MagicMock
 
@@ -73,11 +74,15 @@ async def test_https_keeps_the_name_for_the_header_and_the_certificate(monkeypat
     assert arguments == {"headers": {"Authorization": "a", "Host": _NAME}, "server_hostname": _NAME}
 
 
+@pytest.mark.parametrize(
+    "refused",
+    [aiohttp.ClientConnectorError(MagicMock(), OSError(111, "refused")), aiohttp.ConnectionTimeoutError()],
+    ids=["refused", "connect-timeout"],
+)
 @pytest.mark.asyncio
-async def test_the_next_checked_address_is_tried_only_when_none_connected(monkeypatch):
+async def test_the_next_checked_address_is_tried_when_none_connected(monkeypatch, refused):
     _answers(monkeypatch, ["::1", "127.0.0.1"])
     checked = await speech_server.checked_server(f"http://{_NAME}:9")
-    refused = aiohttp.ClientConnectorError(MagicMock(), OSError(111, "refused"))
     attempt = AsyncMock(side_effect=[refused, "answered"])
 
     assert await speech_server.at_checked_addresses(checked, "", {}, attempt) == "answered"
@@ -91,3 +96,34 @@ async def test_an_https_name_without_public_addresses_alone_is_refused(monkeypat
 
     with pytest.raises(EgressBlockedError):
         await speech_server.checked_server(f"https://{_NAME}")
+
+
+@pytest.mark.parametrize("late", [asyncio.TimeoutError(), aiohttp.SocketTimeoutError()], ids=["total", "read"])
+@pytest.mark.asyncio
+async def test_no_other_address_is_asked_after_a_timeout_that_may_follow_the_body(monkeypatch, late):
+    _answers(monkeypatch, ["::1", "127.0.0.1"])
+    checked = await speech_server.checked_server(f"http://{_NAME}:9")
+    attempt = AsyncMock(side_effect=late)
+
+    with pytest.raises(asyncio.TimeoutError):
+        await speech_server.at_checked_addresses(checked, "", {}, attempt)
+
+    assert attempt.await_count == 1
+
+
+@pytest.mark.parametrize("name", ["speech.internal", "speech.lan", "speech.local", "speech.corp", "speech.home"])
+@pytest.mark.asyncio
+async def test_a_private_kind_of_name_with_a_public_address_is_refused(monkeypatch, name):
+    _answers(monkeypatch, ["8.8.8.8"])
+
+    with pytest.raises(EgressBlockedError):
+        await speech_server.checked_server(f"https://{name}")
+
+
+@pytest.mark.asyncio
+async def test_a_private_server_under_such_a_name_is_still_allowed(monkeypatch):
+    _answers(monkeypatch, ["10.0.0.1"])
+
+    checked = await speech_server.checked_server("http://speech.local:9")
+
+    assert (checked.addresses, checked.private) == (("10.0.0.1",), True)

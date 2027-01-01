@@ -2901,6 +2901,7 @@
           "serverHint": "The text to be spoken is sent to the speech server at {address}. AutoBot does not know its price and does not record how many characters are sent. Languages: {languages}.",
           "serverUnsetHint": "The text to be spoken is sent to the speech server saved below. Until it is saved, nothing is spoken.",
           "serverHiddenHint": "The text to be spoken is sent to the speech server an administrator configured. Languages: {languages}.",
+          "serverUnsetHiddenHint": "The text to be spoken is sent to the speech server an administrator sets up. None is set up yet, so nothing is spoken.",
           "notSetUp": "The speech server is not set up. Until it is, nothing is spoken.",
           "saved": "Speech output saved."
         },

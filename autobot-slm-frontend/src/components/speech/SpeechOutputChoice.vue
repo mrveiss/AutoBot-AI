@@ -34,8 +34,10 @@ const KEY = 'settings.admin.speechRecognitionSettings.output'
 /** Where the speech server sends the text, in words: by its saved address, never called local. */
 function serverHint(languages: string, configured?: boolean): string {
   // not set up is said as such, also to an account that may not see the address
-  if (!props.server && configured !== false) return t(`${KEY}.serverHiddenHint`, { languages })
-  const address = props.server?.base_url
+  if (!props.server) {
+    return configured === false ? t(`${KEY}.serverUnsetHiddenHint`) : t(`${KEY}.serverHiddenHint`, { languages })
+  }
+  const address = props.server.base_url
   return address ? t(`${KEY}.serverHint`, { address, languages }) : t(`${KEY}.serverUnsetHint`)
 }
 

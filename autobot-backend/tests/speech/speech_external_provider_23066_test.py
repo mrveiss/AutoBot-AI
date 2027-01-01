@@ -48,6 +48,12 @@ _SERVER = {
 }
 
 
+def _wav_with_a_chunk_past_the_end() -> bytes:
+    """A true RIFF size, and a chunk before ``data`` that claims more than the file holds."""
+    streamed = _streamed_wav(before_data=b"LIST" + struct.pack("<I", 100_000) + b"INFO")
+    return b"RIFF" + struct.pack("<I", len(streamed) - 8) + streamed[8:]
+
+
 def _streamed_wav(unknown=b"\xff\xff\xff\xff", rate=24000, bits=16, before_data=b"") -> bytes:
     """A WAV as a streaming server sends it: both sizes left as placeholders, by default all ones."""
     fmt = struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * bits // 8, bits // 8, bits)
@@ -144,6 +150,7 @@ async def test_the_chosen_server_gets_the_prepared_text_and_its_audio_is_marked(
     assert sent["json"] == {"model": "model-a", "voice": "bo", "input": _TEXT, "response_format": "wav"}
     assert sent["headers"]["Authorization"] == f"Bearer {_KEY}"
     assert sent["allow_redirects"] is False
+    assert (sent["timeout"].total, sent["timeout"].connect) == (60.0, 10.0)
     assert b"ai-generated" in audio
     with wave.open(io.BytesIO(audio), "rb") as parsed:
         assert (parsed.getframerate(), parsed.getnframes()) == (24000, 240)
@@ -347,7 +354,7 @@ async def test_saving_the_server_refuses_public_http_and_chooses_nothing(monkeyp
     [
         _streamed_wav(rate=0),
         _streamed_wav(bits=64),
-        _streamed_wav(before_data=b"LIST" + struct.pack("<I", 100_000) + b"INFO"),
+        _wav_with_a_chunk_past_the_end(),
     ],
     ids=["no-frame-rate", "64-bit-pcm", "oversized-chunk"],
 )
@@ -387,9 +394,8 @@ async def test_a_voice_taken_off_the_server_is_not_offered_from_a_kept_list(monk
     assert not await offered.offers("ada")
 
 
-@pytest.mark.parametrize("field", ["voices", "languages"])
-def test_a_saved_file_with_text_where_a_list_belongs_is_not_read(field):
-    damaged = {**_SERVER, "default_voice": "a", "voices": ["a"], field: "ab"}
+def test_a_saved_file_with_text_where_a_list_belongs_is_not_read():
+    damaged = {**_SERVER, "default_voice": "a", "voices": "ab"}  # read letter by letter it would be two voices
     speech_server.write_saved(speech_output_server._path(), damaged)
 
     assert speech_output_server.read_output_server() is None

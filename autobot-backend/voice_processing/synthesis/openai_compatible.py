@@ -107,6 +107,13 @@ async def _read_answer(response: aiohttp.ClientResponse) -> bytes:
     return audio
 
 
+def _timeout() -> aiohttp.ClientTimeout:
+    """The limit of one request; connecting has its own, so a silent address leaves time for the next."""
+    return aiohttp.ClientTimeout(
+        total=env("AUTOBOT_TTS_SERVER_TIMEOUT_SECONDS"), connect=env("AUTOBOT_TTS_SERVER_CONNECT_TIMEOUT_SECONDS")
+    )
+
+
 async def _post(server: speech_output_server.SpeechOutputServer, body: dict, key: str | None) -> bytes:
     """One request through the shared client under the egress policy; no redirect is followed."""
 
@@ -115,7 +122,7 @@ async def _post(server: speech_output_server.SpeechOutputServer, body: dict, key
             "POST",
             url,
             json=body,
-            timeout=aiohttp.ClientTimeout(total=env("AUTOBOT_TTS_SERVER_TIMEOUT_SECONDS")),
+            timeout=_timeout(),
             guard_egress=EGRESS_POLICY,  # a server-chosen address: an administrator's setting
             **arguments,
         ) as response:

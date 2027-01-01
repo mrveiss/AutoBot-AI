@@ -52,7 +52,8 @@ describe('SpeechOutputChoice, the speech server', () => {
   it('says no server is set up to an account that may not see the server either', () => {
     const text = mountChoice(null, false).text()
 
-    expect(text).toContain(words.output.serverUnsetHint)
+    expect(text).toContain(words.output.serverUnsetHiddenHint)
+    expect(text).not.toContain(words.output.serverUnsetHint)
     expect(text).not.toContain('the speech server an administrator configured')
   })
 

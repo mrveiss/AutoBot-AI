@@ -419,6 +419,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_TTS_SERVER_CONNECT_TIMEOUT_SECONDS",
+        type=float,
+        default=10.0,
+        description=(
+            "Longest wait for a connection to one address of the OpenAI-compatible speech server, in s, before the "
+            "next is tried (#23066)."
+        ),
+        component="voice",
+        range=(1.0, 60.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TTS_SERVER_ANSWER_MAX_BYTES",
         type=int,
         default=32 * 2**20,
