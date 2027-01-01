@@ -48,11 +48,9 @@ const NUMERIC: { key: NumericKey; min: number; max?: number; step: number }[] = 
 const BOOLEANS: BooleanKey[] = ['require_user_confirmation', 'store_results_in_kb', 'filter_adult_content', 'anonymize_requests']
 const METHODS = ['basic', 'advanced', 'api_based'] as const
 const EDITABLE: EditableKey[] = [...NUMERIC.map((n) => n.key), ...BOOLEANS, 'preferred_method']
-// Saved by the backend but not yet read by the researcher.
-const NOT_ENFORCED = new Set<EditableKey>([
-  'anonymize_requests', 'filter_adult_content', 'store_results_in_kb', 'auto_research_threshold',
-  'daily_limit', 'quality_threshold', 'require_user_confirmation',
-])
+// Saved, but without effect today (#19225): nothing reads the threshold; the confirmation step has no caller; and
+// no research runs for a signed-in writer, so nothing is saved to the knowledge base.
+const NOT_ENFORCED = new Set<EditableKey>(['auto_research_threshold', 'require_user_confirmation', 'store_results_in_kb'])
 
 const loading = ref(false)
 const saving = ref(false)
@@ -303,6 +301,7 @@ onMounted(refreshAll)
     <!-- Settings form -->
     <form v-if="saved" class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-6 space-y-6" data-test="settings-form" @submit.prevent="save">
       <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.formTitle') }}</h2>
+      <p class="text-sm text-autobot-text-secondary" data-test="settings-scope">{{ $t('settings.admin.webResearchSettings.scope') }}</p>
 
       <div>
         <label for="wr-preferred_method" class="block text-sm font-medium text-autobot-text-primary">{{ $t('settings.admin.webResearchSettings.field_preferred_method') }}</label>
