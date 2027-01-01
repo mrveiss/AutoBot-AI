@@ -6,9 +6,6 @@
 
 Every lookup takes the authenticated caller and the chat the caller is in. A chat-scoped host resolves in
 its own chat and in no other, and its VNC password is read in the host's own scope (#22312).
-
-Who may see and use a host is decided by the route's gate, as before. The lookup takes the caller, and
-:func:`_visible_to` is the place for the owner rule of #19510.
 """
 
 from dataclasses import dataclass
@@ -50,11 +47,6 @@ async def host_viewer(request: Request, current_user: Dict = Depends(get_current
     return HostViewer(current_user, chat_id or None)
 
 
-def _visible_to(caller: Dict[str, Any] | None, entry: Dict[str, Any]) -> bool:
-    """Whether *caller* may see the host *entry*. The owner rule of #19510 goes here."""
-    return True
-
-
 def _chat_of(entry: Dict[str, Any]) -> str | None:
     """The chat a stored entry belongs to, or None for one that is not chat-scoped."""
     return entry.get("chat_id") if entry.get("scope") == ChatSecretScope.CHAT else None
@@ -86,7 +78,7 @@ def hosts_of(caller: Dict[str, Any] | None, chat_id: str | None = None) -> List[
         return [
             _as_host(entry)
             for entry in secrets_manager.list_secrets(chat_id=chat_id)
-            if entry.get("type") == SecretType.INFRASTRUCTURE_HOST.value and _visible_to(caller, entry)
+            if entry.get("type") == SecretType.INFRASTRUCTURE_HOST.value
         ]
     except Exception as exc:
         logger.error("Failed to load infrastructure host secrets: %s", describe_failure(exc))
