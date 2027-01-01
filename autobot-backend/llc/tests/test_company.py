@@ -57,6 +57,13 @@ def _make_org(
     return org
 
 
+def _found(*orgs: Organization) -> MagicMock:
+    """The result of the one query that reads a company tree or chain."""
+    result = MagicMock()
+    result.scalars.return_value = list(orgs)
+    return result
+
+
 def _make_service(session: AsyncMock | None = None) -> CompanyService:
     if session is None:
         session = AsyncMock()
@@ -286,7 +293,7 @@ class TestSubCompanyTree:
         org = _make_org(name="Root", llc_status="active")
         svc = _make_service()
         svc._get_or_404 = AsyncMock(return_value=org)
-        svc.list_children = AsyncMock(return_value=[])
+        svc.session.execute = AsyncMock(return_value=_found())
 
         tree = await svc.get_sub_company_tree(org.id)
 
@@ -300,9 +307,8 @@ class TestSubCompanyTree:
         child = _make_org(name="Child", llc_status="active", parent_org_id=root.id)
 
         svc = _make_service()
-        svc._get_or_404 = AsyncMock(side_effect=[root, child])
-        # list_children: first call returns [child], second call (child's children) returns []
-        svc.list_children = AsyncMock(side_effect=[[child], []])
+        svc._get_or_404 = AsyncMock(return_value=root)
+        svc.session.execute = AsyncMock(return_value=_found(child))  # the one read of everything below
 
         tree = await svc.get_sub_company_tree(root.id)
 
@@ -315,7 +321,7 @@ class TestAncestry:
     async def test_root_has_empty_ancestry(self):
         root = _make_org(name="Root")
         svc = _make_service()
-        svc._get_or_404 = AsyncMock(return_value=root)
+        svc.session.execute = AsyncMock(return_value=_found(root))
 
         ancestors = await svc.get_ancestry(root.id)
         assert ancestors == []
@@ -328,13 +334,7 @@ class TestAncestry:
 
         svc = _make_service()
 
-        async def get_or_404(uid: uuid.UUID):
-            for org in [grandparent, parent, child]:
-                if org.id == uid:
-                    return org
-            raise CompanyNotFoundError(f"{uid} not found")
-
-        svc._get_or_404 = get_or_404
+        svc.session.execute = AsyncMock(return_value=_found(child, grandparent, parent))
 
         ancestors = await svc.get_ancestry(child.id)
         assert [a.name for a in ancestors] == ["GP", "Parent"]
@@ -421,8 +421,9 @@ class TestTreeCycleGuard:
 
         svc = _make_service()
         svc._get_or_404 = AsyncMock(return_value=root)
-        # Simulate cycle: child's children returns root again
-        svc.list_children = AsyncMock(side_effect=[[child], [root]])
+        # Simulate cycle: root is also a child of its child
+        root.parent_org_id = child.id
+        svc.session.execute = AsyncMock(return_value=_found(child, root))
 
         with pytest.raises(CompanyCycleError):
             await svc.get_sub_company_tree(root.id)

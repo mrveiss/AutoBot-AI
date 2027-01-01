@@ -9,7 +9,6 @@ ancestry lookup, budget enforcement, and status lifecycle transitions
 (suspend / archive).
 """
 
-import asyncio
 import uuid
 from typing import List, Optional
 
@@ -31,6 +30,7 @@ from .company_audit import audit_company_created
 from .company_ceo import CompanyCEOService
 from .company_move_lock import CompanyCycleError, CompanyMoveLockMixin, deadlock_is_contention
 from .company_os.errors import CompanyOsError
+from .tree_walk import walk_down, walk_up
 
 logger = get_logger(__name__)
 
@@ -489,25 +489,29 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
     async def get_sub_company_tree(self, org_id: uuid.UUID) -> CompanyTreeNode:
         """Return the recursive sub-company tree rooted at org_id."""
         root = await self._get_or_404(org_id)
-        return await self._build_tree_node(root)
+        below = walk_down(Organization.id, Organization.parent_org_id, org_id)
+        # Children of a deleted company are read too, but the tree never reaches them.
+        parents = Organization.parent_org_id.in_(select(below.c.id))
+        stmt = select(Organization).where(parents, Organization.deleted_at.is_(None)).order_by(Organization.name)
+        children: dict[Optional[uuid.UUID], list[Organization]] = {}
+        for child in (await self.session.execute(stmt)).scalars():
+            children.setdefault(child.parent_org_id, []).append(child)
+        return self._build_tree_node(root, children)
 
     async def get_ancestry(self, org_id: uuid.UUID) -> List[Organization]:
         """Return the chain of ancestors from root down to org_id (exclusive)."""
-        org = await self._get_or_404(org_id)
+        above = walk_up(Organization.id, Organization.parent_org_id, org_id)
+        stmt = select(Organization).where(Organization.id.in_(select(above.c.id)), Organization.deleted_at.is_(None))
+        live = {row.id: row for row in (await self.session.execute(stmt)).scalars()}
         chain: List[Organization] = []
-        visited: set[uuid.UUID] = {org.id}
-
-        current_id = org.parent_org_id
-        while current_id is not None:
-            if current_id in visited:
-                break
-            parent = await self._get_or_404(current_id)
-            chain.append(parent)
-            visited.add(parent.id)
-            current_id = parent.parent_org_id
-
-        chain.reverse()
-        return chain
+        current_id: Optional[uuid.UUID] = org_id
+        while current_id is not None and current_id not in {c.id for c in chain}:
+            company = live.get(current_id)
+            if company is None:
+                raise CompanyNotFoundError(f"Company {current_id} not found")
+            chain.append(company)
+            current_id = company.parent_org_id
+        return chain[:0:-1]  # without org_id itself, root first
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -573,24 +577,20 @@ class CompanyService(CompanyMoveLockMixin, LLCServiceBase):
         result = await self.session.execute(stmt)
         return sum(row for row in result.scalars().all())
 
-    async def _build_tree_node(
+    def _build_tree_node(
         self,
         org: Organization,
-        visited: Optional[set[uuid.UUID]] = None,
+        children: dict[Optional[uuid.UUID], list[Organization]],
+        visited: frozenset[uuid.UUID] = frozenset(),
     ) -> CompanyTreeNode:
-        if visited is None:
-            visited = set()
         if org.id in visited:
             raise CompanyCycleError(f"Cycle detected in company tree at id={org.id}")
-        current_visited = visited | {org.id}
-        children_orgs = await self.list_children(org.id)
-        children_nodes = list(await asyncio.gather(*[self._build_tree_node(c, current_visited) for c in children_orgs]))
         return CompanyTreeNode(
             id=org.id,
             name=org.name,
             slug=org.slug,
             llc_status=LLCCompanyStatus(org.llc_status),
-            children=children_nodes,
+            children=[self._build_tree_node(c, children, visited | {org.id}) for c in children.get(org.id, [])],
         )
 
     async def _assert_no_cycle(self, target_id: uuid.UUID, new_parent_id: uuid.UUID) -> None:

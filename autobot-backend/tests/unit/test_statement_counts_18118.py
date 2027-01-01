@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -23,6 +24,7 @@ from llc.models.enums import WorkItemStatus, WorkItemType
 from llc.models.goal import LLCGoal
 from llc.models.work_item import LLCWorkItem
 from llc.services.backlog import BacklogService
+from llc.services.company import CompanyNotFoundError, CompanyService
 from llc.services.company_move_lock import CompanyCycleError, CompanyMoveLockMixin
 from llc.services.goal import GoalService
 from llc.services.template import _upsert_tags
@@ -165,6 +167,78 @@ async def test_kb_collections_of_a_company_chain_are_read_at_once(database) -> N
         assert len(collections) == rows
         counts.append(len(sent))
     assert counts[0] == counts[1]
+
+
+def _company(name: str, parent: Organization | None = None, **columns) -> Organization:
+    parent_id = parent.id if parent else None
+    return Organization(id=uuid.uuid4(), name=name, slug=uuid.uuid4().hex, parent_org_id=parent_id, **columns)
+
+
+def _names(node) -> list:
+    return [node.name, *[_names(child) for child in node.children]]
+
+
+@pytest.mark.asyncio
+async def test_sub_company_tree_is_read_at_once_without_deleted_branches(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in ROWS:
+        root = _company("root")
+        chain = [root]
+        for n in range(rows):
+            chain.append(_company(f"c{n}", chain[-1]))
+        gone = _company("gone", root, deleted_at=datetime.now(timezone.utc))
+        orphan = _company("orphan", gone)  # alive, but only reachable through a deleted company
+        early = _company("a-first", root)
+        await _store(maker, *chain, gone, orphan, early)
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                tree = await CompanyService(session=db).get_sub_company_tree(root.id)
+        assert [child.name for child in tree.children] == ["a-first", "c0"]
+        below = _names(tree.children[1])
+        assert "gone" not in str(_names(tree)) and "orphan" not in str(_names(tree))
+        assert str(below).count("'c") == rows
+        counts.append(len(sent))
+    assert counts[0] == counts[1]
+
+
+@pytest.mark.asyncio
+async def test_company_ancestry_is_read_at_once_root_first(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in ROWS:
+        ids = await _company_chain(maker, rows + 1)
+        async with maker() as db:
+            with count_statements(engine) as sent:
+                ancestors = await CompanyService(session=db).get_ancestry(ids[-1])
+        assert [company.id for company in ancestors] == ids[:-1]
+        counts.append(len(sent))
+    assert counts == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_company_ancestry_refuses_a_deleted_or_missing_company(database) -> None:
+    _, maker = database
+    ids = await _company_chain(maker, 3)
+    async with maker() as db:
+        (await db.get(Organization, ids[0])).deleted_at = datetime.now(timezone.utc)
+        await db.commit()
+        for asked, missing in ((ids[2], ids[0]), (ids[0], ids[0]), (uuid.UUID(int=0), uuid.UUID(int=0))):
+            with pytest.raises(CompanyNotFoundError, match=str(missing)):
+                await CompanyService(session=db).get_ancestry(asked)
+
+
+@pytest.mark.asyncio
+async def test_a_company_loop_ends_the_ancestry_and_fails_the_tree(database) -> None:
+    _, maker = database
+    ids = await _company_chain(maker, 3)
+    async with maker() as db:
+        (await db.get(Organization, ids[0])).parent_org_id = ids[-1]
+        await db.commit()
+        service = CompanyService(session=db)
+        assert [company.id for company in await service.get_ancestry(ids[-1])] == ids[:-1]
+        with pytest.raises(CompanyCycleError):
+            await service.get_sub_company_tree(ids[0])
 
 
 def _work_item(company_id: uuid.UUID) -> LLCWorkItem:
