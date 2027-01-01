@@ -27,6 +27,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 
@@ -35,7 +36,7 @@ class LLCRoleWorkflow(Base):
 
     __tablename__ = "llc_role_workflows"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
 
     # Carried on the attachment itself so every query pins scope without
     # depending on a join to llc_roles — a lost join condition cannot widen the

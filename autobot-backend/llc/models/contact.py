@@ -53,6 +53,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 
@@ -72,7 +73,7 @@ class LLCContact(Base):
     # ORM always supplies it explicitly — matches LLCSecret, and keeps this
     # model creatable against a plain SQLite test engine with no Postgres
     # function support.
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
     email: Mapped[Optional[str]] = mapped_column(sa.String(320), nullable=True)

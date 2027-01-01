@@ -19,13 +19,13 @@ the requested company_id before invoking service methods.
 
 import logging
 import os
-import uuid
 from typing import List, Optional
 
 from cryptography.fernet import Fernet
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ids import time_ordered_id
 from autobot_shared.legacy_secret_keys import derive_llc_company_fernet
 from autobot_shared.time_utils import now_utc
 from llc.models.secret import LLCSecret
@@ -117,7 +117,7 @@ class SecretService(LLCServiceBase):
 
         if existing is None:
             secret = LLCSecret(
-                id=uuid.uuid4(),
+                id=time_ordered_id(),
                 company_id=company_id,
                 name=name,
                 value=ciphertext,

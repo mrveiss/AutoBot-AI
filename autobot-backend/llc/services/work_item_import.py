@@ -18,6 +18,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ids import time_ordered_id
 from llc.models.enums import WorkItemStatus
 from llc.models.membership import LLCCompanyMembership
 from llc.models.sprint import LLCProject
@@ -316,7 +317,7 @@ def merge_report(
 
 async def create_project(session: AsyncSession, project: Dict[str, Any], company_id: uuid.UUID) -> uuid.UUID:
     """Insert one project for the import."""
-    new_id = uuid.uuid4()
+    new_id = time_ordered_id()
     session.add(
         LLCProject(
             id=new_id,

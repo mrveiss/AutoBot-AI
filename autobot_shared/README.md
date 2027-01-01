@@ -26,6 +26,22 @@ from autobot_shared.ssot_config import config
 | `logging_manager.py` | Centralized logging |
 | `error_boundaries.py` | Error handling |
 | `ssot_config.py` | SSOT configuration |
+| `ids.py` | Ids of stored rows (UUIDv7) |
+
+## Identifiers
+
+`time_ordered_id()` is the way to mint the id of a new stored row. It returns a
+UUIDv7 `uuid.UUID`, which sorts by creation time and fits the same column as a
+v4 id, so old rows are not rewritten.
+
+```python
+from autobot_shared.ids import time_ordered_id
+
+id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
+```
+
+Do not use it for a secret, a token or a link that grants access: the id shows
+when it was made and has fewer random bits than `uuid4`. Use `secrets` there.
 
 ## Local Testing
 

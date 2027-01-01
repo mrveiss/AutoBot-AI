@@ -92,6 +92,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from user_management.models.base import Base
 
 #: Matches ``LLCRoleAssignment.holder_type`` and ``LLCWorkItem.assignee_type``.
@@ -105,7 +106,7 @@ class LLCReportingLine(Base):
 
     __tablename__ = "llc_reporting_lines"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
 
     # Carried on the row so every query pins its scope without a join — a lost
     # join condition cannot then widen a result across companies. Both ends of

@@ -21,6 +21,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.ids import time_ordered_id
 from autobot_shared.store_authority import system_of_record
 from user_management.models.base import Base
 
@@ -33,7 +34,7 @@ _OPEN = sa.text("status <> 'converted'")
 class CompanyOsWorkflowPlan(Base):
     __tablename__ = "company_os_workflow_plans"
 
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=time_ordered_id)
     company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     plan_key: Mapped[str] = mapped_column(sa.String(64), nullable=False)
     revision: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=1, server_default="1")

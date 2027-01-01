@@ -25,6 +25,8 @@ from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.ids import time_ordered_id
+
 from ..models.activity import ActorType
 from ..models.contact import LLCContact
 from .base import LLCServiceBase
@@ -48,7 +50,7 @@ class ContactService(LLCServiceBase):
         actor: Optional[uuid.UUID] = None,
     ) -> LLCContact:
         contact = LLCContact(
-            id=uuid.uuid4(),
+            id=time_ordered_id(),
             company_id=company_id,
             full_name=full_name,
             email=email,
