@@ -683,7 +683,6 @@
 7|other|autobot-infrastructure/shared/scripts/logging/collect-application-logs.sh|/home/autobot
 1|other|autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py|"user"
 1|other|autobot-infrastructure/shared/scripts/monitoring_dashboard.py|30
-1|ssot|autobot-infrastructure/shared/scripts/network/network-health-monitor.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://frontend.autobot:5173/
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://redis.autobot:8002/
 1|ssot|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|:5173
@@ -704,7 +703,6 @@
 3|ssot|autobot-infrastructure/shared/scripts/utilities/browser_settings_utility.js|:8001
 1|ssot|autobot-infrastructure/shared/scripts/utilities/browser_settings_utility.js|deepseek-r1:14b
 1|other|autobot-infrastructure/shared/scripts/utilities/enable_npu_support.py|60
-2|ssot|autobot-infrastructure/shared/scripts/utilities/fix-vnc-desktop.sh|:6080
 2|ssot|autobot-infrastructure/shared/scripts/utilities/fix-vnc-wsl.sh|:6080
 1|ssot|autobot-infrastructure/shared/scripts/utilities/frontend_api_utility.js|:11434
 5|ssot|autobot-infrastructure/shared/scripts/utilities/frontend_api_utility.js|:8001
@@ -897,7 +895,6 @@
 2|other|autobot-slm-backend/ansible/playbooks/health-check.yml|"/var/lib/autobot/models
 2|other|autobot-slm-backend/ansible/playbooks/health-check.yml|30
 1|ssot|autobot-slm-backend/ansible/playbooks/health-check.yml|:8080
-2|ssot|autobot-slm-backend/ansible/playbooks/health-check.yml|:8081
 1|other|autobot-slm-backend/ansible/playbooks/pre-deployment-validation.yml|https://github.com
 1|other|autobot-slm-backend/ansible/playbooks/pre-flight-code-sync.yml|https://github.com/mrveiss/AutoBot-AI.git
 1|other|autobot-slm-backend/ansible/playbooks/provision-fleet-roles.yml|https://github.com/mrveiss/AutoBot-AI.git

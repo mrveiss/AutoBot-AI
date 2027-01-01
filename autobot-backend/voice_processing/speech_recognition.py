@@ -10,13 +10,17 @@ Extracted from voice_processing_system.py as part of Issue #381 god class refact
 """
 
 import asyncio
+import logging
 import time
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from autobot_shared.audio_params import STT_SAMPLE_RATE
+from autobot_shared.env_registry import env
 from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_constants import VoiceRecognitionConfig
 from constants.speech_constants import GOOGLE_WEB_SPEECH_URL
 from memory import TaskPriority  # canonical enum (#10626)
@@ -24,6 +28,13 @@ from task_execution_tracker import get_task_tracker
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 from voice_processing.models import AudioInput, SpeechRecognitionResult
 from voice_processing.providers import ProviderUnavailable, confirm_still_chosen
+from voice_processing.speech_audio import SpeechAudio
+from voice_processing.speech_detection import (
+    UNAVAILABLE,
+    SpeechDetection,
+    SpeechDetectionUnavailable,
+    detect_speech,
+)
 from voice_processing.types import SpeechQuality
 
 logger = get_logger(__name__)
@@ -65,6 +76,8 @@ class SpeechRecognitionEngine:
             import speech_recognition as sr
 
             self.recognizer = sr.Recognizer()
+            # Without it a call to the external recogniser waits for ever, on a thread of the shared pool (#16807).
+            self.recognizer.operation_timeout = env("AUTOBOT_STT_EXTERNAL_TIMEOUT_SECONDS")
 
             # Configure recognizer settings
             self.recognizer.energy_threshold = VoiceRecognitionConfig.ENERGY_THRESHOLD
@@ -92,14 +105,9 @@ class SpeechRecognitionEngine:
         All operations are independent and only read from audio_input.
         """
         if self.has_recognition:
-            return await asyncio.gather(
-                self._analyze_audio_quality(audio_input),
-                self._calculate_noise_level(audio_input),
-                self._perform_speech_recognition(audio_input, language),
-                self._detect_speech_segments(audio_input),
-            )
+            return await self._analyse_and_recognise(audio_input, language)
         # Run parallel operations without speech recognition
-        audio_quality, noise_level, speech_segments = await asyncio.gather(
+        audio_quality, noise_level, detection = await asyncio.gather(
             self._analyze_audio_quality(audio_input),
             self._calculate_noise_level(audio_input),
             self._detect_speech_segments(audio_input),
@@ -111,20 +119,36 @@ class SpeechRecognitionEngine:
             "alternatives": [],
             "language": "unknown",
         }
-        return audio_quality, noise_level, transcription_result, speech_segments
+        return audio_quality, noise_level, transcription_result, detection
+
+    async def _analyse_and_recognise(self, audio_input: AudioInput, language: str) -> list:
+        """Quality, noise, transcript and detection together, the last two over one decoding of the audio."""
+        audio = SpeechAudio(audio_input)
+        detection = asyncio.ensure_future(self._detect_speech_segments(audio_input, audio))
+        try:
+            return await asyncio.gather(
+                self._analyze_audio_quality(audio_input),
+                self._calculate_noise_level(audio_input),
+                self._perform_speech_recognition(audio_input, language, audio),
+                detection,
+            )
+        except BaseException:
+            detection.cancel()  # no result to time: a scan still queued must not hold the scanner for it
+            raise
 
     def _build_recognition_result(
         self,
         audio_input: AudioInput,
         transcription_result: Dict[str, Any],
-        speech_segments: List[Dict[str, Any]],
+        detection: SpeechDetection,
         audio_quality: Any,
         noise_level: float,
         processing_time: float,
     ) -> SpeechRecognitionResult:
         """Issue #665: Extracted from transcribe_audio to reduce function length.
 
-        Build the SpeechRecognitionResult from analysis outputs.
+        Build the SpeechRecognitionResult from analysis outputs. The metadata keeps audio that holds no speech
+        apart from audio that was not scanned, by choice or by failure (#16807).
         """
         return SpeechRecognitionResult(
             audio_id=audio_input.audio_id,
@@ -132,7 +156,7 @@ class SpeechRecognitionEngine:
             confidence=transcription_result["confidence"],
             language=transcription_result["language"],
             alternative_transcriptions=transcription_result["alternatives"],
-            speech_segments=speech_segments,
+            speech_segments=detection.segments,
             audio_quality=audio_quality,
             noise_level=noise_level,
             processing_time=processing_time,
@@ -140,6 +164,7 @@ class SpeechRecognitionEngine:
                 "original_metadata": audio_input.metadata,
                 "processing_timestamp": time.time(),
                 "engine": self.engine_name if self.has_recognition else "placeholder",
+                "speech_detection": detection.status,
             },
         )
 
@@ -153,9 +178,12 @@ class SpeechRecognitionEngine:
         anyone makes it measure what it is named after, the gate would invert
         and a quiet room would discard every transcript.
         """
-        if not isinstance(audio_input.audio_data, np.ndarray):
+        samples = audio_input.audio_data
+        if not isinstance(samples, np.ndarray):
             return None
-        return peak_window_rms(audio_input.audio_data, audio_input.sample_rate)
+        if samples.ndim == 2:  # one column per channel: measured as the recognisers hear it, mixed to mono
+            samples = samples.mean(axis=1)
+        return peak_window_rms(samples, audio_input.sample_rate)
 
     def _discard_silence_artifacts(
         self, transcription_result: Dict[str, Any], audio_input: AudioInput
@@ -219,7 +247,7 @@ class SpeechRecognitionEngine:
                     audio_quality,
                     noise_level,
                     transcription_result,
-                    speech_segments,
+                    detection,
                 ) = await self._run_parallel_analysis(audio_input, language)
                 transcription_result = self._discard_silence_artifacts(transcription_result, audio_input)
                 processing_time = time.time() - start_time
@@ -227,7 +255,7 @@ class SpeechRecognitionEngine:
                 result = self._build_recognition_result(
                     audio_input,
                     transcription_result,
-                    speech_segments,
+                    detection,
                     audio_quality,
                     noise_level,
                     processing_time,
@@ -347,18 +375,26 @@ class SpeechRecognitionEngine:
         """Local Sphinx; Google first only with ``use_google`` and when the egress policy allows it (#18229).
 
         Owner rulings of 2026-10-30/31: audio leaves only when the user explicitly chose an external provider.
+        Both recognisers block until they have an answer, so they run in a thread (#16807).
         """
         if not self.use_google:
-            return self._try_sphinx_recognition(audio_data, required=True)
+            return await asyncio.to_thread(self._try_sphinx_recognition, audio_data, required=True)
         try:
             await assert_egress_policy(GOOGLE_WEB_SPEECH_URL)
         except EgressBlockedError as exc:
             logger.warning("Google recognition refused by the egress policy: %s", exc)
-            return self._try_sphinx_recognition(audio_data, required=True)
-        await asyncio.to_thread(confirm_still_chosen, "Generic")  # after every wait, right before the send
-        return self._try_google_recognition(audio_data, language) or self._try_sphinx_recognition(audio_data)
+            return await asyncio.to_thread(self._try_sphinx_recognition, audio_data, required=True)
+        heard = await asyncio.to_thread(self._send_to_google, audio_data, language)
+        return heard or await asyncio.to_thread(self._try_sphinx_recognition, audio_data)
 
-    async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
+    def _send_to_google(self, audio_data, language: str) -> List[Dict[str, Any]]:
+        """The choice check and the send in one thread job: nothing can queue between them (#16807). BLOCKING."""
+        confirm_still_chosen("Generic")  # after every wait, right before the send
+        return self._try_google_recognition(audio_data, language)
+
+    async def _perform_speech_recognition(
+        self, audio_input: AudioInput, language: str = "en", audio: Optional[SpeechAudio] = None
+    ) -> Dict[str, Any]:
         """Perform actual speech recognition (#1329: language passthrough).
 
         Returns the empty result ONLY when the recognizers ran and heard nothing. A missing
@@ -374,7 +410,8 @@ class SpeechRecognitionEngine:
         if self.recognizer is None:
             raise ProviderUnavailable("SpeechRecognition library not available")
 
-        audio_data = self._convert_to_audio_data(audio_input)
+        samples = await (audio or SpeechAudio(audio_input)).samples()
+        audio_data = self._convert_to_audio_data(samples)
         transcription_results = await self._recognize_audio(audio_data, language)
         if not transcription_results:
             return empty_result
@@ -387,43 +424,27 @@ class SpeechRecognitionEngine:
             "language": language,
         }
 
-    def _convert_to_audio_data(self, audio_input: AudioInput):
-        """Convert audio input to speech_recognition AudioData format"""
+    def _convert_to_audio_data(self, samples: np.ndarray):
+        """Mono *samples* at ``STT_SAMPLE_RATE`` as speech_recognition ``AudioData``: 16-bit PCM."""
+        import speech_recognition as sr
+
+        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        return sr.AudioData(pcm, STT_SAMPLE_RATE, 2)
+
+    async def _detect_speech_segments(
+        self, audio_input: AudioInput, audio: Optional[SpeechAudio] = None
+    ) -> SpeechDetection:
+        """Where the speech is (Silero VAD, #16807).
+
+        Segments only time the transcript, so a failure here is logged and never discards the words.
+        """
         try:
-            import speech_recognition as sr
-
-            if isinstance(audio_input.audio_data, bytes):
-                # Convert bytes to AudioData
-                audio_data = sr.AudioData(audio_input.audio_data, audio_input.sample_rate, 2)  # 16-bit samples
-            elif isinstance(audio_input.audio_data, np.ndarray):
-                # Convert numpy array to bytes
-                audio_bytes = (audio_input.audio_data * 32767).astype(np.int16).tobytes()
-                audio_data = sr.AudioData(audio_bytes, audio_input.sample_rate, 2)
-            else:
-                raise ValueError(f"Unsupported audio data type: {type(audio_input.audio_data)}")
-
-            return audio_data
-
-        except Exception as e:
-            logger.error("Audio conversion failed: %s", e)
-            raise
-
-    async def _detect_speech_segments(self, audio_input: AudioInput) -> List[Dict[str, Any]]:
-        """Detect speech segments in audio for timing information"""
-        try:
-            # Simple speech segment detection
-            # In a real implementation, this would use VAD (Voice Activity Detection)
-            segments = [
-                {
-                    "start_time": 0.0,
-                    "end_time": audio_input.duration,
-                    "confidence": 0.8,
-                    "type": "speech",
-                }
-            ]
-
-            return segments
-
-        except Exception as e:
-            logger.debug("Speech segmentation failed: %s", e)
-            return []
+            return await detect_speech(audio_input, audio)
+        except SpeechDetectionUnavailable as e:
+            # Once per process: every later request would say the same (#16807).
+            log_once(logger, logging.WARNING, "no-detection", "%s; not repeated by this process", e, exc_info=True)
+        except asyncio.TimeoutError:
+            logger.warning("Speech detection did not answer in time (audio_id=%s)", audio_input.audio_id)
+        except Exception:  # the model runtime raises its own exception types
+            logger.warning("Speech detection failed (audio_id=%s)", audio_input.audio_id, exc_info=True)
+        return SpeechDetection(UNAVAILABLE)

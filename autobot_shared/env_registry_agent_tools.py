@@ -566,3 +566,32 @@ register_env_var(
         component="agent_tools",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ROBOTS_MAX_BYTES",
+        type=int,
+        default=500 * 1024,
+        range=(500 * 1024, None),
+        description=(
+            "Bytes of a site's robots.txt that are parsed, for web fetch and content reach "
+            "(autobot_shared/robots_text.py, #24260). The rest of a longer file is ignored. "
+            "Minimum 512000, the 500 KiB that RFC 9309 asks for."
+        ),
+        component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SITEMAP_MAX_BYTES",
+        type=int,
+        default=50 * 1024 * 1024,
+        range=(1024, None),
+        description=(
+            "Largest sitemap the site mapper reads (web_fetch/site_mapper.py, #24260); a longer one is skipped, "
+            "since cut XML cannot be parsed. The default is the sitemap protocol's 50 MB. Minimum 1024."
+        ),
+        component="web_research",
+    )
+)
