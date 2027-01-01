@@ -80,7 +80,7 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
         </span>
         <span
           v-if="!voice.builtin && !voice.consent"
-          class="voice-badge bg-[var(--color-warning-bg)] text-[var(--color-warning)]"
+          class="voice-badge bg-[var(--color-warning-bg)] text-autobot-warning"
         >
           {{ $t('voice.consent.notRecorded') }}
         </span>
@@ -397,7 +397,7 @@ async function handleDelete(voiceId: string, name: string) {
 
 .voice-badge.custom {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .delete-btn {

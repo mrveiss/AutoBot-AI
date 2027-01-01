@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, Iterator, List, Set, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.path_validator import CODE_SOURCES_DIR_NAME
 from autobot_shared.security.safe_open import open_under_root, read_text_under_root
 from autobot_shared.testfile_names import is_test_filename
 from utils.file_categorization import ALL_CODE_EXTENSIONS, PYTHON_EXTENSIONS, SKIP_DIRS
@@ -232,13 +233,14 @@ def discover_files(
     path separator raises ``ValueError``). Excluded directory names (default
     ``ANALYSIS_EXCLUDE_DIRS``) are matched **below** the root only, and are never
     descended into. A symlinked leaf that resolves outside the root, or into an
-    excluded directory, is dropped (#13602 tier 2/3).
+    excluded directory, is dropped (#13602 tier 2/3). The managed source checkouts below the root are left out
+    whatever *exclude_dirs* names (#12358).
     """
     names = list(patterns)
     bad = [p for p in names if "/" in p or "\\" in p]
     if bad:
         raise ValueError(f"discover_files takes file-name globs only (no path separators): {bad}")
-    excluded = set(ANALYSIS_EXCLUDE_DIRS if exclude_dirs is None else exclude_dirs)
+    excluded = set(ANALYSIS_EXCLUDE_DIRS if exclude_dirs is None else exclude_dirs) | {CODE_SOURCES_DIR_NAME}
     return sorted(_walk_matches(Path(directory), names, excluded))
 
 

@@ -12,6 +12,7 @@ and the lock is released in between. Stretches that yield no text are reported, 
 
 import asyncio
 import os
+import sys
 import threading
 import wave
 from dataclasses import dataclass
@@ -67,12 +68,22 @@ def _clock(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
+def piece_seconds() -> float:
+    """The longest piece really used: the piece length, never over what may be decoded whole (#24185)."""
+    return min(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS")), float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS")))
+
+
+def _windows(seconds: float, window_seconds: float) -> int:
+    """Whole windows that fit in *seconds*, at least one."""
+    return max(1, int(min(seconds / window_seconds + 1e-9, sys.maxsize)))  # a limit may be set to "inf"
+
+
 def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
     """``(first, last)`` window indexes of each piece, cut at the quietest window before each boundary.
 
     The search covers at most half a piece, so a wide setting cannot shrink pieces to single windows.
     """
-    size = max(1, round(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS")) / energy.window_seconds))
+    size = _windows(piece_seconds(), energy.window_seconds)
     search = round(float(env("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS")) / energy.window_seconds)
     search = min(max(1, search), size // 2)
     pieces, first, total = [], 0, len(energy.levels)
@@ -83,12 +94,14 @@ def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
         first = cut
     if total > first:
         pieces.append((first, total))
-    return _merge_short_tail(pieces, min(round(_MIN_TAIL_SECONDS / energy.window_seconds), size // 2))
+    longest = _windows(float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS")), energy.window_seconds)
+    shortest = min(round(_MIN_TAIL_SECONDS / energy.window_seconds), size // 2)
+    return _merge_short_tail(pieces, shortest, longest)
 
 
-def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int) -> list[tuple[int, int]]:
-    """*pieces*, with a final one under *shortest* windows joined to its predecessor."""
-    if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < shortest:
+def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int, longest: int) -> list[tuple[int, int]]:
+    """*pieces*, with a final one under *shortest* windows joined to its predecessor, up to *longest* together."""
+    if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < shortest and pieces[-1][1] - pieces[-2][0] <= longest:
         return pieces[:-2] + [(pieces[-2][0], pieces[-1][1])]
     return pieces
 
@@ -252,7 +265,7 @@ async def transcribe_long_recording(
         energy,
         language=language,
         model_language=model_language,
-        piece_timeout=pipeline.inference_budget_seconds(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+        piece_timeout=pipeline.inference_budget_seconds(piece_seconds()),
         keep=lambda text, rms: "" if is_silence_hallucination(text, language or None, rms=rms) else text,
     )
     if transcript is None:

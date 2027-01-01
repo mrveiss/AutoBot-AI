@@ -75,7 +75,7 @@ const sizeClass = computed(() => `status-${props.size}`)
 /* Variants */
 .status-success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-error {
@@ -85,12 +85,12 @@ const sizeClass = computed(() => `status-${props.size}`)
 
 .status-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .status-primary {

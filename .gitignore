@@ -534,6 +534,7 @@ docs/.obsidian/core-plugins.json
 
 # Claims audit generated output
 .claude/skills/claims-audit/extracted-claims.json
+.claude/skills/claims-audit/claims-review.json
 .superpowers/
 
 # .paperclip/ holds a generated per-machine config ("$meta.source": "configure").

@@ -147,6 +147,22 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
     expect(mockShowToast).toHaveBeenCalledTimes(1)
     expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining(notice), 'warning')
   })
+
+  it('speak() does not report missing voices when the body of a 404 cannot be read', async () => {
+    voicesRef.value = [{ id: 'v1' }]
+    ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: () => Promise.reject(new TypeError('network error')),
+    })
+
+    const { speak } = useVoiceOutput()
+    await speak('hello', true)
+
+    // Not the no-voices text; but never silence either (#24149).
+    expect(mockShowToast).toHaveBeenCalledTimes(1)
+    expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
+  })
 })
 
 // #11802: per-sentence streaming fires several speak() calls at once. Each

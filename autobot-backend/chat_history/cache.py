@@ -19,6 +19,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from chat_history.conversation_tombstone import run_unless_deleted_sync
 from chat_history.file_io import run_in_chat_io_executor
+from chat_history.manager_interface import ChatManagerInterface
 from constants.ttl_constants import TTL_24_HOURS
 
 logger = get_logger(__name__)
@@ -102,12 +103,11 @@ def _resolve_chat_recent_max_entries() -> int:
 _CHAT_RECENT_MAX_ENTRIES = _resolve_chat_recent_max_entries()
 
 
-class CacheMixin:
+class CacheMixin(ChatManagerInterface):
     """
     Mixin providing Redis caching operations for chat sessions.
 
-    Requires base class to have:
-    - self.redis_client: Redis client or None
+    What it uses from the other parts is declared in ``ChatManagerInterface``.
     """
 
     async def _async_cache_session(self, cache_key: str, chat_data: Dict[str, Any]):

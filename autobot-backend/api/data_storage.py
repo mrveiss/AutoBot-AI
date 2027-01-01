@@ -49,6 +49,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.security.path_http import require_contained_relative_path
+from autobot_shared.security.path_validator import enters_code_sources
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir
 from chat_history.file_io import is_session_lock_file
 from chat_history.legacy_transcripts import legacy_transcript_file
@@ -76,11 +77,12 @@ def _safe_data_path(user_segment: str) -> Path:
 
 def format_size(size_bytes: int) -> str:
     """Format bytes to human readable size."""
+    size = float(size_bytes)
     for unit in ["B", "KB", "MB", "GB", "TB"]:
-        if abs(size_bytes) < 1024.0:
-            return f"{size_bytes:.1f} {unit}"
-        size_bytes /= 1024.0
-    return f"{size_bytes:.1f} PB"
+        if abs(size) < 1024.0:
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} PB"
 
 
 def get_dir_size(path: Path) -> tuple[int, int]:
@@ -183,7 +185,7 @@ def get_database_files() -> list[dict]:
     operation="get_storage_stats",
     error_code_prefix="DATA_STORAGE",
 )
-async def get_storage_stats():
+async def get_storage_stats(_: None = Depends(check_admin_permission)):
     """Get comprehensive storage statistics."""
     try:
         categories = get_storage_categories()
@@ -219,7 +221,7 @@ async def get_storage_stats():
     operation="get_database_files_endpoint",
     error_code_prefix="DATA_STORAGE",
 )
-async def get_database_files_endpoint():
+async def get_database_files_endpoint(_: None = Depends(check_admin_permission)):
     """Get information about database files in the data directory."""
     try:
         db_files = get_database_files()
@@ -237,6 +239,27 @@ async def get_database_files_endpoint():
         raise_server_error("STORAGE_0002", "Error getting database files")
 
 
+def _category_entries(dir_path: Path, limit: int) -> list[dict]:
+    """The newest *limit* entries of *dir_path*; the source checkouts are never named (#12358)."""
+    listed = (item for item in dir_path.iterdir() if not enters_code_sources(item, DATA_DIR))
+    files = []
+    for item in sorted(listed, key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
+        try:
+            stat = item.stat()
+            files.append(
+                {
+                    "name": item.name,
+                    "is_dir": item.is_dir(),
+                    "size_bytes": stat.st_size if item.is_file() else 0,
+                    "size_human": (format_size(stat.st_size) if item.is_file() else "-"),
+                    "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+                }
+            )
+        except (OSError, PermissionError):
+            pass
+    return files
+
+
 @router.get("/category/{category_path}", response_model=DataStorageCategoryDetailResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -246,32 +269,19 @@ async def get_database_files_endpoint():
 async def get_category_details(
     category_path: str,
     limit: int = Query(default=100, le=1000),
+    _: None = Depends(check_admin_permission),
 ):
     """Get detailed information about a specific storage category."""
     try:
         dir_path = _safe_data_path(category_path)
 
-        if not dir_path.exists():
+        if enters_code_sources(dir_path, DATA_DIR) or not dir_path.exists():
             raise HTTPException(status_code=404, detail=f"Category not found: {category_path}")
 
         if not dir_path.is_dir():
             raise HTTPException(status_code=400, detail=f"Not a directory: {category_path}")
 
-        files = []
-        for item in sorted(dir_path.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)[:limit]:
-            try:
-                stat = item.stat()
-                files.append(
-                    {
-                        "name": item.name,
-                        "is_dir": item.is_dir(),
-                        "size_bytes": stat.st_size if item.is_file() else 0,
-                        "size_human": (format_size(stat.st_size) if item.is_file() else "-"),
-                        "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                    }
-                )
-            except (OSError, PermissionError):
-                pass
+        files = _category_entries(dir_path, limit)
 
         total_size, file_count = get_dir_size(dir_path)
 
@@ -494,7 +504,7 @@ async def delete_conversation(
     operation="get_conversations_summary",
     error_code_prefix="DATA_STORAGE",
 )
-async def get_conversations_summary():
+async def get_conversations_summary(_: None = Depends(check_admin_permission)):
     """Get summary of stored conversations."""
     try:
         transcripts_dir = legacy_conversation_transcripts_dir()

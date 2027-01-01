@@ -565,27 +565,6 @@
     vars:
       internal_api_key_render: "{{ (internal_api_key_by_file | default({})).get(autobot_backend_env_file, internal_api_key_resolved | default(autobot_internal_api_key)) }}"  # #20750: the file keeps its key
 
-  # Issue #2953: Write deployment.mode into config/config.yaml so the backend
-  # config loader can read it without relying on env alone.
-  - name: "Backend | Ensure config directory exists"
-    ansible.builtin.file:
-      path: "{{ backend_code_dir }}/config"
-      state: directory
-      mode: "0755"
-      owner: "{{ backend_user }}"
-      group: "{{ backend_group }}"
-    tags: ['backend', 'config']
-
-  - name: "Backend | Write deployment section to config/config.yaml (#2953)"
-    ansible.builtin.template:
-      src: config.yaml.j2
-      dest: "{{ backend_code_dir }}/config/config.yaml"
-      mode: "0644"
-      owner: "{{ backend_user }}"
-      group: "{{ backend_group }}"
-      force: false  # Never overwrite an existing config.yaml — it may have user customisations
-    tags: ['backend', 'config']
-
   # ============================================================
   # Backend-specific system dependencies (Python 3.14 now in shared Phase 0)
   # ============================================================
@@ -697,6 +676,7 @@
         - "--exclude=*.egg-info"
         - "--exclude=.git"
         - "--exclude=venv"
+        - "--exclude=/config/config.yaml"  # #23815: a host's copy is never overwritten
     notify:
       - restart backend
       - restart celery
@@ -773,6 +753,7 @@
         - "--chmod=o-w"  # #19503
         - "--exclude=__pycache__"
         - "--exclude=*.pyc"
+        - "--exclude=/config.yaml"  # #23815: a host's copy is never overwritten
     notify: restart backend
     tags: ['backend', 'deploy']
 
@@ -1098,6 +1079,27 @@
       PIP_USE_DEPRECATED: "legacy-resolver"  # Issue #858: Handle complex OpenTelemetry+ChromaDB dependency graph
     timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
     register: pip_install_result
+
+  # #23815: after the venv, which the script runs in. The move comes before the template, so an
+  # operator's values are not shadowed by a freshly written file.
+  - name: "Backend | Move config.yaml values to the config home (#23815)"
+    ansible.builtin.include_tasks:
+      file: config_adopt.yml
+      apply:
+        tags: ['backend', 'config']
+    tags: ['backend', 'config']
+
+  - name: "Backend | Write config.yaml when the config home has none (#2953, #23815)"
+    ansible.builtin.template:
+      src: config.yaml.j2
+      dest: "{{ backend_config_home }}/config.yaml"
+      mode: "0644"
+      owner: "{{ backend_user }}"
+      group: "{{ backend_group }}"
+      force: false  # never over an existing file: it holds what the operator and the backend saved
+    # After a move that failed, a freshly written file would win over the operator's values next time.
+    when: not (_backend_config_adopted.stdout | default('') is match('NOT moved'))
+    tags: ['backend', 'config']
 
   # #23661: optional media libraries, on their own step so they never gate the deploy. Same generate-on-the-
   # controller path as the manifest above (#17242).

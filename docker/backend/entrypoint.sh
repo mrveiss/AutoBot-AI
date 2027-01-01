@@ -38,8 +38,20 @@ run_migrations || {
 }
 echo "Migrations complete."
 
-# #19869, #19738: the pinned code-embedding model, and the speech-to-text model where recognition on this host is
-# chosen (#24187), into the cache volume (HF_HOME). In the background, and never fatal: both are optional at runtime, so a slow link or a host with no
+# #23815: a worker list from the build context, copied only while the config volume has none.
+if [ -f /app/npu_workers.seed.yaml ] && [ ! -e /app/config/npu_workers.yaml ]; then
+    seed_part=$(mktemp /app/config/.npu_workers.XXXXXX)
+    cp /app/npu_workers.seed.yaml "$seed_part"
+    chmod 644 "$seed_part"
+    # In one step and never over a list that another container wrote meanwhile.
+    ln "$seed_part" /app/config/npu_workers.yaml || [ -e /app/config/npu_workers.yaml ] ||
+        echo "WARNING: the NPU worker list could not be put on the config volume" >&2
+    rm -f "$seed_part"
+fi
+
+# #19869, #19738: the pinned code-embedding model, and the speech-to-text model where recognition on this host
+# is chosen (#24187), into the cache volume (HF_HOME).
+# In the background, and never fatal: both are optional at runtime, so a slow link or a host with no
 # internet must not hold up or stop the backend. AUTOBOT_PREFETCH_MODELS=false skips it.
 case "${AUTOBOT_PREFETCH_MODELS:-true}" in
     false | False | FALSE | 0 | no | off) echo "Model pre-fetch skipped (AUTOBOT_PREFETCH_MODELS=${AUTOBOT_PREFETCH_MODELS})" ;;

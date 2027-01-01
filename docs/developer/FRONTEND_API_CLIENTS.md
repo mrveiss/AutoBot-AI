@@ -25,6 +25,10 @@ const res = await apiClient.callRaw('post', '/api/chat/stream', { body })
 - `call` sends a GET through `get()` (retry) and every other method once. Use `rawRequest`/`callRaw` for streams
   and blobs. An endpoint the contract lacks is a backend gap: add the route and `response_model`, regenerate
   the types, then call it; do not fall back to a string path.
+- Before a raw `Response` body is read as a file, pass it through `requireOk` (`@autobot/ui`): it throws the client's
+  `HttpError` for a refusal, which would otherwise be saved or shown as the file (#24278).
+- `onUploadProgress` (any verb with a body) sends over XHR, because `fetch` cannot report an upload; sign-in, 401
+  policy and errors are unchanged, and without its own `timeout` the request has the upload time limit (#24279).
 - The domain clients are being dissolved into this call (#12363). Slice 4 retired `AdvancedControlApiClient`, `FeatureFlagsApiClient` and `VisionMultimodalApiClient`: their calls live in `composables/useAdvancedControl.ts`, `useFeatureFlagsApi.ts` and `useVisionApi.ts`. Do not add endpoints to the clients that remain.
 
 ## Roles

@@ -23,6 +23,9 @@ class ManifestContract(Protocol):
     ``kind="extension"`` is the stored value of a *hook middleware* (an in-process ``Extension`` hook
     class), kept for existing manifests. It is not the "extension" package level of
     ``docs/architecture/PLATFORM_MODEL.md`` (#23840).
+
+    A package states its level in ``PluginManifest.level``, never in ``kind``: a new module, extension or plugin
+    has ``kind="plugin"`` (#23843).
     """
 
     name: str

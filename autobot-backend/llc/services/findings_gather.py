@@ -101,10 +101,12 @@ async def gather_findings(project, min_severity: str, session) -> list[dict]:
 
 
 async def _get_source(code_source_id: str):
-    """Lazy-import get_source and call it."""
+    """Lazy-import get_source and call it; a record that holds another source's checkout is no source (#12358)."""
+    from api.codebase_analytics.source_paths import holds_foreign_clone  # noqa: PLC0415
     from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
 
-    return await get_source(code_source_id)
+    source = await get_source(code_source_id)
+    return None if source is not None and holds_foreign_clone(source) else source
 
 
 async def _fetch_all_problems(source_id: str, source_root: Path) -> list[dict]:

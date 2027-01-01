@@ -186,6 +186,9 @@
       "deletedWithFactsRemoved": "Chats {count} eliminados y hechos asociados eliminados",
       "deletedWithFactsPreserved": "Chats {count} eliminados (datos conservados en la base de conocimientos)",
       "deletedSuccess": "Chats {count} eliminados",
+      "filesKept": "El chat no se eliminó porque algunos archivos no se pudieron mover. Si volver a intentarlo no sirve, elija otra carpeta u otra opción.",
+      "filesNotMoved": "No movidos: {files}.",
+      "filesCopiedKept": "Copiados, pero el original permanece: {files}.",
       "deleteFailed": "No se pudieron eliminar algunos chats",
       "sharedSuccess": "Chat compartido exitosamente",
       "showFallbackChip": "Mostrar insignia de reserva"

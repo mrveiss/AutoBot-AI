@@ -12,7 +12,7 @@
 import { LOG_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, createLogger, createDateFormatter } from '@autobot/ui'
+import { PollingPausedAlert, createLogger, createDateFormatter, ownValue } from '@autobot/ui'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useSlmApi } from '@/composables/useSlmApi'
 import ApplicationLogs from '@/components/monitoring/ApplicationLogs.vue'
@@ -118,7 +118,7 @@ async function fetchLogs(): Promise<boolean> {
     const data = await getMonitoringLogs({ per_page: 200 })
     logs.value = (data.logs ?? []).map(entry => ({
       timestamp: entry.timestamp,
-      level: severityToLevel[entry.severity] ?? 'info',
+      level: ownValue(severityToLevel, entry.severity, 'info'),
       source: entry.hostname || entry.event_type,
       message: entry.message,
       event_id: entry.event_id,
@@ -174,7 +174,7 @@ onMounted(() => {
           :class="[
             'px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2',
             isAutoRefresh
-              ? 'bg-autobot-success-bg text-autobot-success-hover'
+              ? 'bg-autobot-success-bg text-autobot-success'
               : 'bg-autobot-bg-tertiary text-autobot-text-secondary hover:bg-autobot-bg-active'
           ]"
         >

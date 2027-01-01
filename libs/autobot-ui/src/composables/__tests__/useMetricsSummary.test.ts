@@ -47,6 +47,13 @@ describe('useMetricsSummary', () => {
     expect([s.gpuUsage.value, s.npuUsage.value]).toEqual([0, 0])
   })
 
+  it.each([true, null])('knows no usage of an NPU without a figure (available: %s)', (available) => {
+    const src = sources()
+    const s = useMetricsSummary(src)
+    src.npuDetails.value = { available, utilization_percent: null, acceleration_ratio: null, inference_count: null }
+    expect(s.npuUsage.value).toBeNull()
+  })
+
   it('treats a missing system_metrics block as zeros', () => {
     const src = sources()
     const s = useMetricsSummary(src)

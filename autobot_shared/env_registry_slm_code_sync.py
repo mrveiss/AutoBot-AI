@@ -53,7 +53,8 @@ register_env_var(
         description=(
             "Timeout, in seconds, for the interpreter-provisioning playbook run during a drift "
             "resolve. Raising it tolerates a slow install; lowering it fails a stuck one sooner. "
-            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056)."
+            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056). "
+            "The sudoers grant for the playbook covers values from 120 to 10000 (#23744)."
         ),
         component="slm",
     )
@@ -117,5 +118,32 @@ register_env_var(
         description="An agent code package handed out more recently than this is never removed (#15334).",
         component="slm",
         range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYNC_COPY_WAIT_S",
+        type=int,
+        default=900,
+        description=(
+            "Seconds, at least 1, a restore or a service restart waits for a file copy that is still writing the "
+            "same directory. A copy still running then is stopped, and the step log says so "
+            "(autobot-slm-backend/api/_tree_copies.py, #23746)."
+        ),
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYNC_COPY_STALL_S",
+        type=int,
+        default=120,
+        description=(
+            "Seconds, at least 1, without any data after which a file copy from another machine ends by itself; "
+            "also the limit for making its connection (autobot-slm-backend/api/_tree_copies.py, #23746)."
+        ),
+        component="slm",
     )
 )

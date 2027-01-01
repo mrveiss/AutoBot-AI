@@ -400,7 +400,7 @@ async function handleSubmit(): Promise<void> {
 .result-header h5 {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  color: var(--color-success);
+  color: var(--ok-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);

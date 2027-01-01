@@ -126,10 +126,15 @@ async def test_a_failing_hook_leaves_the_approval_pending(session_factory) -> No
 async def test_sprint_close_approval_runs_the_close_flow(session_factory) -> None:  # noqa: ANN001
     sprint_id = uuid.uuid4()
     aid = await _request(session_factory, ApprovalType.SPRINT_CLOSE, {"sprint_id": str(sprint_id)})
-    with patch("llc.services.sprint_autoclose.SprintAutoCloseService.execute_close", new_callable=AsyncMock) as close:
+    service = "llc.services.sprint_autoclose.SprintAutoCloseService"
+    with (
+        patch(f"{service}.execute_close", new_callable=AsyncMock) as close,
+        patch(f"{service}.schedule_closed_sprint_summary") as summarise,  # after the commit; its own tests cover it
+    ):
         await _decide(session_factory, aid, ApprovalStatus.APPROVED)
     close.assert_awaited_once()
     assert close.call_args.kwargs == {"sprint_id": sprint_id, "approval_id": aid, "decided_by": _BOARD}
+    summarise.assert_called_once_with(sprint_id)
 
 
 @pytest.mark.asyncio

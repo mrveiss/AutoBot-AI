@@ -4,7 +4,7 @@
  * The three export formats of the Manage bulk toolbar (#747): JSON, Markdown and CSV of the
  * selected documents. Pure text builders; the download itself is the kit's `saveTextFile`.
  */
-import { saveTextFile } from '@autobot/ui'
+import { saveTextFile, ownValue } from '@autobot/ui'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
 import { formatDate, formatDateTime, isoDateStamp } from '@/utils/formatHelpers'
 
@@ -67,6 +67,6 @@ const FORMATS: Record<ExportFormat, { build: (e: KnowledgeDocument[]) => string;
 }
 
 export function exportEntries(entries: KnowledgeDocument[], format: ExportFormat): void {
-  const { build, mime, ext } = FORMATS[format] ?? FORMATS.json
+  const { build, mime, ext } = ownValue(FORMATS, format, FORMATS.json)
   saveTextFile(build(entries), `knowledge-export-${isoDateStamp()}.${ext}`, mime)
 }

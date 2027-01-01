@@ -616,7 +616,7 @@ function getHealthGrade(score: number): string {
 }
 
 .score-card.security-card .score-header > .icon { color: var(--alert-text); }
-.score-card.performance-card .score-header > .icon { color: var(--color-warning); }
+.score-card.performance-card .score-header > .icon { color: var(--warn-fg); }
 .score-card.redis-card .score-header > .icon { color: var(--chart-green); }
 .score-card.health-card .score-header > .icon { color: var(--alert-text); }
 .score-card.quality-card .score-header > .icon { color: var(--chart-indigo); }
@@ -779,7 +779,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.suggestions-section h4 > .icon { color: var(--color-warning); }
+.suggestions-section h4 > .icon { color: var(--warn-fg); }
 
 .suggestions-count {
   padding: var(--spacing-0-5) var(--spacing-2);
@@ -1023,7 +1023,7 @@ function getHealthGrade(score: number): string {
 
 .security-findings-panel .findings-header h4 > .icon { color: var(--alert-text); }
 .performance-findings-panel .findings-header h4 > .icon { color: var(--warn-fg); }
-.redis-findings-panel .findings-header h4 > .icon { color: var(--color-info); }
+.redis-findings-panel .findings-header h4 > .icon { color: var(--info-fg); }
 
 .findings-count {
   padding: var(--spacing-1) var(--spacing-3);

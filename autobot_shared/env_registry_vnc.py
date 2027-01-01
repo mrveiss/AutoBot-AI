@@ -41,6 +41,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VNC_OBSERVATION_TTL_S",
+        type=int,
+        default=3600,
+        description=(
+            "Seconds the recent VNC observations stay in Redis after the last one (services/vnc_observations.py)."
+        ),
+        component="desktop",
+        range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S",
         type=int,
         default=5,

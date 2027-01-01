@@ -13,11 +13,14 @@ content, not padding), and formats entries for every search path.
 
 import html as html_lib
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from bs4 import BeautifulSoup
 
+from async_chat_workflow import WorkflowMessage
 from autobot_shared.env_utils import env_int
+from autobot_shared.network_constants import NetworkConstants
+from services.web_search_privacy import BLOCKED_MESSAGE, QueryBlocked, outbound_query, safe_search_params
 from web_search_schema import WEB_SEARCH_MAX_RESULTS  # noqa: F401 -- the one home (#23512); re-exported here
 
 # Cap on the content of one search result block sent to the model (and shown in the chat).
@@ -105,6 +108,26 @@ def format_search_entries(query: str, entries: list[dict], max_results: int = WE
         snippet = collapse_whitespace(entry.get("snippet", entry.get("description", "")))
         lines.append(f"{i}. **{title}**\n   {entry.get('url', '')}\n   {snippet}\n")
     return "\n".join(lines)
+
+
+def vm_search_url(query: str) -> str:
+    """The browser-VM results page, with the saved privacy settings applied (#19225)."""
+    params = {"q": outbound_query(query), **safe_search_params("duckduckgo")}
+    return f"{NetworkConstants.DUCKDUCKGO_HTML_SEARCH_URL}?{urlencode(params)}"
+
+
+def blocked_search(query: str, execution_results: list[dict[str, Any]]) -> WorkflowMessage | None:
+    """The message for a search whose query may not be sent, else None; records the refusal."""
+    try:
+        outbound_query(query)
+    except QueryBlocked:
+        execution_results.append({"tool": "web_search", "status": "error", "error": BLOCKED_MESSAGE})
+        return WorkflowMessage(
+            type="error",
+            content=BLOCKED_MESSAGE,
+            metadata={"tool": "web_search", "error": True, "reason": "query_blocked"},
+        )
+    return None
 
 
 def format_text_fallback(query: str, raw_text: str, max_chars: int = WEB_SEARCH_RESULTS_MAX_CHARS) -> str:

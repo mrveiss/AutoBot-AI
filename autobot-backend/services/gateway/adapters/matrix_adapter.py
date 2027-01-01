@@ -9,16 +9,16 @@ encryption enabled; set AUTOBOT_MATRIX_E2EE=true to opt in.  The adapter
 normalizes m.room.message events; other event types are silently skipped.
 """
 
-import os
 from typing import Any, Dict
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 
 from .base_adapter import BaseAdapter, GatewayMessage, NormalizedResponse
 
 logger = get_logger(__name__)
 
-MATRIX_E2EE_ENABLED = os.getenv("AUTOBOT_MATRIX_E2EE", "false").lower() == "true"
+MATRIX_E2EE_ENABLED = env_flag("AUTOBOT_MATRIX_E2EE")
 
 
 class MatrixAdapter(BaseAdapter):

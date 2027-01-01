@@ -17,7 +17,8 @@
 - name: "Backend | Install, and remove pip's temporary folder after"
   block:
     # #20082: a large download can drop or run out of disk. Retry it, and name the room left if it fails.
-    # timeout(1) on the node, so that no pip is left writing into the venv while it is put back.
+    # timeout(1) on the node, so that no pip is left writing into the venv while it is put back, and flock(1), which a
+    # later run waits for when this one is cut off and pip goes on (venv_recover_interrupted.yml).
     - name: "Backend | Name the exact CUDA torch builds wanted (#23757)"
       ansible.builtin.set_fact:
         _gpu_torch_pins: >-
@@ -32,6 +33,10 @@
     - name: "Backend | Reinstall the four where their label cannot select them (#23757)"
       ansible.builtin.command:
         argv:
+          - flock
+          - -w
+          - "60"
+          - "{{ backend_code_dir }}"
           - timeout
           - -k
           - "30"
@@ -66,6 +71,10 @@
     - name: "Backend | Install CUDA torch requirements (requirements-gpu-torch.txt) (#15162)"
       ansible.builtin.command:
         argv:
+          - flock
+          - -w
+          - "60"
+          - "{{ backend_code_dir }}"
           - timeout
           - -k
           - "30"
@@ -128,6 +137,22 @@
         - _gpu_torch_codec.rc != 0
         - "'torchcodec not installed' not in _gpu_torch_before.stdout"
         - "'torchcodec does not import' not in _gpu_torch_before.stdout"
+      become: true
+      become_user: "{{ backend_user }}"
+
+    # While the previous venv can still be put back. Under an index that labels nothing, four builds that import can
+    # still be for different CUDA versions.
+    - name: "Backend | See that the new builds fit together (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ backend_code_dir }}/venv/bin/python"
+          - -c
+          - "{{ lookup('file', 'check_gpu_torch_build.py') }}"
+          - "{{ autobot.base_dir }}/constraints/shared.txt"
+          - "{{ backend_torch_cuda_index_url }}"
+      register: _gpu_torch_fit
+      changed_when: false
+      failed_when: not _gpu_torch_fit.stdout.startswith('fits')
       become: true
       become_user: "{{ backend_user }}"
   always:

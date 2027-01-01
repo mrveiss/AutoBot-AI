@@ -52,6 +52,8 @@ class NPUModelManager:
         self.loaded_models: Dict[str, Dict[str, Any]] = {}
         self.core: Optional["Core"] = None
         self.npu_available: bool = False
+        # Whether OpenVINO listed an NPU; None when it gave no list, so that nobody knows (#24126)
+        self.npu_present: Optional[bool] = None
 
         # Issue #1944: Prefetch pipeline state
         self._executor = ThreadPoolExecutor(
@@ -67,6 +69,13 @@ class NPUModelManager:
         self._prefetch_hits: int = 0
         self._prefetch_misses: int = 0
         self._total_load_time_saved_ms: float = 0.0
+
+        # What measured() reports (#24126)
+        self._started_at: float = time.monotonic()
+        self._answered: int = 0
+        self._failed: int = 0
+        self._in_work: int = 0
+        self._answered_ms: float = 0.0
 
         self._initialize_openvino()
 
@@ -86,6 +95,7 @@ class NPUModelManager:
             logger.info("Available OpenVINO devices: %s", available_devices)
 
             npu_devices = [d for d in available_devices if "NPU" in d]
+            self.npu_present = bool(npu_devices)
             if npu_devices:
                 self.npu_available = True
                 logger.info("NPU devices available: %s", npu_devices)
@@ -324,6 +334,7 @@ class NPUModelManager:
         """
         if model_id not in self.loaded_models:
             logger.error("Model %s not loaded", model_id)
+            self._failed += 1
             return {"error": f"Model {model_id} not loaded"}
 
         model_info = self.loaded_models[model_id]
@@ -332,12 +343,23 @@ class NPUModelManager:
         compiled = model_info.get("compiled_model")
         logger.debug("Running inference on %s for model %s", device, model_id)
         t0 = time.monotonic()
-        result = await self._run_inference_on_device(compiled, device, input_text, model_info, **kwargs)
+        self._in_work += 1
+        try:
+            result = await self._run_inference_on_device(compiled, device, input_text, model_info, **kwargs)
+        except Exception:
+            self._failed += 1
+            raise
+        finally:
+            self._in_work -= 1
+        elapsed_ms = (time.monotonic() - t0) * 1000
+        if compiled is not None:  # without a compiled model the time is simulated, and nothing was inferred
+            self._answered += 1
+            self._answered_ms += elapsed_ms
         return {
             "model_id": model_id,
             "device": device,
             "response": result,
-            "inference_time_ms": (time.monotonic() - t0) * 1000,
+            "inference_time_ms": elapsed_ms,
             "inference_count": model_info["inference_count"],
         }
 
@@ -416,6 +438,22 @@ class NPUModelManager:
             "available_devices": (self.core.available_devices if self.core else []),
             "prefetch": self._get_prefetch_metrics(),
         }
+
+    def device_in_use(self) -> Optional[str]:
+        """The device a loaded model runs on, or None while no model was compiled for one."""
+        return next((m["device"] for m in self.loaded_models.values() if m["compiled_model"] is not None), None)
+
+    def measured(self) -> Dict[str, float]:
+        """Only what this process counted or timed; what it cannot measure is left out (#24126)."""
+        figures = {
+            "inference_count": self._answered,
+            "failed_count": self._failed,
+            "queue_depth": self._in_work,
+            "uptime_seconds": round(time.monotonic() - self._started_at, 1),
+        }
+        if self._answered:
+            figures["average_inference_time_ms"] = self._answered_ms / self._answered
+        return figures
 
     def _get_prefetch_metrics(self) -> Dict[str, Any]:
         """Return Issue #1944 prefetch pipeline metrics."""

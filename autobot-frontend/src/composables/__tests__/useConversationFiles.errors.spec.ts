@@ -5,12 +5,13 @@ import { describe, it, expect, vi } from 'vitest'
 
 const { put, get, del, rawRequest } = vi.hoisted(() => ({ put: vi.fn(), get: vi.fn(), del: vi.fn(), rawRequest: vi.fn() }))
 
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ put, get, delete: del, rawRequest }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ put, get, delete: del, rawRequest }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 vi.mock('@/i18n', () => ({
   default: { global: { t: (key: string) => `t:${key}` } },
 }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '@/composables/useConversationFiles'
 
 describe('conversation file errors (#21159)', () => {

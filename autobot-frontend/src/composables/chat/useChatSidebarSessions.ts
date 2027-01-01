@@ -16,6 +16,7 @@ import type { FileStats } from '@/composables/useConversationFiles'
 import { mapFileList, type BackendFileList } from '@/utils/conversationFileList'
 import type { SessionFact } from '@/models/repositories/ChatRepository'
 import ApiClient from '@/utils/ApiClient'
+import { chatFilesKept, describeChatFilesKept } from '@/utils/chatFilesKept'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('ChatSidebar')
@@ -143,6 +144,8 @@ export function useChatSidebarSessions() {
   const kbFactsLoading = ref(false)
   /** True when the file or knowledge preview failed to load: a failure, not an empty result. */
   const deletePreviewFailed = ref(false)
+  /** Counts failed deletes, so the dialog ends its busy state and keeps what was chosen (#24161). */
+  const deleteFailures = ref(0)
 
   function resetDeleteDialog(): void {
     showDeleteDialog.value = false
@@ -231,7 +234,9 @@ export function useChatSidebarSessions() {
       resetDeleteDialog()
     } catch (error) {
       logger.error('Failed to delete session:', error)
-      showToast(t('chat.sidebar.deleteFailed'), 'error')
+      const kept = chatFilesKept(error)
+      showToast(kept ? describeChatFilesKept(kept, t) : t('chat.sidebar.deleteFailed'), 'error')
+      deleteFailures.value += 1
     }
   }
 
@@ -261,6 +266,7 @@ export function useChatSidebarSessions() {
     deleteKBFacts,
     kbFactsLoading,
     deletePreviewFailed,
+    deleteFailures,
     deleteSession,
     deleteCurrentSession,
     handleDeleteConfirm,

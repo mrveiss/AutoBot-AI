@@ -12,6 +12,7 @@ import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import pkg from './package.json'
 import { autobotUiResolve } from '../libs/autobot-ui/vite-resolve.ts'
+import { addressDefines, USER_APP_KEPT_ADDRESSES } from '../libs/autobot-ui/client-env.ts'
 
 /**
  * Copy VAD static assets (ONNX runtime WASM + Silero model + worklet bundle)
@@ -42,7 +43,7 @@ function vadAssetsPlugin() {
   }
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const config = {
     backend: { host: env.VITE_BACKEND_HOST || '127.0.0.1', port: env.VITE_BACKEND_PORT || '8001' },
@@ -60,6 +61,10 @@ export default defineConfig(({ mode }) => {
       // (zero consumers). Feature gating is standardized on the single runtime
       // convention: navItems `VITE_FEATURE_<NAME>` + `featureDefaultVisible`.
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(pkg.version),
+      // #16258: a build ships no server address; the dev server and its proxy keep reading env.
+      // Kept: USER_APP_KEPT_ADDRESSES, what an operator sets on purpose (the API address as
+      // VITE_API_BASE_URL or its legacy alias VITE_API_URL, and the browser panel's start page).
+      ...(command === 'build' ? addressDefines(env, USER_APP_KEPT_ADDRESSES) : {}),
     },
     plugins: [vue(), vueDevTools(), vadAssetsPlugin()],
     optimizeDeps: {

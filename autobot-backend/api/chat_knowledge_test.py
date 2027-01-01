@@ -50,4 +50,4 @@ async def test_search_chat_knowledge_returns_real_content():
 
     assert len(results) == 1
     assert results[0]["content"] == "AutoBot uses Redis for caching"
-    manager.knowledge_base.search.assert_called_once_with("redis", top_k=10, filters=RESEARCH_QUARANTINE_FILTER)
+    manager.knowledge_base.search.assert_called_once_with("redis", top_k=20, filters=RESEARCH_QUARANTINE_FILTER)

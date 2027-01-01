@@ -22,8 +22,16 @@ A task that only one caller awaits and a background task nobody waits on are not
 NOT seen, stated: a future from ``run_in_executor`` or ``create_future`` (mostly one caller's own work, or a
 reply that one caller waits for); a bare or ``wait`` form in a function other than the one that spawns;
 ``asyncio.gather`` or ``as_completed``; a slot filled in one module and awaited in another; a task kept in a
-list or a set; a per-key ``asyncio.Lock`` with a re-check (a different mechanism: each waiter runs its own
-code).
+list or a set; any form built on an ``asyncio.Lock`` with a re-check. No detector judges those locks; their lock
+bodies were sorted once (2026-12-29) into these classes, plus the rows of ``_JUDGED_DIFFERENT``:
+
+* No ``await`` while the lock is held: the body runs in one step of the loop, so nothing is ever in flight.
+* Serialised operations (writes, sends, moves, clean-ups, taking a resource): each caller does its own work and
+  gets its own result; the test under the lock guards that work, it does not fetch another caller's.
+* One-time setup of a singleton, client, pool, session, model or collection. NOT MIGRATED: this is the same
+  intent as single flight, in lock form. What a waiter gets after a failed or cancelled setup differs per site
+  (it runs the setup again, or finds what the first one left behind), so each move is its own change. A NEW
+  async one belongs in ``autobot_shared.singleton_factory``.
 
 ``_DEFERRED`` lists copies not migrated yet, exact in both directions; it is empty now. The detector is proven by
 the planted copies of ``test_the_detector_flags_each_planted_copy``, one per shape above, each of which it must
@@ -82,6 +90,30 @@ _JUDGED_DIFFERENT = {
         "a flag; callers that lose do not wait"
     ),
     ("autobot_shared/redis_scan.py", "cached_count"): "lock and re-check that serves the stale count on failure",
+    ("autobot-backend/config/async_ops.py", "load_config_async"): (
+        "its lock is also save_config_async's: a load waits for a write and reads after it"
+    ),
+    ("autobot-backend/api/monitoring.py", "_fetch_alertmanager_alerts"): (
+        "lock around a TTL cache; every failure serves the stale alerts, so no waiter gets an exception"
+    ),
+    ("autobot-slm-backend/api/performance.py", "_get_prometheus_metrics_text"): (
+        "lock and re-check; the load uses the caller's DB session, which a shared task could outlive"
+    ),
+    ("autobot-backend/media/audio/recorded_model.py", "_background_load"): (
+        "a thread load shared as a concurrent Future: it must outlive every event loop, and sync callers read it"
+    ),
+    ("autobot-infrastructure/autobot-npu-worker/docker/npu_model_manager.py", "prefetch_model"): (
+        "prefetch hand-off: one loader pops the future; a second prefetch returns at once"
+    ),
+    ("autobot-backend/services/backend_restart.py", "schedule_backend_restart"): (
+        "later requests join a scheduled action; nobody awaits its result"
+    ),
+    ("autobot-backend/agents/browser/captcha_solve_first.py", "_escalations"): (
+        "one background escalation per session; nobody awaits it"
+    ),
+    ("autobot-backend/knowledge/search_components/keyword_search.py", "request_refresh"): (
+        "coalesced background recompute; only a flush at exit waits for it"
+    ),
 }
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
