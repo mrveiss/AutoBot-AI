@@ -456,7 +456,6 @@ class TestKBSynthesisSchemaCache:
         chromadb_client.get_or_create_collection = AsyncMock(side_effect=Exception("no db"))
 
         with (
-            patch("services.rag_service.load_synthesis_schema", create=True) as _unused,
             patch(
                 "services.knowledge.synthesis_schema_loader.load_synthesis_schema",
                 return_value=mock_schema,

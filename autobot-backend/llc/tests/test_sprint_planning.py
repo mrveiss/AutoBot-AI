@@ -62,24 +62,6 @@ def _make_item(**kwargs) -> LLCWorkItem:
     return obj
 
 
-def _mock_session_returning(sprint=None, items=None, scalar_value=None):
-    """Build a minimal AsyncMock session for service queries."""
-    session = AsyncMock()
-
-    async def _execute(stmt):
-        result = MagicMock()
-        if sprint is not None:
-            result.scalar_one_or_none.return_value = sprint
-        if items is not None:
-            result.scalars.return_value.all.return_value = items
-        if scalar_value is not None:
-            result.scalar_one.return_value = scalar_value
-        return result
-
-    session.execute = _execute
-    return session
-
-
 @pytest.fixture
 def service():
     return SprintPlanningService()

@@ -45,13 +45,6 @@ async def _noop(state: dict, **kwargs: Any) -> dict:
     return {}
 
 
-async def _set_key(key: str, value: Any):
-    async def _fn(state: dict, **kwargs: Any) -> dict:
-        return {key: value}
-
-    return _fn
-
-
 async def _fail_then_succeed(call_count: list[int]):
     """Node that raises on first call, succeeds on second."""
 

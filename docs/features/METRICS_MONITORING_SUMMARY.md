@@ -59,7 +59,7 @@ Successfully implemented comprehensive metrics and monitoring system for AutoBot
 **Comprehensive API Access:**
 - ✅ **Workflow Metrics**: `/api/metrics/workflow/{id}` - Individual workflow statistics
 - ✅ **Performance Summary**: `/api/metrics/performance/summary` - Overall performance analysis
-- ✅ **System Health**: `/api/metrics/system/health` - Current system status
+- ✅ **System Health**: `/api/metrics/system/summary` - Current system status
 - ✅ **Resource Monitoring**: `/api/metrics/system/current` - Real-time system metrics
 - ✅ **Dashboard Data**: `/api/metrics/dashboard` - Comprehensive monitoring dashboard
 - ✅ **Data Export**: Export capabilities for external analysis
@@ -239,7 +239,7 @@ curl https://localhost:8443/api/metrics/system/current
 
 ### **Check System Health**
 ```bash
-curl https://localhost:8443/api/metrics/system/health
+curl https://localhost:8443/api/metrics/system/summary
 ```
 
 ### **Get Performance Summary**

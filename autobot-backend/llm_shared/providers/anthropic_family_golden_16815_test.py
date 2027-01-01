@@ -109,16 +109,6 @@ def _bedrock(messages: list, tools: bool) -> dict:
 PROVIDERS = {"anthropic": _anthropic, "vertexai": _vertexai, "bedrock": _bedrock}
 
 
-def capture_all() -> dict[str, dict[str, Any]]:
-    """Every provider's payload for every message list, with and without tools."""
-    return {
-        f"{prov}/{name}/{'tools' if tools else 'plain'}": fn(msgs, tools)
-        for prov, fn in PROVIDERS.items()
-        for name, msgs in MESSAGES.items()
-        for tools in (False, True)
-    }
-
-
 def _canon(value: Any) -> str:
     return json.dumps(value, sort_keys=True, indent=1, default=str)
 

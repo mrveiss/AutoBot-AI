@@ -149,11 +149,6 @@ def _scored(complexity) -> float:
     return WorkflowQueue()._calculate_priority_score(workflow)
 
 
-def _alias_names(enum_cls) -> set:
-    """Names of *enum_cls* that resolve to a member reachable under another."""
-    return set(enum_cls.__members__) - {m.name for m in enum_cls}
-
-
 def _merging_dicts(tree: ast.AST, enum_cls, enum_alias: str):
     """Yield ``(lineno, written_names)`` for dicts whose keys silently merge.
 

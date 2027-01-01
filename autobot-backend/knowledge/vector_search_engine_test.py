@@ -148,12 +148,6 @@ def _npu_backend_returning(results):
     return backend
 
 
-def _gpu_backend_returning(results):
-    backend = MagicMock()
-    backend.search = AsyncMock(return_value=results)
-    return backend
-
-
 # ---------------------------------------------------------------------------
 # VectorSearchResult dataclass
 # ---------------------------------------------------------------------------

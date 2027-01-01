@@ -355,7 +355,6 @@ class TestCausalReasoningIntegration:
             )
             _make_module_stub("intelligence.tool_selector", OSAwareToolSelector=MagicMock)
             _make_module_stub("knowledge_base", KnowledgeBase=MagicMock)
-            _make_module_stub("llm_interface", LLMInterface=MagicMock)
             _make_module_stub("worker_node", WorkerNode=MagicMock)
 
             from intelligence.intelligent_agent import IntelligentAgent
@@ -432,41 +431,3 @@ class TestCausalOutputValidation:
 
         assert "confounder" in analysis or "traffic" in analysis
         assert "isolate" in analysis or "independently" in analysis
-
-
-# =============================================================================
-# Fixtures and Helpers
-# =============================================================================
-
-
-@pytest.fixture
-def sample_error_context():
-    """Sample error context for testing."""
-    return {
-        "step_id": "deploy_service",
-        "workflow_id": "wf_12345",
-        "execution_time_ms": 5000,
-        "timestamp": "2024-01-01T10:00:00Z",
-    }
-
-
-@pytest.fixture
-def sample_execution_history():
-    """Sample execution history for tracing causal chains."""
-    return [
-        {
-            "timestamp": "2024-01-01T10:00:00Z",
-            "event_type": "deployment_start",
-            "description": "Deploying new service version",
-        },
-        {
-            "timestamp": "2024-01-01T10:00:02Z",
-            "event_type": "database_query",
-            "description": "SELECT * FROM users - took 1200ms",
-        },
-        {
-            "timestamp": "2024-01-01T10:00:03Z",
-            "event_type": "timeout",
-            "description": "Request exceeded 30s timeout",
-        },
-    ]

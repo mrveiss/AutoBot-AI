@@ -407,8 +407,3 @@ def files_filling(environment: str) -> frozenset[str]:
     and say nothing.
     """
     return frozenset(path for path, text, _ in _edges().sources if environment_key(path, text) == environment)
-
-
-def multi_source_venvs() -> frozenset[str]:
-    """Venvs filled from more than one source shape -- the #15671 class."""
-    return frozenset(key for key, shapes in provisioning_shapes().items() if len(shapes) > 1)

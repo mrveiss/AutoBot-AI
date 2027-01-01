@@ -43,19 +43,6 @@ def _make_loop(first_turn_priming_enabled: bool = True) -> AgentLoop:
     return loop
 
 
-async def _stub_iteration(loop: AgentLoop, events_context: dict[str, Any]) -> IterationResult:
-    """
-    Stub _analyze_events to return *events_context*, stub _select_tools to return
-    no tools (causes _execute_iteration_phases to return early after Phase 2).
-    Run one call to _execute_iteration_phases and return the result.
-    """
-    loop._analyze_events = AsyncMock(return_value=events_context)  # type: ignore[method-assign]
-    loop._select_tools = AsyncMock(return_value=[])  # type: ignore[method-assign]
-
-    result = IterationResult(iteration_number=1)
-    return await loop._execute_iteration_phases(result)
-
-
 # ---------------------------------------------------------------------------
 # Test 1: Injection on turn 1
 # ---------------------------------------------------------------------------

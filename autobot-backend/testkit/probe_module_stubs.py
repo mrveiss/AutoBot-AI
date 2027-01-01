@@ -83,14 +83,9 @@ def _install_redis_stub(stubs: StubSet) -> None:
 def _install_shared_stubs(stubs: StubSet) -> None:
     _put_missing(stubs, "utils", package=True)
     _put_missing(stubs, "utils.error_catalog", get_error=MagicMock())
-    _put_missing(stubs, "utils.catalog_http_exceptions", raise_auth_error=MagicMock(), raise_http_error=MagicMock())
+    _put_missing(stubs, "utils.catalog_http_exceptions", raise_auth_error=MagicMock())
     _put_missing(stubs, "auth_middleware", get_current_user=MagicMock())
-    _put_missing(
-        stubs,
-        "autobot_shared.redis_management.config",
-        package=True,
-        REDIS_DATABASES=MagicMock(),
-    )
+    _put_missing(stubs, "autobot_shared.redis_management.config", package=True)
     _install_redis_stub(stubs)
     _put_missing(stubs, "autobot_shared.models", package=True)
     _put_missing(stubs, "autobot_shared.models.pagination", PaginationParams=MagicMock())

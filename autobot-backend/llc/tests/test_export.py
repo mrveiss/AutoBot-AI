@@ -83,15 +83,6 @@ def _make_service(session: AsyncMock | None = None) -> PortabilityService:
     return PortabilityService(session=session, activity_log=AsyncMock(spec=LLCActivityLogService))
 
 
-def _mock_execute_mapping(rows: list) -> AsyncMock:
-    """Return a mock that .execute() → .mappings().first() or .all()."""
-    result = MagicMock()
-    result.mappings.return_value.first.return_value = rows[0] if rows else None
-    result.mappings.return_value.all.return_value = rows
-    result.__iter__ = MagicMock(return_value=iter(rows))
-    return result
-
-
 @pytest.fixture
 def company_id() -> uuid.UUID:
     return uuid.UUID("12345678-1234-5678-1234-567812345678")

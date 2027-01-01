@@ -38,15 +38,6 @@ _INVISIBLE_CHAR = "​"  # zero-width space → MODERATE risk
 _MODERATE_INPUT = f"hello{_INVISIBLE_CHAR}world"
 
 
-def _detector_with_hardblock(enabled: bool, threshold: float = 0.75) -> PromptInjectionDetector:
-    """Return a fresh PromptInjectionDetector with patched module-level constants."""
-    with (
-        patch("security.prompt_injection_detector.HARDBLOCK_ENABLED", enabled),
-        patch("security.prompt_injection_detector.HARDBLOCK_THRESHOLD", threshold),
-    ):
-        return PromptInjectionDetector(strict_mode=True)
-
-
 # ---------------------------------------------------------------------------
 # PromptInjectionDetector — hard-block disabled (default)
 # ---------------------------------------------------------------------------

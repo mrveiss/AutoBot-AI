@@ -23,6 +23,22 @@ from tests.test_helpers import live_backend_url
 desktop_streaming = get_desktop_streaming()
 takeover_manager = get_takeover_manager()
 
+#: Where the advanced-control router is mounted, and the read routes the probes below ask for.
+CONTROL_API = "/api/advanced-control"
+PROBED_ROUTES = ("/system/health", "/streaming/capabilities", "/takeover/status", "/system/status", "/")
+
+
+def test_every_probed_control_address_is_a_served_route():
+    """The probes need a live backend and only return False on a 404, so a moved route has to fail here."""
+    from api.advanced_control import router
+    from initialization.router_registry.feature_routers import FEATURE_ROUTER_CONFIGS
+
+    prefix = next(entry[1] for entry in FEATURE_ROUTER_CONFIGS if entry[0] == "api.advanced_control")
+    served = {route.path for route in router.routes if "GET" in getattr(route, "methods", ())}
+
+    assert CONTROL_API == f"/api{prefix}"
+    assert set(PROBED_ROUTES) <= served
+
 
 def test_api_connectivity():
     """Test if the backend API is accessible"""
@@ -30,7 +46,7 @@ def test_api_connectivity():
 
     try:
         # Test health endpoint
-        response = requests.get(live_backend_url() + "/api/control/system/health", timeout=5)
+        response = requests.get(live_backend_url() + CONTROL_API + "/system/health", timeout=5)
         if response.status_code == 200:
             health_data = response.json()
             print(f"✅ API accessible - Status: {health_data.get('status', 'unknown')}")  # noqa: print  # noqa: print
@@ -158,7 +174,7 @@ def test_api_endpoints():
     print("\n🔗 Testing API Endpoints...")  # noqa: print
     print("=" * 50)  # noqa: print
 
-    base_url = live_backend_url() + "/api/control"
+    base_url = live_backend_url() + CONTROL_API
 
     # Test 1: System health
     print("\n1. Testing System Health Endpoint...")  # noqa: print

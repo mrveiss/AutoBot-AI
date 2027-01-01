@@ -29,10 +29,6 @@ def _make_limiter(max_concurrent: int = 1, callback=None) -> ConcurrentWorkflowL
     )
 
 
-async def _noop_callback(workflow_id: str) -> None:
-    """Callback that does nothing — tests that poll the slot handle cleanup."""
-
-
 # ---------------------------------------------------------------------------
 # DROP_OLDEST: no callback registered → ConcurrencyLimitError
 # ---------------------------------------------------------------------------

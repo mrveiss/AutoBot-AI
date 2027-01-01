@@ -83,15 +83,6 @@ ANNOTATED_AS_LIVE = _load_known_large_module().ANNOTATED_AS_LIVE
 _TRACKED_PY_FLOOR = TRACKED_PY_FLOOR  # canonical: one measured floor, was a local 3000 (#15928)
 
 
-def _count_lines(rel: str) -> int | None:
-    """Line count for a repo-relative path, or None when it cannot be read."""
-    try:
-        with (REPO_ROOT / rel).open(encoding="utf-8") as handle:
-            return sum(1 for _ in handle)
-    except OSError:
-        return None
-
-
 def _load():
     spec = importlib.util.spec_from_file_location("check_python_file_size", _SCRIPT)
     module = importlib.util.module_from_spec(spec)

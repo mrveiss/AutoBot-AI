@@ -10,7 +10,6 @@ import logging
 from datetime import datetime
 
 from autobot_shared.logging_manager import get_logger
-from tests.test_helpers import live_backend_url
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -208,38 +207,6 @@ async def test_monitoring_alerts():
         return False
 
 
-async def test_api_integration():
-    """Test the monitoring alerts API integration"""
-    logger.info("🌐 Testing API Integration")
-
-    try:
-        import aiohttp
-
-        # Test health endpoint
-        async with aiohttp.ClientSession() as session:
-            try:
-                async with session.get(live_backend_url() + "/api/alerts/health") as response:
-                    if response.status == 200:
-                        data = await response.json()
-                        logger.info(f"✅ Health check passed: {data['status']}")
-                        logger.info(f"  📊 Active alerts: {data.get('active_alerts_count', 0)}")
-                        logger.info(f"  📋 Alert rules: {data.get('alert_rules_count', 0)}")
-                    else:
-                        logger.warning(f"⚠️ Health check returned status {response.status}")
-            except Exception as e:
-                logger.warning(f"⚠️ Could not connect to API (expected if backend not running): {e}")
-
-        logger.info("📊 API Integration Test:")
-        logger.info("  ✅ Health endpoint structure: Working")
-        logger.info("  ℹ️ Full API testing requires running backend")
-
-        return True
-
-    except Exception as e:
-        logger.error(f"❌ API integration test failed: {e}")
-        return False
-
-
 async def main():
     """Main test function"""
     logger.info("🚀 Monitoring Alerts System Test Suite")
@@ -247,16 +214,13 @@ async def main():
     # Test core system
     core_success = await test_monitoring_alerts()
 
-    # Test API integration
-    api_success = await test_api_integration()
-
     # Overall result
-    if core_success and api_success:
+    if core_success:
         logger.info("✅ All monitoring alerts tests PASSED")
     else:
         logger.error("❌ Some monitoring alerts tests FAILED")
 
-    return core_success and api_success
+    return core_success
 
 
 if __name__ == "__main__":

@@ -40,9 +40,7 @@ class TestListUserMemories(unittest.IsolatedAsyncioTestCase):
     """list_user_memories returns only the target user's items."""
 
     async def asyncSetUp(self):
-        # Patch all store accessors so tests don't need live Redis/ChromaDB.
-        self._patches = []
-
+        # Store stand-ins the tests install by hand, so no live Redis/ChromaDB is needed.
         # VerbatimStore stub
         verbatim_collection = _make_chroma_stub(
             ids=["v1"],
@@ -51,7 +49,6 @@ class TestListUserMemories(unittest.IsolatedAsyncioTestCase):
         )
         verbatim_store = AsyncMock()
         verbatim_store._get_collection = AsyncMock(return_value=verbatim_collection)
-        p1 = patch("memory.transparency.get_verbatim_store_import", create=True)  # patched inline below
         self._verbatim_collection = verbatim_collection
         self._verbatim_store = verbatim_store
 

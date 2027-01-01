@@ -19,8 +19,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.perf_work_budget import assert_within_work_budget
 
@@ -281,18 +279,6 @@ class BenchmarkRunner:
             lines.append(f"    Baseline: {regression.baseline_avg_ms:.2f} ms")
             lines.append(f"    Change: {regression.regression_percent:+.1f}%")
         return lines
-
-
-# Pytest fixtures and markers for benchmark tests
-@pytest.fixture
-def benchmark_runner():
-    """Pytest fixture providing benchmark runner instance"""
-    return BenchmarkRunner()
-
-
-def benchmark_test(func):
-    """Put a single function into the ``performance`` selection, for a module that is not all benchmarks."""
-    return pytest.mark.performance(func)
 
 
 def assert_performance(result: TimingResult, budget_units: float, calibrated_under: str | None = None) -> None:

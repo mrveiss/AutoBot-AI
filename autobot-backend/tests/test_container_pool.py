@@ -33,14 +33,6 @@ def _make_container(short_id: str = "abc123") -> MagicMock:
     return c
 
 
-def _make_docker_client(*container_ids: str) -> MagicMock:
-    """Build a mock Docker client that returns containers for run() calls."""
-    client = MagicMock()
-    containers = [_make_container(cid) for cid in container_ids] if container_ids else [_make_container()]
-    client.containers.run.side_effect = list(containers)
-    return client
-
-
 @pytest.mark.asyncio
 class TestWarmContainerPool:
     """Unit tests for WarmContainerPool."""

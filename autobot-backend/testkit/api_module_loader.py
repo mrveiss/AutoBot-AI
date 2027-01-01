@@ -37,7 +37,6 @@ _STUB_NAMES = (
     "services.auth",
     "auth_middleware",
     "utils",
-    "utils.error_handling",
     "utils.path_validation",
     "models",
 )

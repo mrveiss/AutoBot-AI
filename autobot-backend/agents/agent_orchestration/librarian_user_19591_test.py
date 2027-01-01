@@ -245,11 +245,6 @@ def _production_files(root: Path):
     ]
 
 
-def _def_names(path: Path) -> set:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    return {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-
-
 def test_every_librarian_call_in_the_backend_names_its_user_with_no_skips():
     files, bare, indirect = set(), [], []
     for path in _production_files(BACKEND):

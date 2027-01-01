@@ -182,7 +182,7 @@ VALIDATION_TIMEOUT = 30.0  # seconds
 ### Phase 6: Monitoring and Alerting
 **Requirements:**
 - Files: `scripts/monitoring_system.py`, `scripts/performance_dashboard.py`, `docs/Advanced_Monitoring_System.md`
-- Endpoints: `/api/metrics/system/health`
+- Endpoints: `/api/metrics/system/summary`
 - Monitoring Features: `system_metrics`, `health_checks`, `performance_dashboard`
 
 ### Phase 7: Frontend and UI

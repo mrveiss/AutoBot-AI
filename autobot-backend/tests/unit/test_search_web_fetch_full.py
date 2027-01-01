@@ -300,8 +300,3 @@ class TestExecuteWebSearchFull:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-async def _async_result(val):
-    """Wrap a synchronous value in an awaitable."""
-    return val

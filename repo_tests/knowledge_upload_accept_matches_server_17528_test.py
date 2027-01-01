@@ -83,22 +83,6 @@ def _ts_string_array(source: str, name: str) -> list[str]:
     return [str(m) for m in members]
 
 
-def _ts_int(source: str, name: str) -> int:
-    match = re.search(rf"export const {re.escape(name)}\b[^=]*=\s*(\d+)", source)
-    assert match, f"{name} not found as an exported number in {_CONSTANTS}"
-    return int(match.group(1))
-
-
-def _python_int(source: str, name: str) -> int:
-    tree = parse_cache.parse(source)
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-            if isinstance(target, ast.Name) and target.id == name:
-                return int(ast.literal_eval(node.value))
-    raise AssertionError(f"{name} not found as a module-level assignment")
-
-
 @pytest.fixture(scope="module")
 def server_extensions() -> set[str]:
     allowed = _python_set_literal(_read(_BACKEND), "ALLOWED_EXTENSIONS")

@@ -54,12 +54,6 @@ def _make_loop(ask_human_timeout_seconds: int = 30) -> AgentLoop:
     return loop
 
 
-async def _never_yields():
-    """Async generator that never yields — simulates idle event stream."""
-    return
-    yield  # pragma: no cover  # makes it an async generator
-
-
 class _NeverYieldsSubscribe:
     """Async iterable that never produces events (simulates idle stream for subscribe())."""
 
@@ -114,16 +108,6 @@ class TestAnswerGate:
 
 _NOOP_CHECKPOINT = AsyncMock()
 _NOOP_CLEAR = AsyncMock()
-
-
-def _ask_patches(loop: AgentLoop, mock_publish: AsyncMock):
-    """Context manager stack shared by suspend/resume tests."""
-    return (
-        patch.object(_loop_module, "_bus_publish_event", new=mock_publish),
-        patch.object(_loop_module, "get_slack_hook", return_value=_null_slack()),
-        patch.object(loop, "_checkpoint_question", new=AsyncMock()),
-        patch.object(loop, "_clear_question_checkpoint", new=AsyncMock()),
-    )
 
 
 async def _wait_state(loop: AgentLoop, target: LoopState, attempts: int = 200) -> None:
