@@ -28,14 +28,25 @@ _SOFT_LIMIT_SECONDS = runs.RUN_TIMEOUT_SECONDS + 300
 _HARD_LIMIT_SECONDS = _SOFT_LIMIT_SECONDS + 60
 
 
-class _ReleasesRunClaim(Task):
-    """Releases the source's run claim once the task has ended, however it ended.
+async def _finish_run(source_id: str, task_id: str, succeeded: bool) -> None:
+    """Publish a successful run's stored result, then give the source's claim back."""
+    try:
+        if succeeded:
+            await runs.publish_result(source_id, task_id)
+    finally:
+        await runs.release_analysis(source_id, task_id)
 
-    ``after_return`` runs after the result is stored, which ``run_status`` relies on.
+
+class _ReleasesRunClaim(Task):
+    """Publishes and releases once the task has ended, however it ended.
+
+    ``after_return`` runs after the result is stored: the shared pointer never names a task that has no
+    result yet, and ``runs.analysis_status`` relies on the same order.
     """
 
     def after_return(self, status, retval, task_id, args, kwargs, einfo):
-        run_in_worker_loop(runs.release_analysis(args[0], task_id))
+        refused = isinstance(retval, dict) and retval.get("status") == "error"
+        run_in_worker_loop(_finish_run(args[0], task_id, status == "SUCCESS" and not refused))
 
 
 async def _run_detector(root, source_id: str, use_llm: bool, use_cache: bool):
@@ -60,7 +71,6 @@ async def _analyse(task_id: str, source_id: str, use_llm: bool, use_cache: bool,
     if analysis.errors:  # run_analysis catches its own failures and lists them here
         logger.error("Cross-language analysis of %s failed: %d error(s)", source_id, len(analysis.errors))
         return {"status": "error", "message": runs.FAILED_MESSAGE}
-    await runs.publish_result(source_id, task_id)
     return _wrap(analysis.to_dict(), started)
 
 

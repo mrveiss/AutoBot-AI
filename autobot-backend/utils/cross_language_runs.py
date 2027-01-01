@@ -9,12 +9,14 @@ here is held in a process:
 
 * **claim** -- the scope ``queue:cross-language.{source_id}`` in the one claim registry
   (``coordination.work_claims``) is held by the task running for a source, which is what stops a
-  second analysis. The task renews it while it runs and releases it when it ends; a dead process stops
-  renewing, so the claim expires and a new run can start.
+  second analysis. It is short until the task is enqueued, then covers the wait for a worker; the task
+  renews it while it runs and releases it when it ends. A dead process stops renewing, so the claim
+  expires; a holder whose task has already ended is released by the next request.
 * **record** -- ``cross_language_task:record:{task_id}`` names the source a task belongs to, so a status
   request cannot read another source's task.
 * **result** -- the task's own Celery result, found through the shared ``latest_task_id`` pointer,
-  which is written only by a run that succeeded.
+  which is written only after a successful run's result is stored. A ``:published`` mark beside the
+  record says that the pointer was written.
 """
 
 import asyncio
@@ -23,17 +25,19 @@ import threading
 import uuid
 from typing import Any, Dict, Iterator, Tuple
 
+from celery import states
 from celery.result import AsyncResult
 
 from api.source_scope import source_scoped_prefix
 from autobot_shared.coordination.work_claims import (
     ClaimConflict,
+    ClaimMode,
     list_claims,
     release_scope,
     renew,
     try_acquire,
 )
-from autobot_shared.coordination.work_claims_sync import renew_sync
+from autobot_shared.coordination.work_claims_sync import renew_sync, try_acquire_sync
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -47,9 +51,9 @@ RESULT_PREFIX = "cross_language_task:"
 _CLAIM_AGENT = "cross-language-analysis"
 _CLAIM_INTENT = "cross-language analysis run"
 
-#: How long a running task's claim outlives its last renewal.
+#: How long a claim outlives its last renewal, and how long it lasts before its task is enqueued.
 LEASE_SECONDS = env_int_clamped("AUTOBOT_CROSS_LANGUAGE_LEASE_SECONDS", 120, min_v=20, max_v=TTL_1_HOUR)
-#: How long a task may wait for a worker before it counts as lost.
+#: How long a task may wait for a worker. The worker discards an older one, so a replaced task never runs late.
 QUEUE_SECONDS = env_int_clamped("AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS", TTL_1_HOUR, min_v=60, max_v=TTL_24_HOURS)
 _RENEWALS_PER_LEASE = 4
 
@@ -78,6 +82,10 @@ def _record_key(task_id: str) -> str:
     return f"{RESULT_PREFIX}record:{task_id}"
 
 
+def _published_key(task_id: str) -> str:
+    return f"{_record_key(task_id)}:published"
+
+
 async def _redis():
     redis = await get_async_redis_client(database="analytics")
     if redis is None:
@@ -91,13 +99,23 @@ async def _take(source_id: str, task_id: str, ttl_s: int):
     )
 
 
+async def _is_over(task_id: str) -> bool:
+    """True once Celery holds a final state for *task_id*: success, failure or revoked."""
+    state = await asyncio.to_thread(lambda: AsyncResult(task_id).state)
+    return state in states.READY_STATES
+
+
 async def claim_analysis(source_id: str) -> Tuple[str, bool]:
     """``(task_id, True)`` for a new claim, or ``(the running task's id, False)``."""
     task_id = str(uuid.uuid4())
     try:
         # The record first: whoever sees the claim must be able to look the task up.
         await (await _redis()).set(_record_key(task_id), source_id, ex=TTL_24_HOURS)
-        outcome = await _take(source_id, task_id, QUEUE_SECONDS)
+        outcome = await _take(source_id, task_id, LEASE_SECONDS)
+        if isinstance(outcome, ClaimConflict) and await _is_over(outcome.holder.task_id):
+            # Its task ended without giving the claim back (killed, revoked, or the release failed).
+            await release_analysis(source_id, outcome.holder.task_id)
+            outcome = await _take(source_id, task_id, LEASE_SECONDS)
     except Exception as exc:
         logger.error("Cross-language run not claimed: %s", type(exc).__name__)
         raise RunStoreUnavailable("the run could not be claimed") from exc
@@ -125,22 +143,46 @@ async def release_analysis(source_id: str, task_id: str) -> None:
         logger.warning("Cross-language claim not released, it will expire: %s", type(exc).__name__)
 
 
-async def _extend(source_id: str, task_id: str) -> bool:
-    return await renew(_scope(source_id), agent_id=_CLAIM_AGENT, task_id=task_id, ttl_s=LEASE_SECONDS)
+async def _extend(source_id: str, task_id: str, ttl_s: int) -> bool:
+    return await renew(_scope(source_id), agent_id=_CLAIM_AGENT, task_id=task_id, ttl_s=ttl_s)
+
+
+async def keep_queued(source_id: str, task_id: str) -> None:
+    """Hold the claim for as long as the enqueued task may wait. A failure leaves the short claim."""
+    try:
+        await _extend(source_id, task_id, QUEUE_SECONDS)
+    except Exception as exc:
+        logger.warning("Cross-language claim not extended for the queue: %s", type(exc).__name__)
 
 
 async def hold_analysis(source_id: str, task_id: str) -> bool:
     """Start the running claim. False when another run took the source while this one was queued."""
-    if await _extend(source_id, task_id):
+    if await _extend(source_id, task_id, LEASE_SECONDS):
         return True
     return not isinstance(await _take(source_id, task_id, LEASE_SECONDS), ClaimConflict)
+
+
+def _retake(source_id: str, task_id: str) -> None:
+    """Claim the source again for a run whose claim expired under it (Redis stalled past the lease)."""
+    outcome = try_acquire_sync(
+        _scope(source_id),
+        agent_id=_CLAIM_AGENT,
+        task_id=task_id,
+        mode=ClaimMode.EXCLUSIVE,
+        intent=_CLAIM_INTENT,
+        ttl_s=LEASE_SECONDS,
+    )
+    if isinstance(outcome, ClaimConflict):
+        logger.error("Cross-language task %s lost its claim to task %s", task_id, outcome.holder.task_id)
 
 
 def _renew_until(stopped: threading.Event, source_id: str, task_id: str) -> None:
     """Renew the claim until *stopped*. A missed renewal is retried on the next turn."""
     while not stopped.wait(LEASE_SECONDS / _RENEWALS_PER_LEASE):
         try:
-            renew_sync(_scope(source_id), agent_id=_CLAIM_AGENT, task_id=task_id, ttl_s=LEASE_SECONDS)
+            held = renew_sync(_scope(source_id), agent_id=_CLAIM_AGENT, task_id=task_id, ttl_s=LEASE_SECONDS)
+            if not held and not stopped.is_set():
+                _retake(source_id, task_id)
         except Exception as exc:
             logger.warning("Cross-language claim renewal failed: %s", type(exc).__name__)
 
@@ -153,18 +195,31 @@ def renewing_claim(source_id: str, task_id: str) -> Iterator[None]:
     renewal waiting behind them could miss the lease, freeing the source under a live run.
     """
     stopped = threading.Event()
-    threading.Thread(
+    renewer = threading.Thread(
         target=_renew_until, args=(stopped, source_id, task_id), name="cross-language-claim", daemon=True
-    ).start()
+    )
+    renewer.start()
     try:
         yield
     finally:
-        stopped.set()  # no join: a late renewal of a released claim finds no key and does nothing
+        stopped.set()
+        # Waited for, so a renewal in flight cannot take the claim again after it was released.
+        renewer.join(timeout=LEASE_SECONDS / _RENEWALS_PER_LEASE)
 
 
-async def publish_result(source_id: str, task_id: str) -> None:
-    """Make *task_id*'s result the one the read routes serve for *source_id*."""
-    await store_latest_task_id(source_scoped_prefix(RESULT_PREFIX, source_id), task_id)
+async def publish_result(source_id: str, task_id: str) -> bool:
+    """Make *task_id*'s stored result the one the read routes serve for *source_id*.
+
+    False, and logged, when that could not be written: the status route then reports the run as failed.
+    """
+    try:
+        if await store_latest_task_id(source_scoped_prefix(RESULT_PREFIX, source_id), task_id):
+            await (await _redis()).set(_published_key(task_id), source_id, ex=TTL_24_HOURS)
+            return True
+    except Exception as exc:
+        logger.error("Cross-language result of task %s not marked: %s", task_id, type(exc).__name__)
+    logger.error("Cross-language result of task %s was not published for %s", task_id, source_id)
+    return False
 
 
 async def latest_analysis(source_id: str) -> "Dict[str, Any] | None":
@@ -193,7 +248,13 @@ async def analysis_status(task_id: str, source_id: str) -> Dict[str, Any]:
     held = await analysis_holder(source_id) == task_id
     task = await asyncio.to_thread(lambda: celery_result_to_status(AsyncResult(task_id)))
     if task["status"] == "completed":
-        return {"task_id": task_id, "status": "completed", "result": task["result"]}
+        # Read after the claim, like the state: a released claim means publishing was already tried.
+        if await redis.get(_published_key(task_id)):
+            return {"task_id": task_id, "status": "completed"}
+        if held:
+            return {"task_id": task_id, "status": "running", "stage": "analyzing"}
+        logger.error("Cross-language task %s finished but its result was never published", task_id)
+        return {"task_id": task_id, "status": "failed", "error": FAILED_MESSAGE, "reason": None}
     if task["status"] == "failed":
         timed_out = task["error"] == TIMED_OUT_MESSAGE
         return {

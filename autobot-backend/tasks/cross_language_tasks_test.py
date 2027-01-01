@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -50,6 +51,15 @@ def test_a_finished_run_publishes_and_releases(claim, monkeypatch):
     claim.release_analysis.assert_awaited_once_with("A", "t1")
 
 
+def test_the_result_is_published_only_after_it_is_stored(claim, monkeypatch):
+    """The detector's own coroutine publishes nothing: ``after_return`` does, once Celery has the result."""
+    monkeypatch.setattr(module, "_run_detector", AsyncMock(return_value=_analysis([])))
+
+    asyncio.run(module._analyse("t1", "A", True, True, "now"))
+
+    claim.publish_result.assert_not_awaited()
+
+
 def test_errors_the_detector_swallowed_are_a_failure_without_their_text(claim, monkeypatch):
     result = _run(monkeypatch, AsyncMock(return_value=_analysis([_RAW_CAUSE])))
 
@@ -62,6 +72,7 @@ def test_a_raising_run_releases(claim, monkeypatch):
     result = _run(monkeypatch, AsyncMock(side_effect=RuntimeError(_RAW_CAUSE)))
 
     assert result.failed()
+    claim.publish_result.assert_not_awaited()
     claim.release_analysis.assert_awaited_once_with("A", "t1")
 
 
@@ -89,7 +100,20 @@ def test_the_claim_is_renewed_while_the_loop_is_blocked(monkeypatch):
     """The renewal has its own thread: this block never yields to an event loop."""
     renewed = threading.Event()
     monkeypatch.setattr(runs, "LEASE_SECONDS", 0.04)
-    monkeypatch.setattr(runs, "renew_sync", lambda *_a, **_k: renewed.set())
+    monkeypatch.setattr(runs, "renew_sync", lambda *_a, **_k: renewed.set() or True)
 
     with runs.renewing_claim("A", "t1"):
         assert renewed.wait(timeout=10)
+
+
+@pytest.mark.parametrize("still_held", [True, False])
+def test_a_claim_that_expired_under_a_live_run_is_taken_again(monkeypatch, still_held):
+    renewed, retaken = threading.Event(), threading.Event()
+    monkeypatch.setattr(runs, "LEASE_SECONDS", 0.04)
+    monkeypatch.setattr(runs, "renew_sync", lambda *_a, **_k: renewed.set() or still_held)
+    monkeypatch.setattr(runs, "try_acquire_sync", lambda *_a, **kw: retaken.set() if kw["task_id"] == "t1" else None)
+
+    with runs.renewing_claim("A", "t1"):
+        assert (renewed if still_held else retaken).wait(timeout=10)
+
+    assert retaken.is_set() is not still_held  # leaving the block waited for the renewer's last turn

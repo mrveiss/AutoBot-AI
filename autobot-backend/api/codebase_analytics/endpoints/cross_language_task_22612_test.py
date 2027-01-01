@@ -10,6 +10,7 @@ worker: nothing below passes a run from one step to the next through process mem
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -72,7 +73,7 @@ async def test_post_returns_the_task_without_running_the_detector(redis, celery_
     body = await _start()
 
     assert body["status"] == "running" and body["task_id"] and body["already_running"] is False
-    enqueued.assert_called_once_with(args=["A", True, True], task_id=body["task_id"])
+    enqueued.assert_called_once_with(args=["A", True, True], task_id=body["task_id"], expires=runs.QUEUE_SECONDS)
     detector.assert_not_called()
     assert await _status(body["task_id"]) == {"task_id": body["task_id"], "status": "running", "stage": "queued"}
     celery_states[body["task_id"]] = ("STARTED", {})
@@ -123,7 +124,78 @@ async def test_a_timed_out_run_says_so(redis, celery_states, enqueued):
 async def test_another_source_cannot_read_a_task(redis, celery_states, enqueued):
     task_id = (await _start("A"))["task_id"]
     celery_states[task_id] = ("SUCCESS", {"result": {"owner": "A"}})
+    await runs.publish_result("A", task_id)
 
     assert await _status(task_id, "B") == {"task_id": task_id, "status": "unknown"}
-    assert (await _status(task_id, "A"))["result"] == {"owner": "A"}
+    assert await _status(task_id, "A") == {"task_id": task_id, "status": "completed"}, "the panel reads no result here"
     assert (await _status("never-existed"))["status"] == "unknown"
+
+
+@pytest.mark.parametrize("final", ["SUCCESS", "FAILURE", "REVOKED"])
+async def test_a_claim_left_by_an_ended_task_is_taken_over(redis, celery_states, enqueued, final):
+    first = await _start()
+    celery_states[first["task_id"]] = (final, {})  # ended, and nothing released the claim
+
+    second = await _start()
+
+    assert second["task_id"] != first["task_id"] and second["already_running"] is False
+
+
+async def test_a_cancelled_request_gives_the_claim_back(redis, celery_states, enqueued):
+    enqueued.side_effect = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await _start()
+
+    assert await runs.analysis_holder("A") is None
+
+
+async def test_a_finished_run_without_a_published_result_is_not_completed(redis, celery_states, enqueued):
+    task_id = (await _start())["task_id"]
+    celery_states[task_id] = ("SUCCESS", {"result": {}})
+
+    assert (await _status(task_id))["status"] == "running", "still publishing while it holds the claim"
+    await runs.release_analysis("A", task_id)
+    assert (await _status(task_id))["status"] == "failed"
+
+
+def _stored_analysis() -> dict:
+    """The parts of ``CrossLanguageAnalysis.to_dict()`` that the read routes used here take."""
+    return {
+        "analysis_id": "cla_1",
+        "scan_timestamp": "2027-01-01T00:00:00+00:00",
+        "files_analyzed": {"python": 1, "typescript": 1, "vue": 0, "total": 2},
+        "statistics": dict.fromkeys(
+            ("total_patterns", "critical_issues", "high_issues", "medium_issues", "low_issues"), 0
+        ),
+        "performance": {"analysis_time_ms": 1.0, "embeddings_generated": 0, "llm_calls": 0, "cache_hits": 0},
+        "dto_mismatches": [{"type_name": "User"}],
+        "validation_duplications": [],
+        "api_contract_mismatches": [],
+        "pattern_matches": [],
+    }
+
+
+async def test_a_published_result_is_read_by_the_routes_until_cleared(redis, celery_states, enqueued, monkeypatch):
+    monkeypatch.setattr("utils.celery_task_status.AsyncResult", runs.AsyncResult)
+    task_id = (await _start())["task_id"]
+    running = json.loads((await clp.get_cross_language_summary(source_id="A")).body)
+    assert running["status"] == "no_data" and running["running_task_id"] == task_id
+    celery_states[task_id] = ("SUCCESS", {"result": _stored_analysis()})
+    await runs.publish_result("A", task_id)
+    await runs.release_analysis("A", task_id)
+
+    summary = json.loads((await clp.get_cross_language_summary(source_id="A")).body)
+    section = json.loads((await clp.get_dto_mismatches(source_id="A")).body)
+    assert summary["summary"]["analysis_id"] == "cla_1" and summary["running_task_id"] is None
+    assert "User" in json.dumps(section)
+    assert (await runs.latest_analysis("B")) is None
+
+    await clp.clear_cross_language_cache(source_id="A")
+    assert await runs.latest_analysis("A") is None
+
+
+def test_the_summary_of_a_stored_result_carries_its_own_fields():
+    summary = clp._summary_of(_stored_analysis())
+
+    assert summary["analysis_id"] == "cla_1" and summary["files_analyzed"]["total"] == 2

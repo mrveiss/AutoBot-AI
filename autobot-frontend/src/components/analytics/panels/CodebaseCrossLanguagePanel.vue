@@ -57,7 +57,7 @@
       </button>
     </div>
 
-    <div v-else-if="analysis">
+    <div v-if="analysis && !loading">
       <div class="summary-cards">
         <div class="summary-card total">
           <div class="summary-value">
@@ -293,7 +293,7 @@
     </div>
 
     <EmptyState
-      v-else
+      v-else-if="!loading && !error"
       icon="language"
       :message="$t('analytics.codebase.crossLanguage.noData')"
     />

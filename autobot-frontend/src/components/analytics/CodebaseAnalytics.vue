@@ -875,7 +875,7 @@ const runFullAnalysis = async () => {
     {
       id: 'crossLanguage',
       label: t('analytics.codebase.scans.crossLanguage'),
-      run: () => runCrossLanguageAnalysis(),
+      run: async () => void runCrossLanguageAnalysis(), // a background task: Stop and the run do not wait for it
     },
   ])
   reportScanRun(scanRunner)

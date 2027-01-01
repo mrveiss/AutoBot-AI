@@ -117,6 +117,8 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
   const scanError = ref('')
   let runningTaskId: string | null = null
   let endedTaskId: string | null = null
+  let tracking: { source: string; done: Promise<unknown> } | null = null
+  let latestRun = 0
 
   // --- Summary endpoint (#5253) --------------------------------------------
 
@@ -276,14 +278,18 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
   const scanProblem = (outcome: 'failed' | 'timedOut' | 'lost'): string => {
     if (outcome === 'lost') return t('analytics.codebase.crossLanguage.scanLost')
     const failed = t('analytics.codebase.crossLanguage.scanFailed')
-    return outcome === 'timedOut' ? `${failed} ${t('errors.timeout')}` : failed
+    return outcome === 'timedOut' ? `${failed} (${t('systemStatus.state.timeout')})` : failed
   }
 
   /** Show the scan as running until its task ends; a failed or lost one stays on screen. */
-  const trackScan = (begin: () => Promise<string>) => {
+  const trackScan = (begin: () => Promise<string>): Promise<unknown> => {
+    // Asked again while this source's scan runs ("Analyze all" during a scan): the same one.
+    const source = withSourceId('')
+    if (scanning.value && tracking?.source === source) return tracking.done
+    const run = ++latestRun
     scanning.value = true
     scanError.value = ''
-    return runTimed(
+    const done = runTimed(
       async () => {
         const taskId = await begin()
         const outcome = await scan.follow(taskId)
@@ -295,7 +301,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         return outcome
       },
       async (outcome, responseTime) => {
-        scanning.value = false
+        if (run === latestRun) scanning.value = false // not when another source's scan replaced this one
         if (outcome === 'stopped') return
         notify(
           t('analytics.codebase.notify.crossLanguageScanComplete', {
@@ -306,7 +312,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         await getCrossLanguageAnalysis()
       },
       (message, responseTime) => {
-        scanning.value = false
+        if (run === latestRun) scanning.value = false
         scanError.value ||= t('analytics.codebase.crossLanguage.scanFailed')
         notify(
           t('analytics.codebase.notify.crossLanguageScanFailed', {
@@ -317,6 +323,8 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         )
       },
     )
+    tracking = { source, done }
+    return done
   }
 
   const runCrossLanguageAnalysis = () => trackScan(startScan)

@@ -90,7 +90,30 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
     const run = api.runCrossLanguageAnalysis()
     await vi.advanceTimersByTimeAsync(2000)
     await run
-    expect(api.crossLanguageError.value).toBe('analytics.codebase.crossLanguage.scanFailed errors.timeout')
+    expect(api.crossLanguageError.value).toBe('analytics.codebase.crossLanguage.scanFailed (systemStatus.state.timeout)')
+  })
+
+  it('answers a second request for a running scan with the same one', async () => {
+    const { api } = mount()
+    const first = api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    const second = api.runCrossLanguageAnalysis()
+    expect(second).toBe(first)
+    status = 'completed'
+    await vi.advanceTimersByTimeAsync(2000)
+    await second
+    expect(starts()).toBe(1)
+    expect(api.crossLanguageError.value).toBe('')
+  })
+
+  it('stays running for the new source when the old scan is dropped', async () => {
+    const { api } = mount()
+    void api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    source = 's2'
+    void api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(api.loadingCrossLanguage.value).toBe(true)
   })
 
   it('follows a run that was already going when the page opened', async () => {

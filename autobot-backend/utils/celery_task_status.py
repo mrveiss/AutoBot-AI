@@ -14,6 +14,7 @@ Celery states:   PENDING → "pending"
                  FAILURE → "failed" with error string
 """
 
+import asyncio
 from typing import Any, Dict
 
 from celery.result import AsyncResult
@@ -29,16 +30,18 @@ from autobot_shared.redis_utils import decode_redis_value
 _LATEST_TASK_KEY_TTL = 86400  # 24 h
 
 
-async def store_latest_task_id(prefix: str, task_id: str) -> None:
-    """Persist *task_id* under ``{prefix}latest_task_id`` in analytics Redis."""
+async def store_latest_task_id(prefix: str, task_id: str) -> bool:
+    """Persist *task_id* under ``{prefix}latest_task_id`` in analytics Redis; False if it was not."""
     try:
         from autobot_shared.redis_client import get_async_redis_client
 
         redis = await get_async_redis_client(database="analytics")
         if redis:
             await redis.set(f"{prefix}latest_task_id", task_id, ex=_LATEST_TASK_KEY_TTL)
+            return True
     except Exception:
         pass  # non-fatal; cached endpoint returns no_data
+    return False
 
 
 async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
@@ -57,8 +60,8 @@ async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
         if not raw:
             return None
         task_id = decode_redis_value(raw)
-        result = AsyncResult(task_id)
-        status = celery_result_to_status(result)
+        # The result backend is a blocking client, and a stored analysis can be large to decode.
+        status = await asyncio.to_thread(lambda: celery_result_to_status(AsyncResult(task_id)))
         if status and status["status"] == "completed" and status["result"]:
             return {"result": status["result"], "completed_at": status.get("completed_at")}
         if status and status["status"] == "failed":
