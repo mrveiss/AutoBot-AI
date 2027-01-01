@@ -86,7 +86,7 @@ class RealtimeSessionRecord:
     output_tokens: int = 0
     cached_input_tokens: int = 0
     tool_calls: int = 0
-    estimated_cost_usd: float | None = 0.0  # None: unknown (#16326)
+    estimated_cost_usd: float | None = None  # None: unknown (#16326)
     disconnect_reason: str = DisconnectReason.NORMAL
     metadata: dict[str, Any] = field(default_factory=dict)
     end_token: str | None = None  # the session_end attempt that stamped the end (a retry recognises itself)
@@ -542,6 +542,8 @@ def _parse_record(raw: str | bytes | None, session_id: str) -> RealtimeSessionRe
     try:
         record = RealtimeSessionRecord.from_dict(json.loads(raw))
         _parse_iso(record.started_at)  # an unreadable start time is an unreadable record
+        if not record.ended_at and record.estimated_cost_usd == 0.0:
+            record.estimated_cost_usd = None  # saved before an open call's cost was kept current: unknown, not $0
         return record
     except Exception as exc:
         logger.warning("voice_realtime: failed to parse record session_id=%s: %s", session_id, exc)

@@ -485,6 +485,13 @@ export function useRealtimeVoice() {
     }
   }
 
+  /** The microphone button: one new call when none is open or opening. `opening` runs before anything else. */
+  function connectIfClosed(opening: () => void): void {
+    if (connectionState.value === 'connecting' || connectionState.value === 'connected') return
+    opening()
+    void connect()
+  }
+
   function disconnect(reason = 'normal'): void {
     _cleanup(reason)
     connectionState.value = 'disconnected'
@@ -498,6 +505,7 @@ export function useRealtimeVoice() {
     // Issue #7421: expose disconnect reason (cap breach message) to UI
     disconnectReason,
     connect,
+    connectIfClosed,
     disconnect,
   }
 }

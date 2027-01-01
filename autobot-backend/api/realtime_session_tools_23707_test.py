@@ -18,7 +18,7 @@ from api.user_management.dependencies import get_current_user
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.ssot_config import get_config
 from services.realtime_mcp_bridge import RealtimeMCPBridge, RealtimeTool, ToolDiscoveryError
-from tests.helpers._voice_realtime_fakes import realtime_price, saved_switch_in_memory
+from tests.helpers._voice_realtime_fakes import calls_over_fake_redis, realtime_price, saved_switch_in_memory
 
 _EVERY_TOOL = [RealtimeTool(name="search", description="Search"), RealtimeTool(name="shell", description="Run")]
 _BUNDLES = {"narrow": ["search"], "wide": ["search", "shell"]}
@@ -30,6 +30,7 @@ _BROWSER_SESSION = '{"model": "browser-choice", "tools": [{"name": "shell"}], "t
 def _chosen_provider_and_bundles(monkeypatch):
     monkeypatch.setattr("voice_processing.realtime.registry._config_selected", lambda: "openai")
     saved_switch_in_memory(monkeypatch)
+    calls_over_fake_redis(monkeypatch)
     monkeypatch.setattr("api.realtime_session.complete_price", AsyncMock(return_value=realtime_price()))
 
     async def bundle_for(user_id, role="user"):
@@ -51,7 +52,8 @@ def _open(user_id: str, *statuses: int):
     app.include_router(router, prefix="/api/voice/realtime")
     app.dependency_overrides[get_current_user] = lambda: {"user_id": user_id, "role": "user"}
     upstream = MagicMock()
-    answers = [MagicMock(status=status, read=AsyncMock(return_value=b"v=0")) for status in statuses or (201,)]
+    sdp = {"read": AsyncMock(return_value=b"v=0"), "headers": {"Location": "/v1/realtime/calls/rtc_1"}}
+    answers = [MagicMock(status=status, **sdp) for status in statuses or (201,)]
     upstream.__aenter__ = AsyncMock(side_effect=answers)
     upstream.__aexit__ = AsyncMock(return_value=False)
     key = patch("voice_processing.realtime.openai_provider.OpenAIRealtimeProvider._api_key", return_value="sk-test")
@@ -125,7 +127,7 @@ async def test_every_provider_is_handed_the_same_tools(monkeypatch):
 
     handed = []
     for provider_id in ("openai", "gemini"):
-        negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
+        negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={}, call_id="rtc_1")
         provider = MagicMock(provider_id=provider_id, negotiate=AsyncMock(return_value=negotiation))
         monkeypatch.setattr("api.realtime_session.get_active_realtime_provider", lambda provider=provider: provider)
         monkeypatch.setattr("api.realtime_session._start_telemetry", AsyncMock())
@@ -139,7 +141,7 @@ async def test_every_provider_is_handed_the_same_tools(monkeypatch):
 async def test_a_caller_with_no_user_id_is_offered_no_tool(monkeypatch):
     from api.realtime_session import create_realtime_session
 
-    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
+    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={}, call_id="rtc_1")
     provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
     monkeypatch.setattr("api.realtime_session.get_active_realtime_provider", lambda: provider)
     monkeypatch.setattr("api.realtime_session._start_telemetry", AsyncMock())
@@ -157,7 +159,7 @@ async def test_a_caller_with_no_user_id_is_offered_no_tool(monkeypatch):
 async def test_the_model_is_read_once_for_the_price_the_session_and_the_record(monkeypatch):
     from api.realtime_session import create_realtime_session
 
-    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={})
+    negotiation = MagicMock(answer=b"answer", media_type="application/sdp", headers={}, call_id="rtc_1")
     provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
     priced, recorded = AsyncMock(), AsyncMock()
     monkeypatch.setattr("api.realtime_session.get_active_realtime_provider", lambda: provider)
