@@ -34,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseCard, createRecencyFormatter } from '@autobot/ui'
+import { BaseCard, createRecencyFormatter, ownValue } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -88,7 +88,7 @@ const getActivityIcon = (type: string): IconName => {
     created: 'plus-circle',
     updated: 'edit'
   }
-  return icons[type] || 'circle'
+  return ownValue(icons, type, 'circle')
 }
 </script>
 

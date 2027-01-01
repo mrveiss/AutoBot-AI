@@ -977,7 +977,7 @@ onUnmounted(() => {
 .project-header-llc-label {
   font-size: 0.75em;
   font-weight: 500;
-  color: var(--color-accent-text, var(--color-accent));
+  color: var(--text-secondary);
   background: var(--bg-hover);
   padding: 0.125rem 0.5rem;
   border-radius: 999px;

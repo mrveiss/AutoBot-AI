@@ -24,10 +24,12 @@ from typing import Any, Awaitable, Callable, Dict, List, TypeVar
 
 from autobot_shared.datetime_utils import datetime_now
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.poll_loop_scheduler import honour_pending_cancellation
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.connectors.claim import leave_out_key_material, new_tally, settle_stored_source, writing_for
 from knowledge.connectors.job_state import job_key
+from knowledge.connectors.listing import noting_listing_gaps
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -296,7 +298,9 @@ class AbstractConnector(SyncMarks, ABC):
         """Run a full sync: detect changes, fetch content, ingest into KB.
 
         Each source is processed independently so a single failure does not
-        abort the rest of the sync.  On restart after a crash, sources that
+        abort the rest of the sync.  A listing that was not read to its end
+        counts as an error (#24245).  A warning (``result.warnings``) is not one:
+        a run whose sources were all stored is a ``success`` (#24294).  On restart after a crash, sources that
         were already successfully processed are skipped via a Redis checkpoint
         (Issue #8146), unless they changed since (#24183).  When ``max_concurrency > 1``, sources are processed
         in parallel via ``asyncio.gather + Semaphore`` (Issue #8148).
@@ -334,8 +338,12 @@ class AbstractConnector(SyncMarks, ABC):
                 )
                 result.resumed_from_checkpoint = True
 
-            changes = await self.detect_changes(since=since)
+            with noting_listing_gaps(result.warnings) as gaps:
+                changes = await self.detect_changes(since=since)
+            result.errors.extend(gaps)
             result.sources_total = len(changes)
+            if gaps:  # may last for good, and then no run is a success that would clear the checkpoint
+                await self._renew_checkpoint()
             self.logger.info(
                 "Connector %s detected %d changes (incremental=%s)",
                 self.config.connector_id,
@@ -346,6 +354,8 @@ class AbstractConnector(SyncMarks, ABC):
             await self._write_progress(job_id, started_at, result, "running")
             pending = [c for c in changes if not was_read(c, already_processed)]
             await self._process_pending(pending, result, job_id, started_at)
+            if result.errors:
+                await self._forget_versionless()
 
             result.status = "success" if not result.errors else "partial"
             if result.status == "success":
@@ -354,6 +364,8 @@ class AbstractConnector(SyncMarks, ABC):
             self.logger.error("Sync failed for connector %s: %s", self.config.connector_id, exc)
             result.errors.append(str(exc))
             result.status = "failed"
+            if not isinstance(exc, ConnectorSyncLeaseLost):  # that one was cut off, and is resumed
+                await self._forget_versionless()
         finally:
             result.completed_at = datetime_now()
             await self._write_progress(job_id, started_at, result, result.status)
@@ -401,6 +413,11 @@ class AbstractConnector(SyncMarks, ABC):
         lost = next((o for o in outcomes if isinstance(o, ConnectorSyncLeaseLost)), None)
         if lost is not None:
             raise lost
+        for change, outcome in zip(pending, outcomes):
+            if isinstance(outcome, BaseException):  # nothing that ends a source's task is dropped (#24295)
+                self.logger.error("Source %s ended with %s", change.source_id, type(outcome).__name__)
+                result.errors.append("source_id=%s: ended with %s" % (change.source_id, type(outcome).__name__))
+                result.sources_failed += 1
 
     async def _read_and_store(self, change: ChangeInfo, result: SyncResult) -> bool:
         """Store the source's text; False when it gives none. Its last-modified time is kept after that (#24189)."""
@@ -434,6 +451,11 @@ class AbstractConnector(SyncMarks, ABC):
         except SourceLeftOut as left_out:
             self.logger.warning("Source %s is left out: %s", change.source_id, left_out)
             result.sources_left_out += 1
+        except asyncio.CancelledError:
+            honour_pending_cancellation()  # the run itself is stopped; else only this source's work was (#24295)
+            self.logger.error("The work on source %s was cancelled", change.source_id)
+            result.errors.append("source_id=%s: its work was cancelled" % change.source_id)
+            result.sources_failed += 1
         except Exception as exc:
             self.logger.error("Error processing source %s: %s", change.source_id, exc)
             result.errors.append("source_id=%s: %s" % (change.source_id, exc))
@@ -445,7 +467,7 @@ class AbstractConnector(SyncMarks, ABC):
         """Validate content.metadata against output_schema() if one is declared.
 
         Issue #8147: Soft validation — logs a warning and appends to
-        result.errors but does NOT abort ingestion.
+        result.warnings but does NOT abort ingestion (#24294).
         """
         schema = self.output_schema()
         if not schema:
@@ -458,7 +480,7 @@ class AbstractConnector(SyncMarks, ABC):
         if missing:
             msg = "source_id=%s: metadata missing required fields %s" % (content.source_id, missing)
             self.logger.warning("Output schema violation: %s", msg)
-            result.errors.append(msg)
+            result.warnings.append(msg)
 
         for key, prop_schema in props.items():
             if key not in content.metadata:
@@ -483,7 +505,7 @@ class AbstractConnector(SyncMarks, ABC):
                     type(content.metadata[key]).__name__,
                 )
                 self.logger.warning("Output schema type mismatch: %s", msg)
-                result.errors.append(msg)
+                result.warnings.append(msg)
 
     async def _ingest_content(self, content: ContentResult) -> str | None:
         """Store fetched content in the knowledge base (Issue #1254: extracted).
@@ -506,9 +528,8 @@ class AbstractConnector(SyncMarks, ABC):
         if not (text := content.content).strip():
             self.logger.debug("Skipping empty content for source %s", content.source_id)
             return "empty"
-        await leave_out_key_material(text, content.source_id, content.metadata)
-
         with writing_for(ingest_metadata, content.source_id) as fact_id:  # #16693 / #18122: owner and id
+            await leave_out_key_material(text, content.source_id, ingest_metadata)  # as it is stored (#24296)
             stored = await kb.store_fact(text, ingest_metadata, fact_id=fact_id)
             await settle_stored_source(kb, fact_id, stored, content.source_id)
         self.logger.debug("Ingested source %s into KB (connector=%s)", content.source_id, self.config.connector_id)

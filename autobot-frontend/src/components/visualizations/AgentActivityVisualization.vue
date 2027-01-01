@@ -209,6 +209,7 @@ import { useExpansion } from '@/composables/useExpansion'
 import { usePollingJob } from '@autobot/ui'
 import { useAgentActivityData, type ActivityAgent } from '@/composables/visualizations/useAgentActivityData'
 import { agentActivityFormat } from '@/composables/visualizations/agentActivityFormat'
+import { ownValue } from '@autobot/ui'
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -238,9 +239,7 @@ const { isExpanded: isAgentExpanded, expand: expandAgent, collapseAll: collapseA
 const { agents, recentEvents, failure, loaded, refresh, poll } = useAgentActivityData()
 
 // Computed
-const activeAgentCount = computed(() => {
-  return agents.value.filter(a => a.status === 'working').length
-})
+const activeAgentCount = computed(() => agents.value.filter(a => a.status === 'working').length)
 
 // #17514: a status nobody reported is not "idle"; the header says so instead of "0 active".
 const statusReported = computed(() => agents.value.some(a => a.status != null))
@@ -260,7 +259,7 @@ function getEventIcon(type: string): string {
     agent_idle: '⏸️',
     agent_error: '⚠️'
   }
-  return icons[type] || '📌'
+  return ownValue(icons, type, '📌')
 }
 
 function toggleExpand(agentId: string) {

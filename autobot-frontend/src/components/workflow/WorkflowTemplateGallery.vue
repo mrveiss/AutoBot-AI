@@ -120,6 +120,7 @@ import type { WorkflowTemplate } from '@/composables/useWorkflowBuilder'
 import { useWorkflowTemplates } from '@/composables/useWorkflowTemplates'
 import type { WorkflowTemplateSummary, TemplateCategory, TemplateStep } from '@/types/workflowTemplates'
 import Icon from '@/components/ui/Icon.vue'
+import { ownValue } from '@autobot/ui'
 
 // Combined template type for flexibility
 type AnyTemplate = WorkflowTemplate | WorkflowTemplateSummary
@@ -304,7 +305,7 @@ const getDefaultIcon = (category: string): string => {
     Backup: 'fas fa-database',
     Community: 'fas fa-users'
   }
-  return icons[category] || 'fas fa-tasks'
+  return ownValue(icons, category, 'fas fa-tasks')
 }
 
 // Category styling (#1415)
