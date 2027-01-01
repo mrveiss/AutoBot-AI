@@ -285,7 +285,7 @@ class LiveEventRelay:
 
     async def _settle_owed(self) -> None:
         delay = LIVE_RELAY_RETRY_SECONDS
-        self._wake.clear()
+        self._wake = asyncio.Event()  # a new one: an event belongs to the loop that first waited on it
         while self._owed:
             try:
                 await asyncio.wait_for(self._wake.wait(), delay)
