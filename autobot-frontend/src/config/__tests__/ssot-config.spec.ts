@@ -21,7 +21,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { getEnvPositiveInt } from '@autobot/ui';
-import { reloadConfig, runtimeHttpProto, getBackendUrl, getConfig, getServiceUrl } from '../ssot-config';
+import { reloadConfig, runtimeHttpProto, getBackendUrl, getServiceUrl } from '../ssot-config';
 
 // Note: In a real test environment, we would need to mock import.meta.env
 // For now, these tests validate the TypeScript structure and default values
@@ -262,16 +262,6 @@ describe('SSOT Config URL Computation', () => {
     expect(backendUrl).toBe('http://10.0.0.1:8001');
   });
 
-  it('should compute WebSocket URL correctly', () => {
-    const vm = { main: '10.0.0.1' };
-    const port = { backend: 8001 };
-    const httpProtocol: string = 'http';
-
-    const wsProtocol = httpProtocol === 'https' ? 'wss' : 'ws';
-    const websocketUrl = `${wsProtocol}://${vm.main}:${port.backend}/ws`;
-    expect(websocketUrl).toBe('ws://10.0.0.1:8001/ws');
-  });
-
   it('should compute VNC URL correctly', () => {
     const vm = { main: '10.0.0.1' };
     const port = { vnc: 6080 };
@@ -279,16 +269,6 @@ describe('SSOT Config URL Computation', () => {
 
     const vncUrl = `${protocol}://${vm.main}:${port.vnc}/vnc.html`;
     expect(vncUrl).toBe('http://10.0.0.1:6080/vnc.html');
-  });
-
-  it('should use wss for https protocol', () => {
-    const vm = { main: '10.0.0.1' };
-    const port = { backend: 8001 };
-    const httpProtocol = 'https';
-
-    const wsProtocol = httpProtocol === 'https' ? 'wss' : 'ws';
-    const websocketUrl = `${wsProtocol}://${vm.main}:${port.backend}/ws`;
-    expect(websocketUrl).toBe('wss://10.0.0.1:8001/ws');
   });
 });
 
@@ -383,12 +363,6 @@ describe('SSOT Config runtimeHttpProto() — protocol detection', () => {
   });
 
   describe('when window.location.protocol === "http:"', () => {
-    it('websocketUrl follows the page protocol and host (#19821)', () => {
-      setProtocol('http:');
-      const cfg = reloadConfig();
-      expect(cfg.websocketUrl).toBe('ws://test-host.example.com/api/ws');
-    });
-
     it('frontendUrl starts with http://', () => {
       setProtocol('http:');
       const cfg = reloadConfig();
@@ -543,57 +517,33 @@ describe('getBackendUrl() — proxy-mode default (#12339)', () => {
 });
 
 describe('liveEventsUrl (#14822)', () => {
-  it('points at the channel socket, not the legacy broadcast endpoint', () => {
-    // The migration is only real if the canonical getter actually resolves to
-    // /api/ws/live — the deprecated websocketUrl still ends at /api/ws.
-    expect(getConfig().liveEventsUrl.endsWith('/api/ws/live')).toBe(true);
+  const realLocation = window.location;
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { value: realLocation, writable: true });
+    reloadConfig();
   });
 
-  it('stays exactly websocketUrl plus /live', () => {
-    // liveEventsUrl duplicates websocketUrl's host/protocol resolution rather
-    // than reading `this` (a getter on a contextually-typed object literal makes
-    // `this` awkward to type). Duplication is only safe while the two agree, so
-    // this is the assertion that keeps them from drifting apart.
-    const config = getConfig();
-    expect(config.liveEventsUrl).toBe(`${config.websocketUrl}/live`);
+  const onPage = (protocol: 'http:' | 'https:') => {
+    Object.defineProperty(window, 'location', {
+      value: { protocol, host: 'autobot.example' },
+      writable: true,
+    });
+    return reloadConfig();
+  };
+
+  it('is the channel socket on the page host, ws under http (#19821)', () => {
+    expect(onPage('http:').liveEventsUrl).toBe('ws://autobot.example/api/ws/live');
   });
 
-  it('uses the same ws/wss scheme as websocketUrl', () => {
-    const config = getConfig();
-    const scheme = (url: string) => url.split('://')[0];
-    expect(scheme(config.liveEventsUrl)).toBe(scheme(config.websocketUrl));
+  it('upgrades to wss under https', () => {
+    // The https branch is unreachable under the default jsdom origin, so a
+    // mixed-content bug (ws:// on an https page) would otherwise ship untested.
+    expect(onPage('https:').liveEventsUrl).toBe('wss://autobot.example/api/ws/live');
   });
 
-  describe('under https', () => {
-    const realLocation = window.location;
-
-    afterEach(() => {
-      Object.defineProperty(window, 'location', { value: realLocation, writable: true });
-      reloadConfig();
-    });
-
-    it('upgrades to wss and uses the page host', () => {
-      // The https branch is unreachable under the default jsdom origin, so it
-      // needs an explicit stub — otherwise a mixed-content bug (ws:// on an
-      // https page, which browsers block outright) would ship untested.
-      Object.defineProperty(window, 'location', {
-        value: { protocol: 'https:', host: 'autobot.example' },
-        writable: true,
-      });
-      reloadConfig();
-
-      expect(getConfig().liveEventsUrl).toBe('wss://autobot.example/api/ws/live');
-    });
-
-    it('still equals websocketUrl plus /live under https', () => {
-      Object.defineProperty(window, 'location', {
-        value: { protocol: 'https:', host: 'autobot.example' },
-        writable: true,
-      });
-      reloadConfig();
-
-      const config = getConfig();
-      expect(config.liveEventsUrl).toBe(`${config.websocketUrl}/live`);
-    });
+  it("is what getServiceUrl('websocket') returns", () => {
+    const cfg = onPage('https:');
+    expect(getServiceUrl('websocket')).toBe(cfg.liveEventsUrl);
   });
 });

@@ -135,8 +135,6 @@ export declare class AppConfigService {
 
   getMachinesArray(): MachineConfig[];
 
-  getWebSocketUrl(endpoint?: string): Promise<string>;
-
   getApiUrl(endpoint?: string, options?: ServiceUrlOptions): Promise<string>;
 
   fetchApi(endpoint: string, options?: FetchOptions): Promise<Response>;

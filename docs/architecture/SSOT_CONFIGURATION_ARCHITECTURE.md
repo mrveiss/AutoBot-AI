@@ -538,7 +538,7 @@ export interface AutoBotConfig {
   backendUrl: string;
   redisUrl: string;
   ollamaUrl: string;
-  websocketUrl: string;
+  liveEventsUrl: string;
 }
 
 // Environment variable helper
@@ -616,7 +616,7 @@ export function getConfig(): AutoBotConfig {
     get backendUrl() { return `http://${vm.main}:${port.backend}`; },
     get redisUrl() { return `redis://${vm.redis}:${port.redis}`; },
     get ollamaUrl() { return `http://${vm.aistack}:${port.ollama}`; },
-    get websocketUrl() { return `ws://${vm.main}:${port.backend}/ws`; },
+    get liveEventsUrl() { return `${getBackendWsUrl()}/api/ws/live`; },
   };
 
   return _config;

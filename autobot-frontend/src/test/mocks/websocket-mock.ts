@@ -164,7 +164,6 @@ export const WebSocketMessageType = {
   SYSTEM_STATUS: 'system_status',
   // Live Canvas envelope types (MVA-359 frozen contract)
   CANVAS_CELL: 'canvas_cell',
-  CANVAS_CANCEL: 'canvas_cancel',
   ERROR: 'error',
 } as const
 
@@ -283,13 +282,6 @@ export class WebSocketTestUtil {
       delta: null,
       state: 'error',
     })
-  }
-
-  expectCanvasCancelSent(cellId: string) {
-    const ws = this.getConnection()
-    expect(ws?.send).toHaveBeenCalledWith(
-      JSON.stringify({ type: WebSocketMessageType.CANVAS_CANCEL, cellId }),
-    )
   }
 
   simulateClose(code = 1000, reason = '') {

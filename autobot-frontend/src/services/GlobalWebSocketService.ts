@@ -511,11 +511,9 @@ class GlobalWebSocketService {
 
   /** Schedule reconnection with exponential backoff */
   scheduleReconnect(event: CloseEvent): void {
-    // #12366: /ws now accepts-then-closes with 4001 on auth failure (instead
-    // of a close-before-accept HTTP 403 the browser reported as an opaque
-    // code-1006 abnormal closure) — retrying with the same bad/expired token
-    // would just hammer the backend forever, so treat 4001 as terminal like
-    // LiveEventService does for /ws/live.
+    // /ws/live accepts, then closes with 4001 on auth failure (the #12366
+    // convention). Retrying with the same bad/expired token would just hammer
+    // the backend forever, so treat 4001 as terminal like LiveEventService does.
     if (event.code === 1000 || event.code === 3000 || event.code === 4001) {
       if (event.code === 4001) {
         this.connectionState.value = 'error'

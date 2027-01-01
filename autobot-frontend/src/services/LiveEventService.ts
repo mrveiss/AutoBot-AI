@@ -95,11 +95,7 @@ class LiveEventService {
   readonly isConnected: Ref<boolean> = ref(false)
   readonly connectionState: Ref<LiveEventConnectionState> = ref('disconnected')
 
-  // #14822: the `/live` suffix now lives in `config.liveEventsUrl` rather than
-  // being appended here. The old comment warned that `config.websocketUrl`
-  // already ends in `/api/ws`, so prepending `/ws/` would build
-  // `wss://host/api/ws/ws/live` and 404 — the named getter removes the chance
-  // of getting that wrong at each call site.
+  // #14822: the path lives in `config.liveEventsUrl`, not at this call site.
   //
   // #16457: token via the Sec-WebSocket-Protocol subprotocol, not the URL --
   // it no longer lands in server access logs or browser history. An explicit

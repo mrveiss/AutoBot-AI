@@ -74,7 +74,7 @@ _FRONTEND_REQUIRED_EXPORTS = (
     "reloadConfig",
     "getBackendUrl",
     "getApiBase",
-    "getWebsocketUrl",
+    "getBackendWsUrl",
     "getApiTimeout",
 )
 

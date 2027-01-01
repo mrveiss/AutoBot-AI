@@ -159,7 +159,7 @@ _URL_REGISTRY = [
     ("frontend_url", "frontendUrl", "AUTOBOT_FRONTEND_URL", "Frontend URL"),
     ("redis_url", "redisUrl", "AUTOBOT_REDIS_URL", "Redis URL"),
     ("ollama_url", "ollamaUrl", "AUTOBOT_OLLAMA_URL", "Ollama API URL"),
-    ("websocket_url", "websocketUrl", "AUTOBOT_WS_URL", "WebSocket URL"),
+    ("websocket_url", "liveEventsUrl", "AUTOBOT_WS_URL", "WebSocket URL"),
     (
         "tts_worker_url",
         "ttsWorkerUrl",
