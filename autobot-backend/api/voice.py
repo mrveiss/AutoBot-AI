@@ -297,6 +297,17 @@ async def _recognised(audio_bytes: bytes, mime: str, language: str, hint: str, p
     return {**result, **turn.fields()} if turn else result
 
 
+async def _recognised_so_far(audio_bytes: bytes, mime: str, language: str) -> dict | None:
+    """*audio_bytes* by this server's loaded model; it loads nothing and sends nothing anywhere."""
+    from media.audio.pipeline import loaded_whisper_pipeline, run_inference  # noqa: PLC0415 -- see _whisper_sync
+    from voice_processing import by_choice  # noqa: PLC0415
+
+    pipe = loaded_whisper_pipeline()
+    if pipe is None or await by_choice.chosen_provider() is not None:
+        return None
+    return await run_inference(_whisper_sync, pipe, audio_bytes, mime, language)
+
+
 async def recognise_clip(
     audio_bytes: bytes,
     content_type: str,
@@ -304,12 +315,19 @@ async def recognise_clip(
     language_hint: str,
     user_id: str | None,
     previous_language: str | None = None,
-) -> dict:
+    *,
+    partial: bool = False,
+) -> dict | None:
     """The one recognition entry point of ``/transcribe`` and the live audio channel (#22986).
 
     *previous_language* is None except for a voice turn. *user_id* says whose speech this is: a caller's own speech
     terms (#20099) are put around the recognition here, and nowhere else.
+
+    *partial*: a guess at speech still going on. It is made on this server or not at all: None when a provider is
+    chosen or the model is not loaded.
     """
+    if partial:
+        return await _recognised_so_far(audio_bytes, content_type, language)
     return await _recognised(audio_bytes, content_type, language, language_hint, previous_language)
 
 

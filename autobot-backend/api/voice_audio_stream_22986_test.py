@@ -188,7 +188,7 @@ def test_finals_come_in_the_order_spoken_for_the_caller(served):
     recognise.side_effect = [{"text": "one", "language": "en"}, {"text": "two", "language": "en"}]
     with client.websocket_connect(PATH) as socket:
         ready = _open(socket, language="lv", previous_language="de")
-        assert ready["max_frame_bytes"] == limits.MAX_FRAME_BYTES and ready["partials"] is False
+        assert ready["max_frame_bytes"] == limits.MAX_FRAME_BYTES and ready["partials"] is True
         _utterance(socket)
         _utterance(socket)
         finals = [_until(socket, "final"), _until(socket, "final")]

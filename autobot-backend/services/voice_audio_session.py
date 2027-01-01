@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL, record_message_dropped
 from services import voice_audio_limits as limits
 from services import voice_audio_protocol as protocol
+from services.voice_audio_partials import PartialGuesses
 from services.voice_audio_protocol import AudioChannel, ChannelEnding, StreamSettings
 from voice_processing import providers as speech
 from voice_processing import speech_stream
@@ -34,7 +35,8 @@ from voice_processing.speech_detection import SpeechDetectionUnavailable
 
 logger = get_logger(__name__)
 
-#: ``recognise(wav, "audio/wav", language, hint, previous_language=...)``: the routes' recognition entry point.
+#: ``recognise(wav, "audio/wav", language, hint, previous_language=... | partial=True)``: the routes' recognition
+#: entry point; a partial is recognised on this server or not at all (None).
 Recognise = Callable[..., Awaitable[Optional[dict]]]
 #: The close code and reason once the caller may no longer be served; None while they may.
 StillAdmitted = Callable[[], Awaitable[Optional[tuple[int, str]]]]
@@ -60,6 +62,7 @@ class VoiceAudioSession:
         self._still_admitted = admitted
         self._settings = StreamSettings()
         self._segmenter: Optional[speech_stream.SpeechSegmenter] = None
+        self._partials: Optional[PartialGuesses] = None
         self._queue = BoundedEventQueue(limits.PENDING_UTTERANCES, name="voice utterance queue")
         self._rate = limits.AudioRate()
         self._opened_at = time.monotonic()
@@ -84,7 +87,7 @@ class VoiceAudioSession:
     async def open(self) -> Optional[ChannelEnding]:
         """Everything before audio is taken: the recogniser, the ``start`` and the speech detector."""
         try:
-            await chosen_provider()
+            external = await chosen_provider()
         except RecognitionRefused:
             return _NOT_CONFIGURED
         try:
@@ -99,6 +102,7 @@ class VoiceAudioSession:
             self._segmenter = await speech_stream.open_live_segmenter(settings.silence_ms)
         except SpeechDetectionUnavailable:
             return protocol.NO_DETECTOR
+        self._partials = PartialGuesses(self._channel, self._segmenter, self._guess, local=external is None)
         await self._channel.send(self._ready())
         return None
 
@@ -107,7 +111,7 @@ class VoiceAudioSession:
             "type": "ready",
             "max_frame_bytes": limits.MAX_FRAME_BYTES,
             "max_utterance_seconds": speech_stream.MAX_UTTERANCE_SECONDS,
-            "partials": False,
+            "partials": self._partials.enabled,
         }
 
     async def run(self, slot: limits.SessionSlot) -> ChannelEnding:
@@ -120,6 +124,7 @@ class VoiceAudioSession:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            await self._partials.close()
 
     async def _read(self) -> ChannelEnding:
         while True:
@@ -142,6 +147,7 @@ class VoiceAudioSession:
             return protocol.TOO_FAST
         self._audio_bytes += len(data)
         await self._publish(await self._segmenter.hear(data))
+        self._partials.consider()
         return None
 
     async def _on_control(self, message: Optional[dict]) -> Optional[ChannelEnding]:
@@ -174,6 +180,8 @@ class VoiceAudioSession:
         except asyncio.QueueFull:
             record_message_dropped(DROP_NS_QUEUES, DROP_REASON_QUEUE_FULL)  # the newest is the one refused
             await self._error("voice.recognition_behind", utterance)
+        else:
+            self._partials.finals_waiting += 1
 
     async def _error(self, code: str, utterance: int) -> None:
         await self._channel.error(code, utterance=utterance, pending=self._queue.qsize())
@@ -182,7 +190,9 @@ class VoiceAudioSession:
         """The finals, in the order the utterances were spoken."""
         while True:
             utterance, audio = await self._queue.get()
-            if ending := await self._final(utterance, audio):
+            ending = await self._final(utterance, audio)
+            self._partials.finals_waiting -= 1
+            if ending:
                 return ending
 
     async def _recognised(self, audio: bytes) -> dict:
@@ -191,6 +201,10 @@ class VoiceAudioSession:
             return await self._recognise(
                 _wav(audio), "audio/wav", said.language, said.hint, previous_language=said.previous
             )
+
+    async def _guess(self, audio: bytes) -> Optional[dict]:
+        said = self._settings
+        return await self._recognise(_wav(audio), "audio/wav", said.language, said.hint, partial=True)
 
     async def _final(self, utterance: int, audio: bytes) -> Optional[ChannelEnding]:
         try:

@@ -555,3 +555,17 @@ register_env_var(
         range=(5, 3600),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_PARTIAL_INTERVAL_MS",
+        type=int,
+        default=1500,
+        description=(
+            "Speech, in ms, between two partial transcripts of one live utterance, made by this server's recogniser "
+            "only; each one recognises the utterance from its start again. 0 sends none (#22986)."
+        ),
+        component="voice",
+        range=(0, 60000),
+    )
+)
