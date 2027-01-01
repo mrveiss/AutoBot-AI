@@ -851,6 +851,7 @@ redis timeline:global
 redis tool_filter_savings:*
 redis user:*:dashboard_layout:*
 redis user:*:preferences:*
+redis user:kb:shared:*
 redis user:secrets:*
 redis user:sessions:*
 redis user_behavior:daily:*
