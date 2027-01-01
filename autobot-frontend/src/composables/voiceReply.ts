@@ -11,7 +11,7 @@ import { watch } from 'vue'
 import type { ChatMessage } from '@/stores/useChatStore'
 import type { VoiceBubble } from '@/composables/useVoiceConversation'
 import { speechSettled } from '@/composables/voiceReplyEnd'
-import { SPEAKABLE_TYPES, plainText, speechBudget, speechPlaceholders } from '@/composables/voiceReplyText'
+import { SPEAKABLE_TYPES, plainText, speechBudget } from '@/composables/voiceReplyText'
 import type { SentMessage } from '@/models/controllers/activeStreams'
 import { cancelOwnTurn } from '@/utils/cancelOwnTurn'
 import { createLogger } from '@/utils/debugUtils'
@@ -48,14 +48,14 @@ function unchangedTo(seen: string, text: string): number {
   return at ? text.lastIndexOf(' ', at - 1) + 1 : 0
 }
 
-/** Hands each chunk of a growing message to `say` once, shaped for speech. */
+/** Hands each chunk of a growing message to `say` once, without its code blocks; the server shapes the rest. */
 function sentenceReader(say: (sentence: string) => void) {
   const read = new Map<string, { chunks: ReturnType<typeof createTtsStream>; shaper: ReturnType<typeof createSpeechShaper>; at: number; seen: string; ended: boolean }>()
   const speak = (sentence: string): void => {
     if (sentence.trim()) say(sentence.trim())
   }
   return (message: ChatMessage, ended: boolean): void => {
-    const state = read.get(message.id) ?? { chunks: createTtsStream(), shaper: createSpeechShaper(speechPlaceholders()), at: 0, seen: '', ended: false }
+    const state = read.get(message.id) ?? { chunks: createTtsStream(), shaper: createSpeechShaper(), at: 0, seen: '', ended: false }
     read.set(message.id, state)
     if (state.ended) return
     const text = plainText(message.content)

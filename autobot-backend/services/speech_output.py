@@ -7,13 +7,19 @@
 The HTTP routes, the one-off clone and the voice connection all come here, so the length limit, the choice of
 speech service, the voice and the synthetic-audio marker are decided in one place. Who may ask is the caller's
 question (``api/voice_access.py``), answered before anything here is called.
+
+The engine gets the text as ``services/speech_text.py`` prepares it (#21364). The limit is on the text as sent, and
+is checked first: it is what ``/voice/limits`` states and the page cuts by.
 """
 
+import io
+import wave
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
 from autobot_shared.env_utils import env_int_clamped
 from integrations.capability_registry import TTS, get_capability_registry
+from services import speech_text
 from services.personality_service import resolve_voice_id
 from services.synthetic_audio import mark_wav_synthetic
 from services.tts_client import get_tts_client as _canonical_tts_client
@@ -39,6 +45,29 @@ def admit(text: str) -> None:
         raise SpeechTextTooLong(text_too_long_message())
 
 
+def spoken_text(text: str, language: str = "") -> str:
+    """An admitted *text* as the engine gets it; ``""`` when nothing in it can be said.
+
+    The words said for a short path are longer than the path. Where that would pass the limit, URLs and paths stay as
+    written, so the engine never gets more than one request may hold.
+    """
+    shaped = speech_text.shape(text, speech_text.placeholders(language))
+    if len(shaped) > MAX_TEXT_CHARS:
+        shaped = speech_text.shape(text, None)
+    return shaped if len(shaped) <= MAX_TEXT_CHARS else text
+
+
+def _silent_wav() -> bytes:
+    """50 ms of silence: the answer for a text with nothing to say, without asking the engine."""
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(24000)
+        wav.writeframes(bytes(2400))
+    return mark_wav_synthetic(buffer.getvalue())
+
+
 def resolve_tts_provider():
     """Resolve the TTS provider through the CapabilityRegistry (#22270).
 
@@ -51,8 +80,11 @@ def resolve_tts_provider():
 async def whole_wav(text: str, voice_id: str = "", language: str = "") -> bytes:
     """*text* as one marked WAV; an empty *voice_id* takes the personality's voice."""
     admit(text)
+    spoken = spoken_text(text, language)
+    if not spoken:
+        return _silent_wav()
     voice = resolve_voice_id(voice_id, language)
-    return mark_wav_synthetic(await resolve_tts_provider().synthesize(text, voice_id=voice, language=language))
+    return mark_wav_synthetic(await resolve_tts_provider().synthesize(spoken, voice_id=voice, language=language))
 
 
 async def wav_chunks(text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
@@ -62,9 +94,13 @@ async def wav_chunks(text: str, voice_id: str = "", language: str = "") -> Async
     Closing this generator closes the request to the worker (#12501).
     """
     admit(text)
+    spoken = spoken_text(text, language)
+    if not spoken:
+        yield _silent_wav()
+        return
     tts = resolve_tts_provider()
     voice = resolve_voice_id(voice_id, language)
-    async with aclosing(tts.stream_or_synthesize(text, voice_id=voice, language=language)) as stream:
+    async with aclosing(tts.stream_or_synthesize(spoken, voice_id=voice, language=language)) as stream:
         async for chunk in stream:
             if chunk:  # an empty clip is no audio, and framed or sent it would read as some (#19866)
                 yield mark_wav_synthetic(chunk)
@@ -73,4 +109,7 @@ async def wav_chunks(text: str, voice_id: str = "", language: str = "") -> Async
 async def cloned_wav(text: str, reference_audio: bytes) -> bytes:
     """*text* in the voice of *reference_audio*, as one marked WAV. The speaker's consent is the caller's."""
     admit(text)
-    return mark_wav_synthetic(await resolve_tts_provider().clone_voice(text, reference_audio))
+    spoken = spoken_text(text)  # the clone request names no language
+    if not spoken:
+        return _silent_wav()
+    return mark_wav_synthetic(await resolve_tts_provider().clone_voice(spoken, reference_audio))

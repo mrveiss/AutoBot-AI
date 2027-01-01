@@ -828,10 +828,6 @@
     "heldWordsDropped": "Niedokończone zdanie nie zostało wysłane: „{words}”",
     "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
-    "speech": {
-      "url": "link",
-      "path": "ścieżka pliku"
-    },
     "errors": {
       "inUse": "Ten głos jest teraz używany przez syntezę mowy. Spróbuj go usunąć ponownie za chwilę.",
       "consentRequired": "Sklonowanie głosu wymaga zgody osoby mówiącej. Potwierdź, że to Twój własny głos, albo podaj imię i nazwisko osoby, która wyraziła zgodę."

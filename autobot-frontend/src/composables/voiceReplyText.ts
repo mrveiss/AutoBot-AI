@@ -7,19 +7,13 @@
 
 import { notifyReplyShortened } from '@/composables/voiceOutputNotices'
 import { speechTextLimit } from '@/composables/voiceTextLimit'
-import i18n from '@/i18n'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
-import { shapeForSpeech, splitForSpeech, type SpeechPlaceholders } from '@/utils/ttsSentences'
+import { shapeForSpeech, splitForSpeech } from '@/utils/ttsSentences'
 
 /** Reply message types that are spoken; thoughts, planning and debug are not. */
 export const SPEAKABLE_TYPES = new Set(['response', 'message'])
 
-/** The localized words spoken in place of a URL or a file path. */
-export function speechPlaceholders(): SpeechPlaceholders {
-  return { url: i18n.global.t('voice.speech.url'), path: i18n.global.t('voice.speech.path') }
-}
-
-/** *text* without tool-call markup and HTML: what sentences are cut from, before they are shaped for speech. */
+/** *text* without tool-call markup and HTML: what sentences are cut from, before code blocks are dropped. */
 export function plainText(text: string): string {
   // #18065: markup goes by PARSING — every regex form was defeatable and
   // `/<[^>]+>/g` ate prose (`a < b and c > d` -> `a  d`). Raw-text containers
@@ -33,10 +27,10 @@ export function plainText(text: string): string {
   return parsed.body?.textContent ?? ''
 }
 
-/** Strip tool-call markup and shape for speech. */
+/** Strip tool-call markup and code blocks. */
 export function _sanitizeForSpeech(text: string): string {
-  // #13102: markdown, URLs, paths and fenced code are shaped for speech
-  return shapeForSpeech(plainText(text), speechPlaceholders())
+  // #13102: fenced code is not sent; the server shapes the rest (#21364)
+  return shapeForSpeech(plainText(text))
 }
 
 /**

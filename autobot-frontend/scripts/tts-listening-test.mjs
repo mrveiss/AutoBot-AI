@@ -60,11 +60,10 @@ const REPLIES = {
 }
 
 const STREAM_STEP = 4 // characters per simulated LLM token
-const SPEECH_PLACEHOLDERS = { url: 'a link', path: 'a file path' } // en voice.speech.*
 
 /** Speak `reply` as the chat does while it streams in; returns [{text, releasedAt}]. */
 function chunkLikeTheChat(reply, stream) {
-  const shaper = createSpeechShaper(SPEECH_PLACEHOLDERS)
+  const shaper = createSpeechShaper()
   const chunks = []
   let cursor = 0
   for (let shown = STREAM_STEP; cursor < reply.length && shown < reply.length + STREAM_STEP; shown += STREAM_STEP) {
@@ -78,7 +77,7 @@ function chunkLikeTheChat(reply, stream) {
 }
 
 function variantsFor(reply) {
-  const whole = [{ text: createSpeechShaper(SPEECH_PLACEHOLDERS).push(reply), releasedAt: reply.length }]
+  const whole = [{ text: createSpeechShaper().push(reply), releasedAt: reply.length }]
   const variants = { '0-whole-reply-one-request': whole, '0-today-no-fast-start': chunkLikeTheChat(reply, createTtsStream(true)) }
   for (const c of CANDIDATES) variants[c.id] = chunkLikeTheChat(reply, createTtsStream(false, c))
   return variants

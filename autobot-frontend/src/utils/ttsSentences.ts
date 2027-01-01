@@ -67,7 +67,10 @@ function cutToFit(piece: string, limit: number): string[] {
   while (rest.length > limit) {
     const gap = /\s(?=\S*$)/.exec(rest.slice(0, limit + 1))?.index ?? 0
     // No space to cut at: cut at the limit, not between the two halves of one character.
-    const end = gap > 0 ? gap : limit > 1 && /[\uD800-\uDBFF]/.test(rest[limit - 1]) ? limit - 1 : limit
+    let end = gap > 0 ? gap : limit > 1 && /[\uD800-\uDBFF]/.test(rest[limit - 1]) ? limit - 1 : limit
+    // A markdown link is not halved where it fits a part of its own: the server could not read either half.
+    const link = rest.lastIndexOf('[', end - 1)
+    if (link > 0 && insideLink(rest.slice(link, end))) end = link
     cut.push(rest.slice(0, end))
     rest = rest.slice(end).trimStart()
   }
@@ -100,52 +103,23 @@ export function splitForSpeech(text: string, limit: number | null): string[] {
 }
 
 // ─── Speech shaping (#13102) ─────────────────────────────────────────────
-// Assistant replies carry markdown, URLs, file paths and fenced code; read
-// aloud they are symbol soup. These transforms shape ONLY the spoken copy —
-// callers keep the raw text for the transcript.
+// The page only drops code blocks, which have to go before a reply is cut into
+// sentences. Markdown, URLs and file paths are the server's to shape (#21364,
+// services/speech_text.py); the cases both sides must agree on are in
+// __tests__/fixtures/speechShaping.json. Callers keep the raw text for the transcript.
 
-/** Localized words spoken in place of a URL or a file path. */
-export interface SpeechPlaceholders {
-  url: string
-  path: string
-}
-
-const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+[^\s<>().,;:!?'"]/gi
-const CODE_EXT = 'py|pyi|ts|tsx|js|jsx|mjs|cjs|vue|json|ya?ml|toml|ini|cfg|md|sh|bash|rs|go|java|kt|c|h|cpp|hpp|cs|rb|php|css|scss|html|sql|lock|log|env'
-// A token with 2+ slashes, a rooted/relative prefix, a code-file extension, or
-// a Windows drive path (C:\Users\...).
-// One bare slash ("and/or", "24/7") is prose and survives.
-const PATH_RE = new RegExp(
-  String.raw`(?<![\w/.-])(?:(?:~|\.{1,2})?\/(?:[\w.-]+\/)*[\w.-]*[\w-]|[\w.-]+(?:\/[\w.-]+)+\/[\w.-]*[\w-]|(?:[\w.-]+\/)*[\w-][\w.-]*\.(?:${CODE_EXT})|[A-Za-z]:\\(?:[\w.-]+\\)*[\w.-]*[\w-])(?![\w/\\])`,
-  'g',
-)
-// "Node.js"-style product names: capitalised word + .js — prose, not a file.
-const PRODUCT_JS_RE = /^[A-Z][a-z]+\.js$/
-
-/** Path-shaped but spoken as prose: "Node.js", a bare "/etc", a date, slash-joined words. */
-function isProseToken(token: string): boolean {
-  return (
-    PRODUCT_JS_RE.test(token) ||
-    /^\/\w*$/.test(token) ||
-    /^[\d/.-]+$/.test(token) ||
-    /^[A-Za-z]+(?:\/[A-Za-z]+)+$/.test(token) // "he/she/they", "TCP/IP/UDP"
-  )
-}
-
-function shapeProse(text: string, ph: SpeechPlaceholders): string {
-  return text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1') // links / images -> their text
-    .replace(/`([^`]*)`/g, '$1') // inline code -> its contents
-    .replace(/`+/g, '') // an unpaired backtick is never spoken
-    .replace(URL_RE, ph.url)
-    .replace(PATH_RE, (m) => (isProseToken(m) ? m : ph.path))
-    .replace(/^[ \t]*#{1,6}[ \t]+/gm, '') // headings
-    .replace(/^[ \t]*>[ \t]?/gm, '') // blockquotes
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, '') // list markers
-    .replace(/^[ \t]*[-*_]{3,}[ \t]*$/gm, '') // horizontal rules
-    .replace(/(^|[^\w*_~])[*_~]+(?=\S)/g, '$1') // opening emphasis
-    .replace(/(?<=\S)[*_~]+(?=[^\w*_~]|$)/g, '') // closing emphasis
-    .replace(/([a-z])([.!?])([A-Z])/g, '$1$2 $3') // "now.Right" -> "now. Right"
+/**
+ * Kept lines as sent to the server: line breaks stay for its line rules, while
+ * indentation and a leading fence run go, so that it cannot take a line this page
+ * kept for code. Nothing is sent for a slice without a letter or a digit.
+ */
+function toSend(lines: string[]): string {
+  const text = lines
+    .map((line) => line.replace(/^[ \t]+/, '').replace(/^(?:`{3,}|~{3,})/, ''))
+    .join('\n')
+    .replace(/\n\s*\n/g, '\n')
+    .trim()
+  return /[\p{L}\p{N}]/u.test(text) ? text : ''
 }
 
 interface OpenFence {
@@ -225,7 +199,7 @@ function createIndentedCodeTracker() {
  * start of a line, and closes only on the same character at least as long --
  * with fence state, line position and a partial marker carried across slices.
  */
-export function createSpeechShaper(ph: SpeechPlaceholders) {
+export function createSpeechShaper() {
   let fence: OpenFence | null = null
   let atLineStart = true
   let held = ''
@@ -257,7 +231,7 @@ export function createSpeechShaper(ph: SpeechPlaceholders) {
       if (body.endsWith('\n')) lines.pop()
       const kept = lines.filter((line, i) => keepLine(line, i > 0 || atLineStart))
       atLineStart = holdTail || body.endsWith('\n')
-      return shapeProse(kept.join('\n'), ph).replace(/\s+/g, ' ').trim()
+      return toSend(kept)
     },
     /** End of reply: a held undecided line start is markup or indent -- never spoken. */
     flush(): string {
@@ -271,8 +245,8 @@ export function createSpeechShaper(ph: SpeechPlaceholders) {
 }
 
 /** Shape a complete (non-streamed) text for speech. */
-export function shapeForSpeech(text: string, ph: SpeechPlaceholders): string {
-  return createSpeechShaper(ph).push(text)
+export function shapeForSpeech(text: string): string {
+  return createSpeechShaper().push(text)
 }
 
 // ─── Opening-chunk fast start (#13103) ───────────────────────────────────
@@ -309,7 +283,7 @@ interface SpeechChunk {
   consumed: number
 }
 
-/** A cut here would split a markdown link, so the shaper could not rejoin it. */
+/** A cut here would split a markdown link, and the server could not read either half as one. */
 const insideLink = (span: string): boolean => /\[[^\]]*$|\]\([^)]*$/.test(span)
 
 /**

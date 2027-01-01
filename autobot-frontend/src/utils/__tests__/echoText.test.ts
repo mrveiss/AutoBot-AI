@@ -28,6 +28,16 @@ describe('isEcho (#22987)', () => {
     expect(isEcho(heard, SPOKEN)).toBe(false)
   })
 
+  // #21364: the sentences go to the server as written, and are said differently
+  it('compares with what is heard of markdown, a link, an address and a path', () => {
+    const sent = [
+      'Read **the** [install guide](https://example.org/docs/setup) first, then https://example.org/a/b open `the panel`.',
+      'The file is in /var/lib/app/data today.',
+    ]
+    expect(isEcho('read the install guide first then open the panel', sent)).toBe(true)
+    expect(isEcho('the file is in today', sent)).toBe(true)
+  })
+
   it('remembers nothing after it is cleared', () => {
     const memory = createSpokenMemory()
     memory.note(SPOKEN[0])

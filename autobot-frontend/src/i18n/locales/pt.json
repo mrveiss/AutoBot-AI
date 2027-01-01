@@ -833,10 +833,6 @@
     "heldWordsDropped": "A sua frase por terminar não foi enviada: «{words}»",
     "speechNotPermitted": "A sua conta não tem permissão para usar a fala.",
     "tapToEnableAudio": "Toque em qualquer lugar para ativar a reprodução de áudio",
-    "speech": {
-      "url": "um link",
-      "path": "um caminho de arquivo"
-    },
     "errors": {
       "inUse": "Esta voz está a ser usada numa síntese neste momento. Tente eliminá-la novamente daqui a pouco.",
       "consentRequired": "Clonar uma voz exige o consentimento de quem fala. Confirme que é a sua própria voz ou informe o nome da pessoa que concordou."
