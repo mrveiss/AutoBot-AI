@@ -22,8 +22,8 @@ from starlette.websockets import WebSocketDisconnect
 
 from api import voice_stream
 from services import voice_audio_limits as limits
-from services import voice_audio_session
-from voice_processing import by_choice
+from services import voice_audio_partials, voice_audio_session
+from voice_processing import by_choice, hallucination_filter
 from voice_processing import providers as speech
 from voice_processing import speech_stream
 from voice_processing.providers import selection
@@ -65,6 +65,10 @@ def _served(monkeypatch):
     _Leases.held = {}
     monkeypatch.setattr(limits, "LeaderLease", _Leases)
     monkeypatch.setattr(limits, "_open_sessions", 0)
+    monkeypatch.setattr(limits, "_recognitions", {})
+    monkeypatch.setattr(limits, "IDLE_SECONDS", 5)  # a message that never comes fails a test instead of hanging it
+    monkeypatch.setattr(voice_audio_partials, "_open_guessers", set())
+    monkeypatch.setattr(voice_audio_partials, "_guessing", False)
     monkeypatch.setattr(selection, "recognition_choice", lambda: selection.LOCAL)
     monkeypatch.setattr(voice_stream, "authenticate_websocket", AsyncMock(return_value=dict(USER)))
     segmenter = AsyncMock(side_effect=lambda silence_ms: speech_stream.SpeechSegmenter(_LoudIsSpeech(), silence_ms))
@@ -113,7 +117,7 @@ async def _never_recognises(*_args, **_kwargs):
 def _audited(security) -> None:
     """Wait for the audit record: the app writes it on its own thread, after it has closed the socket."""
     for _tick in range(500):
-        if security.audit_log.called:
+        if any(call.args[0] == "voice_audio_stream" for call in security.audit_log.call_args_list):
             return
         time.sleep(0.01)
 
@@ -136,9 +140,11 @@ def test_the_channel_asks_the_same_right_as_the_voice_routes(served):
 
 def test_a_foreign_origin_is_refused(served):
     client, _security, _recognise = served
-    with pytest.raises(WebSocketDisconnect):
-        with client.websocket_connect(PATH, headers={"origin": "https://elsewhere.example"}) as socket:
-            socket.receive_json()
+    with pytest.raises(WebSocketDisconnect) as refused:
+        with client.websocket_connect(PATH, headers={"origin": "https://elsewhere.example"}):
+            pass
+    assert refused.value.code == 1008
+    voice_stream.authenticate_websocket.assert_not_awaited()
 
 
 def test_nothing_configured_is_said_before_any_audio(served, monkeypatch):
@@ -338,5 +344,74 @@ def test_a_sign_in_that_stops_counting_ends_the_session(served, monkeypatch):
     monkeypatch.setattr(limits, "HEARTBEAT_SECONDS", 0.1)
     monkeypatch.setattr(voice_stream, "authenticate_websocket", AsyncMock(side_effect=[dict(USER), None]))
     with client.websocket_connect(PATH) as socket:
-        _open(socket)
+        socket.send_json(START)
+        assert _until(socket, "error")["code"] == "voice.authentication_required"
         assert _closed(socket) == 4001
+
+
+def test_a_right_withdrawn_mid_session_ends_it_and_is_not_audited_as_a_success(served, monkeypatch):
+    client, security, _recognise = served
+    monkeypatch.setattr(limits, "HEARTBEAT_SECONDS", 0.1)
+    security.check_permission.side_effect = [True, False]
+    with client.websocket_connect(PATH) as socket:
+        socket.send_json(START)
+        assert _until(socket, "error")["code"] == "voice.permission_required"
+        assert _closed(socket) == 4003
+        _audited(security)
+    assert security.audit_log.call_args.args[:3] == ("voice_audio_stream", "user", "failure")
+
+
+def test_a_partial_is_sent_while_the_sentence_is_spoken_and_logs_nothing(served, monkeypatch):
+    client, _security, recognise = served
+    monkeypatch.setattr(voice_audio_partials, "PARTIAL_INTERVAL_SECONDS", 0.1)
+    loggable = []
+
+    async def guess(*_args, **kwargs):
+        assert kwargs["partial"] is True
+        loggable.append(hallucination_filter.text_for_log(MARKER))
+        return {"text": "so far"}
+
+    recognise.side_effect = guess
+    with client.websocket_connect(PATH) as socket:
+        _open(socket)
+        socket.send_bytes(np.full(10 * speech_stream.WINDOW_SAMPLES, 8000, dtype="<i2").tobytes())
+        assert _until(socket, "partial") == {"type": "partial", "utterance": 1, "revision": 1, "text": "so far"}
+    assert loggable == [hallucination_filter.WITHHELD_TEXT]
+
+
+def test_a_silent_page_is_not_closed_while_its_words_are_being_recognised(served, monkeypatch):
+    client, _security, recognise = served
+    monkeypatch.setattr(limits, "IDLE_SECONDS", 0.3)
+
+    async def slow(*_args, **_kwargs):
+        await asyncio.sleep(1.0)
+        return {"text": "late", "language": "en"}
+
+    recognise.side_effect = slow
+    with client.websocket_connect(PATH) as socket:
+        _open(socket)
+        _utterance(socket)
+        assert _until(socket, "final")["text"] == "late"
+        assert _closed(socket) == 1000
+
+
+def test_a_final_with_no_place_to_run_is_refused(served, monkeypatch):
+    client, _security, recognise = served
+    monkeypatch.setattr(limits, "RECOGNITIONS_PER_WORKER", 0)
+    with client.websocket_connect(PATH) as socket:
+        _open(socket)
+        _utterance(socket)
+        refused = _until(socket, "error")
+    assert (refused["code"], refused["utterance"]) == ("voice.recognition_behind", 1)
+    recognise.assert_not_awaited()
+
+
+def test_a_flood_of_messages_closes_the_channel(served, monkeypatch):
+    client, _security, _recognise = served
+    monkeypatch.setattr(limits, "MESSAGES_PER_SECOND", 2)
+    with client.websocket_connect(PATH) as socket:
+        _open(socket)
+        for _message in range(30):
+            socket.send_json({"type": "ping"})
+        assert _until(socket, "error")["code"] == "voice.audio_too_fast"
+        assert _closed(socket) == 1008

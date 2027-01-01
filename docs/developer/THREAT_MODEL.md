@@ -151,8 +151,11 @@ base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `P
 
 - **WebSocket `Origin` (CSWSH, #23205):** `ws_security.validate_ws_origin` admits an allowlisted `Origin` or, where auth
   follows, one same-origin with its `Host`; the credential is never a cookie, so DNS rebinding gains nothing (docstring; gaps #23207).
-- **Live audio channel (#22986):** `/api/voice/stream/audio` asks the same right as the voice routes and asks again
-  through the session; frames, rate, length and sessions are bounded, and nothing said is logged, audited or stored.
+- **Live audio channel (#22986):** `/api/voice/stream/audio` asks the same right as the voice routes; messages, audio,
+  sessions and recognitions are bounded, and nothing said is logged, audited or stored. It repeats the sign-in and right
+  check on each slot renewal (10 s by default): that sees an expired or revoked sign-in and the right of the role the
+  sign-in states, not a role changed since the sign-in was issued. Until the next check, audio is still taken and
+  recognised; on a failed check what waits is dropped, and a recognition already running ends unread.
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
   [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
   `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).

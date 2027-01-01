@@ -537,7 +537,10 @@ register_env_var(
         name="AUTOBOT_VOICE_INGEST_HEARTBEAT_SECONDS",
         type=int,
         default=10,
-        description=("How often a live audio session renews its slot and checks the sign-in again (#22986)."),
+        description=(
+            "How often a live audio session renews its slot and checks the sign-in again; never less often than "
+            "three times in the slot's lifetime (#22986)."
+        ),
         component="voice",
         range=(1, 300),
     )
@@ -548,9 +551,7 @@ register_env_var(
         name="AUTOBOT_VOICE_INGEST_SLOT_TTL_SECONDS",
         type=int,
         default=30,
-        description=(
-            "How long a live session's slot lasts unrenewed, after a worker dies; above the heartbeat (#22986)."
-        ),
+        description=("How long a live session's slot lasts unrenewed, after a worker dies (#22986)."),
         component="voice",
         range=(5, 3600),
     )
@@ -567,5 +568,27 @@ register_env_var(
         ),
         component="voice",
         range=(0, 60000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_MESSAGES_PER_SECOND",
+        type=int,
+        default=50,
+        description=("Messages of any kind a live audio session may send each second, after a burst (#22986)."),
+        component="voice",
+        range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_RECOGNITIONS_PER_WORKER",
+        type=int,
+        default=9,
+        description=("Live recognitions one worker process runs at once, ended sessions' included (#22986)."),
+        component="voice",
+        range=(1, 10000),
     )
 )

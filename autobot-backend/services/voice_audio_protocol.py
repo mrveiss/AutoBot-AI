@@ -27,7 +27,9 @@ Server to page:
 
 The channel asks the same right as the voice routes. Close codes: 4001 no sign-in, 4003 no voice right,
 4009 recognition cannot run here, 4029 too many sessions, 1008 a message against this format, 1013 server busy,
-1011 it failed, 1000 idle or the longest session.
+1011 it failed, 1000 idle or the longest session. A session that loses its sign-in or right while open is sent
+``voice.authentication_required`` or ``voice.permission_required`` before the close; a connection refused at the
+start is only closed.
 """
 
 import asyncio
@@ -69,6 +71,11 @@ TOO_MANY = ChannelEnding("voice.too_many_sessions", 4029)
 BUSY = ChannelEnding("voice.server_busy", 1013)
 UNAVAILABLE = ChannelEnding("voice.unavailable", 1011)
 NO_DETECTOR = ChannelEnding("voice.speech_detection_unavailable", 4009)
+#: A session whose caller may no longer be served, by the close code the route's check answers with.
+WITHDRAWN = {
+    4001: ChannelEnding("voice.authentication_required", 4001),
+    4003: ChannelEnding("voice.permission_required", 4003),
+}
 
 
 @dataclass

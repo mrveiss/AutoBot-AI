@@ -16,6 +16,7 @@ from typing import Optional
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from services import voice_audio_limits as limits
 from services.voice_audio_protocol import AudioChannel
 from voice_processing.hallucination_filter import transcript_text_withheld
 
@@ -62,7 +63,8 @@ class PartialGuesses:
             return
         if utterance != self._utterance:
             self._utterance, self._revision, self._next_at = utterance, 0, PARTIAL_INTERVAL_SECONDS
-        busy = _guessing or any(other.finals_waiting for other in _open_guessers)
+        # ``partial_in_flight``: one whose session has gone still holds the engine.
+        busy = _guessing or limits.partial_in_flight() or any(other.finals_waiting for other in _open_guessers)
         if busy or self._segmenter.seconds < self._next_at:
             return
         _guessing = True
@@ -84,7 +86,7 @@ class PartialGuesses:
         await self._channel.send(message, still=lambda: self._segmenter.utterance == utterance)
 
     async def close(self) -> None:
-        """Stop the partial in flight; a running inference finishes unread."""
+        """Stop waiting for the partial in flight; a running inference finishes unread."""
         _open_guessers.discard(self)
         if self._task is not None:
             self._task.cancel()

@@ -37,6 +37,7 @@ class _Segmenter:
 def _alone(monkeypatch):
     monkeypatch.setattr(partials, "_open_guessers", set())
     monkeypatch.setattr(partials, "_guessing", False)
+    monkeypatch.setattr(partials.limits, "_recognitions", {})
     monkeypatch.setattr(partials, "PARTIAL_INTERVAL_SECONDS", 1.5)
 
 
