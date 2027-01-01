@@ -23,7 +23,7 @@ from repo_tests import _persisted_baseline
 from repo_tests._paths import repo_root
 from repo_tests._persisted_baseline import BASELINE, REACH, scan, sources, undeclared
 from repo_tests._persisted_caches import TRUE_CACHES
-from repo_tests._persisted_concepts import persisted_in
+from repo_tests._persisted_concepts import concept_scope, persisted_in
 from repo_tests._ratchet_base import added_entries, base_text
 from repo_tests._store_writes import _declared_write_sites
 
@@ -169,6 +169,22 @@ def test_only_an_evident_move_pays_for_a_new_entry(
 def test_any_store_and_any_unreadable_key_fails_the_guard(source: str, expected: set[str]) -> None:
     found, _ = scan(iter([("m.py", source)]))
     assert undeclared(found, set(), {}) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "product"),
+    [
+        ("autobot-backend/tools/tool_records.py", True),
+        ("plugins/core-plugins/some-plugin/tools/run.py", True),
+        ("autobot-backend/docs/render.py", True),
+        ("tools/lint/_parse_cache.py", False),
+        ("pipeline-scripts/check_something.py", False),
+        ("docs/examples/client.py", False),
+        ("autobot-backend/testkit/fakes.py", False),
+    ],
+)
+def test_only_the_top_level_tool_folders_are_out_of_scope(path: str, product: bool) -> None:
+    assert concept_scope(path) is product
 
 
 def test_the_backlog_is_sorted_with_no_entry_twice() -> None:

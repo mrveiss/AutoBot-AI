@@ -28,8 +28,8 @@ it is listed as a true cache in ``_persisted_caches``. The ones that predate the
 shrink-only backlog.
 
 No concept carries a line number or a function name, so a moved line or a renamed function changes
-nothing. Product code only (:func:`concept_scope`): not tests, ``tools/``, ``pipeline-scripts/``,
-``docs/`` or ``testkit/``.
+nothing. Product code only (:func:`concept_scope`): not tests or ``testkit/``, and not the repository's own
+top-level ``tools/``, ``pipeline-scripts/`` or ``docs/``. A ``tools/`` package further down is product code.
 
 Budget reservations (#17450 criterion 3) are not among them: no code holds an amount before a
 model call and settles it afterwards. The budget gates read the spend counters and charge after
@@ -106,15 +106,18 @@ _Functions = (ast.FunctionDef, ast.AsyncFunctionDef)
 _ENV_READS = frozenset({"env_str", "getenv", "os.getenv", "environ.get", "os.environ.get"})
 #: What a name only the running program knows is bound to: it spells ``*``.
 _UNKNOWN = ast.Constant(value=None)
-#: Repository checks, examples and test support: nothing here runs as part of the product.
-_NOT_PRODUCT = frozenset({"tools", "pipeline-scripts", "docs", ".claude", "testkit"})
+#: Test support and agent tooling, wherever it sits: none of it runs as part of the product.
+_NOT_PRODUCT = frozenset({".claude", "testkit"})
+#: The repository's own checks and examples, at the top level only: product packages are named ``tools`` too.
+_NOT_PRODUCT_ROOTS = frozenset({"tools", "pipeline-scripts", "docs"})
 
 
 def concept_scope(relative: str) -> bool:
     """Whether the tracked Python file at *relative* is product code whose stores must be known."""
     if _is_test(relative) or relative == _CANONICAL.as_posix():
         return False
-    return not _NOT_PRODUCT & set(relative.split("/")[:-1])
+    folders = relative.split("/")[:-1]
+    return not (_NOT_PRODUCT & set(folders) or _NOT_PRODUCT_ROOTS & set(folders[:1]))
 
 
 def _last_name(node: ast.AST | None) -> str:

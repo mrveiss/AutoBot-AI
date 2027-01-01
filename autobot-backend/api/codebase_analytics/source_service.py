@@ -135,6 +135,9 @@ async def _purge_source_index(source_id: str) -> bool:
         collection = await get_existing_code_collection_async()
         if collection is not None:
             await _delete_source_documents(collection, task_id="dispose", source_id=source_id)
+        from .collection_retirement import purge_source_generations  # noqa: PLC0415
+
+        await purge_source_generations(source_id)
     except Exception as exc:  # noqa: BLE001 — reported to the caller, which keeps the record
         logger.error("ChromaDB purge for source %s failed: %s", source_id, exc, exc_info=True)
         return False

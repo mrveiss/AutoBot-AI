@@ -9,8 +9,10 @@ from pathlib import Path
 import pytest
 
 from knowledge.backends.async_memory_adapter import AsyncInMemoryClient
+from knowledge.code_generations import generation_name
 from knowledge.graph_buckets import (
     BUCKET_SECTIONS,
+    CODE_SECTION_KEY,
     EXCLUDED_COLLECTIONS,
     FACT_VECTOR_COLLECTIONS,
     SCRATCH_COLLECTIONS,
@@ -64,10 +66,16 @@ def test_every_pattern_and_accelerator_index_is_mapped():
 
 
 def test_exclusions_are_exactly_the_decided_ones():
-    assert set(EXCLUDED_COLLECTIONS) == {"semantic_query_cache", "topic_retrieval_cache"}
+    # autobot_code_runs: run records and live pointers of the code analysis, bookkeeping and not knowledge (#24434).
+    assert set(EXCLUDED_COLLECTIONS) == {"semantic_query_cache", "topic_retrieval_cache", "autobot_code_runs"}
     assert set(SCRATCH_COLLECTIONS) == {"benchmark_run", "real_kb_bench", "loop_eval_bench", "autobot_memories"}
     assert FACT_VECTOR_COLLECTIONS == ("autobot_kb",)
     assert all(section_for(n) is None for n in EXCLUDED_COLLECTIONS)
+
+
+def test_a_code_run_collection_is_mapped_to_the_code_section():
+    name = generation_name("0a1b2c3d-0000-4000-8000-00000000000a")
+    assert unmapped_collections([name]) == [] and section_for(name).key == CODE_SECTION_KEY
 
 
 @pytest.mark.asyncio

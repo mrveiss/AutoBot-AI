@@ -55,13 +55,18 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         name="agent_work_claims",
         system_of_record=Store.REDIS,
         projections=(),
-        write_sites=("autobot_shared/coordination/work_claims.py",),
+        write_sites=(
+            "autobot_shared/coordination/work_claims.py",
+            "autobot_shared/coordination/claim_fencing.py",
+        ),
         rebuilt_by="The holding agent re-acquires the scope on its next work step.",
         note="Deliberate exception, and the ephemerality is the feature (#15947). A claim says "
         "which agent is holding which scope right now; a claim that outlived its holder would turn "
         "one crashed agent into a permanently blocked project, which is worse than the collision "
         "claims exist to prevent. Every claim carries a TTL and is renewed by its holder, so the "
-        "durable record of the work is the a2a Task, never the claim.",
+        "durable record of the work is the a2a Task, never the claim. A fenced claim also keeps its "
+        "last owner and its in-flight writes, and these outlive the claim on purpose (#23236). The code "
+        "index holds its run claims and its queued mark here too; its holder is the running analysis.",
     ),
     "workflow_inapp_notifications": Concept(
         name="workflow_inapp_notifications",
@@ -133,6 +138,16 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "metadata and idle subscriptions (#18632). Process-local by design (#16947 section 6); "
         "the Redis projection exists only so the SLM admin ledger can read them, per the owner "
         "ruling on #18632. Peer-message content is never projected.",
+    ),
+    "slm_backup_job_holds": Concept(
+        name="slm_backup_job_holds",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-slm-backend/services/backup_jobs.py",),
+        rebuilt_by="Nothing rebuilds it. A restart empties the set together with the asyncio tasks it "
+        "tracks; startup reconciliation then marks a pending backup that no job holds as failed.",
+        note="Which backups and nodes a backup or restore job of this process is working on (#24267, #24367). "
+        "Process-local because the jobs are tasks of this process; a second worker would not see the holds.",
     ),
     "pre_auth_lockout": Concept(
         name="pre_auth_lockout",

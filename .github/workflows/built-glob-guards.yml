@@ -87,7 +87,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      actions: write
+      actions: write  # pr-context cancels a stale dispatched run
       pull-requests: read
     steps:
       - uses: actions/checkout@v7
@@ -96,6 +96,7 @@ jobs:
           # through repo_tests/_reach, which reads the ratchet base at HEAD^1
           # and refuse to run without it (#19283).
           fetch-depth: 2
+          persist-credentials: false  # the job runs the branch's test code; the fetch below needs none (public repo)
 
       # #21713: a PR into `release` is ratcheted against the head's merge base with main (#19466,
       # owner ruling 2026-10-24), from the rule's one home. Without it base_commit() reads HEAD^1 --
