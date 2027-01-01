@@ -483,7 +483,7 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
         turn = CURRENT_TURN.get()
         if new_turn and not turn.user_message_stored:
             try:
-                await manager._persist_user_message(session_id, graph_input["user_message"])
+                await manager._persist_user_message(session_id, graph_input["user_message"], graph_input.get("context"))
             except Exception as exc:  # noqa: BLE001 - the rest of the record is still stored
                 logger.error("Could not store the message of session %s: %s", session_id, exc, exc_info=True)
 
@@ -558,7 +558,7 @@ def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> 
     async def unfinished(reason: str) -> None:
         turn = CURRENT_TURN.get()
         if not turn.user_message_stored:
-            await manager._persist_user_message(session_id, message)
+            await manager._persist_user_message(session_id, message, context)
         if reason == REASON_BUSY or not turn.started:
             not_run = turn.busy_text if reason == REASON_BUSY else NOT_STARTED_TEXT
             await record_note(manager, session_id, not_run, "error")

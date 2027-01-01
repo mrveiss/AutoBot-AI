@@ -6,8 +6,19 @@
 // What is asked of the speech routes, and what a refusal leaves behind (#24385): a voice that is not offered
 // gives way to the default one, and a person the voice connection refuses is told once and not asked for again.
 
-import { notifyNoVoices, notifySpeechNotPermitted, notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
-import { VOICE_NOT_OFFERED_CODE, dropRefusedVoice, forgetSentences, type Sentence } from '@/composables/voiceSocketSentences'
+import {
+  notifyLanguageNotSpoken,
+  notifyNoVoices,
+  notifySpeechNotPermitted,
+  notifySpeechUnavailable,
+} from '@/composables/voiceOutputNotices'
+import {
+  LANGUAGE_NOT_SPOKEN_CODE,
+  VOICE_NOT_OFFERED_CODE,
+  dropRefusedVoice,
+  forgetSentences,
+  type Sentence,
+} from '@/composables/voiceSocketSentences'
 import { textRefused } from '@/composables/voiceTextLimit'
 import { requestSent } from '@/composables/voiceTiming'
 import { getApiBase } from '@/config/ssot-config'
@@ -47,6 +58,9 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Pr
   if (language) {
     formData.append('language', language)
   }
+  if (sentence.turnLanguage) {
+    formData.append('turn_language', sentence.turnLanguage)
+  }
   formData.append('stream', 'true')
   requestSent()
   const response = await fetchWithAuth(`${getApiBase()}/voice/synthesize`, { // fetchWithAuth retained: binary audio blob + FormData body — exempt (#6256)
@@ -62,6 +76,10 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Pr
   if (response.status === 403 && voiceId && (await response.text().catch(() => '')).includes(VOICE_NOT_OFFERED_CODE)) {
     dropRefusedVoice(voiceId)
     return requestSpeech({ ...sentence, voiceId: '' }, signal) // once: no voice named, none refused
+  }
+  if (response.status === 422 && (await response.text().catch(() => '')).includes(LANGUAGE_NOT_SPOKEN_CODE)) {
+    notifyLanguageNotSpoken(language) // #20113
+    return false
   }
   // 503: unreachable (#24149). 404: no voices (#9999), unless it names one (#19866) or cannot be read.
   const missing = response.status === 404 ? await response.text().catch(() => null) : null

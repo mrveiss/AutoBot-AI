@@ -25,6 +25,7 @@ import { splitForSpeech } from '@/utils/ttsSentences'
 import {
   SPEECH_UNAVAILABLE_CODE,
   TEXT_TOO_LONG_CODE,
+  LANGUAGE_NOT_SPOKEN_CODE,
   VOICE_NOT_OFFERED_CODE,
   forgetSentences,
   forgetSocketAudio,
@@ -796,7 +797,7 @@ function _connectTtsWs(): Promise<WebSocket> {
         _drainWhenFree() // a refused sentence has no tts_end
       }
       // #13299: a failed or refused sentence is dealt with above; no "server error" banner beside its retry or notice.
-      if (msg.type === 'error' && [SPEECH_UNAVAILABLE_CODE, TEXT_TOO_LONG_CODE, VOICE_NOT_OFFERED_CODE, 'sentence_queue_full'].includes(msg.code)) return
+      if (msg.type === 'error' && [SPEECH_UNAVAILABLE_CODE, TEXT_TOO_LONG_CODE, VOICE_NOT_OFFERED_CODE, LANGUAGE_NOT_SPOKEN_CODE, 'sentence_queue_full'].includes(msg.code)) return
       // Fan-out to external subscribers (state machine, transcripts, etc.)
       for (const handler of _voiceSubscribers) {
         try { handler(msg) } catch (e) { logger.warn('voice subscriber error:', e) }
@@ -907,6 +908,7 @@ function _sayOnSocket(ws: WebSocket, sentence: Sentence): void {
     text: sentence.text,
     voice_id: sentence.voiceId,
     language: sentence.language,
+    ...(sentence.turnLanguage && { turn_language: sentence.turnLanguage }),
     sentence_id: id,
   }))
   requestSent()
@@ -976,17 +978,18 @@ export function useVoiceOutput() {
     _stopCurrentAudio()
   }
 
-  function speakStreaming(text: string): Promise<void> {
+  /** *turnLanguage* is a voice turn's (#20113); without one the preference is spoken, as before. */
+  function speakStreaming(text: string, turnLanguage = ''): Promise<void> {
     if (text.trim()) textBoundary()
-    return preparingReply(_sendSentence(text), _drainWhenFree)
+    return preparingReply(_sendSentence(text, turnLanguage), _drainWhenFree)
   }
 
-  async function _sendSentence(text: string): Promise<void> {
+  async function _sendSentence(text: string, turnLanguage: string): Promise<void> {
     if (!text.trim() || speechRefused()) return
     const stopSeq = _stopSeq
     const [voices, limit] = await _readyToSpeak()
     if (!voices || stopSeq !== _stopSeq) return
-    const sentences = splitForSpeech(text.trim(), limit).map(asChosen) // #24405
+    const sentences = splitForSpeech(text.trim(), limit).map((part) => asChosen(part, turnLanguage)) // #24405
     try {
       const ws = await _connectTtsWs()
       if (stopSeq !== _stopSeq) return

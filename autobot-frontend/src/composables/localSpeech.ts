@@ -12,6 +12,7 @@ import appConfig from '@/config/AppConfig.js'
 import { openMicStream } from '@/composables/micCapture'
 import { createLogger } from '@/utils/debugUtils'
 import { recordingName } from '@/utils/recordingName'
+import { answeredLanguage, type TurnLanguage } from '@/utils/turnLanguage'
 import {
   isQueuedAnswer,
   queuedNotice,
@@ -124,13 +125,25 @@ export interface SpokenText {
   text: string
   /** Why there is no text: refused, or left to a background run (#23731). */
   notice: TranscriptionNotice | null
+  /** A voice turn's one language (#20113); absent for dictation. */
+  language?: TurnLanguage | null
 }
 
-/** The words in *audio*. The interface language goes along as a hint only: nobody said it is the one spoken. */
-export async function transcribeSpeech(audio: Blob, interfaceLanguage: string, signal?: AbortSignal): Promise<SpokenText> {
+/**
+ * The words in *audio*. The interface language goes along as a hint only: nobody said it is the one spoken.
+ * With *voiceTurn* the server also decides the turn's language, from the audio or the chat's *previous* one.
+ */
+export async function transcribeSpeech(
+  audio: Blob,
+  interfaceLanguage: string,
+  signal?: AbortSignal,
+  voiceTurn?: { previous: string },
+): Promise<SpokenText> {
   const form = new FormData()
   form.append('audio', audio, recordingName('speech', audio.type))
   if (interfaceLanguage) form.append('language_hint', interfaceLanguage)
+  if (voiceTurn) form.append('voice_turn', 'true')
+  if (voiceTurn?.previous) form.append('previous_language', voiceTurn.previous)
   const response = await apiClient.callRaw('post', '/api/voice/transcribe', {
     body: form,
     signal,
@@ -142,5 +155,6 @@ export async function transcribeSpeech(audio: Blob, interfaceLanguage: string, s
   }
   const data = await response.json()
   if (isQueuedAnswer(data)) return { text: '', notice: queuedNotice(data) }
-  return { text: (data.text ?? '').trim(), notice: null }
+  const text = (data.text ?? '').trim()
+  return voiceTurn ? { text, notice: null, language: answeredLanguage(data) } : { text, notice: null }
 }

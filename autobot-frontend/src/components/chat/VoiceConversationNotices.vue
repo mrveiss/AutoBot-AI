@@ -10,6 +10,13 @@
   <div class="flex flex-col gap-2">
     <SpeechRecognitionNotice v-if="modeUsesRecognitionChoice() && !browserSpeechInUse()" />
     <BaseAlert v-if="error" variant="error" size="compact" :message="error" data-testid="voice-error" />
+    <BaseAlert
+      v-if="languageNotice && modeUsesRecognitionChoice()"
+      variant="info"
+      size="compact"
+      :message="$t(languageNotice.messageKey, { language: languageDisplayName(languageNotice.code, activeLocale()) })"
+      data-testid="voice-language"
+    />
     <RealtimePriceNotice v-if="error && error === realtimePriceNotice" @follow="$emit('follow-link')" />
     <BaseAlert
       v-for="notice in notices"
@@ -55,6 +62,9 @@ import { realtimePriceNotice } from '@/composables/realtimePriceNotice'
 import SpeechRecognitionNotice from '@/components/speech/SpeechRecognitionNotice.vue'
 import { browserSpeechInUse, modeUsesRecognitionChoice } from '@/composables/browserSpeech'
 import { recordingRoute, type TranscriptionNotice } from '@/composables/transcriber/queuedTranscription'
+import { activeLocale } from '@/i18n'
+import { languageNotice } from '@/utils/turnLanguage'
+import { languageDisplayName } from '@/utils/languageDisplayName'
 
 defineProps<{
   error: string | null

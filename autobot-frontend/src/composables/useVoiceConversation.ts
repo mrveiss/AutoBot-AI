@@ -20,6 +20,8 @@ import { notifyHeldWordsDropped } from '@/composables/voiceOutputNotices'
 import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { useChatController } from '@/models/controllers'
 import { useChatStore } from '@/stores/useChatStore'
+import { currentLanguage, heardTurn, listenIn, preferredLanguageChanged, previousLanguage, rememberTurn, resetTurnLanguage, shortLanguage, spokenIn, turnCode, turnOptions } from '@/composables/voiceTurnLanguage'
+import { languageNotice, type TurnLanguage } from '@/utils/turnLanguage'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
@@ -186,7 +188,7 @@ const _hold = createTurnHold({
 
 /** The words to send now; '' while they wait for the rest. Ending a walkie-talkie turn is the person's own act. */
 function _wordsToSend(text: string): string {
-  const whole = mode.value === 'walkie-talkie' ? text : _hold.take(text, prefLanguage.value || '')
+  const whole = mode.value === 'walkie-talkie' ? text : _hold.take(text, spokenIn(prefLanguage.value || ''))
   // Words all the same: they interrupt a reply, and nothing is sent yet that would replace its turn.
   if (!whole && (_replies.overheard || _replies.following)) _replies.interrupt(_openChat())
   return whole
@@ -225,18 +227,6 @@ async function _initVad(): Promise<void> {
     const err = e instanceof Error ? e : new Error(String(e))
     errorMessage.value = isMicRefusal(err) ? _getMicContextError('fullDuplex') : _say('fullDuplexInitFailed')
   }
-}
-
-// ─── Language helper (#1329, #1334) ──────────────────────
-
-/** Current language code exposed for UI indicators (#1334). */
-const currentLanguage = ref('en')
-
-function _getShortLanguage(): string {
-  const { language } = usePreferences()
-  const lang = language.value || 'en'
-  currentLanguage.value = lang
-  return lang
 }
 
 // ─── Walkie-talkie: record one utterance (#1329) ────────
@@ -292,7 +282,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
   _stopAsked = false
   _recognition.continuous = mode.value === 'full-duplex'
   _recognition.interimResults = true
-  _recognition.lang = browserLanguageTag(_getShortLanguage())
+  _recognition.lang = browserLanguageTag(listenIn(shortLanguage()))
 
   _recognition.onstart = () => {
     if (!_replies.overheard) state.value = 'listening' // over a reply, only words change the state
@@ -453,13 +443,14 @@ function _replyOver(): void {
 
 function _followTurn(): ReplyFollower {
   const output = useVoiceOutput()
+  const spoken = turnCode() // this reply's, whatever a later utterance is heard in (#20113)
   const reply: ReplyFollower = new ReplyFollower({
     messagesOf: (chatId) => useChatStore().sessions.find((s) => s.id === chatId)?.messages ?? [],
     bubbles,
     say: (sentence) => {
       _spoken.note(sentence)
       state.value = 'speaking'
-      return output.speakStreaming(sentence)
+      return spoken ? output.speakStreaming(sentence, spoken) : output.speakStreaming(sentence)
     },
     flush: () => output.flushStreaming(),
     busy: () => output.speechToCome(),
@@ -495,10 +486,11 @@ function _dispatchTranscript(text: string): void {
   })
 
   const reply = _followTurn()
-  controller.sendMessage(text, {
-    use_knowledge: false,
-    language: _getShortLanguage(),
-  }, reply.sent).then(() => reply.finish()).catch((err) => {
+  const said = turnOptions()
+  controller.sendMessage(text, { use_knowledge: false, language: shortLanguage(), ...said }, (chatId, sent) => {
+    rememberTurn(chatId, said.turn_language)
+    reply.sent(chatId, sent)
+  }).then(() => reply.finish()).catch((err) => {
     logger.error('Failed to send voice transcript:', err)
     errorMessage.value = _say('sendFailed')
     reply.finish() // what already arrived is spoken; the microphone opens after it
@@ -508,17 +500,17 @@ function _dispatchTranscript(text: string): void {
 // ─── Own recognition: speech detector and transcription (#1030) ───
 
 /** The words in *audio*; a turn without any leaves a notice saying why (#23731). */
-async function _transcribe(audio: Blob, turn: number): Promise<string> {
+async function _transcribe(audio: Blob, turn: number): Promise<{ text: string; language?: TurnLanguage | null }> {
   _transcribeController?.abort()
   _transcribeController = new AbortController()
-  const { text, notice } = await transcribeSpeech(audio, _getShortLanguage(), _transcribeController.signal)
+  const { text, notice, language } = await transcribeSpeech(audio, shortLanguage(), _transcribeController.signal, { previous: previousLanguage() })
   // A turn that was given up leaves only the link to a recording the server kept.
-  if (turn !== _turn && !notice?.recordingId) return ''
+  if (turn !== _turn && !notice?.recordingId) return { text: '' }
   // A transcript that came back clears an earlier refusal, not the link to a queued recording.
   transcriptionNotices.value = notice
     ? withNotice(transcriptionNotices.value, notice)
     : linked(transcriptionNotices.value)
-  return text
+  return { text, language }
 }
 
 /** Transcribe one utterance and send it, unless the conversation was closed or changed mode meanwhile. */
@@ -530,7 +522,7 @@ function _recogniseTurn(audio: Blob): void {
   _hold.transcribing()
   if (!_replies.overheard) state.value = 'processing' // over a reply, only words change the state
   _transcribe(audio, turn)
-    .then((text) => {
+    .then(({ text, language }) => {
       if (turn !== _turn) return
       _transcribing = false
       if (!text || !isActive.value) _nothingHeard()
@@ -539,6 +531,7 @@ function _recogniseTurn(audio: Blob): void {
         if (state.value === 'listening') _startCooldown() // the reply is over: its tail may follow
       } else {
         speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
+        heardTurn(language ?? null)
         const whole = _wordsToSend(text)
         if (whole) _dispatchTranscript(whole)
         else _awaitNextSpeech() // held: the rest of the sentence is listened for
@@ -666,7 +659,7 @@ function _handleVadSpeechEnd(audio: Float32Array): void {
     // Kept for the rest of a sentence (#13105), or because it may be the words that interrupt (#16805).
     const clip = float32ToWav(audio, 16000)
     if (_replies.overheard) _heardOverReply.add(clip)
-    return _hold.defer(clip, _replies.overheard || hasEndWords(prefLanguage.value || ''))
+    return _hold.defer(clip, _replies.overheard || hasEndWords(spokenIn(prefLanguage.value || '')))
   }
   // Speech over a reply is taken whatever the state: its words decide whether it interrupts (#16805).
   // Issue #1371: Ignore VAD events during TTS cooldown to prevent echo loop.
@@ -687,7 +680,7 @@ export function _resetForTests(): void {
   transcriptionNotices.value = []
   silenceThreshold.value = DEFAULT_SILENCE_THRESHOLD_MS
   audioLevel.value = 0
-  currentLanguage.value = 'en'
+  resetTurnLanguage()
   _recognition = null
   _voiceUnsubscribe = null
   closeBargeInMonitor()
@@ -731,8 +724,9 @@ watch(_realtimeVoice.disconnectReason, (why) => { if (why) errorMessage.value = 
 // #1334: Update STT language when preference changes mid-conversation
 watch(prefLanguage, (newLang) => {
   currentLanguage.value = newLang || 'en'
+  preferredLanguageChanged(newLang)
   if (_recognition && state.value === 'listening') {
-    _recognition.lang = browserLanguageTag(newLang)
+    _recognition.lang = browserLanguageTag(listenIn(newLang))
   }
   logger.debug('Language preference changed:', newLang)
 })
@@ -778,7 +772,8 @@ export function useVoiceConversation() {
     state.value = 'idle'
     bubbles.value = []
     errorMessage.value = ''
-    currentLanguage.value = _getShortLanguage()
+    shortLanguage()
+    languageNotice.value = null
     unlockAudio()
 
     _subscribeVoice()

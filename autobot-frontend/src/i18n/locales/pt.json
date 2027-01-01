@@ -604,7 +604,9 @@
         "serverError": "O serviço de voz comunicou um erro. Tente novamente.",
         "sessionLimit": "A sessão de voz atingiu o limite e foi terminada."
       },
-      "realtimeWebrtc": "WebRTC em tempo real"
+      "realtimeWebrtc": "WebRTC em tempo real",
+      "languageUnclear": "Idioma pouco claro: a responder em {language}.",
+      "browserLanguage": "A ouvir em {language}. O reconhecimento de voz do navegador não deteta o idioma; para mudar é preciso o reconhecimento do próprio AutoBot."
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -830,6 +832,7 @@
     "confirmDeleteVoiceTitle": "Excluir perfil de voz",
     "voiceNotOffered": "Essa voz não está disponível para si, por isso é usada a voz predefinida.",
     "textTooLong": "Parte do texto é mais longa do que o servidor lê num só pedido, por isso não foi lida.",
+    "languageNotSpoken": "A saída de voz não está disponível em {language}, por isso a resposta é mostrada apenas em texto.",
     "replyShortened": "A resposta é longa, por isso só o início é lido.",
     "heldWordsDropped": "A sua frase por terminar não foi enviada: «{words}»",
     "speechNotPermitted": "A sua conta não tem permissão para usar a fala.",

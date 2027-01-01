@@ -192,7 +192,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
             terminal_session_id,
             user_wants_exit,
         ) = await manager._initialize_chat_session(state["session_id"], state["user_message"])
-        await manager._persist_user_message(state["session_id"], state["user_message"])
+        await manager._persist_user_message(state["session_id"], state["user_message"], state.get("context"))
 
         # Issue #3278: fire ON_MESSAGE_RECEIVED hook so plugins can observe chat input.
         try:

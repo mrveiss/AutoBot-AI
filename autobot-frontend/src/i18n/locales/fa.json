@@ -765,7 +765,9 @@
       },
       "realtimeWebrtc": "WebRTC بلادرنگ",
       "hintTapToSpeak": "برای صحبت ضربه بزنید",
-      "hintProcessing": "در حال پردازش..."
+      "hintProcessing": "در حال پردازش...",
+      "languageUnclear": "زبان روشن نیست: پاسخ به {language}.",
+      "browserLanguage": "در حال شنیدن به {language}. تشخیص گفتار مرورگر شما زبان را تشخیص نمی‌دهد؛ برای تغییر آن به تشخیص خود AutoBot نیاز است."
     },
     "filePanel": {
       "aiGenerated": "AI Generated",
@@ -1119,6 +1121,7 @@
     "confirmDeleteVoiceTitle": "حذف نمایه صدا",
     "voiceNotOffered": "این صدا برای شما در دسترس نیست، بنابراین از صدای پیش‌فرض استفاده می‌شود.",
     "textTooLong": "بخشی از متن بلندتر از آن است که سرور در یک درخواست می‌خواند، بنابراین خوانده نشد.",
+    "languageNotSpoken": "خروجی گفتاری برای {language} در دسترس نیست، بنابراین پاسخ فقط به صورت متن نمایش داده می‌شود.",
     "replyShortened": "پاسخ طولانی است، بنابراین فقط ابتدای آن خوانده می‌شود.",
     "heldWordsDropped": "جملهٔ ناتمام شما ارسال نشد: «{words}»",
     "speechNotPermitted": "حساب شما اجازهٔ استفاده از گفتار را ندارد.",

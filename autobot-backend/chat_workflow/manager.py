@@ -91,6 +91,7 @@ from .thought_markers import detect_content_type, find_last_tag_positions, find_
 from .tool_handler import ToolHandlerMixin
 from .turn_control import TURN_ENDS, LlmCallTimeout, capped_llm_post, failed_turn, stream_graph_turn, stream_legacy_turn
 from .turn_identity import start_pre_compact_hook, start_stop_hook
+from .turn_language_prompt import request_language
 from .user_message_store import persist_user_message
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
@@ -3200,7 +3201,7 @@ before summarizing.
 
         use_knowledge = context.get("use_knowledge", True) if context else True
         # Issue #1325: Extract language from context for system prompt
-        language = context.get("language") if context else None
+        language = request_language(context)  # #20113: a voice turn's own
         if language:
             session.metadata["language"] = language
 
@@ -3564,7 +3565,7 @@ before summarizing.
                 terminal_session_id,
                 user_wants_exit,
             ) = await self._initialize_chat_session(session_id, message)
-            await self._persist_user_message(session_id, message)
+            await self._persist_user_message(session_id, message, context)
 
             async for item in self._process_special_intents(session_id, message, user_wants_exit, workflow_messages):
                 if isinstance(item, bool):

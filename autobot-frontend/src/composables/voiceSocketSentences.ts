@@ -7,7 +7,7 @@
 // (#13299), and the socket audio still on its way to the timeline. Each sentence is known by the id sent with it,
 // which the server echoes: the same text can be asked for twice.
 
-import { notifySpeechUnavailable, notifyVoiceNotOffered } from '@/composables/voiceOutputNotices'
+import { notifyLanguageNotSpoken, notifySpeechUnavailable, notifyVoiceNotOffered } from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import { textRefused } from '@/composables/voiceTextLimit'
@@ -19,6 +19,8 @@ export const VOICE_NOT_OFFERED_CODE = 'voice.not_offered'
 
 /** The backend's code for a text longer than one request may speak (#24405). */
 export const TEXT_TOO_LONG_CODE = 'voice.text_too_long'
+/** The backend's code for a voice turn in a language that cannot be spoken (#20113). */
+export const LANGUAGE_NOT_SPOKEN_CODE = 'voice.language_not_supported'
 
 /** Stop asking for a refused voice: the chosen one is let go, and the personality's is read again. */
 export function dropRefusedVoice(voiceId: string): void {
@@ -33,13 +35,16 @@ export interface Sentence {
   text: string
   voiceId: string
   language: string
+  /** Of a voice turn's reply (#20113): the server then refuses a language it cannot speak. */
+  turnLanguage?: string
 }
 
-/** *text* in the voice and language chosen now, whichever way it is then said. */
-export function asChosen(text: string): Sentence {
+/** *text* in the voice and language chosen now, whichever way it is then said; a voice turn brings its own. */
+export function asChosen(text: string, turnLanguage = ''): Sentence {
   const { effectiveVoiceId } = useVoiceProfiles()
   const { language } = usePreferences()
-  return { text, voiceId: effectiveVoiceId.value || '', language: language.value || '' }
+  const chosen = { text, voiceId: effectiveVoiceId.value || '', language: turnLanguage || language.value || '' }
+  return turnLanguage ? { ...chosen, turnLanguage } : chosen
 }
 
 /** `reply` marks a "speak": the server streams it beside its sentence queue. */
@@ -147,6 +152,11 @@ export function handleSentenceError(
   if (msg.code === TEXT_TOO_LONG_CODE) {
     _awaited.splice(at, 1) // refused, and it would be refused again: not waited for and not said again
     textRefused()
+    return
+  }
+  if (msg.code === LANGUAGE_NOT_SPOKEN_CODE) {
+    const [unspoken] = _awaited.splice(at, 1) // not waited for and not said again: its text is on screen
+    notifyLanguageNotSpoken(unspoken.language)
     return
   }
   if (msg.code === 'sentence_queue_full') {

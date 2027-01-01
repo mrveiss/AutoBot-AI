@@ -302,3 +302,31 @@ register_env_var(
         range=(10, 3600),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_TURN_LANGUAGE_MIN_SECONDS",
+        type=float,
+        default=1.5,
+        description=(
+            "Shortest recording, silence included, whose identified language is taken for a voice turn; a shorter "
+            "one keeps the last turn's language. Not measured (#20113)."
+        ),
+        component="voice",
+        range=(0.0, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_TURN_LANGUAGE_MIN_CONFIDENCE",
+        type=float,
+        default=0.5,
+        description=(
+            "Lowest probability at which an identified language is taken for a voice turn; below it the last "
+            "turn's language is kept. Not measured (#20113)."
+        ),
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)

@@ -28,10 +28,32 @@ from services.tts_client import get_tts_client as _canonical_tts_client
 MAX_TEXT_CHARS = env_int_clamped("AUTOBOT_VOICE_MAX_TEXT_CHARS", 2000, 1, 100_000)
 #: The code a longer text is refused with, by the routes and by the voice connection.
 TEXT_TOO_LONG_CODE = "voice.text_too_long"
+#: The languages the speech worker speaks. Its role loads the model without naming one, which is the English one;
+#: another language would be read by it (#20113).
+WORKER_SPEECH_LANGUAGES = ("en",)
+#: The code a voice turn in another language is refused with; its text stays on screen.
+LANGUAGE_NOT_SPOKEN_CODE = "voice.language_not_supported"
+LANGUAGE_NOT_SPOKEN_MESSAGE = "Speech output is not available in this language"
 
 
 class SpeechTextTooLong(ValueError):
     """A text longer than ``MAX_TEXT_CHARS``."""
+
+
+class SpeechLanguageNotSpoken(ValueError):
+    """A voice turn's language the speech worker does not speak."""
+
+
+def admit_turn_language(turn_language: str) -> None:
+    """Raise :class:`SpeechLanguageNotSpoken` for a voice turn in a language that cannot be spoken (#20113).
+
+    A request without a turn language is not judged: typed chat and read-aloud are spoken as before.
+    """
+    from voice_processing.providers.unnamed_language import hint_code  # function-local: voice imports are heavy
+
+    code = hint_code(turn_language)
+    if code and code not in WORKER_SPEECH_LANGUAGES:
+        raise SpeechLanguageNotSpoken(LANGUAGE_NOT_SPOKEN_MESSAGE)
 
 
 def text_too_long_message() -> str:

@@ -765,7 +765,9 @@
       },
       "realtimeWebrtc": "فوری WebRTC",
       "hintTapToSpeak": "بولنے کے لیے تھپتھپائیں",
-      "hintProcessing": "عمل جاری ہے..."
+      "hintProcessing": "عمل جاری ہے...",
+      "languageUnclear": "زبان واضح نہیں: جواب {language} میں دیا جا رہا ہے۔",
+      "browserLanguage": "{language} میں سنا جا رہا ہے۔ آپ کے براؤزر کی آواز کی پہچان زبان نہیں پہچان سکتی؛ زبان بدلنے کے لیے AutoBot کی اپنی پہچان ضروری ہے۔"
     },
     "filePanel": {
       "aiGenerated": "AI Generated",
@@ -1118,6 +1120,7 @@
     "confirmDeleteVoiceTitle": "صوتی پروفائل حذف کریں",
     "voiceNotOffered": "یہ آواز آپ کے لیے دستیاب نہیں، اس لیے طے شدہ آواز استعمال ہو رہی ہے۔",
     "textTooLong": "متن کا کچھ حصہ اس سے لمبا ہے جتنا سرور ایک درخواست میں بولتا ہے، اس لیے وہ نہیں بولا گیا۔",
+    "languageNotSpoken": "{language} میں آواز دستیاب نہیں، اس لیے جواب صرف متن میں دکھایا گیا ہے۔",
     "replyShortened": "جواب لمبا ہے، اس لیے صرف اس کا آغاز بولا جاتا ہے۔",
     "heldWordsDropped": "آپ کا ادھورا جملہ نہیں بھیجا گیا: «{words}»",
     "speechNotPermitted": "آپ کے اکاؤنٹ کو گفتگو کی آواز استعمال کرنے کی اجازت نہیں۔",

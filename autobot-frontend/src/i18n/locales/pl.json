@@ -602,7 +602,9 @@
         "serverError": "Usługa głosowa zgłosiła błąd. Spróbuj ponownie.",
         "sessionLimit": "Sesja głosowa osiągnęła limit i została zakończona."
       },
-      "realtimeWebrtc": "WebRTC w czasie rzeczywistym"
+      "realtimeWebrtc": "WebRTC w czasie rzeczywistym",
+      "languageUnclear": "Język niejasny: odpowiedź w języku: {language}.",
+      "browserLanguage": "Nasłuch w języku: {language}. Rozpoznawanie mowy przeglądarki nie wykrywa języka; zmiana wymaga własnego rozpoznawania AutoBot."
     },
     "typing": {
       "aiAssistant": "Asystent AI",
@@ -825,6 +827,7 @@
     "confirmDeleteVoiceTitle": "Usuń profil głosu",
     "voiceNotOffered": "Ten głos nie jest dla ciebie dostępny, dlatego używany jest głos domyślny.",
     "textTooLong": "Część tekstu jest dłuższa, niż serwer odczytuje w jednym żądaniu, więc nie została odczytana.",
+    "languageNotSpoken": "Mowa nie jest dostępna dla tego języka ({language}), więc odpowiedź jest pokazana tylko jako tekst.",
     "replyShortened": "Odpowiedź jest długa, więc odczytywany jest tylko jej początek.",
     "heldWordsDropped": "Niedokończone zdanie nie zostało wysłane: „{words}”",
     "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",

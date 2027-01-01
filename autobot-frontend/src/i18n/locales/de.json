@@ -595,7 +595,9 @@
         "serverError": "Der Sprachdienst hat einen Fehler gemeldet. Versuchen Sie es erneut.",
         "sessionLimit": "Die Sprachsitzung hat ihr Limit erreicht und wurde beendet."
       },
-      "realtimeWebrtc": "Echtzeit-WebRTC"
+      "realtimeWebrtc": "Echtzeit-WebRTC",
+      "languageUnclear": "Sprache nicht eindeutig: Antwort auf {language}.",
+      "browserLanguage": "Es wird auf {language} zugehört. Die Spracherkennung Ihres Browsers erkennt die Sprache nicht; zum Wechseln ist die eigene Erkennung von AutoBot nötig."
     },
     "typing": {
       "aiAssistant": "KI-Assistent",
@@ -814,6 +816,7 @@
     "confirmDeleteVoiceTitle": "Stimmprofil löschen",
     "voiceNotOffered": "Diese Stimme steht Ihnen nicht zur Verfügung, daher wird die Standardstimme verwendet.",
     "textTooLong": "Ein Teil des Textes ist länger, als der Server in einer Anfrage vorliest, und wurde deshalb nicht gesprochen.",
+    "languageNotSpoken": "Sprachausgabe ist für {language} nicht verfügbar, daher wird die Antwort nur als Text angezeigt.",
     "replyShortened": "Die Antwort ist lang, deshalb wird nur ihr Anfang gesprochen.",
     "heldWordsDropped": "Ihr unvollendeter Satz wurde nicht gesendet: „{words}“",
     "speechNotPermitted": "Ihr Konto darf die Sprachausgabe nicht verwenden.",

@@ -123,7 +123,7 @@ async def file_text(path: str, language: str = "") -> Optional[str]:
         return (await _send(wav_path, language))[0]
 
 
-def _write_samples(path: str, samples: np.ndarray, rate: int) -> None:
+def write_samples(path: str, samples: np.ndarray, rate: int) -> None:
     with wave.open(path, "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
@@ -136,7 +136,7 @@ async def _samples(samples: np.ndarray, rate: int, language: str, hint: str = ""
 
     with decode_work_dir() as work_dir:
         path = os.path.join(work_dir, "speech.wav")
-        await asyncio.to_thread(_write_samples, path, samples, rate)
+        await asyncio.to_thread(write_samples, path, samples, rate)
         return await _send(path, language, hint)
 
 

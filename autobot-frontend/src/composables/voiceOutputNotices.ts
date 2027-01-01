@@ -7,10 +7,11 @@
 // "No voices installed" and "speech is not available right now" are different causes and different texts.
 
 import { useToast } from '@autobot/ui'
-import i18n from '@/i18n'
+import i18n, { activeLocale } from '@/i18n'
 import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import { createLogger } from '@/utils/debugUtils'
+import { languageDisplayName } from '@/utils/languageDisplayName'
 
 const logger = createLogger('voiceOutputNotices')
 
@@ -26,6 +27,7 @@ let _voiceListFailedAt = 0
 let _tapHintNotifiedAt = 0
 let _voiceNotOfferedAt = 0
 let _textTooLongAt = 0
+const _languagesNotSpoken = new Set<string>()
 
 // #11802: shared in-flight voice-list fetch. useApiResource aborts the prior request on every new load(), so
 // concurrent voice checks must await ONE fetch instead of racing and cancelling each other.
@@ -62,6 +64,14 @@ export function notifyTextTooLong(): void {
   if (now - _textTooLongAt < NOTICE_COOLDOWN) return
   _textTooLongAt = now
   useToast().showToast(i18n.global.t('voice.textTooLong'), 'warning')
+}
+
+/** #20113: a voice turn's language cannot be spoken; the reply stays on screen. Said once for each language. */
+export function notifyLanguageNotSpoken(language: string): void {
+  if (_languagesNotSpoken.has(language)) return
+  _languagesNotSpoken.add(language)
+  const name = languageDisplayName(language, activeLocale())
+  useToast().showToast(i18n.global.t('voice.languageNotSpoken', { language: name }), 'warning')
 }
 
 /** #24405: only the beginning of a long reply is spoken; said for each reply it happens to. */

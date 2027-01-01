@@ -765,7 +765,9 @@
       },
       "realtimeWebrtc": "WebRTC בזמן אמת",
       "hintTapToSpeak": "הקישו כדי לדבר",
-      "hintProcessing": "מעבד..."
+      "hintProcessing": "מעבד...",
+      "languageUnclear": "השפה אינה ברורה: התשובה תהיה ב{language}.",
+      "browserLanguage": "מקשיב ב{language}. זיהוי הדיבור של הדפדפן אינו מזהה את השפה; כדי להחליף שפה נדרש הזיהוי של AutoBot."
     },
     "filePanel": {
       "aiGenerated": "AI Generated",
@@ -1118,6 +1120,7 @@
     "confirmDeleteVoiceTitle": "מחיקת פרופיל קול",
     "voiceNotOffered": "הקול הזה אינו זמין לך, לכן נעשה שימוש בקול ברירת המחדל.",
     "textTooLong": "חלק מהטקסט ארוך יותר ממה שהשרת מקריא בבקשה אחת, ולכן לא הוקרא.",
+    "languageNotSpoken": "פלט קולי אינו זמין עבור {language}, ולכן התשובה מוצגת כטקסט בלבד.",
     "replyShortened": "התשובה ארוכה, ולכן מוקראת רק תחילתה.",
     "heldWordsDropped": "המשפט הלא גמור שלך לא נשלח: \"{words}\"",
     "speechNotPermitted": "לחשבון שלך אין הרשאה להשתמש בדיבור.",

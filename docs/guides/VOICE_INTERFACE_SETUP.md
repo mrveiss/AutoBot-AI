@@ -143,6 +143,26 @@ transcript is taken for the reply heard back, and ignored, when it has four word
 stand together in what was just spoken. Shorter ones always interrupt, so "stop" works even when the reply says it;
 the other side of that is that an echo of one to three words can interrupt.
 
+## One language per voice turn
+
+In a voice conversation each turn has one language. The transcript, the reply and its speech use it, and it is stored
+with your message (#20113). Typed chat, dictation into the message box and read-aloud are not affected.
+
+- With AutoBot's own recognition the language is identified from the audio on this server, with the speech model
+  that is already installed. Nothing is downloaded for it, and no audio is sent anywhere for it.
+- It is taken when the recording is at least `AUTOBOT_VOICE_TURN_LANGUAGE_MIN_SECONDS` long (1.5) and the
+  probability is at least `AUTOBOT_VOICE_TURN_LANGUAGE_MIN_CONFIDENCE` (0.5). Neither value has been measured.
+- Otherwise the turn keeps the language of the chat's last voice turn; in a new chat it takes
+  `voice_interface.stt_language`, else the interface language. A line by the transcript says so when what was heard
+  differs, or on a first turn. A switch of language in a very short turn can therefore be written in the previous
+  one: say it again in a longer sentence.
+- Where no model here can identify a language (none installed, or an English-only one), recognition runs as it
+  does otherwise, and the reply follows the value above.
+- The browser's own recognition cannot detect a language. It listens in the chat's last one, else the interface
+  language; switching needs AutoBot's own recognition, or a change of the language preference.
+- A language the chosen speech provider does not take is refused with that reason; nothing else is tried.
+- The speech worker speaks English. A voice turn in another language is answered in text, with a notice.
+
 ## API routes
 
 - `POST /api/voice/transcribe` - speech to text for an uploaded clip

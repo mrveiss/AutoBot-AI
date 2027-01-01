@@ -43478,6 +43478,11 @@ export interface components {
              * @default false
              */
             stream: boolean;
+            /**
+             * Turn Language
+             * @default
+             */
+            turn_language: string;
         } & {
             [key: string]: unknown;
         };
@@ -43498,6 +43503,16 @@ export interface components {
              * @default
              */
             language_hint: string;
+            /**
+             * Voice Turn
+             * @default false
+             */
+            voice_turn: boolean;
+            /**
+             * Previous Language
+             * @default
+             */
+            previous_language: string;
         } & {
             [key: string]: unknown;
         };
@@ -80824,6 +80839,12 @@ export interface components {
             language: string;
             /** Confidence */
             confidence: number;
+            /** Turn Language */
+            turn_language?: string | null;
+            /** Turn Language Source */
+            turn_language_source?: string | null;
+            /** Turn Language Heard */
+            turn_language_heard?: string | null;
         } & {
             [key: string]: unknown;
         };

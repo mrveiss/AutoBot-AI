@@ -16,7 +16,14 @@ from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
 from autobot_shared.logging_manager import get_logger
-from services.speech_output import TEXT_TOO_LONG_CODE, SpeechTextTooLong, text_too_long_message
+from services.speech_output import (
+    LANGUAGE_NOT_SPOKEN_CODE,
+    LANGUAGE_NOT_SPOKEN_MESSAGE,
+    TEXT_TOO_LONG_CODE,
+    SpeechLanguageNotSpoken,
+    SpeechTextTooLong,
+    text_too_long_message,
+)
 from services.synthetic_audio import UnmarkableAudio
 from services.tts_client import TTSReferenceAudioRejected, TTSVoiceNotFound, TTSWorkerUnavailable
 from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFailed
@@ -63,14 +70,24 @@ def text_too_long() -> HTTPException:
     return HTTPException(status_code=413, detail={"code": TEXT_TOO_LONG_CODE, "message": text_too_long_message()})
 
 
+def language_not_spoken() -> HTTPException:
+    """The coded 422 for a voice turn in a language the speech service cannot speak (#20113)."""
+    return HTTPException(
+        status_code=422, detail={"code": LANGUAGE_NOT_SPOKEN_CODE, "message": LANGUAGE_NOT_SPOKEN_MESSAGE}
+    )
+
+
 @contextmanager
 def speech_failures() -> Iterator[None]:
-    """Answer a coded 404 for an unknown voice, a 413 for a text over the limit, and a 503 for a service that is
+    """Answer a coded 404 for an unknown voice, a 413 for a text over the limit, a 422 for
+    a language that is not spoken, and a 503 for a service that is
     down or a broken stream."""
     try:
         yield
     except SpeechTextTooLong as exc:
         raise text_too_long() from exc
+    except SpeechLanguageNotSpoken as exc:
+        raise language_not_spoken() from exc
     except SPEECH_SERVICE_DOWN as exc:
         raise speech_unavailable(exc) from exc
     except TTSVoiceNotFound as exc:

@@ -15,10 +15,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import JSONResponse, Response
 
 from api.queued_transcription import QUEUED_RESPONSES, queued_if_long
-from api.schemas_code import (
-    VoiceListenResponse,
-    VoiceTranscribeResponse,
-)
+from api.schemas_code import VoiceListenResponse
+from api.schemas_voice import VoiceTranscribeResponse
 from api.voice_bundle_helpers import voice_bundle_user_id
 from api.voice_consent import attested_reference
 from api.voice_failures import reference_rejected, speech_failures
@@ -285,7 +283,25 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
         raise TranscriptionFailed("Speech recognition is not responding; a restart may be needed", 503) from exc
 
 
-@router.post("/transcribe", response_model=VoiceTranscribeResponse, responses=QUEUED_RESPONSES)
+async def _recognised(audio_bytes: bytes, mime: str, language: str, hint: str, previous: str | None) -> dict:
+    """The transcript by the chosen engine. *previous* is None except for a voice turn (#20113)."""
+    from voice_processing import by_choice, conversation_language  # noqa: PLC0415 -- see _whisper_sync
+
+    turn = None
+    if previous is not None:
+        turn = await conversation_language.turn_language(audio_bytes, language, previous, hint)
+        language = turn.recognise_as
+    result = await by_choice.clip_result(audio_bytes, language, hint)  # None: this server is chosen
+    result = result or await _transcribe_with_whisper(audio_bytes, mime, language, hint)
+    return {**result, **turn.fields()} if turn else result
+
+
+@router.post(
+    "/transcribe",
+    response_model=VoiceTranscribeResponse,
+    response_model_exclude_unset=True,
+    responses=QUEUED_RESPONSES,
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_transcribe_api",
@@ -296,6 +312,8 @@ async def voice_transcribe_api(
     audio: UploadFile = File(...),
     language: str = Form(""),
     language_hint: str = Form(""),  # the page's language: never the spoken one (providers/unnamed_language.py)
+    voice_turn: bool = Form(False),  # a turn of a voice conversation: its one language is decided here (#20113)
+    previous_language: str = Form(""),  # of the chat's last voice turn
     current_user: dict = Depends(get_current_user),
 ):
     """Transcribe audio to text by the chosen engine (#1030, #24187); *language* is the spoken one, empty = none."""
@@ -322,9 +340,9 @@ async def voice_transcribe_api(
 
     if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
         return queued
+    previous = previous_language if voice_turn is True else None
     try:
-        result = await by_choice.clip_result(audio_bytes, language, language_hint)  # None: this server is chosen
-        result = result or await _transcribe_with_whisper(audio_bytes, judged_mime(audio), language, language_hint)
+        result = await _recognised(audio_bytes, judged_mime(audio), language, language_hint, previous)
     except TranscriptionFailed as exc:
         security_layer.audit_log("voice_transcribe", user_role, "failure", {"reason": str(exc)})
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

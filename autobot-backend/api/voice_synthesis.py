@@ -203,6 +203,7 @@ async def voice_synthesize_api(
     language: str = Form(""),
     current_user: dict = Depends(get_current_user),
     stream: bool = Form(False),
+    turn_language: str = Form(""),  # of a voice turn (#20113); one not spoken is a 422 (voice_failures)
 ):
     """Synthesize speech via the Pocket TTS worker.
 
@@ -224,6 +225,8 @@ async def voice_synthesize_api(
     await voice_access.require_offered_voice(request, current_user, voice_id, speech_output.resolve_tts_provider)
     with speech_failures():
         speech_output.admit(text)
+        if isinstance(turn_language, str):  # a direct caller that leaves it out hands over the Form default
+            speech_output.admit_turn_language(turn_language)
     # Synthesise first, then audit. Logging "success" before the worker is
     # called would record a success for a run that then 500s (#13215 review).
     # With stream=true the status is committed before the body is produced, so

@@ -341,14 +341,6 @@ class VoiceDeleteResponse(BaseModel):
     deleted: str
 
 
-class VoiceTranscribeResponse(BaseModel):
-    """Response for POST /voice/transcribe."""
-
-    text: str
-    language: str
-    confidence: float
-
-
 # ---------------------------------------------------------------------------
 # skills_governance.py schemas  (Issue #5317)
 # ---------------------------------------------------------------------------

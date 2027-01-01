@@ -54,6 +54,7 @@ from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
+from .turn_language_prompt import with_turn_language
 from .typed_values import mask_typed
 
 logger = get_logger(__name__)
@@ -698,6 +699,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         system_prompt = await self._build_system_prompt(
             session, message, language, selected_model, lightweight_mode, principal
         )
+        system_prompt = with_turn_language(system_prompt, context)  # #20113: volatile, reaches continuations too
         conversation_context = self._build_conversation_context(session, await prompt_summary(session))
         knowledge_context, citations = await self._retrieve_prompt_knowledge(
             session, message, selected_model, use_knowledge, lightweight_mode, principal

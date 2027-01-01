@@ -346,9 +346,22 @@ async def _fits_limit(msg: dict, ws: WebSocket) -> bool:
     return True
 
 
+async def _speaks_language(msg: dict, ws: WebSocket) -> bool:
+    """False, with the client told and the sentence ended, for a voice turn that cannot be spoken (#20113)."""
+    try:
+        speech_output.admit_turn_language(str(msg.get("turn_language") or ""))
+    except speech_output.SpeechLanguageNotSpoken as exc:
+        ref = _sentence_ref(msg)
+        refusal = {"type": "error", "code": speech_output.LANGUAGE_NOT_SPOKEN_CODE, "message": str(exc)}
+        await _send_json(ws, {**refusal, **ref})
+        await _send_json(ws, {"type": "tts_end", **ref})
+        return False
+    return True
+
+
 async def _admits(msg: dict, ws: WebSocket, ctx: dict) -> bool:
-    """Whether this frame's sentence is spoken: the access rule first, then the length limit."""
-    return await _asks_offered_voice(msg, ws, ctx) and await _fits_limit(msg, ws)
+    """Whether this frame's sentence is spoken: the access rule, then the length limit, then the language."""
+    return await _asks_offered_voice(msg, ws, ctx) and await _fits_limit(msg, ws) and await _speaks_language(msg, ws)
 
 
 async def _handle_ws_message(

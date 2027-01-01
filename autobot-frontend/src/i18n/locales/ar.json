@@ -286,7 +286,9 @@
         "sessionLimit": "بلغت جلسة الصوت حدها وأُنهيت."
       },
       "realtimeWebrtc": "WebRTC فوري",
-      "hintTapToSpeak": "اضغط للتحدث"
+      "hintTapToSpeak": "اضغط للتحدث",
+      "languageUnclear": "اللغة غير واضحة: الرد بلغة {language}.",
+      "browserLanguage": "الاستماع بلغة {language}. لا يستطيع التعرف على الكلام في متصفحك تحديد اللغة؛ تغييرها يتطلب التعرف الخاص بـ AutoBot."
     },
     "typing": {
       "aiAssistant": "المساعد الذكي",
@@ -497,6 +499,7 @@
     "confirmDeleteVoiceTitle": "حذف ملف الصوت",
     "voiceNotOffered": "هذا الصوت غير متاح لك، لذا يُستخدم الصوت الافتراضي.",
     "textTooLong": "جزء من النص أطول مما ينطقه الخادم في طلب واحد، لذلك لم يُنطق.",
+    "languageNotSpoken": "الإخراج الصوتي غير متاح للغة {language}، لذلك يظهر الرد نصًا فقط.",
     "replyShortened": "الرد طويل، لذلك يُنطق أوله فقط.",
     "heldWordsDropped": "لم تُرسَل جملتك غير المكتملة: «{words}»",
     "speechNotPermitted": "حسابك غير مصرح له باستخدام الكلام.",
