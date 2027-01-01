@@ -1,0 +1,28 @@
+{
+  "sentences": [
+    {"id": "en-plain-1", "language": "en", "kind": "plain", "text": "The meeting starts tomorrow morning in the large hall."},
+    {"id": "en-plain-2", "language": "en", "kind": "plain", "text": "Please send me the final report before Friday evening."},
+    {"id": "en-plain-3", "language": "en", "kind": "plain", "text": "It grew colder after lunch and then began to rain."},
+    {"id": "en-plain-4", "language": "en", "kind": "plain", "text": "We checked every connection between the two servers again."},
+    {"id": "en-plain-5", "language": "en", "kind": "plain", "text": "Could you repeat the last sentence a little more slowly?"},
+    {"id": "en-plain-6", "language": "en", "kind": "plain", "text": "The library has bought new chairs for the reading room."},
+    {"id": "en-unpredictable-1", "language": "en", "kind": "unpredictable", "text": "The green chair sang over a quiet salt clock."},
+    {"id": "en-unpredictable-2", "language": "en", "kind": "unpredictable", "text": "A wooden cloud slowly knitted three round evenings."},
+    {"id": "en-unpredictable-3", "language": "en", "kind": "unpredictable", "text": "The angry river bought a paper star behind the door."},
+    {"id": "en-unpredictable-4", "language": "en", "kind": "unpredictable", "text": "My spoon wrote a letter to the yellow mountain."},
+    {"id": "en-unpredictable-5", "language": "en", "kind": "unpredictable", "text": "A sweet wall floats under the heavy pillows."},
+    {"id": "en-unpredictable-6", "language": "en", "kind": "unpredictable", "text": "Three sleepy bridges ate the glass rain."},
+    {"id": "lv-plain-1", "language": "lv", "kind": "plain", "text": "Sapulce sāksies rīt no rīta lielajā zālē."},
+    {"id": "lv-plain-2", "language": "lv", "kind": "plain", "text": "Lūdzu, atsūtiet man gala ziņojumu līdz piektdienas vakaram."},
+    {"id": "lv-plain-3", "language": "lv", "kind": "plain", "text": "Pēc pusdienām laiks kļuva vēsāks un sāka līt."},
+    {"id": "lv-plain-4", "language": "lv", "kind": "plain", "text": "Mēs vēlreiz pārbaudījām visus savienojumus starp abiem serveriem."},
+    {"id": "lv-plain-5", "language": "lv", "kind": "plain", "text": "Vai jūs varētu pēdējo teikumu atkārtot mazliet lēnāk?"},
+    {"id": "lv-plain-6", "language": "lv", "kind": "plain", "text": "Bibliotēka lasītavai nopirka jaunus krēslus."},
+    {"id": "lv-unpredictable-1", "language": "lv", "kind": "unpredictable", "text": "Zaļais krēsls dziedāja pār klusu sāls pulksteni."},
+    {"id": "lv-unpredictable-2", "language": "lv", "kind": "unpredictable", "text": "Koka mākonis lēni adīja trīs apaļus vakarus."},
+    {"id": "lv-unpredictable-3", "language": "lv", "kind": "unpredictable", "text": "Dusmīgā upe nopirka papīra zvaigzni aiz durvīm."},
+    {"id": "lv-unpredictable-4", "language": "lv", "kind": "unpredictable", "text": "Mana karote rakstīja vēstuli dzeltenam kalnam."},
+    {"id": "lv-unpredictable-5", "language": "lv", "kind": "unpredictable", "text": "Saldā siena peld zem smagiem spilveniem."},
+    {"id": "lv-unpredictable-6", "language": "lv", "kind": "unpredictable", "text": "Trīs miegaini tilti apēda stikla lietu."}
+  ]
+}

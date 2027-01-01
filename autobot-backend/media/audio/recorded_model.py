@@ -86,6 +86,7 @@ _live_loads: dict[str, Future] = {}  # the last load started for live speech, pe
 _live_started_at: dict[str, float] = {}  # when that load began: the live wait counts from there, not per utterance
 _live_loads_lock = threading.Lock()
 _used: ContextVar[list | None] = ContextVar("recorded_models_used", default=None)
+_general_only: ContextVar[bool] = ContextVar("general_speech_model_only", default=False)
 
 
 @dataclass(frozen=True)
@@ -290,7 +291,7 @@ def recorded_pipeline(
 
     *recording*: whether this is a recorded file rather than live speech; None: :func:`for_recording`.
     """
-    own = language_speech_model(language)
+    own = None if _general_only.get() else language_speech_model(language)
     if own is None:
         return _configured_pipeline(default_loader)
     pipe, why = _language_pipeline(own, for_recording() if recording is None else recording)
@@ -321,6 +322,16 @@ def note_used(choice: ModelChoice) -> None:
     used = _used.get()
     if used is not None:
         used.append(choice)
+
+
+@contextlib.contextmanager
+def general_model_only() -> Iterator[None]:
+    """Within the block no language's own model transcribes: to measure the general one against it (#23654)."""
+    token = _general_only.set(True)
+    try:
+        yield
+    finally:
+        _general_only.reset(token)
 
 
 @contextlib.contextmanager

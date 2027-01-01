@@ -96,6 +96,31 @@ If the browser's recognition has no network, AutoBot's own takes over; the other
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.
 One recording is ended after `VITE_VOICE_MAX_UTTERANCE_MS` (300000, five minutes), a build setting of the frontend.
 
+## Measuring speech accuracy
+
+Two commands, run from `autobot-backend` on the backend host. Both transcribe on that host only and report numbers.
+Exit code 0: everything was scored by the expected recogniser and model; 1: the run is incomplete, and the report says
+why; 2: nothing was measured, or the `--json` file could not be written.
+
+The expected recogniser of a language is the first local one of its chain. Where another is meant, name it with
+`--recogniser lv=<engine name as the report prints it>`. The Latvian chain starts with LATE, so a host without LATE
+needs this option for Latvian. A baseline is recorded only from a run that exits 0.
+
+```bash
+python -m eval.speech.tts_round_trip --json report.json
+```
+
+Renders the committed sentence set through the TTS worker, transcribes it and reports the word error rate per voice
+and language over three runs. It is a diagnostic: no threshold exists until it is compared with a listening test.
+
+```bash
+AUTOBOT_SPEECH_TEST_SET_DIR=<folder> python -m eval.speech.meetings --json report.json
+```
+
+Runs the transcriber on a set of meetings and reports word and speaker-separation error rates. The folder layout, and
+what must be recorded about each recording before it is used, are in `autobot-backend/eval/speech/meeting_set.py`.
+Add `--general-model` to measure without a language's own speech model. The set stays out of the repository.
+
 ## API routes
 
 - `POST /api/voice/transcribe` - speech to text for an uploaded clip

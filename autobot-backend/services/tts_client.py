@@ -104,8 +104,8 @@ class TTSClient:
         # monotonic deadline until which the streaming route is known-absent
         self._stream_absent_until: float = 0.0
 
-    async def is_available(self) -> bool:
-        """Return True if the TTS worker health check passes."""
+    async def health(self) -> dict | None:
+        """The worker's ``/health`` answer; None when it cannot be reached."""
         try:
             timeout = aiohttp.ClientTimeout(total=HEALTH_TIMEOUT)
             client = get_http_client()
@@ -114,10 +114,15 @@ class TTSClient:
             ) as resp:
                 if resp.status == 200:
                     data = await resp.json()
-                    return data.get("model_loaded", False)
+                    return data if isinstance(data, dict) else None
         except Exception as e:
             logger.debug("TTS worker health check failed: %s", e)
-        return False
+        return None
+
+    async def is_available(self) -> bool:
+        """Return True if the TTS worker health check passes."""
+        data = await self.health()
+        return bool(data and data.get("model_loaded", False))
 
     async def synthesize(self, text: str, voice_id: str = "", language: str = "") -> bytes:
         """Send text to TTS worker and return WAV bytes."""

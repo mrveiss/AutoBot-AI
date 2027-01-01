@@ -436,3 +436,16 @@ register_env_var(
         range=(30.0, 86400.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SPEECH_TEST_SET_DIR",
+        type=str,
+        default="",
+        description=(
+            "Folder on this host holding the meeting test set that speech accuracy is measured on: "
+            "manifest.json, the recordings and their corrected references (eval/speech/meeting_set.py, #23654)."
+        ),
+        component="voice",
+    )
+)

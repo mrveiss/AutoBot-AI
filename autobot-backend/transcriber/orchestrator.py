@@ -224,7 +224,23 @@ class TranscriberOrchestrator:
                 return getattr(provider, "diarizes", False) is True
         return False
 
-    async def _build_draft(self, recording: dict, wav_path: str, routing: str, language: str | None) -> Draft:
+    async def measure_file(self, media_path: str, work_dir: str, language: str | None) -> tuple[Draft, list, str]:
+        """The draft this pipeline makes of *media_path* on this host alone, stored nowhere (#23654).
+
+        Returns ``(draft, model choices, language routed on)``. Speakers are always separated, and no external
+        provider is sent anything. *language* is one the run is asked for; None: it is detected.
+        """
+        wav_path = os.path.join(work_dir, "extracted.wav")
+        await self.ffmpeg_service.extract_audio(input_path=media_path, output_path=wav_path)
+        recording = {"id": 0, "filename": "recording", "requested_language": language}
+        routing, heard = await self._language_for(recording, wav_path)
+        with tracking_models() as models:
+            draft = await self._build_draft(recording, wav_path, routing, heard, local_only=True)
+        return draft, models, routing
+
+    async def _build_draft(
+        self, recording: dict, wav_path: str, routing: str, language: str | None, *, local_only: bool = False
+    ) -> Draft:
         """Per speaker turn when separation ran; the whole file otherwise, or when configured (#23662).
 
         A provider that names speakers gets the whole file first. When its result comes back without them,
@@ -234,8 +250,9 @@ class TranscriberOrchestrator:
         expected = recording.get("expected_speakers")
         # A handed-over recording's audio stays on this host, and its speakers are separated only when asked
         # for: separating takes memory that grows with the square of the length (#23731).
-        local_only = handover_of(recording) is not None
-        separate = not local_only or bool(expected)
+        handed_over = handover_of(recording) is not None
+        separate = not handed_over or bool(expected)
+        local_only = local_only or handed_over
         session, whole, failure = ExternalSession(given_up=local_only), None, None
         if separate and await self._provider_separates(routing):
             try:

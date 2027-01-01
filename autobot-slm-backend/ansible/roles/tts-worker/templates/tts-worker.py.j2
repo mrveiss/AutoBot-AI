@@ -20,6 +20,7 @@ import uuid
 import wave
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
+from importlib import metadata
 from pathlib import Path
 from typing import Optional
 
@@ -590,6 +591,8 @@ async def health() -> JSONResponse:
     payload = {
         "status": "healthy" if _model_loaded else "degraded",
         "service": "tts-worker",
+        "engine_version": _engine_version(),
+        "default_voice": DEFAULT_VOICE,
         "version": "2.0.0",
         "engine": "pocket-tts",
         "model_loaded": _model_loaded,
@@ -604,6 +607,14 @@ async def health() -> JSONResponse:
     if _model_error:
         payload["error"] = _model_error
     return JSONResponse(payload)
+
+
+def _engine_version() -> str:
+    """The installed pocket-tts release, so a measurement can say what it ran with (#21362)."""
+    try:
+        return metadata.version("pocket-tts")
+    except metadata.PackageNotFoundError:
+        return "unknown"
 
 
 @app.post("/tts/synthesize")
