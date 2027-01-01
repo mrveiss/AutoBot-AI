@@ -18,7 +18,7 @@
  *
  *   // Access computed URLs
  *   const backendUrl = config.backendUrl;
- *   const websocketUrl = config.websocketUrl;
+ *   const liveEventsUrl = config.liveEventsUrl;
  *
  *   // Access timeouts
  *   const apiTimeout = config.timeout.api;
@@ -241,9 +241,7 @@ export interface AutoBotConfig {
   readonly frontendUrl: string;
   // No redisUrl: a browser never dials Redis, and the backend owns the one Redis URL builder (#19232).
   readonly ollamaUrl: string;
-  /** @deprecated #14822 — legacy broadcast socket base; use `liveEventsUrl`. */
-  readonly websocketUrl: string;
-  /** Canonical channel event socket (#14822): `/api/ws/live`. */
+  /** The event socket (#14822): `/api/ws/live`. */
   readonly liveEventsUrl: string;
   readonly aistackUrl: string;
   readonly npuWorkerUrl: string;
@@ -435,7 +433,7 @@ function buildConfig(): AutoBotConfig {
 
     // #6795: detect protocol at runtime from window.location instead of
     // build-time VITE_HTTP_PROTOCOL (which defaults to 'http' and produces
-    // mixed-content blocks on HTTPS deploys). Sister fix to #6642 (websocketUrl);
+    // mixed-content blocks on HTTPS deploys). Sister fix to #6642 (WebSocket URL);
     // applied uniformly to every browser-facing URL builder.
     get backendUrl(): string {
       return getBackendUrl(); // #19821: one origin rule; same-origin proxy unless VITE_API_BASE_URL (#12339)
@@ -449,27 +447,9 @@ function buildConfig(): AutoBotConfig {
       return `${runtimeHttpProto()}://${vm.ollama}:${port.ollama}`;
     },
 
-    /**
-     * @deprecated #14822 — this is the base of the legacy `/api/ws` endpoint,
-     * which broadcasts every event to every client with no channel scoping.
-     * Use {@link liveEventsUrl} instead. Retained because it is still the base
-     * other callers append to, and because removing it would silently change
-     * every URL derived from it.
-     */
-    get websocketUrl(): string {
-      return `${getBackendWsUrl()}/api/ws`; // #19821: same origin rule as every other backend socket
-    },
-
-    /**
-     * Canonical event socket (#14822): `/api/ws/live`.
-     *
-     * Channel-scoped and fanned out per subscriber, unlike {@link websocketUrl}.
-     * Derived from the same base so protocol and host resolution stay in one
-     * place — a second hand-built URL is how the two sockets drifted apart in
-     * the first place.
-     */
+    /** The event socket (#14822): `/api/ws/live`, channel-scoped and fanned out per subscriber. */
     get liveEventsUrl(): string {
-      return `${getBackendWsUrl()}/api/ws/live`; // #19821: both sockets resolve through getBackendWsUrl
+      return `${getBackendWsUrl()}/api/ws/live`; // #19821: same origin rule as every other backend socket
     },
 
     get aistackUrl(): string {
@@ -555,7 +535,7 @@ export function getServiceUrl(serviceName: string): string | undefined {
     backend: cfg.backendUrl,
     frontend: cfg.frontendUrl,
     ollama: cfg.ollamaUrl,
-    websocket: cfg.websocketUrl,
+    websocket: cfg.liveEventsUrl,
     aistack: cfg.aistackUrl,
     ai_stack: cfg.aistackUrl,
     npu: cfg.npuWorkerUrl,
@@ -644,18 +624,11 @@ export function getApiBase(): string {
   return import.meta.env.VITE_API_BASE_PATH || '/api'
 }
 
-/** Get WebSocket URL (backward compatibility). */
-export function getWebsocketUrl(): string {
-  return getConfig().websocketUrl;
-}
-
 /**
- * Get Backend WebSocket URL base (without /ws suffix).
+ * Get Backend WebSocket URL base (no path).
  * Used by SSHTerminal and other WebSocket-based components that need
  * to build their own WebSocket paths (e.g., /api/terminal/ws/ssh/{host_id}).
  *
- * Note: This differs from getWebsocketUrl() which includes /ws suffix
- * for the main chat WebSocket endpoint.
  * Returns a window.location-relative WS URL when in proxy mode.
  */
 export function getBackendWsUrl(): string {

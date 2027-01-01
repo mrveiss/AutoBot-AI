@@ -232,12 +232,6 @@ export class AppConfigService {
     return Object.values(this.config.infrastructure.machines);
   }
 
-  /** Get WebSocket URL */
-  async getWebSocketUrl(endpoint = '') {
-    const baseUrl = await this.serviceDiscovery.getWebSocketUrl();
-    return endpoint ? `${baseUrl}${endpoint}` : baseUrl;
-  }
-
   /**
    * Get API endpoint URL with cache busting
    */

@@ -82,11 +82,6 @@ export interface CanvasWsEnvelope {
   state: CellState
 }
 
-export interface CanvasCancelMessage {
-  type: 'canvas_cancel'
-  cellId: string
-}
-
 let _seq = 0
 const iso = () => new Date().toISOString()
 const uuid = () => crypto.randomUUID()

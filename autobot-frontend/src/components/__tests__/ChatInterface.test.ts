@@ -135,7 +135,6 @@ vi.mock('@/utils/fetchWithAuth', () => ({
 vi.mock('@/config/AppConfig.js', () => ({
   default: {
     backendUrl: 'http://localhost:8001',
-    wsUrl: 'ws://localhost:8001/ws',
     get: vi.fn().mockReturnValue('http://localhost:8001'),
     validateConnection: vi.fn().mockResolvedValue(true),
   },

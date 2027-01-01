@@ -99,8 +99,7 @@ export const ServiceURLs = Object.freeze({
   NPU_WORKER_SERVICE: config.npuWorkerUrl,
 
   // WebSocket URLs
-  WEBSOCKET_API: config.websocketUrl,
-  // #14822: the channel socket is the canonical event endpoint.
+  // #14822: the channel socket is the event endpoint.
   WEBSOCKET_LOCAL: `ws://${NetworkConstants.LOCALHOST_NAME}:${config.port.backend}/api/ws/live`
 })
 

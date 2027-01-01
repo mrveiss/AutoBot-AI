@@ -349,27 +349,6 @@ export default class ServiceDiscovery {
   }
 
   /**
-   * Get WebSocket URL
-   */
-  async getWebSocketUrl(endpoint = '') {
-    const backendUrl = await this.getServiceUrl('backend');
-
-    // If backend URL is empty (proxy mode), use relative WebSocket path
-    if (!backendUrl) {
-      const wsUrl = `/ws${endpoint}`;
-      this.log('WebSocket URL (proxy mode):', wsUrl);
-      return wsUrl;
-    }
-
-    const wsProtocol = backendUrl.startsWith('https') ? 'wss:' : 'ws:';
-    const backendHost = new URL(backendUrl).host;
-
-    const wsUrl = `${wsProtocol}//${backendHost}/ws${endpoint}`;
-    this.log('WebSocket URL:', wsUrl);
-    return wsUrl;
-  }
-
-  /**
    * Test service connectivity
    */
   async testConnectivity(serviceName, timeout = 5000) {
