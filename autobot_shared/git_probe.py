@@ -38,7 +38,7 @@ from typing import Any, Sequence
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env, strict_git_env
-from autobot_shared.process_group import stop_process_group
+from autobot_shared.process_group import ProcessGroupSurvivedError, stop_process_group
 
 logger = get_logger(__name__)
 
@@ -94,6 +94,33 @@ def run_git(
     )
 
 
+def _stop_session(proc: subprocess.Popen) -> bool:
+    """Stop git's whole session (git's pid is its group id); False when something survived the kill.
+
+    A survivor is logged, not raised: this runs while a timeout or an interrupt is on its way to the caller,
+    which must arrive as itself (#19898).
+    """
+    try:
+        stop_process_group(proc)
+    except ProcessGroupSurvivedError as exc:
+        logger.error("git was not stopped and may still write into its checkout: %s", exc)
+        return False
+    return True
+
+
+def _release(proc: subprocess.Popen, stopped: bool) -> None:
+    """``Popen``'s own exit closes the pipes and then waits without limit; after a survivor only close them."""
+    if stopped:
+        proc.__exit__(None, None, None)
+        return
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        if pipe is not None:
+            try:
+                pipe.close()
+            except OSError as exc:  # must not replace the timeout that is on its way
+                logger.debug("closing a pipe of a surviving git failed: %s", exc)
+
+
 def _run_in_session(
     cmd: list[str], *, timeout: float, check: bool, input: Any = None, capture_output: bool = False, **popen: Any
 ) -> subprocess.CompletedProcess:
@@ -106,16 +133,19 @@ def _run_in_session(
     before it propagates. The stop is ``stop_process_group``'s SIGTERM, then SIGKILL after its grace period.
     """
     _pipe_options(popen, capture_output=capture_output, has_input=input is not None)
-    with subprocess.Popen(cmd, start_new_session=True, **popen) as proc:  # nosec B603 B607  # fixed argv, no shell
-        try:
-            out, err = proc.communicate(input, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            stop_process_group(proc)  # the whole session: git's pid is its group id
-            exc.output, exc.stderr = _captured_after_stop(proc, timeout)
-            raise
-        except BaseException:
-            stop_process_group(proc)
-            raise
+    proc = subprocess.Popen(cmd, start_new_session=True, **popen)  # nosec B603 B607  # fixed argv, no shell
+    stopped = True
+    try:
+        out, err = proc.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        stopped = _stop_session(proc)
+        exc.output, exc.stderr = _captured_after_stop(proc, timeout)
+        raise
+    except BaseException:
+        stopped = _stop_session(proc)
+        raise
+    finally:
+        _release(proc, stopped)
     if check and proc.returncode:
         raise subprocess.CalledProcessError(proc.returncode, cmd, out, err)
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
