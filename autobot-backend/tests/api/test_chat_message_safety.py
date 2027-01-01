@@ -267,6 +267,14 @@ class TestStoreAiStackUserMessageWiring:
         chat_history_manager.add_messages_batch.assert_called_once()
 
 
+@pytest.fixture
+def chat_access_granted():
+    """The chat access check is judged in api/chat_turn_session_check_test.py; here the caller passes it."""
+    with patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})):
+        yield
+
+
+@pytest.mark.usefixtures("chat_access_granted")
 @pytest.mark.asyncio
 class TestChatAiStackWiring:
     """/ai-stack scans message.content before the pipeline runs (#16561)."""
@@ -313,6 +321,7 @@ class TestChatAiStackWiring:
         mock_process.assert_called_once()
 
 
+@pytest.mark.usefixtures("chat_access_granted")
 @pytest.mark.asyncio
 class TestStreamAiStackChatWiring:
     """/stream-ai-stack scans before StreamingResponse is built, unconditionally (#16561).
@@ -446,6 +455,7 @@ class TestResumeChatGraphWiring:
         assert response.status_code == 200
 
 
+@pytest.mark.usefixtures("chat_access_granted")
 @pytest.mark.asyncio
 class TestStreamMessageWiring:
     """The scan runs in stream_message(), BEFORE stream_chat_response() builds a
@@ -540,7 +550,7 @@ class TestSendDirectChatResponseWiring:
         from api.chat import send_direct_chat_response
 
         with (
-            patch("api.chat.validate_chat_ownership", new_callable=AsyncMock),
+            patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
             patch("api.chat.get_chat_workflow_manager", new_callable=AsyncMock) as mock_get_workflow,
         ):
             with pytest.raises(HTTPException) as exc_info:
@@ -559,7 +569,7 @@ class TestSendDirectChatResponseWiring:
         from api.chat import send_direct_chat_response
 
         with (
-            patch("api.chat.validate_chat_ownership", new_callable=AsyncMock),
+            patch("api.chat.validate_chat_ownership", new=AsyncMock(return_value={})),
             patch("api.chat.get_chat_workflow_manager", new_callable=AsyncMock) as mock_get_workflow,
         ):
             await send_direct_chat_response(  # must not raise
