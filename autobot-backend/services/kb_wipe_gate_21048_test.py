@@ -23,13 +23,14 @@ from autobot_shared.approval_four_eyes import FourEyesError
 from autobot_shared.time_utils import now_utc
 from llc.tests.test_ai_lines_api_18430 import factory  # noqa: F401 -- fixture
 from models.approval import Approval, ApprovalComment, ApprovalStatus
-from services import approval_execution, approval_four_eyes
+from services import approval_four_eyes
 from services import kb_wipe_action as action
 from services import kb_wipe_request as request_mod
 from services.approval_gate_service import ApprovalGateService
 from services.approval_gate_service_test import _make_approval, _make_session
 from services.kb_wipe_action_21048_test import PLAN
 from services.kb_wipe_scope_21048_test import FOREIGN_INDEX, FOREIGN_KEY, kb_index, world  # noqa: F401 -- fixtures
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_approval_session import ApprovalClaimSession
 from tests.helpers._audit_double import audit_log_shim
 
@@ -40,17 +41,9 @@ OTHER_ADMIN = uuid.UUID("00000000-0000-4000-8000-0000000000b2")
 KB_ONLY_INDEXES = {"llama_index": 12, FOREIGN_INDEX: 40}
 
 
-async def _noop():
-    return None
-
-
 @pytest.fixture
-def chain(monkeypatch, world):  # noqa: F811
+def chain(approval_chain, monkeypatch, world):  # noqa: F811
     """The real executor, registered as importing the admin router registers it, over the fake stores."""
-    monkeypatch.setattr(approval_execution, "_REGISTRY", {})
-    monkeypatch.setattr(approval_execution, "_PROPOSERS", {})
-    monkeypatch.setattr(ApprovalGateService, "_notify", lambda self, event, approval: _noop())
-    monkeypatch.setattr(approval_execution, "audit_log", AsyncMock(return_value=True))
 
     async def plan():
         return await action.plan_kb_wipe(world.factory)

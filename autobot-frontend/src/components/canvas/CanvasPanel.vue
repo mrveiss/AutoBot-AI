@@ -73,7 +73,7 @@
 </template>
 
 <script setup lang="ts">
-import { saveTextFile } from '@autobot/ui'
+import { saveTextFile, ownValue } from '@autobot/ui'
 import { ref, computed } from 'vue'
 import { useCanvasStore } from '@/stores/useCanvasStore'
 import type { CanvasCell as CellType } from '@/types/canvas'
@@ -149,6 +149,6 @@ function onExport(format: string, types: string[]) {
   }
   const extMap: Record<string, string> = { markdown: 'md', html: 'html', json: 'json', pdf: 'txt' }
   const text = format === 'json' ? JSON.stringify(cells, null, 2) : content
-  saveTextFile(text, `canvas.${extMap[format] ?? 'txt'}`, mimeMap[format] ?? 'text/plain')
+  saveTextFile(text, `canvas.${ownValue(extMap, format, 'txt')}`, ownValue(mimeMap, format, 'text/plain'))
 }
 </script>
