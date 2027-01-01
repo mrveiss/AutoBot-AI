@@ -104,7 +104,7 @@ def _drop_duplicates(lines: list[str | None]) -> str:
                 res.pop()
             continue
         res.append(line)
-    return "\n".join(res) + "\n"
+    return "\n".join(res).rstrip("\n") + "\n"
 
 
 def main() -> int:

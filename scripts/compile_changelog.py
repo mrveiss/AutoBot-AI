@@ -348,7 +348,7 @@ def run(args: argparse.Namespace) -> None:
         print(content)
         print(f"\n[dry-run] Would write: {output_path}", file=sys.stderr)
         return
-    output_path.write_text(content + "\n", encoding="utf-8")
+    output_path.write_text(content.rstrip("\n") + "\n", encoding="utf-8")
     print(f"Written: {output_path}")
     if body is not None:
         args.release_body.write_text(body, encoding="utf-8")

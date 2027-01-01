@@ -76,6 +76,11 @@ def test_entries_left_under_unreleased_is_an_error():
         fc.finalize(text, "v0.11.0", "2026-12-05")
 
 
+def test_the_changelog_ends_with_one_newline():
+    out = fc.finalize(CLIFF + "\n\n\n", "v0.11.0", "2026-12-05")
+    assert out.endswith("(#22726)\n")
+
+
 def test_empty_unreleased_is_allowed():
     fc.finalize("## [Unreleased]\n\n" + CLIFF, "v0.11.0", "2026-12-05")
 
