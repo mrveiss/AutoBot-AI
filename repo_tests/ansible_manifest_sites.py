@@ -124,16 +124,14 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         (),
         "installs slm_agent_python_packages, whose versions come from autobot_shared/pyproject.toml",
     ),
-    (f"{_ROLES}/tts-worker/tasks/main.yml", "{{ tts_install_dir }}/venv"): Resolution(
+    (f"{_ROLES}/tts-worker/defaults/main.yml", ""): Resolution(
         (TTS,),
-        "the role populates the worker venv itself and never installs the worker's manifest, so the "
-        "floors here are that manifest's text by intent rather than by a task (#15598). #15660 "
-        "added pocket-tts and scipy to that manifest, so every floor here now has an anchor",
+        "the lists tasks/packages.yml installs into the worker venv; the role never installs the worker's manifest, "
+        "so the floors here are that manifest's text by intent rather than by a task (#15598, #19930)",
     ),
-    (f"{_ROLES}/tts-worker/tasks/watermark_packages.yml", "{{ tts_install_dir }}/venv"): Resolution(
-        (TTS,),
-        "installs the watermark packages into the existing (asserted) worker venv, named as templates read from "
-        "that manifest by tasks/manifest_requirements.yml (#23316), so no floor here can disagree with it",
+    (f"{_ROLES}/tts-worker/tasks/main.yml", "{{ tts_install_dir }}/venv"): Resolution(
+        (),
+        "upgrades pip itself; packages.yml installs the rest as commands, bounded on the node (#19930)",
     ),
 }
 
@@ -192,6 +190,5 @@ LOGICAL_ONLY: Dict[Tuple[str, str], str] = {
     (f"{_ROLES}/agent_config/tasks/python_env.yml", ROOT_REQUIREMENTS): _AGENT_CONFIG,
     (f"{_ROLES}/redis/tasks/chromadb.yml", BACKEND): _CHROMADB,
     (f"{_ROLES}/redis/tasks/chromadb.yml", AI_STACK): _CHROMADB,
-    (f"{_ROLES}/tts-worker/tasks/main.yml", TTS): "the role fills this venv from name: lists and never installs it",
-    (f"{_ROLES}/tts-worker/tasks/watermark_packages.yml", TTS): "the venv is filled from name: lists only",
+    (f"{_ROLES}/tts-worker/defaults/main.yml", TTS): "a defaults list, installed by a command task, not a pip task",
 }

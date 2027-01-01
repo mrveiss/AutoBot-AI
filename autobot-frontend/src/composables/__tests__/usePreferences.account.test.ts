@@ -18,7 +18,12 @@ vi.mock('@/utils/ApiClient', () => ({
     put: vi.fn(),
   },
 }))
-vi.mock('@/i18n', () => ({ setLocale: () => Promise.resolve() }))
+vi.mock('@/i18n', () => ({
+  setLocale: () => Promise.resolve(true),
+  applyLocale: () => Promise.resolve(true),
+  startingLocale: () => ({ locale: 'en', chosen: false }),
+  forgetStoredLocale: () => {},
+}))
 vi.mock('../useThemeRegistry', () => ({ fetchInstalledThemes: () => Promise.resolve([]) }))
 
 async function fresh() {

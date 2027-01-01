@@ -72,7 +72,8 @@ def _worker(frames, *, transform=None):
         "_STREAM_CHUNK_MS",
         "_STREAM_FIXED_SCALE",
     }
-    provide = {"_model": model, "_get_voice_state": lambda voice_id: "state", "torch": types.SimpleNamespace(cat=_cat)}
+    torch = types.SimpleNamespace(cat=_cat)
+    provide = {"_model": model, "_get_voice_state": lambda voice_id, model: "state", "torch": torch}
     return load_tts_worker_template(names, provide=provide, transform=transform)
 
 
