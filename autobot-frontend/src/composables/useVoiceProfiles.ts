@@ -86,6 +86,18 @@ function failWith(failure: { text: string } | { key: string }): void {
   error.value = 'text' in failure ? failure.text : null
   errorKey.value = 'key' in failure ? failure.key : null
 }
+/** The refusals of keeping or deleting a voice that the choice of speech provider causes (#23066), and their keys. */
+const PROVIDER_REFUSAL_KEYS: Record<string, string> = {
+  [PROVIDER_CANNOT_CODE]: PROVIDER_CANNOT_KEY,
+  [SPEECH_NOT_CONFIGURED_CODE]: 'voice.speechNotConfigured',
+}
+
+/** Record such a refusal; false for any other failure. */
+function failedByProviderChoice(e: unknown): boolean {
+  const key = isHttpError(e) ? PROVIDER_REFUSAL_KEYS[e.code ?? ''] : undefined
+  if (key) failWith({ key })
+  return Boolean(key)
+}
 // Personality-assigned voice — overrides user selection when set (#1135)
 const personalityVoiceId = ref<string>('')
 // Per-language voice map from personality profile (#1333)
@@ -183,10 +195,7 @@ export function useVoiceProfiles() {
         failWith({ key: VOICE_CONSENT_REQUIRED_KEY })
         return false
       }
-      if (isHttpError(e) && e.status === 422 && e.code === PROVIDER_CANNOT_CODE) {
-        failWith({ key: PROVIDER_CANNOT_KEY })
-        return false
-      }
+      if (failedByProviderChoice(e)) return false // #23066
       logger.error('createVoice error:', e)
       failWith({ text: String(e) })
       return false
@@ -208,10 +217,7 @@ export function useVoiceProfiles() {
         failWith({ key: VOICE_IN_USE_KEY }) // the voice stays listed and selected; a later retry can succeed
         return false
       }
-      if (isHttpError(e) && e.status === 422 && e.code === PROVIDER_CANNOT_CODE) {
-        failWith({ key: PROVIDER_CANNOT_KEY })
-        return false
-      }
+      if (failedByProviderChoice(e)) return false // #23066
       logger.error('deleteVoice error:', e)
       failWith({ text: String(e) })
       return false

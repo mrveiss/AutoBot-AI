@@ -201,21 +201,23 @@ def test_a_configured_google_preference_is_reported_as_having_no_effect(tmp_path
     assert ("no longer has an effect" in caplog.text) is warned
 
 
-def test_the_offline_engine_applies_rate_and_volume_on_every_call():
+@pytest.mark.asyncio
+async def test_the_offline_engine_applies_rate_and_volume_on_every_call():
     driver = MagicMock()
     with patch.dict("sys.modules", {"pyttsx3": MagicMock(init=MagicMock(return_value=driver))}):
         engine = OfflineSpeechEngine()
-        engine.speak("hi", 120, 0.5)
+        await engine.speak("hi", 120, 0.5)
     assert [call.args for call in driver.setProperty.call_args_list] == [("rate", 120), ("volume", 0.5)]
     driver.say.assert_called_once_with("hi")
 
 
-def test_a_host_without_the_offline_engine_says_so():
+@pytest.mark.asyncio
+async def test_a_host_without_the_offline_engine_says_so():
     with patch.dict("sys.modules", {"pyttsx3": None}):
         engine = OfflineSpeechEngine()
         assert not engine.available
         with pytest.raises(OfflineSpeechUnavailable):
-            engine.synthesize_wav("hi")
+            await engine.synthesize_wav("hi")
 
 
 def test_the_offline_provider_uses_the_shared_offline_engine():

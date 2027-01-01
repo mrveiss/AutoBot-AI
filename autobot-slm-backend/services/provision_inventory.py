@@ -38,6 +38,8 @@ logger = get_logger(__name__)
 PROVISION_TARGET = "provision_target"
 #: The group ``slm_manager_inventory_host`` resolves the SLM manager from (group_vars/all.yml).
 SLM_MANAGER_GROUP = "slm_server"
+#: The role names a speech worker goes by.
+_SPEECH_WORKER_ROLES = frozenset({"tts-worker", "autobot-tts-worker"})
 
 
 def slm_manager_hosts(nodes: list[Any], local_ip_check: Any) -> dict[str, dict]:
@@ -76,6 +78,13 @@ def _target_redis_vars(node_id: str, nodes: list[Any]) -> dict[str, str]:
     return {**found, "fleet_redis_node": PROVISION_TARGET} if found["fleet_redis_node"] == node_id else found
 
 
+def _fleet_speech_vars(nodes: list[Any]) -> dict[str, bool]:
+    """#23066: whether any node holds the speech worker. The run names only the roles it provisions, and the backend
+    role writes the speech output from this."""
+    held = (set(n.roles or []) | set(n.detected_roles or []) for n in nodes)
+    return {"fleet_speech_worker": any(roles & _SPEECH_WORKER_ROLES for roles in held)}
+
+
 def build_provision_inventory(
     node_id: str, node: Any, target_roles: list[str], nodes: list[Any], local_ip_check: Any
 ) -> str:
@@ -103,6 +112,7 @@ def build_provision_inventory(
             node_id,
         )
     target = {**_target_hostvars(node_id, node, target_roles, deps), **_target_redis_vars(node_id, nodes)}
+    target.update(_fleet_speech_vars(nodes))
     inventory = {
         "all": {
             "hosts": {PROVISION_TARGET: target, **managers},

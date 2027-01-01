@@ -158,8 +158,8 @@ register_env_var(
         type=float,
         default=60.0,
         description=(
-            "Longest a caller waits for the offline speech engine while another call holds it, so a hung "
-            "driver cannot pile up worker threads (services/offline_speech.py, #23678)."
+            "Longest a caller waits for the offline speech engine while another call holds it, and longest it waits "
+            "for one synthesis, so a hung driver holds up no caller for ever (services/offline_speech.py, #23678)."
         ),
         component="voice",
     )

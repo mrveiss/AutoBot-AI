@@ -104,7 +104,7 @@ async def test_the_client_refuses_a_rate_out_of_range_before_any_request(route, 
 async def test_the_offline_engine_is_asked_in_words_per_minute(stream, rate, wpm):
     provider = OfflineSpeechSynthesis()
     with patch("voice_processing.synthesis.offline.get_offline_speech_engine") as engine:
-        engine.return_value.synthesize_wav.return_value = b"wav"
+        engine.return_value.synthesize_wav = AsyncMock(return_value=b"wav")
         if stream:
             assert [chunk async for chunk in provider.stream_or_synthesize("hi", rate=rate)] == [b"wav"]
         else:

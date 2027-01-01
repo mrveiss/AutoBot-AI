@@ -94,6 +94,17 @@ describe('VoiceCloneTryOut (#23397)', () => {
     expect(started).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['voice.speech_not_configured', 503, en.voice.speechNotConfigured],
+    ['voice.provider_cannot', 422, en.voice.errors.providerCannot],
+  ])('words the refusal %s of the speech provider choice (#23066)', async (code, status, said) => {
+    callRaw.mockResolvedValue(new Response(`{"detail":{"code":"${code}"}}`, { status }))
+    const wrapper = await ask({ self: true })
+
+    await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toBe(said))
+    expect(started).not.toHaveBeenCalled()
+  })
+
   it('says a text over the limit with the shared notice, not as a failed try (#24405)', async () => {
     callRaw.mockResolvedValue(new Response('{"detail":{"code":"voice.text_too_long"}}', { status: 413 }))
     const wrapper = await ask({ self: true })
