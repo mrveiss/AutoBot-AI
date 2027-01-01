@@ -16,6 +16,10 @@ So, for every import inside a function body in ``autobot-backend/``:
   repository does not define is never an optional dependency;
 * under ``api/`` and ``services/``, a module that is not first-party must be in the standard library or a
   declared distribution, unless an ``ImportError`` handler says it is optional.
+
+And, anywhere in ``autobot-backend/`` and ``autobot_shared/``, a first-party module or name handed to
+``optional_import`` (#24415) must exist: the call swallows the ``ImportError``, so the log forwarder's module
+was missing on every installation and nothing said so.
 """
 
 from __future__ import annotations
@@ -146,6 +150,61 @@ def _sweep() -> tuple[list[tuple[str, str, int]], int]:
             for target in _offences(node, guarded, rel.parts[0] in _EXTERNAL_CHECKED):
                 found.append((rel.as_posix(), target, node.lineno))
     return found, seen
+
+
+def _optional_targets(tree: ast.AST) -> list[tuple[str, list[str], int]]:
+    """(module, names, line) of every ``optional_import("module", [names])`` call with literal arguments."""
+    targets = []
+    for node in ast.walk(tree):
+        if (
+            not isinstance(node, ast.Call)
+            or getattr(node.func, "id", getattr(node.func, "attr", "")) != "optional_import"
+        ):
+            continue
+        if len(node.args) < 2 or not isinstance(node.args[0], ast.Constant) or not isinstance(node.args[1], ast.List):
+            continue
+        names = [item.value for item in node.args[1].elts if isinstance(item, ast.Constant)]
+        targets.append((node.args[0].value, names, node.lineno))
+    return targets
+
+
+def _optional_offences(tree: ast.AST) -> list[tuple[str, int]]:
+    return [
+        (missing, line)
+        for module, names, line in _optional_targets(tree)
+        if _is_first_party(module.split(".")[0])
+        for missing in _missing(module, names)
+    ]
+
+
+def test_every_first_party_optional_import_names_something_that_exists() -> None:
+    offenders, seen = [], 0
+    for root in (_BACKEND, xmod.REPO_ROOT / "autobot_shared"):
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(root)
+            tree = None if xmod.SKIP.intersection(rel.parts) or _is_test_file(rel) else xmod.parse(path)
+            if tree is None:
+                continue
+            seen += len(_optional_targets(tree))
+            offenders += [f"{root.name}/{rel.as_posix()}:{line}  {target}" for target, line in _optional_offences(tree)]
+    assert seen >= 5, f"only {seen} optional_import calls seen; the walk is wrong"
+    assert not offenders, "optional_import names a first-party module or name that does not exist:\n  " + "\n  ".join(
+        offenders
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('optional_import("scripts.logging.log_forwarder", ["LogForwarder"])', ["scripts.logging.log_forwarder"]),
+        ('optional_import("prompt_manager", ["prompt_manager"])', ["prompt_manager.prompt_manager"]),
+        ('optional_import("prompt_manager", ["get_prompt_manager"])', []),
+        ('optional_import("not_installed_extra", ["Thing"])', []),
+    ],
+    ids=["missing-module", "missing-name", "a-real-name", "third-party"],
+)
+def test_the_optional_import_detector(source: str, expected: list[str]) -> None:
+    assert [target for target, _line in _optional_offences(ast.parse(source))] == expected
 
 
 def test_the_sweep_reached_the_function_bodies() -> None:

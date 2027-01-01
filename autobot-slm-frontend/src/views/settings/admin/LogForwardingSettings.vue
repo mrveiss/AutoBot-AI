@@ -104,12 +104,11 @@ async function toggleService(): Promise<void> {
   error.value = null
 
   try {
-    if (status.running) {
-      await api.stopLogForwarding()
-    } else {
-      await api.startLogForwarding()
-    }
+    const starting = !status.running
+    const answer = starting ? await api.startLogForwarding() : await api.stopLogForwarding()
     await fetchStatus()
+    // A start with nothing to forward to answers 200 and stays stopped: say why (#24415).
+    if (starting && !status.running && answer?.message) error.value = answer.message
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.logForwardingSettings.toggleFailed')
   } finally {

@@ -1,0 +1,148 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What one log destination is, and how its settings are read and shown (#24415)."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field, fields
+from enum import Enum
+from typing import Any, Dict, List, Optional
+
+from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_url_credentials
+
+#: Lowest first; a destination's ``min_level`` drops everything before it.
+LOG_LEVELS = ("Debug", "Information", "Warning", "Error", "Fatal")
+
+_LEVEL_ALIASES = {
+    "trace": "Debug",
+    "verbose": "Debug",
+    "debug": "Debug",
+    "info": "Information",
+    "information": "Information",
+    "warn": "Warning",
+    "warning": "Warning",
+    "err": "Error",
+    "error": "Error",
+    "critical": "Fatal",
+    "fatal": "Fatal",
+}
+
+
+def normalize_level(value: object) -> str:
+    """``value`` as one of :data:`LOG_LEVELS`; an unknown spelling is ``Information``."""
+    return _LEVEL_ALIASES.get(str(value).strip().lower(), "Information")
+
+
+def level_rank(level: object) -> int:
+    """Position of ``level`` in :data:`LOG_LEVELS`."""
+    return LOG_LEVELS.index(normalize_level(level))
+
+
+class DestinationType(str, Enum):
+    """Supported log forwarding destinations."""
+
+    SEQ = "seq"
+    ELASTICSEARCH = "elasticsearch"
+    LOKI = "loki"
+    SYSLOG = "syslog"
+    WEBHOOK = "webhook"
+    FILE = "file"
+
+
+class DestinationScope(str, Enum):
+    """Scope for log forwarding destination configuration."""
+
+    GLOBAL = "global"  # Applies to all hosts
+    PER_HOST = "per_host"  # Applies only to specific hosts
+
+
+class SyslogProtocol(str, Enum):
+    """Syslog transport protocol."""
+
+    UDP = "udp"
+    TCP = "tcp"
+    TCP_TLS = "tcp_tls"  # TCP with SSL/TLS
+
+
+def _enum_or(kind: type, value: Any, default: Enum) -> Enum:
+    try:
+        return kind(value)
+    except ValueError:
+        return default
+
+
+@dataclass
+class DestinationConfig:
+    """Configuration for a log destination."""
+
+    name: str
+    type: DestinationType
+    enabled: bool = True
+    url: Optional[str] = None
+    api_key: Optional[str] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+    index: Optional[str] = "autobot-logs"  # For Elasticsearch
+    file_path: Optional[str] = None  # For file destination
+    min_level: str = "Information"
+    batch_size: int = 10
+    batch_timeout: float = 5.0
+    retry_count: int = 3
+    retry_delay: float = 1.0
+    # Scope configuration (global vs per-host)
+    scope: DestinationScope = DestinationScope.GLOBAL
+    target_hosts: List[str] = field(default_factory=list)  # For per_host scope
+    # Syslog-specific options
+    syslog_protocol: SyslogProtocol = SyslogProtocol.UDP
+    ssl_verify: bool = True  # Verify SSL certificates for TCP_TLS
+    ssl_ca_cert: Optional[str] = None  # Path to CA certificate
+    ssl_client_cert: Optional[str] = None  # Path to client certificate (mutual TLS)
+    ssl_client_key: Optional[str] = None  # Path to client key (mutual TLS)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "DestinationConfig":
+        """Create config from dictionary; an absent or null field takes its default."""
+        known = {f.name for f in fields(cls)}
+        values = {key: value for key, value in data.items() if key in known and value is not None}
+        values.setdefault("name", "unnamed")
+        values["type"] = DestinationType(values.get("type", "seq"))
+        values["scope"] = _enum_or(DestinationScope, values.get("scope"), DestinationScope.GLOBAL)
+        values["syslog_protocol"] = _enum_or(SyslogProtocol, values.get("syslog_protocol"), SyslogProtocol.UDP)
+        return cls(**values)
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Every setting, credentials included: for the saved file only."""
+        data = asdict(self)
+        data.update(type=self.type.value, scope=self.scope.value, syslog_protocol=self.syslog_protocol.value)
+        return data
+
+    def to_dict_sanitized(self) -> Dict[str, Any]:
+        """The settings as an API answer may show them: no stored credential, not even a part of one."""
+        data = self.to_dict()
+        for name in ("api_key", "password"):
+            if data.get(name):
+                data[name] = REDACTED_PLACEHOLDER
+        if data.get("url"):
+            data["url"] = redact_url_credentials(data["url"])
+        return data
+
+    @property
+    def has_address(self) -> bool:
+        """True when this destination says where to send: a file for a file destination, else a URL."""
+        return bool(self.file_path if self.type == DestinationType.FILE else self.url)
+
+    def applies_to_host(self, hostname: str) -> bool:
+        """Check if this destination applies to the given host."""
+        if self.scope == DestinationScope.GLOBAL:
+            return True
+        for target in self.target_hosts:
+            if target in ("*", hostname):
+                return True
+            # Simple wildcard matching (e.g., "vm-*" matches "vm-frontend")
+            if target.endswith("*") and hostname.startswith(target[:-1]):
+                return True
+            if target.startswith("*") and hostname.endswith(target[1:]):
+                return True
+        return False

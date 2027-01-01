@@ -32,7 +32,7 @@ import aiohttp
 
 # The docker SDK is an optional operator dependency, declared in no
 # requirements file (#14518). Every other call site in this repo guards it the
-# same way -- scripts/logging/log_forwarder.py, autobot-backend's
+# same way -- autobot-backend's services/log_forwarding,
 # secure_sandbox_executor.py, services/execution/docker_backend.py and
 # container_pool.py. A bare top-level import killed this aggregator before it
 # could collect any of its non-Docker log sources.

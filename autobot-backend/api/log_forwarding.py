@@ -20,35 +20,11 @@ from __future__ import annotations
 
 import asyncio
 import socket
+from dataclasses import replace
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from auth_middleware import check_admin_permission
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.logging_manager import get_logger
-
-# log_forwarder lives in autobot-infrastructure/shared/scripts/logging/ —
-# only available when the infrastructure repo is on PYTHONPATH (#6666).
-from autobot_shared.missing_dep import optional_import
-from autobot_shared.ssot_config import config
-from constants.threshold_constants import TimingConstants
-
-_log_forwarder_imports = optional_import(
-    "scripts.logging.log_forwarder",
-    [
-        "DestinationConfig",
-        "DestinationScope",
-        "DestinationType",
-        "LogForwarder",
-        "SyslogProtocol",
-    ],
-)
-DestinationConfig = _log_forwarder_imports["DestinationConfig"]  # type: ignore[assignment, misc]
-DestinationScope = _log_forwarder_imports["DestinationScope"]  # type: ignore[assignment, misc]
-DestinationType = _log_forwarder_imports["DestinationType"]  # type: ignore[assignment, misc]
-LogForwarder = _log_forwarder_imports["LogForwarder"]  # type: ignore[assignment, misc]
-SyslogProtocol = _log_forwarder_imports["SyslogProtocol"]  # type: ignore[assignment, misc]
 from api.schemas_log_forwarding import (
     LogForwardingDestinationItem,
     LogFwdAutoStartResponse,
@@ -63,42 +39,54 @@ from api.schemas_log_forwarding import (
     LogFwdTestAllResponse,
     LogFwdTestResponse,
 )
+from auth_middleware import check_admin_permission
+from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
+from services.log_forwarding.destination_config import DestinationConfig, DestinationScope, SyslogProtocol
+from services.log_forwarding.factory import destination_refusal
+from services.log_forwarding.service import LogForwarder
 
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["log-forwarding"])
 
-# Singleton forwarder instance.
-# #6794: _MissingDep now no-ops on type subscript so LogForwarder | None
-# evaluates safely even when scripts.logging is missing — no forward-ref
-# string needed.
+# Singleton forwarder instance, one per worker process; they share the saved settings.
 _forwarder: LogForwarder | None = None
 _forwarder_lock = asyncio.Lock()
 
+#: Fields an update may set to null; for any other, null leaves the stored value.
+_CLEARABLE = frozenset(
+    {"url", "api_key", "username", "password", "file_path", "ssl_ca_cert", "ssl_client_cert", "ssl_client_key"}
+)
+
 
 async def _get_forwarder() -> LogForwarder:
-    """Get or create the log forwarder singleton."""
+    """The log forwarder, with what is saved now."""
     global _forwarder
     async with _forwarder_lock:
         if _forwarder is None:
-            _forwarder = LogForwarder()
-        return _forwarder
+            forwarder = LogForwarder()
+            await forwarder.load()
+            _forwarder = forwarder
+    await _forwarder.reload_if_changed()
+    return _forwarder
 
 
 async def stop_forwarder_if_running() -> bool:
-    """Stop the forwarder threads WITHOUT constructing one if never created.
+    """Stop this process's forwarding WITHOUT constructing a forwarder if never created.
 
-    ``LogForwarder.stop()`` drains the queue synchronously (``Queue.join()``
-    with no timeout) — run it off the event loop so a slow destination cannot
-    stall shutdown. Returns True if a forwarder was stopped. Issue #11638.
+    What is queued is sent, within the send timeout. Returns True if a forwarder was stopped. Issue #11638.
     """
     if _forwarder is None:
         return False
-    await asyncio.to_thread(_forwarder.stop)
+    await _forwarder.stop()
     return True
 
 
-# Pydantic models for API
+async def _refuse_if_unusable(new_config: DestinationConfig) -> None:
+    if refusal := await asyncio.to_thread(destination_refusal, new_config):
+        raise HTTPException(status_code=400, detail=refusal)
 
 
 def _build_updated_destination_config(
@@ -108,32 +96,20 @@ def _build_updated_destination_config(
 ) -> DestinationConfig:
     """Helper for update_destination. Ref: #1088.
 
-    Merges update_dict fields over the existing DestinationConfig and returns
-    the new DestinationConfig.  The destination type is always preserved.
+    Merges update_dict over the existing DestinationConfig. Name and type are kept, and so is the stored
+    address when the caller sends back the masked one it was served.
     """
-    return DestinationConfig(
-        name=name,
-        type=existing.type,
-        enabled=update_dict.get("enabled", existing.enabled),
-        url=update_dict.get("url", existing.url),
-        api_key=update_dict.get("api_key", existing.api_key),
-        username=update_dict.get("username", existing.username),
-        password=update_dict.get("password", existing.password),
-        index=update_dict.get("index", existing.index),
-        file_path=update_dict.get("file_path", existing.file_path),
-        min_level=update_dict.get("min_level", existing.min_level),
-        batch_size=update_dict.get("batch_size", existing.batch_size),
-        batch_timeout=update_dict.get("batch_timeout", existing.batch_timeout),
-        retry_count=update_dict.get("retry_count", existing.retry_count),
-        retry_delay=update_dict.get("retry_delay", existing.retry_delay),
-        scope=DestinationScope(update_dict.get("scope", existing.scope.value)),
-        target_hosts=update_dict.get("target_hosts", existing.target_hosts),
-        syslog_protocol=SyslogProtocol(update_dict.get("syslog_protocol", existing.syslog_protocol.value)),
-        ssl_verify=update_dict.get("ssl_verify", existing.ssl_verify),
-        ssl_ca_cert=update_dict.get("ssl_ca_cert", existing.ssl_ca_cert),
-        ssl_client_cert=update_dict.get("ssl_client_cert", existing.ssl_client_cert),
-        ssl_client_key=update_dict.get("ssl_client_key", existing.ssl_client_key),
-    )
+    changes = {k: v for k, v in update_dict.items() if v is not None or k in _CLEARABLE}
+    if changes.get("url") == existing.to_dict_sanitized()["url"]:
+        changes.pop("url", None)
+    try:
+        if "scope" in changes:
+            changes["scope"] = DestinationScope(changes["scope"])
+        if "syslog_protocol" in changes:
+            changes["syslog_protocol"] = SyslogProtocol(changes["syslog_protocol"])
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid scope or syslog protocol")
+    return replace(existing, **{**changes, "name": name, "type": existing.type})
 
 
 def _served_destination(dest: Any) -> Dict[str, Any]:
@@ -152,43 +128,9 @@ def _served_destination(dest: Any) -> Dict[str, Any]:
 def _config_to_destination_config(data: LogFwdDestinationCreate) -> DestinationConfig:
     """Convert API model to DestinationConfig."""
     try:
-        dest_type = DestinationType(data.type)
+        return DestinationConfig.from_dict(data.model_dump())
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Invalid destination type: {data.type}")
-
-    try:
-        scope = DestinationScope(data.scope)
-    except ValueError:
-        scope = DestinationScope.GLOBAL
-
-    try:
-        syslog_protocol = SyslogProtocol(data.syslog_protocol)
-    except ValueError:
-        syslog_protocol = SyslogProtocol.UDP
-
-    return DestinationConfig(
-        name=data.name,
-        type=dest_type,
-        enabled=data.enabled,
-        url=data.url,
-        api_key=data.api_key,
-        username=data.username,
-        password=data.password,
-        index=data.index,
-        file_path=data.file_path,
-        min_level=data.min_level,
-        batch_size=data.batch_size,
-        batch_timeout=data.batch_timeout,
-        retry_count=data.retry_count,
-        retry_delay=data.retry_delay,
-        scope=scope,
-        target_hosts=data.target_hosts,
-        syslog_protocol=syslog_protocol,
-        ssl_verify=data.ssl_verify,
-        ssl_ca_cert=data.ssl_ca_cert,
-        ssl_client_cert=data.ssl_client_cert,
-        ssl_client_key=data.ssl_client_key,
-    )
 
 
 def _destination_to_response(dest) -> LogFwdDestinationResponse:
@@ -284,11 +226,9 @@ async def create_destination_endpoint(
         if data.name in forwarder.destinations:
             raise HTTPException(status_code=409, detail=f"Destination already exists: {data.name}")
 
-        config = _config_to_destination_config(data)
-        success = forwarder.add_destination(config)
-
-        if not success:
-            raise HTTPException(status_code=500, detail="Failed to create destination")
+        new_config = _config_to_destination_config(data)
+        await _refuse_if_unusable(new_config)
+        await forwarder.add_destination(new_config)
 
         dest = forwarder.destinations[data.name]
         return {
@@ -329,9 +269,8 @@ async def update_destination(
         # Build updated config using extracted helper (Issue #1088)
         new_config = _build_updated_destination_config(name, existing, update_dict)
 
-        success = forwarder.update_destination(name, new_config)
-        if not success:
-            raise HTTPException(status_code=500, detail="Failed to update destination")
+        await _refuse_if_unusable(new_config)
+        await forwarder.add_destination(new_config)
 
         dest = forwarder.destinations[name]
         return {
@@ -365,7 +304,7 @@ async def delete_destination(
         if name not in forwarder.destinations:
             raise HTTPException(status_code=404, detail=f"Destination not found: {name}")
 
-        success = forwarder.remove_destination(name)
+        success = await forwarder.remove_destination(name)
         if not success:
             raise HTTPException(status_code=500, detail="Failed to delete destination")
 
@@ -399,8 +338,7 @@ async def test_destination(
 
         dest = forwarder.destinations[name]
 
-        # Run health check in thread pool to avoid blocking
-        healthy = await asyncio.to_thread(dest.health_check)
+        healthy = await dest.health_check()
 
         return {
             "name": name,
@@ -430,7 +368,7 @@ async def test_all_destinations(
     """
     try:
         forwarder = await _get_forwarder()
-        results = await asyncio.to_thread(forwarder.test_destinations)
+        results = await forwarder.test_destinations()
 
         return {
             "results": results,
@@ -464,25 +402,15 @@ async def get_status(
         total_failed = 0
 
         for dest in forwarder.destinations.values():
-            destinations_status.append(
-                {
-                    "name": dest.config.name,
-                    "type": dest.config.type.value,
-                    "enabled": dest.config.enabled,
-                    "healthy": dest.is_healthy,
-                    "last_error": dest._last_error,
-                    "sent_count": dest._sent_count,
-                    "failed_count": dest._failed_count,
-                    "scope": dest.config.scope.value,
-                }
-            )
-            total_sent += dest._sent_count
-            total_failed += dest._failed_count
+            stats = dest.stats
+            destinations_status.append({**stats, "enabled": dest.config.enabled, "scope": dest.config.scope.value})
+            total_sent += stats["sent_count"]
+            total_failed += stats["failed_count"]
 
         return {
-            "running": forwarder.running,
+            "running": await forwarder.is_forwarding(),
             "hostname": forwarder.hostname,
-            "queue_size": forwarder.log_queue.qsize(),
+            "queue_size": forwarder.queue_size,
             "destinations": destinations_status,
             "total_destinations": len(forwarder.destinations),
             "enabled_destinations": sum(1 for d in forwarder.destinations.values() if d.config.enabled),
@@ -511,19 +439,11 @@ async def start_forwarding(
     try:
         forwarder = await _get_forwarder()
 
-        if forwarder.running:
+        if await forwarder.is_forwarding():
             return {"message": "Log forwarding service is already running"}
-
-        # Start in background thread
-        import threading
-
-        thread = threading.Thread(target=forwarder.start, daemon=True)
-        thread.start()
-
-        # Wait briefly for startup
-        await asyncio.sleep(TimingConstants.SHORT_DELAY)
-
-        return {"message": "Log forwarding service started"}
+        if await forwarder.start() or await forwarder.is_forwarding():
+            return {"message": "Log forwarding service started"}
+        return {"message": "Not started: no enabled destination has an address"}
     except Exception as e:
         logger.error("Error starting log forwarding: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -545,11 +465,9 @@ async def stop_forwarding(
     try:
         forwarder = await _get_forwarder()
 
-        if not forwarder.running:
+        if not await forwarder.is_forwarding():
             return {"message": "Log forwarding service is not running"}
-
-        # Off-loop: stop() drains the queue synchronously (#11638)
-        await asyncio.to_thread(forwarder.stop)
+        await forwarder.request_stop()
 
         return {"message": "Log forwarding service stopped"}
     except Exception as e:
@@ -749,7 +667,7 @@ async def set_auto_start(
     """
     forwarder = await _get_forwarder()
     forwarder.auto_start = enabled
-    forwarder.save_config()
+    await forwarder.save()
     return {
         "auto_start": forwarder.auto_start,
         "message": f"Auto-start {'enabled' if enabled else 'disabled'}",

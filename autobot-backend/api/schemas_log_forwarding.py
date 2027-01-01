@@ -25,7 +25,7 @@ LogFwdSyslogProtocol = Literal["udp", "tcp", "tcp_tls"]
 class LogForwardingDestinationItem(BaseModel):
     """One destination in list/detail responses (#18734).
 
-    `DestinationConfig.to_dict_sanitized()` (scripts/logging/log_forwarder.py) plus the
+    `DestinationConfig.to_dict_sanitized()` (services/log_forwarding/destination_config.py) plus the
     health fields. Every field is declared so the OpenAPI contract, and the frontends'
     generated types, carry the real shape. Credentials arrive masked and are named
     `*_masked`: a response model never names a stored credential (#17865).
@@ -35,9 +35,11 @@ class LogForwardingDestinationItem(BaseModel):
     type: LogFwdType
     enabled: bool
     url: str | None = None
-    api_key_masked: str | None = Field(None, description="The stored API key as '****' + its last 4 characters")
+    api_key_masked: str | None = Field(
+        None, description="A fixed placeholder when an API key is stored; no part of the key"
+    )
     username: str | None = None
-    password_masked: str | None = Field(None, description="'****' when a password is stored")
+    password_masked: str | None = Field(None, description="A fixed placeholder when a password is stored")
     index: str | None = None
     file_path: str | None = None
     min_level: str

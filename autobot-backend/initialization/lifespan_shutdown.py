@@ -467,9 +467,8 @@ async def dispose_skills_engine(report: "_ShutdownReport") -> None:
 
 
 async def stop_log_forwarder(report: "_ShutdownReport") -> None:
-    """Stop the log forwarder threads, if one was created."""
-    # Issue #11638: Stop log forwarder threads if one was created
-    # (off-loop: LogForwarder.stop() drains its queue synchronously)
+    """Stop log forwarding, if a forwarder was created."""
+    # Issue #11638: stop sends what is queued, within the send timeout
     try:
         from api.log_forwarding import stop_forwarder_if_running
 
