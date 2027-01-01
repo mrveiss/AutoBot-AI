@@ -27,7 +27,7 @@ from api.schemas_workflows import (
 )
 from api.workflow_complex import _execute_complex_workflow
 from api.workflow_librarian_step import _handle_librarian_step
-from api.workflow_views import workflow_detail, workflow_status, workflow_summary
+from api.workflow_views import step_number, workflow_detail, workflow_status, workflow_summary
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -758,7 +758,7 @@ async def _finalize_workflow_failed(workflow_id: str, workflow: Metadata, error:
         {
             "workflow_id": workflow_id,
             "error": str(error),
-            "current_step": workflow.get("current_step", 0),
+            "current_step": step_number(workflow),
         },
         persist=PersistStrategy.BOTH,
     )

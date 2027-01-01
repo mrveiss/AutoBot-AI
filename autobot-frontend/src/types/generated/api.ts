@@ -141725,7 +141725,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["CodeSearchGetResponse"];
+                    "application/json": components["schemas"]["CodeSearchSearchResultResponse"];
                 };
             };
             422: {

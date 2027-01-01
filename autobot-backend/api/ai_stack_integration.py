@@ -33,7 +33,7 @@ from api.schemas_ai_stack import (
     SystemKnowledgeResult,
     WebResearchResult,
 )
-from api.schemas_code import CodeSearchGetResponse, CodeSearchRequest
+from api.schemas_code import CodeSearchRequest, CodeSearchSearchResultResponse
 from api.schemas_common import DataResponse
 from api.schemas_knowledge import (
     ChatRequest,
@@ -461,7 +461,7 @@ async def web_research(
 # ====================================================================
 
 
-@router.post("/development/search-code", response_model=CodeSearchGetResponse)
+@router.post("/development/search-code", response_model=CodeSearchSearchResultResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="search_code",

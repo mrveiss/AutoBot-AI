@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from api import code_search
 from api.ai_stack_integration import router
+from api.schemas_code import CodeSearchSearchResultResponse
 from auth_middleware import check_admin_permission, get_current_user
 
 
@@ -45,6 +46,12 @@ def test_an_authorized_source_returns_its_results():
     assert response.status_code == 200
     assert [r["file_path"] for r in response.json()["results"]] == ["a.py"]
     assert search.await_args.kwargs["source_id"] == "src-a"
+
+
+def test_the_route_declares_the_fields_it_returns():
+    route = next(r for r in router.routes if r.path == "/development/search-code")
+
+    assert route.response_model is CodeSearchSearchResultResponse
 
 
 @pytest.mark.parametrize("source", [None, object()], ids=["unknown", "foreign"])

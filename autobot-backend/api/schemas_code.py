@@ -2189,7 +2189,7 @@ class CodeSearchIndexResultResponse(BaseModel):
 
 
 class CodeSearchSearchResultResponse(BaseModel):
-    """Response for POST /search."""
+    """Response for POST /search and POST /development/search-code."""
 
     results: List[Any]
     stats: Dict[str, Any]

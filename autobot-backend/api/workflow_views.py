@@ -4,14 +4,14 @@
 # Author: mrveiss
 """What the ``api.workflow`` read routes answer for a stored workflow.
 
-The stored ``current_step`` is a 0-based index. Every HTTP answer carries the 1-based step number,
+The stored ``current_step`` is a 0-based index. Every HTTP answer and the failure event carry the 1-based step number,
 as the workflow-automation API does (#22457); the conversion happens here only.
 """
 
 from type_defs.common import Metadata
 
 
-def _step_number(workflow: Metadata) -> int:
+def step_number(workflow: Metadata) -> int:
     """The 1-based step the workflow is on, never past ``len(steps)`` (``ActiveWorkflow.current_step_number``)."""
     return max(0, min(workflow.get("current_step", 0) + 1, len(workflow.get("steps", []))))
 
@@ -28,7 +28,7 @@ def workflow_summary(workflow_id: str, workflow: Metadata) -> Metadata:
         "user_message": workflow.get("user_message", ""),
         "classification": workflow.get("classification", "unknown"),
         "total_steps": len(workflow.get("steps", [])),
-        "current_step": _step_number(workflow),
+        "current_step": step_number(workflow),
         "status": workflow.get("status", "unknown"),
         "started_at": _started_at(workflow),
         "completed_at": workflow.get("completed_at"),
@@ -40,7 +40,7 @@ def workflow_summary(workflow_id: str, workflow: Metadata) -> Metadata:
 
 def workflow_detail(workflow: Metadata) -> Metadata:
     """The ``workflow`` object of ``GET /workflow/{id}``: a copy of the stored one, its step made 1-based."""
-    return {**workflow, "current_step": _step_number(workflow), "started_at": _started_at(workflow)}
+    return {**workflow, "current_step": step_number(workflow), "started_at": _started_at(workflow)}
 
 
 def workflow_status(workflow_id: str, workflow: Metadata) -> Metadata:
@@ -51,7 +51,7 @@ def workflow_status(workflow_id: str, workflow: Metadata) -> Metadata:
         "success": True,
         "workflow_id": workflow_id,
         "status": workflow.get("status", "unknown"),
-        "current_step": _step_number(workflow),
+        "current_step": step_number(workflow),
         "total_steps": len(steps),
         "progress": index / len(steps) if steps else 0.0,
         "current_step_info": steps[index] if index < len(steps) else None,

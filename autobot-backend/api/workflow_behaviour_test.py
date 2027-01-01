@@ -227,6 +227,14 @@ def test_every_answer_names_the_step_the_automation_api_names(client, store, ind
     assert listed == detail == status == automation.current_step_number
 
 
+def test_the_failed_event_names_the_step_the_status_route_names(store) -> None:
+    store.active["wf-1"] = _workflow(current_step=1)
+
+    asyncio.run(workflow_api._finalize_workflow_failed("wf-1", store.active["wf-1"], RuntimeError("boom")))
+
+    assert store.publish.await_args.args[2]["current_step"] == 2
+
+
 def test_the_listing_carries_the_run_stamps(client, store) -> None:
     workflow = _workflow(completed_at="2026-01-01T01:00:00+00:00")
     workflow["steps"][0]["started_at"] = "2026-01-01T00:00:00+00:00"
