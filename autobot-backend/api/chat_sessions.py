@@ -640,7 +640,7 @@ def _session_id_taken_error() -> HTTPException:
     operation="create_session",
     error_code_prefix="CHAT_SESSIONS",
 )
-async def create_session(session_data: SessionCreate, request: Request):
+async def create_session(session_data: SessionCreate, request: Request, _user: dict = Depends(get_current_user)):
     """
     Create a new chat session.
 
@@ -1165,7 +1165,7 @@ async def _clear_session_messages(chat_manager, session_id: str) -> None:
     await chat_manager.update_session(session_id, {"messages": []})
 
 
-@router.post("/chat/reset", response_model=DataResponse[ChatResetData])
+@router.post("/chat/reset", response_model=DataResponse[ChatResetData], dependencies=[Depends(get_current_user)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="reset_chat",
