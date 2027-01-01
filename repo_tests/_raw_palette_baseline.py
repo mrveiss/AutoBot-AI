@@ -69,7 +69,6 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-purple-500/20": 1,
     "bg-purple-900": 1,
     "bg-red-100": 1,  # #23967 (9 -> 1)
-    "bg-red-400/10": 1,
     "bg-red-50": 1,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 3)
     "bg-red-500": 9,
     "bg-red-500/10": 5,
@@ -113,7 +112,7 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "border-yellow-300": 1,
     "border-yellow-700": 1,
     "ring-amber-950/50": 1,
-    "ring-blue-500": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4); #22851 (4 -> 3)
+    "ring-blue-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4); #22851 (4 -> 3)
     "ring-green-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "ring-indigo-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "ring-purple-500": 1,

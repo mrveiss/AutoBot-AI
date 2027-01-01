@@ -180,9 +180,9 @@ const getActionStyle = (action: SecretAction): { color: string; icon: string } =
       return { color: 'text-purple-400 bg-purple-400/10', icon: 'pencil' }
     case 'delete':
     case 'bulk_delete':
-      return { color: 'text-autobot-error bg-red-400/10', icon: 'trash' }
+      return { color: 'text-autobot-error bg-autobot-error-bg', icon: 'trash' }
     case 'duplicate_cleanup':
-      return { color: 'text-autobot-error bg-red-400/10', icon: 'files' }
+      return { color: 'text-autobot-error bg-autobot-error-bg', icon: 'files' }
     default:
       return { color: 'text-autobot-text-muted bg-gray-400/10', icon: 'info-circle' }
   }
@@ -222,7 +222,7 @@ const prevPage = async () => {
       <div class="mt-3 flex items-center gap-2">
         <select
           v-model="filterAction"
-          class="px-3 py-1.5 text-xs bg-autobot-bg-secondary border border-autobot-border-strong rounded text-autobot-text-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="px-3 py-1.5 text-xs bg-autobot-bg-secondary border border-autobot-border-strong rounded text-autobot-text-muted focus:outline-none focus:ring-2 focus:ring-autobot-primary"
         >
           <option value="all">{{ $t('secrets.auditLog.allActions') }}</option>
           <option value="access">{{ $t('secrets.auditLog.access') }}</option>
@@ -236,7 +236,7 @@ const prevPage = async () => {
         </select>
         <select
           v-model="filterUser"
-          class="px-3 py-1.5 text-xs bg-autobot-bg-secondary border border-autobot-border-strong rounded text-autobot-text-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="px-3 py-1.5 text-xs bg-autobot-bg-secondary border border-autobot-border-strong rounded text-autobot-text-muted focus:outline-none focus:ring-2 focus:ring-autobot-primary"
         >
           <option value="all">{{ $t('secrets.auditLog.allUsers') }}</option>
           <option v-for="user in userOptions" :key="user.id" :value="user.id">
@@ -247,7 +247,7 @@ const prevPage = async () => {
           v-model="dateRange"
           data-testid="period"
           :aria-label="$t('audit.filters.dateRange')"
-          class="px-3 py-1.5 text-xs bg-autobot-bg-secondary border border-autobot-border-strong rounded text-autobot-text-muted focus:outline-none focus:ring-2 focus:ring-blue-500"
+          class="px-3 py-1.5 text-xs bg-autobot-bg-secondary border border-autobot-border-strong rounded text-autobot-text-muted focus:outline-none focus:ring-2 focus:ring-autobot-primary"
         >
           <option value="today">{{ $t('audit.filters.today') }}</option>
           <option value="week">{{ $t('audit.filters.last7Days') }}</option>
