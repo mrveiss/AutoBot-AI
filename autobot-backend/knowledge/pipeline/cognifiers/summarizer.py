@@ -95,33 +95,33 @@ class HierarchicalSummarizer(BaseCognifier):
         Returns:
             Updated context with summaries
         """
-        chunks: List[ProcessedChunk] = context.chunks
-        entities: List[Entity] = context.entities
-        entity_map = build_entity_map(entities, include_canonical=False)
-
-        chunk_summaries = await self._generate_chunk_summaries(chunks, entity_map, context)
-
-        sections = self._group_into_sections(chunks)
-        section_summaries = await self._generate_section_summaries(sections, chunk_summaries, entity_map, context)
-
-        document_summary = await self._generate_document_summary(section_summaries, entity_map, context)
-
-        all_summaries = chunk_summaries + section_summaries
-        if document_summary:
-            all_summaries.append(document_summary)
-
-        context.summaries = all_summaries
-        logger.info("Generated %s summaries", len(all_summaries))
+        context.summaries = await self._summarize_levels(context)
+        logger.info("Generated %s summaries", len(context.summaries))
 
         # RAPTOR tree building (#2051)
         if getattr(context, "embeddings", None) is not None:
             try:
-                context.raptor_tree = await self.build_raptor_tree(chunks, context.embeddings)
+                context.raptor_tree = await self.build_raptor_tree(context.chunks, context.embeddings)
                 logger.info("Built RAPTOR tree with %d levels", len(context.raptor_tree))
             except Exception as exc:
                 logger.warning("RAPTOR tree building failed (non-fatal): %s", exc)
 
         return context
+
+    async def _summarize_levels(self, context: PipelineContext) -> List[Summary]:
+        """Chunk, section and document summaries of the context's chunks, linked parent to child."""
+        entities: List[Entity] = context.entities
+        entity_map = build_entity_map(entities, include_canonical=False)
+
+        chunk_summaries = await self._generate_chunk_summaries(context.chunks, entity_map, context)
+        sections = self._group_into_sections(context.chunks)
+        section_summaries = await self._generate_section_summaries(sections, chunk_summaries, entity_map, context)
+        document_summary = await self._generate_document_summary(section_summaries, entity_map, context)
+
+        all_summaries = chunk_summaries + section_summaries
+        if document_summary:
+            all_summaries.append(document_summary)
+        return all_summaries
 
     def _group_into_sections(self, chunks: List[ProcessedChunk]) -> List[List[ProcessedChunk]]:
         """Group chunks into sections."""
@@ -161,7 +161,7 @@ class HierarchicalSummarizer(BaseCognifier):
     ) -> List[Summary]:
         """Generate section-level summaries."""
         summaries = []
-        chunk_summary_map = {s.source_chunk_ids[0]: s for s in chunk_summaries}
+        chunk_summary_map = {s.source_chunk_ids[0]: s for s in chunk_summaries if s.source_chunk_ids}
 
         for section in sections:
             section_text = "\n\n".join([c.content for c in section])
@@ -242,25 +242,39 @@ class HierarchicalSummarizer(BaseCognifier):
             parsed = await self._generate_parsed(prompt)
             if parsed is None:
                 return None
+            if not parsed.get("summary"):
+                logger.warning("Summarization returned no summary text for a %s", level)
+                return None
 
-            key_entity_ids = self._resolve_entity_ids(parsed.get("key_entities", []), entity_map)
-
-            word_count = len(parsed["summary"].split())
-            compression_ratio = word_count / len(text.split())
-
-            return Summary(
-                content=parsed["summary"],
-                level=level,
-                source_chunk_ids=source_chunk_ids,
-                source_document_id=document_id,
-                key_topics=parsed.get("key_topics", []),
-                key_entities=key_entity_ids,
-                word_count=word_count,
-                compression_ratio=compression_ratio,
-            )
+            return self._build_summary(parsed, text, level, source_chunk_ids, document_id, entity_map)
         except Exception as e:
             logger.error("Summarization failed: %s", e)
             return None
+
+    def _build_summary(
+        self,
+        parsed: dict,
+        source_text: str,
+        level: SummaryLevel,
+        source_chunk_ids: List[UUID],
+        document_id: UUID,
+        entity_map: Dict[str, Entity],
+    ) -> Summary:
+        """Construct a Summary from parsed LLM output (#1383)."""
+        summary_text = parsed.get("summary", "")
+        word_count = len(summary_text.split())
+        original_words = len(source_text.split())
+
+        return Summary(
+            content=summary_text,
+            level=level,
+            source_chunk_ids=source_chunk_ids,
+            source_document_id=document_id,
+            key_topics=parsed.get("key_topics", []),
+            key_entities=self._resolve_entity_ids(parsed.get("key_entities", []), entity_map),
+            word_count=word_count,
+            compression_ratio=word_count / original_words if original_words else 0.0,
+        )
 
     def _parse_llm_response(self, content: str) -> dict:
         """

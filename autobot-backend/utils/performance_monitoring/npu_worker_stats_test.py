@@ -31,7 +31,7 @@ async def _by_the_hardware_monitor(answer: dict) -> NPUMetrics:
     with patch.object(HardwarePerformanceMonitor, "_initialize_redis"):
         monitor = HardwarePerformanceMonitor()
     monitor.npu_available = True
-    with patch.object(monitor, "_get_npu_worker_stats", AsyncMock(return_value=answer)):
+    with patch.object(NPUCollector, "_get_worker_stats", AsyncMock(return_value=answer)):
         return await monitor.collect_npu_metrics()
 
 
@@ -64,19 +64,19 @@ async def test_both_ask_the_route_that_every_worker_has():
         yield MagicMock(status=200, json=AsyncMock(return_value={"measured": {"inference_count": 7}}))
 
     client = MagicMock()
-    client.get = AsyncMock(side_effect=lambda url, **_: _answer(url))
     client.tracked_request = lambda _method, url, **_: _answer(url)
     with patch.object(HardwarePerformanceMonitor, "_initialize_redis"):
         monitor = HardwarePerformanceMonitor()
+    monitor.npu_available = True
 
     with patch("utils.performance_monitoring.collectors.get_http_client", return_value=client):
         by_the_collector = await NPUCollector(npu_available=True)._get_worker_stats()
-    with patch("utils.hardware_metrics.get_http_client", return_value=client):
-        by_the_monitor = await monitor._get_npu_worker_stats()
+        by_the_monitor = await monitor.collect_npu_metrics()
 
     # The container worker has no /stats, and the figures are in /health on both.
     assert [url.rsplit("/", 1)[1] for url in asked] == ["health", "health"]
-    assert by_the_collector == by_the_monitor == {"measured": {"inference_count": 7}}
+    assert by_the_collector == {"measured": {"inference_count": 7}}
+    assert by_the_monitor.inference_count == 7
 
 
 @pytest.mark.parametrize("value", ["12", True, None, float("nan"), {}])
@@ -103,17 +103,17 @@ def _hardware_monitor(metrics: NPUMetrics) -> HardwarePerformanceMonitor:
 
 
 @pytest.mark.parametrize(("figures", "count"), [({}, 0), ({"acceleration_ratio": 1.5}, 1)])
-def test_an_alert_and_a_recommendation_need_a_measured_ratio(figures, count):
+async def test_an_alert_and_a_recommendation_need_a_measured_ratio(figures, count):
     metrics = _metrics(**figures)
     monitor = _hardware_monitor(metrics)
-    alerts, alerts_of_the_other = [], []
+    alerts = []
 
     AlertAnalyzer({"npu_acceleration_target": 5.0}).analyze_npu(asdict(metrics), alerts)
-    monitor._analyze_npu_performance(asdict(metrics), alerts_of_the_other)
+    await monitor._analyze_performance_and_generate_alerts({"npu": asdict(metrics)})
 
-    assert (len(alerts), len(alerts_of_the_other)) == (count, count)
+    assert (len(alerts), len(monitor.performance_alerts)) == (count, count)
     assert len(RecommendationGenerator().get_npu_recommendations(metrics)) == count
-    assert len(monitor._get_npu_recommendations()) == count
+    assert len(monitor.get_performance_optimization_recommendations()) == count
 
 
 def test_an_absent_figure_is_no_part_of_the_score_or_the_utilisation():

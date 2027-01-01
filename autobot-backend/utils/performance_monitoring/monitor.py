@@ -35,6 +35,7 @@ from utils.performance_monitoring.collectors import (
     SystemCollector,
 )
 from utils.performance_monitoring.hardware import HardwareDetector
+from utils.performance_monitoring.reporting import persist_metrics, summarize_metrics
 from utils.performance_monitoring.types import (
     DEFAULT_COLLECTION_INTERVAL,
     DEFAULT_PERFORMANCE_BASELINES,
@@ -50,7 +51,8 @@ class PerformanceMonitor:
     Focuses on GPU/NPU acceleration, multi-modal AI performance, and
     distributed system optimization.
 
-    Note: Canonical performance monitor; see hardware_metrics.py for HardwarePerformanceMonitor.
+    Note: Canonical performance monitor. HardwarePerformanceMonitor (hardware_metrics.py) shares its
+    collectors and analyzers.
     """
 
     def _initialize_collectors(self) -> None:
@@ -283,16 +285,11 @@ class PerformanceMonitor:
 
             self._update_all_metric_buffers(gpu, npu, multimodal, system, services)
 
-            if self.redis_client:
-                await self._persist_metrics_to_redis(
-                    {
-                        "gpu": gpu,
-                        "npu": npu,
-                        "multimodal": multimodal,
-                        "system": system,
-                        "services": services,
-                    }
-                )
+            await persist_metrics(
+                self.redis_client,
+                {"gpu": gpu, "npu": npu, "multimodal": multimodal, "system": system, "services": services},
+                self.retention_hours * 3600,
+            )
 
             self._push_to_prometheus(gpu, npu, multimodal, system)
 
@@ -305,33 +302,6 @@ class PerformanceMonitor:
                 "collection_successful": False,
                 "error": "Internal server error",
             }
-
-    async def _persist_metrics_to_redis(self, metrics: Dict[str, Any]):
-        """Persist metrics to Redis for historical analysis."""
-        try:
-            if not self.redis_client:
-                return
-
-            timestamp = time.time()
-            retention_seconds = self.retention_hours * 3600
-
-            def _persist_ops():
-                pipe = self.redis_client.pipeline()
-                for category, metric_data in metrics.items():
-                    if metric_data:
-                        key = f"performance_metrics:{category}"
-                        value = json.dumps(
-                            (asdict(metric_data) if hasattr(metric_data, "__dict__") else metric_data),
-                            default=str,
-                        )
-                        pipe.zadd(key, {value: timestamp})
-                        pipe.expire(key, retention_seconds)
-                pipe.execute()
-
-            await asyncio.to_thread(_persist_ops)
-
-        except Exception as e:
-            self.logger.error("Error persisting metrics to Redis: %s", e)
 
     def _push_gpu_metrics_to_prometheus(self, gpu_metrics) -> None:
         """Push GPU metrics to Prometheus. Issue #620."""
@@ -487,29 +457,7 @@ class PerformanceMonitor:
     def _log_performance_summary(self, metrics: Dict[str, Any]):
         """Log comprehensive performance summary."""
         try:
-            summary_parts = []
-
-            if metrics.get("gpu"):
-                gpu = metrics["gpu"]
-                summary_parts.append(f"GPU: {gpu['utilization_percent']:.0f}% util, {gpu['temperature_celsius']}°C")
-
-            ratio = (metrics.get("npu") or {}).get("acceleration_ratio")
-            if ratio is not None:
-                summary_parts.append(f"NPU: {ratio:.1f}x speedup")
-
-            if metrics.get("system"):
-                system = metrics["system"]
-                cpu_pct = system["cpu_usage_percent"]
-                mem_pct = system["memory_usage_percent"]
-                summary_parts.append(f"CPU: {cpu_pct:.0f}%, MEM: {mem_pct:.0f}%")
-                summary_parts.append(f"Load: {system['cpu_load_1m']:.1f}")
-
-            if metrics.get("services"):
-                healthy_services = sum(1 for s in metrics["services"] if s["status"] == "healthy")
-                total_services = len(metrics["services"])
-                summary_parts.append(f"Services: {healthy_services}/{total_services} healthy")
-
-            self.logger.info("PERFORMANCE: %s", " | ".join(summary_parts))
+            self.logger.info("PERFORMANCE: %s", summarize_metrics(metrics))
 
         except Exception as e:
             self.logger.error("Error logging performance summary: %s", e)

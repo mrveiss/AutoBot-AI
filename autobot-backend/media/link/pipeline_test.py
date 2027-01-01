@@ -154,7 +154,7 @@ class TestLinkPipelineErrorHandling:
     async def test_empty_url_returns_error(self):
         pipe = LinkPipeline()
         media_input = _make_input("")
-        result = await pipe._process_link(media_input)
+        result = await pipe._analyze(media_input)
         assert result["processing_status"] == "error"
 
 

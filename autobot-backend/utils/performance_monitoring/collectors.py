@@ -27,6 +27,7 @@ from autobot_shared.gpu_telemetry import METRICS_QUERY_FIELDS, nvidia_metric_fie
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot
+from constants.api_constants import PATH_API_HEALTH
 from constants.network_constants import NetworkConstants
 from utils.performance_monitoring.hardware import HardwareDetector
 from utils.performance_monitoring.metrics import (
@@ -80,10 +81,12 @@ class NPUCollector:
             npu_host = _ssot.vm.npu
             npu_port = _ssot.port.npu
 
-            http_client = get_http_client()
-            async with await http_client.get(
+            # Quiet on failure: the NPU worker is optional and a failure is an empty answer.
+            async with get_http_client().tracked_request(
+                "GET",
                 f"http://{npu_host}:{npu_port}/health",
                 timeout=aiohttp.ClientTimeout(total=5.0),
+                suppress_error_log=True,
             ) as response:
                 if response.status == 200:
                     return await response.json()
@@ -169,10 +172,12 @@ class SystemCollector:
             backend_host = _ssot.vm.main
             start_time = time.time()
 
-            http_client = get_http_client()
-            async with await http_client.get(
-                f"http://{backend_host}:{NetworkConstants.BACKEND_PORT}/api/health",
+            # Quiet on failure: it is reported as the 999.0 value below.
+            async with get_http_client().tracked_request(
+                "GET",
+                f"http://{backend_host}:{NetworkConstants.BACKEND_PORT}{PATH_API_HEALTH}",
                 timeout=aiohttp.ClientTimeout(total=2.0),
+                suppress_error_log=True,
             ) as response:
                 if response.status == 200:
                     return round((time.time() - start_time) * 1000, 1)
@@ -256,9 +261,10 @@ class SystemCollector:
 class ServiceCollector:
     """Collects distributed service performance metrics."""
 
-    def __init__(self, redis_client=None):
-        """Initialize service collector."""
+    def __init__(self, redis_client=None, unreachable_status: str = "offline"):
+        """``unreachable_status`` is what a service that cannot be asked is reported as."""
         self.redis_client = redis_client
+        self.unreachable_status = unreachable_status
 
     def _calculate_health_score(self, status: str, response_time_ms: float) -> float:
         """Calculate service health score."""
@@ -285,10 +291,12 @@ class ServiceCollector:
     async def _check_http_health(self, host: str, port: int, path: str) -> str:
         """Check HTTP service health."""
         try:
-            http_client = get_http_client()
-            async with await http_client.get(
+            # Quiet on failure: it is reported as the unreachable status below.
+            async with get_http_client().tracked_request(
+                "GET",
                 f"http://{host}:{port}{path}",
                 timeout=aiohttp.ClientTimeout(total=5.0),
+                suppress_error_log=True,
             ) as response:
                 if response.status == 200:
                     return "healthy"
@@ -296,7 +304,7 @@ class ServiceCollector:
                     return "degraded"
                 return "critical"
         except Exception:
-            return "offline"
+            return self.unreachable_status
 
     async def _collect_single_service(self, service_config: Dict[str, Any]) -> ServicePerformanceMetrics | None:
         """Collect metrics for a single service."""
@@ -342,7 +350,7 @@ class ServiceCollector:
                 "name": "Backend API",
                 "host": _ssot.vm.main,
                 "port": _ssot.port.backend,
-                "path": "/api/health",
+                "path": PATH_API_HEALTH,
             },
             {
                 "name": "Frontend",

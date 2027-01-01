@@ -18,8 +18,8 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from llm_shared.torch_loader import LazyAttr, modules_available
 from media.audio.container import identify_bytes, video_only_suffix
-from media.core.pipeline import BasePipeline
-from media.core.types import MediaInput, MediaType, ProcessingResult
+from media.core.pipeline import ResultDataPipeline
+from media.core.types import MediaInput, MediaType
 
 # Optional: OpenCV for frame extraction and video metadata
 cv2 = LazyAttr("cv2")
@@ -65,29 +65,13 @@ _MIME_TO_EXT: Dict[str, str] = {
 _MAX_FRAMES = 5
 
 
-class VideoPipeline(BasePipeline):
+class VideoPipeline(ResultDataPipeline):
     """Pipeline for processing video content."""
 
     PIPELINE_NAME = "video"
     SUPPORTED_TYPES = [MediaType.VIDEO]
 
-    async def _process_impl(self, media_input: MediaInput) -> ProcessingResult:
-        """Process video content."""
-        result_data = await self._process_video(media_input)
-        confidence = self._calculate_confidence(result_data)
-
-        return ProcessingResult(
-            result_id=f"video_{media_input.media_id}",
-            media_id=media_input.media_id,
-            media_type=media_input.media_type,
-            intent=media_input.intent,
-            success=True,
-            confidence=confidence,
-            result_data=result_data,
-            processing_time=0.0,  # Set by BasePipeline
-        )
-
-    async def _process_video(self, media_input: MediaInput) -> Dict[str, Any]:
+    async def _analyze(self, media_input: MediaInput) -> Dict[str, Any]:
         """Detect video format, extract metadata and frames via cv2 if available."""
         raw_bytes = self._decode_input(media_input.data)
         mime = (media_input.mime_type or "").lower()

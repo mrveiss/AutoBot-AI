@@ -29,7 +29,7 @@ from models.schemas import (
 )
 from services.auth import get_current_user, get_current_user_or_registry_service
 from services.database import get_db
-from services.vnc_credentials import vnc_credential_service
+from services.node_credentials import vnc_credential_service
 
 logger = logging.getLogger(__name__)
 

@@ -119,7 +119,7 @@ class TestImagePipelineUnavailable:
         media_input = _make_input(b"fake image")
 
         with patch("media.image.pipeline._PIL_AVAILABLE", False):
-            result = await pipe._process_image(media_input)
+            result = await pipe._analyze(media_input)
 
         assert result["processing_status"] == "unavailable"
         assert result["confidence"] == 0.0
@@ -143,7 +143,7 @@ class TestImagePipelinePilOnly:
             patch("media.image.pipeline._vision_processor_checked", True),
             patch("media.image.pipeline._vision_processor", None),
         ):
-            result = await pipe._process_image(media_input)
+            result = await pipe._analyze(media_input)
 
         assert result["type"] == "image_analysis"
         assert result["processing_method"] == "pil_metadata_only"
@@ -185,7 +185,7 @@ class TestImagePipelineVisionProcessor:
             patch("media.image.pipeline._vision_processor", mock_vp),
             patch("multimodal_processor.models.MultiModalInput", return_value=mock_mm_input),
         ):
-            result = await pipe._process_image(media_input)
+            result = await pipe._analyze(media_input)
 
         assert result["processing_method"] == "vision_processor"
         assert result["confidence"] == 0.95
@@ -212,7 +212,7 @@ class TestImagePipelineVisionProcessor:
             patch("media.image.pipeline._vision_processor", mock_vp),
             patch("multimodal_processor.models.MultiModalInput", return_value=MagicMock()),
         ):
-            result = await pipe._process_image(media_input)
+            result = await pipe._analyze(media_input)
 
         assert result["processing_method"] == "pil_metadata_only"
         assert result["confidence"] == 0.7

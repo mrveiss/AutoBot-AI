@@ -21,18 +21,14 @@ startup-ordering bug into a hunt for a misspelling.
 from __future__ import annotations
 
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import List
 
-from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.activity import ActorType
 from ..models.role_tool import LLCRoleTool
-from ._role_guard import ensure_role_in_company
-from .authz import require_company_admin
-from .base import LLCServiceBase
 from .company_os.errors import CompanyOsError
+from .role_attachment import RoleAttachmentService
 from .tool_registry_ref import ToolRegistryUnavailable, require_registered_tool
 
 #: Re-exported. ``llc/api/roles.py`` imports ``ToolRegistryUnavailable`` from
@@ -41,31 +37,13 @@ from .tool_registry_ref import ToolRegistryUnavailable, require_registered_tool
 __all__ = ["RoleToolService", "ToolRegistryUnavailable"]
 
 
-class RoleToolService(LLCServiceBase):
+class RoleToolService(RoleAttachmentService):
     """Company-scoped attachment of tools to roles."""
 
-    async def _record(
-        self,
-        session: AsyncSession,
-        attachment: LLCRoleTool,
-        event_type: str,
-        actor: Optional[uuid.UUID],
-        after: Optional[Dict[str, Any]],
-    ) -> None:
-        await self.activity_log.record(
-            session=session,
-            company_id=str(attachment.company_id),
-            actor_type=ActorType.USER if actor else ActorType.SYSTEM,
-            actor_id=str(actor) if actor else None,
-            event_type=event_type,
-            entity_type="llc_role_tool",
-            entity_id=str(attachment.id),
-            after=after,
-        )
-
-    async def _require_role(self, session: AsyncSession, company_id: uuid.UUID, role_id: uuid.UUID) -> None:
-        """Delegates to :func:`._role_guard.ensure_role_in_company` (#18557)."""
-        await ensure_role_in_company(session, company_id, role_id)
+    model = LLCRoleTool
+    key = "tool_name"
+    kind = "role_tool"
+    noun = "tool"
 
     @staticmethod
     def _require_registered_tool(tool_name: str) -> str:
@@ -90,40 +68,9 @@ class RoleToolService(LLCServiceBase):
         if company_id is None or role_id is None:
             raise CompanyOsError("company_id and role_id are both required")
 
-        await require_company_admin(session, company_id, actor_user_id)
-        await self._require_role(session, company_id, role_id)
+        await self._admit(session, company_id, role_id, actor_user_id)
         cleaned = self._require_registered_tool(tool_name)
-
-        if await self.get(session, company_id, role_id, cleaned) is not None:
-            raise CompanyOsError(f"tool {cleaned!r} is already attached to role {role_id}")
-
-        attachment = LLCRoleTool(company_id=company_id, role_id=role_id, tool_name=cleaned)
-        session.add(attachment)
-        await session.flush()
-        await self._record(
-            session,
-            attachment,
-            "role_tool.attached",
-            actor_user_id,
-            {"role_id": str(role_id), "tool_name": cleaned},
-        )
-        return attachment
-
-    async def get(
-        self,
-        session: AsyncSession,
-        company_id: uuid.UUID,
-        role_id: uuid.UUID,
-        tool_name: str,
-    ) -> Optional[LLCRoleTool]:
-        result = await session.execute(
-            select(LLCRoleTool).where(
-                LLCRoleTool.company_id == company_id,
-                LLCRoleTool.role_id == role_id,
-                LLCRoleTool.tool_name == tool_name,
-            )
-        )
-        return result.scalar_one_or_none()
+        return await self._add(session, company_id, role_id, cleaned, actor_user_id)
 
     async def list_for_role(self, session: AsyncSession, company_id: uuid.UUID, role_id: uuid.UUID) -> List[str]:
         """Tool names this role carries — independent of who currently holds it."""
@@ -136,38 +83,3 @@ class RoleToolService(LLCServiceBase):
             .order_by(LLCRoleTool.tool_name)
         )
         return list(result.scalars().all())
-
-    async def detach(
-        self,
-        session: AsyncSession,
-        company_id: uuid.UUID,
-        role_id: uuid.UUID,
-        tool_name: str,
-        *,
-        actor_user_id: uuid.UUID,
-    ) -> bool:
-        """Remove an attachment. Returns True when a row was actually removed.
-
-        Does **not** re-validate the tool against the registry: a tool that has
-        since been unregistered must still be detachable, or a removed tool
-        would be permanently stuck on every role that carried it.
-        """
-        await require_company_admin(session, company_id, actor_user_id)
-        attachment = await self.get(session, company_id, role_id, tool_name)
-        result = await session.execute(
-            sa_delete(LLCRoleTool).where(
-                LLCRoleTool.company_id == company_id,
-                LLCRoleTool.role_id == role_id,
-                LLCRoleTool.tool_name == tool_name,
-            )
-        )
-        detached = bool(result.rowcount)
-        if detached and attachment is not None:
-            await self._record(
-                session,
-                attachment,
-                "role_tool.detached",
-                actor_user_id,
-                {"role_id": str(role_id), "tool_name": tool_name},
-            )
-        return detached

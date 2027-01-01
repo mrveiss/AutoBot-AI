@@ -7,7 +7,7 @@
 ``recursive_summarizer_eval_coverage_test.py`` proves a fact past the old
 200-character boundary reaches the evaluator's excerpt: a claim about the
 evaluator's input. The criterion is about its output, that dropping the fact
-actually moves the score. These tests go through ``_summarize_with_refinement``
+actually moves the score. These tests go through ``_summarize_text``
 with the model stubbed, at all three levels, and grade with a stand-in that can
 only judge the facts its query shows it. That is exactly the defect: under
 ``text[:200]`` the late fact never reached the query, so dropping it cost nothing.
@@ -61,7 +61,7 @@ async def _score(text: str, summary: str, level: str) -> tuple[float, str]:
         return {"summary": summary, "key_topics": [], "key_entities": []}
 
     summarizer._generate_and_parse = _generate
-    result = await summarizer._summarize_with_refinement(text, [uuid4()], uuid4(), level, 50, {})
+    result = await summarizer._summarize_text(text, [uuid4()], uuid4(), level, 50, {})
 
     assert result is not None and result.content == summary
     return summarizer.evaluator.scores[0], summarizer.evaluator.queries[0]

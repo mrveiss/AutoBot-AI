@@ -26,7 +26,7 @@ from models.schemas import (
 )
 from services.auth import get_current_user
 from services.database import get_db
-from services.rdp_credentials import rdp_credential_service
+from services.node_credentials import rdp_credential_service
 
 logger = logging.getLogger(__name__)
 

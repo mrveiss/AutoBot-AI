@@ -55,8 +55,8 @@ from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
-from media.core.pipeline import BasePipeline
-from media.core.types import MediaInput, MediaType, ProcessingResult
+from media.core.pipeline import ResultDataPipeline
+from media.core.types import MediaInput, MediaType
 from services import web_research_config
 
 # aiohttp for async HTTP
@@ -130,29 +130,13 @@ async def _read_bounded_content(response: Any, url: str) -> bytes | None:
     return content
 
 
-class LinkPipeline(BasePipeline):
+class LinkPipeline(ResultDataPipeline):
     """Pipeline for processing web links and URLs."""
 
     PIPELINE_NAME = "link"
     SUPPORTED_TYPES = [MediaType.LINK]
 
-    async def _process_impl(self, media_input: MediaInput) -> ProcessingResult:
-        """Process link content."""
-        result_data = await self._process_link(media_input)
-        confidence = self._calculate_confidence(result_data)
-
-        return ProcessingResult(
-            result_id=f"link_{media_input.media_id}",
-            media_id=media_input.media_id,
-            media_type=media_input.media_type,
-            intent=media_input.intent,
-            success=True,
-            confidence=confidence,
-            result_data=result_data,
-            processing_time=0.0,  # Set by BasePipeline
-        )
-
-    async def _process_link(self, media_input: MediaInput) -> Dict[str, Any]:
+    async def _analyze(self, media_input: MediaInput) -> Dict[str, Any]:
         """Fetch and parse the URL from media_input.data."""
         url = media_input.data if isinstance(media_input.data, str) else ""
         if not url:

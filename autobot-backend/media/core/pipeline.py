@@ -10,7 +10,7 @@
 
 import time
 from abc import ABC, abstractmethod
-from typing import ClassVar, List
+from typing import Any, ClassVar, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from media.core.types import MediaInput, MediaType, PipelineMetrics, ProcessingResult
@@ -227,3 +227,31 @@ class BasePipeline(MediaPipeline):
             Processing result
         """
         raise NotImplementedError
+
+
+class ResultDataPipeline(BasePipeline):
+    """A pipeline that analyzes its input into a dict and scores it (document, image, video, link)."""
+
+    @abstractmethod
+    async def _analyze(self, media_input: MediaInput) -> Dict[str, Any]:
+        """Turn the input into the result data."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def _calculate_confidence(self, result_data: Dict[str, Any]) -> float:
+        """How far the result data can be trusted, 0 to 1."""
+        raise NotImplementedError
+
+    async def _process_impl(self, media_input: MediaInput) -> ProcessingResult:
+        """Analyze the input, score the result and wrap both."""
+        result_data = await self._analyze(media_input)
+        return ProcessingResult(
+            result_id=f"{self.PIPELINE_NAME}_{media_input.media_id}",
+            media_id=media_input.media_id,
+            media_type=media_input.media_type,
+            intent=media_input.intent,
+            success=True,
+            confidence=self._calculate_confidence(result_data),
+            result_data=result_data,
+            processing_time=0.0,  # Set by BasePipeline
+        )

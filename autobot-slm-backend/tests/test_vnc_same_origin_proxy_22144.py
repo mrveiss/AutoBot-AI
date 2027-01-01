@@ -264,11 +264,11 @@ def test_the_browser_path_is_same_origin_relative_and_names_only_the_credential(
     assert vnc_proxy_path("abc123") == "/slm/api/ws/vnc/abc123"
 
 
-def _real_vnc_credentials():
-    """The real module by path: conftest.py stubs ``services.vnc_credentials`` as a MagicMock, so its
+def _real_node_credentials():
+    """The real module by path: conftest.py stubs ``services.node_credentials`` as a MagicMock, so its
     ``VNCCredentialService()`` is a mock whose ``to_response`` never builds a response."""
-    path = Path(__file__).resolve().parents[1] / "services" / "vnc_credentials.py"
-    spec = importlib.util.spec_from_file_location("_vnc_credentials_real_22144", path)
+    path = Path(__file__).resolve().parents[1] / "services" / "node_credentials.py"
+    spec = importlib.util.spec_from_file_location("_node_credentials_real_22144", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -277,7 +277,7 @@ def _real_vnc_credentials():
 def test_credential_responses_carry_the_relative_path_not_the_node_address(monkeypatch):
     monkeypatch.setattr(vnc_proxy_target.settings, "public_api_prefix", "/slm/api", raising=False)
     response = MagicMock()
-    real = _real_vnc_credentials()
+    real = _real_node_credentials()
 
     with patch.object(real, "VNCCredentialResponse", response):
         real.VNCCredentialService().to_response(

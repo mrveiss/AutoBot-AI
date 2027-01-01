@@ -52,6 +52,88 @@ def default_agents_for_complexity(complexity: TaskComplexity) -> List[str]:
     return ["kb_librarian", "research_agent", "system_commands", "orchestrator"]
 
 
+# What a model may call an agent, and the agent it means.
+_SUGGESTED_AGENT_NAMES = {
+    "research": "research_agent",
+    "web_search": "research_agent",
+    "browser": "research_agent",
+    "knowledge": "kb_librarian",
+    "librarian": "kb_librarian",
+    "system": "system_commands",
+    "install": "system_commands",
+    "security": "security_scanner",
+    "network": "network_tools",
+    "orchestrator": "orchestrator",
+}
+
+
+def map_suggested_agents(llm_result: Dict[str, Any], limit: int | None = None) -> List[str]:
+    """The agents a model's answer suggests, by their real names; at most ``limit`` suggestions are read."""
+    agents = []
+    for agent in llm_result.get("suggested_agents", [])[:limit]:
+        if isinstance(agent, str):
+            mapped = _SUGGESTED_AGENT_NAMES.get(agent.lower(), agent)
+            if mapped not in agents:
+                agents.append(mapped)
+
+    return agents or ["orchestrator"]  # Default to orchestrator
+
+
+def resolve_llm_complexity(
+    llm_result: Dict[str, Any], keyword_result: TaskComplexity, *, trust_below: float, default_confidence: float
+) -> tuple:
+    """The model's complexity and confidence, checked against the keywords.
+
+    A "simple" with confidence under ``trust_below`` gives way to a keyword "complex".
+    """
+    complexity = TaskComplexity(llm_result.get("complexity", "simple").lower())
+    confidence = float(llm_result.get("confidence", default_confidence))
+    disagrees = keyword_result == TaskComplexity.COMPLEX and complexity == TaskComplexity.SIMPLE
+    if confidence < trust_below and disagrees:
+        return TaskComplexity.COMPLEX, 0.6
+    return complexity, confidence
+
+
+def keyword_fallback_result(
+    user_message: str,
+    keyword_result: TaskComplexity,
+    *,
+    complex_steps: int,
+    risk_levels: Dict[TaskComplexity, str],
+) -> TaskClassificationResult:
+    """The result built from the keyword classifier alone, when no model answered."""
+    simple = keyword_result == TaskComplexity.SIMPLE
+    return TaskClassificationResult(
+        complexity=keyword_result,
+        confidence=0.5,  # Lower confidence for fallback
+        reasoning=f"Keyword-based classification: {keyword_result.value}",
+        suggested_agents=default_agents_for_complexity(keyword_result),
+        estimated_steps=complex_steps if keyword_result == TaskComplexity.COMPLEX else 1,
+        user_approval_needed=keyword_result == TaskComplexity.COMPLEX,
+        context_analysis={
+            "domain": "general",
+            "intent": "unknown",
+            "scope": "single" if simple else "multi-step",
+            "risk_level": risk_levels[keyword_result],
+            "classification_method": "keyword_fallback",
+            "original_message": user_message,
+        },
+    )
+
+
+def classification_payload(result: TaskClassificationResult) -> Dict[str, Any]:
+    """A classification result as the dict an agent action returns."""
+    return {
+        "complexity": result.complexity.value,
+        "confidence": result.confidence,
+        "reasoning": result.reasoning,
+        "suggested_agents": result.suggested_agents,
+        "estimated_steps": result.estimated_steps,
+        "user_approval_needed": result.user_approval_needed,
+        "context_analysis": result.context_analysis,
+    }
+
+
 class ClassificationAgent(StandardizedAgent):
     """Intelligent agent that understands user intent for workflow classification."""
 
@@ -102,18 +184,7 @@ class ClassificationAgent(StandardizedAgent):
     async def action_classify_request(self, request: AgentRequest) -> Dict[str, Any]:
         """Handle classify_request action."""
         user_message = request.payload.get("message", "")
-        result = await self.classify_request(user_message)
-
-        # Convert TaskClassificationResult to dict for serialization
-        return {
-            "complexity": result.complexity.value,
-            "confidence": result.confidence,
-            "reasoning": result.reasoning,
-            "suggested_agents": result.suggested_agents,
-            "estimated_steps": result.estimated_steps,
-            "user_approval_needed": result.user_approval_needed,
-            "context_analysis": result.context_analysis,
-        }
+        return classification_payload(await self.classify_request(user_message))
 
     def _get_system_prompt(self) -> str:
         """Return agent system prompt."""
@@ -312,27 +383,13 @@ workflow complexity."""
             return self._create_fallback_result(user_message, keyword_result)
 
         try:
-            llm_complexity, confidence = self._resolve_complexity_with_keyword_check(llm_result, keyword_result)
+            llm_complexity, confidence = resolve_llm_complexity(
+                llm_result, keyword_result, trust_below=0.6, default_confidence=0.7
+            )
             return self._build_classification_result(llm_result, llm_complexity, confidence, keyword_result)
         except Exception as e:
             logger.error("Error combining classifications: %s", e)
             return self._create_fallback_result(user_message, keyword_result)
-
-    def _resolve_complexity_with_keyword_check(
-        self, llm_result: Dict[str, Any], keyword_result: TaskComplexity
-    ) -> tuple:
-        """Resolve complexity using LLM result with keyword sanity check. Issue #620."""
-        llm_complexity_str = llm_result.get("complexity", "simple").lower()
-        llm_complexity = TaskComplexity(llm_complexity_str)
-        confidence = float(llm_result.get("confidence", 0.7))
-
-        # If LLM confidence is low and keyword differs significantly, blend results
-        if confidence < 0.6:
-            if keyword_result == TaskComplexity.COMPLEX and llm_complexity == TaskComplexity.SIMPLE:
-                llm_complexity = TaskComplexity.COMPLEX
-                confidence = 0.6
-
-        return llm_complexity, confidence
 
     def _build_classification_result(
         self,
@@ -346,7 +403,7 @@ workflow complexity."""
             complexity=complexity,
             confidence=confidence,
             reasoning=llm_result.get("reasoning", "LLM-based analysis"),
-            suggested_agents=self._extract_agents(llm_result),
+            suggested_agents=map_suggested_agents(llm_result),
             estimated_steps=int(llm_result.get("estimated_steps", 1)),
             user_approval_needed=llm_result.get("user_approval_needed", False),
             context_analysis=self._build_context_analysis(llm_result, keyword_result, confidence),
@@ -371,58 +428,14 @@ workflow complexity."""
             "llm_confidence": confidence,
         }
 
-    def _extract_agents(self, llm_result: Dict[str, Any]) -> List[str]:
-        """Extract and map suggested agents from LLM result."""
-        suggested = llm_result.get("suggested_agents", [])
-
-        # Map LLM suggestions to actual agent names
-        agent_mapping = {
-            "research": "research_agent",
-            "web_search": "research_agent",
-            "knowledge": "kb_librarian",
-            "librarian": "kb_librarian",
-            "system": "system_commands",
-            "install": "system_commands",
-            "security": "security_scanner",
-            "network": "network_tools",
-            "orchestrator": "orchestrator",
-        }
-
-        agents = []
-        for agent in suggested:
-            mapped = agent_mapping.get(agent.lower(), agent)
-            if mapped not in agents:
-                agents.append(mapped)
-
-        return agents or ["orchestrator"]  # Default to orchestrator
-
     def _create_fallback_result(self, user_message: str, keyword_result: TaskComplexity) -> TaskClassificationResult:
         """Create a fallback result using keyword classification."""
-        return TaskClassificationResult(
-            complexity=keyword_result,
-            confidence=0.5,  # Lower confidence for fallback
-            reasoning=f"Keyword-based classification: {keyword_result.value}",
-            suggested_agents=self._default_agents_for_complexity(keyword_result),
-            estimated_steps=self._default_steps_for_complexity(keyword_result),
-            user_approval_needed=keyword_result == TaskComplexity.COMPLEX,
-            context_analysis={
-                "domain": "general",
-                "intent": "unknown",
-                "scope": ("single" if keyword_result == TaskComplexity.SIMPLE else "multi-step"),
-                "risk_level": ("high" if keyword_result == TaskComplexity.COMPLEX else "medium"),
-                "classification_method": "keyword_fallback",
-                "original_message": user_message,
-            },
+        return keyword_fallback_result(
+            user_message,
+            keyword_result,
+            complex_steps=5,
+            risk_levels={TaskComplexity.SIMPLE: "medium", TaskComplexity.COMPLEX: "high"},
         )
-
-    _default_agents_for_complexity = staticmethod(default_agents_for_complexity)
-
-    def _default_steps_for_complexity(self, complexity: TaskComplexity) -> int:
-        """Return default step count for each complexity level."""
-        return {
-            TaskComplexity.SIMPLE: 1,
-            TaskComplexity.COMPLEX: 5,
-        }.get(complexity, 1)
 
     async def _log_classification(self, user_message: str, result: TaskClassificationResult):
         """Log classification results for analysis and improvement."""

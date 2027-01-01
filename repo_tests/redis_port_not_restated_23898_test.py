@@ -22,7 +22,7 @@ _INFRA = "autobot-infrastructure"
 _TRACKER = f"{_INFRA}/shared/mcp/tools/mcp-autobot-tracker"
 _FILES = {
     "autobot-backend/autobot_memory_graph/core.py": "port.redis",
-    "autobot-backend/utils/hardware_metrics.py": "port.redis",
+    "autobot-backend/utils/performance_monitoring/collectors.py": "port.redis",
     "autobot-slm-backend/monitoring/business_intelligence_dashboard.py": "NetworkConstants.REDIS_PORT",
     f"{_INFRA}/autobot-slm-backend/scripts/bootstrap-slm.sh": "REDIS_PORT=${AUTOBOT_REDIS_PORT}",
     f"{_INFRA}/shared/config/ufw-defaults.sh": 'ufw allow "${AUTOBOT_REDIS_PORT}/tcp"',

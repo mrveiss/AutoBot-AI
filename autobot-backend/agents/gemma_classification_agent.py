@@ -15,7 +15,13 @@ from typing import Any, Dict, List
 
 import aiohttp
 
-from agents.classification_agent import TaskClassificationResult, default_agents_for_complexity
+from agents.classification_agent import (
+    TaskClassificationResult,
+    classification_payload,
+    keyword_fallback_result,
+    map_suggested_agents,
+    resolve_llm_complexity,
+)
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
@@ -96,14 +102,7 @@ class GemmaClassificationAgent(StandardizedAgent):
         user_message = request.payload.get("message", "")
         result = await self.classify_request(user_message)
 
-        return {
-            "complexity": result.complexity.value,
-            "confidence": result.confidence,
-            "reasoning": result.reasoning,
-            "suggested_agents": result.suggested_agents,
-            "estimated_steps": result.estimated_steps,
-            "user_approval_needed": result.user_approval_needed,
-            "context_analysis": result.context_analysis,
+        return classification_payload(result) | {
             "model_used": result.context_analysis.get("model_used", "unknown"),
             "response_time_ms": result.context_analysis.get("response_time_ms", 0),
         }
@@ -376,27 +375,15 @@ Respond with valid JSON:
         """Create result from successful Gemma classification."""
 
         try:
-            # Parse complexity
-            complexity_str = gemma_result.get("complexity", "simple").lower()
-            gemma_complexity = TaskComplexity(complexity_str)
-
-            # Sanity check with keyword classifier
-            confidence = float(gemma_result.get("confidence", 0.8))
-
-            # If keyword and Gemma disagree and confidence is low, favor keyword
-            if (
-                confidence < 0.7
-                and keyword_result == TaskComplexity.COMPLEX
-                and gemma_complexity == TaskComplexity.SIMPLE
-            ):
-                gemma_complexity = TaskComplexity.COMPLEX
-                confidence = 0.6
+            gemma_complexity, confidence = resolve_llm_complexity(
+                gemma_result, keyword_result, trust_below=0.7, default_confidence=0.8
+            )
 
             return TaskClassificationResult(
                 complexity=gemma_complexity,
                 confidence=confidence,
                 reasoning=gemma_result.get("reasoning", "Gemma model analysis"),
-                suggested_agents=self._extract_agents(gemma_result),
+                suggested_agents=map_suggested_agents(gemma_result, limit=3),
                 estimated_steps=int(gemma_result.get("estimated_steps", 1)),
                 user_approval_needed=gemma_result.get("user_approval_needed", False),
                 context_analysis={
@@ -419,58 +406,15 @@ Respond with valid JSON:
 
     def _create_fallback_result(self, user_message: str, keyword_result: TaskComplexity) -> TaskClassificationResult:
         """Create fallback result using keyword classification."""
-
-        return TaskClassificationResult(
-            complexity=keyword_result,
-            confidence=0.5,
-            reasoning=f"Keyword-based classification: {keyword_result.value}",
-            suggested_agents=self._default_agents_for_complexity(keyword_result),
-            estimated_steps=self._default_steps_for_complexity(keyword_result),
-            user_approval_needed=keyword_result == TaskComplexity.COMPLEX,
-            context_analysis={
-                "domain": "general",
-                "intent": "unknown",
-                "scope": ("single" if keyword_result == TaskComplexity.SIMPLE else "multi-step"),
-                "risk_level": ("medium" if keyword_result == TaskComplexity.COMPLEX else "low"),
-                "classification_method": "keyword_fallback",
-                "original_message": user_message,
-                "model_used": "keyword_classifier",
-                "response_time_ms": 0.0,  # Will be set later
-            },
+        result = keyword_fallback_result(
+            user_message,
+            keyword_result,
+            complex_steps=3,
+            risk_levels={TaskComplexity.SIMPLE: "low", TaskComplexity.COMPLEX: "medium"},
         )
-
-    def _extract_agents(self, gemma_result: Dict[str, Any]) -> List[str]:
-        """Extract and validate suggested agents."""
-        suggested = gemma_result.get("suggested_agents", [])
-
-        # Map common suggestions to actual agents
-        agent_mapping = {
-            "research": "research_agent",
-            "web_search": "research_agent",
-            "browser": "research_agent",
-            "knowledge": "kb_librarian",
-            "librarian": "kb_librarian",
-            "system": "system_commands",
-            "install": "system_commands",
-            "security": "security_scanner",
-            "network": "network_tools",
-            "orchestrator": "orchestrator",
-        }
-
-        agents = []
-        for agent in suggested[:3]:  # Limit to 3 agents
-            if isinstance(agent, str):
-                mapped = agent_mapping.get(agent.lower(), agent)
-                if mapped not in agents:
-                    agents.append(mapped)
-
-        return agents or ["orchestrator"]
-
-    _default_agents_for_complexity = staticmethod(default_agents_for_complexity)
-
-    def _default_steps_for_complexity(self, complexity: TaskComplexity) -> int:
-        """Return default step count for complexity level."""
-        return 1 if complexity == TaskComplexity.SIMPLE else 3
+        # response_time_ms is set by the caller
+        result.context_analysis.update(model_used="keyword_classifier", response_time_ms=0.0)
+        return result
 
     def _get_system_prompt(self) -> str:
         """Return agent system prompt."""

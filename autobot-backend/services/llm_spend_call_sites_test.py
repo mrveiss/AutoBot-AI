@@ -70,16 +70,14 @@ _RECORDED = {
 # Known unrecorded, tracked rather than fixed here: path::function -> (count, issue).
 _KNOWN_UNRECORDED = {
     # In llm_shared, below services/, so they cannot import the recorder: #19650.
-    "autobot-backend/llm_shared/adapters/anthropic_adapter.py::AnthropicAdapter.execute": (1, "#19650"),
-    "autobot-backend/llm_shared/adapters/groq_adapter.py::GroqAdapter.execute": (1, "#19650"),
+    "autobot-backend/llm_shared/adapters/base.py::ProviderAdapter.execute": (1, "#19650"),  # three vendors
     "autobot-backend/llm_shared/adapters/ollama_adapter.py::OllamaAdapter.execute": (1, "#19650"),
-    "autobot-backend/llm_shared/adapters/openai_adapter.py::OpenAIAdapter.execute": (1, "#19650"),
 }
 
 # Ratchet (see docs/developer/RATCHET_BASELINES.md): the known-unrecorded population
 # measured when this guard landed. It ONLY goes down -- lower it in the same change
 # that fixes an entry. Never raise it to admit a new site; record that site instead.
-_KNOWN_UNRECORDED_CEILING = 4
+_KNOWN_UNRECORDED_CEILING = 2
 
 # Hook sites: path::function. A "recorded" declaration above is text; this is checked against the
 # source, so a site that stops calling ``report_spend`` fails (#19650).

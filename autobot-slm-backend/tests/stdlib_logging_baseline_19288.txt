@@ -136,7 +136,6 @@ services/post_sync_plan_runner.py
 services/post_sync_recorder.py
 services/post_sync_runner.py
 services/provision_progress.py
-services/rdp_credentials.py
 services/reconciler.py
 services/replication.py
 services/replication_jobs.py
@@ -156,7 +155,6 @@ services/sync_orchestrator.py
 services/system_secrets_vault.py
 services/tls_credentials.py
 services/unit_names.py
-services/vnc_credentials.py
 slm/agent/agent.py
 slm/agent/event_buffer.py
 slm/agent/health_collector.py

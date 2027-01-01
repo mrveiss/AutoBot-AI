@@ -298,7 +298,7 @@ _EXTRA_SERVICE_MODULES = (
     "services.service_orchestrator",
     "services.service_restart",
     "services.tls_credentials",
-    "services.vnc_credentials",
+    "services.node_credentials",
     # #16310: api/full_tree_drift.py imports this at module scope, and
     # api/code_sync.py imports api/full_tree_drift.py at module scope and
     # nests its router (#17586) -- so every test collecting

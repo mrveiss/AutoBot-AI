@@ -38,49 +38,27 @@ reports on — another company's row.
 from __future__ import annotations
 
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
-from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.workflow import Workflow
 from user_management.models.role import Role
 
-from ..models.activity import ActorType
 from ..models.role_workflow import LLCRoleWorkflow
-from ._role_guard import ensure_role_in_company
 from .authz import require_company_admin
-from .base import LLCServiceBase
 from .company_os.errors import CompanyOsError, CompanyOsNotFound
+from .role_attachment import RoleAttachmentService
 
 
-class RoleWorkflowService(LLCServiceBase):
+class RoleWorkflowService(RoleAttachmentService):
     """Company-scoped attachment of workflows to roles."""
 
-    async def _record(
-        self,
-        session: AsyncSession,
-        attachment: LLCRoleWorkflow,
-        event_type: str,
-        actor: Optional[str],
-        after: Optional[Dict[str, Any]],
-    ) -> None:
-        """Emit one activity-log event in the caller's transaction."""
-        await self.activity_log.record(
-            session=session,
-            company_id=str(attachment.company_id),
-            actor_type=ActorType.USER if actor else ActorType.SYSTEM,
-            actor_id=actor,
-            event_type=event_type,
-            entity_type="llc_role_workflow",
-            entity_id=str(attachment.id),
-            after=after,
-        )
-
-    async def _require_role(self, session: AsyncSession, company_id: uuid.UUID, role_id: uuid.UUID) -> None:
-        """Delegates to :func:`._role_guard.ensure_role_in_company` (#18557)."""
-        await ensure_role_in_company(session, company_id, role_id)
+    model = LLCRoleWorkflow
+    key = "workflow_id"
+    kind = "role_workflow"
+    noun = "workflow"
 
     async def _require_workflow(self, session: AsyncSession, company_id: uuid.UUID, workflow_id: str) -> None:
         """The workflow must exist and belong to this company.
@@ -148,40 +126,9 @@ class RoleWorkflowService(LLCServiceBase):
         # Attaching a workflow to a role changes what every current and future
         # holder of that role runs, so it is an admin action — same gate as
         # occupancy and permissions.
-        await require_company_admin(session, company_id, actor_user_id)
-        await self._require_role(session, company_id, role_id)
+        await self._admit(session, company_id, role_id, actor_user_id)
         await self._require_workflow(session, company_id, workflow_id)
-
-        if await self.get(session, company_id, role_id, workflow_id) is not None:
-            raise CompanyOsError(f"workflow {workflow_id!r} is already attached to role {role_id}")
-
-        attachment = LLCRoleWorkflow(company_id=company_id, role_id=role_id, workflow_id=workflow_id)
-        session.add(attachment)
-        await session.flush()
-        await self._record(
-            session,
-            attachment,
-            "role_workflow.attached",
-            str(actor_user_id),
-            {"role_id": str(role_id), "workflow_id": workflow_id},
-        )
-        return attachment
-
-    async def get(
-        self,
-        session: AsyncSession,
-        company_id: uuid.UUID,
-        role_id: uuid.UUID,
-        workflow_id: str,
-    ) -> Optional[LLCRoleWorkflow]:
-        result = await session.execute(
-            select(LLCRoleWorkflow).where(
-                LLCRoleWorkflow.company_id == company_id,
-                LLCRoleWorkflow.role_id == role_id,
-                LLCRoleWorkflow.workflow_id == workflow_id,
-            )
-        )
-        return result.scalar_one_or_none()
+        return await self._add(session, company_id, role_id, workflow_id, actor_user_id)
 
     async def set_cost_inputs(
         self,
@@ -222,8 +169,8 @@ class RoleWorkflowService(LLCServiceBase):
         await self._record(
             session,
             attachment,
-            "role_workflow.cost_inputs_set",
-            str(actor_user_id),
+            "cost_inputs_set",
+            actor_user_id,
             {
                 "role_id": str(role_id),
                 "workflow_id": workflow_id,
@@ -260,39 +207,3 @@ class RoleWorkflowService(LLCServiceBase):
             .order_by(Role.name)
         )
         return list(result.scalars().all())
-
-    async def detach(
-        self,
-        session: AsyncSession,
-        company_id: uuid.UUID,
-        role_id: uuid.UUID,
-        workflow_id: str,
-        *,
-        actor_user_id: uuid.UUID,
-    ) -> bool:
-        """Remove an attachment. Returns True when a row was actually removed.
-
-        Unlike ending a tenure, this deletes the row. A tenure is a fact about
-        the past that later questions depend on; an attachment is a statement
-        about the present, and the activity log carries the history of changes
-        to it.
-        """
-        await require_company_admin(session, company_id, actor_user_id)
-        attachment = await self.get(session, company_id, role_id, workflow_id)
-        result = await session.execute(
-            sa_delete(LLCRoleWorkflow).where(
-                LLCRoleWorkflow.company_id == company_id,
-                LLCRoleWorkflow.role_id == role_id,
-                LLCRoleWorkflow.workflow_id == workflow_id,
-            )
-        )
-        detached = bool(result.rowcount)
-        if detached and attachment is not None:
-            await self._record(
-                session,
-                attachment,
-                "role_workflow.detached",
-                str(actor_user_id),
-                {"role_id": str(role_id), "workflow_id": workflow_id},
-            )
-        return detached

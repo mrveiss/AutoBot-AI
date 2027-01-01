@@ -15,8 +15,8 @@ import io
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
-from media.core.pipeline import BasePipeline
-from media.core.types import MediaInput, MediaType, ProcessingResult
+from media.core.pipeline import ResultDataPipeline
+from media.core.types import MediaInput, MediaType
 
 # PIL for basic image processing (always available)
 try:
@@ -54,29 +54,13 @@ def _get_vision_processor() -> Any | None:
     return _vision_processor
 
 
-class ImagePipeline(BasePipeline):
+class ImagePipeline(ResultDataPipeline):
     """Pipeline for processing image content."""
 
     PIPELINE_NAME = "image"
     SUPPORTED_TYPES = [MediaType.IMAGE]
 
-    async def _process_impl(self, media_input: MediaInput) -> ProcessingResult:
-        """Process image content."""
-        result_data = await self._process_image(media_input)
-        confidence = self._calculate_confidence(result_data)
-
-        return ProcessingResult(
-            result_id=f"image_{media_input.media_id}",
-            media_id=media_input.media_id,
-            media_type=media_input.media_type,
-            intent=media_input.intent,
-            success=True,
-            confidence=confidence,
-            result_data=result_data,
-            processing_time=0.0,  # Set by BasePipeline
-        )
-
-    async def _process_image(self, media_input: MediaInput) -> Dict[str, Any]:
+    async def _analyze(self, media_input: MediaInput) -> Dict[str, Any]:
         """Load image with PIL, optionally run AI analysis via VisionProcessor."""
         if not _PIL_AVAILABLE:
             return self._unavailable_result(

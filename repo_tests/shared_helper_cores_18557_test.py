@@ -29,7 +29,7 @@ from tools.lint import _parse_cache as parse_cache
 _ROLE_DIR = "autobot-backend/llc/services"
 _ROLE_GUARD = f"{_ROLE_DIR}/_role_guard.py"
 _COMPANY_OS_LOADERS = f"{_ROLE_DIR}/company_os/loaders.py"
-_ROLE_CALLERS = ("role_assignment.py", "role_credential.py", "role_tool.py", "role_workflow.py")
+_ROLE_CALLERS = ("role_assignment.py", "role_attachment.py")  # tool, workflow, credential: the base
 _WORKER_UTILS = "autobot-npu-worker/resources/windows-npu-worker/app/utils"
 _LOCAL_IP_HOME = f"{_WORKER_UTILS}/local_ip.py"
 _LOCAL_IP_USERS = (f"{_WORKER_UTILS}/config_bootstrap.py", f"{_WORKER_UTILS}/backend_telemetry.py")

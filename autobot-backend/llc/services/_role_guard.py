@@ -4,8 +4,8 @@
 # Author: mrveiss
 """The "role must exist in this company" check, in one place (#18557).
 
-Four role-scoped services (``role_assignment``, ``role_credential``,
-``role_tool``, ``role_workflow``) and ``company_os.loaders`` each carried a copy
+The role-scoped services (``role_assignment``, ``role_attachment``) and
+``company_os.loaders`` each carried a copy
 of this query. They now delegate here, so the tenant-scoping predicate
 (``Role.org_id == company_id``, the orphan-reference fix of #14222) cannot
 drift between them.
