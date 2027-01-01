@@ -23,7 +23,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
-import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
+import { canRecord, isMicRefusal, maxUtteranceMinutes, recordAppUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
@@ -326,7 +326,7 @@ function _startRecording(): void {
     errorMessage.value = _say('browserUnsupported')
     return
   }
-  _recording = recordUtterance({
+  _recording = recordAppUtterance({
     started: () => {
       state.value = 'listening'
       errorMessage.value = '' // what an earlier turn said is over

@@ -41,7 +41,7 @@ export const MAX_UTTERANCE_MS = getEnvPositiveInt(
 export const maxUtteranceMinutes = (): number => Math.max(1, Math.round(MAX_UTTERANCE_MS / 60000))
 
 /** Record one utterance from this app's microphone capture. */
-export function recordUtterance(events: UtteranceEvents): UtteranceRecording {
+export function recordAppUtterance(events: UtteranceEvents): UtteranceRecording {
   return recordFrom(events, { open: openMicStream, maxMs: MAX_UTTERANCE_MS })
 }
 

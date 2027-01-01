@@ -14,7 +14,7 @@ import { createLogger } from '@/utils/debugUtils'
 import {
   browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition, type SpeechResultEvent,
 } from '@/composables/browserSpeech'
-import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech } from '@/composables/localSpeech'
+import { canRecord, isMicRefusal, maxUtteranceMinutes, recordAppUtterance, transcribeSpeech } from '@/composables/localSpeech'
 import { canOpenMic } from '@/composables/micCapture'
 import { usePreferences } from '@/composables/usePreferences'
 
@@ -80,11 +80,11 @@ function localDictation(language: string, on: DictationEvents): Dictation {
     }
   }
 
-  let recording: ReturnType<typeof recordUtterance> | null = null
+  let recording: ReturnType<typeof recordAppUtterance> | null = null
   return {
     engine: 'local',
     start: () => {
-      recording = recordUtterance({
+      recording = recordAppUtterance({
         started: on.started,
         limitReached: on.limitReached,
         finished: (audio) => void transcribe(audio),
