@@ -20,7 +20,12 @@ from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import CategoryDefaults, QueryDefaults
-from llm_shared.provider_error_category import ProviderErrorCategory, failure_from_exception, failure_from_response
+from llm_shared.provider_error_category import (
+    ProviderErrorCategory,
+    ProviderFailure,
+    failure_from_exception,
+    failure_from_response,
+)
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -42,10 +47,16 @@ EXPLAIN_BUDGET_SECONDS: float = env_float_clamped(
     "AUTOBOT_NL_SEARCH_EXPLAIN_BUDGET_SECONDS", default=20.0, positive_finite=True
 )
 
-#: Failures that say the model cannot be reached, so asking about the next result is pointless.
-_MODEL_DOWN = frozenset(
-    {ProviderErrorCategory.NETWORK, ProviderErrorCategory.TIMEOUT, ProviderErrorCategory.PROVIDER_UNAVAILABLE}
-)
+
+def _about_this_snippet(failure: ProviderFailure) -> bool:
+    """True when the model was reached and refused this request (content policy, context length, a 400).
+
+    Every other failure means the model cannot be reached, so asking about the next result is pointless:
+    no connection, an open circuit breaker, a bad key, a spent quota, an exhausted fallback chain, a
+    missing model, or anything the shared classification does not know.
+    """
+    missing = failure.status == 404 or "not found" in failure.message.lower()
+    return failure.category is ProviderErrorCategory.PERMANENT and not missing
 
 
 @dataclass
@@ -119,11 +130,9 @@ class CodeExplainer:
             )
         except Exception as exc:
             logger.warning("Code explanation: LLM call failed", exc_info=True)
-            raise self._refused(failure_from_exception(exc).category in _MODEL_DOWN) from exc
+            raise self._refused(not _about_this_snippet(failure_from_exception(exc))) from exc
         if response_failed(response, what="code explanation"):
-            # "none" is what LLMService names the provider when there was none to ask.
-            down = response.provider == "none" or failure_from_response(response).category in _MODEL_DOWN
-            raise self._refused(down)
+            raise self._refused(not _about_this_snippet(failure_from_response(response)))
         if not response.content.strip():
             raise self._refused(False)
         self.llm_available = True

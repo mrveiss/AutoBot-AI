@@ -17,6 +17,7 @@ import prompt_manager as prompt_module
 import prompt_reload
 from api.system import reload_prompts
 from autobot_shared.eventually import eventually
+from initialization import lifespan
 from tests.helpers._fake_pubsub_redis import FakeRedis
 
 
@@ -172,3 +173,47 @@ async def test_an_empty_yaml_file_does_not_refuse_the_reload(prompts, empty_yaml
     answer = await reload_prompts(admin_check=True)
 
     assert answer["status"] == "success" and prompts.get("greeting") == "new text"
+
+
+@pytest.fixture
+def broken_yaml(prompts):
+    (prompts.prompts_dir / "broken.yml").write_text("role: [unclosed", encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_broken_yaml_file_refuses_the_reload_and_is_named_in_the_log(prompts, broken_yaml, listener, caplog):
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer.status_code == 500
+    assert "broken.yml" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_listener_is_started_in_phase_1(monkeypatch):
+    started = []
+    monkeypatch.setattr(lifespan, "instrument_redis", lambda: None)
+    monkeypatch.setattr(lifespan, "instrument_aiohttp", lambda: None)
+    monkeypatch.setattr(lifespan, "start_prompt_reload_listener", started.append)
+    for name in (
+        "_check_env_drift",
+        "_init_config",
+        "_init_secrets_store",
+        "_init_security_layer",
+        "_init_database",
+        "_hydrate_llm_provider_keys",
+        "_init_chat_history_manager",
+        "_init_conversation_file_manager",
+        "_init_chat_workflow_manager",
+        "_init_cache_coordinator",
+        "_init_skills",
+        "_init_builtin_extensions",
+        "_init_transcriber_db",
+        "register_speech_providers",
+        "update_app_state_multi",
+    ):
+        monkeypatch.setattr(lifespan, name, AsyncMock())
+    app = SimpleNamespace(state=SimpleNamespace())
+
+    await lifespan.initialize_critical_services(app)
+
+    assert started == [app]

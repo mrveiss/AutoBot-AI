@@ -39,6 +39,10 @@ async def test_the_explanation_comes_from_the_shared_llm_service(monkeypatch):
     assert service.chat.await_args.kwargs["llm_type"] == LLMType.TASK
 
 
+def _error(text):
+    return {"return_value": LLMResponse(content="", error=text, provider="openai")}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("chat", "notice"),
@@ -47,8 +51,21 @@ async def test_the_explanation_comes_from_the_shared_llm_service(monkeypatch):
         ({"side_effect": ConnectionError("model host down")}, explainer_module.NO_MODEL_NOTICE),
         ({"return_value": LLMResponse(content="", error="content policy")}, explainer_module.NO_ANSWER_NOTICE),
         ({"return_value": LLMResponse(content="  ")}, explainer_module.NO_ANSWER_NOTICE),
+        (_error("openai circuit breaker open"), explainer_module.NO_MODEL_NOTICE),
+        (_error("HTTP 401 Unauthorized"), explainer_module.NO_MODEL_NOTICE),
+        (_error("You exceeded your current quota"), explainer_module.NO_MODEL_NOTICE),
+        (_error("All fallback models exhausted (2 attempts)"), explainer_module.NO_MODEL_NOTICE),
     ],
-    ids=["no-provider", "connection-fails", "refused", "empty-answer"],
+    ids=[
+        "no-provider",
+        "connection-fails",
+        "refused",
+        "empty-answer",
+        "breaker-open",
+        "bad-key",
+        "quota-spent",
+        "chain-exhausted",
+    ],
 )
 async def test_no_explanation_is_answered_as_such(monkeypatch, chat, notice):
     _model(monkeypatch, **chat)
@@ -120,3 +137,16 @@ def test_a_search_request_is_bounded_and_asks_for_no_explanation_unless_told():
     assert NLSearchRequest(query="where is auth").include_explanations is False
     with pytest.raises(ValidationError):
         NLSearchRequest(query="where is auth", max_results=QueryDefaults.MAX_SEARCH_LIMIT + 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["openai circuit breaker open", "HTTP 401 Unauthorized"])
+async def test_an_open_breaker_or_a_bad_key_is_asked_once_and_reported_unavailable(monkeypatch, error):
+    service = _model(monkeypatch, **_error(error))
+    explainer = explainer_module.CodeExplainer()
+    results = _results(2)
+
+    await explainer_module.explain_results(results, explainer)
+
+    assert service.chat.await_count == 1 and explainer.llm_available is False
+    assert {r["explanation"] for r in results} == {explainer_module.NO_MODEL_NOTICE}

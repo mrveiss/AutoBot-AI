@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import copy
 import json
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_files import YAML_PROMPT_EXTENSIONS, is_prompt_file
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_constants import TTL_10_MINUTES
 
 logger = get_logger(__name__)
 
@@ -46,6 +48,8 @@ WORKER_ID: str = uuid.uuid4().hex
 PROMPT_RELOAD_ACK_TIMEOUT_SECONDS: float = env_float_clamped(
     "AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", default=10.0, positive_finite=True
 )
+#: While the listener stays without a subscription, how often it says so again.
+OUTAGE_LOG_INTERVAL_SECONDS: int = TTL_10_MINUTES
 
 
 @dataclass(frozen=True)
@@ -70,7 +74,11 @@ def _holds_no_prompt(path: Path) -> bool:
     """A YAML file that parses to something other than a mapping: the normal load skips it with a warning."""
     if path.suffix not in YAML_PROMPT_EXTENSIONS:
         return False
-    if isinstance(yaml.safe_load(path.read_text(encoding="utf-8")), dict):
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except Exception:  # not swallowed: the loader reads it next, fails the same way and logs the file by name
+        return False
+    if isinstance(data, dict):
         return False
     logger.warning("Prompt reload: %s is not a YAML mapping; skipped", path)
     return True
@@ -171,13 +179,36 @@ async def _answer(redis: Any, data: Any) -> None:
     await redis.publish(ACK_PREFIX + request["request_id"], json.dumps({"ok": ok}))
 
 
-async def _listen(redis: Any, again: bool) -> None:
+class _Outage:
+    """What the listener has logged about the current loss of its subscription."""
+
+    def __init__(self) -> None:
+        self.logged_at: float | None = None
+
+    def failed(self, what: str, *, trace: bool = False) -> None:
+        """The first failure in full; after that one short line per :data:`OUTAGE_LOG_INTERVAL_SECONDS`."""
+        now = time.monotonic()
+        if self.logged_at is None:
+            logger.warning("%s; retrying", what, exc_info=trace)
+        elif now - self.logged_at >= OUTAGE_LOG_INTERVAL_SECONDS:
+            logger.warning("%s; still retrying", what)
+        else:
+            return
+        self.logged_at = now
+
+    def over(self) -> None:
+        """One line when the subscription is back."""
+        if self.logged_at is not None:
+            logger.warning("Prompt reload listener subscribed again; a reload sent meanwhile did not reach it")
+            self.logged_at = None
+
+
+async def _listen(redis: Any, outage: _Outage) -> None:
     """Answer reload requests until the subscription ends; one bad request does not end it."""
     pubsub = redis.pubsub()
     try:
         await pubsub.subscribe(RELOAD_CHANNEL)
-        if again:
-            logger.warning("Prompt reload listener subscribed again; a reload sent meanwhile did not reach it")
+        outage.over()
         async for message in pubsub.listen():
             if message.get("type") != "message":
                 continue
@@ -190,19 +221,18 @@ async def _listen(redis: Any, again: bool) -> None:
 
 
 async def serve_reload_requests() -> None:
-    """The per-worker listener; it subscribes again after any failure, and logs each one."""
-    again = False
+    """The per-worker listener; it subscribes again after any failure."""
+    outage = _Outage()
     while True:
         try:
             redis = await get_async_redis_client(database="main")
             if redis is None:
-                logger.warning("Prompt reload listener has no Redis connection; retrying")
+                outage.failed("Prompt reload listener has no Redis connection")
             else:
-                await _listen(redis, again)
-                logger.warning("Prompt reload subscription ended; subscribing again")
+                await _listen(redis, outage)
+                outage.failed("Prompt reload subscription ended")
         except Exception:
-            logger.warning("Prompt reload listener failed; subscribing again", exc_info=True)
-        again = True
+            outage.failed("Prompt reload listener failed", trace=True)
         await asyncio.sleep(PROMPT_RELOAD_ACK_TIMEOUT_SECONDS)
 
 

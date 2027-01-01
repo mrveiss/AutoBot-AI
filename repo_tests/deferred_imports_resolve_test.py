@@ -109,10 +109,11 @@ def _sites_in(stmts: list, guarded: bool) -> list[tuple[ast.stmt, bool]]:
         inner = guarded or (isinstance(node, ast.Try) and xmod._optional_import_guard(node))
         inner = inner or (isinstance(node, ast.If) and _asks_for_the_spec(node.test))
         found += _sites_in(getattr(node, "body", []), inner)
-        # The body of an ``except ImportError`` is the fallback itself: it runs only when the first choice is absent.
-        handlers = [h for h in getattr(node, "handlers", []) if not _is_import_error_handler(h)]
-        for other in [*handlers, *getattr(node, "cases", [])]:
-            found += _sites_in(other.body, guarded)
+        # An ``except ImportError`` body is the fallback: its package may be absent, a first-party name may not.
+        for handler in getattr(node, "handlers", []):
+            found += _sites_in(handler.body, guarded or _is_import_error_handler(handler))
+        for case in getattr(node, "cases", []):
+            found += _sites_in(case.body, guarded)
         found += _sites_in(getattr(node, "orelse", []), guarded)
         found += _sites_in(getattr(node, "finalbody", []), guarded)
     return found
@@ -188,6 +189,11 @@ def test_every_listed_defect_is_still_there() -> None:
         ("try:\n        import not_installed_extra\n    except ImportError:\n        pass", []),
         ("try:\n        import os\n    except ImportError:\n        import not_installed_extra", []),
         ("if find_spec('not_installed_extra'):\n        import not_installed_extra", []),
+        (
+            "try:\n        import os\n    except ImportError:\n        from llm_manager_gone import x\n"
+            "        from prompt_manager import prompt_manager",
+            ["prompt_manager.prompt_manager"],
+        ),
     ],
     ids=[
         "missing-top-level-module",
@@ -196,6 +202,7 @@ def test_every_listed_defect_is_still_there() -> None:
         "optional-third-party",
         "inside-an-ImportError-handler",
         "behind-find_spec",
+        "first-party-name-inside-an-ImportError-handler",
     ],
 )
 def test_the_detector_on_the_two_shapes_it_was_written_for(source: str, expected: list[str]) -> None:
