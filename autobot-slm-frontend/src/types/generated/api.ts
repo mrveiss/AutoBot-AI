@@ -5781,6 +5781,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-setup/server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["speech_setup_server_read_api_voice_speech_setup_server_get"];
+        put: operations["speech_setup_server_api_voice_speech_setup_server_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/voices": {
         parameters: {
             query?: never;
@@ -26065,6 +26081,53 @@ export interface operations {
             content: {
                 "application/json": {
                     choice?: string | null;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    speech_setup_server_read_api_voice_speech_setup_server_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    speech_setup_server_api_voice_speech_setup_server_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    base_url: string;
+                    model_id: string;
                 } & {
                     [key: string]: unknown;
                 };

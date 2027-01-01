@@ -24,7 +24,9 @@ from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvi
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
+from voice_processing.providers.speech_server_provider import SpeechServerProvider
 from voice_processing.saved_choice import SavedChoiceUnreadable, read_choice, read_choice_file, write_choice_file
+from voice_processing.speech_server import SPEECH_SERVER_ID
 
 logger = get_logger(__name__)
 
@@ -45,6 +47,7 @@ _PROVIDER_MAP = {
     "deepgram": DeepgramProvider,
     "assemblyai": AssemblyAIProvider,
     "google": GoogleSpeechProvider,
+    SPEECH_SERVER_ID: SpeechServerProvider,  # #23314
 }
 
 
@@ -193,7 +196,7 @@ def set_active_asr_provider(provider_id: Optional[str]) -> None:
 
 
 def list_available_providers() -> List[Dict[str, Any]]:
-    """Return metadata for every provider the settings screen offers, configured or not: the clouds and Tilde.
+    """Return metadata for every provider the settings screen offers, configured or not: clouds, speech server, Tilde.
 
     Each entry: {id, name, configured, languages}
     """

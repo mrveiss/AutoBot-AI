@@ -1,4 +1,7 @@
 {
+  "speechRecognition": {
+    "server": "Mowę rozpoznaje serwer mowy skonfigurowany przez administratora: dźwięk jest do niego wysyłany."
+  },
   "common": {
     "submit": "Złóż",
     "cancel": "Anulować",

@@ -20,6 +20,12 @@ export interface SpeechProvider {
   languages: string[]
 }
 
+/** The OpenAI-compatible speech server (#23314); both empty: none. */
+export interface SpeechServer {
+  base_url: string
+  model_id: string
+}
+
 /** `choice`: null is not configured, `local` is AutoBot's own servers, else a provider id. */
 export interface SpeechSetup {
   choice: string | null
@@ -48,6 +54,10 @@ export function useSpeechSetupApi() {
     getSetup: async () => (await slmApiClient.get('/voice/speech-setup')) as SpeechSetup,
     saveChoice: async (choice: string | null) =>
       (await slmApiClient.put('/voice/speech-setup/choice', { choice })) as SpeechSetup,
+    /** Refused (403) to anybody who may not change it. */
+    getServer: async () => (await slmApiClient.get('/voice/speech-setup/server')) as SpeechServer,
+    saveServer: async (server: SpeechServer) =>
+      (await slmApiClient.put('/voice/speech-setup/server', server)) as SpeechSetup,
     listModels: async () => (await slmApiClient.get('/voice/speech-models')) as SpeechModelList,
     downloadModel: async (modelId: string) => {
       await slmApiClient.post('/voice/speech-models/download', { model_id: modelId })

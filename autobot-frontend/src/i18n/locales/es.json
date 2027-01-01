@@ -1,4 +1,7 @@
 {
+  "speechRecognition": {
+    "server": "La voz la reconoce el servidor de voz configurado por un administrador: el audio se envía a él."
+  },
   "common": {
     "submit": "Entregar",
     "cancel": "Cancelar",

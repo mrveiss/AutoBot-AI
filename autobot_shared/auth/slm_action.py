@@ -29,6 +29,8 @@ SLM_ACTION_LIFETIME_SECONDS = 60
 
 #: The actions a permission can name. One per changing request.
 SPEECH_CHOOSE = "speech-setup.choose"
+SPEECH_SERVER = "speech-setup.server"
+SPEECH_SERVER_READ = "speech-setup.server.read"
 SPEECH_MODEL_DOWNLOAD = "speech-models.download"
 SPEECH_MODEL_STOP = "speech-models.stop"
 SPEECH_MODEL_REMOVE = "speech-models.remove"

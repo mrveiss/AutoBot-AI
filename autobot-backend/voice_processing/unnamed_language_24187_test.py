@@ -119,7 +119,7 @@ def test_only_the_providers_that_detect_are_registered_for_unnamed_audio():
 
     registered = {provider.provider_name for provider, _priority in registry._providers[speech.AUTO_LANGUAGE]}
 
-    assert registered == {"Deepgram", "AssemblyAI"}
+    assert registered == {"Deepgram", "AssemblyAI", "OpenAI-compatible speech server"}  # #23314
 
 
 def _wav(path, seconds, loud=True):

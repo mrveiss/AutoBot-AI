@@ -55,6 +55,15 @@ describe('SpeechRecognitionNotice', () => {
     expect((await mountNotice({ showState: true })).text()).toContain('outside AutoBot')
   })
 
+  it('says audio goes to the speech server without saying where that runs', async () => {
+    get.mockResolvedValue({ configured: true, external: true, server: true })
+
+    const text = (await mountNotice({ showState: true })).text()
+
+    expect(text).toContain(en.speechRecognition.server)
+    expect(text).not.toContain('outside AutoBot')
+  })
+
   it('says the local model is not downloaded and links to the SLM page', async () => {
     get.mockResolvedValue({ configured: true, external: false, local_model_missing: true })
 

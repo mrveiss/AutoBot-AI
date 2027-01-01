@@ -23,6 +23,8 @@ def test_the_service_key_is_admitted_by_name_on_the_read_route_only():
         "speech_setup_status": None,
         "read_speech_setup": "slm-voice-proxy",
         "choose_speech_recognition": None,
+        "read_speech_server": None,
+        "save_speech_server": None,
     }
 
 
@@ -107,3 +109,29 @@ async def test_the_status_says_when_the_chosen_local_model_is_not_downloaded(
     answer = await speech_setup.speech_setup_status({})
 
     assert answer.local_model_missing is missing
+
+
+def test_the_server_address_is_read_with_the_slm_permission_only():
+    route = next(r for r in speech_setup.router.routes if r.name == "read_speech_server")
+
+    assert [d.dependency.slm_action for d in route.dependencies] == ["speech-setup.server.read"]
+    assert "server" not in speech_setup.SpeechSetup.model_fields
+
+
+@pytest.mark.parametrize("body", [{}, {"base_url": ""}, {"base_url": "", "model_id": "", "url": "x"}])
+def test_a_body_that_does_not_name_both_clears_nothing(body):
+    with pytest.raises(ValueError):
+        speech_setup.SpeechServerSettings(**body)
+
+
+@pytest.mark.asyncio
+async def test_a_public_http_address_is_not_saved(monkeypatch):
+    saved = MagicMock()
+    monkeypatch.setattr(speech_setup.speech_server, "save_server", saved)
+    body = speech_setup.SpeechServerSettings(base_url="http://8.8.8.8:8000", model_id="m")
+
+    with pytest.raises(HTTPException) as refused:
+        await speech_setup.save_speech_server(body, MagicMock())
+
+    assert (refused.value.status_code, refused.value.detail) == (422, "speech_server_needs_https")
+    saved.assert_not_called()

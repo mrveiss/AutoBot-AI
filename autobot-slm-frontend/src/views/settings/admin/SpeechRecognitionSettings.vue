@@ -5,19 +5,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseButton, HttpError } from '@autobot/ui'
 import SpeechModelsPanel from '@/components/speech/SpeechModelsPanel.vue'
-import { useSpeechSetupApi, type SpeechSetup } from '@/composables/useSpeechSetupApi'
+import SpeechServerForm from '@/components/speech/SpeechServerForm.vue'
+import { useSpeechSetupApi, type SpeechServer, type SpeechSetup } from '@/composables/useSpeechSetupApi'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
 
 const NOT_CONFIGURED = ''
 const LOCAL = 'local'
+const SERVER = 'openai_compatible'
 
 const { t } = useI18n()
 const api = useSpeechSetupApi()
 
 const setup = ref<SpeechSetup | null>(null)
 const picked = ref(NOT_CONFIGURED)
+/** null: this account may not see it, or it could not be read. */
+const server = ref<SpeechServer | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const saved = ref(false)
@@ -33,6 +37,33 @@ const external = computed(() => {
   return [...providers, { id: choice, name: choice, configured: true, languages: [] }]
 })
 
+/** Where this choice sends audio, in words; the speech server by its saved address, never called local. */
+function destination(provider: { id: string; name: string }): string {
+  const key = 'settings.admin.speechRecognitionSettings'
+  if (provider.id !== SERVER) return t(`${key}.externalHint`, { name: provider.name })
+  if (!server.value) return t(`${key}.serverHiddenHint`)
+  const address = server.value.base_url
+  return address ? t(`${key}.serverHint`, { address }) : t(`${key}.serverUnsetHint`)
+}
+
+async function loadServer(): Promise<void> {
+  try {
+    server.value = (await api.getServer()) ?? null
+  } catch (e: unknown) {
+    server.value = null
+    if (e instanceof HttpError && e.status === 403) return
+    error.value = autobotApiErrorMessage(e, t('settings.admin.speechRecognitionSettings.failedToLoad'))
+  }
+}
+
+async function serverSaved(next: SpeechSetup) {
+  // a radio picked and not yet saved stays picked
+  const pending = changed.value ? picked.value : null
+  show(next)
+  if (pending !== null) picked.value = pending
+  await loadServer()
+}
+
 function show(next: SpeechSetup) {
   setup.value = next
   picked.value = next.choice ?? NOT_CONFIGURED
@@ -43,6 +74,7 @@ async function load(): Promise<void> {
   error.value = null
   try {
     show(await api.getSetup())
+    await loadServer()
   } catch (e: unknown) {
     error.value = autobotApiErrorMessage(e, t('settings.admin.speechRecognitionSettings.failedToLoad'))
   } finally {
@@ -101,8 +133,8 @@ onMounted(load)
         <input v-model="picked" type="radio" name="speech-choice" :value="provider.id" :data-test="`choice-${provider.id}`" class="mt-1" />
         <span>
           <span class="block text-sm font-semibold text-autobot-text-primary">{{ provider.name }}</span>
-          <span class="block text-xs text-autobot-text-tertiary">{{ t('settings.admin.speechRecognitionSettings.externalHint', { name: provider.name }) }}</span>
-          <span v-if="!provider.configured" class="block text-xs text-autobot-warning">{{ t('settings.admin.speechRecognitionSettings.noKey') }}</span>
+          <span class="block text-xs text-autobot-text-tertiary">{{ destination(provider) }}</span>
+          <span v-if="!provider.configured && provider.id !== SERVER" class="block text-xs text-autobot-warning">{{ t('settings.admin.speechRecognitionSettings.noKey') }}</span>
         </span>
       </label>
       <p class="text-xs text-autobot-text-tertiary">{{ t('settings.admin.speechRecognitionSettings.stillLocal') }}</p>
@@ -110,6 +142,8 @@ onMounted(load)
         {{ t(`settings.admin.speechRecognitionSettings.${saving ? 'saving' : 'save'}`) }}
       </BaseButton>
     </fieldset>
+
+    <SpeechServerForm v-if="setup && server" :server="server" @saved="serverSaved" />
 
     <SpeechModelsPanel />
   </div>

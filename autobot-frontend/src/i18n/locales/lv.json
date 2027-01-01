@@ -1,4 +1,7 @@
 {
+  "speechRecognition": {
+    "server": "Runu atpazīst administratora iestatītais runas serveris: audio tiek nosūtīts tam."
+  },
   "common": {
     "submit": "Iesniegt",
     "cancel": "Atcelt",

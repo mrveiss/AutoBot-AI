@@ -37,7 +37,7 @@ _RECOGNITION_ANSWERS = {
         422,
         "The chosen speech provider cannot detect the language. Name it, or set voice_interface.stt_language",
     ),
-    speech.PROVIDER_UNAVAILABLE: (503, "The chosen speech provider cannot be used: check that its key is stored"),
+    speech.PROVIDER_UNAVAILABLE: (503, "The chosen speech provider cannot be used: check its settings and its key"),
     speech.PROVIDER_FAILED: (502, "The chosen speech provider could not recognise this audio"),
     speech.ENGINE_FAILED: (502, "The chosen speech provider could not recognise this audio"),
 }

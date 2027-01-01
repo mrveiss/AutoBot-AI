@@ -16,7 +16,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from api.schemas_speech_setup import SpeechChoice, SpeechSetup, SpeechSetupStatus
+from api.schemas_speech_setup import SpeechChoice, SpeechServerSettings, SpeechSetup, SpeechSetupStatus
 from api.speech_models import router as speech_models_router  # #24022
 from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
@@ -26,6 +26,7 @@ from media.audio import model_gate
 from media.audio.speech_models import local_models_supported
 from middleware.audit_middleware import audit_log_from_request
 from security.slm_action_gate import speech_change_gate
+from voice_processing import speech_server
 from voice_processing.providers import selection
 
 router = APIRouter(prefix="/speech-setup", tags=["voice", "speech-setup"])
@@ -49,6 +50,7 @@ async def speech_setup_status(_user: dict = Depends(get_current_user)) -> Speech
     return SpeechSetupStatus(
         configured=choice is not None,
         external=choice not in (None, selection.LOCAL),
+        server=choice == speech_server.SPEECH_SERVER_ID,
         local_model_missing=missing and not await asyncio.to_thread(model_gate.default_model_here),
     )
 
@@ -72,4 +74,34 @@ async def choose_speech_recognition(body: SpeechChoice, request: Request) -> Spe
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="unknown_provider") from exc
     await audit_log_from_request(request, operation="speech_recognition.choose", resource=body.choice or "unset")
+    return await _setup()
+
+
+@router.get(
+    "/server",
+    response_model=SpeechServerSettings,
+    dependencies=[Depends(speech_change_gate(slm_action.SPEECH_SERVER_READ))],
+)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR, operation="speech_setup_server_read", error_code_prefix="VOICE"
+)
+async def read_speech_server() -> SpeechServerSettings:
+    """The speech server's address and model id, only for who may change them: the SLM's permission (#23314)."""
+    saved = await asyncio.to_thread(speech_server.read_server)
+    return SpeechServerSettings(**saved._asdict()) if saved else SpeechServerSettings(base_url="", model_id="")
+
+
+@router.put("/server", response_model=SpeechSetup, dependencies=[Depends(speech_change_gate(slm_action.SPEECH_SERVER))])
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="speech_setup_server", error_code_prefix="VOICE")
+async def save_speech_server(body: SpeechServerSettings, request: Request) -> SpeechSetup:
+    """Save the speech server's address and model id; it does not choose the server (#23314)."""
+    try:
+        server = speech_server.clean_server(body.base_url, body.model_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="invalid_speech_server") from exc
+    if server and await speech_server.needs_https(server.base_url):
+        raise HTTPException(status_code=422, detail="speech_server_needs_https")
+    await asyncio.to_thread(speech_server.save_server, server)
+    resource = server.base_url if server else "unset"
+    await audit_log_from_request(request, operation="speech_recognition.server", resource=resource)
     return await _setup()

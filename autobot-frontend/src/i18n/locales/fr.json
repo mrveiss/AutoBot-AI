@@ -1,4 +1,7 @@
 {
+  "speechRecognition": {
+    "server": "La parole est reconnue par le serveur vocal configuré par un administrateur : l'audio lui est envoyé."
+  },
   "common": {
     "submit": "Soumettre",
     "cancel": "Annuler",
