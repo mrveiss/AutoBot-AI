@@ -16,7 +16,7 @@ import { ref, computed, watch } from 'vue'
 import type { ChatMessage } from '@/stores/useChatStore'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
-import { unheardReplies } from '@/composables/voiceReplyEnd'
+import { forgetReply, unheardReplies } from '@/composables/voiceReplyEnd'
 import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { useChatController } from '@/models/controllers'
 import { useChatStore } from '@/stores/useChatStore'
@@ -728,10 +728,10 @@ export function _resetForTests(): void {
 const { isSpeaking } = useVoiceOutput()
 const { language: prefLanguage } = usePreferences()
 
-// #6823: the one end-of-reply handler, so listening resumes once: audio that stopped, or (#24406) none at all.
+// A new turn: an earlier reply's end is not this turn's. Below, the one end-of-reply handler (#6823, #24406).
+watch(state, (now) => { if (now === 'processing') forgetReply() }, { flush: 'sync' })
 watch([isSpeaking, unheardReplies], ([speaking, unheard], [, unheardBefore]) => {
-  // A full-duplex "speak" stays "processing" until the server starts it, which may never happen.
-  const unstarted = state.value === 'processing' && mode.value === 'full-duplex'
+  const unstarted = state.value === 'processing' && mode.value === 'full-duplex' // until the server starts a "speak"
   if (speaking) { if (unstarted) state.value = 'speaking' }
   else if (state.value === 'speaking' || (unstarted && unheard !== unheardBefore)) _resumeAutoListening()
 })

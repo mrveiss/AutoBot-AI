@@ -16,6 +16,19 @@ export const unheardReplies = ref(0)
 let _open = false
 /** Replies not yet on the socket or in the queue: nothing else shows that they are coming. */
 let _preparing = 0
+/** How many times speech was stopped: what was on its way before a stop ended with it. */
+let _stops = 0
+
+/** A stop ends what is on its way: the stop's own check reports it, and nothing of it is reported later. */
+export function repliesStopped(): void {
+  _stops++
+  _preparing = 0
+}
+
+/** A new turn of the conversation: how an earlier reply ends is no longer reported. */
+export function forgetReply(): void {
+  _open = false
+}
 
 export function closeReplyOnAudio(isSpeaking: Ref<boolean>): void {
   watch(isSpeaking, (speaking) => { if (speaking) _open = false }, { flush: 'sync' })
@@ -23,13 +36,16 @@ export function closeReplyOnAudio(isSpeaking: Ref<boolean>): void {
 
 /** *sending* is a reply on its way to be said; *settled* runs once it is sent, queued or given up. */
 export async function preparingReply(sending: Promise<void>, settled: () => void): Promise<void> {
+  const stops = _stops
   _open = true
   _preparing++
   try {
     await sending
   } finally {
-    _preparing--
-    settled()
+    if (stops === _stops) {
+      _preparing--
+      settled()
+    }
   }
 }
 

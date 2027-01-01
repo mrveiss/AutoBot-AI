@@ -264,6 +264,34 @@ describe('useVoiceConversation: a reply without audio (#24406)', () => {
     expect(listened).toHaveBeenCalledTimes(1)
   })
 
+  it('ends a stopped reply at the stop, and not again during a newer turn', async () => {
+    let offer: (available: boolean) => void = () => undefined
+    vi.mocked(hasVoicesAvailable).mockReturnValue(new Promise((resolve) => { offer = resolve }))
+    const { voice } = await heardTurn()
+    chat.answer!()
+    await vi.waitFor(() => expect(hasVoicesAvailable).toHaveBeenCalled())
+
+    useVoiceOutput().stopSpeaking()
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+    voice.mode.value = 'full-duplex'
+    voice.state.value = 'processing'
+    offer(true)
+    await settle()
+
+    expect(voice.state.value).toBe('processing')
+  })
+
+  it('does not end a newer turn when an earlier reply is stopped during it', async () => {
+    const { voice } = await repliedTurn()
+    voice.mode.value = 'full-duplex'
+    voice.state.value = 'processing'
+
+    useVoiceOutput().stopSpeaking()
+    await settle()
+
+    expect(voice.state.value).toBe('processing')
+  })
+
   it('says a "speak" that cannot be sent once over HTTP, and notices when that fails too', async () => {
     const { voice } = await unsentSpeak()
 

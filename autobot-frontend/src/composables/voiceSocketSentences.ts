@@ -10,6 +10,7 @@
 import { notifySpeechUnavailable, notifyVoiceNotOffered } from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
@@ -38,8 +39,11 @@ export function asChosen(text: string): Sentence {
   return { text, voiceId: effectiveVoiceId.value || '', language: language.value || '' }
 }
 
-/** `reply` marks a "speak": the server streams it beside its sentence queue. */
-let _awaited: (Sentence & { id: string; reply: boolean; started?: boolean })[] = []
+/** The present sign-in, as what goes with a connection. */
+export const signInNow = (): string => JSON.stringify(buildAuthenticatedWsSubprotocols() ?? null)
+
+/** `reply` marks a "speak": the server streams it beside its sentence queue. `by` is the sign-in that asked. */
+let _awaited: (Sentence & { id: string; reply: boolean; by: string; started?: boolean })[] = []
 let _sent = 0
 let _audioScheduled: Promise<void> = Promise.resolve()
 let _lastDecoded: Promise<unknown> = Promise.resolve()
@@ -51,7 +55,7 @@ export function nextSentenceId(): string {
 }
 
 export function sentenceSent(id: string, sentence: Sentence, reply = false): void {
-  _awaited.push({ ...sentence, text: sentence.text.trim(), id, reply })
+  _awaited.push({ ...sentence, text: sentence.text.trim(), id, reply, by: signInNow() })
 }
 
 /** A start retires only earlier ones of its own kind: a "speak" replaces a "speak", the queue runs in turn. */
@@ -88,6 +92,17 @@ export function inArrivalOrder<T>(decoding: Promise<T>): Promise<T> {
 /** A stop, a new reply or speech switched off: nothing sent before is waited for. */
 export function forgetSentences(): void {
   _awaited = []
+}
+
+/**
+ * Take back what the present sign-in awaits, to be said another way; what another one asked for is dropped, and so is
+ * a "speak" that a newer one replaces.
+ */
+export function takeSentences(): Sentence[] {
+  const own = _awaited.filter((sentence) => sentence.by === signInNow())
+  const latest = own.map((sentence) => sentence.reply).lastIndexOf(true)
+  forgetSentences()
+  return own.filter((sentence, i) => !sentence.reply || i === latest)
 }
 
 /** The socket closed: nothing is said again, as what was heard cannot be known, but a loss is said. */

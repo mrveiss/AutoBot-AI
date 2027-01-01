@@ -7,8 +7,14 @@
 // gives way to the default one, and a person the voice connection refuses is told once and not asked for again.
 
 import { notifyNoVoices, notifySpeechNotPermitted, notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
-import { VOICE_NOT_OFFERED_CODE, dropRefusedVoice, forgetSentences, type Sentence } from '@/composables/voiceSocketSentences'
-import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
+import {
+  VOICE_NOT_OFFERED_CODE,
+  dropRefusedVoice,
+  forgetSentences,
+  signInNow,
+  takeSentences,
+  type Sentence,
+} from '@/composables/voiceSocketSentences'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('voiceSpeechRequest')
@@ -22,17 +28,33 @@ export type SpeechPost = (form: FormData, signal: AbortSignal) => Promise<Respon
 /** The sign-in the server refused; another sign-in is asked again. */
 let _refusedFor: string | null = null
 
-const _signedIn = (): string => JSON.stringify(buildAuthenticatedWsSubprotocols() ?? null)
-
 export function speechRefused(): boolean {
-  return _refusedFor !== null && _refusedFor === _signedIn()
+  return _refusedFor !== null && _refusedFor === signInNow()
 }
 
-export function refuseSpeech(): void {
-  if (speechRefused()) return // said once, whichever request met the refusal first
-  _refusedFor = _signedIn()
-  forgetSentences() // nothing will answer them, and they are not said to be lost
-  notifySpeechNotPermitted()
+/**
+ * Made when a connection or a request is made, and called when that one is refused: the refusal belongs to the
+ * sign-in it was made with. False, with nothing recorded or said, when that sign-in is no longer the present one.
+ */
+export function speechRefusal(): () => boolean {
+  const madeBy = signInNow()
+  return () => {
+    if (madeBy !== signInNow()) return false
+    if (speechRefused()) return true // said once, whichever request met the refusal first
+    _refusedFor = madeBy
+    forgetSentences() // nothing will answer them, and they are not said to be lost
+    notifySpeechNotPermitted()
+    return true
+  }
+}
+
+/**
+ * The voice connection closed as not permitted. What waits is dropped when the present sign-in is the refused one;
+ * otherwise what the present one sent on it is said again, and what waits stays.
+ */
+export function closedAsRefused(refused: () => boolean, queue: Sentence[], sayAgain: (sentence: Sentence) => void): void {
+  if (refused()) queue.length = 0
+  else takeSentences().forEach(sayAgain)
 }
 
 /**
