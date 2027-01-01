@@ -128,7 +128,7 @@ def main() -> int:
     except SlmRoleMissing:
         logger.warning(
             "No rights were granted: the SLM's database role %s does not exist on this server. If the SLM uses "
-            "another role, name it as db_user in the inventory.",
+            "another role, name it as db_user in the inventory, for the backend's host too.",
             role,
         )
         return EXIT_NO_SLM_ROLE
