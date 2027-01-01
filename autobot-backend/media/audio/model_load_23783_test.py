@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from autobot_shared.single_flight import SingleFlight
-from media.audio import model_load, pipeline
+from media.audio import model_load, pipeline, recorded_model
 from transcriber.orchestrator import _failure_reason
 
 
@@ -132,6 +132,67 @@ async def test_the_stall_check_runs_while_the_default_executor_is_full(monkeypat
     try:
         with model_load.loading("some/model"):
             await asyncio.wait_for(model_load.check_load_progress(), 5)
+    finally:
+        release.set()
+        await busy
+
+
+def test_a_waiter_on_a_load_that_was_given_up_on_is_let_go(monkeypatch):
+    """Otherwise every later caller leaves one more thread behind (#20096)."""
+    monkeypatch.setattr(model_load, "_loads", {})
+    monkeypatch.setattr(model_load, "_POLL_SECONDS", 0.02)
+    lock, entered, outcome = threading.Lock(), threading.Event(), []
+
+    def wait():
+        try:
+            with model_load.only_loader(lock, "org/model"):
+                outcome.append("loaded")
+        except pipeline.SpeechModelStalledError:
+            outcome.append("given up")
+
+    with lock, model_load.loading("org/model"):
+        waiter = threading.Thread(target=lambda: (entered.set(), wait()), daemon=True)
+        waiter.start()
+        assert entered.wait(5)
+        waiter.join(0.2)
+        assert waiter.is_alive() and not outcome  # a load that is only slow is waited for
+        model_load._loads["org/model"].left_behind = True
+        waiter.join(5)
+        assert outcome == ["given up"]
+
+    wait()  # once the lock is free the next caller loads
+    assert outcome == ["given up", "loaded"] and not lock.locked()
+
+
+@pytest.mark.parametrize("model_id", ["openai/whisper-base", "openai/whisper-large-v3-turbo"])
+def test_both_loaders_let_a_waiter_go(monkeypatch, model_id):
+    lock = threading.Lock()
+    stuck = model_load._Load()
+    stuck.left_behind = True
+    monkeypatch.setattr(model_load, "_loads", {model_id: stuck})
+    monkeypatch.setattr(model_load, "_POLL_SECONDS", 0.02)
+    monkeypatch.setattr(pipeline, "_TRANSFORMERS_AVAILABLE", True)
+    monkeypatch.setattr(pipeline, "_whisper_pipeline", None)
+    monkeypatch.setattr(pipeline, "_whisper_pipeline_lock", lock)
+    monkeypatch.setattr(pipeline, "may_load", lambda *_model: True)
+    monkeypatch.setattr(recorded_model, "_loaded", {})
+    monkeypatch.setattr(recorded_model, "_integrity_errors", {})
+    monkeypatch.setattr(recorded_model, "_locks", {model_id: lock})
+
+    with lock, pytest.raises(pipeline.SpeechModelStalledError):
+        if model_id == pipeline.WHISPER_MODEL:
+            pipeline.get_whisper_pipeline()
+        else:
+            recorded_model.load_recorded(model_id, 1)
+
+
+@pytest.mark.asyncio
+async def test_speech_work_takes_no_thread_of_the_default_executor(monkeypatch):
+    loop, release = asyncio.get_running_loop(), threading.Event()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    busy = loop.run_in_executor(None, release.wait, 30)
+    try:
+        assert await asyncio.wait_for(pipeline.run_inference(lambda: "heard"), 5) == "heard"
     finally:
         release.set()
         await busy

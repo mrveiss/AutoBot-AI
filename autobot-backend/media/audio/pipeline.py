@@ -135,13 +135,13 @@ def _in_thread(func: Callable[..., Any], *args: Any) -> tuple[asyncio.Future, se
     The task's late failure is not reported as never retrieved.
     """
     with model_load.watching(set()) as needed:  # the task copies this context
-        work = asyncio.ensure_future(asyncio.to_thread(func, *args))
+        work = asyncio.ensure_future(model_load.in_speech_thread(func, *args))
     work.add_done_callback(lambda task: task.cancelled() or task.exception())
     return work, needed
 
 
 async def run_inference(func: Callable[..., Any], *args: Any) -> Any:
-    """``asyncio.to_thread`` for work that runs the engine: gives up when the engine is hung.
+    """*func* in a speech thread, for work that runs the engine: gives up when the engine is hung.
 
     The thread cannot be stopped; it is left behind and :class:`TranscriptionEngineHung` is raised.
     """
@@ -239,7 +239,7 @@ def get_whisper_pipeline() -> Any | None:
         return pipe
     global _whisper_integrity_error  # noqa: PLW0603
     model_load.needs(WHISPER_MODEL)
-    with _whisper_pipeline_lock:
+    with model_load.only_loader(_whisper_pipeline_lock, WHISPER_MODEL):
         if _whisper_integrity_error is not None:  # replaced files are tried again
             from media.audio import recorded_model  # it imports this module
 

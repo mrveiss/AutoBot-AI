@@ -16,6 +16,7 @@ because they cannot be told from another model's.
 
 import asyncio
 import contextlib
+import contextvars
 import os
 import threading
 import time
@@ -33,6 +34,9 @@ logger = get_logger(__name__)
 _POLL_SECONDS = 1.0
 #: The stall check's own threads: the default executor can be full of the very loads and waits it must judge.
 _PROGRESS_CHECKS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="model-load-check")
+#: Threads for loads and inferences alone. A hung one keeps its thread, and the callers after it wait for the
+#: engine: in the default executor they would stop work that has nothing to do with speech (#20096).
+_SPEECH_WORK = ThreadPoolExecutor(max_workers=16, thread_name_prefix="speech")
 _flight: SingleFlight[str, Any] = SingleFlight()
 
 
@@ -61,6 +65,29 @@ def load_left_behind() -> bool:
 def stalled(repo_ids: set) -> bool:
     """True when the load of one of *repo_ids* was given up on."""
     return any((load := _loads.get(repo_id)) is not None and load.left_behind for repo_id in list(repo_ids))
+
+
+@contextlib.contextmanager
+def only_loader(lock: threading.Lock, repo_id: str) -> Iterator[None]:
+    """Hold *lock*, the one around the load of *repo_id*. BLOCKING while another thread loads it.
+
+    Raises ``pipeline.SpeechModelStalledError`` once that load was given up on: it may never let go (#20096).
+    """
+    while not lock.acquire(timeout=_POLL_SECONDS):
+        if stalled({repo_id}):
+            from media.audio import pipeline  # it imports this module
+
+            raise pipeline.SpeechModelStalledError()
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+async def in_speech_thread(func: Callable[..., Any], *args: Any) -> Any:
+    """``asyncio.to_thread`` on the threads kept for speech models."""
+    run = contextvars.copy_context().run
+    return await asyncio.get_running_loop().run_in_executor(_SPEECH_WORK, run, func, *args)
 
 
 @contextlib.contextmanager
@@ -195,7 +222,7 @@ async def _shared_load(key: str, load: Callable[[], Any]) -> Any:
         with watching(needed):
             return load()
 
-    task = _flight.start(key, lambda: asyncio.to_thread(watched))
+    task = _flight.start(key, lambda: in_speech_thread(watched))
     while not await _flight.wait(task, timeout=_POLL_SECONDS):
         await check_load_progress()
         if stalled(needed):

@@ -24,7 +24,7 @@ from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio import model_idle, pipeline
-from media.audio.model_load import load_model_for_recording
+from media.audio.model_load import in_speech_thread, load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
 from media.audio.speech_input import read_wav
 from media.audio.wav_reader import open_wav
@@ -170,7 +170,7 @@ async def _bounded_piece(
     """:func:`_run_piece` in a thread, with *timeout* counted from the moment the model is held."""
     loop, started, stop = asyncio.get_running_loop(), asyncio.Event(), threading.Event()
     task = asyncio.ensure_future(
-        asyncio.to_thread(
+        in_speech_thread(
             _run_piece, pipe, wav_path, span, language, stop, lambda: loop.call_soon_threadsafe(started.set)
         )
     )

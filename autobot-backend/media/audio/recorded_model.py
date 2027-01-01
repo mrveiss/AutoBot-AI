@@ -183,7 +183,7 @@ def load_recorded(model_id: str, needed_mb: int, *, local: bool = False) -> tupl
     if (loaded := model_idle.taken(model_id, lambda: _loaded.get(model_id))) is not None:
         return loaded, None  # no lock: another model's stalled load must not hold this one up
     model_load.needs(model_id)
-    with _locks.setdefault(model_id, threading.Lock()):
+    with model_load.only_loader(_locks.setdefault(model_id, threading.Lock()), model_id):
         if model_id in _integrity_errors:
             raise _integrity_errors[model_id]
         if model_id in _loaded:
