@@ -243,6 +243,7 @@
       "attachFile": "Anexar arquivo",
       "analyzeImage": "Analisar imagem",
       "voiceInput": "Entrada de voz",
+      "voiceInputTip": "Entrada de voz · Ctrl ⇧ Espaço",
       "addEmoji": "Adicionar emoji",
       "sending": "Enviando...",
       "sendMessage": "Enviar mensagem",
@@ -3838,12 +3839,14 @@
   },
   "commands": {
     "openPage": "Abrir {page}",
+    "voiceInputDesc": "Iniciar ou parar a entrada de voz",
     "types": {
       "task": "Tarefa",
       "research": "Pesquisa",
       "code": "Código",
       "analysis": "Análise",
-      "navigate": "Página"
+      "navigate": "Página",
+      "voice": "Voz"
     },
     "hints": {
       "navigate": "navegar",

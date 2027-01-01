@@ -41,6 +41,7 @@ Sessions are saved automatically as you type. You never need to manually save.
 |----------|--------|
 | `Enter` | Send message |
 | `Shift + Enter` | New line (without sending) |
+| `Ctrl/Cmd + Shift + Space` | Start or stop voice input, as the microphone button on screen does |
 
 ## Attaching Files
 

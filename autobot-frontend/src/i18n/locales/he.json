@@ -793,7 +793,9 @@
       "fileTooLarge": "הקובץ \"{name}\" גדול מדי (מקסימום {max})",
       "voiceUnsupported": "קלט קולי דורש Chrome,‏ Edge או Safari 15+. התמלול אינו זמין בדפדפן זה.",
       "micDenied": "הגישה למיקרופון נדחתה. נא לאפשר גישה למיקרופון בהגדרות הדפדפן.",
-      "stopFinishing": "פעולה שכבר החלה עדיין מסתיימת."
+      "stopFinishing": "פעולה שכבר החלה עדיין מסתיימת.",
+      "voiceInput": "קלט קולי",
+      "voiceInputTip": "קלט קולי · Ctrl ⇧ רווח"
     },
     "message": {
       "fallback": {
@@ -1145,12 +1147,14 @@
   "knowledge.webResearch.banner.unavailable": "מחקר אינטרנט אינו זמין: הדפדפן (Playwright) נכשל באתחול בעת ההפעלה. בדקו את יומני הצד-שרת והפעילו מחדש את AutoBot.",
   "commands": {
     "openPage": "פתח את {page}",
+    "voiceInputDesc": "התחלה או עצירה של קלט קולי",
     "types": {
       "task": "משימה",
       "research": "מחקר",
       "code": "קוד",
       "analysis": "ניתוח",
-      "navigate": "דף"
+      "navigate": "דף",
+      "voice": "קול"
     },
     "hints": {
       "navigate": "ניווט",

@@ -238,6 +238,7 @@
       "attachFile": "Datei anhängen",
       "analyzeImage": "Bild analysieren",
       "voiceInput": "Spracheingabe",
+      "voiceInputTip": "Spracheingabe · Strg ⇧ Leertaste",
       "addEmoji": "Emoji hinzufügen",
       "sending": "Senden...",
       "sendMessage": "Nachricht senden",
@@ -4676,12 +4677,14 @@
   },
   "commands": {
     "openPage": "{page} öffnen",
+    "voiceInputDesc": "Spracheingabe starten oder beenden",
     "types": {
       "task": "Aufgabe",
       "research": "Recherche",
       "code": "Quellcode",
       "analysis": "Analyse",
-      "navigate": "Seite"
+      "navigate": "Seite",
+      "voice": "Sprache"
     },
     "hints": {
       "navigate": "navigieren",

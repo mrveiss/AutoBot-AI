@@ -245,6 +245,7 @@
       "attachFile": "Pievienojiet failu",
       "analyzeImage": "Analizējiet attēlu",
       "voiceInput": "Balss ievade",
+      "voiceInputTip": "Balss ievade · Ctrl ⇧ Atstarpe",
       "addEmoji": "Pievienojiet emocijzīmes",
       "sending": "Notiek sūtīšana...",
       "sendMessage": "Nosūtīt ziņu",
@@ -3823,12 +3824,14 @@
   },
   "commands": {
     "openPage": "Atvērt: {page}",
+    "voiceInputDesc": "Sākt vai apturēt balss ievadi",
     "types": {
       "task": "Uzdevums",
       "research": "Izpēte",
       "code": "Kods",
       "analysis": "Analīze",
-      "navigate": "Lapa"
+      "navigate": "Lapa",
+      "voice": "Balss"
     },
     "hints": {
       "navigate": "pārvietoties",

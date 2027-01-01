@@ -239,6 +239,7 @@
       "attachFile": "Joindre un fichier",
       "analyzeImage": "Analyser l'image",
       "voiceInput": "Saisie vocale",
+      "voiceInputTip": "Saisie vocale · Ctrl ⇧ Espace",
       "addEmoji": "Ajouter des emoji",
       "sending": "Envoi...",
       "sendMessage": "Envoyer un message",
@@ -4163,12 +4164,14 @@
   },
   "commands": {
     "openPage": "Ouvrir {page}",
+    "voiceInputDesc": "Démarrer ou arrêter la saisie vocale",
     "types": {
       "task": "Tâche",
       "research": "Recherche",
       "code": "Code source",
       "analysis": "Analyse",
-      "navigate": "Navigation"
+      "navigate": "Navigation",
+      "voice": "Voix"
     },
     "hints": {
       "navigate": "naviguer",

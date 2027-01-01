@@ -4,6 +4,7 @@ import { type Ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useChatStore } from '@/stores/useChatStore'
 import { useCommandPaletteHotkey, useKeyboardShortcut } from '@/composables/useKeyboard'
+import { pressVoiceControl, swallowSpaceRelease, voiceControl } from '@/composables/voiceShortcut'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('useGlobalShortcuts')
@@ -21,6 +22,7 @@ export interface GlobalShortcutsOptions {
  *   Ctrl/Cmd+N  — new chat (navigates to /chat)
  *   Ctrl/Cmd+Shift+O — new chat, also from inside the composer
  *   Ctrl/Cmd+1–9 — switch to nth conversation in the chat store
+ *   Ctrl/Cmd+Shift+Space — start or stop voice input, as the microphone button on screen does
  *   Escape      — handled per-component; this composable does not capture it globally
  *
  * Call once from App.vue inside a component setup context.
@@ -78,6 +80,17 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
   useKeyboardShortcut('meta+n', newChat, { preventDefault: true })
   useKeyboardShortcut('ctrl+shift+o', newChat, { preventDefault: true, allowInInput: true })
   useKeyboardShortcut('meta+shift+o', newChat, { preventDefault: true, allowInInput: true })
+
+  // Ctrl/Cmd+Shift+Space — voice input (#20100). A held key acts once; without a microphone button that can be
+  // reached the keys are left alone.
+  const voiceInput = (event: KeyboardEvent): void => {
+    if (event.repeat) return
+    swallowSpaceRelease()
+    pressVoiceControl()
+  }
+  const voiceKeys = { preventDefault: true, allowInInput: true, condition: () => voiceControl() !== null }
+  useKeyboardShortcut('ctrl+shift+ ', voiceInput, voiceKeys)
+  useKeyboardShortcut('meta+shift+ ', voiceInput, voiceKeys)
 
   // Ctrl/Cmd+1–9 — switch to numbered conversation
   for (let i = 1; i <= 9; i++) {

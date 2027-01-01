@@ -6,10 +6,11 @@
   BaseButton inside a BaseTooltip. `label` is both the accessible name and the tooltip, so an
   icon-only control can never ship without either. `pressed` is a toggle (aria-pressed, styled by
   the kit); `expanded` + `controls` name a disclosure panel. `adv` hides it in Minimal mode.
+  `tip` replaces the tooltip's text, and `shortcut` names the keys that press the button.
   Emits `el` with the button element (and null on unmount) for focus return after a panel closes.
 -->
 <template>
-  <BaseTooltip :text="label" :placement="placement" :class="{ adv }">
+  <BaseTooltip :text="tip ?? label" :placement="placement" :class="{ adv }">
     <template #default="{ describedby }">
       <BaseButton
         ref="button"
@@ -21,6 +22,7 @@
         :aria-pressed="pressed"
         :aria-expanded="expanded"
         :aria-controls="controls"
+        :aria-keyshortcuts="shortcut"
         :disabled="disabled"
         @click="emit('click')"
       >
@@ -41,6 +43,8 @@ import Icon, { type IconName } from '@/components/ui/Icon.vue'
 withDefaults(
   defineProps<{
     label: string
+    tip?: string
+    shortcut?: string
     icon: IconName
     iconClass?: string
     pressed?: boolean
@@ -51,7 +55,7 @@ withDefaults(
     placement?: TooltipPlacement
     disabled?: boolean
   }>(),
-  { iconClass: undefined, pressed: undefined, expanded: undefined, controls: undefined, adv: false, placement: 'bottom', disabled: false },
+  { tip: undefined, shortcut: undefined, iconClass: undefined, pressed: undefined, expanded: undefined, controls: undefined, adv: false, placement: 'bottom', disabled: false },
 )
 const emit = defineEmits<{ click: []; el: [element: HTMLElement | null] }>()
 

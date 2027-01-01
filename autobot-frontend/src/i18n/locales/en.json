@@ -420,6 +420,7 @@
       "analyzeImage": "Analyze image",
       "managePresets": "Manage slash command presets",
       "voiceInput": "Voice input",
+      "voiceInputTip": "Voice input · Ctrl ⇧ Space",
       "addEmoji": "Add emoji",
       "sending": "Sending...",
       "sendMessage": "Send message",
@@ -9312,12 +9313,14 @@
     "newAnalysis": "New Analysis",
     "newAnalysisDesc": "Start an analysis session",
     "openPage": "Open {page}",
+    "voiceInputDesc": "Start or stop voice input",
     "types": {
       "task": "Task",
       "research": "Research",
       "code": "Code",
       "analysis": "Analysis",
-      "navigate": "Page"
+      "navigate": "Page",
+      "voice": "Voice"
     },
     "hints": {
       "navigate": "navigate",

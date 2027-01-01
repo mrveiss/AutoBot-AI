@@ -12,6 +12,8 @@
     <ChatHeaderIconButton
       placement="top"
       :label="$t('chat.input.voiceInput')"
+      :tip="$t('chat.input.voiceInputTip')"
+      :shortcut="VOICE_SHORTCUT_ARIA"
       :icon="voiceRecording ? 'stop' : 'microphone'"
       :pressed="voiceRecording"
       :disabled="disabled && !voiceRecording"
@@ -54,6 +56,7 @@ import type { MenuItem } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import ChatHeaderIconButton from './ChatHeaderIconButton.vue'
 import McpPromptPicker from './McpPromptPicker.vue'
+import { VOICE_SHORTCUT_ARIA } from '@/composables/voiceShortcut'
 import type { QuickAction } from '@/composables/chat/useComposerQuickActions'
 
 const props = defineProps<{

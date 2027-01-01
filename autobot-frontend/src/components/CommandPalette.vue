@@ -110,6 +110,7 @@ import { useChatStore } from '@/stores/useChatStore'
 import { useUserStore } from '@/stores/useUserStore'
 import { paletteNavItems } from '@/config/navItems'
 import { createLogger } from '@/utils/debugUtils'
+import { pressVoiceControl, voiceControl } from '@/composables/voiceShortcut'
 
 const logger = createLogger('CommandPalette')
 const { t } = useI18n()
@@ -125,7 +126,7 @@ interface Command {
   keywords?: string
 }
 
-type CommandType = 'task' | 'research' | 'code' | 'analysis' | 'navigate'
+type CommandType = 'task' | 'research' | 'code' | 'analysis' | 'navigate' | 'voice'
 
 const isOpen = ref(false)
 const searchQuery = ref('')
@@ -186,14 +187,29 @@ const agentCommands = computed<Command[]>(() => [
   }
 ])
 
-const commands = computed<Command[]>(() => [...agentCommands.value, ...navCommands.value])
+// Listed with its keys where the page has a microphone button, looked up each time the palette opens (#20100)
+const voiceCommands = computed<Command[]>(() =>
+  isOpen.value && voiceControl()
+    ? [{
+        id: 'voice-input',
+        label: t('chat.input.voiceInput'),
+        description: t('commands.voiceInputDesc'),
+        type: 'voice',
+        action: pressVoiceControl,
+        shortcut: 'Cmd+Shift+Space'
+      }]
+    : []
+)
+
+const commands = computed<Command[]>(() => [...voiceCommands.value, ...agentCommands.value, ...navCommands.value])
 
 const TYPE_LABEL_KEYS: Record<CommandType, string> = {
   task: 'commands.types.task',
   research: 'commands.types.research',
   code: 'commands.types.code',
   analysis: 'commands.types.analysis',
-  navigate: 'commands.types.navigate'
+  navigate: 'commands.types.navigate',
+  voice: 'commands.types.voice'
 }
 const typeLabel = (type: CommandType): string => t(TYPE_LABEL_KEYS[type])
 

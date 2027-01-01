@@ -793,7 +793,9 @@
       "fileTooLarge": "فائل \"{name}\" بہت بڑی ہے (زیادہ سے زیادہ {max})",
       "voiceUnsupported": "صوتی ان پٹ کے لیے Chrome، Edge یا Safari 15+ درکار ہے۔ اس براؤزر میں ٹرانسکرپشن دستیاب نہیں ہے۔",
       "micDenied": "مائیکروفون تک رسائی مسترد کر دی گئی۔ براہ کرم براؤزر کی ترتیبات میں مائیکروفون تک رسائی کی اجازت دیں۔",
-      "stopFinishing": "پہلے سے شروع ہو چکی ایک کارروائی ابھی مکمل ہو رہی ہے۔"
+      "stopFinishing": "پہلے سے شروع ہو چکی ایک کارروائی ابھی مکمل ہو رہی ہے۔",
+      "voiceInput": "صوتی ان پٹ",
+      "voiceInputTip": "صوتی ان پٹ · Ctrl ⇧ اسپیس"
     },
     "message": {
       "fallback": {
@@ -1145,12 +1147,14 @@
   "knowledge.webResearch.banner.unavailable": "ویب ریسرچ دستیاب نہیں: براؤزر (Playwright) اسٹارٹ اپ پر شروع نہیں ہو سکا۔ بیک اینڈ لاگز دیکھیں اور AutoBot دوبارہ شروع کریں۔",
   "commands": {
     "openPage": "{page} کھولیں",
+    "voiceInputDesc": "صوتی ان پٹ شروع یا بند کریں",
     "types": {
       "task": "کام",
       "research": "تحقیق",
       "code": "کوڈ",
       "analysis": "تجزیہ",
-      "navigate": "صفحہ"
+      "navigate": "صفحہ",
+      "voice": "آواز"
     },
     "hints": {
       "navigate": "نیویگیٹ",

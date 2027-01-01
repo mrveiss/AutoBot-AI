@@ -793,7 +793,9 @@
       "fileTooLarge": "فایل «{name}» بیش از حد بزرگ است (حداکثر {max})",
       "voiceUnsupported": "ورودی صوتی به Chrome، Edge یا Safari 15+ نیاز دارد. رونویسی در این مرورگر در دسترس نیست.",
       "micDenied": "دسترسی به میکروفون رد شد. لطفاً در تنظیمات مرورگر اجازه دسترسی به میکروفون را بدهید.",
-      "stopFinishing": "اقدامی که از قبل آغاز شده بود هنوز در حال تمام شدن است."
+      "stopFinishing": "اقدامی که از قبل آغاز شده بود هنوز در حال تمام شدن است.",
+      "voiceInput": "ورودی صوتی",
+      "voiceInputTip": "ورودی صوتی · Ctrl ⇧ فاصله"
     },
     "message": {
       "fallback": {
@@ -1146,12 +1148,14 @@
   "knowledge.webResearch.banner.unavailable": "پژوهش وب در دسترس نیست: مرورگر (Playwright) هنگام راه‌اندازی مقداردهی نشد. گزارش‌های بک‌اند را بررسی و AutoBot را دوباره راه‌اندازی کنید.",
   "commands": {
     "openPage": "باز کردن {page}",
+    "voiceInputDesc": "شروع یا توقف ورودی صوتی",
     "types": {
       "task": "وظیفه",
       "research": "پژوهش",
       "code": "کد",
       "analysis": "تحلیل",
-      "navigate": "صفحه"
+      "navigate": "صفحه",
+      "voice": "صدا"
     },
     "hints": {
       "navigate": "پیمایش",

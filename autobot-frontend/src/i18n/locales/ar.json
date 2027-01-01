@@ -165,6 +165,7 @@
       },
       "attachFile": "إرفاق ملف",
       "voiceInput": "الإدخال الصوتي",
+      "voiceInputTip": "الإدخال الصوتي · Ctrl ⇧ مسافة",
       "sending": "جارٍ الإرسال...",
       "sendMessage": "إرسال رسالة",
       "enterMessage": "أدخل رسالتك...",
@@ -1911,12 +1912,14 @@
   },
   "commands": {
     "openPage": "فتح {page}",
+    "voiceInputDesc": "بدء الإدخال الصوتي أو إيقافه",
     "types": {
       "task": "مهمة",
       "research": "بحث",
       "code": "كود",
       "analysis": "تحليل",
-      "navigate": "صفحة"
+      "navigate": "صفحة",
+      "voice": "صوت"
     },
     "hints": {
       "navigate": "تنقل",

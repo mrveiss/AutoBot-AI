@@ -20,6 +20,8 @@
         :class="`voice-mic__btn--${state}`"
         :disabled="state === 'processing'"
         :aria-label="label"
+        :aria-keyshortcuts="VOICE_SHORTCUT_ARIA"
+        data-voice-conversation
         data-testid="voice-mic"
         @click="emit('click')"
       >
@@ -32,6 +34,7 @@
 
 <script setup lang="ts">
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
+import { VOICE_SHORTCUT_ARIA } from '@/composables/voiceShortcut'
 import type { ConversationState } from '@/composables/useVoiceConversation'
 
 defineProps<{ state: ConversationState; icon: IconName; label: string; hint: string }>()
