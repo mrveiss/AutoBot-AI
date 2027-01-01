@@ -60,18 +60,26 @@ _NOT_PROVIDERS = {
     "transformers": "has no registered provider in this system",
 }
 
-#: Every provider and package name this process may repeat from an exception: ours, never only a caller's.
-_KNOWN_NAMES = {"ollama", "lmstudio", "npu_pool", *_RENAMED, *_REGISTERED_BY, *_NOT_PROVIDERS}
+#: The names this base holds itself. Those of ``status_enums.LLMProvider`` are listed, not imported.
+_OUR_NAMES = frozenset(
+    ("ollama", "lmstudio", "npu_pool", "mock", "ai_stack", "process", "layer_inference", "google")
+    + (*_RENAMED, *_REGISTERED_BY, *_NOT_PROVIDERS)
+)
+
+#: Every provider and package name this process may repeat from an exception, ours and never only a caller's,
+#: each to the copy held here. Looked up and never iterated: another thread may be adding one.
+_KNOWN_NAMES = {name: name for name in _OUR_NAMES}
 
 
 def note_known_name(name: str) -> None:
     """Record *name*, a provider or package this process registered."""
-    _KNOWN_NAMES.add(name)
+    _KNOWN_NAMES.setdefault(name, name)
 
 
 def _own_name(name: str) -> str:
     """This module's copy of *name*, or words for it when nothing here knows it."""
-    return next((shown_name(known) for known in _KNOWN_NAMES if known == name), "the named provider")
+    known = _KNOWN_NAMES.get(name)
+    return "the named provider" if known is None else shown_name(known)
 
 
 class RefusalCause(Enum):

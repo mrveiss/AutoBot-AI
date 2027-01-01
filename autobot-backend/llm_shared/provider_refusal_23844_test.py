@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -14,10 +15,12 @@ import pytest
 
 from agents.failsafe_models import failsafe_call
 from api.chat_compare import _parse_provider_model, _resolve_provider, _split_unknown
-from autobot_shared.llm_provider_names import ProviderRefused, raised_refusal, shown_refusal
+from autobot_shared import llm_provider_names
+from autobot_shared.llm_provider_names import ProviderRefusal, ProviderRefused, raised_refusal, shown_refusal
 from autobot_shared.plugin_attribution import registering_for_plugin
 from autobot_shared.plugin_sdk.base import PluginRegistry, PluginStatus
 from autobot_shared.plugin_sdk.lifecycle import reverse_registrations
+from autobot_shared.status_enums import LLMProvider
 from llm_shared.fallback_chain import FallbackChain, FallbackChainManager
 from llm_shared.model_fallback_coordinator import ModelFallbackCoordinator, _FallbackRun
 from llm_shared.models import LLMRequest
@@ -70,11 +73,16 @@ async def test_the_refusal_holds_after_a_restart_that_forgot_the_package(monkeyp
         before.register(_Provider("theirs"))
     assert await _chosen(before, provider_name="theirs") == "theirs"
     reverse_registrations("restart-pkg")
+    # a new process knows only the names this base holds
+    fresh = {name: name for name in llm_provider_names._OUR_NAMES}
+    monkeypatch.setattr(llm_provider_names, "_KNOWN_NAMES", fresh)
 
     after = _registry()
 
     assert await _chosen(after, provider_name="theirs") is None
     assert "'theirs' is not a registered provider" in after.refusal_for("theirs")
+    raised = raised_refusal(stream_failure(after.refusal_for("theirs")))
+    assert "the named provider is not a registered provider" in raised and "theirs" not in raised
 
 
 @pytest.mark.asyncio
@@ -117,6 +125,14 @@ def test_a_shipped_chain_skips_a_hop_that_is_not_registered_and_an_operator_chai
 
     assert chains.get_next_fallback("shipped") == ("b", "ollama")
     assert chains.get_next_fallback("written") == ("c", "openai")
+
+
+def test_a_fallback_manager_built_without_reachability_skips_no_hop() -> None:
+    chains = FallbackChainManager.__new__(FallbackChainManager)
+    chains._chains = {}
+    chains.register_chain(FallbackChain("shipped", ["a"], "openai", ["openai"]))
+
+    assert chains.get_next_fallback("shipped") == ("a", "openai")
 
 
 @pytest.mark.asyncio
@@ -230,12 +246,19 @@ def test_a_raised_refusal_repeats_only_names_this_process_knows() -> None:
     registry = _registry()
     known = raised_refusal(stream_failure(registry.refusal_for("openai")))
     assert known == registry.refusal_for("openai")
-    assert copy.deepcopy(registry.refusal_for("openai")) == known
+    original = registry.refusal_for("openai")
+    copied = copy.deepcopy(original)
+    assert type(copied) is ProviderRefusal and copied == known
+    assert copied.facts == original.facts
 
     unknown = raised_refusal(stream_failure(registry.refusal_for("planted-name")))
 
     assert "planted-name" not in unknown
     assert "the named provider is not a registered provider" in unknown and "one of: " in unknown
+
+
+def test_every_provider_name_of_the_enum_is_one_of_ours() -> None:
+    assert {provider.value for provider in LLMProvider} <= llm_provider_names._OUR_NAMES
 
 
 def test_ollama_that_is_not_registered_names_no_setting() -> None:
@@ -263,3 +286,12 @@ def test_a_qualified_spec_of_a_provider_nothing_registers_is_refused_not_read_as
     assert asked == ["ollama/llama3", "llama3:8b"]
     assert len(errors) == 1 and "mine/model" in errors[0] and "not a registered provider" in errors[0]
     assert unqualified == specs and none == []
+
+
+def test_a_streamed_compare_refusal_does_not_repeat_a_name_the_server_does_not_know() -> None:
+    with patch("llm_shared.get_provider_registry", return_value=_registry("ollama")):
+        _, errors = _split_unknown(["planted-caller-name/model"], True)
+
+    reason = json.loads(errors[0].removeprefix("data: "))["error"]
+    assert "planted-caller-name" not in reason
+    assert "the named provider is not a registered provider" in reason
