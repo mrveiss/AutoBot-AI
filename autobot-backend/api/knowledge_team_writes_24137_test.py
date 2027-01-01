@@ -28,6 +28,7 @@ from knowledge.facts import FactsMixin
 from knowledge.organization_write import organization_checked_writes
 from knowledge.retrieval_invalidation import invalidates_retrieval_caches
 from knowledge.write_scope import KbWriteDenied, caller_write_scope
+from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
 from tests.helpers._storing_kb import StoringFakeKB
 
 _ORG, _OTHER_ORG, _TEAM, _OTHER_TEAM = (str(uuid.UUID(int=n)) for n in range(1, 5))

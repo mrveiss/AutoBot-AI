@@ -22,7 +22,9 @@ from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERS
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
+from knowledge.fact_claim import FactNotWritten, fact_claim, refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 
 if TYPE_CHECKING:
     import redis
@@ -214,14 +216,20 @@ class VersioningMixin:
         # "content" again right after this returns, to record the revert itself
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
-        await asyncio.to_thread(
-            self.redis_client.hset,
-            fact_key,
-            mapping={
-                "content": target_version["content"],
-                "metadata": json.dumps(target_version.get("metadata", {})),
-            },
-        )
+        async with fact_claim(fact_id):
+            stored = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
+            # A revert restores text, not permissions (#24316)
+            current, reverted = json.loads(stored or "{}"), dict(target_version.get("metadata") or {})
+            for key in OWNERSHIP_KEYS + OWNER_KEYS:
+                reverted.pop(key, None)
+                if key in current:
+                    reverted[key] = current[key]
+            target_version["metadata"] = reverted  # revert_to_version records this as the new version
+            await asyncio.to_thread(
+                self.redis_client.hset,
+                fact_key,
+                mapping={"content": target_version["content"], "metadata": json.dumps(reverted)},
+            )
         return True
 
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:
@@ -255,6 +263,8 @@ class VersioningMixin:
                 "message": f"Successfully reverted to version {version}",
             }
 
+        except FactNotWritten as refused:
+            return {**refusal(refused), "fact_id": fact_id}
         except Exception as e:
             logger.error("Failed to revert %s to version %d: %s", fact_id, version, e)
             return {"status": "error", "message": "Versioning operation failed"}

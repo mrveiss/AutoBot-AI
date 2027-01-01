@@ -40,6 +40,7 @@ from knowledge.search_filters import (
 )
 from services.orphan_repair_types import KnowledgeFactRepairer
 from services.rag_visibility import cache_scope, resolve_reader
+from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
 
 _ORG = "11111111-1111-1111-1111-111111111111"
 _TEAM = "77777777-7777-7777-7777-777777777777"
@@ -85,8 +86,10 @@ class _SharingKnowledge(_Knowledge):
 
     async def update_fact(self, fact_id, metadata):
         old = self.get_fact(fact_id)["metadata"]
-        await reindex_ownership(self.ownership_manager, fact_id, old, metadata)
-        self.write(fact_id, json.dumps(metadata))
+        merged = dict(old)
+        merge_update_metadata(merged, metadata)  # a merge, as update_fact does (#22348)
+        await reindex_ownership(self.ownership_manager, fact_id, old, merged)
+        self.write(fact_id, json.dumps(merged))
         return {"status": "success"}
 
     def hit(self, fact_id):

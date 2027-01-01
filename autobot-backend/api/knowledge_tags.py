@@ -31,6 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from starlette.requests import Request
 
 from api.knowledge_error_mapping import raise_fact_error as _raise_fact_error
+from api.knowledge_error_mapping import raise_if_refused
 from api.knowledge_error_mapping import raise_named_resource_error as _raise_kb_error
 from api.schemas_knowledge import (
     _LOWERCASE_TAG_RE,
@@ -84,9 +85,7 @@ async def add_tags_to_fact(
     req: Request = None,
 ):
     """
-    Add tags to a knowledge base fact.
-
-    Issue #744: Requires admin authentication.
+    Add tags to a knowledge base fact (admin only, #744).
 
     Parameters:
     - fact_id: UUID of the fact
@@ -113,14 +112,15 @@ async def add_tags_to_fact(
 
     # Call add_tags method
     result = await kb.add_tags_to_fact(fact_id=fact_id, tags=request.tags)
+    raise_if_refused(result)
 
-    if result.get("success"):
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,
-            "tags": result.get("tags", []),
-            "added_count": result.get("added_count", 0),
-            "message": result.get("message", "Tags added successfully"),
+            "tags": result["tags"],
+            "added_count": len(result["tags_added"]),
+            "message": "Tags added successfully",
         }
     else:
         _raise_fact_error(result.get("message", "Unknown error"))
@@ -139,9 +139,7 @@ async def remove_tags_from_fact(
     req: Request = None,
 ):
     """
-    Remove tags from a knowledge base fact.
-
-    Issue #744: Requires admin authentication.
+    Remove tags from a knowledge base fact (admin only, #744).
 
     Parameters:
     - fact_id: UUID of the fact
@@ -168,14 +166,15 @@ async def remove_tags_from_fact(
 
     # Call remove_tags method
     result = await kb.remove_tags_from_fact(fact_id=fact_id, tags=request.tags)
+    raise_if_refused(result)
 
-    if result.get("success"):
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,
-            "tags": result.get("tags", []),
-            "removed_count": result.get("removed_count", 0),
-            "message": result.get("message", "Tags removed successfully"),
+            "tags": result["tags"],
+            "removed_count": len(result["tags_removed"]),
+            "message": "Tags removed successfully",
         }
     else:
         _raise_fact_error(result.get("message", "Unknown error"))
@@ -217,11 +216,11 @@ async def get_fact_tags(
 
     result = await kb.get_fact_tags(fact_id=fact_id)
 
-    if result.get("success"):
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,
-            "tags": result.get("tags", []),
+            "tags": result["tags"],
         }
     else:
         _raise_fact_error(result.get("message", "Unknown error"))
@@ -273,10 +272,13 @@ async def search_facts_by_tags(
         category=request.category,
     )
 
+    if result.get("status") != "success":
+        raise HTTPException(status_code=500, detail="Failed to search by tags")
+
     return {
         "status": "success",
-        "facts": result.get("facts", []),
-        "total_count": result.get("total_count", 0),
+        "facts": result["facts"],
+        "total_count": result["total_count"],
         "tags_searched": request.tags,
         "match_all": request.match_all,
         "limit": request.limit,
@@ -301,13 +303,11 @@ async def list_all_tags(
 
     Issue #744: Requires admin authentication.
 
-    Parameters:
-    - limit: Maximum number of tags to return (default: 100)
-    - prefix: Optional prefix filter (e.g., 'sec' returns 'security', 'secret', etc.)
+    Parameters: limit (default 100); prefix (e.g. 'sec' matches 'security' and 'secret').
 
     Returns:
     - tags: List of unique tags with usage counts
-    - total_count: Total number of unique tags
+    - total_count: Number of all tags matching the prefix
     """
     # Get knowledge base instance
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
@@ -327,6 +327,8 @@ async def list_all_tags(
             )
 
     result = await kb.list_all_tags(limit=limit, prefix=prefix)
+    if result.get("status") != "success":
+        raise HTTPException(status_code=500, detail="Failed to list tags")
 
     return {
         "status": "success",
@@ -405,8 +407,7 @@ async def rename_tag(
     """
     Rename a tag globally across all facts.
 
-    Issue #409: Tag management CRUD operations.
-    Issue #744: Requires admin authentication.
+    Tag management (#409), admin only (#744).
 
     Parameters:
     - tag_name: Current name of the tag (path parameter)
@@ -440,7 +441,7 @@ async def rename_tag(
 
     if result.get("success"):
         return {
-            "status": "success",
+            "status": result.get("status", "success"),
             "old_tag": result.get("old_tag", tag_name),
             "new_tag": result.get("new_tag", request.new_tag),
             "affected_count": result.get("affected_count", 0),
@@ -464,8 +465,7 @@ async def delete_tag_globally(
     """
     Delete a tag from all facts globally.
 
-    Issue #409: Tag management CRUD operations.
-    Issue #744: Requires admin authentication.
+    Tag management (#409), admin only (#744).
 
     Parameters:
     - tag_name: Name of the tag to delete
@@ -497,7 +497,7 @@ async def delete_tag_globally(
 
     if result.get("success"):
         return {
-            "status": "success",
+            "status": result.get("status", "success"),
             "tag": result.get("tag", tag_name),
             "affected_count": result.get("affected_count", 0),
             "message": result.get("message", "Tag deleted successfully"),
@@ -520,8 +520,7 @@ async def merge_tags(
     """
     Merge multiple source tags into a single target tag.
 
-    Issue #409: Tag management CRUD operations.
-    Issue #744: Requires admin authentication.
+    Tag management (#409), admin only (#744).
 
     All facts with any of the source tags will have those tags replaced
     with the target tag. Source tags are deleted after merge.
@@ -553,7 +552,7 @@ async def merge_tags(
 
     if result.get("success"):
         return {
-            "status": "success",
+            "status": result.get("status", "success"),
             "source_tags": result.get("source_tags", request.source_tags),
             "target_tag": result.get("target_tag", request.target_tag),
             "affected_count": result.get("affected_count", 0),

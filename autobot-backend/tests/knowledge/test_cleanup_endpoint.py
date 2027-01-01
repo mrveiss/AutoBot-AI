@@ -65,7 +65,7 @@ class _FakeKB(BulkOperationsMixin):
     async def _scan_redis_keys_async(self, pattern: str) -> list[str]:
         return [f["key"] for f in self._facts]
 
-    async def list_all_tags(self) -> dict:
+    async def list_all_tags(self, prefix: str | None = None, limit: int | None = None) -> dict:
         return {"status": "success", "tags": list(self._tags)}
 
     async def delete_tag_globally(self, tag: str) -> dict:

@@ -111,11 +111,13 @@ async def _preserve_single_fact(
             if fact_session != session_id:
                 return {"status": "error", "fact_id": fact_id, "error": "wrong_session"}
 
-            metadata = fact.get("metadata", {})
-            metadata["important"] = preserve
-            metadata["preserve"] = preserve
-            metadata["preserved_at"] = preserve_time
-            metadata["preserved_from_deletion"] = True
+            # A write changes only the fields it names (#24316)
+            metadata = {
+                "important": preserve,
+                "preserve": preserve,
+                "preserved_at": preserve_time,
+                "preserved_from_deletion": True,
+            }
 
             result = await knowledge_base.update_fact(fact_id=fact_id, metadata=metadata)
             if result.get("status") == "success":  # #16670: a failed update is a (truthy) dict too
@@ -166,7 +168,7 @@ async def _preserve_readable(knowledge_base, session_id: str, body, current_user
     marked = await asyncio.gather(
         *[
             _preserve_single_fact(knowledge_base, fid, session_id, body.preserve, preserve_time, semaphore)
-            for fid in body.fact_ids
+            for fid in dict.fromkeys(body.fact_ids)  # one named twice would refuse itself
             if fid in readable
         ],
         return_exceptions=True,

@@ -1161,6 +1161,7 @@ class BulkOperationsMixin:
         """Update category for multiple facts using parallel processing (Issue #398: refactored)."""
         try:
             semaphore = asyncio.Semaphore(50)
+            fact_ids = list(dict.fromkeys(fact_ids))  # a fact named twice would refuse itself
 
             async def bounded_update(fact_id: str) -> Dict[str, Any]:
                 async with semaphore:
@@ -1228,6 +1229,8 @@ class BulkOperationsMixin:
     async def _find_orphaned_tags(self) -> list[str]:
         """Return names of tags that have zero associated facts."""
         result = await self.list_all_tags()
+        if result.get("status") != "success":  # a failed read is not "no orphaned tags" (#24297)
+            raise RuntimeError("Tag listing failed")
         return [t["tag"] for t in result.get("tags", []) if t.get("fact_count", 1) == 0]
 
     async def cleanup(
@@ -1241,7 +1244,6 @@ class BulkOperationsMixin:
         verify_integrity: bool = True,
     ) -> Dict[str, Any]:
         """Clean up the knowledge base.
-
         Implements the full semantics expected by ``POST /knowledge-maintenance/cleanup``
         (#10750 E1): removes empty-content facts, orphaned tags, and repairs malformed
         metadata JSON.  When ``dry_run=True`` only counts issues without mutating data.
@@ -1251,8 +1253,7 @@ class BulkOperationsMixin:
             remove_orphaned_tags: Delete tag index keys that reference no facts.
             fix_metadata: Reset malformed (non-JSON) metadata fields to ``{}``.
             dry_run: Report counts only — do not apply any fixes.
-            remove_orphaned_vectors: Legacy kwarg, accepted but unused.
-            verify_integrity: Legacy kwarg, accepted but unused.
+            remove_orphaned_vectors, verify_integrity: Legacy kwargs, accepted but unused.
 
         Returns:
             Dict matching ``CleanupKnowledgeBaseResponse`` shape.
@@ -1339,7 +1340,7 @@ class BulkOperationsMixin:
         """Verify stats consistency - implemented in stats mixin"""
         raise NotImplementedError("Should be implemented in composed class")
 
-    async def list_all_tags(self) -> Dict[str, Any]:
+    async def list_all_tags(self, prefix: str | None = None, limit: int | None = None) -> Dict[str, Any]:
         """List all tags with fact counts — implemented in TagsMixin."""
         raise NotImplementedError("Should be implemented in composed class")
 

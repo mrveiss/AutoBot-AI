@@ -27,6 +27,7 @@ from knowledge.write_scope import (
 from knowledge_base import KnowledgeBase
 from llm_shared.run_credentials import llm_principal_scope
 from task_handlers.executor import TaskExecutor
+from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
 from tests.helpers._fake_kb import FactsFakeKB
 from tools.tool_registry import ToolRegistry
 

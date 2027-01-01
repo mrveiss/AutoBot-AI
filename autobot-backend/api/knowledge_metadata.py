@@ -17,6 +17,7 @@ Endpoints:
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.knowledge_error_mapping import raise_if_refused
 from api.schemas_knowledge import (
     CompareVersionsRequest,
     CreateMetadataTemplateRequest,
@@ -425,6 +426,7 @@ async def revert_to_version(fact_id: str, request: RevertToVersionRequest):
         )
 
         if result.get("status") != "success":
+            raise_if_refused(result)
             raise HTTPException(
                 status_code=400,
                 detail=result.get("message", "Failed to revert"),

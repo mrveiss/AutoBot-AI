@@ -18,6 +18,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from testkit.fake_claim_store import claim_store  # noqa: F401 -- autouse
+
 
 def _collab_kb(stored_metadata: dict, write_status: str = "success"):
     kb = MagicMock()

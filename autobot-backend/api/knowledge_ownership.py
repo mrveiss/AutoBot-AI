@@ -11,6 +11,8 @@ Issue #688: User ownership model for chat-derived knowledge
 """
 
 import asyncio
+import functools
+from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -24,6 +26,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.api_routing.deprecated_redirects import add_deprecated_redirects
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from knowledge.fact_claim import LIST_KEYS, share_write
 from knowledge.search_filters import can_read_fact, fact_not_found, object_metadata
 from knowledge_factory import get_or_create_knowledge_base
 
@@ -108,6 +111,19 @@ async def _get_fact_with_ownership(kb, fact_id: str, user_id: str):
     return fact
 
 
+async def _owned_metadata(kb, fact_id: str, user_id: str) -> Dict:
+    """The stored metadata of a fact whose visibility the caller may change: its owner's, or an unowned one."""
+    fact = await _get_fact_with_ownership(kb, fact_id, user_id)
+    metadata = fact["metadata"]  # normalised once by _get_fact_with_ownership (#18220)
+    owner_id = metadata.get("owner_id")
+    if owner_id and owner_id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the owner can change visibility",
+        )
+    return metadata
+
+
 @router.put("/facts/{fact_id}/visibility", response_model=KnowledgeUpdateVisibilityResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -137,28 +153,19 @@ async def update_fact_visibility(
 
     kb = await get_or_create_knowledge_base()
 
-    # Get fact and verify ownership
-    fact = await _get_fact_with_ownership(kb, fact_id, user_id)
+    authorize = functools.partial(_owned_metadata, kb, fact_id, user_id)
+    async with share_write(fact_id, authorize) as metadata:
+        # Update visibility in metadata, without the lists the previous one did not put in force (#24137)
+        await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)
+        changed = {key: metadata[key] for key in LIST_KEYS if key in metadata}
+        changed["visibility"] = request_body.visibility
 
-    # Only owner can change visibility
-    metadata = fact["metadata"]  # normalised once by _get_fact_with_ownership (#18220)
-    owner_id = metadata.get("owner_id")
-    if owner_id and owner_id != user_id:
-        raise HTTPException(
-            status_code=403,
-            detail="Only the owner can change visibility",
-        )
-
-    # Update visibility in metadata, without the lists the previous one did not put in force (#24137)
-    await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)
-    metadata["visibility"] = request_body.visibility
-
-    # Save updated metadata; update_fact also moves the fact between the ownership indexes (#16663)
-    result = await kb.update_fact(fact_id=fact_id, metadata=metadata)
-    if result.get("status") != "success":
-        # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
-        detail = result["message"] if result.get("search_stale") else "Failed to update visibility"
-        raise HTTPException(status_code=500, detail=detail)
+        # update_fact also moves the fact between the ownership indexes (#16663)
+        result = await kb.update_fact(fact_id=fact_id, metadata=changed)
+        if result.get("status") != "success":
+            # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
+            detail = result["message"] if result.get("search_stale") else "Failed to update visibility"
+            raise HTTPException(status_code=500, detail=detail)
 
     return {
         "success": True,
