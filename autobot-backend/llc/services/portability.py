@@ -90,8 +90,8 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
         company_data = await self._export_company(cid)
         agents_data = await self._export_agents(cid, secret_map)
         goals_data = await self._export_goals(cid)
-        routines_data = await self._export_routines(cid)
-        projects_data, portfolios_data = await self._export_projects_portfolios(cid)
+        routines_data = await self._export_routines(cid, secret_map)
+        projects_data, portfolios_data = await self._export_projects_portfolios(cid, secret_map)
         seed_items = await self._export_seed_items(cid)
 
         payload = {
@@ -122,8 +122,8 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
         company_data = await self._export_company(cid)
         agents_data = await self._export_agents(cid, secret_map)
         goals_data = await self._export_goals(cid)
-        routines_data = await self._export_routines(cid)
-        projects_data, portfolios_data = await self._export_projects_portfolios(cid)
+        routines_data = await self._export_routines(cid, secret_map)
+        projects_data, portfolios_data = await self._export_projects_portfolios(cid, secret_map)
         all_items = await self._export_all_work_items(cid)
         sprints_data = await self._export_sprints(cid)
         kb_collections = await self._list_kb_collections(cid)
