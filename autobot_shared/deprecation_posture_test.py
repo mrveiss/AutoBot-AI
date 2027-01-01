@@ -124,13 +124,23 @@ def _sources_under(packages):
                 yield path
 
 
-def test_no_module_calls_the_deprecated_asyncio_iscoroutinefunction():
+def _files_using_asyncio_iscoroutinefunction(paths):
     needle = "asyncio.is" + "coroutinefunction"
-    offenders = [
-        str(p.relative_to(ROOT))
-        for p in _sources_under(_PATHS_FOR_ASYNCIO_CHECK)
-        if needle in p.read_text(encoding="utf-8")
-    ]
+    return [p for p in paths if needle in p.read_text(encoding="utf-8")]
+
+
+def test_the_asyncio_check_reports_the_deprecated_call_and_accepts_inspects(tmp_path):
+    """The contrast row (#19439): without it, a check that finds nothing would pass as well."""
+    deprecated, current = tmp_path / "deprecated.py", tmp_path / "current.py"
+    deprecated.write_text("import asyncio\nasyncio.is" + "coroutinefunction(print)\n", encoding="utf-8")
+    current.write_text("import inspect\ninspect.iscoroutinefunction(print)\n", encoding="utf-8")
+
+    assert _files_using_asyncio_iscoroutinefunction([deprecated, current]) == [deprecated]
+
+
+def test_no_module_calls_the_deprecated_asyncio_iscoroutinefunction():
+    found = _files_using_asyncio_iscoroutinefunction(_sources_under(_PATHS_FOR_ASYNCIO_CHECK))
+    offenders = [str(p.relative_to(ROOT)) for p in found]
     assert not offenders, offenders
 
 

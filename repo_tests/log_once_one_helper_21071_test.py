@@ -74,7 +74,6 @@ _OTHER_CONCEPT = {
 #: these are deprecation / runtime warnings for the interpreter's filter, not logger lines, so not copies.
 _WARNINGS_WARN = {
     "autobot-backend/metrics/workflow_metrics.py": "import-time DeprecationWarning (module body runs once)",
-    "autobot-backend/orchestration/orchestrator_legacy_api.py": "DeprecationWarning for a deprecated method",
     "autobot-backend/skills/manifest_parser.py": "DeprecationWarning for a manifest missing 'kind'",
     "autobot_shared/network_constants.py": "DeprecationWarning for a deprecated config pattern",
     "autobot_shared/paths.py": "RuntimeWarning at fallback cache-dir resolution (memoised caller)",

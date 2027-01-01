@@ -286,7 +286,9 @@ async def test_a_web_address_counts_as_read_only_when_its_pages_are_stored() -> 
         return made, made._crawl_seed
 
     first, _ = _crawler(broken=urls[0])
-    assert (await first.sync()).status == "partial"
+    result = await first.sync()
+    assert result.status == "partial"
+    assert result.started_at <= result.completed_at <= datetime.now(timezone.utc)  # aware, as the other connectors
     second, crawled = _crawler(broken="")
     assert (await second.sync()).status == "success"
     assert [call.args[0] for call in crawled.call_args_list] == [urls[0]]

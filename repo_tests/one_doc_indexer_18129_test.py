@@ -109,7 +109,7 @@ def _chunkers() -> tuple[tuple[str, ...], int]:
         ("a str.split on a heading", 'text.split("\\n## ")\n', True),
         ("a one-line heading test", 'import re\nre.match(r"^#{1,6}\\s+", line)\n', False),
         ("a split on commas", 'x.split(",")\n', False),
-        ("a docstring naming it", '"""re.split(r"^(##\\s+.+)$", t)"""\nx = 1\n', False),
+        ("a docstring naming it", 'r"""re.split(r"^(##\\s+.+)$", t)"""\nx = 1\n', False),
     ],
 )
 def test_the_matcher_tells_a_chunker_from_a_heading_test(label: str, source: str, expected: bool) -> None:

@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from knowledge.backends.where_filter import matches_where
 from knowledge.search import SearchMixin
 from knowledge.vector_search_engine import VectorSearchResult
 
@@ -51,7 +52,7 @@ class _Store(SearchMixin):
     async def _keyword_search(self, query, limit, category=None):
         return _hits()
 
-    async def _hybrid_search(self, query, limit, category=None, board_filter=None):
+    async def _hybrid_search(self, query, limit, category=None, board_filter=None, **opt_outs):
         return _hits()
 
 
@@ -108,3 +109,28 @@ async def test_include_unservable_reaches_the_pipeline_unfiltered_in_every_shape
     assert _ids(basic) == list(_METADATA)
     assert _ids(enhanced["results"]) == list(_METADATA)
     assert _ids(advanced["results"]) == list(_METADATA)
+
+
+class _SemanticOnly(_Store):
+    """Only the semantic leg finds anything, and the real hybrid leg runs over it."""
+
+    _hybrid_search = SearchMixin._hybrid_search
+
+    async def _keyword_search(self, query, limit, category=None):
+        return []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["semantic", "hybrid"])
+async def test_include_unservable_reaches_the_semantic_leg(mode):
+    async def search(query, top_k, filters, hardware_backend):  # applies the ``where``, as the store does
+        return [
+            VectorSearchResult(text=h["content"], score=h["score"], metadata=h["metadata"], source=h["node_id"])
+            for h in _hits()
+            if matches_where(h["metadata"], filters)
+        ]
+
+    with patch(_ENGINE, AsyncMock(return_value=MagicMock(search=search))):
+        response = await _SemanticOnly().search("autobot", limit=10, mode=mode, include_unservable=True)
+
+    assert _ids(response["results"]) == list(_METADATA)

@@ -512,8 +512,7 @@ class TestSync:
 # Issue #12486 — no-content pages surface a specific, diagnosable reason
 # ---------------------------------------------------------------------------
 
-from datetime import datetime as _dt  # noqa: E402
-
+from autobot_shared.time_utils import now_utc  # noqa: E402
 from knowledge.connectors.web_crawler import (  # noqa: E402
     _ingest_results_to_kb,
     _no_content_reason,
@@ -530,7 +529,7 @@ from web_fetch import (  # noqa: E402
 def _running_sync_result() -> SyncResult:
     return SyncResult(
         connector_id="test-crawler",
-        started_at=_dt.utcnow(),
+        started_at=now_utc(),
         completed_at=None,
         status="running",
     )

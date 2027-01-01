@@ -342,7 +342,6 @@
 1|other|autobot-backend/operator_dashboard/gmail_service.py|https://www.googleapis.com/auth/gmail.send
 2|other|autobot-backend/orchestration/dag_executor.py|300
 1|other|autobot-backend/orchestration/execution_strategies/_parallel.py|300
-1|other|autobot-backend/orchestration/orchestrator_legacy_api.py|"user"
 2|other|autobot-backend/orchestration/subagent_dispatcher.py|"user"
 1|other|autobot-backend/orchestration/workflow_documentation.py|"user"
 1|other|autobot-backend/orchestration/workflow_documentation.py|10

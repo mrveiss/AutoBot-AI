@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 
 import agent_loop.search.searxng_provider as searxng_mod
@@ -60,25 +62,41 @@ async def test_category_maps_to_searxng_categories(monkeypatch):
     assert client.calls[0]["params"]["format"] == "json"
 
 
-@pytest.mark.asyncio
-async def test_basic_auth_and_token_headers(monkeypatch):
+async def _sent_headers(monkeypatch, **credentials) -> dict:
     client = FakeHTTPClient(FakeResponse(json_data=_SAMPLE))
     _patch_client(monkeypatch, client)
-    provider = SearXNGSearchProvider(
-        settings={
-            "instance_url": "https://searx.local",
-            "basic_auth_user": "u",
-            "basic_auth_pass": "p",
-            "token": "tok123",
-        }
-    )
+    provider = SearXNGSearchProvider(settings={"instance_url": "https://searx.local", **credentials})
 
     await provider.search("query")
 
-    call = client.calls[0]
-    assert call["headers"]["Authorization"] == "Bearer tok123"
-    assert call["auth"].login == "u"
-    assert call["auth"].password == "p"
+    assert "auth" not in client.calls[0]  # aiohttp's deprecated parameter
+    return client.calls[0]["headers"]
+
+
+@pytest.mark.asyncio
+async def test_basic_auth_goes_in_the_authorization_header(monkeypatch):
+    headers = await _sent_headers(
+        monkeypatch, basic_auth_user="u", basic_auth_pass="p\u00e4"
+    )  # pragma: allowlist secret
+
+    assert headers == {"Authorization": "Basic " + base64.b64encode("u:p\u00e4".encode("latin1")).decode("ascii")}
+
+
+@pytest.mark.asyncio
+async def test_token_goes_in_the_authorization_header(monkeypatch):
+    assert await _sent_headers(monkeypatch, token="tok123") == {"Authorization": "Bearer tok123"}
+
+
+@pytest.mark.asyncio
+async def test_token_and_basic_auth_together_are_refused_before_sending(monkeypatch):
+    client = FakeHTTPClient(FakeResponse(json_data=_SAMPLE))
+    _patch_client(monkeypatch, client)
+    settings = {"instance_url": "https://searx.local", "basic_auth_user": "u", "token": "tok123"}
+
+    with pytest.raises(ValueError, match="not both"):
+        await SearXNGSearchProvider(settings=settings).search("query")
+
+    assert client.calls == []
 
 
 @pytest.mark.asyncio
@@ -126,7 +144,6 @@ def test_vault_credentials_never_reach_a_caller_supplied_instance(monkeypatch):
     own = SearXNGSearchProvider(settings={"instance_url": "https://other.invalid", "token": "caller-token"})
 
     assert bare._build_headers() == {}
-    assert bare._build_auth() is None
     assert own._build_headers() == {"Authorization": "Bearer caller-token"}
 
 
@@ -153,7 +170,7 @@ def test_the_flag_alone_never_unlocks_the_vault_for_another_host(monkeypatch):
         settings={"instance_url": "https://other.invalid", "system_endpoint": True, "token": "caller-token"}
     )
 
-    assert spoof._build_headers() == {} and spoof._build_auth() is None
+    assert spoof._build_headers() == {}
     assert own._build_headers() == {"Authorization": "Bearer caller-token"}
 
 

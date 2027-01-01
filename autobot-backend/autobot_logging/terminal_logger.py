@@ -219,8 +219,9 @@ class TerminalLogger:
 
             cache_key = f"chat:session:{session_id}:terminal"
 
-            # Add to list (newest first)
-            await self.redis_client.lpush(cache_key, json.dumps(entry))
+            # Add to list (newest first), only onto a copy that exists (#24448): a push that
+            # made the list would later be read as the whole history.
+            await self.redis_client.lpushx(cache_key, json.dumps(entry))
 
             # Trim to max cached commands
             await self.redis_client.ltrim(cache_key, 0, self.max_cached_commands - 1)
@@ -235,7 +236,15 @@ class TerminalLogger:
             )
 
         except Exception as e:
-            logger.error("Failed to cache command in Redis: %s", e)
+            logger.error("Failed to cache command of session %s in Redis: %s", session_id, e)
+            await self._drop_cached_commands(session_id)
+
+    async def _drop_cached_commands(self, session_id: str) -> None:
+        """Remove the cached list so the next read takes the log file (#24448)."""
+        try:
+            await self.redis_client.delete(f"chat:session:{session_id}:terminal")
+        except Exception as e:
+            logger.error("Could not remove the terminal command cache of session %s: %s", session_id, e)
 
     async def get_recent_commands(self, session_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         """
@@ -248,8 +257,8 @@ class TerminalLogger:
         Returns:
             List of command log entries
         """
-        # Try Redis cache first
-        if self.redis_client:
+        # Try Redis cache first; it holds at most max_cached_commands, so a longer read takes the file
+        if self.redis_client and limit <= self.max_cached_commands:
             try:
                 import json
 
@@ -281,16 +290,16 @@ class TerminalLogger:
 
             # Parse last N lines
             commands = []
-            for line in reversed(lines[-limit:]):
+            for line in reversed(lines[-max(limit, self.max_cached_commands) :]):
                 entry = self._parse_log_line(line.strip())
                 if entry:
                     commands.append(entry)
 
             # Warm up Redis cache if available
             if self.redis_client and commands:
-                await self._warm_cache(session_id, commands)
+                await self._warm_cache(session_id, commands[: self.max_cached_commands])
 
-            return commands
+            return commands[:limit]
 
         except OSError as e:
             logger.error("Failed to read terminal log file %s: %s", log_file, e)
@@ -351,8 +360,8 @@ class TerminalLogger:
             # Clear existing cache
             await self.redis_client.delete(cache_key)
 
-            # Add commands (in reverse order to maintain chronological order)
-            for command in reversed(commands):
+            # Newest first, the order _cache_command pushes in and ltrim keeps
+            for command in commands:
                 await self.redis_client.rpush(cache_key, json.dumps(command))
 
             # Set expiry
@@ -361,7 +370,8 @@ class TerminalLogger:
             logger.debug(f"Warmed cache for session {session_id}: {len(commands)} commands")
 
         except Exception as e:
-            logger.error("Failed to warm cache: %s", e)
+            logger.error("Failed to warm the terminal command cache of session %s: %s", session_id, e)
+            await self._drop_cached_commands(session_id)  # a list filled halfway would read as complete
 
     async def get_session_statistics(self, session_id: str) -> Dict[str, Any]:
         """

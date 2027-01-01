@@ -20,7 +20,6 @@ from chat_workflow import compact_hook, llm_failover, planner_client
 from code_intelligence.code_generation.generator import LLMCodeGenerator
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.types import ProviderType
-from orchestration.orchestrator_legacy_api import _DeprecatedRequestMixin
 from orchestrator import Orchestrator
 from services import llm_default_route, llm_provider_switch
 from services.llm_provider_switch import (
@@ -215,15 +214,6 @@ def test_the_orchestrator_startup_probe_names_ollama():
     ran = Orchestrator._validate_llm_model(SimpleNamespace(llm_service=SimpleNamespace(chat=chat)), "m")
 
     assert asyncio.run(ran) is True
-    assert chat.await_args.kwargs["provider_name"] is llm_default_route.OLLAMA_ONLY
-
-
-def test_the_orchestrator_simple_request_names_ollama():
-    chat = _chat_double()
-    owner = SimpleNamespace(llm_service=SimpleNamespace(chat=chat))
-
-    asyncio.run(_DeprecatedRequestMixin._process_simple_request(owner, "q", "t", "m", None))
-
     assert chat.await_args.kwargs["provider_name"] is llm_default_route.OLLAMA_ONLY
 
 

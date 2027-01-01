@@ -19,6 +19,7 @@ from sqlalchemy import DateTime, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from autobot_shared.time_utils import now_utc
 from user_management.models.organization import Organization
 
 from .activity import LLCBase
@@ -61,7 +62,7 @@ class LLCAgentWikiEntry(LLCBase):
         DateTime(timezone=True),
         nullable=False,
         server_default=sa.text("now()"),
-        onupdate=datetime.utcnow,
+        onupdate=now_utc,
     )
 
     __table_args__ = (sa.UniqueConstraint("agent_id", "namespace", "key", name="uq_agent_wiki_agent_ns_key"),)

@@ -120,7 +120,6 @@ class HTTPClientManager:
             limit=100,              # Total connection pool size
             limit_per_host=30,      # Per-host connection limit
             ttl_dns_cache=300,      # DNS cache timeout
-            enable_cleanup_closed=True
         )
         self._session = ClientSession(connector=self._connector, ...)
 ```
@@ -226,7 +225,6 @@ self._connector = TCPConnector(
     limit=100,                    # Total connection pool size
     limit_per_host=30,           # Per-host connection limit  
     ttl_dns_cache=300,           # DNS cache timeout (5 minutes)
-    enable_cleanup_closed=True   # Automatic cleanup
 )
 ```
 

@@ -119,12 +119,12 @@ class NextcloudConnector(AbstractConnector):
     async def test_connection(self) -> bool:
         """Test WebDAV connection with OPTIONS request."""
         try:
-            auth = aiohttp.BasicAuth(self._username, self._password)
+            auth = aiohttp.encode_basic_auth(self._username, self._password, encoding="latin1")
             timeout = aiohttp.ClientTimeout(total=30.0)
             async with get_http_client().tracked_request(
                 "OPTIONS",
                 self._webdav_base,
-                auth=auth,
+                headers={"Authorization": auth},
                 timeout=timeout,
                 suppress_error_log=True,
                 guard_egress=instance_host_egress(),
@@ -173,11 +173,11 @@ class NextcloudConnector(AbstractConnector):
             return None
 
         try:
-            auth = aiohttp.BasicAuth(self._username, self._password)
+            auth = aiohttp.encode_basic_auth(self._username, self._password, encoding="latin1")
             timeout = aiohttp.ClientTimeout(total=300.0)
             # Instance host: file_url is pinned to _webdav_base by the check above.
             async with get_http_client().tracked_request(
-                "GET", file_url, auth=auth, timeout=timeout, guard_egress=instance_host_egress()
+                "GET", file_url, headers={"Authorization": auth}, timeout=timeout, guard_egress=instance_host_egress()
             ) as resp:
                 if resp.status == 200:
                     content_bytes = await resp.read()
@@ -269,18 +269,18 @@ class NextcloudConnector(AbstractConnector):
         sources: List[SourceInfo] = []
 
         try:
-            auth = aiohttp.BasicAuth(self._username, self._password)
+            auth = aiohttp.encode_basic_auth(self._username, self._password, encoding="latin1")
             timeout = aiohttp.ClientTimeout(total=60.0)
             headers = {
                 "Content-Type": "application/xml",
                 "Depth": "infinity",  # Recursive listing
+                "Authorization": auth,
             }
 
             async with get_http_client().tracked_request(
                 "PROPFIND",
                 folder_url,
                 guard_egress=instance_host_egress(),
-                auth=auth,
                 headers=headers,
                 data=propfind_body,
                 timeout=timeout,

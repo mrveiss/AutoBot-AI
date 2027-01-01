@@ -57,6 +57,7 @@ from knowledge.search_components.helpers import (
     score_fact_by_terms,
 )
 from knowledge.search_components.hybrid_search import ContributionMap, HybridSearcher
+from knowledge.search_components.retrieval_legs import RetrievalLegsMixin
 
 # Issue #3828: canonical vector search engine — SearchMixin.search() delegates here.
 from models.task_context import SearchContext
@@ -74,7 +75,7 @@ _score_fact_by_terms = score_fact_by_terms
 _build_search_result = build_search_result
 
 
-class SearchMixin(BasicVectorSearchMixin):
+class SearchMixin(RetrievalLegsMixin, BasicVectorSearchMixin):
     """
     Search functionality mixin for knowledge base.
 
@@ -266,7 +267,7 @@ class SearchMixin(BasicVectorSearchMixin):
 
         **Advanced** (returns ``Dict[str, Any]``): additionally pass query-expansion,
           relevance-scoring, clustering, date-range, or term-filter params.
-          All advanced capabilities route through ``search_ctx``.
+          All advanced capabilities route through ``_search_ctx``.
           Issue #78.
         """
         advanced = bool(
@@ -309,7 +310,9 @@ class SearchMixin(BasicVectorSearchMixin):
                 session_id=session_id,
             )
             if advanced:
-                return await self.search_ctx(ctx)
+                return await self._search_ctx(
+                    ctx, include_unservable=include_unservable, include_quarantined=include_quarantined
+                )
             # Filtered/tagged (no advanced params): use the simpler search pipeline
             return await self._run_search(
                 query=query,
@@ -322,10 +325,12 @@ class SearchMixin(BasicVectorSearchMixin):
                 enable_reranking=enable_reranking,
                 min_score=min_score,
                 board_id=board_id,
+                include_unservable=include_unservable,
+                include_quarantined=include_quarantined,
             )
 
         where = store_side_where(filters, include_unservable, include_quarantined)
-        return await self._search_basic(query, top_k, similarity_top_k, where, hardware_backend)
+        return await self._search_basic(query, top_k, similarity_top_k, where, hardware_backend, include_quarantined)
 
     async def _get_query_embedding(self, query: str, model: str | None = None) -> List[float]:
         """Get embedding for query, using cache when available.
@@ -467,41 +472,6 @@ class SearchMixin(BasicVectorSearchMixin):
         """Get tag-filtered fact IDs. Returns (filtered_ids, early_return_response or None)."""
         return await self._get_tag_filter().get_tag_filtered_ids(tags, tags_match_any, processed_query)
 
-    async def _execute_search_by_mode(
-        self,
-        mode: str,
-        processed_query: str,
-        fetch_limit: int,
-        category: str | None,
-        board_filter: Dict[str, Any] | None = None,
-    ) -> List[Dict[str, Any]]:
-        """Execute search based on mode. Issue #281: Extracted helper.
-
-        Issue #3242: board_filter is merged with category filters so that
-        ChromaDB ``where`` clauses include the board_id constraint.
-        """
-        # Build base filters dict, merging category and board constraints
-        base_filters: Dict[str, Any] | None = None
-        filter_parts: Dict[str, Any] = {}
-        if category:
-            filter_parts["category"] = category
-        if board_filter:
-            filter_parts.update(board_filter)
-        if filter_parts:
-            base_filters = filter_parts
-
-        if mode == CategoryDefaults.SEARCH_MODE_KEYWORD:
-            return await self._keyword_search(processed_query, fetch_limit, category)
-        elif mode == CategoryDefaults.SEARCH_MODE_SEMANTIC:
-            return await self._dispatch_search(
-                processed_query,
-                top_k=fetch_limit,
-                filters=base_filters,
-                mode="vector",
-            )
-        else:  # hybrid mode
-            return await self._hybrid_search(processed_query, fetch_limit, category, board_filter=board_filter)
-
     def _apply_post_search_filters(
         self,
         results: List[Dict[str, Any]],
@@ -554,6 +524,8 @@ class SearchMixin(BasicVectorSearchMixin):
         min_score: float,
         enable_reranking: bool,
         board_filter: Dict[str, Any] | None = None,
+        include_unservable: bool = False,
+        include_quarantined: bool = False,
     ) -> List[Dict[str, Any]]:
         """Execute search pipeline with filtering and reranking (Issue #398: extracted).
 
@@ -561,7 +533,13 @@ class SearchMixin(BasicVectorSearchMixin):
         receives a ``where`` clause that restricts results to a single board.
         """
         results = await self._execute_search_by_mode(
-            mode, processed_query, fetch_limit, category, board_filter=board_filter
+            mode,
+            processed_query,
+            fetch_limit,
+            category,
+            board_filter=board_filter,
+            include_unservable=include_unservable,
+            include_quarantined=include_quarantined,
         )
         results = self._apply_post_search_filters(results, tag_filtered_ids, min_score)
         if enable_reranking and results:
@@ -581,6 +559,8 @@ class SearchMixin(BasicVectorSearchMixin):
         enable_reranking: bool = False,
         min_score: float = 0.0,
         board_id: str | None = None,
+        include_unservable: bool = False,
+        include_quarantined: bool = False,
     ) -> Dict[str, Any]:
         """Filtered/tagged search pipeline — invoked by ``search()`` when filter params present.
 
@@ -624,6 +604,8 @@ class SearchMixin(BasicVectorSearchMixin):
                 min_score,
                 enable_reranking,
                 board_filter=board_filter,
+                include_unservable=include_unservable,
+                include_quarantined=include_quarantined,
             )
 
             return self._build_success_response(
@@ -696,16 +678,6 @@ class SearchMixin(BasicVectorSearchMixin):
         """Build final RRF-ranked results. Issue #281: Extracted helper."""
         return self._get_hybrid_searcher().build_rrf_results(rrf_scores, result_map, limit, contributions)
 
-    async def _hybrid_search(
-        self, query: str, limit: int, category: str | None = None, board_filter: Dict[str, Any] | None = None
-    ) -> List[Dict[str, Any]]:
-        """Perform hybrid search combining semantic and keyword results.
-
-        Issue #3242: board_filter is threaded through to the HybridSearcher so
-        the semantic leg receives the ChromaDB ``where`` clause.
-        """
-        return await self._get_hybrid_searcher().search(query, limit, category, board_filter=board_filter)
-
     async def _ensure_cross_encoder(self):
         """Ensure cross-encoder model is loaded. Issue #281: Extracted helper."""
         return await get_reranker()._ensure_cross_encoder()
@@ -725,28 +697,6 @@ class SearchMixin(BasicVectorSearchMixin):
     def _extract_search_params(self, ctx: SearchContext) -> Dict[str, Any]:
         """Extract search parameters from context (Issue #398: extracted)."""
         return extract_search_params(ctx)
-
-    async def _execute_multi_query_search(
-        self,
-        queries: List[str],
-        mode: str,
-        fetch_limit: int,
-        category: str | None,
-    ) -> List[Dict[str, Any]]:
-        """Execute search across multiple query variations (Issue #398: extracted)."""
-        all_results: List[Dict[str, Any]] = []
-        seen_ids: Set[str] = set()
-
-        for search_query in queries:
-            query_results = await self._execute_search_by_mode(mode, search_query, fetch_limit, category)
-            for result in query_results:
-                result_id = result.get("metadata", {}).get("fact_id") or result.get("node_id", "")
-                if result_id not in seen_ids:
-                    seen_ids.add(result_id)
-                    result["matched_query"] = search_query
-                    all_results.append(result)
-
-        return all_results
 
     async def _apply_all_search_filters(
         self,
@@ -824,9 +774,11 @@ class SearchMixin(BasicVectorSearchMixin):
             params["limit"],
         )
 
-    @error_boundary(component="knowledge_base", function="search_ctx")
-    async def search_ctx(self, ctx: SearchContext) -> Dict[str, Any]:
-        """Enhanced search v2 using SearchContext (Issue #398: refactored)."""
+    @error_boundary(component="knowledge_base", function="_search_ctx")
+    async def _search_ctx(
+        self, ctx: SearchContext, include_unservable: bool = False, include_quarantined: bool = False
+    ) -> Dict[str, Any]:
+        """The advanced leg of ``search()`` (Issue #398). Private: gate and opt-out audit are in ``search()``."""
         self.ensure_initialized()
 
         params = self._extract_search_params(ctx)
@@ -860,7 +812,12 @@ class SearchMixin(BasicVectorSearchMixin):
             fetch_limit = min(int((params["limit"] + params["offset"]) * fetch_multiplier), 500)
 
             results = await self._execute_multi_query_search(
-                queries_to_search, params["mode"], fetch_limit, params["category"]
+                queries_to_search,
+                params["mode"],
+                fetch_limit,
+                params["category"],
+                include_unservable=include_unservable,
+                include_quarantined=include_quarantined,
             )
             results = await self._apply_all_search_filters(
                 results, params, tag_filtered_ids, processed_query, fetch_limit

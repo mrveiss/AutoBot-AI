@@ -59,7 +59,7 @@ class TestComputeRecencyScore:
 
     def test_naive_timestamp_handled(self, mixin):
         # Naive datetime (no tz) should not raise
-        naive = datetime.utcnow().isoformat()
+        naive = datetime.now(tz=timezone.utc).replace(tzinfo=None).isoformat()
         score = mixin._compute_recency_score(naive)
         assert 0.0 <= score <= 1.0
 

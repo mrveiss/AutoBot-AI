@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.ssot_config import config
+from knowledge.backends.where_filter import matches_where
 from knowledge.fact_stream_test import fake_fact_redis
 from knowledge.facts import FactsMixin
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER, with_quarantine, without_quarantine
@@ -57,7 +58,7 @@ class _Store(SearchMixin):
     async def _keyword_search(self, query, limit, category=None):
         return _hits()
 
-    async def _hybrid_search(self, query, limit, category=None, board_filter=None):
+    async def _hybrid_search(self, query, limit, category=None, board_filter=None, **opt_outs):
         return _hits()
 
 
@@ -125,6 +126,53 @@ async def test_opt_out_returns_quarantined_in_every_mode_and_audits_each_use():
     assert _ids(enhanced["results"]) == ["good", "held"]
     assert audit.await_count == 2
     assert audit.await_args.args == ("admin", "kb.search", ["held"])
+
+
+def _filtering_engine() -> MagicMock:
+    """An engine that applies the ``where`` it is given, as the store does."""
+
+    async def search(query, top_k, filters, hardware_backend):
+        return [
+            VectorSearchResult(text=h["content"], score=h["score"], metadata=h["metadata"], source=h["node_id"])
+            for h in _hits()
+            if matches_where(h["metadata"], filters)
+        ]
+
+    return MagicMock(search=search)
+
+
+class _SemanticOnly(_Store):
+    """Only the semantic leg finds anything, and the real hybrid leg runs over it."""
+
+    _hybrid_search = SearchMixin._hybrid_search
+
+    async def _keyword_search(self, query, limit, category=None):
+        return []
+
+
+_DICT_SHAPES = [
+    pytest.param(mode, extra, id=f"{shape}-{mode}")
+    for shape, extra in (("enhanced", {}), ("advanced", {"session_id": "s", "track_analytics": False}))
+    for mode in ("semantic", "hybrid")
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("mode", "extra"), _DICT_SHAPES)
+async def test_the_semantic_leg_of_a_dict_search_honours_the_opt_out(mode, extra):
+    with (
+        patch(_ENGINE, AsyncMock(return_value=_filtering_engine())),
+        patch(_SEARCH_AUDIT, AsyncMock(return_value=True)) as audit,
+    ):
+        default = await _SemanticOnly().search("autobot", limit=10, mode=mode, **extra)
+        audit.assert_not_awaited()
+        opted_out = await _SemanticOnly().search(
+            "autobot", limit=10, mode=mode, include_quarantined=True, audit_actor="admin", **extra
+        )
+
+    assert _ids(default["results"]) == ["good"]
+    assert _ids(opted_out["results"]) == ["good", "held"]
+    audit.assert_awaited_once_with("admin", "kb.search", ["held"])
 
 
 @pytest.mark.asyncio

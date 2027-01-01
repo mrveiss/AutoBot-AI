@@ -364,27 +364,6 @@ def test_scan_emits_path_aware_suggestion_in_message(tmp_path: Path) -> None:
     assert "utc_timestamp()" not in message
 
 
-# ---------------------------------------------------------------------------
-# #5393 allowlist — knowledge_context_suggestions_test.py is exempt because
-# the test deliberately exercises naive-timestamp handling
-# ---------------------------------------------------------------------------
-
-
-def test_naive_timestamp_test_fixture_allowlisted(tmp_path: Path) -> None:
-    # The test at autobot-backend/knowledge/knowledge_context_suggestions_test.py
-    # has `naive = datetime.utcnow().isoformat()` by design. Allowlist exempts it.
-    target = tmp_path / "autobot-backend" / "knowledge" / "knowledge_context_suggestions_test.py"
-    target.parent.mkdir(parents=True)
-    target.write_text(
-        "def test_naive_timestamp_handled(mixin):\n"
-        "    naive = datetime.utcnow().isoformat()\n"
-        "    assert mixin._compute_recency_score(naive) >= 0.0\n",
-        encoding="utf-8",
-    )
-    hits = hook._scan(target, tmp_path)
-    assert hits == [], "knowledge_context_suggestions_test.py must be allowlisted (#5393)"
-
-
 # --- #14181: the scan flagged its own documentation ---------------------------
 
 

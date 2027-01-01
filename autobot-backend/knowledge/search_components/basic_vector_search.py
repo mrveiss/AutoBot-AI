@@ -23,6 +23,15 @@ from knowledge.vector_search_engine import VectorSearchResult, get_vector_search
 logger = get_logger(__name__)
 
 
+def _leg_for(hardware_backend: str, include_quarantined: bool) -> str:
+    """The engine leg of a basic read: the audited quarantine opt-out reads the store on the CPU leg (#19608).
+
+    The NPU leg always withholds quarantined facts, and the GPU leg reads a hit's text and metadata only
+    under a ``where``, which an opt-out read may not have.
+    """
+    return "cpu" if include_quarantined else hardware_backend
+
+
 class BasicVectorSearchMixin:
     """The unfiltered, unranked vector-search path of the knowledge base."""
 
@@ -33,6 +42,7 @@ class BasicVectorSearchMixin:
         similarity_top_k: int | None,
         filters: Dict[str, Any] | None,
         hardware_backend: str = "auto",
+        include_quarantined: bool = False,
     ) -> List[Dict[str, Any]]:
         """Run the basic vector search, falling back to direct ChromaDB on error.
 
@@ -60,7 +70,7 @@ class BasicVectorSearchMixin:
                 query=query,
                 top_k=similarity_top_k,
                 filters=filters,
-                hardware_backend=hardware_backend,
+                hardware_backend=_leg_for(hardware_backend, include_quarantined),
             )
             # Convert canonical VectorSearchResult -> legacy dict format expected by callers
             results = [

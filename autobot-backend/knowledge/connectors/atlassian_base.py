@@ -59,14 +59,15 @@ class AtlassianConnector(AbstractConnector):
     async def _request(self, method: str, path: str, json_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Make an authenticated request to the vendor REST API."""
         url = "%s%s" % (self._base_url, path)
-        auth = aiohttp.BasicAuth(login=self._email, password=self._api_token)
+        # latin1: the bytes aiohttp's deprecated BasicAuth sent.
+        auth = {"Authorization": aiohttp.encode_basic_auth(self._email, self._api_token, encoding="latin1")}
         try:
             timeout = aiohttp.ClientTimeout(total=_REQUEST_TIMEOUT_SECONDS)
             # Operator-configured instance host — private opt-in applies (#13625).
             async with get_http_client().tracked_request(
                 method,
                 url,
-                auth=auth,
+                headers=auth,
                 json=json_data,
                 timeout=timeout,
                 suppress_error_log=True,

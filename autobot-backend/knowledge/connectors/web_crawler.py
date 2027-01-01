@@ -336,9 +336,7 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
         Integrates the #8146 checkpoint so crash-resume skips already-crawled
         seeds and full-refresh (incremental=False) restarts from scratch (#8284).
         """
-        from datetime import datetime as _dt
-
-        started_at = _dt.utcnow()
+        started_at = now_utc()
         result = SyncResult(
             connector_id=self.config.connector_id,
             started_at=started_at,
@@ -398,7 +396,7 @@ class WebCrawlerConnector(CheckedPageText, AbstractConnector):
             result.errors.append(str(exc))
             result.status = "failed"
         finally:
-            result.completed_at = _dt.utcnow()
+            result.completed_at = now_utc()
         return result
 
     # ------------------------------------------------------------------

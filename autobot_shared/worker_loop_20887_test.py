@@ -151,11 +151,13 @@ def test_forked_child_does_not_inherit_the_parents_loop():
     worker_loop.start_worker_loop()
     assert worker_loop.in_worker_process()
     r, w = os.pipe()
-    pid = os.fork()
-    if pid == 0:  # child
-        os.close(r)
-        os.write(w, b"1" if worker_loop.get_worker_loop() is None and not worker_loop.in_worker_process() else b"0")
-        os._exit(0)
+    # Forking with the loop thread running is the case under test, so Python's warning about it is expected.
+    with pytest.warns(DeprecationWarning, match="fork"):
+        pid = os.fork()
+        if pid == 0:  # child: leaves by _exit, inside the block
+            os.close(r)
+            os.write(w, b"1" if worker_loop.get_worker_loop() is None and not worker_loop.in_worker_process() else b"0")
+            os._exit(0)
     os.close(w)
     flag = os.read(r, 1)
     os.close(r)

@@ -272,9 +272,11 @@ class BitbucketIntegration(BaseIntegration):
         if auth_type == "bearer":
             self.headers = {"Authorization": f"Bearer {config.api_key}"}
         else:
-            username = config.username or ""
-            self.auth = aiohttp.BasicAuth(username, config.api_key)
-            self.headers = {}
+            if config.api_key is None:  # encode_basic_auth would send the text "None"
+                raise ValueError("None is not allowed as password value")
+            # latin1: the bytes aiohttp's deprecated BasicAuth sent.
+            basic = aiohttp.encode_basic_auth(config.username or "", config.api_key, encoding="latin1")
+            self.headers = {"Authorization": basic}
 
     def _request_kwargs(self, timeout: int) -> Dict[str, Any]:
         """Build the per-request kwargs shared by every Bitbucket call.
@@ -283,12 +285,9 @@ class BitbucketIntegration(BaseIntegration):
             timeout: Total request timeout in seconds
 
         Returns:
-            Request kwargs including headers, timeout and optional basic auth
+            Request kwargs: headers (with the credential) and timeout
         """
-        kwargs: Dict[str, Any] = {"headers": self.headers, "timeout": timeout}
-        if hasattr(self, "auth"):
-            kwargs["auth"] = self.auth
-        return kwargs
+        return {"headers": self.headers, "timeout": timeout}
 
     async def test_connection(self) -> IntegrationHealth:
         """Test Bitbucket API connection.

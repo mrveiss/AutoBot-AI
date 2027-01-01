@@ -25,6 +25,7 @@ import json
 from contextlib import nullcontext
 from unittest.mock import AsyncMock, patch
 
+import aiohttp
 import pytest
 from fastapi import BackgroundTasks
 
@@ -167,6 +168,10 @@ class _FakeHttpClient:
         return _FakeAsyncResponse(self._status, self._body)
 
 
+def _basic(user: str, credential: str) -> str:
+    return aiohttp.encode_basic_auth(user, credential, encoding="latin1")
+
+
 async def _create_via_api(request: CreateConnectorRequest, http_client_patch_target: str, fake_client):
     """Drive the real create_connector() handler with a stubbed secrets backend."""
     secrets = _FakeSecretsService()
@@ -228,8 +233,8 @@ async def test_create_confluence_schema_valid_credentials_authenticate():
     try:
         result, cfg = await _create_via_api(req, "knowledge.connectors.atlassian_base.get_http_client", fake_client)
         assert result["connector_id"] == cfg.connector_id
-        assert capture["auth"].login == _FAKE_USERNAME
-        assert capture["auth"].password == _FAKE_API_CREDENTIAL
+        assert capture["auth"] is None  # aiohttp's deprecated parameter
+        assert capture["headers"] == {"Authorization": _basic(_FAKE_USERNAME, _FAKE_API_CREDENTIAL)}
         assert "password" not in result["config"]
     finally:
         ConnectorRegistry.remove_instance(cfg.connector_id)
@@ -253,8 +258,8 @@ async def test_create_jira_schema_valid_credentials_authenticate():
     try:
         result, cfg = await _create_via_api(req, "knowledge.connectors.atlassian_base.get_http_client", fake_client)
         assert result["connector_id"] == cfg.connector_id
-        assert capture["auth"].login == _FAKE_USERNAME
-        assert capture["auth"].password == _FAKE_API_CREDENTIAL
+        assert capture["auth"] is None  # aiohttp's deprecated parameter
+        assert capture["headers"] == {"Authorization": _basic(_FAKE_USERNAME, _FAKE_API_CREDENTIAL)}
         assert "password" not in result["config"]
     finally:
         ConnectorRegistry.remove_instance(cfg.connector_id)

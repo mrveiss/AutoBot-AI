@@ -158,7 +158,6 @@ class HTTPClientManager:
             limit=self._current_pool_size,  # Dynamic pool size
             limit_per_host=min(30, self._current_pool_size // 3),  # 1/3 of total pool
             ttl_dns_cache=300,  # DNS cache timeout
-            enable_cleanup_closed=True,
         )
 
         timeout = ClientTimeout(

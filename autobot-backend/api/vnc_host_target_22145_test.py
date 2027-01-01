@@ -201,7 +201,7 @@ class TestScreenshotPath:
         from PIL import Image
 
         png = frame_to_png(VncFrame(2, 1, bytes([255, 0, 0, 0, 255, 0])))
-        assert list(Image.open(BytesIO(png)).getdata()) == [(255, 0, 0), (0, 255, 0)]
+        assert list(Image.open(BytesIO(png)).get_flattened_data()) == [(255, 0, 0), (0, 255, 0)]
 
 
 class TestRfbRawRectDecoding:

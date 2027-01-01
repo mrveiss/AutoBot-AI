@@ -74,7 +74,7 @@
     that:
       - _frontend_slm_ca_stat.stat.isreg | default(false)
       - frontend_slm_backend_host | default('') | length > 0
-      - "frontend_slm_backend_host is not match('^(127\\.|localhost$)')"
+      - "frontend_slm_backend_host is not match('^(127[.]|localhost$)')"
       - "':' not in frontend_slm_backend_host"
     fail_msg: >-
       The /slm/api proxy is remote, so it goes over HTTPS to the SLM node with certificate

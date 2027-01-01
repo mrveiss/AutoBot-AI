@@ -13,6 +13,8 @@ Not seen: a value that prints nothing through ``lookup`` or ``include``, and a u
 
 from __future__ import annotations
 
+import re
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -42,6 +44,19 @@ class _Loader(yaml.SafeLoader):
 _Loader.add_multi_constructor("!", lambda loader, suffix, node: None)
 
 
+#: What Python reads as an escape after a backslash. Any other pair keeps the backslash, with a warning.
+_ESCAPES = frozenset("\\\n'\"abfnrtv01234567xNuU")
+
+
+def _parse(template: str) -> nodes.Template:
+    """Parse *template*, writing a kept backslash twice: the same string value, and no jinja warning.
+
+    The playbooks hold regular expressions such as ``'\\.'``, which are right as Ansible reads them.
+    """
+    doubled = re.sub(r"\\(.)", lambda m: m[0] if m[1] in _ESCAPES else "\\" + m[0], template, flags=re.DOTALL)
+    return _JINJA.parse(doubled)
+
+
 def _prints(body: list) -> bool:
     """Whether every way through *body* prints something, if only an empty text."""
     for node in body:
@@ -59,7 +74,7 @@ def _prints(body: list) -> bool:
 
 
 def _can_be_nothing(value: object) -> bool:
-    return isinstance(value, str) and "{%" in value and not _prints(_JINJA.parse(value).body)
+    return isinstance(value, str) and "{%" in value and not _prints(_parse(value).body)
 
 
 def _mappings(data: object) -> Iterator[dict]:
@@ -119,7 +134,7 @@ def _names_taken_as_text(data: object) -> set[str]:
         if "{{" not in template and "{%" not in template:
             continue
         try:
-            tree = _JINJA.parse(template)
+            tree = _parse(template)
         except TemplateSyntaxError:  # braces of another language in a shell command, such as docker's --format
             continue
         asked = [node.node for node in tree.find_all(nodes.Filter) if _filter_name(node) in _NEEDS_TEXT]
@@ -145,6 +160,15 @@ def _tree() -> list[tuple[str, object]]:
         for path in sorted(path for path in found if "collections" not in path.parts)
         for document in _documents(_ANSIBLE / path)
     ]
+
+
+@pytest.mark.parametrize(("written", "read"), [(r"\.", r"\."), (r"\\1", r"\1"), (r"\'", "'"), (r"a\nb", "a\nb")])
+def test_a_template_string_keeps_its_value_and_warns_of_nothing(written: str, read: str) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # plain jinja warns about a kept backslash such as "\\."
+        tree = _parse("{{ x | search('%s') }}" % written)
+
+    assert [node.value for node in tree.find_all(nodes.Const)] == [read]
 
 
 def test_no_value_that_can_be_nothing_is_taken_as_text() -> None:

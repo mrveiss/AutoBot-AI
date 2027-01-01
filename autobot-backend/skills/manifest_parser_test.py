@@ -11,6 +11,7 @@ from skills.manifest_parser import parse_manifest, validate_manifest
 _VALID_MD = """\
 ---
 name: my-skill
+kind: skill
 version: 1.0.0
 description: A test skill
 entrypoint: skill.py
@@ -54,7 +55,9 @@ class TestParseManifest:
         assert result["trust_level_requested"] == "sandboxed"
 
     def test_valid_minimal_manifest(self) -> None:
-        result = parse_manifest(_MINIMAL_MD)
+        with pytest.warns(DeprecationWarning, match="does not declare 'kind'"):
+            result = parse_manifest(_MINIMAL_MD)
+        assert result["kind"] == "skill"
         assert result["name"] == "minimal"
         assert result["version"] == "0.1.0"
         assert "capabilities" not in result

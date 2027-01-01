@@ -59,10 +59,6 @@ ALLOWLIST = {
     # — not the banned `utcnow().isoformat()` pattern, but the regex is
     # defensive enough to flag it. Module is exempt by design.
     "autobot_shared/time_utils.py",
-    # Test deliberately exercises the recency-score handler against a naive
-    # timestamp (the test name is `test_naive_timestamp_handled`). Migrating
-    # the fixture would defeat the test purpose. See #5393.
-    "autobot-backend/knowledge/knowledge_context_suggestions_test.py",
 }
 
 # Path prefixes whose files cannot import `autobot_shared.time_utils` reliably

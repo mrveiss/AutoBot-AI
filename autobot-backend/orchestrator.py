@@ -15,7 +15,7 @@ implementations:
 Refactored in #5058: god-class decomposed into collaborators.
   - WorkflowRunner  (orchestration/workflow_runner.py) — execution engine (#10666 B3 moved)
   - PerformanceTracker (orchestration/performance_tracker.py) — metrics
-  - Three execution entry points unified: process_user_request → run_workflow
+  - One execution entry point: run_workflow
     → create_workflow_plan + WorkflowRunner.execute_workflow
 
 Primitives extracted in #5060:
@@ -23,7 +23,6 @@ Primitives extracted in #5060:
   - publish_event       (events/bus.py)
   Supporting modules:   orchestration/orchestrator_config.py
                         orchestration/orchestrator_stubs.py
-                        orchestration/orchestrator_legacy_api.py
                         orchestration/orchestrator_prompts.py
 
 Issue #10666 B3: enhanced_orchestration package fully merged into orchestration.
@@ -34,7 +33,6 @@ import json
 import time
 import uuid
 from datetime import datetime, timezone
-from enum import Enum
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from autobot_shared.env_utils import env_flag
@@ -75,7 +73,6 @@ from orchestration.causal_error_analyzer import (  # noqa: F401 (GH #6816)
 )
 from orchestration.causal_validator import CausalValidator  # noqa: F401 (GH #6816)
 from orchestration.orchestrator_config import OrchestratorConfig
-from orchestration.orchestrator_legacy_api import _DeprecatedRequestMixin
 from orchestration.orchestrator_prompts import build_planning_prompt
 from orchestration.orchestrator_stubs import (
     CLASSIFICATION_AVAILABLE,
@@ -118,22 +115,14 @@ from autobot_types import (
 )
 
 
-class OrchestrationMode(Enum):
-    SIMPLE = "simple"
-    ENHANCED = "enhanced"
-    PARALLEL = "parallel"
-    SEQUENTIAL = "sequential"
-
-
-class Orchestrator(_DeprecatedRequestMixin):
+class Orchestrator:
     """
     Orchestrator for AutoBot — single conductor.
 
     Issue #5040: Merged all orchestrator implementations into one class.
     Issue #5058: Decomposed into collaborators; one workflow execution path via
     WorkflowRunner; one PerformanceTracker; no _ma_ prefixes.
-    Issue #5060: Deprecated request API extracted to _DeprecatedRequestMixin;
-    retry/event primitives extracted to orchestration/primitives/.
+    Issue #5060: retry/event primitives extracted to orchestration/primitives/.
     """
 
     # ------------------------------------------------------------------ init
@@ -478,10 +467,6 @@ class Orchestrator(_DeprecatedRequestMixin):
             self.metrics["tasks_completed"],
             self.metrics["tasks_failed"],
         )
-
-    # process_user_request and its helpers (_start_request_tracking,
-    # _update_success_metrics, _classify_task, _select_model_for_task,
-    # _process_simple_request) are inherited from _DeprecatedRequestMixin (#5060).
 
     # ------------------------------------------------- run_workflow
 
@@ -1087,7 +1072,6 @@ __all__ = [
     "Orchestrator",
     "OrchestratorConfig",
     "TaskPriority",
-    "OrchestrationMode",
     "TaskComplexity",
     "WorkflowStatus",
     "AgentCapability",

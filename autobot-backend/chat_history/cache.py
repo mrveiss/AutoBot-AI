@@ -17,7 +17,7 @@ from typing import Any, Dict
 from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from chat_history.conversation_tombstone import run_unless_deleted_sync
+from chat_history.conversation_tombstone import drop_session_cache, run_unless_deleted_sync
 from chat_history.file_io import run_in_chat_io_executor
 from chat_history.manager_interface import ChatManagerInterface
 from constants.ttl_constants import TTL_24_HOURS
@@ -118,16 +118,22 @@ class CacheMixin(ChatManagerInterface):
             cache_key: Redis key for the session
             chat_data: Session data to cache
         """
+        session_id = cache_key.removeprefix("chat:session:")
+        written = False
         try:
             # Issue #361 - avoid blocking
             # Issue #718 - Use dedicated executor to avoid blocking on saturated pool
             # #6743 - TTL configurable via AUTOBOT_CHAT_SESSION_CACHE_TTL
             payload = json.dumps(chat_data, ensure_ascii=False)
-            await run_in_chat_io_executor(  # #23333: refused while the session's delete tombstone exists
+            written = await run_in_chat_io_executor(  # #23333: refused while the session's delete tombstone exists
                 run_unless_deleted_sync,
                 self.redis_client,
-                cache_key.removeprefix("chat:session:"),
+                session_id,
                 lambda pipe: pipe.setex(cache_key, _CHAT_SESSION_CACHE_TTL, payload),
             )
         except Exception as e:
             logger.error("Failed to cache session data: %s", e)
+        # #24448: an older copy must not be read back. Not written also means "timed out inside the
+        # transaction", which redis reports like a delete (WatchError), so every unwritten case drops it.
+        if not written:
+            await drop_session_cache(self.redis_client, session_id, history_copy_only=True)

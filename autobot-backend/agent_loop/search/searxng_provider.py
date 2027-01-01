@@ -100,16 +100,16 @@ class SearXNGSearchProvider(WebSearchProvider):
         return bool(self.instance_url)
 
     def _build_headers(self) -> Dict[str, str]:
-        """Bearer-token header for instances fronted by token auth."""
-        if self.token:
-            return {"Authorization": f"Bearer {self.token}"}
+        """The Authorization header: a bearer token or HTTP Basic, whichever is configured."""
+        token, user = self.token, self.basic_auth_user
+        if token and user:
+            raise ValueError("SearXNG: configure a token or basic auth, not both")
+        if token:
+            return {"Authorization": f"Bearer {token}"}
+        if user:
+            basic = aiohttp.encode_basic_auth(user, self.basic_auth_pass, encoding="latin1")
+            return {"Authorization": basic}
         return {}
-
-    def _build_auth(self) -> Optional[aiohttp.BasicAuth]:
-        """HTTP Basic auth when user/pass are configured."""
-        if self.basic_auth_user:
-            return aiohttp.BasicAuth(self.basic_auth_user, self.basic_auth_pass)
-        return None
 
     def _build_params(self, query: str, category: Optional[str]) -> Dict[str, str]:
         """Assemble the SearXNG JSON-API query parameters."""
@@ -137,7 +137,6 @@ class SearXNGSearchProvider(WebSearchProvider):
             url,
             params=self._build_params(query, category),
             headers=self._build_headers(),
-            auth=self._build_auth(),
             timeout=timeout,
         ) as resp:
             if resp.status != 200:

@@ -17,8 +17,12 @@ which aiohttp treats as absent) -- the bytes on the wire are identical.
 
 One deliberate change since the recording (#24189): ``detect_changes`` no longer stores the last-modified
 time, so ``stored_ts`` holds only the one that ``fetch_content`` stores.
+
+The Basic credential is sent as an ``Authorization`` header (aiohttp deprecates ``auth=``); ``FakeHttp``
+decodes it back into the recorded ``auth`` pair, so a request that still used ``auth=`` records ``None``.
 """
 
+import base64
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -102,13 +106,16 @@ class FakeHttp:
         self.routes, self.status_override, self.raises, self.calls = routes, status_override, raises, []
 
     def tracked_request(self, method, url, **kw):
-        auth, timeout = kw.get("auth"), kw.get("timeout")
-        extra = {k: v for k, v in kw.items() if k not in {"auth", "timeout", "json", "guard_egress"}}
+        headers, timeout = dict(kw.get("headers") or {}), kw.get("timeout")
+        basic = headers.pop("Authorization", "").removeprefix("Basic ")
+        extra = {k: v for k, v in kw.items() if k not in {"headers", "timeout", "json", "guard_egress"}}
+        if headers:
+            extra["headers"] = headers
         self.calls.append(
             {
                 "method": method,
                 "url": url,
-                "auth": [auth.login, auth.password] if auth else None,
+                "auth": base64.b64decode(basic).decode("latin1").split(":", 1) if basic else None,
                 "json": kw.get("json"),
                 "timeout_total": timeout.total if timeout else None,
                 "egress_is_instance_host": kw.get("guard_egress") == instance_host_egress(),

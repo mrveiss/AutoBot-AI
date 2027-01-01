@@ -181,8 +181,9 @@ class ConversationHandlerMixin:
             )
             if written:
                 logger.debug("Saved conversation history for session %s to Redis", session_id)
-            else:
-                logger.info("Session %s was deleted: conversation history not cached", session_id)
+            else:  # deleted, or a connection error inside the transaction, which reads the same (#24448)
+                logger.info("Conversation history of session %s not cached", session_id)
+                await self._drop_cached_history(session_id)
         except asyncio.TimeoutError:
             logger.warning(
                 "Redis set timeout after %gs for session %s - invalidating cached history",

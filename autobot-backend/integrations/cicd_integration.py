@@ -34,7 +34,9 @@ class JenkinsIntegration(BaseIntegration):
         """
         super().__init__(config)
         self.base_url = config.base_url.rstrip("/")
-        self.auth = aiohttp.BasicAuth(config.username or "", config.password or "")
+        # latin1: the bytes aiohttp's deprecated BasicAuth sent.
+        basic = aiohttp.encode_basic_auth(config.username or "", config.password or "", encoding="latin1")
+        self.headers = {"Authorization": basic}
 
     async def test_connection(self) -> IntegrationHealth:
         """Test Jenkins connection.
@@ -46,7 +48,7 @@ class JenkinsIntegration(BaseIntegration):
             async with get_http_client().tracked_request(
                 "GET",
                 f"{self.base_url}/api/json",
-                auth=self.auth,
+                headers=self.headers,
                 timeout=aiohttp.ClientTimeout(total=10),
                 suppress_error_log=True,
                 guard_egress=instance_host_egress(),
@@ -121,7 +123,9 @@ class JenkinsIntegration(BaseIntegration):
     async def _list_jobs(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """List all Jenkins jobs."""
         data = await get_http_client().get_json(
-            f"{self.base_url}/api/json?tree=jobs[name,url,color]", auth=self.auth, guard_egress=instance_host_egress()
+            f"{self.base_url}/api/json?tree=jobs[name,url,color]",
+            headers=self.headers,
+            guard_egress=instance_host_egress(),
         )
         return {"jobs": data.get("jobs", [])}
 
@@ -130,7 +134,7 @@ class JenkinsIntegration(BaseIntegration):
         job_name = params["job_name"]
         build_number = params["build_number"]
         url = f"{self.base_url}/job/{job_name}/{build_number}/api/json"
-        return await get_http_client().get_json(url, auth=self.auth, guard_egress=instance_host_egress())
+        return await get_http_client().get_json(url, headers=self.headers, guard_egress=instance_host_egress())
 
     async def _trigger_build(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """Trigger Jenkins build."""
@@ -140,7 +144,7 @@ class JenkinsIntegration(BaseIntegration):
         # Not post_json(): Jenkins answers buildWithParameters with an empty
         # 201 body, so decoding JSON here would raise on the success path.
         async with get_http_client().tracked_request(
-            "POST", url, json=build_params, auth=self.auth, guard_egress=instance_host_egress()
+            "POST", url, json=build_params, headers=self.headers, guard_egress=instance_host_egress()
         ) as response:
             response.raise_for_status()
             return {"status": "triggered", "job_name": job_name}
@@ -152,7 +156,7 @@ class JenkinsIntegration(BaseIntegration):
         url = f"{self.base_url}/job/{job_name}/{build_number}/consoleText"
         # Console output is plain text, so this reads text() rather than json().
         async with get_http_client().tracked_request(
-            "GET", url, auth=self.auth, guard_egress=instance_host_egress()
+            "GET", url, headers=self.headers, guard_egress=instance_host_egress()
         ) as response:
             response.raise_for_status()
             log = await response.text()
