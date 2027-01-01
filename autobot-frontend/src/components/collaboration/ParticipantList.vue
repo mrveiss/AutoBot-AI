@@ -105,8 +105,15 @@ const participantsWithRoles = computed<ParticipantWithRole[]>(() => {
 })
 
 // Virtual scrolling composable - Issue #4037
-// Each participant item is approximately 140px (with status indicator, role badge, etc.)
-const { containerRef, visibleItems, totalHeight } = useVirtualList<ParticipantWithRole>(participantsWithRoles, 140, 2)
+// A participant has a slot of 140px; the row in it is lower, and lower still in the compact view
+const ROW_HEIGHT = 140
+const { containerRef, visibleItems, totalHeight } = useVirtualList<ParticipantWithRole>(participantsWithRoles, ROW_HEIGHT, 2)
+
+// The menu of the last participant reaches past the end of the list, so the list makes room for it (#24015)
+const listHeight = computed(() => {
+  const last = participantsWithRoles.value.at(-1)
+  return totalHeight.value + (last && isRoleMenuOpen(last.userId) ? ROW_HEIGHT : 0)
+})
 
 // Get role badge styling
 const getRoleBadge = (role: ParticipantWithRole['role']): { color: string; label: string } => {
@@ -128,6 +135,17 @@ const toggleRoleMenu = (userId: string) => {
   const wasOpen = isRoleMenuOpen(userId)
   closeAllRoleMenus()
   if (!wasOpen) openRoleMenu(userId)
+}
+
+// The open menu floats over the rows below, so it closes when the focus moves on from it
+const closeMenuOnLeave = (event: FocusEvent) => {
+  const next = event.relatedTarget as Node | null
+  if (!(event.currentTarget as HTMLElement).contains(next)) closeAllRoleMenus()
+}
+
+const closeMenuToBadge = (event: KeyboardEvent) => {
+  ;(event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('.role-badge')?.focus()
+  closeAllRoleMenus()
 }
 
 // Change participant role
@@ -229,7 +247,7 @@ watch(
       </div>
 
       <!-- Virtualized participants list -->
-      <div v-else :style="{ height: totalHeight + 'px', position: 'relative' }">
+      <div v-else :style="{ height: listHeight + 'px', position: 'relative' }">
         <TransitionGroup name="participant" class="space-y-2">
           <div
             v-for="virtualItem in visibleItems"
@@ -239,7 +257,8 @@ watch(
             virtualItem.data.userId === myPresence?.userId
               ? 'bg-blue-500/10 border border-blue-500/20'
               : 'bg-autobot-bg-tertiary/50 hover:bg-autobot-bg-tertiary',
-            removingUserId === virtualItem.data.userId && 'opacity-50'
+            removingUserId === virtualItem.data.userId && 'opacity-50',
+            isRoleMenuOpen(virtualItem.data.userId) && 'z-10'
           ]"
           :style="{ position: 'absolute', width: '100%', transform: `translateY(${virtualItem.offset}px)` }"
         >
@@ -265,66 +284,69 @@ watch(
               <div v-if="!compact" class="text-xs text-autobot-text-muted truncate mb-1">
                 {{ virtualItem.data.email }}
               </div>
-              <div class="flex items-center gap-2 flex-wrap">
-                <!-- Role badge -->
-                <button
-                  :class="[
-                    'px-2 py-0.5 text-xs rounded border',
-                    getRoleBadge(virtualItem.data.role).color,
-                    isOwner && allowManagement && virtualItem.data.userId !== myPresence?.userId
-                      ? 'cursor-pointer hover:opacity-80'
-                      : 'cursor-default'
-                  ]"
-                  :aria-label="$t('collaboration.participants.changeRoleFor', { name: virtualItem.data.username })"
-                  @click="toggleRoleMenu(virtualItem.data.userId)"
-                >
-                  {{ getRoleBadge(virtualItem.data.role).label }}
-                  <i
-                    v-if="isOwner && allowManagement && virtualItem.data.userId !== myPresence?.userId"
-                    class="bi bi-chevron-down ml-1"
-                  />
-                </button>
+              <div class="relative" @focusout="closeMenuOnLeave" @keydown.esc="closeMenuToBadge">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <!-- Role badge -->
+                  <button
+                    :class="[
+                      'role-badge px-2 py-0.5 text-xs rounded border',
+                      getRoleBadge(virtualItem.data.role).color,
+                      isOwner && allowManagement && virtualItem.data.userId !== myPresence?.userId
+                        ? 'cursor-pointer hover:opacity-80'
+                        : 'cursor-default'
+                    ]"
+                    :aria-label="$t('collaboration.participants.changeRoleFor', { name: virtualItem.data.username })"
+                    @click="toggleRoleMenu(virtualItem.data.userId)"
+                  >
+                    {{ getRoleBadge(virtualItem.data.role).label }}
+                    <i
+                      v-if="isOwner && allowManagement && virtualItem.data.userId !== myPresence?.userId"
+                      class="bi bi-chevron-down ml-1"
+                    />
+                  </button>
 
-                <!-- Status badge -->
-                <span class="text-xs text-autobot-text-muted">
-                  {{ virtualItem.data.status }}
-                </span>
+                  <!-- Status badge -->
+                  <span class="text-xs text-autobot-text-muted">
+                    {{ virtualItem.data.status }}
+                  </span>
 
-                <!-- Current tab indicator -->
-                <span
-                  v-if="virtualItem.data.currentTab"
-                  class="text-xs text-autobot-text-muted flex items-center gap-1"
-                >
-                  <i :class="`bi bi-${virtualItem.data.currentTab === 'chat' ? 'chat-dots' : virtualItem.data.currentTab}`" />
-                  <span v-if="!compact">{{ virtualItem.data.currentTab }}</span>
-                </span>
-              </div>
+                  <!-- Current tab indicator -->
+                  <span
+                    v-if="virtualItem.data.currentTab"
+                    class="text-xs text-autobot-text-muted flex items-center gap-1"
+                  >
+                    <i :class="`bi bi-${virtualItem.data.currentTab === 'chat' ? 'chat-dots' : virtualItem.data.currentTab}`" />
+                    <span v-if="!compact">{{ virtualItem.data.currentTab }}</span>
+                  </span>
+                </div>
 
-              <!-- Role menu dropdown -->
-              <div
-                v-if="isRoleMenuOpen(virtualItem.data.userId)"
-                class="mt-2 bg-autobot-bg-secondary border border-autobot-border rounded-lg shadow-lg overflow-hidden"
-                role="menu"
-              >
-                <button
-                  v-for="role in ['collaborator', 'viewer'] as const"
-                  :key="role"
-                  class="w-full px-3 py-2 text-left text-xs hover:bg-autobot-bg-tertiary transition-colors text-autobot-text-primary"
-                  :class="{ 'bg-autobot-bg-tertiary': virtualItem.data.role === role }"
-                  role="menuitem"
-                  @click="changeRole(virtualItem.data.userId, role)"
+                <!-- Role menu dropdown -->
+                <div
+                  v-if="isRoleMenuOpen(virtualItem.data.userId)"
+                  class="absolute left-0 right-0 top-full mt-2 z-10 bg-autobot-bg-secondary border border-autobot-border rounded-lg shadow-lg overflow-hidden"
+                  role="menu"
+                  @mousedown.prevent
                 >
-                  {{ getRoleBadge(role).label }}
-                </button>
-                <hr class="border-autobot-border">
-                <button
-                  class="w-full px-3 py-2 text-left text-xs hover:bg-red-500/10 transition-colors text-autobot-error"
-                  role="menuitem"
-                  @click="removeParticipant(virtualItem.data.userId)"
-                >
-                  <i class="bi bi-person-x mr-1" />
-                  {{ $t('collaboration.participants.remove') }}
-                </button>
+                  <button
+                    v-for="role in ['collaborator', 'viewer'] as const"
+                    :key="role"
+                    class="w-full px-3 py-2 text-left text-xs hover:bg-autobot-bg-tertiary transition-colors text-autobot-text-primary"
+                    :class="{ 'bg-autobot-bg-tertiary': virtualItem.data.role === role }"
+                    role="menuitem"
+                    @click="changeRole(virtualItem.data.userId, role)"
+                  >
+                    {{ getRoleBadge(role).label }}
+                  </button>
+                  <hr class="border-autobot-border">
+                  <button
+                    class="w-full px-3 py-2 text-left text-xs hover:bg-red-500/10 transition-colors text-autobot-error"
+                    role="menuitem"
+                    @click="removeParticipant(virtualItem.data.userId)"
+                  >
+                    <i class="bi bi-person-x mr-1" />
+                    {{ $t('collaboration.participants.remove') }}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

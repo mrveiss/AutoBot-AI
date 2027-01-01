@@ -61,6 +61,13 @@ export const withoutComments = (text) =>
   text.replace(TOKEN, (token, comment) => (comment ? comment.replace(/[^\r\n]/g, " ") : token));
 
 /**
+ * A global pattern for `property: value`, the value as the first group. It ends at `;`, `}`, or the quote that closes
+ * a plain `style` attribute; any other quote is part of it, as in `"font-size: " + "12px"`.
+ */
+export const declarationOf = (property) =>
+  new RegExp(`(?<![\\w-])${property}\\s*:\\s*((?:[^;}"]|"(?<!(?<![\\w.-])style\\s*=\\s*"[^"]*"))*)`, "g");
+
+/**
  * Every match of the (global) `patterns` in `text` outside its comments, as `{ idx, col, line, match }`. A match may
  * reach over a line end; it belongs to the line it begins on. The `waiver` counts on each of its lines.
  */

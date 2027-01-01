@@ -32,7 +32,7 @@ describe('the table of findings', () => {
   const place = (n: number) => ({ file_path: `a/b${n}.py`, line_number: n })
   const finding = (n: number) => ({ severity: 'high' as const, message: `m${n}`, ...place(n) })
 
-  it('leaves the height of the rows not shown above and below, and neither moves nor stretches a row', () => {
+  it('leaves the height of the rows not shown above and below, and gives a row its own height only', () => {
     const wrapper = mount(FindingsTable, {
       props: { findings: [1, 2, 3].map(finding), loading: false, emptyMessage: '' },
       global: { plugins: [i18n] },
@@ -40,7 +40,8 @@ describe('the table of findings', () => {
     const spacers = wrapper.findAll('.spacer-row td').map((cell) => (cell.element as HTMLElement).style.height)
     expect(spacers).toEqual([`${FIRST_SHOWN * ROW}px`, `${(ALL - FIRST_SHOWN - 3) * ROW}px`])
     expect(wrapper.get('tbody').attributes('style')).toBeUndefined()
-    expect(wrapper.findAll('tr.finding-row').map((row) => row.attributes('style'))).toEqual(Array(3).fill(undefined))
+    expect(wrapper.findAll('tr.finding-row').map((row) => row.attributes('style'))).toEqual(Array(3).fill(`height: ${ROW}px;`))
+    expect(wrapper.get('tr.finding-row td.col-file').attributes('title')).toBe('a/b1.py:1')
   })
 })
 

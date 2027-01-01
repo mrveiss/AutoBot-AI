@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { findOutsideComments } from "../kit.mjs";
+import { declarationOf, findOutsideComments } from "../kit.mjs";
 
 export const RULE_ID = "ds-font-size-literal";
 export const ISSUE = "#19907";
@@ -150,8 +150,7 @@ const WAIVED_FILES = new Map([
 
 export const waivedFilesForTest = () => new Map(WAIVED_FILES);
 
-//: The quote that closes a `style` attribute ends the value too.
-const DECLARATION = /(?<![\w-])font-size\s*:\s*([^;}"]*)/g;
+const DECLARATION = declarationOf("font-size");
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-font-size-literal\b/;
 //: A reference to a custom property with no fallback -- the only way a size may be spelled.
 const TOKEN_REF = /var\(\s*--[\w-]+\s*\)/g;

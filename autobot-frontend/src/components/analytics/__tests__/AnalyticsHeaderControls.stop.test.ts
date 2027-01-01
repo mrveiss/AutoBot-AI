@@ -53,5 +53,7 @@ describe('AnalyticsHeaderControls main button (#24015)', () => {
   it('is "Analyze All" alone, as in the mockup; indexing is neutral', () => {
     const primary = header(true).findAll('button.aui-btn--primary').map((b) => b.text())
     expect(primary).toEqual([en.analytics.codebase.buttons.analyzing])
+    const index = header(true).findAll('button').find((b) => b.text() === en.analytics.codebase.buttons.indexing)
+    expect(index?.classes()).toEqual(expect.arrayContaining(['aui-btn', 'aui-btn--secondary']))
   })
 })

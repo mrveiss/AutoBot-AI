@@ -3,7 +3,7 @@
 import { readFile } from "node:fs/promises";
 
 import { makeDiagnostic } from "../diagnostic.mjs";
-import { findOutsideComments } from "../kit.mjs";
+import { declarationOf, findOutsideComments } from "../kit.mjs";
 
 export const RULE_ID = "ds-z-index-literal";
 export const ISSUE = "#19907";
@@ -27,8 +27,7 @@ const WAIVED_FILES = new Map([
 
 export const waivedFilesForTest = () => new Map(WAIVED_FILES);
 
-//: The quote that closes a `style` attribute ends the value too.
-const DECLARATION = /(?<![\w-])z-index\s*:\s*([^;}"]*)/g;
+const DECLARATION = declarationOf("z-index");
 const LINE_WAIVER = /canonical:\s*ignore\s+ds-z-index-literal\b/;
 //: The only tokens a z-index may be built from.
 const TOKEN_REF = /var\(\s*--(?:aui-)?z-[\w-]+\s*\)/g;

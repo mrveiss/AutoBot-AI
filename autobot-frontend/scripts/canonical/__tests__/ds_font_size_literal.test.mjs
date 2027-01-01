@@ -45,6 +45,14 @@ describe("ds-font-size-literal (#19907)", () => {
     expect((await rule.check(file)).map((d) => d.line)).toEqual([2, 5, 6]);
   });
 
+  it("TRIPS on a size behind a double quote that closes no style attribute", async () => {
+    const file = await scratch(
+      "quoted.vue",
+      ['const a = `font-size: ${big ? "14px" : "1em"}`', 'const b = "font-size: " + "12px"'].join("\n"),
+    );
+    expect((await rule.check(file)).map((d) => d.line)).toEqual([1, 2]);
+  });
+
   it("PASSES on a style attribute with a token, whatever the text after it says", async () => {
     const file = await scratch("attr.vue", '<p style="font-size: var(--text-xs)">\n  12px\n</p>');
     expect(await rule.check(file)).toEqual([]);

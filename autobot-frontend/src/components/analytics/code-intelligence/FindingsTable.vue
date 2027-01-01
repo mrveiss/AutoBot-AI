@@ -59,6 +59,7 @@
               @click="toggleExpand(virtualItem.index)"
               :class="{ expanded: isRowExpanded(virtualItem.index) }"
               class="finding-row"
+              :style="{ height: `${ROW_HEIGHT}px` }"
               role="button"
               tabindex="0"
               :aria-expanded="isRowExpanded(virtualItem.index)"
@@ -71,7 +72,7 @@
                   {{ getSeverityIcon(virtualItem.data.severity) }} {{ virtualItem.data.severity }}
                 </span>
               </td>
-              <td class="col-file">
+              <td class="col-file" :title="`${virtualItem.data.file_path}:${virtualItem.data.line_number}`">
                 <code>{{ formatFilePath(virtualItem.data.file_path) }}:{{ virtualItem.data.line_number }}</code>
               </td>
               <td class="col-type">{{ getTypeDisplay(virtualItem.data) }}</td>
@@ -349,10 +350,14 @@ th {
 }
 
 .finding-row {
-  height: 50px; /* ROW_HEIGHT in the script */
   cursor: pointer;
   transition: background var(--duration-150);
   position: relative;
+}
+
+/* One line each: a row that wraps grows past ROW_HEIGHT, and the table scrolls sideways instead (#24015) */
+.finding-row td {
+  white-space: nowrap;
 }
 
 .finding-row:hover {

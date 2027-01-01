@@ -26,9 +26,9 @@
     <div v-if="!analyzing && wasInterrupted" class="interrupted-state">
       <Icon name="info-circle" />
       {{ $t('analytics.patterns.interrupted') }}
-      <button @click="runAnalysis" :disabled="!rootPath" class="rerun-btn">
+      <BaseButton variant="primary" size="sm" :disabled="!rootPath" @click="runAnalysis">
         <Icon name="redo" /> {{ $t('analytics.patterns.rerunAnalysis') }}
-      </button>
+      </BaseButton>
       <button @click="reset" class="dismiss-btn">
         <Icon name="times" /> {{ $t('analytics.patterns.dismiss') }}
       </button>
@@ -531,26 +531,8 @@ defineExpose({
   flex-wrap: wrap;
 }
 
-.rerun-btn {
-  padding: var(--spacing-1) var(--spacing-2-5);
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: var(--radius-default);
-  cursor: pointer;
-  font-size: var(--text-sm);
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-}
-
-.rerun-btn:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-}
-
-.rerun-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
+.interrupted-state [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
 .dismiss-btn {

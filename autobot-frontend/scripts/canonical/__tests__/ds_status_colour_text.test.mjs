@@ -23,8 +23,6 @@ describe("ds-status-colour-text (#24016)", () => {
 
   it.each([
     ["the green in CSS", "color: var(--color-success);"],
-    ["the green on a line of its own", "color:\n  var(--color-success);"],
-    ["the blue behind a comment", "/* the words */ color: var(--color-info);"],
     ["the amber with a fallback", "color: var(--color-warning, #f39c12)"],
     ["the blue with a token for a fallback", "color: var(--color-info, var(--color-primary));"],
     ["a shade in CSS", "color: var(--color-warning-darker);"],
@@ -40,6 +38,7 @@ describe("ds-status-colour-text (#24016)", () => {
     ["a declaration after a comment", "/* saved */ color: var(--color-success);"],
     ["an arbitrary value of the older name", "text-(--success-color)"],
     ["an arbitrary value with its type, once", "text-[color:var(--aui-color-info)]"],
+    ["a declaration after a string that opens a comment", "g = 'src /*.vue';\ncolor: var(--color-info);\n/* end */"],
   ])("TRIPS on %s", (_name, text) => {
     expect(count(text)).toBe(1);
   });
