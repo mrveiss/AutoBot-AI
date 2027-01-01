@@ -59,6 +59,13 @@ def _result(transcription: str, language: str = "en") -> dict:
 
 
 class TestSilenceArtifactsAreDiscarded:
+    def test_the_discard_is_logged_without_the_text(self, engine, caplog):
+        with caplog.at_level("INFO"):
+            engine._discard_silence_artifacts(_result("my quiet zebra sentence"), _audio(SILENT_RMS))
+
+        assert "instead of committing a user turn" in caplog.text
+        assert "zebra" not in caplog.text
+
     def test_artifact_over_silence_yields_no_transcript(self, engine):
         filtered = engine._discard_silence_artifacts(_result("Thanks for watching!"), _audio(SILENT_RMS))
 

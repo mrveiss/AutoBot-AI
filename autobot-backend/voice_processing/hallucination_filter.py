@@ -23,9 +23,10 @@ Signals, cheapest first:
 
 NOTHING IS DISCARDED SILENTLY
 -----------------------------
-Every gate logs at INFO with the discarded text and the reason. A swallowed
-turn that leaves no trace is indistinguishable from a broken microphone, and
-the whole point of this module is to make that class of failure diagnosable.
+Every gate logs at INFO with the reason, the language and the length of the
+discarded text, never the text itself: it can be something a person said
+(#24344). A swallowed turn that leaves no trace is indistinguishable from a
+broken microphone, and this module makes that class of failure diagnosable.
 
 KEEP THE DENYLIST TIGHT — DO NOT WIDEN IT
 -----------------------------------------
@@ -263,8 +264,8 @@ def is_silence_hallucination(
 ) -> bool:
     """Return True when *transcript* must be discarded instead of becoming a turn.
 
-    Logs at INFO with the discarded text whenever it returns True — no transcript
-    is ever dropped without a diagnosable trace.
+    Logs at INFO the reason, language and length, never the text, whenever it
+    returns True — no transcript is dropped without a trace (#24344).
 
     Args:
         transcript: Text returned by the STT backend.
@@ -279,10 +280,6 @@ def is_silence_hallucination(
     if reason is None:
         return False
 
-    logger.info(
-        "STT silence filter discarded transcript %r (language=%s): %s",
-        transcript,
-        language or "unknown",
-        reason,
-    )
+    described = (language or "unknown", len(transcript))
+    logger.info("STT silence filter discarded a transcript (language=%s, length=%d): %s", *described, reason)
     return True

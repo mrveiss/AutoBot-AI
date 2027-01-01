@@ -32,8 +32,12 @@ class TestEnergyGate:
 
 
 class TestDiscardIsDiagnosable:
-    def test_discarded_ingestion_is_logged_with_the_text(self, caplog):
+    def test_discarded_ingestion_is_logged_without_the_text(self, caplog):
+        """An uploaded recording: the discard and its reason stay visible, what was said does not (#24344)."""
+        said = "my quiet zebra sentence"
         with caplog.at_level("INFO"):
-            _reject_hallucinated_transcript("Thanks for watching!", "en", _SILENT)
+            assert _reject_hallucinated_transcript(said, "en", _SILENT) == ""
 
-        assert "Thanks for watching!" in caplog.text
+        assert "silence floor" in caplog.text
+        assert f"before ingestion (language=en, length={len(said)})" in caplog.text
+        assert "zebra" not in caplog.text

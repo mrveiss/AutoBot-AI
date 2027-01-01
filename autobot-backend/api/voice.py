@@ -188,9 +188,9 @@ def _drop_silence_hallucination(text: str, detected_lang: str, requested_lang: s
         return text
 
     logger.info(
-        "Discarded silence hallucination from /voice/transcribe: %r (language=%s)",
-        text,
+        "Discarded silence hallucination from /voice/transcribe (language=%s, length=%d)",
         filter_lang or "unknown",
+        len(text),
     )
     return ""
 

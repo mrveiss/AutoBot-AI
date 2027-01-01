@@ -56,6 +56,17 @@ class TestWhisperSilenceArtifactsAreDropped:
         assert processor._classify_command(dropped) == "unknown"
 
 
+class TestTheDiscardIsLoggedWithoutTheText:
+    def test_the_log_line_holds_the_length_only(self, processor):
+        said = "my quiet zebra sentence"
+        with patch.object(processor, "logger") as log:
+            processor._reject_silence_hallucination(said, _audio_at(0.0), SAMPLES)
+
+        log.info.assert_called_once()
+        assert log.info.call_args.args[1] == len(said)
+        assert "zebra" not in repr(log.mock_calls)
+
+
 class TestRealSpeechSurvivesTheWhisperPath:
     @pytest.mark.parametrize("transcript", ["okay", "no", "yeah", "bye", "open firefox"])
     def test_real_audio_keeps_the_transcript(self, processor, transcript):

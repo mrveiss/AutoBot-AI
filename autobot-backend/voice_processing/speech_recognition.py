@@ -208,9 +208,10 @@ class SpeechRecognitionEngine:
             return transcription_result
 
         logger.info(
-            "Discarded STT silence artifact %r instead of committing a user turn (audio_id=%s)",
-            transcript,
+            "Discarded STT silence artifact instead of committing a user turn (audio_id=%s, language=%s, length=%d)",
             audio_input.audio_id,
+            requested_language or "unknown",
+            len(transcript),
         )
         return {
             **transcription_result,

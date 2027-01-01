@@ -201,12 +201,14 @@ class TestPeakWindowRms:
 class TestDiscardsAreLogged:
     """Owner rule: nothing is dropped silently — every gate must be diagnosable."""
 
-    def test_discard_logs_at_info_with_the_text_and_reason(self, caplog):
-        with caplog.at_level("INFO", logger="voice_processing.hallucination_filter"):
-            assert is_silence_hallucination("Thanks for watching!", "en", rms=0.0) is True
+    def test_discard_logs_reason_language_and_length_without_the_text(self, caplog):
+        said = "my quiet zebra sentence"
+        with caplog.at_level("INFO"):
+            assert is_silence_hallucination(said, "en", rms=0.0) is True
 
-        assert "Thanks for watching!" in caplog.text
         assert "silence floor" in caplog.text
+        assert f"(language=en, length={len(said)})" in caplog.text
+        assert "zebra" not in caplog.text
 
     def test_kept_transcript_logs_nothing(self, caplog):
         with caplog.at_level("INFO", logger="voice_processing.hallucination_filter"):
@@ -220,6 +222,7 @@ class TestDiscardsAreLogged:
             is_silence_hallucination("[BLANK_AUDIO]", "en")
             is_silence_hallucination("Subtitles by the Amara.org community", "en", rms=SPEECH_RMS)
 
+        assert "anything" not in caplog.text and "BLANK_AUDIO" not in caplog.text and "Amara" not in caplog.text
         assert "no_speech_prob" in caplog.text
         assert "bare audio tag" in caplog.text
         assert "subtitle-credit artifact" in caplog.text

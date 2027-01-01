@@ -432,8 +432,8 @@ class VoiceProcessor(BaseModalProcessor):
             return transcribed_text
 
         self.logger.info(
-            "Discarded Whisper silence artifact %r instead of emitting a voice command (peak RMS %.5f)",
-            transcribed_text,
+            "Discarded Whisper silence artifact instead of emitting a voice command (length=%d, peak RMS %.5f)",
+            len(transcribed_text),
             rms,
         )
         return ""

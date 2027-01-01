@@ -79,12 +79,15 @@ class TestHallucinationsAreDiscardedOnTheLiveRoute:
 
         assert result["text"] == ""
 
-    def test_discard_is_logged_with_the_text(self, caplog):
-        """Owner rule: no silent dropping — a swallowed turn must be diagnosable."""
+    def test_discard_is_logged_without_the_text(self, caplog):
+        """No silent dropping, and what was said stays out of the log (#24344)."""
+        said = "Subtitles by the Amara.org community"
         with caplog.at_level("INFO"):
-            _whisper_sync(_pipe("Subtitles by the Amara.org community"), _WAV, ".wav", "en")
+            _whisper_sync(_pipe(said), _WAV, ".wav", "en")
 
-        assert "Subtitles by the Amara.org community" in caplog.text
+        assert "subtitle-credit artifact" in caplog.text
+        assert f"/voice/transcribe (language=en, length={len(said)})" in caplog.text
+        assert "Amara" not in caplog.text
 
 
 class TestRealSpeechStillTranscribes:

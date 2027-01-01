@@ -133,7 +133,8 @@ def _reject_hallucinated_transcript(text: str, language: str | None, rms: float)
     from voice_processing.hallucination_filter import is_silence_hallucination
 
     if is_silence_hallucination(text, language, rms=rms):
-        logger.info("Discarded hallucinated audio transcript before ingestion: %r", text)
+        described = (language or "unknown", len(text))
+        logger.info("Discarded hallucinated audio transcript before ingestion (language=%s, length=%d)", *described)
         return ""
     return text
 
