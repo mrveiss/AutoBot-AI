@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
 from langgraph.types import Command
 
 from api import chat as chat_api
@@ -459,6 +460,22 @@ async def test_the_resume_route_hands_its_claim_to_the_stream(monkeypatch):
     assert seen[0].new_message is False
 
 
+async def _send_message(monkeypatch, stream, scope: AsyncMock, **fields):
+    """The message route's answer, with its services stood in."""
+    history = SimpleNamespace(get_session=AsyncMock(return_value={}))
+    monkeypatch.setattr(chat_api, "scan_chat_message", lambda message, _chat_id: message)
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: history)
+    monkeypatch.setattr(chat_api, "get_chat_workflow_manager", AsyncMock(return_value=MagicMock()))
+    monkeypatch.setattr(chat_api, "effective_thinking", lambda *_: (False, 0))
+    monkeypatch.setattr(chat_api, "_validate_and_pin_provider", lambda *_: None)
+    monkeypatch.setattr(chat_api, "attach_scope", scope)
+    monkeypatch.setattr(chat_api, "_stream_chat_workflow_messages", stream)
+    data = {"message": "hi", **fields}
+    return await chat_api.send_chat_message_by_id(
+        "s", request=MagicMock(), request_data=data, current_user={"username": "bob"}, ownership={}
+    )
+
+
 @pytest.mark.asyncio
 async def test_the_message_route_hands_its_claim_to_the_stream(monkeypatch):
     seen: list = []
@@ -467,19 +484,24 @@ async def test_the_message_route_hands_its_claim_to_the_stream(monkeypatch):
         seen.append(turn_marks.claimed())
         yield "data: x\n\n"
 
-    history = SimpleNamespace(get_session=AsyncMock(return_value={}))
-    monkeypatch.setattr(chat_api, "scan_chat_message", lambda message, _chat_id: message)
-    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: history)
-    monkeypatch.setattr(chat_api, "get_chat_workflow_manager", AsyncMock(return_value=MagicMock()))
-    monkeypatch.setattr(chat_api, "effective_thinking", lambda *_: (False, 0))
-    monkeypatch.setattr(chat_api, "_validate_and_pin_provider", lambda *_: None)
-    monkeypatch.setattr(chat_api, "attach_scope", AsyncMock(return_value=None))
-    monkeypatch.setattr(chat_api, "_stream_chat_workflow_messages", stream)
-
-    response = await chat_api.send_chat_message_by_id(
-        "s", request=MagicMock(), request_data={"message": "hi"}, current_user={"username": "bob"}, ownership={}
-    )
+    response = await _send_message(monkeypatch, stream, AsyncMock(return_value=None))
     async for _ in response.body_iterator:
         pass
 
     assert seen[0].user == turn_marks.turn_user({"username": "bob"}) and seen[0].new_message is True
+
+
+@pytest.mark.parametrize(
+    "scope, fields",
+    [(AsyncMock(side_effect=HTTPException(404)), {}), (AsyncMock(return_value=None), {"stream_format": "unknown"})],
+    ids=["attachments-refused", "unknown-format"],
+)
+@pytest.mark.asyncio
+async def test_a_message_that_is_refused_stops_no_earlier_turn(monkeypatch, scope, fields):
+    claim = AsyncMock()
+    monkeypatch.setattr(chat_api, "claim_turn", claim)
+
+    with pytest.raises(HTTPException):
+        await _send_message(monkeypatch, MagicMock(), scope, **fields)
+
+    claim.assert_not_awaited()
