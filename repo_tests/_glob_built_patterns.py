@@ -22,7 +22,7 @@ import ast
 import itertools
 import math
 import re
-from typing import Iterator
+from typing import Iterable, Iterator
 
 _PATHSPEC_TEXT = re.compile(r"[A-Za-z0-9_.*?\[\]/-]*")
 _Comprehensions = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
@@ -30,7 +30,7 @@ _Scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Cl
 #: Nodes that bind a name held as text, not as an ``ast.Name``.
 _NamedByText = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler, ast.MatchAs, ast.MatchStar)
 _SAME_ELEMENTS = frozenset({"sorted", "list", "tuple", "set", "frozenset", "reversed"})
-_CHANGES = frozenset({"append", "extend", "insert", "add", "update"})
+_CHANGES = frozenset({"append", "extend", "insert", "add", "update", "symmetric_difference_update"})
 #: More values than this from one pattern is not a declaration anybody can read.
 _MAX_VALUES = 64
 _MAX_DEPTH = 8
@@ -38,6 +38,40 @@ _MAX_DEPTH = 8
 #: A binding: ``(kind, expression)``. ``"value"`` holds the expression, ``"each"`` one element of it,
 #: ``"opaque"`` something this module cannot read.
 _Binding = tuple[str, ast.AST | None]
+
+
+def _gathered(parts: Iterable[list[str] | None]) -> list[str] | None:
+    """*parts* in one list, or None at the first that is unreadable or takes it past the limit (#17450).
+
+    *parts* is read one at a time, so nothing after that one is expanded.
+    """
+    found: list[str] = []
+    for part in parts:
+        if part is None or len(found) + len(part) > _MAX_VALUES:
+            return None
+        found.extend(part)
+    return found
+
+
+def _bound_above(scope: ast.ClassDef, name: ast.Name) -> bool:
+    """Whether a statement of the class body itself has bound *name* by the time it is read (#17450).
+
+    Until then the name means the one further out. A binding under ``if`` or ``try`` is not certain.
+    """
+    here = (name.lineno, name.col_offset)
+    for statement in scope.body:
+        if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            end = (statement.end_lineno, statement.end_col_offset)
+        elif isinstance(statement, ast.For):
+            targets, end = [statement.target], (statement.iter.end_lineno, statement.iter.end_col_offset)
+            if here > (statement.end_lineno, statement.end_col_offset):
+                continue  # after the loop the name may never have been bound
+        else:
+            continue
+        if end <= here and any(isinstance(t, ast.Name) and t.id == name.id for t in targets):
+            return True
+    return False
 
 
 def _evaluated_outside(tree: ast.Module) -> set[ast.AST]:
@@ -178,11 +212,10 @@ class _Resolver:
         if depth > _MAX_DEPTH:
             return None
         if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-            parts = [
+            return _gathered(
                 self.elements(e.value, depth + 1) if isinstance(e, ast.Starred) else self.values(e, depth + 1)
                 for e in node.elts
-            ]
-            return None if None in parts else [value for part in parts for value in part or []]
+            )
         if isinstance(node, ast.Name):
             return self._named(node, self.elements, depth)
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
@@ -199,16 +232,14 @@ class _Resolver:
 
     def _named(self, name: ast.Name, read, depth: int) -> list[str] | None:
         """What *name* holds: *read* reads an assigned value, and a loop target takes its iterable's elements."""
-        found: list[str] = []
-        bindings = self.bindings.get(self._owner(name), {}).get(name.id)
-        for kind, value in bindings or [("opaque", None)]:
-            if value is None or kind == "opaque":
-                return None
-            got = (self.elements if kind == "each" else read)(value, depth + 1)
-            if got is None:
-                return None
-            found.extend(got)
-        return found
+        owner = self._owner(name)
+        if isinstance(owner, ast.ClassDef) and not _bound_above(owner, name):
+            return None
+        bindings = self.bindings.get(owner, {}).get(name.id) or [("opaque", None)]
+        return _gathered(
+            None if value is None or kind == "opaque" else (self.elements if kind == "each" else read)(value, depth + 1)
+            for kind, value in bindings
+        )
 
     def _joined(self, parts: list[list[str] | None]) -> list[str] | None:
         known = [part for part in parts if part is not None]
