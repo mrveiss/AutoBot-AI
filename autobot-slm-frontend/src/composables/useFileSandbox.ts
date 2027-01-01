@@ -107,8 +107,9 @@ export function useFileSandbox() {
     error.value = null
     await wrap(async () => {
       try {
-        const url = path ? `${API}/tree?path=${encodeURIComponent(path)}` : `${API}/tree`
-        const data: { tree?: SandboxTreeNode[] } = await api.get(url)
+        const data: { tree?: SandboxTreeNode[] } = path
+          ? await api.get(`${API}/tree?path=${encodeURIComponent(path)}`)
+          : await api.get(`${API}/tree`)
         tree.value = data.tree ?? []
       } catch (err: unknown) {
         error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.loadTree'))

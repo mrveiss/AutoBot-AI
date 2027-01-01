@@ -29,9 +29,6 @@ export interface PricingOverrideInput {
   cache_write_per_1m?: number
 }
 
-const overridePath = (provider: string, model: string) =>
-  `/admin/pricing/${encodeURIComponent(provider)}/${encodeURIComponent(model)}`
-
 export function useAdminPricingApi() {
   const client = createAutobotBackendClient()
 
@@ -46,13 +43,18 @@ export function useAdminPricingApi() {
 
   /** False when the backend answers that it could not store the override. */
   async function setOverride(provider: string, model: string, body: PricingOverrideInput): Promise<boolean> {
-    const data: { stored?: boolean } = await client.put(overridePath(provider, model), body)
+    const data: { stored?: boolean } = await client.put(
+      `/admin/pricing/${encodeURIComponent(provider)}/${encodeURIComponent(model)}`,
+      body,
+    )
     return data.stored !== false
   }
 
   /** False when there was no override to remove. */
   async function deleteOverride(provider: string, model: string): Promise<boolean> {
-    const data: { deleted?: boolean } = await client.delete(overridePath(provider, model))
+    const data: { deleted?: boolean } = await client.delete(
+      `/admin/pricing/${encodeURIComponent(provider)}/${encodeURIComponent(model)}`,
+    )
     return data.deleted !== false
   }
 

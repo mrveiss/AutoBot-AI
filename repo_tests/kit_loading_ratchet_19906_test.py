@@ -50,7 +50,8 @@ PINS = {
     "local_keyframes_spin": 15,
     # #22349: -1 (chat panels lose utility spin lines); #22630: -1 (ApiKeySetupWizard save spinner moved to Icon)
     # #23714: -39 (294 -> 255), the empty `<i>` icons moved to Icon, which spins through its `spin` prop
-    "utility_spin_lines": 255,
+    # #17815: -3 (255 -> 252), the sandbox, pricing and MCP server screens moved to the SLM, whose copies use Icon
+    "utility_spin_lines": 252,
 }  # #18244: -6, the Knowledge screen spinners moved to the kit; #20644: the SLM Batch/Vision views left (-4); #22179: the chat stream split (-3); #17566: two SLM spinners folded into one (-2)
 
 

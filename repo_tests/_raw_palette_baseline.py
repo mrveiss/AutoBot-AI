@@ -40,20 +40,16 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-cyan-100": 1,
     "bg-cyan-900": 1,
     "bg-emerald-600": 1,
-    "bg-gray-100": 1,
     "bg-gray-400/10": 1,
-    "bg-gray-50": 2,
-    "bg-gray-700": 2,
-    "bg-gray-800": 3,
-    "bg-green-100": 9,
+    "bg-green-100": 7,
     "bg-green-400/10": 1,
     "bg-green-50": 2,  # #16253 SystemStatusNotification severities onto theme tokens (3 -> 2)
-    "bg-green-500": 9,  # #14780 BaseAvatar: hand-rolled avatars and presence dots left for the kit (11 -> 9)
+    "bg-green-500": 8,  # #14780 BaseAvatar: hand-rolled avatars and presence dots left for the kit (11 -> 9)
     "bg-green-500/10": 2,
     "bg-green-600": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
     "bg-green-700": 1,  # #16253 SystemStatusNotification severities onto theme tokens (3 -> 2)
     "bg-green-900": 2,
-    "bg-green-900/30": 3,
+    "bg-green-900/30": 1,
     "bg-indigo-100": 2,
     "bg-indigo-50": 2,
     "bg-indigo-600": 1,
@@ -71,13 +67,13 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-red-100": 1,  # #23967 (9 -> 1)
     "bg-red-400/10": 1,
     "bg-red-50": 1,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 3)
-    "bg-red-500": 9,
+    "bg-red-500": 8,
     "bg-red-500/10": 5,
     "bg-red-500/20": 1,
     "bg-red-600": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
     "bg-red-700": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
     "bg-red-900": 1,  # #23967 (2 -> 1)
-    "bg-yellow-100": 7,
+    "bg-yellow-100": 6,
     "bg-yellow-400": 1,
     "bg-yellow-400/10": 1,
     "bg-yellow-50": 2,  # #16253 SystemStatusNotification severities onto theme tokens (3 -> 2)
@@ -85,16 +81,11 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "bg-yellow-500/20": 3,
     "bg-yellow-900": 1,
     "bg-yellow-900/20": 1,
-    "bg-yellow-900/30": 1,
     "border-blue-300": 1,
     "border-blue-500": 2,  # #22851 deleted replaced UI (4 -> 2)
     "border-blue-500/20": 2,
     "border-blue-500/30": 4,
     "border-blue-500/50": 1,
-    "border-gray-200": 2,
-    "border-gray-300": 1,
-    "border-gray-600": 1,
-    "border-gray-700": 2,
     "border-green-200": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "border-green-300": 1,
     "border-green-500": 1,
@@ -115,7 +106,6 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "ring-amber-950/50": 1,
     "ring-blue-500": 3,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4); #22851 (4 -> 3)
     "ring-green-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
-    "ring-indigo-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "ring-purple-500": 1,
     "ring-red-500": 1,  # #16253 SystemStatusNotification severities onto theme tokens (3 -> 2)
     "text-amber-400": 2,
@@ -130,21 +120,12 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "text-cyan-200": 1,
     "text-cyan-800": 1,
     "text-emerald-600": 1,
-    "text-gray-100": 2,
-    "text-gray-200": 1,
-    "text-gray-300": 1,
-    "text-gray-400": 7,
-    "text-gray-500": 6,
-    "text-gray-600": 1,
-    "text-gray-700": 2,
-    "text-gray-900": 2,
     "text-green-200": 2,
-    "text-green-300": 2,
     "text-green-400": 11,  # #22179 chat stream restyled onto tokens (12 -> 11)
     "text-green-500": 4,  # #22349 chat panels onto tokens (13 -> 4)
     "text-green-600": 13,  # #22179 chat stream restyled onto tokens (16 -> 14)
     "text-green-700": 4,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
-    "text-green-800": 4,
+    "text-green-800": 2,
     "text-green-900": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)
     "text-indigo-400": 1,
     "text-indigo-600": 2,
@@ -162,11 +143,10 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     # #23714: 5 -> 4, the scrape template delete button onto the error token
     "text-red-800": 1,  # #23967 (3 -> 1)
     "text-yellow-200": 2,
-    "text-yellow-300": 1,
     "text-yellow-400": 6,  # #16253 SystemStatusNotification severities onto theme tokens (7 -> 6)
     "text-yellow-600": 6,  # #22179 chat stream restyled onto tokens (8 -> 6)
     "text-yellow-700": 4,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
-    "text-yellow-800": 4,
+    "text-yellow-800": 3,
     # The SLM control plane (#17566).
 }
 

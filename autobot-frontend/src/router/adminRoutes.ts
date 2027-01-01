@@ -5,7 +5,7 @@
 /**
  * The main app's admin-gated /admin section (#19833).
  *
- * `/admin` is a parent record rendering AdminLayout; the 8 admin routes of this
+ * `/admin` is a parent record rendering AdminLayout; the 7 admin routes of this
  * app are its children with their paths unchanged, so every old URL still
  * resolves to the same component. The parent carries the one section
  * marker the router guard checks, which also covers a session restored
