@@ -557,8 +557,9 @@ below have none of the shapes that guard looks for.
 | `autobot-backend/llm_shared/optimization/rate_limiter.py` (`RateLimitHandler.execute_with_retry`) | the retry loop of `autobot_shared/retry_mechanism.py` | the delay comes from the server's `retry-after` on each error and whether to retry from the response status; `RetryPolicy` takes exception types and computes the delay from the attempt number only. Its delay curve is the shared one |
 | `autobot_shared/backoff.py` (`exponential_backoff_delay`) | `RetryMechanism.calculate_delay` | `retry_mechanism` imports `ssot_constants`, which re-exports this function, so delegating would be an import cycle |
 | `autobot-backend/utils/token_budget_chunking.py` (word count) | `token_count.estimate_fast` (the #13694 CJK fix) | `max_tokens` was tuned in words; counting characters would move every chunk boundary. A CJK run still counts as one word |
+| `autobot-backend/knowledge/connectors/base.py` (`AbstractConnector.fetch_with_retry`) | the retry loop of `autobot_shared/retry_mechanism.py` | each connector decides per error through `should_retry(exc)` and sets each delay through `backoff_time(attempt)`, both open to override (none overrides them today); `RetryPolicy` takes exception types and computes the delay from its strategy. The shared loop would also log an error when the tries run out and a warning for an error it does not retry |
 
-**Revisit when:** `RetryPolicy` accepts a per-error delay, `ssot_constants` drops the re-export, or stored chunks are rebuilt.
+**Revisit when:** `RetryPolicy` accepts a per-error delay and a retry predicate, `ssot_constants` drops the re-export, or stored chunks are rebuilt.
 
 **Grep check:** `grep -rn "retry_after" autobot_shared/retry_mechanism.py` — a match means the first row may be obsolete.
 
