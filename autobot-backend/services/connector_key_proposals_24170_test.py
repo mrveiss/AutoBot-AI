@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 import knowledge_base
+from knowledge import fact_store
 from knowledge.fact_delete import FactDeleteMixin
 from knowledge.facts import FactsMixin
 from models.approval import Approval
@@ -32,6 +33,7 @@ _ARMOUR = "-----{} PRIVATE " + "KEY-----"
 _KEY = "\n".join([_ARMOUR.format("BEGIN"), base64.b64encode(b"\x01" * 48).decode(), _ARMOUR.format("END")])
 _SHARED = {"source_type": "connector", "source_connector_id": "c1", "visibility": "system"}
 _DECIDER = uuid.uuid4()
+_LOAD_FACT = fact_store.load_fact  # the real one, before any fixture stands in for it
 
 
 def _facts() -> dict[str, dict]:
@@ -332,6 +334,8 @@ async def test_a_clean_text_stored_right_after_the_row_delete_stays(world, monke
     }
     table = FakeAsyncSession(rows=rows)
     kb = _DeletingKB(world.facts)
+    # The delete looks for a newer row, so rows are read from the store it changes, not from the fixture's dict.
+    monkeypatch.setattr("knowledge.fact_store.load_fact", _LOAD_FACT)
 
     async def _write(fact_id: str) -> None:
         if fact_id == "f-file":
