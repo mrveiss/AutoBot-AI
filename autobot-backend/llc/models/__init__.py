@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """LLC models package."""
 
+import llc.approval_indexes  # noqa: F401 -- Company OS's indexes on the base approvals table (#23552)
 from autobot_shared.trust_enums import TrustLevel
 
 from .activity import ActorType, LLCActivityLog, LLCBase

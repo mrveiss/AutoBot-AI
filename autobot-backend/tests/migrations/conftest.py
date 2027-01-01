@@ -206,6 +206,7 @@ async def create_all_schema(db_url: str) -> None:
     from sqlalchemy.ext.asyncio import create_async_engine
 
     import canvas.models  # noqa: F401 — registers canvas tables on Base
+    import llc.approval_indexes  # noqa: F401 — Company OS's indexes on ``approvals``; maps no table
     import models.process_run  # noqa: F401 — registers process_runs/agent_sessions
     import user_management.models  # noqa: F401 — registers all UM models
     from models.push_subscription import PushSubscription  # noqa: F401

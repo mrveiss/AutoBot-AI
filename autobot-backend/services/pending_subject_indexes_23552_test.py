@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
+from llc import approval_indexes as company_os
 from migrations.baseline import INDEX_MARKERS
 from migrations.pending_unique import pending_where
 from models import approval as model
@@ -113,6 +114,15 @@ def test_the_model_declares_what_the_migration_builds() -> None:
         assert indexes[name].unique is True
         declared = [_declared_key(expression).strip("()") for expression in model.PENDING_SUBJECT_INDEXES[name][1]]
         assert declared == [key[1:-1].strip("()") for key in keys]
+
+
+def test_company_os_declares_its_own_three_against_the_base_table() -> None:
+    assert {name for name, *_ in company_os.SUBJECTS} == {
+        "uq_approvals_pending_project_backfill",
+        "uq_approvals_pending_code_source_removal_retry",
+        "uq_approvals_pending_attachment_orphan_files",
+    }
+    assert {name for name, *_ in company_os.SUBJECTS} <= {index.name for index in Approval.__table__.indexes}
 
 
 @pytest.mark.parametrize("index", list(_SUBJECTS))

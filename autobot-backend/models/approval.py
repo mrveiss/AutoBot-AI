@@ -11,7 +11,7 @@ SQLAlchemy models for human-in-the-loop approval gates.
 import uuid
 from enum import Enum
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Text, cast, func, literal_column, text
+from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import Uuid
@@ -471,67 +471,55 @@ Index(
     postgresql_where=text(PENDING_SLM_REMOTE_COPY_WHERE),
 ).ddl_if(dialect="postgresql")
 
-#: One PENDING request per subject for the kinds below (#23552, #23059): each proposer reads for an open one and then
-#: creates, so two requests can both create. ``index name: (predicate, key expressions)``.
-PENDING_SUBJECT_INDEXES = {
-    name: (f"status = 'pending' AND context ->> '{field}' = '{value}'", keys)
-    for name, field, value, keys in (
+#: One PENDING request per subject (#23552, #23059): each proposer reads for an open one and then creates, so two
+#: requests can both create. Every index declared so far, ``index name: (predicate, key expressions)``; a package on
+#: top adds its own through :func:`declare_pending_subjects`, and is listed here once it is imported.
+PENDING_SUBJECT_INDEXES: dict[str, tuple[str, tuple]] = {}
+
+
+def declare_pending_subjects(*subjects: tuple[str, str, str, tuple]) -> None:
+    """Declare a partial unique index on ``approvals`` for each ``(index name, context field, value, keys)``."""
+    for name, field, value, keys in subjects:
+        where = f"status = 'pending' AND context ->> '{field}' = '{value}'"
+        PENDING_SUBJECT_INDEXES[name] = (where, keys)
+        Index(name, *keys, unique=True, postgresql_where=text(where)).ddl_if(dialect="postgresql")
+
+
+declare_pending_subjects(
+    (
+        "uq_approvals_pending_provider_key_env_migration",
+        "action",
+        "provider_key_env_migration",
+        (Approval.context["scope"].astext,),
+    ),
+    (
+        "uq_approvals_pending_legacy_transcript_delete",
+        "action",
+        "legacy_transcript_delete",
+        (Approval.context["session_id"].astext,),
+    ),
+    (
+        "uq_approvals_pending_collection_space_stamp",
+        "action",
+        "stamp_collection_embedding_space",
+        (Approval.context["collection"].astext,),
+    ),
+    (
+        "uq_approvals_pending_ai_line_change",
+        "action",
+        "ai_line.set_line",
         (
-            "uq_approvals_pending_provider_key_env_migration",
-            "action",
-            "provider_key_env_migration",
-            (Approval.context["scope"].astext,),
+            Approval.context["scope_id"].astext,
+            Approval.context["action_key"].astext,
+            Approval.context["line"].astext,
+            # a plan's request is the plan's, whoever retries it; without a plan it is the requester's
+            func.coalesce(Approval.context["plan_ref"].astext, Approval.requested_by_agent),
         ),
-        (
-            "uq_approvals_pending_legacy_transcript_delete",
-            "action",
-            "legacy_transcript_delete",
-            (Approval.context["session_id"].astext,),
-        ),
-        (
-            "uq_approvals_pending_collection_space_stamp",
-            "action",
-            "stamp_collection_embedding_space",
-            (Approval.context["collection"].astext,),
-        ),
-        (
-            "uq_approvals_pending_project_backfill",
-            "action",
-            "llc.project_backfill",
-            (Approval.context["company_id"].astext,),
-        ),
-        (
-            "uq_approvals_pending_ai_line_change",
-            "action",
-            "ai_line.set_line",
-            (
-                Approval.context["scope_id"].astext,
-                Approval.context["action_key"].astext,
-                Approval.context["line"].astext,
-                # a plan's request is the plan's, whoever retries it; without a plan it is the requester's
-                func.coalesce(Approval.context["plan_ref"].astext, Approval.requested_by_agent),
-            ),
-        ),
-        (
-            "uq_approvals_pending_code_source_removal_retry",
-            "action",
-            "llc.code_source_removal_retry",
-            (func.coalesce(cast(Approval.company_id, Text), literal_column("''")),),  # a group may have no company
-        ),
-        (
-            "uq_approvals_pending_attachment_orphan_files",
-            "kind",
-            "attachment_orphan_files",
-            # the sweep reads only its own requests, so another requester's row never blocks it
-            (Approval.context["kind"].astext, Approval.requested_by_agent),
-        ),
-        (
-            "uq_approvals_pending_code_index_legacy_removal",
-            "action",
-            "code_index_legacy_removal",
-            (Approval.context["collection"].astext,),
-        ),
-    )
-}
-for _name, (_where, _keys) in PENDING_SUBJECT_INDEXES.items():
-    Index(_name, *_keys, unique=True, postgresql_where=text(_where)).ddl_if(dialect="postgresql")
+    ),
+    (
+        "uq_approvals_pending_code_index_legacy_removal",
+        "action",
+        "code_index_legacy_removal",
+        (Approval.context["collection"].astext,),
+    ),
+)
