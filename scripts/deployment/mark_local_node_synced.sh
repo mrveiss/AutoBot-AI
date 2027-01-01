@@ -34,8 +34,8 @@ if [[ ${rc} -ne 0 ]] || grep -qE "WARNING: (mark-synced|SLM login)" "${out}" \
     || ! grep -qE "^${INVENTORY_HOST} +: ok=[1-9]" "${out}" || [[ ${post} != ok: && ${post} != changed: ]]; then
     cause="$(grep -E "WARNING|fatal:|FAILED!|ERROR" "${out}" | tail -n 1 || true)"
     echo "mark synced failed for ${node_id} (ansible exit ${rc}, POST task: ${post:-not run}): ${cause:-no cause printed}" >&2
-    # The vars file is removed when install.sh exits; the playbook then reads the admin password
-    # from the root-readable secrets file, so the recovery command runs under sudo and needs no file.
+    # The vars file is removed when install.sh exits; the playbook makes its service token from the
+    # root-readable secrets file (#20248), so the recovery command runs under sudo and needs no file.
     echo "rerun: cd ${code_source}/autobot-slm-backend/ansible && sudo ansible-playbook ${args[*]}" >&2
     exit 1
 fi

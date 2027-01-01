@@ -20,13 +20,14 @@
 #
 # Prerequisites:
 #   - SLM backend must be running on the SLM Manager node
-#   - Default admin user must exist (auto-created on first boot)
+#   - Run as the SLM's service user or with sudo: the playbook makes its own service token from
+#     the SLM's secrets file (_shared/tasks/slm_api_auth.yml, #20248)
 #
 # Usage:
 #   cd autobot-slm-backend/ansible
 #   ansible-playbook -i inventory/slm-nodes.yml playbooks/seed-fleet-nodes.yml
 #
-# Override credentials:
+# Override the transition login's credentials (only when the SLM does not accept the token):
 #   -e "slm_admin_user=myuser" -e "slm_admin_password=mypass"
 #
 # Override API URL:
@@ -65,31 +66,22 @@
 
 
   tasks:
-    - name: "Resolve the SLM admin password (#19318)"
-      ansible.builtin.include_tasks: ../_shared/tasks/read_slm_admin_password.yml
+    - name: "Authenticate to the SLM (#20248)"
+      ansible.builtin.import_tasks: ../_shared/tasks/slm_api_auth.yml
+      vars:
+        slm_api_auth_url: "{{ slm_api_url }}"
 
-    - name: "Authenticate with SLM API"
-      ansible.builtin.uri:
-        url: "{{ slm_api_url }}/api/auth/login"
-        method: POST
-        body_format: json
-        body:
-          username: "{{ slm_admin_user }}"
-          password: "{{ slm_admin_password | trim }}"
-        status_code: 200
-        validate_certs: false
-      register: auth_result
-      retries: 5
-      delay: 5
-      until: auth_result.status == 200
-      no_log: true  # #19764: credentials in the request or response
+    - name: "Stop when the SLM accepted nothing"
+      ansible.builtin.assert:
+        that: slm_api_token | length > 0
+        fail_msg: "SLM auth failed (HTTP {{ slm_api_auth_status }}). {{ slm_api_auth_shape }}"
 
     - name: "Register fleet nodes"
       ansible.builtin.uri:
         url: "{{ slm_api_url }}/api/nodes"
         method: POST
         headers:
-          Authorization: "Bearer {{ auth_result.json.access_token }}"
+          Authorization: "Bearer {{ slm_api_token }}"
         body_format: json
         body:
           hostname: "{{ item }}"

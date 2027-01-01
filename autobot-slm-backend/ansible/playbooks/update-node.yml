@@ -26,8 +26,8 @@
 #   role_names    (optional) Comma-separated roles to deploy.  Defaults to all
 #                 roles found under slm_cache_dir for this node.
 #   slm_admin_url (optional) SLM API base URL. Default: derived from inventory
-#   slm_admin_password (optional) SLM admin password. Default: none -- resolved by
-#                 _shared/tasks/read_slm_admin_password.yml, which fails when unset (#19318)
+#   SLM authentication: a service token made on the SLM (_shared/tasks/slm_api_auth.yml, #20248),
+#                 so run this as the SLM's service user or with sudo. No password is needed.
 
 # ---------------------------------------------------------------------------
 # Play 1 – Authenticate with SLM API
@@ -39,25 +39,16 @@
     slm_admin_url: "{{ lookup('env', 'AUTOBOT_SLM_URL') | default('https://' ~ (slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1'))) ~ '/slm', true) }}"
 
   tasks:
-    - name: "Resolve the SLM admin password (#19318)"
-      ansible.builtin.include_tasks: ../_shared/tasks/read_slm_admin_password.yml
+    # Stops the run before anything is deployed; the last play makes its own token.
+    - name: "Authenticate to the SLM (#20248)"
+      ansible.builtin.import_tasks: ../_shared/tasks/slm_api_auth.yml
+      vars:
+        slm_api_auth_url: "{{ slm_admin_url }}"
 
-    - name: "Login to SLM API"
-      ansible.builtin.uri:
-        url: "{{ slm_admin_url }}/api/auth/login"
-        method: POST
-        body_format: json
-        body:
-          username: "admin"
-          password: "{{ slm_admin_password }}"
-        validate_certs: false
-        status_code: 200
-      register: slm_auth
-      no_log: true
-
-    - name: "Set SLM auth token fact"
-      ansible.builtin.set_fact:
-        slm_token: "{{ slm_auth.json.access_token }}"
+    - name: "Stop when the SLM accepted nothing"
+      ansible.builtin.assert:
+        that: slm_api_token | length > 0
+        fail_msg: "SLM auth failed (HTTP {{ slm_api_auth_status }}). {{ slm_api_auth_shape }}"
 
     - name: "Validate node_id is provided"
       ansible.builtin.fail:
@@ -311,12 +302,18 @@
       delegate_to: "{{ node_id }}"
       when: "'autobot-backend' in (hostvars['localhost']['resolved_role_names'] | default([]))"
 
+    # #20248: made here, after the restarts: the token lives minutes.
+    - name: "Authenticate to the SLM again (#20248)"
+      ansible.builtin.import_tasks: ../_shared/tasks/slm_api_auth.yml
+      vars:
+        slm_api_auth_url: "{{ slm_admin_url }}"
+
     - name: "Mark node as UP_TO_DATE in SLM DB"
       ansible.builtin.uri:
         url: "{{ slm_admin_url }}/api/code-sync/nodes/{{ node_id }}/mark-synced"
         method: POST
         headers:
-          Authorization: "Bearer {{ slm_token }}"
+          Authorization: "Bearer {{ slm_api_token }}"
           Content-Type: "application/json"
         body: "{}"
         body_format: json
@@ -331,7 +328,7 @@
         url: "{{ slm_admin_url }}/api/code-source/node-code-versions"
         method: GET
         headers:
-          Authorization: "Bearer {{ slm_token }}"
+          Authorization: "Bearer {{ slm_api_token }}"
         body_format: json
         validate_certs: false
         status_code: 200

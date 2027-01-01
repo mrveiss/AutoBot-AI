@@ -39,7 +39,7 @@ def _gate(name: str = "get_current_user_or_registry_service"):
     fns = [n for n in ast.parse(src).body if getattr(n, "name", "") in wanted]
     seen = {}
 
-    async def get_current_user(credentials):
+    async def get_current_user(credentials, request=None):
         seen["credentials"] = credentials
         return {"sub": "admin"}
 

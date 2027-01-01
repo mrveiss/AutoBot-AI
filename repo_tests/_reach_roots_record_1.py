@@ -325,6 +325,13 @@ REACH_ROOTS = {
         "autobot-slm-backend/ansible/roles/slm_manager",
     ),
     "repo_tests/slm_node_enum_members_exist_test.py": ("autobot-slm-backend",),
+    "repo_tests/slm_playbooks_use_service_token_20248_test.py": (
+        "autobot-infrastructure",
+        "autobot-slm-backend/ansible",
+        "autobot-slm-backend/scripts",
+        "install.sh",
+        "scripts",
+    ),
     "repo_tests/ssot_rehardcode_19730_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/store_fact_chokepoint_guard_test.py": ("autobot-backend/", "autobot_shared/"),
     "repo_tests/test_name_predicate_single_home_21078_test.py": (

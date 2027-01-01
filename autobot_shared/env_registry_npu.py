@@ -122,6 +122,14 @@ _register(
     "slm",
 )
 _register(
+    "SLM_PLAYBOOK_TOKEN_TTL_SECONDS",
+    int,
+    300,
+    "Lifetime of the service token the SLM's playbooks call it with, from 60 to 600 seconds. A "
+    "playbook makes one right before it uses it (#20248).",
+    "slm",
+)
+_register(
     "SLM_ADMIN_PASSWORD",
     str,
     "",

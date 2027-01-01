@@ -157,6 +157,12 @@ async def liveness_check() -> dict:
     return {"status": "alive"}
 
 
+@router.get("/health/playbook-token", include_in_schema=False)
+async def playbook_token_check(user: Annotated[dict, Depends(get_current_user)]) -> dict:
+    """Whether this SLM accepts the caller (#20248): playbooks ask before they rely on their service token."""
+    return {"accepted": True, "service": user.get("service") is True}
+
+
 @router.get("/health/database")
 async def database_health_check() -> dict:
     """The SLM database (#786) and both users databases (#23431); ``degraded`` when nobody can sign in to the SLM."""

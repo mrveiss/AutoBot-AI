@@ -97,4 +97,11 @@ MORE_DECLARED_SCOPES = {
         "tools",
         "verify_causal_extractor.py",
     ),
+    "slm-playbooks-use-service-token": (
+        "autobot-slm-backend/ansible",
+        "autobot-slm-backend/scripts",
+        "autobot-infrastructure",
+        "scripts",
+        "install.sh",
+    ),
 }

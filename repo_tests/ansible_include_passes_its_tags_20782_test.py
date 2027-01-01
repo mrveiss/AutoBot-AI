@@ -259,8 +259,8 @@ def test_an_archive_that_could_not_be_made_fails_the_run(task: str) -> None:
 @pytest.mark.parametrize(
     ("play", "task", "session"),
     [
-        ("Play 1", "Mark node as synced in DB", {"slm_login_play1": {"status": 200}}),
-        ("Play 2 -", "Mark node as synced in SLM DB", {"slm_token": "t"}),
+        ("Play 1", "Mark node as synced in DB", {"slm_api_token": "t"}),
+        ("Play 2 -", "Mark node as synced in SLM DB", {"slm_api_token": "t"}),
     ],
 )
 def test_a_partial_run_does_not_report_the_node_as_synced(play: str, task: str, session: dict) -> None:

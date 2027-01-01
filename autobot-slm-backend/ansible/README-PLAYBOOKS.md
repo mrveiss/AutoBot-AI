@@ -143,6 +143,18 @@ ansible-playbook setup-npu-worker.yml --limit 172.16.168.22
 
 ---
 
+## How playbooks authenticate to the SLM
+
+Every playbook and role that calls the SLM imports `_shared/tasks/slm_api_auth.yml` (#20248). It makes a
+service token on the SLM from `/etc/autobot/slm-secrets.env`, valid for
+`SLM_PLAYBOOK_TOKEN_TTL_SECONDS` (default 300) and only on the routes listed in
+`autobot-slm-backend/services/playbook_access.py`. No person's password is used.
+
+- **Runs started by the SLM** need nothing.
+- **A run by hand** runs on the SLM, as its service user or with `sudo`: nobody else can read the secrets file.
+- **Until 2027-04-01**, when the SLM does not accept the token (a code-only update leaves the old process
+  running), the run logs in with the admin password and prints a note. Restart the SLM to end that.
+
 ## Playbook Architecture
 
 ### Standard Structure

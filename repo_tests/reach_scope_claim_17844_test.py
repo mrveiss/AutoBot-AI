@@ -92,6 +92,7 @@ import repo_tests.shadowed_literal_routes_18720_test as _shadowed_routes_guard  
 import repo_tests.single_attribute_writer_18240_test as _attribute_writer_guard  # noqa: F401 -- registers its scope
 import repo_tests.single_constant_time_compare_20761_test as _constant_time_guard  # noqa: F401 -- registers its scope
 import repo_tests.slm_backend_no_embedded_playbook_18606_test as _embedded_playbook_guard  # noqa: F401 -- registers its scope
+import repo_tests.slm_playbooks_use_service_token_20248_test as _slm_login_guard  # noqa: F401 -- registers its scope
 import repo_tests.test_name_predicate_single_home_21078_test as _test_name_guard  # noqa: F401 -- registers its scope
 from repo_tests._paths import repo_root
 from repo_tests._reach import Reach, ReachScopeError, declare

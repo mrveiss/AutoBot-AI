@@ -1,0 +1,72 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""The playbooks' service token: who it is, how long it lives, and what the command prints (#20248)."""
+
+import secrets
+
+import pytest
+
+from autobot_shared import slm_playbook_token as tokens
+from autobot_shared.auth.interactive_principal import is_login_token, is_purpose_bound
+from autobot_shared.auth.jwt_core import decode_jwt_or_none
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_secret(monkeypatch):
+    for name in ("SLM_SECRET_KEY", "SLM_JWT_SECRET_FILE", "SLM_PLAYBOOK_TOKEN_TTL_SECONDS"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _secret() -> str:
+    return secrets.token_hex(32)
+
+
+def _secrets_file(tmp_path, **values):
+    path = tmp_path / "slm-secrets.env"
+    path.write_text("".join(f"{name}={value}\n" for name, value in values.items()), encoding="utf-8")
+    return path
+
+
+def test_the_token_names_a_service_and_is_not_a_login() -> None:
+    secret = _secret()
+    claims = tokens.verified_claims(tokens.mint_token(secret), secret)
+    assert claims["sub"] == "service:slm-playbook"
+    assert claims["exp"] - claims["iat"] <= 300
+    assert is_purpose_bound(claims) and not is_login_token(claims)
+
+
+def test_a_verifier_of_the_signing_secret_itself_refuses_it() -> None:
+    secret = _secret()
+    assert decode_jwt_or_none(tokens.mint_token(secret), secret) is None
+
+
+def test_expired_tampered_and_foreign_tokens_are_refused(monkeypatch) -> None:
+    secret = _secret()
+    good = tokens.mint_token(secret)
+    head, body, signature = good.split(".")
+    assert tokens.verified_claims(f"{head}.{body}.{signature[::-1]}", secret) is None
+    assert tokens.verified_claims(good, _secret()) is None
+    assert tokens.verified_claims("not-a-token", secret) is None
+    monkeypatch.setattr(tokens, "token_ttl_seconds", lambda: -60)
+    assert tokens.verified_claims(tokens.mint_token(secret), secret) is None
+
+
+def test_the_command_prints_a_token_the_slm_accepts(tmp_path, capsys) -> None:
+    secret = _secret()
+    assert tokens.main(["--secrets-file", str(_secrets_file(tmp_path, SLM_SECRET_KEY=secret))]) == 0
+    assert tokens.verified_claims(capsys.readouterr().out.splitlines()[-1], secret)
+
+
+def test_the_secret_file_wins_as_it_does_for_the_slm(tmp_path, capsys) -> None:
+    mounted, other = _secret(), _secret()
+    (tmp_path / "jwt").write_text(mounted, encoding="utf-8")
+    env = _secrets_file(tmp_path, SLM_SECRET_KEY=other, SLM_JWT_SECRET_FILE=tmp_path / "jwt")
+    assert tokens.main(["--secrets-file", str(env)]) == 0
+    assert tokens.verified_claims(capsys.readouterr().out.splitlines()[-1], mounted)
+
+
+def test_without_a_secret_the_command_fails_and_prints_no_value(tmp_path, capsys) -> None:
+    other = _secret()
+    assert tokens.main(["--secrets-file", str(_secrets_file(tmp_path, UNRELATED=other))]) == 1
+    printed = capsys.readouterr()
+    assert printed.out == "" and other not in printed.err

@@ -169,6 +169,7 @@ _REAL_SERVICE_MODULES = (
     # load services/auth.py for real (tests/api/_real_auth_import.py).
     "api_key_routes",
     "api_key_audit",
+    "playbook_access",  # #20248: services/auth.py imports it at load time, like the two above
     # #16281: its co-located test drives the real publish/retract logic.
     "node_gpu",
     # #16712: reconciler.py imports this at module scope; its co-located test

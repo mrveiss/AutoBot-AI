@@ -56,6 +56,7 @@ from models.schemas import SlmAdminUserCreate, SlmAdminUserResponse, TokenRespon
 from services.api_key_audit import AUDIT_UNAVAILABLE_DETAIL, AuditUnavailable, audit_key_request
 from services.api_key_authority import legacy_grace_deadline, role_for_user
 from services.api_key_routes import mark_key_permission
+from services.playbook_access import playbook_principal
 from services.token_denylist import is_jti_revoked
 from user_management.database import get_slm_db  # noqa: F401 -- re-exported for api.auth
 from user_management.models.user import User
@@ -268,14 +269,14 @@ def is_admin_session(payload: dict) -> bool:
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    credentials: HTTPAuthorizationCredentials = Depends(security), request: Request = None
 ) -> dict:
-    """FastAPI dependency to get the current authenticated user.
+    """The current user, from an authority RS256 token (verified via JWKS) or a legacy SLM HS256 one.
 
-    Accepts both authority RS256 tokens (verified via JWKS) and legacy SLM
-    HS256 tokens.  Routing is determined by the JWT ``alg`` header so
-    algorithm-confusion attacks are structurally prevented.
+    Routing is by the JWT ``alg`` header, so algorithm-confusion attacks are structurally prevented.
     """
+    if service := await playbook_principal(request, credentials.credentials, settings.secret_key):  # #20248
+        return service
     token = credentials.credentials
     payload = await auth_service.decode_token_async(token)
 
@@ -328,6 +329,7 @@ async def _internal_key_or_user(
     x_internal_api_key: str | None,
     credentials: HTTPAuthorizationCredentials | None,
     extra_gate: Callable[[dict], Awaitable[dict]] | None = None,
+    request: Request | None = None,
 ) -> dict:
     """The one internal-key-or-admin-session decision behind both dependencies below.
 
@@ -343,7 +345,7 @@ async def _internal_key_or_user(
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    current_user = await get_current_user(credentials)
+    current_user = await get_current_user(credentials, request)
     return await extra_gate(current_user) if extra_gate else current_user
 
 
@@ -369,12 +371,14 @@ async def require_service_management_or_internal(
         x_internal_api_key,
         credentials,
         lambda user: _permission_gate.enforce(request, user, (Permission.SERVICE_MANAGEMENT,)),
+        request,
     )
 
 
 async def get_current_user_or_registry_service(
     x_internal_api_key: str | None = Header(None, alias="X-Internal-API-Key"),
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_security),
+    request: Request = None,
 ) -> dict:
     """Session gate for the few read/redeem routes the main backend's SLM client calls (#22144; #23533).
 
@@ -383,14 +387,13 @@ async def get_current_user_or_registry_service(
     The internal service key authenticates that machine caller; every other caller goes through
     :func:`get_current_user` unchanged (admin session required). The general service JWT is NOT widened.
     """
-    return await _internal_key_or_user(x_internal_api_key, credentials)
+    return await _internal_key_or_user(x_internal_api_key, credentials, request=request)
 
 
 async def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
     """FastAPI dependency requiring admin privileges (legacy binary check).
 
-    Prefer require_permission(Permission.ADMIN_SYSTEM) for new endpoints.
-    Retained for backward compatibility with any callers not yet migrated.
+    For new endpoints prefer require_permission(Permission.ADMIN_SYSTEM).
     """
     if not current_user.get("admin", False):
         raise HTTPException(
