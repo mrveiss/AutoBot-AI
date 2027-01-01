@@ -322,6 +322,6 @@ class TestConsolidate:
         assert summary["flagged"] == 1
 
     def test_redis_keys_error_returns_zeros(self, learner, mock_redis):
-        mock_redis.keys.side_effect = ConnectionError("Redis down")
+        mock_redis.scan_iter.side_effect = ConnectionError("Redis down")
         summary = learner.consolidate()
         assert summary == {"pruned": 0, "flagged": 0}

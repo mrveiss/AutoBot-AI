@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
+
 
 @pytest.fixture
 def mock_redis():
@@ -24,6 +26,7 @@ def mock_redis():
     mock.expire = AsyncMock(return_value=True)
     mock.ttl = AsyncMock(return_value=1800)
     mock.delete = AsyncMock(return_value=1)
+    mock.pipeline = lambda transaction=True: FakeAsyncPipeline(mock, transaction=transaction)
     return mock
 
 
@@ -213,6 +216,4 @@ async def test_record_attempt_clears_both_keys_when_actor_differs(mock_redis):
 
     target_key = f"password_change_attempts:{target_id}"
     actor_key = f"password_change_attempts:by-caller:{actor_id}"
-    assert mock_redis.delete.call_count == 2
-    mock_redis.delete.assert_any_call(target_key)
-    mock_redis.delete.assert_any_call(actor_key)
+    mock_redis.delete.assert_called_once_with(target_key, actor_key)
