@@ -293,3 +293,13 @@ def test_the_disk_playbook_stops_with_a_message_when_the_size_cannot_be_read():
     assert read["ansible.builtin.command"]["cmd"].startswith("df ")
     assert read["check_mode"] is False and read["failed_when"] is False
     assert "Cannot read the size of the root filesystem" in stop["ansible.builtin.assert"]["fail_msg"]
+
+
+def test_the_playbook_that_renders_the_unit_outside_the_role_reads_memory_first():
+    (play,) = yaml.safe_load((_ANSIBLE_DIR / "playbooks" / "deploy-backend-env.yml").read_text(encoding="utf-8"))
+    tasks = play["tasks"]
+    read = next(i for i, t in enumerate(tasks) if "host_memory_mb.yml" in str(t.get("ansible.builtin.include_tasks")))
+    render = next(i for i, t in enumerate(tasks) if _TEMPLATE in str(t.get("ansible.builtin.template")))
+
+    assert read < render
+    assert any("host_memtotal_mb" in str(t.get("ansible.builtin.assert")) for t in tasks[read + 1 : render])

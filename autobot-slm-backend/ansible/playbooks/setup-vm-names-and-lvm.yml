@@ -140,7 +140,7 @@
         # Resize the filesystem
         resize2fs /dev/{{ volume_group }}/{{ logical_volume }}
       when:
-        - expansion_needed | bool
+        - expansion_needed | default(false) | bool
         - lv_extend_result is failed
       register: manual_extend
       ignore_errors: true
