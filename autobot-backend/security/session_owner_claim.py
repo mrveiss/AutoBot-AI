@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The one place an unowned session's ownership key is first written (#20030)."""
+"""The one place an unowned session's ownership key is first written, and where such a claim is taken back (#20030)."""
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import delete_if_holder
 
 logger = get_logger(__name__)
 
@@ -26,3 +27,12 @@ async def take_or_refresh(validator, session_id: str, existing: str | None, user
             return False
     await validator.redis.set(key, username, ex=ttl)
     return True
+
+
+async def release_owner_claim(validator, session_id: str, owner: str) -> None:
+    """Take back *owner*'s claim on a session that is not theirs; another holder's claim stays. Never raises."""
+    try:
+        await delete_if_holder(validator.redis, validator._get_ownership_key(session_id), owner)
+        await validator.redis.srem(validator._get_user_sessions_key(owner), session_id)
+    except Exception as exc:  # the failure or refusal that brought the caller here is the one to raise
+        logger.warning("Could not release the claim on session %s...: %s", session_id[:8], type(exc).__name__)

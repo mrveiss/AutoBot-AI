@@ -52,7 +52,7 @@ def _processor() -> SimpleNamespace:
     )
     return SimpleNamespace(
         process=AsyncMock(return_value=result()),
-        _process_combined=AsyncMock(return_value=result(ModalityType.COMBINED)),
+        fuse_results=Mock(return_value=result(ModalityType.COMBINED)),
         get_stats=Mock(return_value=STATS),
         performance_monitor=monitor,
         use_amp=True,

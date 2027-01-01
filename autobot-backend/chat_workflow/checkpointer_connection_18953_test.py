@@ -178,7 +178,7 @@ async def test_failed_setup_leaks_no_password_and_caches_nothing(plain, monkeypa
     monkeypatch.setattr(graph, "_REDIS_CHECKPOINTER_AVAILABLE", True)
     monkeypatch.setattr(graph, "_checkpointer", None)
     with caplog.at_level(logging.DEBUG):
-        await graph.delete_thread_checkpoints("thread-1")
+        assert await graph.delete_thread_checkpoints("thread-1") is False
     assert graph._checkpointer is None
     assert any("Failed to clear checkpoints" in r.getMessage() for r in caplog.records)
     for record in caplog.records:
