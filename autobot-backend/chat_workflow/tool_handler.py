@@ -3159,7 +3159,10 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
 
         See ``compose_tool_handler.poll_compose_approval`` for the full behavior.
         """
-        return await poll_compose_approval(approval_id)
+        try:
+            return await poll_compose_approval(approval_id)
+        finally:  # a wait that failed must not leave the turn unreplaceable (#16805)
+            mark_turn("awaiting_approval", False)
 
     async def _persist_compose_approval(self, program: str, shim_snapshot: list[str], session_id: str) -> "str | None":
         """Persist a WORKFLOW_GATE Approval carrying program + shims + budgets (GH#11568).
@@ -3246,7 +3249,6 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             mark_turn("awaiting_approval")
             yield self._compose_gate_request_msg(approval_id, shim_snapshot)
             status = await self._poll_compose_approval(approval_id)
-            mark_turn("awaiting_approval", False)
             if status != "approved":
                 execution_results.append({"tool": "compose", "status": "gated", "approval_status": status})
                 yield self._compose_gate_refusal_msg(status)

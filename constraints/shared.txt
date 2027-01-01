@@ -180,6 +180,8 @@ rich>=15.0.0
 scikit-learn>=1.10.0
 scipy>=1.18.1
 sentence-transformers>=6.3.0
+# Server-side speech detection; the model ships in the package, so this pin is the model's version too (#16807).
+silero-vad==6.3
 sqlalchemy>=2.0.59,<2.1
 structlog>=26.1.0
 tenacity>=9.2.1
