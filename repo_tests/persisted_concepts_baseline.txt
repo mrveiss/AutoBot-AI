@@ -466,7 +466,6 @@ redis ?autobot-backend/knowledge/connectors/onedrive.py
 redis ?autobot-backend/knowledge/connectors/registry.py
 redis ?autobot-backend/knowledge/connectors/sync_marks.py
 redis ?autobot-backend/knowledge/fact_content_hash.py
-redis ?autobot-backend/knowledge/fact_sharing.py
 redis ?autobot-backend/knowledge/stats.py
 redis ?autobot-backend/knowledge/tiering.py
 redis ?autobot-backend/knowledge/vector_repair.py
@@ -852,7 +851,6 @@ redis timeline:global
 redis tool_filter_savings:*
 redis user:*:dashboard_layout:*
 redis user:*:preferences:*
-redis user:kb:shared:*
 redis user:secrets:*
 redis user:sessions:*
 redis user_behavior:daily:*
