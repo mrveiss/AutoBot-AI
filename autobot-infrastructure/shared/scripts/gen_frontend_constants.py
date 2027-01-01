@@ -54,7 +54,7 @@ MIRRORED_PORTS = (
     "grafana",
     "slm",
 )
-SLM_PORTS = ("backend", "frontend", "slm", "grafana", "prometheus", "redis", "vnc", "ollama")
+SLM_PORTS = ("backend", "frontend", "slm", "grafana", "prometheus", "redis", "vnc", "ollama", "npu")
 TLS_PORTS = ("redis_tls_port", "backend_tls_port", "frontend_tls_port")  # what the SLM console dials
 MIRRORED_CATEGORY_DEFAULTS = ("GENERAL", "SEARCH_MODE_HYBRID")
 
@@ -261,7 +261,10 @@ OUTPUTS: Tuple[Output, ...] = (
             emit_budget_alert_threshold,
         ),
     ),
-    Output("autobot-slm-frontend/src/types/_generated/ssotConstants.ts", (emit_slm_ports, emit_tls_ports, emit_approval_categories)),
+    Output(
+        "autobot-slm-frontend/src/types/_generated/ssotConstants.ts",
+        (emit_slm_ports, emit_tls_ports, emit_approval_categories),
+    ),
     Output("libs/autobot-ui/src/utils/sshPort.ts", (emit_ssh_port,)),
 )
 
