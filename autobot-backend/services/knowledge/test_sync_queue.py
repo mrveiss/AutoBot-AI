@@ -284,7 +284,7 @@ class TestEditedWhileInWork:
         async def _edit() -> None:
             assert (await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)).id == first.id
 
-        _once_after(monkeypatch, "exists", _edit)
+        _once_after(monkeypatch, "get", _edit)
         await queue.mark_done(first.id)
         again = await queue.claim_next_pending()
         assert again is not None and again.id != first.id and again.document_path == "a.md"

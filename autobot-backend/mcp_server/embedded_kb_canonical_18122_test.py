@@ -49,11 +49,7 @@ async def test_a_none_accessor_raises_instead_of_a_private_fallback():
 
 @pytest.mark.asyncio
 async def test_concurrent_first_calls_both_get_the_same_kb():
-    """The client has no lock, so concurrent first calls may each await the accessor.
-
-    What is guaranteed is that both callers receive the one canonical KB (the factory owns
-    the singleton and its own lock); the accessor is awaited at most once per caller.
-    """
+    """Concurrent first calls share one lookup (``SingleFlight``) and get the one canonical KB."""
     kb = MagicMock(initialized=True)
 
     async def _accessor():
@@ -66,4 +62,28 @@ async def test_concurrent_first_calls_both_get_the_same_kb():
         first, second = await asyncio.gather(client._ensure_initialized(), client._ensure_initialized())
     assert first is kb and second is kb
     assert client._kb is kb
-    accessor.assert_awaited_once()  # the client's init lock serialises the first lookup
+    accessor.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_first_call_does_not_cancel_the_lookup():
+    kb = MagicMock(initialized=True)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def _accessor():
+        started.set()
+        await release.wait()
+        return kb
+
+    accessor = AsyncMock(side_effect=_accessor)
+    with patch("knowledge_factory.get_knowledge_base_async", accessor):
+        client = _client()
+        first = asyncio.create_task(client._ensure_initialized())
+        await asyncio.wait_for(started.wait(), timeout=10)
+        first.cancel()
+        await asyncio.wait((first,))
+        second = asyncio.create_task(client._ensure_initialized())
+        await asyncio.sleep(0)
+        release.set()
+        assert await asyncio.wait_for(second, timeout=10) is kb
+    accessor.assert_awaited_once()
