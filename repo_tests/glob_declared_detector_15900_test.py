@@ -244,8 +244,8 @@ def test_the_pattern_still_matches_every_declaration_form() -> None:
         'EXTS = []\nalias = EXTS\nalias.append("md")\nPATTERNS = [f"*.{ext}" for ext in EXTS]\n',
         'ext = "md"\ndef change():\n    global ext\n    ext = "txt"\nchange()\nPATTERN = f"*.{ext}"\n',
         'def f():\n    ext = "md"\n    def g():\n        nonlocal ext\n        ext = "txt"\n    g()\n    return f"*.{ext}"\n',
-        'ext = "md"\nmatch value:\n    case ext:\n        ROOT.rglob(f"*.{ext}")\n',
-        'ext = "md"\ntry:\n    run()\nexcept Exception as ext:\n    ROOT.rglob(f"*.{ext}")\n',
+        'ext = "md"\nmatch value:\n    case ext:\n        PATTERN = f"*.{ext}"\n',
+        'ext = "md"\ntry:\n    run()\nexcept Exception as ext:\n    PATTERN = f"*.{ext}"\n',
         'def sorted(xs):\n    return ["txt"]\nPATTERNS = [f"*.{ext}" for ext in sorted(["md"])]\n',
     ],
     ids=["filled-by-alias", "global-write", "nonlocal-write", "match-capture", "except-name", "shadowed-sorted"],
@@ -261,4 +261,10 @@ def test_a_name_rebound_out_of_sight_is_not_read_as_its_literal(source: str) -> 
 )
 def test_what_python_evaluates_outside_a_scope_reads_the_outer_name(source: str) -> None:
     assert glob_declarations_in(source) == {"*.md"}
+    assert unresolved_patterns_in(source) == set()
+
+
+def test_a_name_assigned_inside_a_comprehension_belongs_to_the_scope_around_it() -> None:
+    source = 'ext = "md"\nchanges = [(ext := "txt") for _ in (0,)]\nPATTERN = f"*.{ext}"\n'
+    assert glob_declarations_in(source) == {"*.md", "*.txt"}
     assert unresolved_patterns_in(source) == set()
