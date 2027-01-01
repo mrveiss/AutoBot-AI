@@ -195,6 +195,14 @@ def _cooldown_remaining() -> float:
     return max(0.0, KB_RETRY_COOLDOWN_SECONDS - (time.monotonic() - _last_kb_init_failure))
 
 
+async def _drop_construction() -> None:
+    """Forget the instance being set up; a set-up a cancelled caller left running ends first (#22597)."""
+    global _kb_under_construction
+    if _kb_under_construction is not None:
+        await _kb_under_construction._init_flight.drain()
+    _kb_under_construction = None
+
+
 async def _create_under_lock(app: "FastAPI | None" = None, force_refresh: bool = False):
     """The one creation path for both public accessors (#18122).
 
@@ -203,12 +211,9 @@ async def _create_under_lock(app: "FastAPI | None" = None, force_refresh: bool =
     retry cooldown on every path (owner decision D2), then create and publish.
     ``force_refresh`` skips both, as the admin /reinit always did.
     """
-    global _kb_under_construction
     async with _knowledge_base_lock:
         if force_refresh:
-            if _kb_under_construction is not None:  # a cancelled caller's set-up may still run: it ends first
-                await _kb_under_construction._init_flight.drain()
-            _kb_under_construction = None  # /reinit builds anew
+            await _drop_construction()  # /reinit builds anew
         existing = peek_knowledge_base()
         if existing is not None and not force_refresh:
             logger.info("Adopting the existing knowledge base singleton")
