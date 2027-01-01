@@ -23,6 +23,7 @@ vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ langua
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({}) }))
 vi.mock('@/config/AppConfig.js', () => ({ default: { getServiceUrl: async () => 'http://backend' } }))
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
+vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', 't'] }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api', getBackendWsUrl: () => 'ws://test' }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ error: () => undefined, warn: () => undefined, info: () => undefined, debug: () => undefined }),
