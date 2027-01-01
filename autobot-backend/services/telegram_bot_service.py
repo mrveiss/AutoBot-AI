@@ -17,12 +17,14 @@ from urllib.parse import urlsplit
 
 from autobot_shared.field_encryption import is_plaintext, open_tagged, seal_tagged, storage_context
 from autobot_shared.http_client import get_http_client
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.security.redaction import safe_log_text
+from services.channel_media import read_body
 from services.gateway.egress_governor import RecipientKind, egress_governor
 
 logger = get_logger(__name__)
@@ -293,7 +295,7 @@ class TelegramBotService:
 
         url = f"{self.base_url}/getFile"
         payload = {"file_id": file_id}
-        async with get_http_client().tracked_request("POST", url, json=payload) as response:
+        async with get_http_client().tracked_request("POST", url, json=payload, guard_egress=EGRESS_POLICY) as response:
             if response.status != 200:
                 raise await self._refused("getFile", response)
 
@@ -302,12 +304,13 @@ class TelegramBotService:
                 return result.get("result", {})
             return {}
 
-    async def download_file(self, file_path: str) -> bytes:
+    async def download_file(self, file_path: str, max_bytes: Optional[int] = None) -> bytes:
         """
         Download file content from Telegram servers (MVA-2075).
 
         Args:
             file_path: File path from getFile response
+            max_bytes: Stop with MediaTooLarge past this size
 
         Returns:
             File content as bytes
@@ -321,12 +324,12 @@ class TelegramBotService:
 
         download_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
 
-        async with get_http_client().tracked_request("GET", download_url) as response:
+        async with get_http_client().tracked_request("GET", download_url, guard_egress=EGRESS_POLICY) as response:
             if response.status != 200:
                 raise await self._refused("file download", response)
 
-            content = await response.read()
-            logger.info(f"Downloaded file from Telegram: {file_path}")
+            content = await read_body(response, max_bytes)
+            logger.info("Downloaded a file from Telegram (%d bytes)", len(content))
             return content
 
     async def send_photo(

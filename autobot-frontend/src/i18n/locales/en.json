@@ -1301,6 +1301,7 @@
       "tokenLabel": "Bot Token",
       "tokenHint": "Create a bot via @BotFather on Telegram and paste the token here.",
       "tokenAria": "Telegram bot token",
+      "voiceNoteHint": "Voice messages are transcribed by the speech recognition chosen on the SLM admin panel. If that is an external provider, the audio is sent to it.",
       "showToken": "Show token",
       "hideToken": "Hide token",
       "modeLabel": "How messages arrive",

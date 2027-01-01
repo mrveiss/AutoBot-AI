@@ -480,3 +480,48 @@ register_env_var(
         range=(0.1, 86400.0),
     )
 )
+
+# --- voice notes on messaging channels (#23107) ------------------------------
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHANNEL_VOICE_NOTE_MAX_SECONDS",
+        type=float,
+        default=600.0,
+        description=(
+            "Longest voice note, in seconds, from a messaging channel that is transcribed; a longer one is answered "
+            "with a notice. AUTOBOT_AUDIO_UPLOAD_MAX_BYTES limits its size (services/channel_voice_note.py, #23107)."
+        ),
+        component="voice",
+        range=(1.0, 1800.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHANNEL_BACKGROUND_TURNS_MAX",
+        type=int,
+        default=4,
+        description=(
+            "Most voice notes downloaded and transcribed at once, and most messages answered behind their webhook "
+            "request at once; past it a note waits its turn and a request waits (services/channel_voice_note.py, "
+            "channel_turn_order.py, #23107)."
+        ),
+        component="voice",
+        range=(1, 64),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHANNEL_MEDIA_MAX_BYTES",
+        type=int,
+        default=104857600,
+        description=(
+            "Largest WhatsApp image, video or document that is downloaded; a larger one reaches the agent as a "
+            "placeholder without its size. Voice notes use AUTOBOT_AUDIO_UPLOAD_MAX_BYTES (api/whatsapp.py, #23107)."
+        ),
+        component="voice",
+        range=(1, None),
+    )
+)

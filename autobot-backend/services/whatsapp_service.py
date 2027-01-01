@@ -28,6 +28,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from integrations.base import IntegrationConfig
 from integrations.whatsapp_integration import WhatsAppIntegration
+from services.channel_media import MediaTooLarge, read_body
 
 logger = get_logger(__name__)
 
@@ -128,7 +129,9 @@ async def build_integration() -> Optional[WhatsAppIntegration]:
     return WhatsAppIntegration(config)
 
 
-async def download_whatsapp_media(media_id: str) -> Tuple[Optional[bytes], Optional[str]]:
+async def download_whatsapp_media(
+    media_id: str, max_bytes: Optional[int] = None
+) -> Tuple[Optional[bytes], Optional[str]]:
     """Download WhatsApp media bytes via the Graph API media endpoint.
 
     Flow (Graph API):
@@ -137,7 +140,8 @@ async def download_whatsapp_media(media_id: str) -> Tuple[Optional[bytes], Optio
 
     Returns:
         Tuple of (raw_bytes, mime_type) on success; (None, None) on failure.
-        Never raises; logs and returns (None, None) on any error.
+        Never raises on an error; logs and returns (None, None). With *max_bytes*,
+        media past that size raises MediaTooLarge (#23107).
 
     GH#10267 -- mirrors telegram_adapter's has_file/media-download flow.
     """
@@ -186,14 +190,17 @@ async def download_whatsapp_media(media_id: str) -> Tuple[Optional[bytes], Optio
                     resp.status,
                 )
                 return None, None
-            raw_bytes = await resp.read()
+            raw_bytes = await read_body(resp, max_bytes)
             # Prefer Content-Type from the download response if metadata lacked it
             if not mime_type:
                 mime_type = resp.headers.get("Content-Type")
             return raw_bytes, mime_type
 
+    except MediaTooLarge:
+        raise
     except Exception as exc:
-        logger.error("Exception downloading WhatsApp media (media_id=%s): %s", media_id, exc)
+        # The type only: the error's text can hold the signed address of the media.
+        logger.error("Exception downloading WhatsApp media (media_id=%s): %s", media_id, type(exc).__name__)
         return None, None
 
 

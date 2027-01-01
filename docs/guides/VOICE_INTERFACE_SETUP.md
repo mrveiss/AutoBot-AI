@@ -133,6 +133,21 @@ If the browser's recognition has no network, AutoBot's own takes over; the other
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.
 One recording is ended after `VITE_VOICE_MAX_UTTERANCE_MS` (300000, five minutes), a build setting of the frontend.
 
+## Voice notes on messaging channels
+
+A voice note sent over Telegram or WhatsApp is transcribed by the speech recognition chosen on the
+SLM admin panel, and the agent receives the words, marked as a voice note. With an external provider
+chosen, the note's audio is sent to it; with none chosen, nothing is transcribed and no other engine
+takes over. A note that cannot be read is answered with the reason in general terms (in English, as
+the channels' other replies are). The audio is not stored.
+
+Limits: `AUTOBOT_CHANNEL_VOICE_NOTE_MAX_SECONDS` (600) for the length and
+`AUTOBOT_AUDIO_UPLOAD_MAX_BYTES` for the size. At most `AUTOBOT_CHANNEL_BACKGROUND_TURNS_MAX` (4)
+notes are transcribed at once in one backend process; a further note waits, and its sender gets
+nothing until its turn comes. Telegram audio files sent as music are not voice
+notes and are not transcribed. WhatsApp delivers voice notes and other audio alike, so both are.
+WhatsApp audio in AMR or raw AAC is not a supported format.
+
 ## API routes
 
 - `POST /api/voice/transcribe` - speech to text for an uploaded clip

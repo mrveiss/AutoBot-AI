@@ -126,6 +126,16 @@ class TelegramAdapter(BaseAdapter):
                 "mime_type": audio.get("mime_type", "audio/mpeg"),
             }
 
+        # Video note (the round video message): named like any other file, never transcribed (#23107)
+        if "video_note" in message:
+            note = message["video_note"]
+            return {
+                "file_id": note.get("file_id"),
+                "file_type": "video_note",
+                "file_size": note.get("file_size"),
+                "mime_type": "video/mp4",
+            }
+
         # Voice
         if "voice" in message:
             voice = message["voice"]

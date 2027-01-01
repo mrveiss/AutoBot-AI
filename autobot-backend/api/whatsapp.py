@@ -23,18 +23,23 @@ handling, and PII masking are applied on the send path.
 Issue #10267 - Route inbound WhatsApp media/voice into chat pipeline.
 """
 
-from typing import Any, Dict, Optional
+from functools import partial
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from api.channel_recognition import recognise_here
 from api.schemas_chat import ChatMessage
 from api.schemas_system import WhatsAppConfigRequest, WhatsAppConfigResponse
 from auth_middleware import check_admin_permission
+from autobot_shared.env_registry import env
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.webhook_signature import verify_webhook_signature
+from services.channel_media import MediaTooLarge
+from services.channel_voice_note import is_whatsapp_voice, reply_text, whatsapp_voice_note, whatsapp_webhook_turn
 from services.gateway.gateway_manager import GatewayManager
 from services.gateway.ingest_governor import ingest_governor
 from services.whatsapp_service import (
@@ -118,7 +123,8 @@ async def _route_to_chat_and_reply(
         # never raw bytes (GH#10267, GH#10481).
         extra_metadata["has_file"] = True
         extra_metadata["file_type"] = unified_message.metadata.get("message_type", "media")
-        extra_metadata["file_size"] = len(media_bytes)
+        if media_bytes:  # empty for a file over the size limit, which was not read
+            extra_metadata["file_size"] = len(media_bytes)
         if media_id:
             extra_metadata["media_id"] = media_id
         if media_mime_type:
@@ -128,7 +134,8 @@ async def _route_to_chat_and_reply(
     # model. Media messages often have no caption, so synthesize a placeholder naming
     # the attachment — otherwise caption-less media raises ValidationError and the
     # whole inbound batch is dropped (GH#10481).
-    content = unified_message.message
+    note = await whatsapp_voice_note(unified_message, recognise_here)  # #23107: transcribed, not named
+    content = note.content if note else unified_message.message
     if not content and media_bytes is not None:
         content = f"[{extra_metadata.get('file_type', 'media')} attachment]"
 
@@ -149,7 +156,7 @@ async def _route_to_chat_and_reply(
     llm_service = lazy_init_singleton(request.app.state, "llm_service", get_llm_service)
     memory_interface = getattr(request.app.state, "memory_interface", None)
 
-    response_data = await process_chat_message(
+    answering = process_chat_message(
         message=chat_message,
         chat_history_manager=chat_history_manager,
         llm_service=llm_service,
@@ -160,7 +167,7 @@ async def _route_to_chat_and_reply(
         author_id=unified_message.user_id,
     )
 
-    await send_whatsapp_response(unified_message.channel_id, response_data.content)
+    await send_whatsapp_response(unified_message.channel_id, await reply_text(note, answering))
     logger.info("Sent WhatsApp reply (session %s)", session_id)
 
 
@@ -188,6 +195,47 @@ async def whatsapp_webhook_verify(request: Request) -> PlainTextResponse:
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
 
+async def _fetch_media(raw_message: Dict[str, Any]) -> Optional[Tuple[bytes, Optional[str], str]]:
+    """``(bytes, mime type, media id)`` of a non-text message; None, said in the log, when there is none (GH#10267)."""
+    media_id = raw_message.get("media_id")
+    message_type = raw_message.get("message_type")
+    if not media_id:
+        logger.info("Received non-text WhatsApp message type=%s (no downloadable media_id)", message_type)
+        return None
+    try:
+        cap = int(env("AUTOBOT_CHANNEL_MEDIA_MAX_BYTES"))
+        media_bytes, media_mime_type = await download_whatsapp_media(media_id, max_bytes=cap)
+    except MediaTooLarge:
+        logger.warning("WhatsApp media is over the size limit (media_id=%s, type=%s)", media_id, message_type)
+        return b"", None, media_id  # still a turn: the agent is told a file came
+    if media_bytes is None:
+        logger.warning("Could not download WhatsApp media (media_id=%s, type=%s) — skipping", media_id, message_type)
+        return None
+    logger.info(
+        "Downloaded WhatsApp media (media_id=%s, type=%s, size=%d bytes)", media_id, message_type, len(media_bytes)
+    )
+    return media_bytes, media_mime_type, media_id
+
+
+async def _handle_message(request: Request, raw_message: Dict[str, Any]) -> None:
+    """Fetch a message's media where it has any, normalize it and answer it."""
+    media: Tuple[Optional[bytes], Optional[str], Optional[str]] = (None, None, None)
+    # A voice note is fetched after governance, where it is transcribed (#23107).
+    if not raw_message.get("body") and not is_whatsapp_voice(raw_message):
+        fetched = await _fetch_media(raw_message)
+        if fetched is None:
+            return
+        media = fetched
+
+    # Normalize, then through ingest governance (bot-self filter / dedup /
+    # recursion guard, #14028). None means the message was dropped; already
+    # logged why — skip routing without erroring the whole webhook delivery.
+    unified_message = await gateway_manager.normalize_message(raw_message)
+    if unified_message is None:
+        return
+    await _route_to_chat_and_reply(request, unified_message, *media)
+
+
 @router.post("/whatsapp/webhook")
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -200,10 +248,11 @@ async def whatsapp_webhook(request: Request) -> JSONResponse:
     Security: verifies the ``X-Hub-Signature-256`` HMAC over the raw body using
     the stored app secret (Meta security requirement). Fails closed.
 
-    Text messages are routed immediately.  Media messages (image/audio/voice/
-    video/document) are downloaded from the Graph API and attached to the chat
-    message as ``has_file`` metadata before dispatch, mirroring the Telegram
-    adapter's has_file flow (GH#10267).
+    Text messages are routed immediately.  Media messages (image/video/document)
+    are downloaded from the Graph API and attached to the chat message as
+    ``has_file`` metadata before dispatch, mirroring the Telegram adapter's
+    has_file flow (GH#10267). A voice note is transcribed behind the request,
+    in its chat's order (#23107).
     """
     raw_body = await request.body()
 
@@ -226,41 +275,7 @@ async def whatsapp_webhook(request: Request) -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
     for raw_message in flatten_messages(webhook_body):
-        media_bytes: Optional[bytes] = None
-        media_mime_type: Optional[str] = None
-        media_id: Optional[str] = None
-
-        if not raw_message.get("body"):
-            # Non-text inbound message — attempt to download and route media (GH#10267)
-            media_id = raw_message.get("media_id")
-            if not media_id:
-                logger.info(
-                    "Received non-text WhatsApp message type=%s (no downloadable media_id)",
-                    raw_message.get("message_type"),
-                )
-                continue
-            media_bytes, media_mime_type = await download_whatsapp_media(media_id)
-            if media_bytes is None:
-                logger.warning(
-                    "Could not download WhatsApp media (media_id=%s, type=%s) — skipping",
-                    media_id,
-                    raw_message.get("message_type"),
-                )
-                continue
-            logger.info(
-                "Downloaded WhatsApp media (media_id=%s, type=%s, size=%d bytes)",
-                media_id,
-                raw_message.get("message_type"),
-                len(media_bytes),
-            )
-
-        # Normalize, then through ingest governance (bot-self filter / dedup /
-        # recursion guard, #14028). None means the message was dropped; already
-        # logged why — skip routing without erroring the whole webhook delivery.
-        unified_message = await gateway_manager.normalize_message(raw_message)
-        if unified_message is None:
-            continue
-        await _route_to_chat_and_reply(request, unified_message, media_bytes, media_mime_type, media_id)
+        await whatsapp_webhook_turn(raw_message, partial(_handle_message, request, raw_message))
 
     return JSONResponse({"status": "ok"})
 

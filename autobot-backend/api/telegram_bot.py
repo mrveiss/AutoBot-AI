@@ -10,11 +10,13 @@ routing them to AutoBot chat service.
 """
 
 import secrets
+from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
+from api.channel_recognition import recognise_here
 from api.schemas_chat import ChatMessage
 from api.schemas_telegram import TelegramBotConfigRequest, TelegramBotConfigResponse
 from api.telegram_bot_save import NO_ANSWER, NOT_ENCRYPTED, NOT_STORED, REFUSED, not_configured, save_alone
@@ -24,6 +26,7 @@ from autobot_shared.error_boundaries.types import PassThroughError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.security.failure_description import describe_failure
+from services.channel_voice_note import reply_text, telegram_voice_note, telegram_webhook_turn
 from services.gateway.gateway_manager import GatewayManager
 from services.gateway.ingest_governor import ingest_governor
 from services.telegram_bot_service import (
@@ -200,8 +203,9 @@ async def _route_to_chat_and_reply(app: FastAPI, unified_message: Any) -> None:
     # document/video/audio with no text) normalizes to an empty message, which
     # would raise ValidationError and drop the update. Synthesize a placeholder
     # naming the attachment so the turn is valid and the model knows media was
-    # sent (GH#10483, mirrors the WhatsApp fix GH#10481).
-    content = unified_message.message
+    # sent (GH#10483, mirrors the WhatsApp fix GH#10481). A voice note is transcribed (#23107).
+    note = await telegram_voice_note(unified_message, recognise_here)
+    content = note.content if note else unified_message.message
     if not content and unified_message.metadata.get("has_file"):
         content = f"[{unified_message.metadata.get('file_type', 'media')} attachment]"
 
@@ -227,7 +231,7 @@ async def _route_to_chat_and_reply(app: FastAPI, unified_message: Any) -> None:
     memory_interface = getattr(app.state, "memory_interface", None)
 
     # Generate AI response
-    response_data = await process_chat_message(
+    answering = process_chat_message(
         message=chat_message,
         chat_history_manager=chat_history_manager,
         llm_service=llm_service,
@@ -243,7 +247,7 @@ async def _route_to_chat_and_reply(app: FastAPI, unified_message: Any) -> None:
     thread_id = unified_message.metadata.get("thread_id")
     await send_telegram_response(
         chat_id=unified_message.channel_id,
-        response_text=response_data.content,
+        response_text=await reply_text(note, answering),
         message_id=reply_message_id,
         thread_id=thread_id,
     )
@@ -360,7 +364,7 @@ async def telegram_webhook(
         200 OK to acknowledge receipt
     """
     try:
-        await process_telegram_update(request.app, update)
+        await telegram_webhook_turn(update, partial(process_telegram_update, request.app, update))
         return JSONResponse({"status": "ok"})
 
     except (HTTPException, PassThroughError):

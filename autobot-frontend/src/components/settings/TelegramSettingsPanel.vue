@@ -30,6 +30,7 @@ TelegramSettingsPanel.vue - Telegram Bot Configuration (MVA-2074)
           {{ t('settings.telegramPanel.tokenLabel') }}
         </legend>
         <p class="preference-hint">{{ t('settings.telegramPanel.tokenHint') }}</p>
+        <p class="preference-hint">{{ t('settings.telegramPanel.voiceNoteHint') }}</p>
         <div class="token-row">
           <input
             v-model="botToken"
