@@ -5,7 +5,8 @@
 """When a folder of the file managers may be deleted (#15777, #24526).
 
 There is no undo, so a folder with content needs ``recursive``, and one whose uncommitted work would be lost,
-or cannot be read, needs ``force`` as well. A folder in no git repository needs only ``recursive``.
+or cannot be read, needs ``force`` as well. A folder in no git repository needs only ``recursive``, and an
+empty one needs nothing.
 """
 
 from __future__ import annotations
@@ -109,13 +110,14 @@ async def require_deletable(root: Path, folder: Path, path: str, entries: int, *
     if entries and not recursive:
         message = f"Directory '{path}' is not empty ({entries} entries); pass recursive=true to delete it"
         raise _refusal(FOLDER_NOT_EMPTY, message, entries)
-    if force:
+    if force or not entries:
         return
+    if ".git" in folder.relative_to(root).parts:  # git reports nothing about its own folder
+        raise _unknown(path)
     for work_tree, part in await run_in_file_executor(_work_trees, root, folder):
         changes = await _uncommitted_changes(work_tree, part)
         if changes is None:
-            message = f"Cannot verify whether '{path}' holds uncommitted work; pass force=true to delete anyway"
-            raise _refusal(UNCOMMITTED_WORK_UNKNOWN, message, None)
+            raise _unknown(path)
         if changes:
             message = f"'{path}' holds {changes} uncommitted change(s); pass force=true to delete anyway"
             raise _refusal(UNCOMMITTED_WORK, message, changes)
@@ -123,3 +125,8 @@ async def require_deletable(root: Path, folder: Path, path: str, entries: int, *
 
 def _refusal(code: str, message: str, count: int | None) -> HTTPException:
     return HTTPException(status_code=409, detail={"code": code, "message": message, "count": count})
+
+
+def _unknown(path: str) -> HTTPException:
+    message = f"Cannot verify whether '{path}' holds uncommitted work; pass force=true to delete anyway"
+    return _refusal(UNCOMMITTED_WORK_UNKNOWN, message, None)

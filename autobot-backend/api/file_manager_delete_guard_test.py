@@ -59,6 +59,21 @@ def test_an_empty_folder_needs_nothing(tmp_path):
     _ask(tmp_path, tmp_path, recursive=False)
 
 
+def test_an_empty_folder_in_a_repository_needs_nothing(tmp_path):
+    repo = _repo(tmp_path / "repo")
+    (repo / "empty").mkdir()
+
+    _ask(tmp_path, repo / "empty", recursive=False)
+
+
+@pytest.mark.parametrize("part", [".git", ".git/objects"])
+def test_the_folder_git_itself_keeps_its_work_in_needs_force(tmp_path, part):
+    repo = _repo(tmp_path / "repo")
+
+    assert _refused(tmp_path, repo / part)["code"] == guard.UNCOMMITTED_WORK_UNKNOWN
+    _ask(tmp_path, repo / part, force=True)
+
+
 def test_a_folder_that_vanished_after_the_count_does_not_fail_the_guard(tmp_path):
     """The guard is given the count, so it never counts a folder that is gone."""
     folder = tmp_path / "gone"
