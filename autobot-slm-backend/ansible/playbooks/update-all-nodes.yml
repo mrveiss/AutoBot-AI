@@ -146,6 +146,21 @@
       register: deploy_info
       changed_when: false
 
+    # #24548: THE commit this run deploys, resolved from deploy_ref and not from the checkout's HEAD: the archives
+    # are built from it, and the marker, the notification and mark-synced name it.
+    - name: "[PRE-FLIGHT] Get full commit hash"
+      command: >-
+        git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} log -1 --format='%H' {{ deploy_ref }}
+      register: deploy_commit_full
+      changed_when: false
+
+    - name: "[PRE-FLIGHT] Get commit subject"
+      command: >-
+        git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }}
+        log -1 --format='%s' {{ deploy_commit_full.stdout }}
+      register: deploy_commit_subject
+      changed_when: false
+
     - name: "[PRE-FLIGHT] Check for uncommitted changes"
       command: git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} status --porcelain
       register: git_dirty
@@ -174,7 +189,7 @@
     - name: "[PRE-FLIGHT] Create component archives"
       shell: >-
         set -o pipefail;
-        git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_ref }}
+        git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_commit_full.stdout }}
         -- {{ item.path }} | gzip > {{ deploy_tmp }}/{{ item.name }}.tar.gz
       args:
         executable: /bin/bash
@@ -209,7 +224,7 @@
     - name: "[PRE-FLIGHT] Create AI Stack archive"
       shell: >-
         set -o pipefail;
-        git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_ref }}
+        git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} archive {{ deploy_commit_full.stdout }}
         -- autobot-infrastructure/shared/docker/ai-stack/
         | gzip > {{ deploy_tmp }}/ai-stack.tar.gz
       args:
@@ -335,16 +350,6 @@
           - "  Python deps changed: {{ python_deps_changed }}"
           - "  Node.js deps changed: {{ node_deps_changed }}"
           - "  Changed files: {{ (python_deps_diff.stdout_lines | default([])) + (node_deps_diff.stdout_lines | default([])) }}"
-
-    - name: "[PRE-FLIGHT] Get full commit hash"
-      command: git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} log -1 --format='%H'
-      register: deploy_commit_full
-      changed_when: false
-
-    - name: "[PRE-FLIGHT] Get commit subject"
-      command: git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} log -1 --format='%s'
-      register: deploy_commit_subject
-      changed_when: false
 
     # #20250: Play 3 waits for this many nodes. A per-node update has --limit localhost,<node> and
     # needn't wait for the whole fleet. Any other limit counts, a group name included: it can't be
@@ -553,6 +558,7 @@
         deployed_commit_label: "[PLAY 1] SLM"
         deployed_commit_dir: "{{ autobot.base_dir }}/autobot-slm-backend"
         deployed_commit_owner: autobot
+        deployed_commit_value: "{{ hostvars['localhost']['deploy_commit_full'].stdout }}"  # #24548
       tags: [slm]
 
     # #14624: render the systemd unit from the SAME task file the role uses.
@@ -837,7 +843,7 @@
     # #21873: sent from here, after the deployment, the restart and the health check, because the route records the
     # commit as what the code-source node runs. So a run that does not deploy and restart the SLM sends nothing, and
     # a rollback neither (it would become the latest commit, services/code_rollback.py). Before mark-synced: the
-    # route leaves that node OUTDATED, and mark-synced then stamps it with the commit recorded here.
+    # route leaves that node OUTDATED, and mark-synced, naming the same commit, then sets it up to date.
     - name: "[PLAY 1] SLM | Decide whether this run announces a commit (#21873)"
       set_fact:
         slm_commit_announced: >-
@@ -895,7 +901,8 @@
         headers:
           Authorization: "Bearer {{ slm_api_token }}"
           Content-Type: "application/json"
-        body: "{}"
+        # #24548: the commit this run deployed; without it the SLM cannot tell a rollback from an update.
+        body: "{{ {'version': hostvars['localhost']['deploy_commit_full'].stdout} }}"
         body_format: json
         validate_certs: false
         timeout: 30
@@ -2350,7 +2357,8 @@
         headers:
           Authorization: "Bearer {{ slm_api_token }}"
           Content-Type: "application/json"
-        body: "{}"
+        # #24548: the commit this run deployed; without it the SLM cannot tell a rollback from an update.
+        body: "{{ {'version': hostvars['localhost']['deploy_commit_full'].stdout} }}"
         body_format: json
         validate_certs: false
         timeout: 30

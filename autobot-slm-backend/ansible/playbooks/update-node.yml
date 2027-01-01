@@ -99,7 +99,9 @@
           rev-parse HEAD
       register: slm_cache_commit
       changed_when: false
-      when: "'autobot-slm-backend' in resolved_role_names"
+      # #24548: mark-synced names it too. Where it cannot be read, no commit is claimed; the marker task of an
+      # SLM deployment still stops the run on its own.
+      failed_when: false
 
 # ---------------------------------------------------------------------------
 # Play 2 – Deploy cached roles to target node
@@ -322,7 +324,10 @@
         headers:
           Authorization: "Bearer {{ slm_api_token }}"
           Content-Type: "application/json"
-        body: "{}"
+        # #24548: the commit recorded as this run's (the marker's); nothing is claimed when it was not read.
+        body: >-
+          {{ {'version': hostvars['localhost']['slm_cache_commit'].stdout}
+             if (hostvars['localhost']['slm_cache_commit'].stdout | default('') | length > 0) else {} }}
         body_format: json
         validate_certs: false
         status_code: [200, 404]

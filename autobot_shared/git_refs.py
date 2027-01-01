@@ -37,7 +37,18 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["is_branch_name", "is_safe_ref", "is_safe_range", "is_safe_rev_pathspec", "REF_CHARS"]
+__all__ = [
+    "is_branch_name",
+    "is_safe_ref",
+    "is_safe_range",
+    "is_safe_rev_pathspec",
+    "REF_CHARS",
+    "FULL_COMMIT_ID_PATTERN",
+]
+
+#: A full git object id (SHA-1 or SHA-256), as git prints it: the form a node's recorded version has, and one
+#: that is compared character for character (#21873, #24548). For pydantic ``pattern=``, whose ``$`` is the end.
+FULL_COMMIT_ID_PATTERN = r"^([0-9a-f]{40}|[0-9a-f]{64})$"
 
 #: Characters a revision may contain. `^ ~ @ { }` are here because `HEAD~1`, `HEAD^` and
 #: `HEAD@{1}` are ordinary revisions. `:` is absent on purpose — `main:path/to/file` is a

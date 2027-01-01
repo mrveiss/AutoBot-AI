@@ -55,6 +55,21 @@ def derive_code_status(
     return CodeStatus.UP_TO_DATE.value
 
 
+def record_synced_commit(node: Node, version: str | None, latest_version: str | None) -> None:
+    """What mark-synced writes on *node*: the commit named, and the status that follows from it (#24548).
+
+    Without a *version* nobody has said what the node runs, so its commit is left as it was. The status is
+    :func:`derive_code_status`'s, never "up to date" by assumption: a node at an earlier commit (a rollback)
+    reads as outdated. With no latest version to compare against, the stored status stays. A failed service
+    is remembered only for the same commit; a new one is judged by the next heartbeat.
+    """
+    failed = node.code_status == CodeStatus.CODE_CURRENT_SERVICE_FAILED.value
+    if version:
+        failed = failed and node.code_version == version
+        node.code_version = version
+    node.code_status = derive_code_status(node.code_version, latest_version, failed) or node.code_status
+
+
 async def get_latest_code_version(db: AsyncSession) -> str | None:
     """Read the fleet's slm_agent_latest_commit setting.
 

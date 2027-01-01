@@ -6,7 +6,9 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from autobot_shared.git_refs import FULL_COMMIT_ID_PATTERN
 
 
 class CodeSyncStatusResponse(BaseModel):
@@ -53,7 +55,8 @@ class CodeSyncRefreshResponse(BaseModel):
 class MarkSyncedRequest(BaseModel):
     """Request to mark a node as synced without running rsync."""
 
-    version: str | None = None  # commit hash; defaults to slm_agent_latest_commit
+    #: The commit the caller deployed. Without it no new commit is recorded (#24548).
+    version: str | None = Field(default=None, pattern=FULL_COMMIT_ID_PATTERN)
 
 
 class MarkSyncedResponse(BaseModel):
