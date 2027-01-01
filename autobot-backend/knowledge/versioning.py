@@ -249,10 +249,12 @@ class VersioningMixin:
             if target_version.get("change_summary"):
                 revert_summary += f": {target_version['change_summary']}"
 
+            # What the entry holds now: the old version's category and access fields were not applied.
+            stored = await self._read_fact_for_write(fact_id)
             await self.create_version(
                 fact_id=fact_id,
                 content=target_version["content"],
-                metadata=redact_url_metadata_fields(dict(target_version.get("metadata") or {})),
+                metadata=redact_url_metadata_fields(dict(stored[1] if stored else {})),
                 change_summary=revert_summary,
                 created_by=created_by,
             )

@@ -28,6 +28,7 @@ class _VersioningFakeKB(VersioningMixin):
         self.redis_client.exists.return_value = True
         self.redis_client.hget.return_value = None  # _get_next_version_number: no prior version
         self.update_fact = AsyncMock(return_value={"status": "success"})
+        self._read_fact_for_write = AsyncMock(return_value=({"content": ""}, {}))
 
 
 @pytest.mark.asyncio

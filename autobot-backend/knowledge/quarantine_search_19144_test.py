@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -109,7 +110,8 @@ async def test_a_verified_claim_is_cached_per_access_epoch_and_not_without_one()
 class _Versioned(VersioningMixin):
     """A revert over one recorded version; ``update_fact`` is watched."""
 
-    def __init__(self, recorded: dict) -> None:
+    def __init__(self, recorded: dict, current: dict | None = None) -> None:
+        self._read_fact_for_write = AsyncMock(return_value=({"content": "old text"}, dict(current or {})))
         self.redis_client = MagicMock()
         self.redis_client.hget.return_value = None
         self.update_fact = AsyncMock(return_value={"status": "success"})
@@ -147,11 +149,22 @@ async def test_a_revert_is_an_update_that_leaves_access_quarantine_and_review_st
 
 @pytest.mark.asyncio
 async def test_the_version_a_revert_records_holds_no_credential_from_an_address():
-    kb = _Versioned({"source": "https://user:hunter2@example.org/page"})  # pragma: allowlist secret -- a sample
+    address = "https://user:hunter2@example.org/page"  # pragma: allowlist secret -- a sample
+    kb = _Versioned({}, current={"source": address})
 
     await kb.revert_to_version("f", 1)
 
     assert "hunter2" not in str(kb.redis_client.lpush.call_args)
+
+
+@pytest.mark.asyncio
+async def test_the_version_a_revert_records_holds_the_metadata_the_entry_has_after_it():
+    now = {"title": "Old title", "category": "today", "visibility": "private"}
+    kb = _Versioned({"title": "Old title", "category": "then", "visibility": "system"}, current=now)
+
+    await kb.revert_to_version("f", 1)
+
+    assert json.loads(kb.redis_client.lpush.call_args.args[1])["metadata"] == now
 
 
 @pytest.mark.asyncio
