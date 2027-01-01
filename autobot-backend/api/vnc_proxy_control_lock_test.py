@@ -162,6 +162,7 @@ class TestAuditBestEffort:
                 "desktop",
                 DesktopControlAcquireRequest(session_id=SECRETS_HOST["id"]),
                 current_user={"username": "alice"},  # no user_id -- audit no-ops
+                viewer=VIEWER,
             )
 
         assert response["success"] is True
