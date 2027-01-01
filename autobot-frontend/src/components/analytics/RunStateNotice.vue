@@ -40,7 +40,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseButton, ownValue } from '@autobot/ui'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { injectRunState } from '@/composables/analytics/useRunState'
 
@@ -80,7 +80,7 @@ const lines = computed(() => {
   if (isRunning.value) {
     if (!current.shows_last_complete) out.push(t('analytics.codebase.runState.running'))
   } else {
-    const status = statusLabels.value[current.status] ?? current.status
+    const status = ownValue(statusLabels.value, current.status, current.status)
     out.push(endedLine(status, current.reason))
     if (!current.shows_last_complete) out.push(t('analytics.codebase.runState.partialFindings'))
   }

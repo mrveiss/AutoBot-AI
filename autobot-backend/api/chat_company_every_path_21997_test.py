@@ -143,10 +143,9 @@ class TestRouterDependency:
             with pytest.raises(HTTPException) as refused:
                 await require_session_company(MagicMock(path_params={"session_id": _SID}))
             await require_session_company(MagicMock(path_params={"token": "t"}))
-            await require_session_company(
-                MagicMock(path_params={"session_id": "../etc"})
-            )  # not a chat id: left to its route
-        assert refused.value.status_code == 403
+            with pytest.raises(HTTPException) as malformed:
+                await require_session_company(MagicMock(path_params={"session_id": "not a chat id"}))
+        assert (refused.value.status_code, malformed.value.status_code) == (403, 400)
         enforce.assert_awaited_once()
 
     @pytest.mark.asyncio

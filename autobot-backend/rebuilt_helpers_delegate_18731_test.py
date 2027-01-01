@@ -188,11 +188,10 @@ async def test_task_status_response_not_found_and_found(monkeypatch):
 
 
 def test_chat_and_dedup_share_one_public_timestamp_parser():
-    """api.chat uses the public chat_history parser; no private cross-module import (#18731 G076)."""
-    from api import chat
-    from chat_history import deduplication
+    """The copy rules of chat and dedup use the public parser; no private cross-module import (#18731 G076)."""
+    from chat_history import deduplication, message_times, partial_copies
 
-    assert chat.parse_message_timestamp is deduplication.parse_message_timestamp
+    assert partial_copies.parse_message_timestamp is message_times.parse_message_timestamp
     assert not hasattr(deduplication, "_parse_timestamp")
 
 

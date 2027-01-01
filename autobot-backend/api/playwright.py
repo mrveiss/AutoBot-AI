@@ -99,7 +99,7 @@ async def probe_playwright(
     try:
         from services import playwright_service as _ps_mod
 
-        if getattr(_ps_mod, "_playwright_service", None) is None:
+        if _ps_mod.get_playwright_service.peek() is None:
             return ComponentHealth(
                 name="playwright",
                 status="idle",

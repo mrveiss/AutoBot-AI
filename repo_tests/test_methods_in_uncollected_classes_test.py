@@ -13,10 +13,11 @@ WHAT IS DELIBERATELY NOT COUNTED
 --------------------------------
 A private stand-in implementing a production interface that happens to declare
 a ``test_*`` method. ``AbstractConnector.test_connection`` is such an interface:
-``_MinimalConnector`` and ``_DummyConnector`` must implement it under that
-name, and renaming it is not available. They are not tests and pytest is right
-not to collect them. The exemption is pinned at its exact measured size below
-rather than left open, so a third one cannot arrive unnoticed.
+``_MinimalConnector``, ``_DummyConnector``, ``_Files`` (``sync_marks_test.py``)
+and ``_Titled`` (``connector_run_outcomes_24294_test.py``) must implement it
+under that name, and renaming it is not available. They are not tests and pytest
+is right not to collect them. The exemption is pinned at its exact measured size
+below rather than left open, so a fifth one cannot arrive unnoticed.
 
 THE RATCHET
 -----------
@@ -62,15 +63,6 @@ from repo_tests.uncollected_class_model import (
 # they are filed with per-file counts, and this ceiling stops the population
 # growing back. "Nearly": #14979 found two that dialled nothing at all.
 _KNOWN_OFFENDERS = {
-    # 77 -> 59 (#14927): takeover_manager_e2e_test.py, temporal_invalidation_test.py
-    # 59 -> 8  (#14979): the eight backend drivers from that issue's table
-    #   (hardware_metrics, comprehensive_system_validation, chat_knowledge_system_e2e,
-    #   monitoring_and_alerts, multi_agent_workflow_validation, npu_integration_e2e,
-    #   async_baseline_performance, knowledge_performance).
-    # The 8 left are NOT from that table -- they are whatever else in this tree
-    # still puts test_* methods in a class pytest will not collect. Nothing in
-    # #14979 was meant to reach them, and the ceiling now pins them exactly.
-    "autobot-backend": (8, 18000),
     # 19 -> 11 (#14979): the two files under `shared/tests` were converted, and
     # that tree IS named by a marker-tests.yml root, so their markers select
     # somewhere and the conversion is real.
@@ -86,10 +78,11 @@ _KNOWN_OFFENDERS = {
     # `analysis/` and double-running the 18 `hooks/` tests the unit gate already
     # covers -- a separate decision with its own blast radius, tracked by #15178.
     "autobot-infrastructure": (11, 250),
-    # autobot-frontend is gone from this dict rather than left at 0: it drained
-    # in #14979 and the ratchet requires a drained entry be deleted, so the tree
-    # is pinned at zero by derivation. Its one module is now named by a
-    # marker-tests.yml root, so its markers actually select.
+    # autobot-backend (drained in #15043) and autobot-frontend (drained in
+    # #14979) are gone from this dict rather than left at 0: the ratchet requires
+    # a drained entry be deleted, so each tree is pinned at zero by derivation.
+    # The frontend's one module is named by a marker-tests.yml root, so its
+    # markers actually select.
 }
 
 # Floors under the whole population, for the same reason as the per-tree ones.
@@ -100,7 +93,7 @@ _MIN_TEST_FUNCTIONS = 25000
 # method. Pinned at the exact measured count: the exemption is a convention rule
 # ("a leading underscore means a helper"), and a convention rule with no ceiling
 # is a bypass waiting to be used.
-_INTERFACE_STUBS = 3
+_INTERFACE_STUBS = 4
 
 
 def test_the_population_is_present_and_large_enough_to_mean_anything() -> None:
@@ -189,12 +182,12 @@ def test_the_known_offender_budgets_only_ever_shrink() -> None:
 def test_the_interface_stub_exemption_has_not_grown() -> None:
     """The one exemption, pinned at its exact size.
 
-    ``_MinimalConnector`` and ``_DummyConnector`` implement
+    ``_MinimalConnector``, ``_DummyConnector``, ``_Files`` and ``_Titled`` implement
     ``AbstractConnector.test_connection``; the production interface dictates the
     name, so neither renaming the method nor collecting the class is available.
     Exempting them is right. Leaving the exemption open-ended is not — "starts
     with an underscore" is a convention, and a convention with no ceiling is a
-    bypass. A third stand-in must be looked at rather than absorbed.
+    bypass. A fifth stand-in must be looked at rather than absorbed.
     """
     stubs = _scan()[2]
     assert len(stubs) == _INTERFACE_STUBS, (
