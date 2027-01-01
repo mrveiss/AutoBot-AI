@@ -203,6 +203,7 @@ jobs:
         run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
+        id: stack-healthy
         timeout-minutes: 20  # #23391: above the loop's 900s deadline, so the loop fails by name first
         run: |
           echo "Waiting for frontend, backend, and SLM..."
@@ -278,6 +279,27 @@ jobs:
           python3 scripts/check_colocated_csp.py \
             --csp-template autobot-slm-backend/ansible/roles/slm_manager/templates/autobot-security-headers-strict.conf.j2 \
             --dist "${dist}/html"
+
+      # #24150: the engine, with the speech driver the image installs and in a throw-away container without it.
+      # Installing without a driver is the image build itself: its `deps` stage has no espeak package.
+      - name: Offline speech engine, with and without its driver (#24150)
+        if: ${{ !cancelled() && steps.stack-healthy.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          . .github/smoke/lib.sh
+          compose_exec autobot-backend python3 - available < .github/smoke/offline_speech_probe.py
+          # Root only to remove the library; the probe then runs as the service user, with the service's secrets.
+          # shellcheck disable=SC2016  # the single-quoted script is expanded inside the container
+          SMOKE_EXEC_TIMEOUT_S=300 bounded "docker compose run autobot-backend: offline speech without its driver" \
+            docker compose --env-file docker/.env.docker run --rm --no-deps -T --user root --entrypoint sh \
+            autobot-backend -c '
+              set -eu
+              removed=$(find /usr/lib /usr/local/lib -name "libespeak*.so*" ! -path "*-packages/*" -print -delete)
+              if [ -z "$removed" ]; then echo "FAIL: found no espeak library to remove"; exit 1; fi
+              exec sh /usr/local/bin/with-secrets.sh setpriv --reuid=autobot --regid=autobot --init-groups \
+                env HOME=/app python3 - not-available import-app
+            ' < .github/smoke/offline_speech_probe.py
 
       # #22910: after the smoke passed (success() of every step above), from a trusted ref only.
       - name: Save Docker layers
