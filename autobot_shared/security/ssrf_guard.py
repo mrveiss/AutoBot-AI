@@ -36,6 +36,7 @@ from urllib.parse import urljoin, urlparse
 import aiohttp
 import aiohttp.abc
 
+from autobot_shared.http_body import read_limited
 from autobot_shared.http_egress_guard import external_apis_disabled
 from autobot_shared.url_safety import resolve_safe_ip_async
 
@@ -425,9 +426,9 @@ async def fetch_safe_url(
         ) as response:  # SSRF mitigated: scheme validated, host resolved to public IP via resolve_safe_ip(), connector uses pinned resolver defeating DNS-rebind, redirects disabled (#6533)  # noqa: E501
             status = response.status
             content_type = response.headers.get("Content-Type", "")
-            body = await response.content.read(max_bytes + 1)
+            body, _longer = await read_limited(response, max_bytes)  # a longer body is shortened
 
-    return status, body[:max_bytes], content_type
+    return status, body, content_type
 
 
 __all__ = [
