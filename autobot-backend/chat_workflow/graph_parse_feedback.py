@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping
 
 import chat_workflow.limits as limits
+from chat_workflow.persisted_metadata import TURN_FINAL_KEY
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.tool_call_args import clean_reply_text, is_deferred_plan, lacks_answer, parse_failure_step
 
@@ -23,7 +24,11 @@ INITIAL_PARSE_STATE: Dict[str, Any] = {"parse_retries": 0, "parse_retry_pending"
 
 
 async def _fallback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb) -> Dict[str, Any]:
-    message = {"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": {"parse_fallback": True}}
+    message = {
+        "type": "response",
+        "content": NO_ANSWER_FALLBACK,
+        "metadata": {"parse_fallback": True, TURN_FINAL_KEY: True},
+    }
     if stream_cb:
         await stream_cb(message)
     responses = [*update["all_llm_responses"][:-1], ""]

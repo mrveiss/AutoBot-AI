@@ -19,6 +19,7 @@ from langchain_core.runnables import RunnableConfig
 import chat_workflow.limits as limits
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.persisted_metadata import TURN_FINAL_KEY
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
@@ -57,7 +58,7 @@ async def abort_message(ctx, iteration: int) -> WorkflowMessage:
     message = WorkflowMessage(
         type="response",
         content=INVALID_TOOL_ABORT_REPLY,
-        metadata={"invalid_tool_abort": True, "iteration": iteration},
+        metadata={"invalid_tool_abort": True, "iteration": iteration, TURN_FINAL_KEY: True},
     )
     ctx.workflow_messages.append(message)
     return message

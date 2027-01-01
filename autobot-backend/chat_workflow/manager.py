@@ -1989,7 +1989,7 @@ before summarizing.
         return WorkflowMessage(
             type="error",
             content=f"LLM service error: {status_code}",
-            metadata={"error": True, "status_code": status_code},
+            metadata={"error": True, "status_code": status_code, TURN_FINAL_KEY: True},
         )
 
     async def _stream_and_collect_llm_chunks(
@@ -2384,9 +2384,8 @@ before summarizing.
         """The readable fallback when the turn's last reply holds no answer (``lacks_answer``), else None."""
         if not lacks_answer(llm_response, iteration):
             return None
-        message = WorkflowMessage(
-            type="response", content=NO_ANSWER_FALLBACK, metadata={"parse_fallback": True, "iteration": iteration}
-        )
+        metadata = {"parse_fallback": True, "iteration": iteration, TURN_FINAL_KEY: True}
+        message = WorkflowMessage(type="response", content=NO_ANSWER_FALLBACK, metadata=metadata)
         ctx.workflow_messages.append(message)
         return message
 

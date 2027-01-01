@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Tuple
 import aiohttp
 
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.persisted_metadata import TURN_FINAL_KEY
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.stream_identity import is_stream_marker
@@ -56,7 +57,7 @@ def _with_fallback(
     kept = [message for message in kept if message.get("type") != "response"]
     if any(message.get("type") == "error" for message in kept):
         return kept, ""
-    metadata = {"parse_fallback": True, "iteration": iteration}
+    metadata = {"parse_fallback": True, "iteration": iteration, TURN_FINAL_KEY: True}
     fallback = {"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": metadata}
     return [*kept, fallback], ""
 

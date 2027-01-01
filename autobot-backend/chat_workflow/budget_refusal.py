@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from async_chat_workflow import WorkflowMessage
+from chat_workflow.persisted_metadata import TURN_FINAL_KEY
 from services.chat_budget_gate import (
     CHAT_BUDGET_ERROR_CODE,
     I18N_DETAIL_KEYS,
@@ -38,6 +39,7 @@ async def budget_refusal_message() -> WorkflowMessage | None:
             content=exc.message,
             metadata={
                 "error": True,
+                TURN_FINAL_KEY: True,  # no model call follows it, so the turn ends here (#23269)
                 "error_code": CHAT_BUDGET_ERROR_CODE,
                 **{key: exc.detail[key] for key in I18N_DETAIL_KEYS},
             },

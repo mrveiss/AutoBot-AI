@@ -65,7 +65,7 @@ from chat_workflow.tool_call_loop import (
     _append_loop_abort_message,
     planned_loop_update,
 )
-from chat_workflow.turn_control import closing_message, final_error_message
+from chat_workflow.turn_control import final_error_message
 from chat_workflow.turn_identity import turn_kb_principal
 from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.typed_values import mask_replies
@@ -1006,7 +1006,7 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
         logger.error("Failed to persist conversation: %s", exc, exc_info=True)
 
     if proof is not None and (stream_cb := config["configurable"].get("stream_callback")):
-        await stream_cb(closing_message(proof))  # #21976: sources and proof, live as stored (outside the try)
+        await stream_cb(proof)  # #21976: sources and proof, live as stored (outside the try)
     return {}
 
 

@@ -13,6 +13,7 @@ import json
 from typing import Any, Dict, List, Mapping, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from chat_workflow.persisted_metadata import TURN_FINAL_KEY
 
 logger = get_logger(__name__)
 
@@ -83,6 +84,7 @@ def detect_tool_call_loop(
 
 
 async def _append_loop_abort_message(messages: list, stream_cb, iteration: int) -> None:
+    """Say why the turn stops; it is the turn's last message, so a full queue admits it (#23269)."""
     abort_msg = {
         "type": "response",
         "content": (
@@ -90,7 +92,7 @@ async def _append_loop_abort_message(messages: list, stream_cb, iteration: int) 
             "and stopped the loop. Please let me know if you would like me to "
             "try a different approach."
         ),
-        "metadata": {"iteration": iteration},
+        "metadata": {"iteration": iteration, TURN_FINAL_KEY: True},
     }
     messages.append(abort_msg)
     if stream_cb:

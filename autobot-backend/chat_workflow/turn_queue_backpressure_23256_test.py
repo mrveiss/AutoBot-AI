@@ -7,7 +7,8 @@
 import asyncio
 import logging
 from functools import partial
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -236,15 +237,110 @@ async def test_the_turn_queue_never_calls_the_warning_over_bound_path(slow_turn,
 
 @pytest.mark.asyncio
 async def test_the_closing_proof_message_is_admitted_so_persisting_is_never_interrupted():
-    from async_chat_workflow import WorkflowMessage
+    from chat_workflow.answer_sources import proof_message
 
-    queue = _queue(1)
-    await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
-    proof = turn_control.closing_message(WorkflowMessage(type="response", content="a", metadata={"message_id": "m"}))
+    queue = await _full_queue()
+    proof = proof_message({"id": "m", "text": "a", "metadata": {"citations": []}})  # both paths send this one
 
     await asyncio.wait_for(turn_control.emit_turn_message_async(queue, proof), 0.5)
 
     assert queue.qsize() == 2 and proof.metadata["message_id"] == "m"
+
+
+async def _full_queue() -> BoundedEventQueue:
+    queue = _queue(1)
+    await turn_control.emit_turn_message_async(queue, {"type": "response", "content": "a"})
+    return queue
+
+
+async def _service_error():
+    from chat_workflow.manager import ChatWorkflowManager
+
+    return ChatWorkflowManager._create_llm_service_error(SimpleNamespace(), 503)
+
+
+async def _budget_refusal():
+    from chat_workflow import budget_refusal
+    from services.chat_budget_gate import ChatBudgetExceeded
+
+    refused = ChatBudgetExceeded(SimpleNamespace(period="daily", scope="user", threshold_usd=1.0), 2.0)
+    with patch.object(budget_refusal, "enforce_chat_budget", AsyncMock(side_effect=refused)):
+        return await budget_refusal.budget_refusal_message()
+
+
+async def _invalid_call_stop():
+    from chat_workflow import invalid_call_abort
+
+    ctx = SimpleNamespace(session_id="s", consecutive_invalid_tool_calls=9, workflow_messages=[])
+    with patch.object(invalid_call_abort, "audit_log", AsyncMock(return_value=True)):
+        return await invalid_call_abort.abort_message(ctx, 1)
+
+
+async def _repeated_call_stop():
+    from chat_workflow.tool_call_loop import _append_loop_abort_message
+
+    messages: list = []
+    await _append_loop_abort_message(messages, None, 1)
+    return messages[0]
+
+
+async def _no_answer_on_the_older_path():
+    from chat_workflow.manager import ChatWorkflowManager
+
+    return ChatWorkflowManager._parse_exhausted_fallback(SimpleNamespace(workflow_messages=[]), "", 1)
+
+
+async def _no_answer_in_the_graph():
+    from chat_workflow.graph_parse_feedback import _fallback
+
+    update = await _fallback({}, {"all_llm_responses": [""], "workflow_messages": []}, None)
+    return update["workflow_messages"][0]
+
+
+async def _no_answer_in_the_final_pass():
+    from chat_workflow.final_pass import _with_fallback
+
+    return _with_fallback([], "", None, 1)[0][0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "build",
+    [
+        _service_error,
+        _budget_refusal,
+        _invalid_call_stop,
+        _repeated_call_stop,
+        _no_answer_on_the_older_path,
+        _no_answer_in_the_graph,
+        _no_answer_in_the_final_pass,
+    ],
+    ids=lambda build: build.__name__.strip("_"),
+)
+async def test_every_message_that_says_why_the_turn_ends_is_admitted_past_a_full_queue(build):
+    """Waiting for room there would let the deadline put the timeout text in place of the real reason."""
+    queue = await _full_queue()
+    message = await build()
+
+    await asyncio.wait_for(turn_control.emit_turn_message_async(queue, message), 0.5)
+
+    assert queue.qsize() == 2 and queue.waiting_putters == 0
+
+
+@pytest.mark.asyncio
+async def test_the_approval_card_that_ends_a_turn_does_not_wait_for_room(slow_turn):
+    class _PausingGraph:
+        async def ainvoke(self, _input, config):
+            for n in range(4):  # one is read, three fill the queue
+                await config["configurable"]["stream_callback"]({"type": "response", "content": str(n)})
+            return {"__interrupt__": [SimpleNamespace(value={"type": "approval_required", "content": "card"})]}
+
+    stream = turn_control.stream_graph_turn(object(), _PausingGraph(), "s-23269-card", "resume")
+    first = await stream.__anext__()
+    (turn,) = turn_control._REGISTRY.turns["s-23269-card"]
+    await eventually(turn.task.done)  # the turn ends although nobody reads on
+
+    assert [first.content, *[m.content async for m in stream]] == ["0", "1", "2", "3", "card"]
 
 
 @pytest.mark.asyncio

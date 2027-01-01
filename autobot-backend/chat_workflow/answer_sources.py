@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List
 
 from async_chat_workflow import WorkflowMessage
+from chat_workflow.persisted_metadata import TURN_FINAL_KEY
 from chat_workflow.reply_persistence import RESPOND_TOOL_TYPE, stamp_model
 from chat_workflow.step_evidence import STEP_KEY, is_quotable_value, value_digest, value_literals
 from chat_workflow.step_outcome import did_execute
@@ -195,10 +196,13 @@ def proof_message(entry: Dict[str, Any]) -> WorkflowMessage:
 
     The client keys a bubble by ``metadata.message_id`` and a later message with that id replaces the bubble's
     content, type and metadata, so this carries all three, not only the citations.
+
+    It is the turn's last message, sent after its record is stored, so it is marked as such (#23269): waiting for room
+    there would let a cancel or the deadline interrupt the storing, and the whole turn would be stored a second time.
     """
     return WorkflowMessage(
         type=entry.get("messageType") or "response",
         content=entry.get("text") or "",
-        metadata={**(entry.get("metadata") or {}), "message_id": entry.get("id")},
+        metadata={**(entry.get("metadata") or {}), "message_id": entry.get("id"), TURN_FINAL_KEY: True},
         id=entry.get("id"),
     )

@@ -122,8 +122,8 @@ async def capped_llm_post(http_client: Any, endpoint: str, payload: Any):
 #: progress (:data:`PROGRESS_TYPES`) drops the oldest progress message, counted; content is never dropped --
 #: ``await emit_turn_message_async`` blocks the producer. Both the legacy generator and the graph's awaitable
 #: ``stream_callback`` (#23269) emit through it, so graph content waits for room too.
-#: Terminal and closing messages and the end sentinel are always admitted, and so are the #17820 withheld-content
-#: notices, whose synchronous listener cannot wait: one per source kind and reason in a turn.
+#: Terminal and closing messages, the card a turn pauses on and the end sentinel are always admitted, and so are the
+#: #17820 withheld-content notices, whose synchronous listener cannot wait: one per source kind and reason in a turn.
 #: Streaming chunks are content, whatever their type.
 TURN_QUEUE_MAX = env_int_clamped("AUTOBOT_CHAT_TURN_QUEUE_MAX", 2000, 1, 1_000_000)
 PROGRESS_TYPES = frozenset({"thought", "planning", "debug", "utility", "progress"})
@@ -236,16 +236,6 @@ async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, 
 def final_error_message(content: str) -> dict:
     """The graph path's turn-ending ``error`` item. A tool failure, or any error the turn continues past, is not one."""
     return {"type": "error", "content": content, "metadata": {TURN_FINAL_KEY: True}}
-
-
-def closing_message(message: WorkflowMessage) -> WorkflowMessage:
-    """Mark *message* as the turn's last, sent after its record is stored (#23269).
-
-    Waiting for room there would let a cancel or the deadline interrupt ``persist_conversation``, and
-    ``record_unfinished_turn`` would then store the whole turn a second time.
-    """
-    message.metadata = {**(message.metadata or {}), TURN_FINAL_KEY: True}
-    return message
 
 
 def _is_progress(data: Any) -> bool:
@@ -372,7 +362,7 @@ def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> Asyn
         result = await graph.ainvoke(graph_input, config=config)
         # An interrupt (command approval needed) is the turn's last output.
         for intr in result.get("__interrupt__") or []:
-            await emit_turn_message_async(queue, intr.value)
+            queue.put_terminal(intr.value)  # waiting here would let the deadline replace the card (#23269)
 
     def unfinished(reason: str) -> Awaitable[None]:
         return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
