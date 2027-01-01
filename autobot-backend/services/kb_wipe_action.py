@@ -152,12 +152,14 @@ async def refresh_pending_plan(
     what: str,
     audit_action: AuditAction,
     count_labels: dict[str, str],
+    changed_entries: int = 0,
 ) -> None:
     """Re-propose a pending knowledge proposal: new plan, durable refresh record, same requester.
 
     The same freeze as a resubmit applies (``context_change_violation``): only ``plan`` and ``refreshed_by`` move.
     The refresher joins ``refreshed_by``, so four eyes treats them as a proposer. The durable audit entry comes
     first; without it the plan is not changed. Shared by every knowledge proposal (#21383).
+    *changed_entries* is how many pinned entries differ from the waiting request's; it is said and audited (#24003).
     """
     old = pending.context or {}
     new = {**old, "plan": plan, REFRESHED_BY_KEY: [*(old.get(REFRESHED_BY_KEY) or []), requested_by]}
@@ -165,6 +167,8 @@ async def refresh_pending_plan(
         raise ValueError(f"{what} proposal: {changed} cannot change on a refresh")
     counts = _count_changes(old.get("plan"), plan, tuple(count_labels))
     details = {"approval_id": str(pending.id), "phase": "plan_refresh", "refreshed_by": requested_by, "counts": counts}
+    if changed_entries:
+        details["changed_entries"] = changed_entries
     if not await audit_log(
         audit_action.value, user_id=requested_by, resource="knowledge_base", durable=True, details=details
     ):
@@ -172,6 +176,8 @@ async def refresh_pending_plan(
     pending.context = new
     shown = ", ".join(f"{label} {counts[field]}" for field, label in count_labels.items())
     body = f"Plan refreshed by {requested_by}: {shown} (before, after)."
+    if changed_entries:
+        body += f" {changed_entries} entries changed since the earlier request."
     session.add(ApprovalComment(approval_id=pending.id, author="system", author_type="system", body=body))
     await session.commit()
 

@@ -313,8 +313,10 @@ Add KB sync status to system health dashboard:
 - The request shows no text or title, because the approval record is kept after the delete. It shows how many
   facts exist, the first five ids, the three biggest categories, how many belong to someone other than the
   requester or have no recorded owner, and the oldest and newest creation date.
-- If a named fact's text changes before the approval, nothing is deleted and the request has to be made again.
-  A named fact that is already gone is skipped.
-- Ids that could not be deleted are listed in a comment on the approval and in the audit entry.
+- If a named fact's text has changed since it was last asked for, nothing is deleted and the request has to be
+  made again. Asking again while a request waits updates it, and its comment says how many entries changed.
+  A request filed before texts were pinned has to be filed again. A named fact that is already gone counts as done.
+- A fact that could not be deleted keeps its collections. Those ids, and apart from them the ids that were deleted
+  with an incomplete clean-up, are listed in comments on the approval and in the audit entry.
 
 `POST /api/knowledge_base/facts/delete-selected` files the same kind of request.

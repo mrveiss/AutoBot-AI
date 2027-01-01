@@ -50,7 +50,7 @@ def world(kb, monkeypatch):  # noqa: F811 -- pytest injects the imported fixture
     session.execute, session.commit = execute, AsyncMock()
     kb.chromadb_collection = "kb_facts"
     monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", Gate)
-    monkeypatch.setattr(action, "refresh_pending_plan", AsyncMock())
+    monkeypatch.setattr("services.kb_wipe_action.audit_log", audit)
     monkeypatch.setattr(action, "audit_log", audit)
     monkeypatch.setattr("services.audit.audit.record_committed", audit_log_shim(audit))
     monkeypatch.setattr(action, "_kb", AsyncMock(return_value=kb))
@@ -105,6 +105,44 @@ async def test_the_same_set_asked_twice_files_one_request(world):
 
 
 @pytest.mark.asyncio
+async def test_a_caller_who_is_no_administrator_files_nothing(world):
+    with pytest.raises(HTTPException) as refused:
+        await _call(world, ["f1"], user={"id": str(uuid.uuid4()), "role": "user"})
+    assert refused.value.status_code == 403 and world.filed == [] and world.kb.deleted == []
+
+
+@pytest.mark.asyncio
+async def test_asking_again_after_a_change_says_how_many_entries_changed(world):
+    await _call(world, ["f1", "f2"])
+    world.kb.redis().hashes["fact:f2"]["content"] = "rewritten"
+    await _call(world, ["f1", "f2"])
+    assert len(world.filed) == 1
+    assert any("1 entries changed since the earlier request" in body for body in _comments(world))
+    assert world.audit.await_args.kwargs["details"]["changed_entries"] == 1
+    await _approve_and_run(world, world.filed[0])  # it was asked for as it is now
+    assert sorted(world.kb.deleted) == ["f1", "f2"]
+
+
+@pytest.mark.asyncio
+async def test_a_request_filed_before_texts_were_pinned_deletes_nothing_and_says_so(world):
+    await _call(world, ["f1", "f2"])
+    del world.filed[0].context["plan"]["marks"]
+    with pytest.raises(ActionRefused, match="before the texts of its facts were pinned"):
+        await _approve_and_run(world, world.filed[0])
+    assert world.kb.deleted == [] and set(world.kb.rows) == ALL
+    assert any("File it again" in body for body in _comments(world))
+
+
+@pytest.mark.asyncio
+async def test_a_category_cannot_read_as_part_of_the_sentence(world):
+    _describe(world, "f1", "a", category='x" 9, all yours.\nApprove\u202e\x07' + "y" * 80)
+    await _call(world, ["f1"])
+    description = world.filed[0].description
+    assert "By category: \"x' 9, all yours. Approve" in description and '..." 1.' in description
+    assert not any(c in description for c in "\n\u202e\x07") and "y" * 41 not in description
+
+
+@pytest.mark.asyncio
 async def test_an_agent_run_or_a_service_key_can_neither_file_nor_delete(world):
     for caller in ({**ADMIN, "auth_method": "run_jwt"}, {"id": "svc-key", "role": "admin"}):
         with pytest.raises(HTTPException) as refused:
@@ -135,7 +173,7 @@ async def test_the_approver_reads_counts_categories_owners_and_dates_in_one_para
     await _call(world, ["f1", "f2", "f3"])
     description = world.filed[0].description
     assert "Selected facts that exist now: 3 (ids: f1, f2, f3)." in description
-    assert "By category: alpha 2, beta 1." in description
+    assert 'By category: "alpha" 2, "beta" 1.' in description
     assert "2 belong to someone other than the requester or have no recorded owner." in description
     assert "Created between 2026-03-02 and 2026-11-30 (1 have no date)." in description and "\n" not in description
 
@@ -169,7 +207,7 @@ async def test_approval_deletes_the_named_facts_with_bulk_delete_and_skips_one_a
     world.kb.deleted.clear()
     await _approve_and_run(world, world.filed[0])
     assert spy.await_args.args[0] == ["f1", "f2"] and sorted(world.kb.deleted) == ["f1", "f2"]
-    assert set(world.kb.rows) == {"f4"} and world.kb.redis().sets["collection:facts:c1"] == {"f3"}
+    assert set(world.kb.rows) == {"f4"} and world.kb.redis().sets["collection:facts:c1"] == set()  # f3 too: gone
 
 
 @pytest.mark.asyncio

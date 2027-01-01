@@ -76,7 +76,7 @@ class _FakeKB(BulkOperationsMixin):
 
     async def bulk_delete(self, fact_ids: list[str]) -> dict:
         self._deleted.extend(fact_ids)
-        return {"status": "success", "deleted": len(fact_ids), "errors": 0, "total": len(fact_ids)}
+        return {"status": "success", "deleted": len(fact_ids), "errors": [], "total": len(fact_ids)}
 
     async def update_fact(self, fact_id: str, **kwargs) -> dict:
         self._updated.append((fact_id, kwargs))

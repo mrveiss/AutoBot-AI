@@ -279,9 +279,11 @@ async def test_approved_bulk_delete_removes_exactly_the_collections_facts(world)
 
 def _selected(ids, facts=None, **approval_kwargs):
     selector = action.documents_selector(ids)
-    return _approval(
+    approval = _approval(
         action.DOCUMENTS_DELETE, selector, len(ids) if facts is None else facts, created_at=None, **approval_kwargs
     )
+    approval.context["plan"]["marks"] = {}  # the proposer always writes it; this fake knowledge base pins no text
+    return approval
 
 
 @pytest.mark.asyncio

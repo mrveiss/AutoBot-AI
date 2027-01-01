@@ -37,7 +37,7 @@ _VECTOR_FAILED = "Vector delete failed; the fact was not deleted and can be retr
 _ROW_FAILED_AFTER_VECTOR = (
     "The vector was deleted but the fact row delete failed; the fact is unsearchable until re-vectorized"
 )
-_CLEANUP_FAILED_AFTER_ROW = (
+CLEANUP_FAILED_AFTER_ROW = (
     "The fact row was deleted but cleanup of its mappings and counters is incomplete; "
     "the fact is gone and nothing needs re-vectorizing"
 )
@@ -144,8 +144,8 @@ class FactDeleteMixin:
             logger.info("Deleted fact %s", fact_id)
             return {"status": "success", "fact_id": fact_id, "action": "deleted"}
         except _ProjectionCleanupFailed as e:
-            logger.error("Fact %s: %s: %s", fact_id, _CLEANUP_FAILED_AFTER_ROW, e)
-            return {"status": "error", "message": _CLEANUP_FAILED_AFTER_ROW}
+            logger.error("Fact %s: %s: %s", fact_id, CLEANUP_FAILED_AFTER_ROW, e)
+            return {"status": "error", "message": CLEANUP_FAILED_AFTER_ROW}
         except Exception as e:
             logger.error("Fact %s: %s: %s", fact_id, _ROW_FAILED_AFTER_VECTOR, e)
             return {"status": "error", "message": _ROW_FAILED_AFTER_VECTOR}

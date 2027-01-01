@@ -30,6 +30,7 @@ from knowledge.backup_audit import audit_backup_action, resolve_backup_name, run
 from knowledge.backup_embeddings import fetch_backup_embeddings, has_embedding, restore_backup_embedding
 from knowledge.backup_stream import write_backup
 from knowledge.export_fields import filter_fact_fields
+from knowledge.fact_delete import CLEANUP_FAILED_AFTER_ROW
 from knowledge.quarantine import (
     BACKUP_AUDIT_ACTOR,
     EXPORT_AUDIT_ACTOR,
@@ -1106,7 +1107,7 @@ class BulkOperationsMixin:
             fact_ids: List of fact IDs to delete
 
         Returns:
-            Dict with status, counts and ``errors``: the ids that were not deleted
+            Dict with status, counts, ``errors`` (the ids not fully deleted) and ``reasons`` (why, per id)
         """
         try:
             # Process all deletions in parallel with bounded concurrency
@@ -1127,15 +1128,17 @@ class BulkOperationsMixin:
 
             failed = self._failed_updates(fact_ids, results)
             deleted = len(results) - len(failed)
+            reasons = {i: r.get("message") for i, r in zip(fact_ids, results) if i in failed and isinstance(r, dict)}
 
-            # Single BM25 refresh after all deletions (#2079)
-            if deleted > 0:
+            # Single BM25 refresh after all deletions (#2079); a delete with unfinished clean-up changed the index too
+            if deleted > 0 or CLEANUP_FAILED_AFTER_ROW in reasons.values():
                 self._schedule_bm25_refresh()
 
             return {
                 "status": "success",
                 "deleted": deleted,
                 "errors": failed,
+                "reasons": reasons,
                 "total": len(fact_ids),
             }
 

@@ -20,6 +20,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from knowledge import retrieval_invalidation
 from knowledge.bulk import BulkOperationsMixin
 from knowledge.collections import CollectionsMixin
+from knowledge.fact_delete import CLEANUP_FAILED_AFTER_ROW, FACT_NOT_FOUND
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.retrieval_invalidation import WRITE_ENTRY_POINTS, invalidates_retrieval_caches
 from knowledge.selected_delete import SelectedFactsDeleteMixin
@@ -75,7 +76,9 @@ class KnowledgeBase(SelectedFactsDeleteMixin, CollectionsMixin, FactProjectionMi
         self.bm25_refreshes += 1
 
     async def delete_fact(self, fact_id: str, *, _skip_bm25_refresh: bool = False) -> dict:
-        if fact_id in self.failing or await self._read_fact_for_write(fact_id) is None:
+        if await self._read_fact_for_write(fact_id) is None:
+            return {"status": "error", "message": FACT_NOT_FOUND}
+        if fact_id in self.failing:
             return {"status": "error", "message": "Knowledge operation failed"}
         self._redis.hashes.pop(f"fact:{fact_id}", None)
         self.rows.pop(fact_id, None)
@@ -156,8 +159,17 @@ async def test_a_partial_delete_failure_is_reported_and_leaves_the_failed_fact_t
     kb.failing.add("f2")
     result = await kb.delete_selected_facts(["f1", "f2"], confirm=True)
     assert result["success"] is False and result["deleted_count"] == 1
-    assert "only 1 of 2" in result["message"]
+    assert "only 1 of 2" in result["message"] and result["errors"] == ["f2"]
     assert kb.deleted == ["f1"] and "fact:f2" in kb.redis().hashes and "f2" in kb.rows  # f2 is still there to retry
+
+
+@pytest.mark.asyncio
+async def test_a_fact_whose_delete_fails_keeps_its_collections(kb):
+    kb.failing.add("f2")
+    await kb.delete_selected_facts(["f2", "f3"], confirm=True)
+    redis = kb.redis()
+    assert redis.sets["collection:facts:c1"] == {"f2"} and redis.sets["collection:facts:c2"] == {"f2"}
+    assert redis.sets["fact:collections:f2"] == {"c1", "c2"} and redis.hashes["collection:c1"]["fact_count"] == 1
 
 
 @pytest.mark.asyncio
@@ -168,7 +180,7 @@ async def test_each_deleted_fact_bumps_the_retrieval_epoch_through_the_wrapped_d
 
 
 @pytest.mark.asyncio
-async def test_a_cleanup_failure_leaves_the_fact_in_place_and_a_retry_repairs_memberships_and_counts(kb, monkeypatch):
+async def test_a_cleanup_failure_is_told_apart_and_a_retry_repairs_memberships_and_counts(kb, monkeypatch):
     real = kb._update_collection_fact_count
     calls = {"n": 0}
 
@@ -180,16 +192,17 @@ async def test_a_cleanup_failure_leaves_the_fact_in_place_and_a_retry_repairs_me
 
     monkeypatch.setattr(kb, "_update_collection_fact_count", fail_once)
     first = await kb.delete_selected_facts(["f2"], confirm=True)
-    assert first["success"] is False and kb.deleted == [] and "f2" in kb.rows  # the row is still there
-    retry = await kb.delete_selected_facts(["f2"], confirm=True)
+    assert first["success"] and first["errors"] == [] and first["unclean"] == ["f2"]
+    assert kb.deleted == ["f2"] and kb.bm25_refreshes == 1
+    retry = await kb.delete_selected_facts(["f2"], confirm=True)  # the fact is gone: only the clean-up is left
     redis = kb.redis()
-    assert retry["success"] and kb.deleted == ["f2"]
+    assert retry["success"] and retry["unclean"] == [] and "fact:collections:f2" not in redis.sets
     assert redis.sets["collection:facts:c1"] == {"f3"} and redis.sets["collection:facts:c2"] == set()
     assert redis.hashes["collection:c1"]["fact_count"] == 1 and redis.hashes["collection:c2"]["fact_count"] == 0
 
 
 @pytest.mark.asyncio
-async def test_the_bm25_refresh_runs_after_a_later_fact_raises(kb, monkeypatch):
+async def test_a_failed_unlink_does_not_stop_the_others_being_unlinked(kb, monkeypatch):
     real = kb._unlink_from_collections
 
     async def raise_for_f2(fid):
@@ -198,6 +211,49 @@ async def test_the_bm25_refresh_runs_after_a_later_fact_raises(kb, monkeypatch):
         await real(fid)
 
     monkeypatch.setattr(kb, "_unlink_from_collections", raise_for_f2)
-    result = await kb.delete_selected_facts(["f1", "f2"], confirm=True)
-    assert result["success"] is False and kb.deleted == ["f1"] and kb.bm25_refreshes == 1
-    assert (await kb.delete_selected_facts(["f1"], confirm=False))["facts_to_delete"] == 0
+    result = await kb.delete_selected_facts(["f2", "f3"], confirm=True)
+    assert result["unclean"] == ["f2"] and sorted(kb.deleted) == ["f2", "f3"] and kb.bm25_refreshes == 1
+    assert "f3" not in kb.redis().sets["collection:facts:c1"]
+
+
+@pytest.mark.asyncio
+async def test_a_fact_gone_by_the_time_of_its_delete_is_done_not_failed(kb, monkeypatch):
+    async def already_gone(fact_id, **_kwargs):
+        return {"status": "error", "message": FACT_NOT_FOUND}
+
+    monkeypatch.setattr(kb, "delete_fact", already_gone)
+    result = await kb.delete_selected_facts(["f3"], confirm=True)
+    assert result["success"] and result["errors"] == [] and result["unclean"] == []
+    assert "f3" not in kb.redis().sets["collection:facts:c1"]
+
+
+@pytest.mark.asyncio
+async def test_a_delete_whose_cleanup_was_not_complete_still_refreshes_the_search_index(kb, monkeypatch):
+    async def row_gone_mappings_left(fact_id, **_kwargs):
+        return {"status": "error", "message": CLEANUP_FAILED_AFTER_ROW}
+
+    monkeypatch.setattr(kb, "delete_fact", row_gone_mappings_left)
+    result = await kb.delete_selected_facts(["f1"], confirm=True)
+    assert result["success"] and result["unclean"] == ["f1"] and kb.bm25_refreshes == 1
+
+
+@pytest.mark.asyncio
+async def test_an_error_answer_of_bulk_delete_fails_every_fact_and_keeps_its_collections(kb, monkeypatch):
+    async def error_answer(fact_ids):
+        return {"status": "error", "message": "Bulk operation failed"}
+
+    monkeypatch.setattr(kb, "bulk_delete", error_answer)
+    result = await kb.delete_selected_facts(["f2", "f3"], confirm=True)
+    assert result["success"] is False and result["errors"] == ["f2", "f3"]
+    assert kb.redis().sets["collection:facts:c1"] == {"f2", "f3"} and kb.bm25_refreshes == 1
+
+
+@pytest.mark.asyncio
+async def test_a_text_that_is_not_the_approved_one_is_refused_by_the_delete_itself(kb):
+    """The second check: the text changed after the executor's own look."""
+    marks = (await kb.delete_selected_facts(["f1", "f2"], confirm=False))["marks"]
+    kb.redis().hashes["fact:f2"]["content"] = "rewritten"
+    approved = {"facts": 2, "created_at": None, "marks": marks}
+    result = await kb.delete_selected_facts(["f1", "f2"], confirm=True, approved=approved)
+    assert result["success"] is False and "changed since" in result["message"]
+    assert kb.deleted == [] and kb.redis().sets["collection:facts:c2"] == {"f2"}
