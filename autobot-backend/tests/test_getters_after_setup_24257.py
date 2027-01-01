@@ -254,7 +254,7 @@ async def test_the_sync_service_is_built_when_only_the_rag_optimizer_fails(monke
 
     class _Incremental:
         async def initialize(self):
-            pass
+            return True
 
         def get_sync_status(self):
             return {}
