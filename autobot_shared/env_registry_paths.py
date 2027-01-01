@@ -50,6 +50,16 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_STORAGE_DIR",
+        type=str,
+        default=None,
+        description="Directory of conversation files on a node; the backend role's backup script copies it.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LOG_DIR",
         type=str,
         default="",

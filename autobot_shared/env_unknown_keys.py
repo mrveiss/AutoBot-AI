@@ -34,8 +34,13 @@ SUGGESTION_CUTOFF = 0.8
 _NAMESPACE = "AUTOBOT_"
 #: ``AUTOBOT_*`` keys that were removed on purpose, mapped to the issue that retired them. A ``.env`` still carrying
 #: one is told to drop it ("retired", warn only) and is never counted unknown, so a stale file cannot stop startup
-#: once the refuse date passes. Add a key here in the same change that removes it from the registry.
-RETIRED_ENV_KEYS: dict[str, int] = {"AUTOBOT_AUDIT_LOG_FILE": 18280}
+#: once the refuse date passes. Add a key here in the same change that removes it from the registry or a template.
+RETIRED_ENV_KEYS: dict[str, int] = {
+    "AUTOBOT_AUDIT_LOG_FILE": 18280,
+    "AUTOBOT_LIBRARIAN_ASSISTANT_ENDPOINT": 22121,
+    "AUTOBOT_LIBRARIAN_ASSISTANT_MODEL": 22121,
+    "AUTOBOT_LLM_ENDPOINT": 22121,
+}
 #: ``LLMConfig.get_provider_for_agent`` reads ``AUTOBOT_<AGENT_ID>_PROVIDER`` at runtime for any agent id, so the
 #: agent segment is open-ended and cannot be listed. The ``_PROVIDER`` suffix is the contract: a key ending in it
 #: is a supported override, and a misspelt suffix (``_PROVIDR``) or prefix (``AUTOBOT_`` mistyped) still fails.
@@ -111,12 +116,19 @@ def _settings_classes(module) -> Iterator[type[BaseSettings]]:
             yield value
 
 
+def _agent_env_names() -> set[str]:
+    """``AUTOBOT_<ID>_MODEL`` and ``_ENDPOINT`` of every agent with a tier: a closed list, so a typo stays unknown."""
+    from autobot_shared.agent_model_tiers import AGENT_TIERS  # lazy: it loads ssot_config and pydantic
+
+    return {f"{_NAMESPACE}{agent.upper()}_{kind}" for agent in AGENT_TIERS for kind in ("MODEL", "ENDPOINT")}
+
+
 def declared_env_names() -> set[str]:
-    """Every ``AUTOBOT_*`` name an SSOT settings model binds or the env registry registers."""
+    """Every ``AUTOBOT_*`` name an SSOT settings model binds, the env registry registers, or an agent reads."""
     from autobot_shared import ssot_config
     from autobot_shared.env_registry import REGISTRY
 
-    names = {name for name in REGISTRY if name.startswith(_NAMESPACE)}
+    names = {name for name in REGISTRY if name.startswith(_NAMESPACE)} | _agent_env_names()
     for cls in _settings_classes(ssot_config):
         for field in cls.model_fields.values():
             names |= _field_names(field)

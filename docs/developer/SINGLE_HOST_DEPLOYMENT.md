@@ -217,7 +217,7 @@ See [Deployment Modes](#deployment-modes) below for full details.
 | `AUTOBOT_SYSTEM_MODEL` | `dolphin-llama3:8b` | Tier 5 — system commands, security |
 | `AUTOBOT_DEFAULT_LLM_MODEL` | `qwen3.5:9b` | Tier 6 — user-facing chat, code, research |
 | `AUTOBOT_LLM_PROVIDER` | `ollama` | LLM provider (`ollama` or `openai`) |
-| `AUTOBOT_LLM_ENDPOINT` | `http://127.0.0.1:11434` | LLM API base URL |
+| `AUTOBOT_OLLAMA_ENDPOINT` | `http://127.0.0.1:11434` | Ollama API base URL |
 
 **Security**
 
