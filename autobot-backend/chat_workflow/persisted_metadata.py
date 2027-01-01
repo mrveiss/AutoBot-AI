@@ -14,11 +14,22 @@ from __future__ import annotations
 
 from typing import Any
 
+from chat_history.message_schema import COMPLETED_KEY
+from type_defs.common import STREAMING_MESSAGE_TYPES
+
 _SUMMARY_TYPE = "execution_summary"
 _IMAGE_KEY = "base64_image"
 
 
 def persisted_metadata(message: Any) -> dict[str, Any] | None:
+    """The history entry's metadata; a reply is also marked whole, as chunks are only sent live (#24478)."""
+    metadata = _without_raw_screenshots(message)
+    if message.type in STREAMING_MESSAGE_TYPES:
+        return {**(metadata or {}), COMPLETED_KEY: True}
+    return metadata
+
+
+def _without_raw_screenshots(message: Any) -> dict[str, Any] | None:
     """``message.metadata`` for the history entry; an execution summary's copy has no raw screenshots.
 
     The message itself is never mutated: the in-flight summary still feeds the vision loop.

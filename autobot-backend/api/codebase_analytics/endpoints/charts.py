@@ -295,7 +295,7 @@ async def get_chart_data(
     - top_files: Horizontal bar chart for files with most problems
     - summary: Overall summary statistics
     """
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     problem_types: Dict[str, int] = {}
     severity_counts: Dict[str, int] = {}
     race_conditions: Dict[str, int] = {}
