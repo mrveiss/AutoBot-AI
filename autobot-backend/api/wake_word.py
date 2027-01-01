@@ -52,13 +52,20 @@ from type_defs.common import Metadata
 logger = get_logger(__name__)
 router = APIRouter(tags=["wake_word", "voice"])
 
+# What a caller is told. The exception itself goes to the log, never into the answer.
+_UNREADABLE = "The wake word settings could not be read."
+_UNAVAILABLE = "The wake word settings could not be read or saved."
+_NOT_FOUND = "This wake word is not configured."
+_REFUSED = "This change is not allowed: a wake word is too short or too long, or none would remain."
+
 
 async def _saved_detector() -> WakeWordDetector:
     """This worker's detector with the saved settings applied; 503 when they cannot be read (#20976)."""
     try:
         return await wake_word_store().refresh(get_wake_word_detector())
     except WakeWordStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.warning("Wake word settings are not available: %s", exc)
+        raise HTTPException(status_code=503, detail=_UNREADABLE) from exc
 
 
 async def _save_settings(change: Callable[[WakeWordConfig], Any]) -> tuple[WakeWordDetector, Any]:
@@ -67,11 +74,14 @@ async def _save_settings(change: Callable[[WakeWordConfig], Any]) -> tuple[WakeW
     try:
         result = await wake_word_store().update(detector, change)
     except WakeWordNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        logger.info("Wake word change refused: %s", exc)
+        raise HTTPException(status_code=404, detail=_NOT_FOUND) from exc
     except WakeWordRefused as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        logger.info("Wake word change refused: %s", exc)
+        raise HTTPException(status_code=400, detail=_REFUSED) from exc
     except WakeWordStoreUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        logger.warning("Wake word settings are not available: %s", exc)
+        raise HTTPException(status_code=503, detail=_UNAVAILABLE) from exc
     return detector, result
 
 
