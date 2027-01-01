@@ -108,17 +108,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES",
-        type=int,
-        default=1_000_000,
-        description="A larger file is left out of code analyses and counted as left out (#24409).",
-        component="knowledge",
-        range=(1_000, 100_000_000),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_KB_METRICS_COUNT_REFRESH_SECONDS",
         type=float,
         default=300.0,
