@@ -254,13 +254,9 @@ class DocumentsMixin:
             if not await asyncio.to_thread(file_path_obj.exists):
                 return {"status": "error", "message": "File not found"}
 
-            content = await self._extract_file_text(file_path_obj)
-            if content is None:
-                return {"status": "error", "message": f"Unsupported file type: {file_path_obj.suffix}"}
-            if not content.strip():
-                # A file that parsed cleanly and yielded nothing is the scanned-PDF
-                # shape (#13884); storing it would be a silently empty document.
-                return {"status": "error", "message": "No extractable text content"}
+            content, problem = await self._read_for_ingest(file_path_obj)
+            if problem:
+                return {"status": "error", "message": problem}
 
             # Prepare metadata
             if metadata is None:
@@ -300,8 +296,25 @@ class DocumentsMixin:
 
         return await asyncio.to_thread(_scan)
 
+    async def _read_for_ingest(self, file_path: Path) -> tuple[str, str | None]:
+        """``(text, None)``, or ``("", why the file cannot be ingested)``."""
+        try:
+            content = await self._extract_file_text(file_path)
+        except (ValueError, FileNotFoundError) as exc:
+            # #14564: a supported file that fails to parse is not an unsupported type.
+            logger.warning("Extraction failed for %s: %s", file_path.name, exc)
+            reason = str(exc).replace(str(file_path), file_path.name)  # no directory in the reply
+            return "", f"Failed to read {file_path.suffix} file: {reason}"
+        if content is None:
+            return "", f"Unsupported file type: {file_path.suffix}"
+        if not content.strip():
+            # A file that parsed cleanly and yielded nothing is the scanned-PDF
+            # shape (#13884); storing it would be a silently empty document.
+            return "", "No extractable text content"
+        return content, None
+
     async def _extract_file_text(self, file_path: Path) -> str | None:
-        """Extract text for any supported format, or None if unsupported.
+        """Extract text for any supported format, or None if unsupported; a parse failure raises.
 
         Single entry point on purpose — the batch path had its own
         ``read_text`` while five other extractors existed elsewhere (#13893).
@@ -310,11 +323,7 @@ class DocumentsMixin:
 
         if not DocumentExtractor.is_supported_format(file_path):
             return None
-        try:
-            return await DocumentExtractor.extract_from_file(file_path)
-        except (ValueError, FileNotFoundError) as exc:
-            logger.warning("Extraction failed for %s: %s", file_path.name, exc)
-            return None
+        return await DocumentExtractor.extract_from_file(file_path)
 
     async def _validate_directory(self, dir_path: str) -> Path | None:
         """Validate directory exists and is accessible (Issue #398: extracted)."""
