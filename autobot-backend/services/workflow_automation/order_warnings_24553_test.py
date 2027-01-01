@@ -122,3 +122,15 @@ def test_an_unbounded_list_is_cut_and_says_how_many_were_left_out():
 
     assert len(warning["details"]) == MAX_ORDER_DETAILS and warning["more"] == 3
     assert len(warning["details"][0]["names"]) == MAX_ORDER_DETAILS and warning["details"][0]["more"] == 3
+
+
+@pytest.mark.parametrize("action, shown", [(None, ""), (7, "7")])
+def test_a_task_whose_name_is_no_text_does_not_break_the_warning(action, shown):
+    coded = [
+        {"code": "unreadable_reference", "task_id": "t-0", "reference": "x"},
+        {"code": "cycle", "task_ids": ["t-0"]},
+    ]
+
+    details = dependency_warning(coded, 2, {}, {"t-0": action})["details"]
+
+    assert details[0]["name"] == shown and details[1]["names"] == [shown]

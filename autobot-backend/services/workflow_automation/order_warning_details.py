@@ -22,17 +22,22 @@ def _bounded(listed: Metadata, total: int, shown: int) -> Metadata:
     return {**listed, "more": total - shown} if total > shown else listed
 
 
+def _name(actions: Dict[str, str], task_id: str) -> str:
+    """The task's name as the model wrote it, which may be no text at all."""
+    return str(actions[task_id] or "")[:_NAME_SHOWN]
+
+
 def _detail(entry: Dict[str, Any], numbers: Dict[str, int], actions: Dict[str, str]) -> Metadata:
     if entry["code"] == "cycle":
         shown = entry["task_ids"][:MAX_ORDER_DETAILS]
         cycle = {
             "code": "cycle",
             "steps": [numbers[t] for t in shown if t in numbers],
-            "names": [actions[t][:_NAME_SHOWN] for t in shown if t not in numbers],
+            "names": [_name(actions, t) for t in shown if t not in numbers],
         }
         return _bounded(cycle, len(entry["task_ids"]), len(shown))
     task_id = entry["task_id"]
-    place = {"step": numbers[task_id]} if task_id in numbers else {"name": actions[task_id][:_NAME_SHOWN]}
+    place = {"step": numbers[task_id]} if task_id in numbers else {"name": _name(actions, task_id)}
     return {"code": entry["code"], **place, "reference": entry["reference"]}
 
 
