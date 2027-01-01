@@ -53,6 +53,8 @@ class DocumentationRetrievalMixin:
 
         Returns:
             Formatted documentation context string, or empty string
+
+        A search that cannot run raises ``SearchFailedError``.
         """
         if not self.doc_searcher:
             return ""
@@ -79,7 +81,7 @@ class DocumentationRetrievalMixin:
 
         except Exception as e:
             logger.warning("[Doc Search] Failed: %s", e)
-            return ""
+            raise SearchFailedError("documentation search failed") from e  # #24536: not "no matches"
 
     async def _retrieve_raw_doc_results(
         self, query: str, n_results: int = 3, score_threshold: float = RAG_SCORE_THRESHOLD, *, principal: KbPrincipal
@@ -203,6 +205,8 @@ class DocumentationRetrievalMixin:
             Tuple of (formatted_context_string, documentation_results)
             - formatted_context_string: Documentation context for LLM prompt
             - documentation_results: List of result dicts with content and metadata
+
+        A search that cannot run raises ``SearchFailedError``.
         """
         if not self.doc_searcher:
             return "", []
@@ -218,4 +222,4 @@ class DocumentationRetrievalMixin:
 
         except Exception as e:
             logger.error("Documentation retrieval failed: %s", e)
-            return "", []
+            raise SearchFailedError("documentation search failed") from e  # #24536: not "no matches"

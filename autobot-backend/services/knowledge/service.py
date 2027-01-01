@@ -681,17 +681,15 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
             Tuple of (combined_context, rag_citations, doc_results)
         """
         # Retrieve from both sources in parallel-ish (documentation is sync)
-        doc_context, doc_results_list = await self.retrieve_documentation(
-            query=query,
-            n_results=doc_results,
-            score_threshold=doc_threshold,
-        )
-
         partial = PartialSearch()
-        rag_context, rag_citations = await partial.leg(
-            self.retrieve_relevant_knowledge(query, top_k, score_threshold, categories, principal=principal), ("", [])
+        docs = self.retrieve_documentation(query=query, n_results=doc_results, score_threshold=doc_threshold)
+        doc_context, doc_results_list = await partial.leg(docs, ("", []))
+        rag = self.retrieve_relevant_knowledge(
+            query, top_k, score_threshold, categories, principal=principal, raise_on_error=True
         )
-        doc_results_list = partial.settle(doc_results_list)
+        rag_context, rag_citations = await partial.leg(rag, ("", []))
+        if not rag_citations:  # a failed leg and nothing found is a failed search
+            doc_results_list = partial.settle(doc_results_list)
 
         combined_parts = []
         if doc_context:

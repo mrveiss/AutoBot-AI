@@ -23,6 +23,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from advanced_rag_optimizer import RAGMetrics
+from autobot_shared.embedding_model import SearchFailedError
+from autobot_shared.partial_search import PARTIAL_SEARCH_NOTE
 from knowledge.search_filters import SYSTEM_SCOPE
 from services.chat_knowledge_service import ChatKnowledgeService
 from services.chat_knowledge_service_test import _kb
@@ -369,3 +371,30 @@ async def test_budget_grounded_context_a_safe_result_still_reaches_the_context()
 
     assert "Redis listens on port 6379." in result
     assert trimmed != []
+
+
+def _broken_docs_service(mock_rag_service) -> ChatKnowledgeService:
+    """The real service; only its documentation searcher cannot search."""
+    service = ChatKnowledgeService(mock_rag_service, enable_doc_search=False)
+    service.doc_searcher = MagicMock(search=MagicMock(side_effect=SearchFailedError("store down")))
+    service.doc_searcher.is_documentation_query.return_value = True
+    return service
+
+
+@pytest.mark.asyncio
+async def test_a_failed_documentation_search_is_not_an_empty_one(mock_rag_service, sample_search_results) -> None:
+    service = _broken_docs_service(mock_rag_service)
+    kwargs = dict(query="How do I configure Redis?", principal=SYSTEM_SCOPE)
+
+    with pytest.raises(SearchFailedError):
+        await service.retrieve_documentation(kwargs["query"])
+    with pytest.raises(SearchFailedError):
+        service._retrieve_documentation_context(kwargs["query"])
+
+    mock_rag_service.advanced_search.return_value = (sample_search_results, RAGMetrics())
+    context, citations, doc_results = await service.retrieve_combined_knowledge(**kwargs)
+    assert context.startswith(PARTIAL_SEARCH_NOTE) and citations and doc_results == []
+
+    mock_rag_service.advanced_search.return_value = ([], RAGMetrics())
+    with pytest.raises(SearchFailedError):
+        await service.retrieve_combined_knowledge(**kwargs)
