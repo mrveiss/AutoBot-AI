@@ -45,6 +45,12 @@ _SLM_MOVED = (
     "services.token_denylist",
 )
 
+#: Files an Ansible role copies to a node that has no ``autobot_shared``, so ``get_logger`` cannot be imported there.
+#: Not baseline debt: nothing in them can move. Exact: a file that stops using stdlib logging leaves this table.
+_STANDALONE_ON_A_NODE = {
+    "ansible/roles/tts-worker/files/tts_device.py": "runs beside tts-worker.py and logs as that worker (#13766)",
+}
+
 #: A plain or annotated (``logger: logging.Logger = ...``) module-level assignment.
 _DETECTOR = re.compile(r"^[A-Za-z_]\w*(?:\s*:\s*[^=\n]+)?\s*=\s*logging\.getLogger\(", re.MULTILINE)
 
@@ -111,10 +117,12 @@ def test_no_new_module_level_stdlib_logger_in_the_slm_backend() -> None:
     found = _by_regex(paths)
     assert "scripts/autobot-admin.py" in found, "known positive missing: the detector is not reading"
     assert found == _by_ast(paths), "regex and AST disagree on which modules use stdlib logging"
-    new = sorted(found - _baseline())
+    new = sorted(found - _baseline() - set(_STANDALONE_ON_A_NODE))
     assert not new, f"new stdlib logger(s), use get_logger (#19288): {new}"
     stale = sorted(_baseline() - found)
     assert not stale, f"no longer stdlib, delete from {_BASELINE.name}: {stale}"
+    gone = sorted(set(_STANDALONE_ON_A_NODE) - found)
+    assert not gone, f"no longer stdlib, delete from _STANDALONE_ON_A_NODE: {gone}"
 
 
 _POSITIVE_FIXTURES = (

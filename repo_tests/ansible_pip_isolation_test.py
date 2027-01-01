@@ -57,7 +57,7 @@ _EXEMPT: dict[tuple[str, str], str] = {
 # Floors, not censuses: a walk that silently stops matching must fail loudly rather
 # than pass by reaching nothing.
 _MIN_PIP_MODULE_TASKS = 25
-_MIN_RAW_PIP_COMMANDS = 6
+_MIN_RAW_PIP_COMMANDS = 12  # 15 with the speech role's `argv:` installs (#19930)
 
 
 def _ansible_documents():

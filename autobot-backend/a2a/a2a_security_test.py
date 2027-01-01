@@ -14,7 +14,7 @@ Issue #13162: TaskManager is Redis-backed (#4502), so its tests build the
 """
 
 import time
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -381,3 +381,15 @@ class TestJwtSubExtraction:
         from a2a.peer_identity import jwt_subject_for_audit as _extract_jwt_sub
 
         assert _extract_jwt_sub("Bearer not.a.valid.token.at.all") is None
+
+
+@pytest.mark.asyncio
+async def test_a_card_whose_body_times_out_is_reported_not_raised():
+    """#24260: the body is read to the end now, so the total timeout can end it."""
+    from a2a.capability_verifier import _fetch_and_verify
+
+    with patch("autobot_shared.security.ssrf_guard.fetch_safe_url", AsyncMock(side_effect=TimeoutError)):
+        report = await _fetch_and_verify("https://agent.example.com")
+
+    assert report.verified is False
+    assert report.warnings == ["Agent card fetch error: timed out"]
