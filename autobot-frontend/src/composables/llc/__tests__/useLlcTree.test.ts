@@ -8,7 +8,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { markExpanded, buildTreeFromParent, mapTree } from '../useLlcTree'
+import { buildTreeFromParent, mapTree } from '../useLlcTree'
 
 interface TestNode {
   id: string
@@ -22,37 +22,6 @@ interface FlatItem {
 }
 
 const toNode = (item: FlatItem): TestNode => ({ id: item.id, children: [], expanded: false })
-
-describe('markExpanded', () => {
-  it('expands top-level nodes and collapses all descendants', () => {
-    const tree: TestNode[] = [
-      {
-        id: 'root',
-        expanded: false,
-        children: [
-          { id: 'child', expanded: true, children: [{ id: 'grandchild', expanded: true, children: [] }] },
-        ],
-      },
-    ]
-    markExpanded(tree, true)
-    expect(tree[0].expanded).toBe(true)
-    expect(tree[0].children[0].expanded).toBe(false)
-    expect(tree[0].children[0].children[0].expanded).toBe(false)
-  })
-
-  it('collapses everything when called with false', () => {
-    const tree: TestNode[] = [
-      { id: 'a', expanded: true, children: [{ id: 'b', expanded: true, children: [] }] },
-    ]
-    markExpanded(tree, false)
-    expect(tree[0].expanded).toBe(false)
-    expect(tree[0].children[0].expanded).toBe(false)
-  })
-
-  it('handles an empty forest', () => {
-    expect(() => markExpanded([], true)).not.toThrow()
-  })
-})
 
 describe('buildTreeFromParent', () => {
   it('assembles a forest from flat parent edges', () => {

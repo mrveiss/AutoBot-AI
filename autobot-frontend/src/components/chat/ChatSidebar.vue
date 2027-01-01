@@ -70,12 +70,11 @@
               {{ $t('chat.folders.archived') }}
               <span class="font-normal">({{ folderStore.archivedFolders.length }})</span>
             </BaseButton>
-            <FolderNode
-              v-for="folder in folderStore.archivedFolders"
+            <ChatFolderTree
               v-show="showArchived"
-              :key="folder.id"
-              :folder="folder"
-              :depth="0"
+              hide-create
+              :roots="folderStore.archivedFolders"
+              :label="$t('chat.folders.archived')"
               :sessions="filteredSessions"
               :current-session-id="store.currentSessionId"
               @session-click="(id) => controller.switchToSession(id)"
@@ -186,7 +185,6 @@ import { useFolderStore } from '@/stores/useFolderStore'
 import { useChatSidebarSessions } from '@/composables/chat/useChatSidebarSessions'
 import { useChatCompanyScope } from '@/composables/chat/useChatCompanyScope'
 import ChatFolderTree from './ChatFolderTree.vue'
-import FolderNode from './ChatFolderNode.vue'
 import ChatSidebarToolbar from './ChatSidebarToolbar.vue'
 import ChatUnassignedGroup from './ChatUnassignedGroup.vue'
 import ChatSessionList from './ChatSessionList.vue'

@@ -3,6 +3,8 @@
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
 
+// Content of one row of the goal tree. Nesting, open state, keyboard and ARIA are the kit
+// BaseTree (#23405); this is its `node` slot.
 import { useI18n } from 'vue-i18n'
 
 export interface Goal {
@@ -14,13 +16,11 @@ export interface Goal {
   owner?: string | null
   linked_item_count: number
   children: Goal[]
-  expanded?: boolean
   linked_items?: { id: string; title: string; status: string; identifier: string }[]
   loading_items?: boolean
 }
 
-defineProps<{ goal: Goal; depth?: number; selectedId: string | null }>()
-const emit = defineEmits<{ toggle: [goal: Goal]; select: [goal: Goal] }>()
+defineProps<{ goal: Goal }>()
 const { t } = useI18n()
 
 const levelBadgeClass = (level?: string) => {
@@ -38,49 +38,17 @@ const statusBadgeClass = (status: string) => {
 </script>
 
 <template>
-  <div class="select-none">
-    <div
-      class="flex items-center gap-2 py-2 px-3 rounded-lg cursor-pointer transition-colors"
-      :class="selectedId === goal.id
-        ? 'bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-700'
-        : 'hover:bg-autobot-bg-hover'"
-      :style="{ paddingLeft: `${(depth ?? 0) * 20 + 12}px` }"
-      @click="emit('select', goal)"
-    >
-      <button
-        v-if="goal.children.length > 0"
-        class="w-4 h-4 flex items-center justify-center text-autobot-text-muted hover:text-autobot-text-secondary flex-shrink-0"
-        @click.stop="emit('toggle', goal)"
-      >
-        <svg class="w-3 h-3 transition-transform" :class="goal.expanded ? 'rotate-90' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-        </svg>
-      </button>
-      <span v-else class="w-4 flex-shrink-0" />
-
-      <span class="text-xs font-semibold px-1.5 py-0.5 rounded" :class="levelBadgeClass(goal.level)">
-        {{ goal.level }}
-      </span>
-      <span class="flex-1 text-sm font-medium text-autobot-text-primary">{{ goal.title }}</span>
-      <span v-if="goal.owner" class="text-xs text-autobot-text-muted">{{ goal.owner }}</span>
-      <span class="text-xs px-1.5 py-0.5 rounded" :class="statusBadgeClass(goal.status)">
-        {{ goal.status }}
-      </span>
-      <span v-if="goal.linked_item_count > 0" class="text-xs bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded">
-        {{ t('llc.goals.itemCount', { count: goal.linked_item_count }) }}
-      </span>
-    </div>
-
-    <template v-if="goal.expanded && goal.children.length > 0">
-      <GoalTreeNode
-        v-for="child in goal.children"
-        :key="child.id"
-        :goal="child"
-        :depth="(depth ?? 0) + 1"
-        :selected-id="selectedId"
-        @toggle="emit('toggle', $event)"
-        @select="emit('select', $event)"
-      />
-    </template>
-  </div>
+  <span class="flex flex-1 min-w-0 items-center gap-2 py-1">
+    <span class="text-xs font-semibold px-1.5 py-0.5 rounded" :class="levelBadgeClass(goal.level)">
+      {{ goal.level }}
+    </span>
+    <span class="flex-1 text-sm font-medium text-autobot-text-primary">{{ goal.title }}</span>
+    <span v-if="goal.owner" class="text-xs text-autobot-text-muted">{{ goal.owner }}</span>
+    <span class="text-xs px-1.5 py-0.5 rounded" :class="statusBadgeClass(goal.status)">
+      {{ goal.status }}
+    </span>
+    <span v-if="goal.linked_item_count > 0" class="text-xs bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded">
+      {{ t('llc.goals.itemCount', { count: goal.linked_item_count }) }}
+    </span>
+  </span>
 </template>

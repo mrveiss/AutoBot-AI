@@ -5,27 +5,9 @@
 /**
  * Shared LLC tree helpers (GH#9909).
  *
- * Consolidates the recursive expand-marker and tree-assembly logic that was
- * duplicated across GoalTree.vue and SubCompanyTree.vue.
+ * Consolidates the tree-assembly logic that was duplicated across GoalTree.vue and
+ * SubCompanyTree.vue. Which nodes are open is the kit BaseTree's expanded set (#23405).
  */
-
-/** Minimal node shape required by markExpanded(). */
-export interface ExpandableNode {
-  expanded?: boolean
-  children?: ExpandableNode[]
-}
-
-/**
- * Set the expanded flag on the given nodes; all descendants are collapsed.
- * Calling with `expanded = true` expands the roots only (matches the
- * previous per-view behavior in GoalTree.vue / SubCompanyTree.vue).
- */
-export function markExpanded<T extends ExpandableNode>(nodes: T[], expanded: boolean): void {
-  for (const node of nodes) {
-    node.expanded = expanded
-    if (node.children) markExpanded(node.children, false)
-  }
-}
 
 /**
  * Assemble a forest from a flat list using id → parent-id edges.

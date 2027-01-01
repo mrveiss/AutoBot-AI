@@ -2,24 +2,26 @@
 <!-- Copyright (c) 2025 mrveiss -->
 <!-- Author: mrveiss -->
 
-<!-- GH#8987: Single folder node in the tree. Recursive for up to 3 levels. -->
+<!--
+  GH#8987: Content of one row of the chat folder tree: a folder, or a chat inside it. Nesting,
+  open state, keyboard and ARIA are the kit BaseTree (#23405); this is its `node` slot.
+-->
 <template>
-  <div class="folder-node" :style="{ paddingLeft: `${depth * 12}px` }">
-    <!-- Folder row -->
-    <div
-      class="flex items-center gap-1 px-1 py-1 rounded cursor-pointer hover:bg-[var(--surface2)] group relative text-sm"
-      :class="{ 'bg-[var(--surface2)]': isExpanded }"
-      @click="isExpanded = !isExpanded"
-    >
-      <!-- Expand chevron -->
-      <Icon
-        :name="isExpanded ? 'chevron-down' : 'chevron-right'"
-        class="text-xs text-[var(--aui-color-text-muted)] shrink-0 w-3"
-      />
+  <span
+    v-if="session"
+    class="flex flex-1 min-w-0 items-center gap-1 text-xs"
+    :class="current ? 'font-semibold text-[var(--aui-color-text)]' : 'text-[var(--text2)]'"
+  >
+    <Icon name="comment-dots" class="text-xs shrink-0 opacity-60" />
+    <span class="truncate flex-1">{{ session.title }}</span>
+  </span>
 
+  <span v-else class="flex flex-1 min-w-0 flex-col">
+    <!-- Folder row -->
+    <span class="group flex items-center gap-1 text-xs">
       <!-- Folder icon -->
       <Icon
-        :name="isExpanded ? 'folder-open' : 'folder'"
+        :name="open ? 'folder-open' : 'folder'"
         class="text-xs shrink-0"
         :class="folder.pinned ? 'text-[var(--aui-color-primary)]' : 'text-[var(--aui-color-text-muted)]'"
       />
@@ -34,8 +36,8 @@
         v-model="editName"
         type="text"
         class="flex-1 text-xs px-1 border border-[var(--aui-color-primary)] rounded bg-[var(--aui-color-surface)] focus:outline-none"
-        @keyup.enter="saveRename"
-        @keyup.escape="cancelRename"
+        @keydown.enter.prevent="$event.isComposing || $event.repeat || saveRename()"
+        @keydown.escape="escapeRename"
         @blur="cancelRename"
         @click.stop
       />
@@ -51,7 +53,7 @@
       <!-- Folder actions (on hover) -->
       <div
         v-if="!editing"
-        class="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0 transition-opacity"
+        class="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 shrink-0 transition-opacity"
         @click.stop
       >
         <!-- Pin -->
@@ -65,11 +67,11 @@
           <Icon name="thumbtack" class="text-xs" />
         </BaseButton>
 
-        <!-- Add sub-folder (only if depth < 2, i.e. max depth 3) -->
+        <!-- Add sub-folder (not on the third level: max depth 3) -->
         <BaseButton
           variant="ghost"
           size="xs"
-          v-if="depth < 2"
+          v-if="level < 3"
           :aria-label="$t('chat.folders.addSubfolder')"
           :title="$t('chat.folders.addSubfolder')"
           @click="startChildCreate"
@@ -110,49 +112,22 @@
           <Icon name="trash" class="text-xs" />
         </BaseButton>
       </div>
-    </div>
+    </span>
 
-    <!-- Expanded content -->
-    <div v-if="isExpanded" class="ms-1">
-      <!-- Child folder creation input -->
-      <div v-if="creatingChild" class="flex items-center gap-1 ps-4 py-0.5">
-        <input
-          ref="childInput"
-          v-model="childFolderName"
-          type="text"
-          class="flex-1 text-xs px-2 py-0.5 border border-[var(--aui-color-border)] rounded bg-[var(--aui-color-surface)] focus:outline-none focus:ring-1 focus:ring-[var(--aui-color-focus-ring)]"
-          :placeholder="$t('chat.folders.folderName')"
-          @keyup.enter="createChildFolder"
-          @keyup.escape="cancelChildCreate"
-          @blur="cancelChildCreate"
-        />
-      </div>
-
-      <!-- Child folders (recursive) -->
-      <FolderNode
-        v-for="child in childFolders"
-        :key="child.id"
-        :folder="child"
-        :depth="depth + 1"
-        :sessions="sessions"
-        :current-session-id="currentSessionId"
-        @session-click="$emit('session-click', $event)"
-        @folder-created="$emit('folder-created')"
+    <!-- Child folder creation input -->
+    <span v-if="creatingChild" class="flex items-center gap-1 ps-4 py-0.5" @click.stop>
+      <input
+        ref="childInput"
+        v-model="childFolderName"
+        type="text"
+        class="flex-1 text-xs px-2 py-0.5 border border-[var(--aui-color-border)] rounded bg-[var(--aui-color-surface)] focus:outline-none focus:ring-1 focus:ring-[var(--aui-color-focus-ring)]"
+        :placeholder="$t('chat.folders.folderName')"
+        @keydown.enter.prevent="$event.isComposing || $event.repeat || createChildFolder()"
+        @keydown.escape="cancelChildCreate"
+        @blur="cancelChildCreate"
       />
-
-      <!-- Sessions inside this folder -->
-      <div
-        v-for="session in folderSessions"
-        :key="session.id"
-        class="flex items-center gap-1 ps-5 py-1 rounded cursor-pointer hover:bg-[var(--surface2)] text-xs"
-        :class="session.id === currentSessionId ? 'bg-[var(--surface2)] font-semibold text-[var(--aui-color-text)]' : 'text-[var(--text2)]'"
-        @click="$emit('session-click', session.id)"
-      >
-        <Icon name="comment-dots" class="text-xs shrink-0 opacity-60" />
-        <span class="truncate flex-1">{{ session.title }}</span>
-      </div>
-    </div>
-  </div>
+    </span>
+  </span>
 </template>
 
 <script setup lang="ts">
@@ -169,19 +144,16 @@ const { confirm } = useConfirmDialog()
 
 const props = defineProps<{
   folder: ChatFolder
-  depth: number
-  sessions: ChatSession[]
-  currentSessionId: string | null
+  session?: ChatSession
+  level: number
+  open: boolean
+  current: boolean
 }>()
 
-defineEmits<{
-  'session-click': [sessionId: string]
-  'folder-created': []
-}>()
+const emit = defineEmits<{ expand: [] }>()
 
 const folderStore = useFolderStore()
 
-const isExpanded = ref(props.folder.pinned)
 const editing = ref(false)
 const editName = ref('')
 const editInput = ref<HTMLInputElement>()
@@ -190,10 +162,6 @@ const childFolderName = ref('')
 const childInput = ref<HTMLInputElement>()
 
 const childFolders = computed(() => folderStore.childrenOf(props.folder.id))
-
-const folderSessions = computed(() =>
-  props.sessions.filter((s) => props.folder.session_ids.includes(s.id))
-)
 
 const totalSessionCount = computed(
   () => props.folder.session_ids.length + childFolders.value.reduce((acc, c) => acc + c.session_ids.length, 0)
@@ -206,15 +174,33 @@ function startRename() {
 }
 
 async function saveRename() {
+  const row = rowOf(editInput.value)
   const name = editName.value.trim()
   if (name && name !== props.folder.name) {
     await folderStore.updateFolder(props.folder.id, { name })
   }
   editing.value = false
+  returnFocus(row)
 }
 
 function cancelRename() {
   editing.value = false
+}
+
+function escapeRename() {
+  const row = rowOf(editInput.value)
+  editing.value = false
+  returnFocus(row)
+}
+
+const rowOf = (input?: HTMLInputElement) => input?.closest<HTMLElement>('[role="treeitem"]')
+
+// A rename ended from the keyboard hands focus back to its tree row, unless the user has moved on.
+// After the re-render: a new name can re-sort the folders, and a moved row loses focus.
+function returnFocus(row?: HTMLElement | null) {
+  nextTick(() => {
+    if (document.activeElement === document.body) row?.focus()
+  })
 }
 
 async function deleteThisFolder() {
@@ -223,7 +209,7 @@ async function deleteThisFolder() {
 }
 
 function startChildCreate() {
-  isExpanded.value = true
+  emit('expand')
   creatingChild.value = true
   nextTick(() => childInput.value?.focus())
 }
@@ -241,9 +227,4 @@ function cancelChildCreate() {
   childFolderName.value = ''
   creatingChild.value = false
 }
-</script>
-
-<!-- Recursive self-reference: using defineComponent name for recursion -->
-<script lang="ts">
-export default { name: 'FolderNode' }
 </script>

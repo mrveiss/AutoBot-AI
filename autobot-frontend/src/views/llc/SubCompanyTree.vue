@@ -4,12 +4,12 @@
 // Author: mrveiss
 
 import { ref, onMounted } from 'vue'
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, BaseTree } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { useRouter } from 'vue-router'
-import { markExpanded, mapTree } from '@/composables/llc/useLlcTree'
+import { mapTree } from '@/composables/llc/useLlcTree'
 import CompanyTreeNode from './CompanyTreeNode.vue'
 import type { CompanyNode } from './CompanyTreeNode.vue'
 
@@ -21,6 +21,10 @@ const { t } = useI18n()
 const tree = ref<CompanyNode[]>([])
 const isLoading = ref(false)
 const error = ref<string | null>(null)
+const expanded = ref(new Set<string>())
+
+const companyKey = (node: CompanyNode): string => node.id
+const companyName = (node: CompanyNode): string => node.name
 
 // Raw recursive shape returned by GET /api/llc/companies/{id}/tree.
 interface RawCompanyTreeNode {
@@ -47,7 +51,6 @@ function toCompanyNode(raw: RawCompanyTreeNode, children: CompanyNode[]): Compan
     budget_spent: 0,
     budget_total: 0,
     children,
-    expanded: false,
   }
 }
 
@@ -62,7 +65,7 @@ async function fetchTree() {
       (roots ?? []).map((c) => api.get<RawCompanyTreeNode>(`/api/llc/companies/${c.id}/tree`)),
     )
     tree.value = subtrees.filter(Boolean).map((subtree) => mapTree(subtree, toCompanyNode))
-    markExpanded(tree.value, true)
+    expanded.value = new Set(tree.value.map(companyKey))
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     logger.error('Failed to fetch company tree:', msg)
@@ -70,10 +73,6 @@ async function fetchTree() {
   } finally {
     isLoading.value = false
   }
-}
-
-function toggle(node: CompanyNode) {
-  node.expanded = !node.expanded
 }
 
 function navigate(node: CompanyNode) {
@@ -97,15 +96,19 @@ onMounted(fetchTree)
 
     <div v-else-if="tree.length === 0 && !error" class="text-center py-12 text-autobot-text-muted">{{ t('llc.companyTree.empty') }}</div>
 
-    <div v-else class="space-y-2">
-      <CompanyTreeNode
-        v-for="company in tree"
-        :key="company.id"
-        :node="company"
-        :depth="0"
-        @toggle="toggle"
-        @navigate="navigate"
-      />
-    </div>
+    <BaseTree
+      v-else-if="tree.length"
+      v-model:expanded="expanded"
+      :items="tree"
+      :label="t('llc.companyTree.title')"
+      :get-key="companyKey"
+      :get-label="companyName"
+      class="[--aui-tree-indent:1.5rem]"
+      @activate="navigate"
+    >
+      <template #node="{ item }">
+        <CompanyTreeNode :node="item" />
+      </template>
+    </BaseTree>
   </div>
 </template>

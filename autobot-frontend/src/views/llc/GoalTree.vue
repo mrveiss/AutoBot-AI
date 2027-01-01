@@ -4,14 +4,14 @@
 // Author: mrveiss
 
 import { ref, onMounted } from 'vue'
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, BaseTree } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { useI18n } from 'vue-i18n'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { useLlcCompanyContext } from '@/composables/llc/useLlcCompanyContext'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
-import { markExpanded, buildTreeFromParent } from '@/composables/llc/useLlcTree'
+import { buildTreeFromParent } from '@/composables/llc/useLlcTree'
 import GoalTreeNode from './GoalTreeNode.vue'
 import type { Goal } from './GoalTreeNode.vue'
 
@@ -25,6 +25,12 @@ const goals = ref<Goal[]>([])
 const isLoading = ref(false)
 const error = ref<string | null>(null)
 const selectedGoal = ref<Goal | null>(null)
+const expanded = ref(new Set<string>())
+
+const goalKey = (goal: Goal): string => goal.id
+const goalTitle = (goal: Goal): string => goal.title
+// Choosing a goal, not the tree, decides the highlight: choosing it again clears it.
+const keepSelection = (): void => {}
 
 // Flat goal row returned by GET /api/llc/goals?company_id=.
 interface FlatGoal {
@@ -41,7 +47,6 @@ function toGoalNode(g: FlatGoal): Goal {
     status: g.status as Goal['status'],
     linked_item_count: 0,
     children: [],
-    expanded: false,
   }
 }
 
@@ -58,7 +63,7 @@ async function fetchGoals() {
     // from parent_goal_id (#9861).
     const flat = await api.get<FlatGoal[]>(`/api/llc/goals?company_id=${cid}`)
     goals.value = buildTreeFromParent(flat ?? [], 'id', 'parent_goal_id', toGoalNode)
-    markExpanded(goals.value, true)
+    expanded.value = new Set(goals.value.map(goalKey))
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
     logger.error('Failed to fetch goal tree:', msg)
@@ -66,10 +71,6 @@ async function fetchGoals() {
   } finally {
     isLoading.value = false
   }
-}
-
-function toggle(goal: Goal) {
-  goal.expanded = !goal.expanded
 }
 
 async function selectGoal(goal: Goal) {
@@ -117,17 +118,22 @@ onMounted(fetchGoals)
 
     <ListEmptyState v-else-if="goals.length === 0 && !error" icon="bullseye" :title="t('llc.goals.empty')" :message="t('llc.goals.emptyHint')" data-testid="goals-empty" />
 
-    <div v-else class="space-y-1">
-      <GoalTreeNode
-        v-for="goal in goals"
-        :key="goal.id"
-        :goal="goal"
-        :depth="0"
-        :selected-id="selectedGoal?.id ?? null"
-        @toggle="toggle"
-        @select="selectGoal"
-      />
-    </div>
+    <BaseTree
+      v-else-if="goals.length"
+      v-model:expanded="expanded"
+      :selected="selectedGoal?.id ?? null"
+      :items="goals"
+      :label="t('llc.goals.title')"
+      :get-key="goalKey"
+      :get-label="goalTitle"
+      class="[--aui-tree-indent:1.25rem]"
+      @update:selected="keepSelection"
+      @activate="selectGoal"
+    >
+      <template #node="{ item }">
+        <GoalTreeNode :goal="item" />
+      </template>
+    </BaseTree>
 
     <!-- Linked Work Items Panel -->
     <transition name="fade">
