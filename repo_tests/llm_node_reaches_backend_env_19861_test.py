@@ -128,7 +128,8 @@ def _full_backend_env(**variables) -> str:
     defaults = yaml.safe_load((_ANSIBLE / "roles" / "backend" / "defaults" / "main.yml").read_text(encoding="utf-8"))
     fallbacks = yaml.safe_load((_ANSIBLE / "_shared" / "vars" / "ollama_defaults.yml").read_text(encoding="utf-8"))
     variables = {**fallbacks, **variables}  # resolve_models.yml loads them before each render (#19876)
-    endpoint = env.from_string(defaults["backend_llm_endpoint"]).render(**variables)
+    endpoint = variables.pop("backend_llm_endpoint", None)
+    endpoint = endpoint or env.from_string(defaults["backend_llm_endpoint"]).render(**variables)
     return env.from_string(source).render(backend_llm_endpoint=endpoint, **variables)
 
 
@@ -146,6 +147,26 @@ def test_the_rendered_env_stays_on_loopback_on_a_single_node() -> None:
     rendered = _full_backend_env()
     assert _line(rendered, "AUTOBOT_LLM_ENDPOINT") == "AUTOBOT_LLM_ENDPOINT=http://127.0.0.1:11434"
     assert _line(rendered, "AUTOBOT_OLLAMA_HOST") == "AUTOBOT_OLLAMA_HOST=127.0.0.1"
+    assert "AUTOBOT_OLLAMA_ENDPOINT=" not in rendered
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "host", "port"),
+    [
+        ("http://llm.example.test:11500", "llm.example.test", "11500"),
+        ("llm.example.test:11500", "llm.example.test", "11500"),
+        ("llm.example.test", "llm.example.test", "11434"),
+        ("https://gateway.example.test/llm", "gateway.example.test", "443"),
+        ("http://[2001:db8::5]:11500", "[2001:db8::5]", "11500"),
+    ],
+)
+def test_only_the_endpoint_set_names_one_server(endpoint: str, host: str, port: str) -> None:
+    """#24268: the endpoint was written beside a loopback ``AUTOBOT_OLLAMA_HOST``, which the backend dialled."""
+    rendered = _full_backend_env(backend_llm_endpoint=endpoint)
+    assert _line(rendered, "AUTOBOT_LLM_ENDPOINT") == f"AUTOBOT_LLM_ENDPOINT={endpoint}"
+    assert _line(rendered, "AUTOBOT_OLLAMA_ENDPOINT") == f"AUTOBOT_OLLAMA_ENDPOINT={endpoint}"
+    assert _line(rendered, "AUTOBOT_OLLAMA_HOST") == f"AUTOBOT_OLLAMA_HOST={host}"
+    assert _line(rendered, "AUTOBOT_OLLAMA_PORT") == f"AUTOBOT_OLLAMA_PORT={port}"
 
 
 def test_ai_stack_follows_its_own_vars() -> None:

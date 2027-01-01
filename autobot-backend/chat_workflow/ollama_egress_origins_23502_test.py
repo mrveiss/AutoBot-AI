@@ -64,6 +64,12 @@ async def test_a_config_gpu_endpoint_with_a_gpu_model_is_admitted(monkeypatch):
     await assert_egress_policy(GPU + "/api/generate")
 
 
+async def test_a_gpu_endpoint_without_a_scheme_is_admitted_as_it_is_dialled(monkeypatch):
+    """#23916: ``host:port`` is now dialled, so its ``http`` origin has to be trusted too."""
+    _config_manager(monkeypatch, endpoint=CONFIGURED, gpu_endpoint="10.0.0.5:11434", gpu_models=["qwen3.5:9b"])
+    await assert_egress_policy(GPU + "/api/generate")
+
+
 async def test_the_config_manager_endpoint_is_admitted(monkeypatch):
     _config_manager(monkeypatch, endpoint=CONFIGURED + "/api/generate")
     await assert_egress_policy(CONFIGURED + "/api/generate")
@@ -252,10 +258,12 @@ async def test_a_raising_config_manager_keeps_the_discovered_origin(monkeypatch,
     assert "config unreadable" in caplog.text
 
 
-async def test_a_wildcard_bind_endpoint_is_trusted_as_the_loopback_the_request_goes_to(monkeypatch):
+async def test_a_wildcard_bind_endpoint_adds_no_origin(monkeypatch):
+    """#23916: a bind-all value is no address to dial, for the GPU route as for the default one."""
     _config_manager(monkeypatch, endpoint="http://0.0.0.0:11434", gpu_endpoint="http://0.0.0.0:11435")
-    await assert_egress_policy("http://127.0.0.1:11434/api/generate")
-    await assert_egress_policy("http://127.0.0.1:11435/api/generate")
+    await assert_egress_policy("http://127.0.0.1:11434/api/generate")  # the shipped default
+    with pytest.raises(EgressBlockedError):
+        await assert_egress_policy("http://127.0.0.1:11435/api/generate")
 
 
 async def test_a_wildcard_bind_discovered_url_is_returned_as_the_loopback_it_is_admitted_as(monkeypatch):

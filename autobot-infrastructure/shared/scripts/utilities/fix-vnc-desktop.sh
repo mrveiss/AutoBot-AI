@@ -154,7 +154,7 @@ ExecStart=/usr/bin/websockify --web /opt/novnc \\
     --cert=${TLS_REMOTE_CERT_DIR}/server-cert.pem \\
     --key=${TLS_REMOTE_CERT_DIR}/server-key.pem \\
     --ssl-only \\
-    localhost:6080 localhost:5901
+    localhost:${AUTOBOT_VNC_PORT} localhost:5901
 Restart=always
 RestartSec=5
 
@@ -187,8 +187,8 @@ systemctl status novnc.service --no-pager -l || true
 
 echo ""
 echo "Checking ports..."
-ss -tlnp | grep -E "5901|6080" || echo "Waiting for ports..."
+ss -tlnp | grep -E "5901|${AUTOBOT_VNC_PORT}" || echo "Waiting for ports..."
 
 echo ""
-echo "Done! Access noVNC at http://localhost:6080"
+echo "Done! Access noVNC at http://localhost:${AUTOBOT_VNC_PORT}"
 echo "VNC password was displayed during setup (search output above)"
