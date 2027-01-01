@@ -13,20 +13,18 @@
  */
 
 import { ref, computed, watch } from 'vue'
-import type { ChatMessage } from '@/stores/useChatStore'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
-import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
-import { unheardReplies } from '@/composables/voiceReplyEnd'
+import { ReplyFollower, createReplySlot } from '@/composables/voiceReply'
 import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { useChatController } from '@/models/controllers'
 import { useChatStore } from '@/stores/useChatStore'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
+import { closeBargeInMonitor, openBargeInMonitor } from '@/composables/bargeInMonitor'
 import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
-import { replyForSpeech } from '@/composables/voiceReplyText'
 import { speechEnded, transcriptReady } from '@/composables/voiceTiming'
 import i18n from '@/i18n'
 import { float32ToWav } from '@/utils/float32ToWav'
@@ -83,10 +81,9 @@ const audioLevel = ref(0)
 let _recognition: Recognition | null = null // from start() to its end, so there is never a second one
 let _stopAsked = false // the user ended the turn; the recogniser has not reported its end yet
 let _voiceUnsubscribe: (() => void) | null = null
-let _vadAudioCtx: AudioContext | null = null
-let _vadRun = 0 // counts teardowns, so a microphone that opens after one is closed again
-let _vadNode: AudioWorkletNode | null = null
-let _micStream: MediaStream | null = null
+let _stoppedByHand = false // the person stopped listening: nothing opens the microphone until they ask again
+let _inSpeech = false // the detector has heard speech begin and not yet end
+let _transcribing = false // one utterance is in hand
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _sileroVad: any = null
 let _detectorRun = 0 // counts starts and stops of the detector, so a late load can tell it was stopped
@@ -101,9 +98,6 @@ let _ttsCooldownTimer: ReturnType<typeof setTimeout> | null = null
 // `silenceThreshold`), plus a margin, so buffered TTS echo has fully ended
 // before mic input is accepted again. Computed per-resume from the live knob.
 const _TTS_COOLDOWN_MARGIN_MS = 350
-
-// Response message types that should be spoken (skip thoughts/planning/debug)
-const _SPEAKABLE_TYPES = new Set(['response', 'message'])
 
 // AudioWorklet render quantum is fixed at 128 samples (#1031); one VAD
 // silence "frame" therefore lasts 128/sampleRate seconds.
@@ -194,80 +188,44 @@ function _handleWsMessage(msg: any): void {
 // #6823: TTS completion has one handler, the module-level watcher below; a second one here resumed listening
 // twice and skipped the hands-free cooldown.
 
-// ─── AudioWorklet VAD helpers ────────────────────────────
+// ─── Speaking over a reply (#1031, #16805) ───────────────
+
+const _replies = createReplySlot({
+  duck: (on) => useVoiceOutput().duckSpeech(on),
+  silence: () => {
+    useVoiceOutput().stopSpeaking()
+    _sendWs({ type: 'barge_in' }) // the server drops the sentences it still holds
+  },
+})
+
+/** Full-duplex's own microphone heard a voice begin or end. It is sound so far: only words interrupt. */
+function _onVoice(speaking: boolean): void {
+  if (speaking) {
+    if (state.value !== 'speaking' || _stoppedByHand) return
+    _replies.sound()
+    // The browser's recogniser hears only from its start; the detector has been running all along.
+    const recogniser = _recognition ? null : browserRecogniser()
+    if (recogniser) _startBrowserRecognition(recogniser)
+  } else if (_replies.overheard && !_inSpeech) {
+    if (_recognition) _recognition.stop() // it hands over what it heard, and its end lets the reply go on
+    else if (!_transcribing) _replies.noise()
+  }
+}
 
 async function _initVad(): Promise<void> {
-  if (_vadAudioCtx) return
-
   if (!micAccessAvailable.value) {
     errorMessage.value = _getMicContextError('fullDuplex')
     return
   }
-
-  const run = _vadRun
   try {
-    const stream = await openMicStream()
-    if (run !== _vadRun) return stream.getTracks().forEach((t) => t.stop())
-    _micStream = stream
-    const context = new AudioContext()
-    _vadAudioCtx = context
-    await context.audioWorklet.addModule('/audio-vad-processor.js')
-    if (run !== _vadRun) return // the teardown closed both; a later start has its own
-
-    const source = context.createMediaStreamSource(stream)
-    _vadNode = new AudioWorkletNode(context, 'vad-processor', {
-      // #12505: derive the worklet silence window from the single
-      // tolerance knob so full-duplex barge-in endpointing matches
-      // hands-free (was a hardcoded ~21ms cutoff).
-      processorOptions: {
-        offsetFrames: _silenceMsToOffsetFrames(
-          silenceThreshold.value,
-          context.sampleRate,
-        ),
-      },
-    })
-
-    _vadNode.port.onmessage = (event) => {
-      const { speaking } = event.data
-      if (speaking && state.value === 'speaking') {
-        _handleBargeIn()
-      }
-    }
-
-    source.connect(_vadNode)
-    logger.debug('VAD AudioWorklet initialized')
+    // #12505: the silence window comes from the single tolerance knob, as hands-free's does
+    await openBargeInMonitor((rate) => _silenceMsToOffsetFrames(silenceThreshold.value, rate), _onVoice)
   } catch (e) {
-    if (run !== _vadRun) return // torn down while it was set up
     logger.error('VAD init failed:', e)
     // #1311: distinguish mic-denied from other init failures
     const err = e instanceof Error ? e : new Error(String(e))
     errorMessage.value = isMicRefusal(err) ? _getMicContextError('fullDuplex') : _say('fullDuplexInitFailed')
   }
-}
-
-function _teardownVad(): void {
-  _vadRun++
-  if (_vadNode) {
-    _vadNode.disconnect()
-    _vadNode = null
-  }
-  if (_vadAudioCtx) {
-    _vadAudioCtx.close().catch((err) => { logger.warn('Audio context close failed: %s', err) })
-    _vadAudioCtx = null
-  }
-  if (_micStream) {
-    _micStream.getTracks().forEach((t) => t.stop())
-    _micStream = null
-  }
-}
-
-function _handleBargeIn(): void {
-  logger.debug('Barge-in detected')
-  const { stopSpeaking } = useVoiceOutput()
-  stopSpeaking()
-  _sendWs({ type: 'barge_in' })
-  state.value = 'idle'
-  _startListeningInternal()
 }
 
 // ─── Language helper (#1329, #1334) ──────────────────────
@@ -320,7 +278,7 @@ function _startRecording(): void {
 // ─── STT helper (shared across modes) ───────────────────
 
 function _startListeningInternal(): void {
-  if (state.value === 'listening') return
+  if (state.value === 'listening' || _stoppedByHand) return
   if (!isActive.value || _recognition) return // one that is still starting counts as well
 
   const recogniser = browserRecogniser()
@@ -338,7 +296,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
   _recognition.lang = browserLanguageTag(_getShortLanguage())
 
   _recognition.onstart = () => {
-    state.value = 'listening'
+    if (!_replies.overheard) state.value = 'listening' // over a reply, only words change the state
     currentTranscript.value = ''
     _sendWs({ type: 'start_listening' })
   }
@@ -371,6 +329,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
   }
 
   _recognition.onend = () => {
+    _replies.noise() // it ended with no words: a reply it was heard over goes on
     _sendWs({ type: 'stop_listening' })
 
     if (mode.value !== 'full-duplex') {
@@ -392,6 +351,7 @@ function _startBrowserRecognition(recogniser: Recognition): void {
   _recognition.onerror = (event) => {
     logger.error('Voice recognition error:', event.error)
     _recognition = null
+    if (_replies.overheard && event.error !== 'network' && event.error !== 'not-allowed') return _replies.noise()
     if (event.error === 'not-allowed') {
       errorMessage.value = _say('micDenied')
     } else if (event.error === 'network') {
@@ -440,13 +400,14 @@ function _stopRecognition(): void {
   _recording?.cancel()
   _recording = null
   _turn++
+  _transcribing = false
   currentTranscript.value = ''
 }
 
 /** Resume listening for auto modes (hands-free / full-duplex) after idle. */
 function _resumeAutoListening(): void {
   state.value = 'idle'
-  if (!isActive.value) return
+  if (!isActive.value || _stoppedByHand) return
   if (_sileroVad) {
     // Issue #1371: Start a cooldown before accepting VAD events.
     // TTS audio lingers in the Silero VAD buffer; without this delay the
@@ -461,12 +422,44 @@ function _resumeAutoListening(): void {
   }
 }
 
-/** Process a finalized transcript: add bubble, send to LLM, speak response. */
-function _dispatchTranscript(text: string): void {
-  const store = useChatStore()
-  const controller = useChatController()
-  const { speakStreaming, flushStreaming } = useVoiceOutput()
+// ─── The reply, spoken while it streams (#22987) ────────
 
+/** A reply is over; a person still talking over it is listened to at once, without the echo cooldown. */
+function _replyOver(): void {
+  if (_replies.overheard) state.value = 'listening'
+  else if (state.value === 'speaking' || state.value === 'processing') _resumeAutoListening()
+}
+
+function _followTurn(): ReplyFollower {
+  const output = useVoiceOutput()
+  const reply: ReplyFollower = new ReplyFollower({
+    messagesOf: (chatId) => useChatStore().sessions.find((s) => s.id === chatId)?.messages ?? [],
+    bubbles,
+    say: (sentence) => {
+      state.value = 'speaking'
+      return output.speakStreaming(sentence)
+    },
+    flush: () => output.flushStreaming(),
+    busy: () => output.speechToCome(),
+    ended: () => {
+      _replies.release(reply)
+      _replyOver()
+    },
+    replaced: (chatId) => {
+      _replies.interrupt(chatId)
+      _replyOver()
+    },
+  })
+  _replies.take(reply)
+  return reply
+}
+
+/** Process a finalized transcript: add bubble, send to LLM, speak the response as it arrives. */
+function _dispatchTranscript(text: string): void {
+  const controller = useChatController()
+
+  // Words over a reply confirm the interruption (#16805); the send below replaces the turn of the open chat.
+  if (_replies.overheard) _replies.interrupt(useChatStore().currentSessionId)
   transcriptReady()
   state.value = 'processing'
   _sendWs({ type: 'transcript', text, final: true })
@@ -478,65 +471,14 @@ function _dispatchTranscript(text: string): void {
     timestamp: Date.now(),
   })
 
-  const lang = _getShortLanguage()
+  const reply = _followTurn()
   controller.sendMessage(text, {
     use_knowledge: false,
-    language: lang,
-  }).then(async () => {
-    const session = store.sessions.find(
-      (s) => s.id === store.currentSessionId,
-    )
-    const msgs: ChatMessage[] = session?.messages ?? []
-    let response: string | null = null
-    for (let i = msgs.length - 1; i >= 0; i--) {
-      const m = msgs[i]
-      if (m.sender !== 'assistant' || !m.content) continue
-      if (m.type && !_SPEAKABLE_TYPES.has(m.type)) continue
-      response = m.content
-      break
-    }
-
-    if (!response || !isActive.value) {
-      _resumeAutoListening()
-      return
-    }
-
-    bubbles.value.push({
-      id: _generateId(),
-      sender: 'assistant',
-      content: response,
-      timestamp: Date.now(),
-    })
-
-    const turn = _turn
-    const speechText = await replyForSpeech(response)
-    if (turn !== _turn || _recording || _recognition) return // the person has begun another turn
-    if (!speechText || !isActive.value) {
-      _resumeAutoListening()
-      return
-    }
-
-    const { wsConnected: voiceWsConnected } = useVoiceOutput()
-    if (mode.value === 'full-duplex' && voiceWsConnected.value) {
-      const { effectiveVoiceId } = useVoiceProfiles()
-      _sendWs({ type: 'speak', text: speechText, voice_id: effectiveVoiceId.value })
-    } else {
-      // Use streaming TTS for walkie-talkie and hands-free (#1319)
-      state.value = 'speaking'
-      speakStreaming(speechText)
-      flushStreaming()
-      // #6823: removed local one-shot `watch(isSpeaking, ...)` here.
-      // The module-level watcher (#12153, defined above this function) is
-      // the single source of truth for TTS-completion handling — pre-fix
-      // this duplicate caused both `_resumeAutoListening` AND
-      // `_onSpeakingDone` to fire on every walkie-talkie/hands-free TTS
-      // burst, double-triggering the hands-free TTS cooldown timer and
-      // bouncing state through 'idle' → 'listening' → 'idle' → 'listening'.
-    }
-  }).catch((err) => {
+    language: _getShortLanguage(),
+  }, reply.sent).then(() => reply.finish()).catch((err) => {
     logger.error('Failed to send voice transcript:', err)
     errorMessage.value = _say('sendFailed')
-    _resumeAutoListening()
+    reply.finish() // what already arrived is spoken; the microphone opens after it
   })
 }
 
@@ -558,21 +500,31 @@ async function _transcribe(audio: Blob, turn: number): Promise<string> {
 
 /** Transcribe one utterance and send it, unless the conversation was closed or changed mode meanwhile. */
 function _recogniseTurn(audio: Blob): void {
-  speechEnded()
+  const heardAt = performance.now()
   const turn = ++_turn
-  state.value = 'processing'
+  _transcribing = true
+  if (!_replies.overheard) state.value = 'processing' // over a reply, only words change the state
   _transcribe(audio, turn)
     .then((text) => {
       if (turn !== _turn) return
-      if (text && isActive.value) _dispatchTranscript(text)
-      else _awaitNextSpeech()
+      _transcribing = false
+      if (!text || !isActive.value) return _nothingHeard()
+      speechEnded(heardAt) // #21365: a cough over a reply must not replace the reply's record
+      _dispatchTranscript(text)
     })
     .catch((err) => {
       if (turn !== _turn) return
+      _transcribing = false
       logger.error('Transcription error:', err)
       errorMessage.value = _say('transcriptionFailed')
-      _awaitNextSpeech()
+      _nothingHeard()
     })
+}
+
+/** No words: a reply that was spoken over goes on, else listening does. */
+function _nothingHeard(): void {
+  if (_replies.overheard) _replies.noise()
+  else if (!_replies.following) _awaitNextSpeech()
 }
 
 /** Start Silero VAD, which finds each utterance for hands-free and full-duplex (#1030). */
@@ -607,6 +559,11 @@ async function _startSpeechDetector(): Promise<void> {
       // #12505: derive from the single silence-tolerance knob (was a
       // hardcoded 250ms that cut speech off on a natural pause).
       redemptionMs: _silenceMsToRedemptionMs(silenceThreshold.value),
+      onSpeechStart: () => { _inSpeech = true },
+      onVADMisfire: () => {
+        _inSpeech = false
+        _replies.noise()
+      },
       onSpeechEnd: (audio: Float32Array) => {
         _handleVadSpeechEnd(audio)
       },
@@ -658,11 +615,13 @@ function _awaitNextSpeech(): void {
 
 /** Called by Silero VAD when speech ends: encode, transcribe, dispatch. */
 function _handleVadSpeechEnd(audio: Float32Array): void {
-  if (!isActive.value || state.value !== 'listening') return
+  _inSpeech = false
+  if (!isActive.value || _transcribing) return
+  // Speech over a reply is taken whatever the state: its words decide whether it interrupts (#16805).
   // Issue #1371: Ignore VAD events during TTS cooldown to prevent echo loop.
   // Silero VAD captures TTS speaker audio via mic; without this guard the
   // captured audio would be transcribed and sent back to the LLM.
-  if (_ttsCooldownTimer) return
+  if (!_replies.overheard && (state.value !== 'listening' || _ttsCooldownTimer)) return
   _recogniseTurn(float32ToWav(audio, 16000))
 }
 
@@ -680,9 +639,11 @@ export function _resetForTests(): void {
   currentLanguage.value = 'en'
   _recognition = null
   _voiceUnsubscribe = null
-  _vadAudioCtx = null
-  _vadNode = null
-  _micStream = null
+  closeBargeInMonitor()
+  _replies.drop()
+  _stoppedByHand = false
+  _inSpeech = false
+  _transcribing = false
   _sileroVad = null
   _detectorRun++
   _recording = null
@@ -704,12 +665,10 @@ export function _resetForTests(): void {
 const { isSpeaking } = useVoiceOutput()
 const { language: prefLanguage } = usePreferences()
 
-// #6823: the one end-of-reply handler, so listening resumes once: audio that stopped, or (#24406) none at all.
-watch([isSpeaking, unheardReplies], ([speaking, unheard], [, unheardBefore]) => {
-  // A full-duplex "speak" stays "processing" until the server starts it, which may never happen.
-  const unstarted = state.value === 'processing' && mode.value === 'full-duplex'
-  if (speaking) { if (unstarted) state.value = 'speaking' }
-  else if (state.value === 'speaking' || (unstarted && unheard !== unheardBefore)) _resumeAutoListening()
+// #6823: the one end-of-audio handler, so listening resumes once. A followed reply ends by its follower (#22987):
+// its audio stops between sentences, and a reply with no audio at all ends there too (#24406).
+watch(isSpeaking, (speaking) => {
+  if (!speaking && state.value === 'speaking' && !_replies.following) _resumeAutoListening()
 })
 
 // #23697: show a refused or lost realtime handshake in the voice error state
@@ -761,6 +720,7 @@ export function useVoiceConversation() {
 
   async function activate(): Promise<void> {
     isActive.value = true
+    _stoppedByHand = false
     state.value = 'idle'
     bubbles.value = []
     errorMessage.value = ''
@@ -780,10 +740,11 @@ export function useVoiceConversation() {
   }
 
   function deactivate(): void {
+    _replies.drop()
     _stopRecognition()
     _stopSpeechDetector()
     _unsubscribeVoice()
-    _teardownVad()
+    closeBargeInMonitor()
     stopSpeaking()
     if (_ttsCooldownTimer) { clearTimeout(_ttsCooldownTimer); _ttsCooldownTimer = null }
     if (mode.value === 'realtime-webrtc') {
@@ -796,12 +757,14 @@ export function useVoiceConversation() {
   }
 
   function startListening(): void {
-    if (state.value === 'speaking' && mode.value === 'full-duplex') {
-      _handleBargeIn()
-      return
-    }
     // Realtime has a live connection of its own: a recording beside it would be answered twice (#20094).
-    if (state.value !== 'idle' || mode.value === 'realtime-webrtc') return
+    if (mode.value === 'realtime-webrtc') return
+    _stoppedByHand = false
+    if (state.value === 'speaking') { // a tap interrupts at once (#16805)
+      _replies.interrupt(null)
+      state.value = 'idle'
+    }
+    if (state.value !== 'idle') return
     unlockAudio()
     if (mode.value === 'hands-free') {
       _startSpeechDetector()
@@ -819,6 +782,8 @@ export function useVoiceConversation() {
     } else {
       _stopRecognition() // silenced, because the end of a full-duplex recogniser starts the next one
       _stopSpeechDetector()
+      _stoppedByHand = true
+      _replies.noise()
       state.value = 'idle'
     }
   }
@@ -826,12 +791,8 @@ export function useVoiceConversation() {
   function toggleListening(): void {
     if (state.value === 'listening') {
       stopListening()
-    } else if (state.value === 'idle') {
+    } else if (state.value === 'idle' || state.value === 'speaking') {
       startListening()
-    } else if (
-      state.value === 'speaking' && mode.value === 'full-duplex'
-    ) {
-      _handleBargeIn()
     }
   }
 
@@ -841,11 +802,13 @@ export function useVoiceConversation() {
 
     // Issue #1149: clear stale errors from the previous mode
     errorMessage.value = ''
+    _stoppedByHand = false
 
     if (wasActive) {
+      _replies.drop()
       _stopRecognition()
       _stopSpeechDetector()
-      _teardownVad()
+      closeBargeInMonitor()
       stopSpeaking()
       if (_ttsCooldownTimer) { clearTimeout(_ttsCooldownTimer); _ttsCooldownTimer = null }
       if (mode.value === 'realtime-webrtc') {

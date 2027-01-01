@@ -35,3 +35,20 @@ describe('which message replaced which', () => {
     expect(await first.replaced()).toBe(true)
   })
 })
+
+describe('telling a message that it was replaced (#22987)', () => {
+  it('tells the earlier messages once, when a later one is accepted and not when it is rejected', () => {
+    const streams = new ActiveStreams()
+    const told: string[] = []
+    const first = streams.beginMessage('a')
+    first.onReplaced(() => told.push('first'))
+    streams.beginMessage('b').answered(true)
+    streams.beginMessage('a').answered(false)
+    first.answered(true) // its own acceptance replaces nothing of itself
+    expect(told).toEqual([])
+
+    streams.beginMessage('a').answered(true)
+    streams.beginMessage('a').answered(true)
+    expect(told).toEqual(['first'])
+  })
+})

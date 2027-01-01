@@ -9,14 +9,14 @@
  * Supports both single-shot speak() and streaming playAudioChunk() for full-duplex.
  */
 
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
 import {
   hasVoicesAvailable,
   notifySpeechUnavailable,
   notifyTapToEnableAudio,
 } from '@/composables/voiceOutputNotices'
-import { closeReplyOnAudio, preparingReply, reportIfUnheard } from '@/composables/voiceReplyEnd'
+import { preparingReply, reportSettled } from '@/composables/voiceReplyEnd'
 import { SPEECH_NOT_PERMITTED_CLOSE, refuseSpeech, requestSpeech, speechRefused } from '@/composables/voiceSpeechRequest'
 import { FRAMING_HEADER, FRAMING_VALUE, playFramedAudio } from '@/composables/voiceFramedAudio'
 import { speechTextLimit } from '@/composables/voiceTextLimit'
@@ -54,7 +54,6 @@ const voiceOutputEnabled = ref<boolean>(
   localStorage.getItem(STORAGE_KEY) === 'true'
 )
 const isSpeaking = ref<boolean>(false)
-closeReplyOnAudio(isSpeaking)
 
 // AudioContext survives expired user gestures — once resumed, it stays unlocked.
 // new Audio().play() requires a fresh gesture each time and fails after delay.
@@ -342,6 +341,23 @@ function _armGestureUnlock(): void {
   }
 }
 
+// #16805: every sound goes through one gain, so that the whole of it can be ducked while someone speaks over it.
+const _DUCKED_GAIN = 0.15
+let _master: GainNode | null = null
+
+function _output(ctx: AudioContext): GainNode {
+  if (!_master) {
+    _master = ctx.createGain()
+    _master.connect(ctx.destination)
+  }
+  return _master
+}
+
+/** Lower what is sounding, or bring it back. Nothing is stopped and nothing is lost. */
+function duckSpeech(on: boolean): void {
+  if (_master) _master.gain.value = on ? _DUCKED_GAIN : 1
+}
+
 /** Call from a user-gesture handler to unlock audio for the session. */
 function unlockAudio(): void {
   const ctx = _getOrCreateContext()
@@ -379,6 +395,7 @@ function _stopCurrentAudio(): void {
   _nextStartTime = 0
   _activeChunkCount = 0
   isSpeaking.value = false
+  duckSpeech(false)
   _drainWhenFree() // speech switched off before anything sounded ends the reply too (#24406)
 }
 
@@ -407,7 +424,7 @@ async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
   const gainNode = ctx.createGain()
   gainNode.gain.value = 3.5
   source.connect(gainNode)
-  gainNode.connect(ctx.destination)
+  gainNode.connect(_output(ctx))
   _currentSource = source
   isSpeaking.value = true
   // Behind whatever is already on the timeline, never over it
@@ -451,7 +468,7 @@ function _scheduleBuffer(ctx: AudioContext, audioBuffer: AudioBuffer): void {
   const gainNode = ctx.createGain()
   gainNode.gain.value = 3.5
   source.connect(gainNode)
-  gainNode.connect(ctx.destination)
+  gainNode.connect(_output(ctx))
 
   // Schedule gaplessly: start where the last chunk ends, or now if behind
   const now = ctx.currentTime
@@ -868,13 +885,15 @@ const _toCome = (): boolean =>
 
 /**
  * The queue plays only when nothing more is coming over the socket: two streams never share the timeline.
- * With nothing to play either, a reply that never sounded is over (#24406).
+ * With nothing to play either, what was owed is settled (#24406).
  */
 function _drainWhenFree(): void {
   if (_speakDraining || sentencesAwaited()) return
   if (_speakQueue.length > 0) void _drainSpeakQueue()
-  else void reportIfUnheard(_toCome)
+  else void reportSettled(_toCome)
 }
+
+watch(isSpeaking, (speaking) => { if (!speaking) _drainWhenFree() }) // the last audio may have just ended
 
 /** Ask the voice socket for *sentence*, behind one that waits to be said again, never into the middle of it (#13299). */
 function _sayOnSocket(ws: WebSocket, sentence: Sentence): void {
@@ -1044,6 +1063,8 @@ export function useVoiceOutput() {
     unlockAudio,
     playAudioChunk,
     stopSpeaking,
+    duckSpeech,
+    speechToCome: _toCome, // true while speech is owed or playing (#22987)
     subscribeVoiceMessages,
     sendVoiceFrame,
   }

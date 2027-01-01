@@ -32,10 +32,10 @@ function _mark(mark: ReplyMark, at = performance.now()): void {
 }
 
 /** A voice turn begins: its record replaces one that was never heard. */
-export function speechEnded(): void {
+export function speechEnded(at = performance.now()): void {
   _marks = {}
   _sent = false
-  _mark('speechEnd')
+  _mark('speechEnd', at)
 }
 
 /** Without an end of speech (the browser's recogniser) the record of the turn begins here. */

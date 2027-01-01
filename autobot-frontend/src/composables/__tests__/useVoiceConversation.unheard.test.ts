@@ -3,9 +3,9 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// #24406: a reply that produces no audio returns the conversation to listening, and a "speak" that cannot be sent
-// goes once over HTTP. The conversation and the speech output are real; the socket, the audio context, the speech
-// routes and the detector are stood in for.
+// #24406: a reply that produces no audio returns the conversation to listening, and a full-duplex sentence that
+// cannot be sent goes once over HTTP. The conversation and the speech output are real; the socket, the audio
+// context, the speech routes and the detector are stood in for.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, watch } from 'vue'
@@ -19,15 +19,26 @@ vi.mock('@ricky0123/vad-web', () => ({
     },
   },
 }))
-const chat = vi.hoisted(() => ({ answer: null as (() => void) | null }))
+const chat = vi.hoisted(() => ({
+  answer: null as (() => void) | null,
+  messages: [] as Record<string, unknown>[],
+}))
 vi.mock('@/models/controllers', () => ({
-  useChatController: () => ({ sendMessage: () => new Promise<void>((resolve) => { chat.answer = resolve }) }),
+  useChatController: () => ({
+    // As the controller does it: the chat is named before the send, the reply is added while it runs.
+    sendMessage: (_text: string, _options: unknown, sent: (id: string, message: unknown) => void) => {
+      sent('c1', { onReplaced: () => undefined })
+      return new Promise<void>((resolve) => {
+        chat.answer = () => {
+          chat.messages.push({ id: 'a1', sender: 'assistant', content: 'Hello there', timestamp: new Date() })
+          resolve()
+        }
+      })
+    },
+  }),
 }))
 vi.mock('@/stores/useChatStore', () => ({
-  useChatStore: () => ({
-    sessions: [{ id: 'c1', messages: [{ sender: 'assistant', content: 'Hello there' }] }],
-    currentSessionId: 'c1',
-  }),
+  useChatStore: () => ({ sessions: [{ id: 'c1', messages: chat.messages }], currentSessionId: 'c1' }),
 }))
 vi.mock('@/composables/voiceOutputNotices', () => ({
   NOTICE_COOLDOWN: 30_000,
@@ -167,8 +178,8 @@ async function repliedTurn() {
   return turn
 }
 
-/** A full-duplex reply whose "speak" finds the connection gone and no new one to be had. */
-async function unsentSpeak() {
+/** A full-duplex reply whose first sentence finds the connection gone and no new one to be had. */
+async function unsentSentence() {
   const turn = await heardTurn()
   turn.voice.mode.value = 'full-duplex'
   socket().readyState = 3
@@ -192,6 +203,7 @@ describe('useVoiceConversation: a reply without audio (#24406)', () => {
     started.length = 0
     vad.speechEnd = null
     chat.answer = null
+    chat.messages.length = 0
     limit.ask = async () => null
     vi.clearAllMocks()
     vi.mocked(hasVoicesAvailable).mockResolvedValue(true)
@@ -300,17 +312,17 @@ describe('useVoiceConversation: a reply without audio (#24406)', () => {
     expect(listened).toHaveBeenCalledTimes(1)
   })
 
-  it('says a "speak" that cannot be sent once over HTTP, and notices when that fails too', async () => {
-    const { voice } = await unsentSpeak()
+  it('says a full-duplex sentence that cannot be sent once over HTTP, and notices when that fails too', async () => {
+    const { voice } = await unsentSentence()
 
     await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
     expect(fetchWithAuth).toHaveBeenCalledTimes(1)
     expect(notifySpeechUnavailable).toHaveBeenCalled()
   })
 
-  it('plays the HTTP retry of an unsent "speak" and listens again after it', async () => {
+  it('plays the HTTP retry of an unsent full-duplex sentence and listens again after it', async () => {
     vi.mocked(fetchWithAuth).mockResolvedValue(audio)
-    const { voice, listened } = await unsentSpeak()
+    const { voice, listened } = await unsentSentence()
 
     await vi.waitFor(() => expect(started).toHaveLength(1))
     await vi.waitFor(() => expect(voice.state.value).toBe('speaking'))

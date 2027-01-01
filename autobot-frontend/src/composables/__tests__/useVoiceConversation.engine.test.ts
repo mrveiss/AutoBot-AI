@@ -29,6 +29,8 @@ vi.mock('@/composables/useVoiceOutput', () => {
       wsConnected: ref(false),
       unlockAudio: () => undefined,
       stopSpeaking: () => undefined,
+      duckSpeech: () => undefined,
+      speechToCome: () => false,
       speakStreaming: () => undefined,
       flushStreaming: () => undefined,
       subscribeVoiceMessages: () => () => undefined,
@@ -116,7 +118,7 @@ describe('without the user\'s choice', () => {
     voice.startListening()
     await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
     voice.stopListening()
-    await vi.waitFor(() => expect(m.sendMessage).toHaveBeenCalledWith('sveiki', expect.anything()))
+    await vi.waitFor(() => expect(m.sendMessage).toHaveBeenCalledWith('sveiki', expect.anything(), expect.any(Function)))
     expect(FakeRecognition.made).toHaveLength(0)
   })
 
@@ -125,7 +127,7 @@ describe('without the user\'s choice', () => {
     voice.startListening()
     await vi.waitFor(() => expect(m.speechEnd).not.toBeNull())
     m.speechEnd!(new Float32Array(16))
-    await vi.waitFor(() => expect(m.sendMessage).toHaveBeenCalledWith('sveiki', expect.anything()))
+    await vi.waitFor(() => expect(m.sendMessage).toHaveBeenCalledWith('sveiki', expect.anything(), expect.any(Function)))
     await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
     expect(FakeRecognition.made).toHaveLength(0)
   })
@@ -189,7 +191,7 @@ describe('without the user\'s choice', () => {
     } finally {
       vi.useRealTimers()
     }
-    await vi.waitFor(() => expect(m.sendMessage).toHaveBeenCalledWith('sveiki', expect.anything()))
+    await vi.waitFor(() => expect(m.sendMessage).toHaveBeenCalledWith('sveiki', expect.anything(), expect.any(Function)))
   })
 
   it('closes a full-duplex microphone that opened after the conversation was closed', async () => {

@@ -24,6 +24,8 @@ vi.mock('@/composables/useVoiceOutput', () => {
       wsConnected: ref(false),
       unlockAudio: () => undefined,
       stopSpeaking: () => undefined,
+      duckSpeech: () => undefined,
+      speechToCome: () => false,
       speakStreaming: () => undefined,
       flushStreaming: () => undefined,
       subscribeVoiceMessages: (handler: (message: unknown) => void) => {

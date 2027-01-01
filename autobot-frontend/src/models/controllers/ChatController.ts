@@ -110,7 +110,7 @@ export class ChatController {
   }
 
   // Enhanced message operations with comprehensive error handling
-  async sendMessage(content: string, options?: Record<string, unknown>): Promise<string> {
+  async sendMessage(content: string, options?: Record<string, unknown>, onSent?: (chatId: string, sent: SentMessage) => void): Promise<string> {
     let originSessionId: string | undefined // #21357: the chat this send started in
     let registered = false
     let sent: SentMessage | undefined // #16805
@@ -142,6 +142,7 @@ export class ChatController {
       originSessionId = this.chatStore.currentSession?.id ?? (await this._activeStreams.making(() => this.createNewSession()))
       sent = this._activeStreams.beginMessage(originSessionId) // before the POST: a switch away and back keeps the indicator (#21357)
       registered = true
+      onSent?.(originSessionId, sent) // #22987: voice reads the reply from here on
       turnSent() // #21365: one timing record per turn
       if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({

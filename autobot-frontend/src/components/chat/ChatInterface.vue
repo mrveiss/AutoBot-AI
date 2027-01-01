@@ -301,6 +301,7 @@ import ChatSettingsModal from './ChatSettingsModal.vue'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { approvalErrorMessage } from '@/utils/approvalResult'
 import { createSpeechShaper, createTtsStream } from '@/utils/ttsSentences'
+import { SPEAKABLE_TYPES } from '@/composables/voiceReplyText'
 // Issue #3232: chain-of-thought reasoning trace
 import ReasoningTrace from './ReasoningTrace.vue'
 import { useReasoningTrace } from '@/composables/useReasoningTrace'
@@ -1248,7 +1249,6 @@ watch(
 // Streaming sentence-level TTS (#1319)
 // During LLM streaming: extract completed sentences and send each to TTS immediately.
 // After streaming: flush remainder. speakStreaming() queues for HTTP if the WS is unavailable.
-const _SPEAKABLE_TYPES = new Set(['response', 'message'])
 let _lastSpokenIdx = 0
 let _lastStreamingMsgId: string | null = null
 // Shapes each reply's spoken slices; fence state spans slices (#13102)
@@ -1263,7 +1263,7 @@ function _primeTtsCursor(): void {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i]
     if (m.sender !== 'assistant' || !m.content) continue
-    if (m.type && !_SPEAKABLE_TYPES.has(m.type)) continue
+    if (m.type && !SPEAKABLE_TYPES.has(m.type)) continue
     _lastStreamingMsgId = m.id
     _lastSpokenIdx = m.content.length
     // Read the skipped text unspoken so an open code fence is known (#13102)
@@ -1292,7 +1292,7 @@ watch(
     for (let i = msgs.length - 1; i >= 0; i--) {
       const m = msgs[i]
       if (m.sender !== 'assistant' || !m.content) continue
-      if (m.type && !_SPEAKABLE_TYPES.has(m.type)) continue
+      if (m.type && !SPEAKABLE_TYPES.has(m.type)) continue
       return { id: m.id, content: m.content, typing: store.isTyping }
     }
     return null

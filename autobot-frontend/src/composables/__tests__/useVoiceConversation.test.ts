@@ -33,6 +33,8 @@ vi.mock('@/composables/useVoiceOutput', () => {
       wsConnected: ref(false),
       unlockAudio: vi.fn(),
       stopSpeaking: vi.fn(),
+      duckSpeech: vi.fn(),
+      speechToCome: () => false,
       speakStreaming: vi.fn(),
       flushStreaming: vi.fn(),
       subscribeVoiceMessages: vi.fn(() => vi.fn()),
