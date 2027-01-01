@@ -7,6 +7,8 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 PROFILES = {"default": "own00001", "custom": "pers0001"}
 
 
@@ -22,9 +24,12 @@ def _manager(module, tmp_path, index: str):
     return manager
 
 
-def test_an_unnamed_voice_is_the_default_one_when_the_index_is_unreadable(real_personality_service, tmp_path) -> None:
+@pytest.mark.parametrize("index", ["not json", "[]", "{}", '{"active_id": null}'])
+def test_an_unnamed_voice_is_the_default_one_when_the_index_names_no_profile(
+    real_personality_service, tmp_path, index
+) -> None:
     module = real_personality_service
-    manager = _manager(module, tmp_path, "not json")
+    manager = _manager(module, tmp_path, index)
     with patch.object(module, "get_personality_manager", return_value=manager):
         assert module.resolve_voice_id("", "en") == ""
 
