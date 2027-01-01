@@ -8,8 +8,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { HttpError } from '@autobot/ui'
 import i18n from '@/i18n'
 
-const get = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/ApiClient', () => ({ default: { get } }))
+const call = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({ default: { call } }))
 
 import DevSpeedupAnalysis from '@/components/dev-speedup/DevSpeedupAnalysis.vue'
 
@@ -31,21 +31,21 @@ const deadCode = (count: number, capped: boolean, seen: Partial<typeof files> = 
 })
 
 async function runDeadCode(answer: unknown) {
-  get.mockResolvedValue(answer)
+  call.mockResolvedValue(answer)
   const wrapper = mount(DevSpeedupAnalysis, { global: { plugins: [i18n] } })
   expect(wrapper.text()).toContain('Nothing has been run yet.')
   await wrapper.find('input').setValue('src')
   await wrapper.find('select').setValue('dead-code')
-  expect(get).not.toHaveBeenCalled()
+  expect(call).not.toHaveBeenCalled()
   await wrapper.find('form').trigger('submit')
   await flushPromises()
-  expect(get).toHaveBeenCalledTimes(1)
+  expect(call).toHaveBeenCalledTimes(1)
   return wrapper
 }
 
 describe('DevSpeedupAnalysis', () => {
   beforeEach(() => {
-    get.mockReset()
+    call.mockReset()
   })
 
   it('runs on the button only, bounds the rows and says a capped count is a floor', async () => {
@@ -98,7 +98,7 @@ describe('DevSpeedupAnalysis', () => {
   })
 
   it('keeps a shortened duplicate total exact and counts the places that are not listed', async () => {
-    get.mockResolvedValue({
+    call.mockResolvedValue({
       results: {
         files,
         total_duplicates: 1,
@@ -122,8 +122,8 @@ describe('DevSpeedupAnalysis', () => {
   })
 
   it('shows a failed analysis as a failure that can be tried again', async () => {
-    get.mockRejectedValueOnce(HttpError.withDetail(500, 'Server Error', 'Dead code detection failed'))
-    get.mockResolvedValueOnce(deadCode(0, false))
+    call.mockRejectedValueOnce(HttpError.withDetail(500, 'Server Error', 'Dead code detection failed'))
+    call.mockResolvedValueOnce(deadCode(0, false))
     const wrapper = mount(DevSpeedupAnalysis, { global: { plugins: [i18n] } })
     await wrapper.find('input').setValue('src')
     await wrapper.find('select').setValue('dead-code')
@@ -136,6 +136,6 @@ describe('DevSpeedupAnalysis', () => {
     await wrapper.find('.analysis-retry').trigger('click')
     await flushPromises()
 
-    expect(get).toHaveBeenCalledTimes(2)
+    expect(call).toHaveBeenCalledTimes(2)
   })
 })

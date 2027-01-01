@@ -13,7 +13,6 @@ import { httpErrorText, isHttpError, RequestTimeoutError, useLatestRequest } fro
 import i18n from '@/i18n'
 import ApiClient from '@/utils/ApiClient'
 import appConfig from '@/config/AppConfig.js'
-import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('useDevSpeedupAnalysis')
@@ -190,18 +189,21 @@ interface Answer<T> {
 }
 type RequestOptions = { signal: AbortSignal; timeout: number; maxRetries: number }
 
+/** The routes answer `{ results }` without the documented envelope. */
+const results = <T>(answer: unknown): T => (answer as Answer<T>).results
+
 /** One entry per route; each address is written out where it is requested. */
 const RUNNERS: Record<AnalysisKind, (folder: string, options: RequestOptions) => Promise<AnalysisReport>> = {
   patterns: async (folder, options) =>
-    patternReport((await ApiClient.get<Answer<PatternResults>>(`${getApiBase()}/dev-speedup/patterns?path=${folder}`, options)).results),
+    patternReport(results<PatternResults>(await ApiClient.call('get', '/api/dev-speedup/patterns', { query: { path: folder }, ...options }))),
   'dead-code': async (folder, options) =>
-    deadCodeReport((await ApiClient.get<Answer<DeadCodeResults>>(`${getApiBase()}/dev-speedup/dead-code?path=${folder}`, options)).results),
+    deadCodeReport(results<DeadCodeResults>(await ApiClient.call('get', '/api/dev-speedup/dead-code', { query: { path: folder }, ...options }))),
   quality: async (folder, options) =>
-    qualityReport((await ApiClient.get<Answer<QualityResults>>(`${getApiBase()}/dev-speedup/quality?path=${folder}`, options)).results),
+    qualityReport(results<QualityResults>(await ApiClient.call('get', '/api/dev-speedup/quality', { query: { path: folder }, ...options }))),
   imports: async (folder, options) =>
-    importReport((await ApiClient.get<Answer<ImportResults>>(`${getApiBase()}/dev-speedup/imports?path=${folder}`, options)).results),
+    importReport(results<ImportResults>(await ApiClient.call('get', '/api/dev-speedup/imports', { query: { path: folder }, ...options }))),
   duplicates: async (folder, options) =>
-    duplicateReport((await ApiClient.get<Answer<DuplicateResults>>(`${getApiBase()}/dev-speedup/duplicates?path=${folder}`, options)).results),
+    duplicateReport(results<DuplicateResults>(await ApiClient.call('get', '/api/dev-speedup/duplicates', { query: { path: folder }, ...options }))),
 }
 
 /** No answer came in time, from the page's own limit or a proxy's. */
@@ -245,7 +247,7 @@ export function useDevSpeedupAnalysis() {
     // One attempt: a retry would start the same long analysis again beside the first.
     const options = { signal: abort.signal, timeout: ANALYSIS_TIMEOUT_MS, maxRetries: 1 }
     try {
-      const report = await RUNNERS[kind](encodeURIComponent(folder), options)
+      const report = await RUNNERS[kind](folder, options)
       if (latest.isCurrent(token)) state.value = { status: 'done', report }
     } catch (err) {
       if (!latest.isCurrent(token)) return

@@ -32,7 +32,7 @@ from agents.npu_code_search_scan import (
     count_names,
     scan_patterns,
 )
-from agents.npu_code_search_store import INDEX_TO_BE_REBUILT, NOT_INDEXED, CodeIndexStale
+from agents.npu_code_search_store import INDEX_TO_BE_REBUILT, NOT_INDEXED, CodeIndexStale, CodeNotIndexed
 from api import code_search as mod
 from api.code_search_declarations import build_declarations_summary
 from api.schemas_code import CodeAnalyticsRequest, CodeSearchRequest
@@ -505,14 +505,20 @@ async def test_a_source_without_a_current_index_is_not_no_matches(tmp_path, inde
 
 
 @pytest.mark.asyncio
-async def test_the_search_route_answers_409_for_an_index_to_be_rebuilt():
-    stale = AsyncMock(side_effect=CodeIndexStale(INDEX_TO_BE_REBUILT))
+@pytest.mark.parametrize(
+    ("refusal", "said"),
+    [(CodeIndexStale, "has to be built again"), (CodeNotIndexed, "has not been indexed")],
+)
+async def test_the_search_route_answers_409_with_a_fixed_text(refusal, said):
+    stale = AsyncMock(side_effect=refusal("text of the exception"))
     request = CodeSearchRequest(query="a", source_id="src-a", search_type="exact")
     with patch.object(mod, "authorize_source_access", AsyncMock()), patch.object(mod, "search_codebase", stale):
         with pytest.raises(HTTPException) as refused:
             await mod.search_code(request, {"u": 1})
 
-    assert (refused.value.status_code, refused.value.detail) == (409, INDEX_TO_BE_REBUILT)
+    assert refused.value.status_code == 409
+    assert said in refused.value.detail and "Dev Tools" in refused.value.detail
+    assert "text of the exception" not in refused.value.detail
 
 
 async def _element_lines(agent, name: str) -> list[int]:

@@ -24,6 +24,7 @@ from agents.npu_code_search_store import (
     NOT_INDEXED,
     CodeIndexError,
     CodeIndexStale,
+    CodeNotIndexed,
     current_record,
     file_key_pattern,
     from_store,
@@ -159,7 +160,7 @@ async def require_index(agent: Any, source_id: str | None) -> None:
         raise CodeIndexStale(INDEX_TO_BE_REBUILT)
     records = await from_store(scan_keys(client, f"{scope}meta:*"))
     if not records:
-        raise CodeIndexStale(NOT_INDEXED)
+        raise CodeNotIndexed(NOT_INDEXED)
     for key in records:
         record = await from_store(asyncio.to_thread(current_record, agent.redis_client, key))
         if not record or record.get("indexed_files"):  # of the older form, or its entries are gone

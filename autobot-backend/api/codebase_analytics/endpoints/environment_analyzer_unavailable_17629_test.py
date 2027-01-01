@@ -25,25 +25,27 @@ def test_the_analyzer_loads():
 
 
 @pytest.mark.asyncio
-async def test_an_analyzer_that_cannot_be_imported_is_named_to_the_caller():
+async def test_an_analyzer_that_cannot_be_imported_is_said_to_the_caller():
     with patch.dict("sys.modules", {_ENGINE: None}):  # None in sys.modules: the import raises ImportError
         response = await environment._fetch_live_env_recommendations("/secret/checkout", "src1")
 
     body = json.loads(response.body)
     assert response.status_code == 503
     assert body["status"] == "error"
-    assert _ENGINE in body["message"]
-    assert "/secret" not in body["message"]
+    assert body["message"] == environment._UNAVAILABLE_MESSAGES[environment._AnalyzerNotImportable]
+    assert "could not be imported" in body["message"]
+    assert _ENGINE not in body["message"]  # the log names it; no exception text reaches the caller
 
 
 @pytest.mark.asyncio
-async def test_a_failing_constructor_names_the_error_type_and_keeps_its_text_out():
+async def test_a_failing_constructor_is_said_apart_and_its_text_kept_out():
     with patch(f"{_ENGINE}.EnvironmentAnalyzer", side_effect=OSError("/secret/path is gone")):
         response = await environment._fetch_live_env_recommendations("/secret/checkout", "src1")
 
     message = json.loads(response.body)["message"]
     assert response.status_code == 503
-    assert "OSError" in message
+    assert message == environment._UNAVAILABLE_MESSAGES[environment._AnalyzerUnavailable]
+    assert "failed to start" in message
     assert "/secret" not in message
 
 

@@ -141,7 +141,8 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
     const failed = i18n.global.t('views.devSpeedup.status.failedFallback')
     return wrapStatus(async () => {
       try {
-        const data = await ApiClient.get<DevSpeedupStatus>(`${getApiBase()}/dev-speedup/status?source_id=${encodeURIComponent(sourceId)}`)
+        const answer = await ApiClient.call('get', '/api/dev-speedup/status', { query: { source_id: sourceId } })
+        const data = answer as unknown as DevSpeedupStatus // the route answers without the documented envelope
         if (data.search_index.status === 'error') indexStatusError.value = data.search_index.error || failed
         else indexStatus.value = data
       } catch (err) {
@@ -163,7 +164,8 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
     indexBuild.value = { status: 'running' }
     const body = { root_path: '', source_id: sourceId, force_reindex: true }
     try {
-      const data = await ApiClient.post<IndexBuildAnswer>(`${getApiBase()}/code-search/index`, body, { timeout: ANALYSIS_TIMEOUT_MS })
+      const answer = await ApiClient.call('post', '/api/code-search/index', { body, timeout: ANALYSIS_TIMEOUT_MS })
+      const data = answer as unknown as IndexBuildAnswer
       indexBuild.value = { status: 'done', indexed: data.indexed_files, skipped: data.skipped_files ?? 0, failed: data.failed_files ?? 0 }
     } catch (err) {
       logger.error('Failed to build the index:', err)

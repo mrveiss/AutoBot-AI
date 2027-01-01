@@ -212,11 +212,28 @@ def _build_environment_result(analysis: dict, path: str, for_display: bool = Tru
 
 
 class _AnalyzerUnavailable(RuntimeError):
-    """The analyzer could not be made. The text names what was missing and holds no path: it goes to the caller."""
+    """The analyzer could not be made; the log names the cause, the caller gets the class's fixed text."""
+
+
+class _AnalyzerNotImportable(_AnalyzerUnavailable):
+    """The engine, or a module it needs, could not be imported."""
+
+
+_UNAVAILABLE_MESSAGES = {
+    _AnalyzerNotImportable: (
+        "Environment analysis is not available: its engine, or a module it needs, could not be imported. "
+        "An administrator can find the module's name in the backend log, repair the installation "
+        "and restart the backend."
+    ),
+    _AnalyzerUnavailable: (
+        "Environment analysis is not available: the analyzer failed to start. "
+        "An administrator can find the cause in the backend log."
+    ),
+}
 
 
 def _get_environment_analyzer():
-    """A new EnvironmentAnalyzer; raises ``_AnalyzerUnavailable`` naming what stopped it (#17629).
+    """A new EnvironmentAnalyzer; raises ``_AnalyzerUnavailable``, logging what stopped it (#17629).
 
     Imported at call time, so that a broken engine fails these two routes and not the whole router. A
     normal import: loaded by file path the module was not in ``sys.modules``, where its dataclasses look.
@@ -227,11 +244,8 @@ def _get_environment_analyzer():
         return EnvironmentAnalyzer()
     except Exception as e:
         logger.warning("EnvironmentAnalyzer not available: %s", e, exc_info=True)
-        if isinstance(e, ImportError) and e.name:
-            reason = f"the module '{e.name}' could not be imported"
-        else:
-            reason = f"it failed to start with {type(e).__name__}"
-        raise _AnalyzerUnavailable(f"Environment analysis is not available: {reason}. See the backend log.") from e
+        failure = _AnalyzerNotImportable if isinstance(e, ImportError) else _AnalyzerUnavailable
+        raise failure() from e
 
 
 def _build_error_response(message: str, status: str = "error") -> dict:
@@ -399,7 +413,7 @@ async def get_environment_analysis(
             analyzer, path, pattern_list, use_llm_filter, llm_model, filter_priority, source_id=source_id
         )
     except _AnalyzerUnavailable as e:
-        return JSONResponse(_build_error_response(str(e)), status_code=503)
+        return JSONResponse(_build_error_response(_UNAVAILABLE_MESSAGES[type(e)]), status_code=503)
     except Exception as e:
         logger.error("Environment analysis failed: %s", e, exc_info=True)
         return JSONResponse(_build_error_response("Environment analysis failed"))
@@ -471,7 +485,8 @@ async def _fetch_live_env_recommendations(path: str, source_id: str) -> JSONResp
             }
         )
     except _AnalyzerUnavailable as e:
-        return JSONResponse({"status": "error", "message": str(e), "recommendations": [], "total": 0}, status_code=503)
+        message = _UNAVAILABLE_MESSAGES[type(e)]
+        return JSONResponse({"status": "error", "message": message, "recommendations": [], "total": 0}, status_code=503)
     except Exception as e:
         logger.error("Failed to get env recommendations: %s", e, exc_info=True)
         return JSONResponse(

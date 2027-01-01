@@ -11,7 +11,10 @@ import i18n from '@/i18n'
 
 const get = vi.hoisted(() => vi.fn())
 const post = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/ApiClient', () => ({ default: { get, post } }))
+const readStatus = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({
+  default: { get, call: (method: string, path: string, init: unknown) => (method === 'post' ? post : readStatus)(path, init) },
+}))
 vi.mock('@/composables/analytics/useSourcesListEndpoint', () => ({
   useSourcesListEndpoint: () => ({
     sources: ref([{ id: 'src-1', name: 'My source' }]),
@@ -24,27 +27,23 @@ vi.mock('@/composables/analytics/useSourcesListEndpoint', () => ({
 import DevSpeedupView from '@/views/DevSpeedupView.vue'
 
 function answerWith(totalFiles: number, needsRebuild = false) {
-  get.mockImplementation(async (url: string) =>
-    url.includes('/dev-speedup/status')
-      ? {
-          status: 'operational',
-          capabilities: { npu_acceleration: false },
-          search_index: { total_files_indexed: totalFiles, languages: { python: totalFiles }, cache_keys: 0, needs_rebuild: needsRebuild },
-        }
-      : { templates: [], actions: [] },
-  )
+  get.mockResolvedValue({ templates: [], actions: [] })
+  readStatus.mockResolvedValue({
+    status: 'operational',
+    capabilities: { npu_acceleration: false },
+    search_index: { total_files_indexed: totalFiles, languages: { python: totalFiles }, cache_keys: 0, needs_rebuild: needsRebuild },
+  })
 }
 
 async function mountAndCheck() {
   const wrapper = mount(DevSpeedupView, { global: { plugins: [i18n], stubs: { Icon: true } } })
   await flushPromises()
-  const statusCalls = () => get.mock.calls.filter(([url]) => String(url).includes('/dev-speedup/status'))
-  expect(statusCalls()).toHaveLength(0)
+  expect(readStatus).not.toHaveBeenCalled()
   expect(wrapper.text()).toContain('Not checked yet.')
   await wrapper.find('.index-status select').setValue('src-1')
   await wrapper.find('.status-check').trigger('click')
   await flushPromises()
-  expect(statusCalls()).toHaveLength(1)
+  expect(readStatus).toHaveBeenCalledTimes(1)
   return wrapper
 }
 
@@ -52,6 +51,7 @@ describe('DevSpeedupView search index status', () => {
   beforeEach(() => {
     get.mockReset()
     post.mockReset()
+    readStatus.mockReset()
   })
 
   it('checks only when asked and shows what is indexed', async () => {
@@ -90,9 +90,8 @@ describe('DevSpeedupView search index status', () => {
     await flushPromises()
 
     expect(post).toHaveBeenCalledWith(
-      expect.stringContaining('/code-search/index'),
-      { root_path: '', source_id: 'src-1', force_reindex: true },
-      expect.anything(),
+      '/api/code-search/index',
+      expect.objectContaining({ body: { root_path: '', source_id: 'src-1', force_reindex: true } }),
     )
     expect(wrapper.text()).toContain('Files indexed: 3, skipped: 1, failed: 2.')
     expect(wrapper.find('.status-line').text()).toBe('Files indexed: 3')
@@ -102,14 +101,13 @@ describe('DevSpeedupView search index status', () => {
     answerWith(0)
     const wrapper = await mountAndCheck()
     post.mockRejectedValue(HttpError.withDetail(504, 'Gateway Timeout', 'timeout'))
-    const statusReads = () => get.mock.calls.filter(([url]) => String(url).includes('/dev-speedup/status')).length
 
     await wrapper.find('.index-build').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('.build-line').text()).toContain('may still be running')
     expect(wrapper.find('.index-build').exists()).toBe(false)
-    expect(statusReads()).toBe(1)
+    expect(readStatus).toHaveBeenCalledTimes(1)
 
     await wrapper.find('.status-check').trigger('click')
     await flushPromises()

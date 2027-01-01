@@ -9,7 +9,7 @@ A fresh interpreter, because pytest's own root handlers would turn ``basicConfig
 from __future__ import annotations
 
 import os
-import subprocess  # nosec B404 - runs this interpreter on a constant script
+import subprocess  # nosec B404  # runs this interpreter on a constant script
 import sys
 
 from autobot_shared.paths import infrastructure_dir
@@ -25,7 +25,7 @@ assert logging.getLogger().handlers == [], logging.getLogger().handlers
 def test_importing_the_phase_validator_adds_no_root_handler():
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
 
-    result = subprocess.run(  # nosec B603 - fixed argv, no shell
+    result = subprocess.run(  # nosec B603  # fixed argv, no shell
         [sys.executable, "-c", _PROBE, str(infrastructure_dir())], env=env, capture_output=True, text=True, timeout=120
     )
 

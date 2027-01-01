@@ -6,10 +6,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpError, RequestTimeoutError } from '@autobot/ui'
 
-const get = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/ApiClient', () => ({ default: { get } }))
+const call = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({ default: { call } }))
 
-import { useDevSpeedupAnalysis, type AnalysisKind, type AnalysisReport } from '@/composables/useDevSpeedupAnalysis'
+import { ANALYSIS_TIMEOUT_MS, useDevSpeedupAnalysis, type AnalysisKind, type AnalysisReport } from '@/composables/useDevSpeedupAnalysis'
 
 const files = { seen: 2, read: 2, not_read: 0, removed: 0, failed_to_index: 0, left_out_large: 0 }
 const block = { content_preview: 'x = 1', locations: [['a.py', 1], ['b.py', 9]], total_places: 25, capped: true, size_lines: 5 }
@@ -45,18 +45,18 @@ const ROUTES: [AnalysisKind, unknown, Partial<AnalysisReport>][] = [
 
 describe('useDevSpeedupAnalysis', () => {
   beforeEach(() => {
-    get.mockReset()
+    call.mockReset()
   })
 
   it.each(ROUTES)('requests /%s once for the folder and reports its answer', async (kind, results, report) => {
-    get.mockResolvedValue({ results: { files, ...(results as object) } })
+    call.mockResolvedValue({ results: { files, ...(results as object) } })
     const { state, run } = useDevSpeedupAnalysis()
 
     await run(kind, 'my folder')
 
-    expect(get).toHaveBeenCalledTimes(1)
-    expect(get.mock.calls[0][0]).toMatch(new RegExp(`/dev-speedup/${kind}\\?path=my%20folder$`))
-    expect(get.mock.calls[0][1]).toMatchObject({ maxRetries: 1 })
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(call.mock.calls[0].slice(0, 2)).toEqual(['get', `/api/dev-speedup/${kind}`])
+    expect(call.mock.calls[0][2]).toMatchObject({ query: { path: 'my folder' }, maxRetries: 1, timeout: ANALYSIS_TIMEOUT_MS })
     expect(state.value).toMatchObject({ status: 'done', report })
   })
 
@@ -66,7 +66,7 @@ describe('useDevSpeedupAnalysis', () => {
     [new HttpError(504, 'Gateway Timeout'), { status: 'timeout' }],
     [new RequestTimeoutError(1000), { status: 'timeout' }],
   ])('tells a refusal, a failure and a time limit apart (%#)', async (error, expected) => {
-    get.mockRejectedValue(error)
+    call.mockRejectedValue(error)
     const { state, run } = useDevSpeedupAnalysis()
 
     await run('patterns', 'src')
@@ -80,7 +80,7 @@ describe('useDevSpeedupAnalysis', () => {
     ['left_out_large', true],
     ['removed', false],
   ])('knows whether %s leaves the counts incomplete', async (field, incomplete) => {
-    get.mockResolvedValue({ results: { potential_dead_code: [], total_issues: 0, files: { ...files, [field]: 1 } } })
+    call.mockResolvedValue({ results: { potential_dead_code: [], total_issues: 0, files: { ...files, [field]: 1 } } })
     const { state, run } = useDevSpeedupAnalysis()
 
     await run('dead-code', 'src')
@@ -90,8 +90,8 @@ describe('useDevSpeedupAnalysis', () => {
 
   it('does not let a late answer of an older run replace the newer one', async () => {
     let answerOlder: (value: unknown) => void = () => {}
-    get.mockImplementationOnce(() => new Promise((resolve) => (answerOlder = resolve)))
-    get.mockResolvedValueOnce({ results: { potential_dead_code: [], total_issues: 0, files } })
+    call.mockImplementationOnce(() => new Promise((resolve) => (answerOlder = resolve)))
+    call.mockResolvedValueOnce({ results: { potential_dead_code: [], total_issues: 0, files } })
     const { state, run } = useDevSpeedupAnalysis()
 
     const older = run('patterns', 'src')
@@ -99,13 +99,13 @@ describe('useDevSpeedupAnalysis', () => {
     answerOlder({ results: { patterns: [{ pattern_type: 'p', occurrences: [['a.py', 1]], total_occurrences: 1, suggestion: 's' }] } })
     await older
 
-    expect(get.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(call.mock.calls[0][2].signal.aborted).toBe(true)
     expect(state.value).toMatchObject({ status: 'done', report: { total: 0 } })
   })
 
   it('stops waiting on cancel and ignores what comes after', async () => {
     let fail: (reason: unknown) => void = () => {}
-    get.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)))
+    call.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)))
     const { state, run, cancel } = useDevSpeedupAnalysis()
 
     const running = run('quality', 'src')
@@ -114,7 +114,7 @@ describe('useDevSpeedupAnalysis', () => {
     fail(new DOMException('aborted', 'AbortError'))
     await running
 
-    expect(get.mock.calls[0][1].signal.aborted).toBe(true)
+    expect(call.mock.calls[0][2].signal.aborted).toBe(true)
     expect(state.value.status).toBe('cancelled')
   })
 })

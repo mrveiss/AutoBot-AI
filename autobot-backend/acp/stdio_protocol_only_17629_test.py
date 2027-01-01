@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess  # nosec B404 - runs this interpreter on a constant module
+import subprocess  # nosec B404  # runs this interpreter on a constant module
 import sys
 
 _REQUESTS = [
@@ -22,7 +22,7 @@ _REQUESTS = [
 def test_stdout_holds_protocol_lines_only():
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
 
-    result = subprocess.run(  # nosec B603 - fixed argv, no shell
+    result = subprocess.run(  # nosec B603  # fixed argv, no shell
         [sys.executable, "-m", "acp"],
         input="".join(json.dumps(request) + "\n" for request in _REQUESTS),
         env=env,

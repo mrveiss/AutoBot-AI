@@ -6,8 +6,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpError } from '@autobot/ui'
 
-const get = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/ApiClient', () => ({ default: { get } }))
+const call = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({ default: { call } }))
 
 import { useDevSpeedup } from '@/composables/useDevSpeedup'
 
@@ -15,22 +15,22 @@ const answer = { status: 'operational', capabilities: { npu_acceleration: false 
 
 describe('useDevSpeedup fetchStatus', () => {
   beforeEach(() => {
-    get.mockReset()
+    call.mockReset()
   })
 
   it('requests the status of the given source', async () => {
-    get.mockResolvedValue(answer)
+    call.mockResolvedValue(answer)
     const { fetchStatus, indexStatus, indexStatusError } = useDevSpeedup()
 
     await fetchStatus('src a')
 
-    expect(get).toHaveBeenCalledWith(expect.stringMatching(/\/dev-speedup\/status\?source_id=src%20a$/))
+    expect(call).toHaveBeenCalledWith('get', '/api/dev-speedup/status', { query: { source_id: 'src a' } })
     expect(indexStatus.value).toEqual(answer)
     expect(indexStatusError.value).toBeNull()
   })
 
   it('shows the server reason of a refused request, not the HTTP error text', async () => {
-    get.mockRejectedValue(HttpError.withDetail(404, 'Not Found', 'Source not found'))
+    call.mockRejectedValue(HttpError.withDetail(404, 'Not Found', 'Source not found'))
     const { fetchStatus, indexStatus, indexStatusError } = useDevSpeedup()
 
     await fetchStatus('gone')
@@ -40,7 +40,7 @@ describe('useDevSpeedup fetchStatus', () => {
   })
 
   it('treats an index read error answered with 200 as a failure', async () => {
-    get.mockResolvedValue({ ...answer, search_index: { status: 'error', error: 'Failed to retrieve index status' } })
+    call.mockResolvedValue({ ...answer, search_index: { status: 'error', error: 'Failed to retrieve index status' } })
     const { fetchStatus, indexStatus, indexStatusError } = useDevSpeedup()
 
     await fetchStatus('src')

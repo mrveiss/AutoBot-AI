@@ -35,6 +35,10 @@ class CodeIndexStale(CodeIndexError):
     """The source has no index in the current form; only an index run can change that."""
 
 
+class CodeNotIndexed(CodeIndexStale):
+    """The source was never indexed."""
+
+
 INDEX_TO_BE_REBUILT = "The code index has to be built again"
 NOT_INDEXED = "The code of this source has not been indexed"
 
