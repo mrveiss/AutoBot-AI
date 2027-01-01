@@ -8159,7 +8159,7 @@ class TestBatch83CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_codebase_stats)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve stats extraction logic
         self.assertIn("numeric_fields", source)
         self.assertIn("stats_metadata", source)
@@ -8343,7 +8343,7 @@ class TestBatch84CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_codebase_problems)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve Redis fallback
         self.assertIn("get_redis_connection()", source)
         # Should preserve severity sorting logic
@@ -8396,7 +8396,7 @@ class TestBatch84CodebaseAnalyticsMigrations(unittest.TestCase):
 
         source = inspect.getsource(get_code_declarations)
         # Should preserve ChromaDB collection access
-        self.assertIn("get_code_collection()", source)
+        self.assertIn("get_code_collection", source)
         # Should preserve type counting logic
         self.assertIn("functions = sum", source)
         self.assertIn("classes = sum", source)

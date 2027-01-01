@@ -210,7 +210,7 @@ class TestProblemScanIsPaged:
         ]
         collection = PagedCollection([(f"p{i}", m, "") for i, m in enumerate(metas)], is_async=True)
 
-        async def fake_get_collection():
+        async def fake_get_collection(*_):
             return collection
 
         with patch("api.codebase_analytics.storage.get_code_collection_async", new=fake_get_collection):
@@ -255,7 +255,7 @@ class TestPerSourceStatsLookup:
             stats_by_id={"codebase_stats_abc123": {"total_files": 42, "total_lines": 1234}},
         )
 
-        async def fake_get_collection():
+        async def fake_get_collection(*_):
             return collection
 
         with patch(
@@ -280,7 +280,7 @@ class TestPerSourceStatsLookup:
             stats_by_id={"codebase_stats": {"total_files": 7, "total_lines": 200}},
         )
 
-        async def fake_get_collection():
+        async def fake_get_collection(*_):
             return collection
 
         with patch(
