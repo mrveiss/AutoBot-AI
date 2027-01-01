@@ -1,0 +1,112 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""``GET /api/system/prompt_reload`` reloads what the program uses, and says when it did not (#24380)."""
+
+import asyncio
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+from jinja2 import Environment, FileSystemLoader
+
+import prompt_manager as prompt_module
+import prompt_reload
+from api.system import reload_prompts
+from autobot_shared.eventually import eventually
+from tests.helpers._fake_pubsub_redis import FakeRedis
+
+
+@pytest.fixture
+def prompts(tmp_path, monkeypatch):
+    """A real PromptManager over a temporary directory, with its Redis copy left out."""
+    (tmp_path / "greeting.md").write_text("old text", encoding="utf-8")
+    manager = prompt_module.PromptManager.__new__(prompt_module.PromptManager)
+    manager.prompts_dir = tmp_path
+    manager.prompts, manager.templates, manager.yaml_sections = {}, {}, {}
+    manager.jinja_env = Environment(loader=FileSystemLoader(str(tmp_path)), autoescape=True)
+    manager._save_to_redis_cache = lambda *_args: None
+    manager._update_prompt_change_cache = lambda: None
+    manager._load_prompt_file(tmp_path / "greeting.md")
+    monkeypatch.setattr(prompt_module, "get_prompt_manager", lambda: manager)
+    return manager
+
+
+@pytest.fixture
+def redis(monkeypatch):
+    shared = FakeRedis()
+    monkeypatch.setattr(prompt_reload, "get_async_redis_client", AsyncMock(return_value=shared))
+    return shared
+
+
+@pytest.fixture
+async def listener(redis):
+    task = asyncio.create_task(prompt_reload.serve_reload_requests())
+    await eventually(lambda: redis.listeners(prompt_reload.RELOAD_CHANNEL) == 1, watch=task)
+    yield task
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+def _edit(manager, text, name="greeting.md"):
+    (manager.prompts_dir / name).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_changed_prompt_file_is_served_after_the_call(prompts, listener):
+    _edit(prompts, "new text")
+    assert prompts.get("greeting") == "old text"
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer["status"] == "success"
+    assert prompts.get("greeting") == "new text"
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_does_not_load_is_answered_as_a_failure_and_changes_nothing(prompts, listener):
+    _edit(prompts, "new text")
+    _edit(prompts, "{% if %}", name="broken.md")
+
+    answer = await reload_prompts(admin_check=True)
+
+    body = json.loads(answer.body)
+    assert answer.status_code == 500 and body["status"] == "error"
+    assert "TemplateSyntaxError" not in body["message"] and "Expected an expression" not in body["message"]
+    assert prompts.get("greeting") == "old text"
+
+
+@pytest.mark.asyncio
+async def test_without_a_listener_the_other_workers_are_not_claimed(prompts, redis):
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer.status_code == 503 and json.loads(answer.body)["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_a_second_worker_that_fails_to_reload_fails_the_call(prompts, listener, redis):
+    other = redis.pubsub()
+    await other.subscribe(prompt_reload.RELOAD_CHANNEL)
+
+    async def _refuse():
+        async for message in other.listen():
+            request_id = json.loads(message["data"])["request_id"]
+            await redis.publish(prompt_reload.ACK_PREFIX + request_id, json.dumps({"ok": False}))
+
+    refusing = asyncio.create_task(_refuse())
+    try:
+        answer = await reload_prompts(admin_check=True)
+    finally:
+        refusing.cancel()
+
+    assert answer.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_a_worker_reloads_when_another_one_asks(prompts, listener, redis):
+    _edit(prompts, "new text")
+
+    await redis.publish(prompt_reload.RELOAD_CHANNEL, json.dumps({"origin": "worker-b", "request_id": "r1"}))
+
+    await eventually(lambda: prompts.get("greeting") == "new text", watch=listener)

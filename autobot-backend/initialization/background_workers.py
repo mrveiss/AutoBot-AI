@@ -119,6 +119,9 @@ async def start_background_workers(app: FastAPI) -> None:
     await start_doc_sync_queue_worker(app)
     await start_vector_reconciler(app)
     await start_telegram_poller(app)
+    from prompt_reload import start_prompt_reload_listener
+
+    start_prompt_reload_listener(app)  # #24380: every worker reloads when any one is asked to
     await start_schedule_reconciler(app)
     from services.approval_expiry_scheduler import start_approval_expiry_scheduler
 

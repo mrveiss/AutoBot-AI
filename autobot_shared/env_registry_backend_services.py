@@ -405,6 +405,21 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS",
+        type=float,
+        default=10.0,
+        description=(
+            "How long a prompt reload waits for the other backend workers to confirm they reloaded, "
+            "and how long a lost reload listener waits before it subscribes again (prompt_reload.py, "
+            "#24380). A worker that does not answer in time makes the reload answer as a failure. "
+            "Must be positive and finite."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_UPLOAD_DIR",
         type=str,
         default="",

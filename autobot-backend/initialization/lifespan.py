@@ -2119,7 +2119,7 @@ async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:
     await shutdown_steps.shutdown_agent_runtime(app, report)
     await shutdown_steps.dispose_skills_engine(report)
     await shutdown_steps.stop_log_forwarder(report)
-    await shutdown_steps.stop_redis_dependent_loops(report)
+    await shutdown_steps.stop_redis_dependent_loops(app, report)
 
 
 async def _release_shared_resources(app: FastAPI, report: _ShutdownReport) -> None:

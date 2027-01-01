@@ -980,6 +980,21 @@ loads prompt templates from the `resources/prompts/` directory.
 - Prompts are cached in Redis DB 2 (prompts database) with 24h TTL
 - Change detection uses MD5 hashes of file content
 
+### Reloading
+
+`GET /api/system/prompt_reload` (administrators) re-reads the prompt files in the running backend, so an edit
+is used without a restart (`prompt_reload.py`). Each worker process holds its own copy, so the worker that
+gets the request reloads and then asks the others over Redis.
+
+| Answer | Meaning |
+|---|---|
+| 200, `status: success` | Every listening worker reloaded |
+| 500, `status: error` | A prompt file did not load; the previous prompts stay in use (the log names the file) |
+| 503, `status: error` | Reloaded in the answering worker, not confirmed in the others; restart the backend |
+
+Only backend web workers listen. Another process that loaded prompts (a task worker, for example) keeps its
+copy until it restarts. The wait is `AUTOBOT_PROMPT_RELOAD_ACK_TIMEOUT_SECONDS` (default 10).
+
 ### Usage
 
 ```python
