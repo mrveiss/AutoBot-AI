@@ -122,6 +122,14 @@ async def _unmark(metadata: dict, user: dict, **request) -> tuple:
     return result["updated_count"], result["errors"]
 
 
+@pytest.fixture(autouse=True)
+def delete_route_gate(monkeypatch):
+    """The delete route's gate, refusing; ``chat_knowledge_ownership_17722_test`` runs the real one in each mode."""
+    gate = AsyncMock(side_effect=HTTPException(status_code=403, detail="no"))
+    monkeypatch.setattr("api.chat_knowledge_session_facts.validate_session_owner", gate)
+    return gate
+
+
 REFUSED = ["Fact f1 cannot be changed by this account"]
 MISSING = ["Fact f1 not found"]
 
@@ -171,3 +179,17 @@ async def test_what_a_chat_stores_can_be_marked_by_the_chat_s_owner():
         metadata = ChatKnowledgeManager._build_chat_kb_metadata(None, {"title": "t"}, SESSION, context)
         assert metadata.get("owner_id") == filed_for
         assert await _unmark(metadata, ALICE) == (1, None)
+
+
+@pytest.mark.asyncio
+async def test_a_gate_that_cannot_answer_is_an_error_and_marks_nothing(delete_route_gate):
+    """#24251: "could not tell" is not "may not", and it is never "may"."""
+    delete_route_gate.side_effect = HTTPException(status_code=500, detail="down")
+    kb = _KB({"f1": _ownerless()})
+    body = MarkFactsPreservedRequest(fact_ids=["f1"], preserve=False)
+
+    with pytest.raises(HTTPException) as refused:
+        await preserve_session_facts(SESSION, _request(kb, reason="shared_access"), body, BOB)
+
+    assert refused.value.status_code == 500
+    kb.update_fact.assert_not_awaited()

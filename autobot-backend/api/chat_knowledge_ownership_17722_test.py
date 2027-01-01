@@ -26,6 +26,7 @@ from knowledge.ownership import KnowledgeOwnership
 from knowledge_base import KnowledgeBase
 from security.session_company import require_session_company
 from security.session_ownership import SessionOwnershipValidator
+from services.feature_flags import EnforcementMode
 
 PREFIX = "/api/chat-knowledge"
 ALICE, BOB = "alices-chat", "bobs-chat"
@@ -408,3 +409,52 @@ def test_creating_a_context_keeps_the_status_of_a_refusal(world, monkeypatch, st
     monkeypatch.setattr("api.chat_knowledge.context_owner_id", refused)
 
     assert _create(world, ALICE).status_code == status
+
+
+def _ownerless_entry(world) -> AsyncMock:
+    """One entry of ALICE's chat with no recorded owner that everyone may read; returns the write it would get."""
+    metadata = {"source_session_id": ALICE, "source_type": "chat", "visibility": "system"}
+    fact = {"fact_id": "f", "content": "a note", "metadata": metadata}
+    knowledge_base = world.app.state.knowledge_base
+    knowledge_base._get_facts_by_ids = AsyncMock(return_value=[fact])
+    knowledge_base.get_fact = MagicMock(return_value=fact)
+    knowledge_base.get_session_for_fact = AsyncMock(return_value=ALICE)
+    knowledge_base.update_fact = AsyncMock(return_value={"status": "success"})
+    return knowledge_base.update_fact
+
+
+def _enforcement(monkeypatch, mode: EnforcementMode) -> None:
+    """The delete route's gate is the real one; only its stores answer from here."""
+    flags = SimpleNamespace(
+        get_enforcement_mode=AsyncMock(return_value=mode), get_endpoint_enforcement=AsyncMock(return_value=None)
+    )
+    redis = SimpleNamespace(get=AsyncMock(return_value=b"alice"))
+    auth = SimpleNamespace(enable_auth=True, security_layer=MagicMock())
+    monkeypatch.setattr("services.feature_flags.get_feature_flags", AsyncMock(return_value=flags))
+    monkeypatch.setattr("services.access_control_metrics.get_metrics_service", AsyncMock(return_value=None))
+    monkeypatch.setattr("autobot_shared.redis_client.get_redis_client", AsyncMock(return_value=redis))
+    monkeypatch.setattr("security.session_ownership.get_auth_middleware", lambda: auth)
+
+
+@pytest.mark.parametrize(
+    "caller, mode, marked",
+    [
+        ("alice", EnforcementMode.DISABLED, 1),
+        ("alice", EnforcementMode.LOG_ONLY, 1),
+        ("alice", EnforcementMode.ENFORCED, 1),
+        ("bob", EnforcementMode.DISABLED, 1),
+        ("bob", EnforcementMode.LOG_ONLY, 0),
+        ("bob", EnforcementMode.ENFORCED, 0),
+    ],
+)
+def test_who_may_delete_the_chat_may_mark_its_ownerless_entries(world, monkeypatch, caller, mode, marked):
+    """#24251: a shared person may delete the chat only while ownership enforcement is off, and marks only then."""
+    world.shares.add((ALICE, "bob"))
+    _enforcement(monkeypatch, mode)
+    write = _ownerless_entry(world)
+    world.sign_in(caller)
+
+    answer = _send(world, ("post", "/chat/sessions/{session_id}/facts/preserve"), ALICE)
+
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["updated_count"], write.await_count) == (marked, marked)

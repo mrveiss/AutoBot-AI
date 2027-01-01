@@ -11,10 +11,11 @@ caller's knowledge visibility.
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Dict, Iterable, List
+from typing import Dict, Iterable, List, Set
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from api.chat_session_sharing import validate_session_owner
 from api.schemas_knowledge import MarkFactsPreservedRequest, PreserveSessionFactsResponse, SessionFactsResponse
 from api.user_management.dependencies import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -159,30 +160,53 @@ def _count_preserve_results(results: list, session_id: str) -> tuple[int, int, l
     return updated_count, failed_count, errors
 
 
-def _may_mark(metadata: Dict, session_id: str, current_user, chat_access: Dict) -> bool:
+async def _may_delete_chat(session_id: str, request: Request) -> bool:
+    """Whether the delete route would let this caller delete the chat; the router's check alone does not say so.
+
+    Its ``owner_match`` is enough. Anyone else it let in (a person the chat is shared with) is asked the delete
+    route's own question, whose answer depends on the enforcement mode.
+    """
+    access = getattr(request.state, "chat_access", {})
+    if access.get("chat_id") == session_id and access.get("reason") == "owner_match":
+        return True
+    try:
+        await validate_session_owner(session_id, request)
+    except HTTPException as refused:
+        if refused.status_code not in (403, 404):
+            raise
+        return False
+    return True
+
+
+def _ownerless_of_chat(metadata: Dict, session_id: str) -> bool:
+    """An entry this chat created that has no recorded owner."""
+    owned = metadata.get("owner_id") or metadata.get("user_id")
+    return not owned and metadata.get("source_session_id") == session_id
+
+
+async def _markable(loaded: List[Dict], session_id: str, current_user, request: Request) -> Set[str]:
     """A mark follows the same permission as the entry (``can_write_fact``).
 
-    An entry with no recorded owner that this chat created may also be marked by the chat's owner, not by a person
-    the chat is only shared with.
+    The chat's ownerless entries may also be marked by whoever may delete the chat.
     """
-    if can_write_fact(metadata, current_user):
-        return True
-    if metadata.get("owner_id") or metadata.get("user_id") or metadata.get("source_session_id") != session_id:
-        return False
-    return chat_access.get("chat_id") == session_id and chat_access.get("reason") == "owner_match"
+    writable = {fact["id"] for fact in loaded if can_write_fact(fact["metadata"], current_user)}
+    ownerless = {fact["id"] for fact in loaded if _ownerless_of_chat(fact["metadata"], session_id)} - writable
+    if ownerless and await _may_delete_chat(session_id, request):
+        return writable | ownerless
+    return writable
 
 
-async def _mark_refusals(knowledge_base, session_id: str, body, current_user, chat_access: Dict) -> Dict[str, str]:
+async def _mark_refusals(knowledge_base, session_id: str, body, current_user, request: Request) -> Dict[str, str]:
     """Why each requested fact is not marked; one the caller may neither read nor mark answers as a missing one."""
     loaded = await _load_facts(knowledge_base, body.fact_ids)
     known = {fact["id"] for fact in await filter_for_caller(loaded, knowledge_base, current_user)}
-    allowed = {f["id"] for f in loaded if _may_mark(f["metadata"], session_id, current_user, chat_access)}
+    allowed = await _markable(loaded, session_id, current_user, request)
     return {fid: "not_allowed" if fid in known else "not_found" for fid in body.fact_ids if fid not in allowed}
 
 
-async def _mark_facts(knowledge_base, session_id: str, body, current_user, chat_access: Dict) -> list:
+async def _mark_facts(knowledge_base, session_id: str, body, current_user, request: Request) -> list:
     """Mark the requested facts the caller may mark, and answer each of the others with its reason."""
-    refusals = await _mark_refusals(knowledge_base, session_id, body, current_user, chat_access)
+    refusals = await _mark_refusals(knowledge_base, session_id, body, current_user, request)
     preserve_time = datetime.now(tz=timezone.utc).isoformat()
     semaphore = asyncio.Semaphore(20)
     marked = await asyncio.gather(
@@ -229,8 +253,7 @@ async def preserve_session_facts(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
-        chat_access = getattr(request.state, "chat_access", {})
-        results = await _mark_facts(knowledge_base, session_id, body, current_user, chat_access)
+        results = await _mark_facts(knowledge_base, session_id, body, current_user, request)
         updated_count, failed_count, errors = _count_preserve_results(results, session_id)
 
         return {

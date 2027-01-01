@@ -230,7 +230,7 @@ describe('delete with the knowledge-fact preview', () => {
   })
 
   it('does not delete while an unticked fact stays marked (#24251)', async () => {
-    h.controller.getSessionFacts.mockResolvedValueOnce({ facts: [{ id: 'old', preserve: true }] })
+    h.controller.getSessionFacts.mockResolvedValue({ facts: [{ id: 'old', preserve: true }] })
     h.controller.preserveSessionFacts.mockResolvedValueOnce({ updated_count: 0 })
     const api = setup()
     await api.deleteSession('b')
@@ -254,6 +254,60 @@ describe('delete with the knowledge-fact preview', () => {
     await api.handleDeleteConfirm('delete', undefined, ['f1'])
     expect(h.controller.preserveSessionFacts.mock.calls).toEqual([['b', ['f1'], true]]) // f2 carries no mark
     expect(h.controller.deleteChatSession).toHaveBeenCalled()
+  })
+
+  const refusal = (updated: number, error: string) => ({ updated_count: updated, failed_count: 1, errors: [error] })
+
+  it('deletes once a fact that was deleted elsewhere is unticked (#24251)', async () => {
+    const api = setup()
+    await api.deleteSession('b')
+    h.controller.getSessionFacts.mockResolvedValue({ facts: [{ id: 'f1' }] }) // f2 is gone
+    h.controller.preserveSessionFacts.mockResolvedValue(refusal(0, 'Fact f2 not found'))
+    await api.handleDeleteConfirm('delete', undefined, ['f2'])
+    expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+
+    h.controller.preserveSessionFacts.mockClear()
+    await api.handleDeleteConfirm('delete', undefined, [])
+    expect(h.controller.preserveSessionFacts).not.toHaveBeenCalled()
+    expect(h.controller.deleteChatSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('deletes when a kept fact that was deleted elsewhere is unticked (#24251)', async () => {
+    h.controller.getSessionFacts.mockResolvedValueOnce({ facts: [{ id: 'old', preserve: true }] })
+    const api = setup()
+    await api.deleteSession('b')
+    h.controller.getSessionFacts.mockResolvedValue({ facts: [] })
+    h.controller.preserveSessionFacts.mockResolvedValueOnce(refusal(0, 'Fact old not found'))
+    await api.handleDeleteConfirm('delete', undefined, [])
+    expect(h.controller.preserveSessionFacts.mock.calls).toEqual([['b', ['old'], false]])
+    expect(h.controller.deleteChatSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed re-read does not lock the dialog, and a fact that is marked is still released (#24251)', async () => {
+    const api = setup()
+    await api.deleteSession('b')
+    // f1 is marked, f2 is refused, and the read that would tell them apart fails.
+    h.controller.preserveSessionFacts.mockResolvedValueOnce(refusal(1, 'Fact f2 cannot be changed by this account'))
+    h.controller.getSessionFacts.mockRejectedValueOnce(new Error('kb down'))
+    await api.handleDeleteConfirm('delete', undefined, ['f1', 'f2'])
+    expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+
+    h.controller.preserveSessionFacts.mockClear()
+    h.controller.preserveSessionFacts.mockResolvedValueOnce(refusal(1, 'Fact f2 cannot be changed by this account'))
+    await api.handleDeleteConfirm('delete', undefined, [])
+    expect(h.controller.preserveSessionFacts.mock.calls).toEqual([['b', ['f1', 'f2'], false]])
+    expect(h.controller.deleteChatSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not delete when a refused release cannot be checked (#24251)', async () => {
+    h.controller.getSessionFacts.mockResolvedValueOnce({ facts: [{ id: 'old', preserve: true }] })
+    const api = setup()
+    await api.deleteSession('b')
+    h.controller.getSessionFacts.mockRejectedValueOnce(new Error('kb down'))
+    h.controller.preserveSessionFacts.mockResolvedValueOnce(refusal(0, 'Fact old not found'))
+    await api.handleDeleteConfirm('delete', undefined, [])
+    expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+    expect(api.showDeleteDialog.value).toBe(true)
   })
 
   it('asks for no mark on a ticked fact that is kept already (#24251)', async () => {

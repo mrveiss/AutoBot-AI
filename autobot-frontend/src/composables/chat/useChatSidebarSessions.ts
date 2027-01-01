@@ -223,10 +223,16 @@ export function useChatSidebarSessions() {
     return confirmed
   }
 
-  /** After a partly failed request: a fact that carries no mark needs no release when it is unticked. */
-  async function forgetUnmarked(sessionId: string): Promise<void> {
+  /** The ids of the chat's facts that are stored as kept right now. */
+  async function keptNow(sessionId: string): Promise<Set<string>> {
     const stored = await controller.getSessionFacts(sessionId)
-    for (const fact of stored?.facts ?? []) if (!isKept(fact)) askedToKeep.delete(fact.id)
+    return new Set((stored?.facts ?? []).filter(isKept).map((f) => f.id))
+  }
+
+  /** After a partly failed request: only a fact that is stored as kept needs a release when it is unticked. */
+  async function forgetUnmarked(sessionId: string): Promise<void> {
+    const kept = await keptNow(sessionId)
+    for (const id of [...askedToKeep]) if (!kept.has(id)) askedToKeep.delete(id)
   }
 
   async function requestMarks(sessionId: string, factIds: string[]) {
@@ -242,7 +248,8 @@ export function useChatSidebarSessions() {
 
   /**
    * #24251: only the facts ticked now are kept. One marked before (already, or by a refused confirm)
-   * and no longer ticked is unmarked first; if that fails, this throws and the chat is not deleted.
+   * and no longer ticked is unmarked first. When a release is refused, the stored facts decide: one that is still
+   * kept throws and the chat is not deleted; one that carries no mark, or is gone, needed no release.
    */
   async function releaseUntickedFacts(sessionId: string, ticked: string[]): Promise<void> {
     const marked = (deleteKBFacts.value ?? []).filter(
@@ -251,8 +258,10 @@ export function useChatSidebarSessions() {
     for (const batch of batches(marked)) {
       const ids = batch.map((f) => f.id)
       const result = await controller.preserveSessionFacts(sessionId, ids, false)
-      if ((result.updated_count ?? 0) < ids.length)
-        throw new Error('Some unticked facts are still marked as kept')
+      if ((result.updated_count ?? 0) < ids.length) {
+        const kept = await keptNow(sessionId)
+        if (ids.some((id) => kept.has(id))) throw new Error('Some unticked facts are still marked as kept')
+      }
       for (const fact of batch) Object.assign(fact, { important: false, preserve: false })
       for (const id of ids) askedToKeep.delete(id)
     }
