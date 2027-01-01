@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, status
 
@@ -55,6 +54,7 @@ from api.ws_security import authenticate_ws_admin
 from api.ws_security import validate_ws_origin as _validate_ws_origin
 from auth_middleware import check_admin_permission
 from autobot_shared.client_disconnect import is_client_disconnect, log_client_disconnect
+from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.websocket_subprotocol import accept_websocket
 from services.docker_task_workspace import (
@@ -69,7 +69,7 @@ router = APIRouter(prefix="/workspace", tags=["task-workspace"])
 # client. Without this, a runaway command (e.g. `cat /dev/urandom`, `yes`) streams
 # unbounded data through the WebSocket, exhausting backend memory/bandwidth. The
 # cap is generous for interactive use and env-overridable.
-_WS_OUTPUT_CAP_BYTES: int = int(os.environ.get("AUTOBOT_WORKSPACE_WS_OUTPUT_CAP_MB", "25")) * 1024 * 1024
+_WS_OUTPUT_CAP_BYTES: int = env_int("AUTOBOT_WORKSPACE_WS_OUTPUT_CAP_MB", 25) * 1024 * 1024
 
 
 # ---------------------------------------------------------------------------
