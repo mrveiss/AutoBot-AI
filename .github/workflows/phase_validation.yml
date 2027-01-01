@@ -275,6 +275,8 @@ jobs:
 
     - name: Comment Phase Status on PR
       if: inputs.pr_number != '' && always()
+      # #13825: the comment is a convenience; a token that may not write must not redden the job.
+      continue-on-error: true
       uses: actions/github-script@v9
       env:
         PR_NUMBER: ${{ inputs.pr_number }}
@@ -307,7 +309,7 @@ jobs:
               comment += `- ${rec.title}: ${rec.action}\n`;
             }
 
-            github.rest.issues.createComment({
+            await github.rest.issues.createComment({
               issue_number: Number(process.env.PR_NUMBER),
               owner: context.repo.owner,
               repo: context.repo.repo,

@@ -437,3 +437,67 @@ def test_the_caller_uses_the_action(rel: str) -> None:
     assert len(steps) == 1, f"{rel}: {len(steps)} steps use the action"
     assert steps[0].get("continue-on-error") is True
     assert steps[0]["with"]["marker"].startswith("<!--")
+
+
+# ---- a comment that cannot be posted never decides a job (#13825) ------------------------------
+
+_POSTS_A_COMMENT = re.compile(r"\bcreateComment\(")
+_AWAITED_POST = re.compile(r"\bawait\s+github\.rest\.issues\.createComment\(")
+# The number the comment goes to is a pull request's; `issue_number: open.number` is an issue's.
+_ON_A_PULL_REQUEST = re.compile(r"issue_number:[^\n]*(PR_NUMBER|\bpr\.|pull_request|context\.issue)")
+
+
+def _fragile_pr_comment_steps(text: str) -> list[str]:
+    """Names of `github-script` steps whose pull-request comment can fail the job."""
+    document = yaml.safe_load(text) or {}
+    found = []
+    for job in document.get("jobs", {}).values():
+        for step in job.get("steps", []):
+            script = (step.get("with") or {}).get("script", "")
+            if not _ON_A_PULL_REQUEST.search(script):
+                continue
+            awaited = len(_AWAITED_POST.findall(script)) == len(_POSTS_A_COMMENT.findall(script))
+            guarded = step.get("continue-on-error") is True or "catch" in script
+            if not (awaited and guarded):
+                found.append(step.get("name", "?"))
+    return found
+
+
+def _commenting_step(call: str, extra: str = "") -> str:
+    return (
+        "jobs:\n  j:\n    steps:\n      - name: post\n"
+        f"{extra}"
+        "        with:\n          script: |\n"
+        f"            {call}{{issue_number: Number(process.env.PR_NUMBER)}});\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "text", "expected"),
+    [
+        ("bare", _commenting_step("await github.rest.issues.createComment("), ["post"]),
+        (
+            "not awaited",
+            _commenting_step("github.rest.issues.createComment(", "        continue-on-error: true\n"),
+            ["post"],
+        ),
+        (
+            "awaited and advisory",
+            _commenting_step("await github.rest.issues.createComment(", "        continue-on-error: true\n"),
+            [],
+        ),
+    ],
+)
+def test_the_matcher_finds_a_comment_that_can_fail_the_job(label, text, expected) -> None:
+    assert _fragile_pr_comment_steps(text) == expected, label
+
+
+def test_no_pull_request_comment_step_can_fail_its_job() -> None:
+    root = repo_root()
+    found = {
+        rel: steps
+        for rel in REACH.examined(root)
+        if rel.startswith(".github/workflows/")
+        if (steps := _fragile_pr_comment_steps((root / rel).read_text(encoding="utf-8")))
+    }
+    assert found == {}, f"#13825: a fork PR's token cannot comment, and these steps would redden: {found}"
