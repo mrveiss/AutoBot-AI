@@ -71,6 +71,18 @@ async def _get_file_analysis(
     return None
 
 
+def _counting_from(start_idx: int, progress_callback):
+    """``progress_callback`` counting over all files, so two files of one size are not one unchanged report."""
+    if progress_callback is None:
+        return None
+
+    async def _report(operation: str, current: int, total: int, current_file: str) -> None:
+        done, known = start_idx + current, start_idx + total
+        await progress_callback(operation=operation, current=done, total=known, current_file=current_file)
+
+    return _report
+
+
 async def _process_file_problems(
     file_analysis: Dict,
     relative_path: str,
@@ -78,11 +90,9 @@ async def _process_file_problems(
     immediate_store_collection,
     file_category: str = FILE_CATEGORY_CODE,
     source_id: str | None = None,
+    progress_callback=None,
 ) -> None:
-    """Process problems from file analysis and store to ChromaDB.
-
-    Issue #315: extracted to reduce nesting depth in scan_codebase.
-    """
+    """Process problems from file analysis and store to ChromaDB (#315)."""
     file_problems = file_analysis.get("problems", [])
     if not file_problems:
         return
@@ -100,6 +110,7 @@ async def _process_file_problems(
         file_problems,
         start_idx,
         source_id=source_id,
+        progress_callback=_counting_from(start_idx, progress_callback),
     )
 
 
@@ -112,6 +123,7 @@ async def _process_single_file(
     run_in_thread_fn,
     redis_client=None,
     source_id: str | None = None,
+    progress_callback=None,
 ) -> Tuple[bool, bool]:
     """Process one file: check, analyse, aggregate, and store.
 
@@ -148,6 +160,7 @@ async def _process_single_file(
         immediate_store_collection,
         file_category,
         source_id=source_id,
+        progress_callback=progress_callback,
     )
 
     if current_hash and redis_client:
@@ -195,6 +208,7 @@ async def _iterate_files_sequential(
             run_in_thread_fn,
             redis_client,
             source_id=source_id,
+            progress_callback=progress_callback,
         )
         if skipped:
             files_skipped += 1
@@ -256,7 +270,8 @@ async def _iterate_and_process_files_parallel(
             current_file="Aggregating analysis results...",
         )
 
-    analysis_results = _aggregate_all_results(all_results)
+    # #18055: off the event loop; it reads only the finished per-file results.
+    analysis_results = await asyncio.to_thread(_aggregate_all_results, all_results)
 
     if immediate_store_collection and analysis_results["all_problems"]:
         # #18055: pass the callback so each chunk ticks the subprocess

@@ -44,6 +44,9 @@ class _ModelManager:
 
     selected_device = "NPU"
 
+    def device_of(self, _model_name: str) -> str:
+        return self.selected_device
+
     def generate_embedding(self, text: str, _model_name: str) -> list[float]:
         if text == "broken":
             raise RuntimeError("no such model")

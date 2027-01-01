@@ -75,7 +75,7 @@ def _resolve_strategy_name(config: TierConfig) -> str:
     import os
 
     # Env-var override takes precedence (useful in tests / deployment)
-    env_val = os.environ.get("AUTOBOT_LLM_ROUTING_STRATEGY", "").strip().lower()
+    env_val = os.environ.get("AUTOBOT_LLM_ROUTING_STRATEGY", "").strip().lower()  # ssot-config-exempt: unset
     if env_val:
         return env_val
 

@@ -17,6 +17,7 @@ import threading
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 
 from .adapters.transport_base import BaseChannelAdapter
 from .config import GatewayConfig
@@ -414,25 +415,18 @@ class Gateway:
         }
 
 
-# Singleton instance getter
-_gateway_instance: Gateway | None = None
+async def _start_gateway() -> Gateway:
+    """Build the Gateway with RLRouter (GH#8268) and start it; a failed start publishes nothing (#24257)."""
+    try:
+        from agents.agent_orchestration import get_distributed_agent_coordinator
+
+        coordinator = get_distributed_agent_coordinator()
+        gateway = Gateway(agent_router=coordinator._router)
+    except Exception:
+        logger.warning("DistributedAgentCoordinator unavailable; Gateway starts without RLRouter")
+        gateway = Gateway()
+    await gateway.start()
+    return gateway
 
 
-async def get_gateway() -> Gateway:
-    """Get the singleton Gateway instance.
-
-    GH#8268: injects DistributedAgentCoordinator._router so user-chat messages
-    flow through RLRouter's Q-learning selection (GH#881 prerequisite is closed).
-    """
-    global _gateway_instance
-    if _gateway_instance is None:
-        try:
-            from agents.agent_orchestration import get_distributed_agent_coordinator
-
-            coordinator = get_distributed_agent_coordinator()
-            _gateway_instance = Gateway(agent_router=coordinator._router)
-        except Exception:
-            logger.warning("DistributedAgentCoordinator unavailable; Gateway starts without RLRouter")
-            _gateway_instance = Gateway()
-        await _gateway_instance.start()
-    return _gateway_instance
+get_gateway = async_lazy_singleton(_start_gateway)

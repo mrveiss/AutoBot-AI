@@ -162,9 +162,9 @@ class TestHeartbeatEnabledHybridProperty:
     def test_setter_true_clears_pause_metadata(self):
         """Re-enabling via setter must clear pause fields (P1 GH#6476)."""
         state = self._make_state(HeartbeatStatus.PAUSED.value)
-        state.paused_reason = "budget exceeded"
+        state.paused_reason = "maintenance"
         state.paused_at = "2026-01-01T00:00:00"
-        state.paused_by = "system:budget"
+        state.paused_by = "alice"
         state.heartbeat_enabled = True
         assert state.status == HeartbeatStatus.ACTIVE.value
         assert state.paused_reason is None

@@ -32,3 +32,11 @@ scipy
 # worker, which runs the transcription, and needs ffmpeg's shared libraries. The model is gated: its use also
 # needs an account that accepted the model's licence.
 pyannote.audio==4.2.0
+
+# Server-side speech detection: voice_processing/speech_detection.py (#16807). MIT, model included in the
+# package; the onnx-cpu extra brings the runtime it runs on.
+silero-vad[onnx-cpu]  # version from constraints/shared.txt
+
+# Offline speech synthesis: services/offline_speech.py (#24150). MPL-2.0, pure Python; on Linux it brings no other
+# package and loads the espeak-ng system library, listed in media/audio/system-packages.txt.
+pyttsx3>=2.99
