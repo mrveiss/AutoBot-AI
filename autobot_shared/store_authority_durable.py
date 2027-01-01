@@ -190,7 +190,8 @@ DURABLE_CONCEPTS: dict[str, Concept] = {
         ),
         rebuilt_by="Every findings row is derived from the repository by re-running the analysis. "
         "The run record is not: it is the only account of how a run ended and when the last "
-        "complete one finished, and a re-run writes a new account rather than rebuilding the old.",
+        "complete one finished, and a re-run writes a new account rather than rebuilding the old. "
+        "Nor is the pointer to the live result set: only the next complete full run writes it again.",
     ),
     "multimodal_vectors": Concept(
         name="multimodal_vectors",

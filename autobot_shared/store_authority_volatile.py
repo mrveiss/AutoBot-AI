@@ -65,7 +65,8 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "one crashed agent into a permanently blocked project, which is worse than the collision "
         "claims exist to prevent. Every claim carries a TTL and is renewed by its holder, so the "
         "durable record of the work is the a2a Task, never the claim. A fenced claim also keeps its "
-        "last owner and its in-flight writes, and these outlive the claim on purpose (#23236).",
+        "last owner and its in-flight writes, and these outlive the claim on purpose (#23236). The code "
+        "index holds its run claims and its queued mark here too; its holder is the running analysis.",
     ),
     "workflow_inapp_notifications": Concept(
         name="workflow_inapp_notifications",
