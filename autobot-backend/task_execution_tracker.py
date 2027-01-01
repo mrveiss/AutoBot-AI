@@ -9,7 +9,6 @@ Integrates with orchestrator and agents to provide comprehensive execution track
 
 import asyncio
 import inspect
-import json
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -18,19 +17,12 @@ from typing import Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.status_enums import Priority, TaskPriority, TaskStatus  # canonical enums (#10626)
 from memory import MemoryManager, TaskExecutionRecord, get_memory_manager
+from task_progress import TaskProgressStore
 
 logger = get_logger(__name__)
-
-# Phase 2 of #6495 — unified Redis pub/sub channels for in-flight task progress.
-# Wire format matches the legacy OperationProgressTracker so existing WebSocket
-# subscribers keep working unchanged.
-PROGRESS_CHANNEL_GLOBAL = "operations:progress"
-PROGRESS_KEY_PREFIX = "operation:"
-PROGRESS_KEY_SUFFIX = ":progress"
 
 
 class TaskType(Enum):
@@ -43,7 +35,7 @@ class TaskType(Enum):
     WORKFLOW_STEP = "workflow_step"
 
 
-class TaskExecutionTracker:
+class TaskExecutionTracker(TaskProgressStore):
     """
     Comprehensive task execution tracker that integrates with the enhanced memory manager
     to provide automatic task logging, performance monitoring, and execution analytics
@@ -131,90 +123,9 @@ class TaskExecutionTracker:
         self.active_tasks.pop(task_id, None)
         await self._execute_task_callbacks(task_id, "completed")
 
-    async def update_progress(
-        self,
-        task_id: str,
-        progress_percent: float,
-        current_step: str = "",
-        items_processed: int = 0,
-        total_items: int = 0,
-        estimated_remaining: float = 0.0,
-        details: Dict[str, Any] | None = None,
-        operation_type: str = "",
-        name: str = "",
-        status: str = "running",
-    ) -> None:
-        """Emit fine-grained in-flight progress for a task (#6506 Phase 2 of #6495).
-
-        Persists the latest progress snapshot under Redis key
-        ``operation:{task_id}:progress`` and publishes it on two channels:
-
-        - ``operation:{task_id}:progress`` — per-task channel
-        - ``operations:progress`` — global channel
-
-        The wire format mirrors the legacy ``OperationProgressTracker`` so existing
-        WebSocket subscribers continue to work without modification.
-
-        Args:
-            task_id: Task identifier (the wire format calls this ``operation_id``).
-            progress_percent: Progress percentage (0-100).
-            current_step: Human-readable description of the current step.
-            items_processed: Number of items processed so far.
-            total_items: Total number of items to process.
-            estimated_remaining: Estimated seconds remaining.
-            details: Optional additional details for the progress event.
-            operation_type: Optional operation type tag for the broadcast envelope.
-            name: Optional human-readable operation name for the envelope.
-            status: Optional operation status string (defaults to ``"running"``).
-        """
-        try:
-            redis_client = await get_async_redis_client(database="main")
-            if redis_client is None:
-                return
-            payload = json.dumps(
-                {
-                    "type": "operation_progress",
-                    "operation_id": task_id,
-                    "operation_type": operation_type,
-                    "name": name,
-                    "status": status,
-                    "progress": {
-                        "current_step": current_step,
-                        "progress_percent": progress_percent,
-                        "items_processed": items_processed,
-                        "total_items": total_items,
-                        "estimated_remaining": estimated_remaining,
-                        "last_update": datetime.now(tz=timezone.utc).isoformat(),
-                        "details": details or {},
-                    },
-                }
-            )
-            per_task_channel = f"{PROGRESS_KEY_PREFIX}{task_id}{PROGRESS_KEY_SUFFIX}"
-            await redis_client.set(per_task_channel, payload)
-            await redis_client.publish(per_task_channel, payload)
-            await redis_client.publish(PROGRESS_CHANNEL_GLOBAL, payload)
-        except Exception as e:
-            logger.warning("Failed to broadcast progress update for %s: %s", task_id, e)
-
-    async def get_progress(self, task_id: str) -> Dict[str, Any] | None:
-        """Read the latest progress snapshot for a task from Redis (#6506).
-
-        Returns the parsed JSON payload last written by :meth:`update_progress`,
-        or ``None`` if Redis is unavailable or no progress has been recorded.
-        """
-        try:
-            redis_client = await get_async_redis_client(database="main")
-            if redis_client is None:
-                return None
-            key = f"{PROGRESS_KEY_PREFIX}{task_id}{PROGRESS_KEY_SUFFIX}"
-            data = await redis_client.get(key)
-            if data is None:
-                return None
-            data = decode_redis_value(data)
-            return json.loads(data)
-        except Exception as e:
-            logger.warning("Failed to read progress for %s: %s", task_id, e)
-            return None
+    async def _progress_client(self):
+        """The store of the progress snapshots (``TaskProgressStore``)."""
+        return await get_async_redis_client(database="main")
 
     @asynccontextmanager
     async def track_task(

@@ -9,6 +9,7 @@ The route functions are real; only the stores behind them are stand-ins: Redis,
 the vector store and the knowledge base object.
 """
 
+import asyncio
 import json
 from fnmatch import fnmatchcase
 from types import SimpleNamespace
@@ -21,10 +22,14 @@ from fastapi.testclient import TestClient
 import api.knowledge as kn
 from api import knowledge_categories, knowledge_search, knowledge_vectorization
 from auth_middleware import check_admin_permission, get_current_user
+from knowledge._composed import KnowledgeBase
 from knowledge.ownership import KnowledgeOwnership
+from knowledge.retrieval_invalidation import invalidates_retrieval_caches
 from knowledge.search import SearchMixin
 from knowledge.vector_search_engine import VectorSearchResult
+from knowledge.write_buffer import VectorWriteBuffer
 from testkit.fake_redis_pipeline import FakeAsyncPipeline, FakePipeline
+from testkit.progress_store import use_fake_progress_store
 
 BASE = "/api/knowledge_base"
 ADMIN = {"user_id": "root", "role": "admin"}
@@ -143,7 +148,12 @@ class _KB(SearchMixin):
 
 
 @pytest.fixture
-def kb(monkeypatch):
+def tracker(monkeypatch):
+    return use_fake_progress_store(monkeypatch)
+
+
+@pytest.fixture
+def kb(monkeypatch, tracker):
     stand_in = _KB()
     for module in (kn, knowledge_categories, knowledge_search, knowledge_vectorization):
         monkeypatch.setattr(module, "get_or_create_knowledge_base", AsyncMock(return_value=stand_in))
@@ -168,7 +178,8 @@ def client(kb):
         app.include_router(module.router, prefix=BASE)
     app.dependency_overrides[check_admin_permission] = lambda: True
     app.dependency_overrides[get_current_user] = lambda: ADMIN
-    return TestClient(app)
+    with TestClient(app) as test_client:  # one event loop for every request, as one server has
+        yield test_client
 
 
 def _keys(response) -> dict:
@@ -268,3 +279,87 @@ def test_a_retried_job_succeeds_or_fails_on_its_own(client, kb):
     assert (retried["t1"]["status"], retried["t1"]["fact_id"]) == ("completed", "t1")
     assert (retried["t2"]["status"], retried["t2"]["error"]) == ("failed", "Fact could not be vectorized")
     assert kb.vectors == {"t1"}
+
+
+def test_a_job_is_followed_from_enqueue_to_completion_on_the_tracker(client, kb, tracker):
+    seen = []
+    vectorize = kb.vectorize_existing_fact
+
+    async def watched(fact_id):
+        seen.extend(await tracker.list_progress("knowledge_vectorization"))
+        return await vectorize(fact_id)
+
+    kb.vectorize_existing_fact = watched
+    job_id = client.post(f"{BASE}/vectorize_fact/t1").json()["job_id"]
+
+    assert [(s["operation_id"], s["status"], s["progress"]["progress_percent"]) for s in seen] == [
+        (job_id, "processing", 50)
+    ]
+    job = _job(client, job_id)
+    assert (job["status"], job["progress"], job["fact_id"]) == ("completed", 100, "t1")
+    assert "vectorization_job" not in "".join(kb.redis_client.strings)
+
+
+def _cached_status(client, fact_id: str) -> bool:
+    response = client.post(f"{BASE}/vectorization_status", json={"fact_ids": [fact_id], "use_cache": True})
+    assert response.status_code == 200
+    return response.json()["statuses"][fact_id]["vectorized"]
+
+
+def test_a_cached_status_does_not_outlive_the_vectorization(client, kb):
+    # wrapped as the composed KnowledgeBase wraps its own
+    kb.vectorize_existing_fact = invalidates_retrieval_caches("fact_vectorized")(kb.vectorize_existing_fact)
+    assert _cached_status(client, "t1") is False
+
+    client.post(f"{BASE}/vectorize_fact/t1")
+
+    assert _cached_status(client, "t1") is True
+
+
+def test_the_knowledge_base_drops_cached_answers_when_it_vectorizes_a_fact():
+    assert hasattr(KnowledgeBase.vectorize_existing_fact, "__wrapped__")
+
+
+def test_a_buffered_vector_is_in_the_store_when_its_job_has_completed(client, kb):
+    async def flush(batch):
+        kb.vectors.update(write.id for write in batch)
+
+    buffer = VectorWriteBuffer(flush)
+
+    async def buffered(fact_id):
+        await buffer.write(fact_id, [0.1], "text")
+        return {"status": "success", "vector_indexed": True, "fact_id": fact_id}
+
+    kb._write_buffer, kb.vectorize_existing_fact = buffer, buffered
+
+    client.post(f"{BASE}/vectorize_fact/t1")
+
+    assert _status(client, "t1") is True
+
+
+def test_a_retry_keeps_its_link_and_takes_the_failed_jobs_off_the_list(client, kb):
+    kb.unembeddable.add("t1")
+    first = client.post(f"{BASE}/vectorize_fact/t1").json()["job_id"]
+    second = _retry(client, first)
+    assert (second["status"], second["retry_of"]) == ("failed", first)
+
+    kb.unembeddable.discard("t1")
+    third = _retry(client, second["job_id"])
+
+    assert (third["status"], third["retry_of"]) == ("completed", second["job_id"])
+    assert _failed_jobs(client) == []
+    assert _job(client, first)["retried_by"] == third["job_id"]
+
+
+def test_another_operation_is_not_a_vectorization_job(client, tracker):
+    asyncio.run(tracker.update_progress("other", 5, operation_type="codebase_indexing", ttl_seconds=60))
+
+    assert client.get(f"{BASE}/vectorize_job/other").status_code == 404
+    assert client.delete(f"{BASE}/vectorize_jobs/other").status_code == 404
+
+
+def test_a_job_that_cannot_be_recorded_is_not_started(client, kb, tracker, monkeypatch):
+    monkeypatch.setattr(tracker, "update_progress", AsyncMock(return_value=False))
+
+    assert client.post(f"{BASE}/vectorize_fact/t1").status_code == 500
+    assert kb.vectors == set()

@@ -10,7 +10,6 @@ import json
 import time
 import uuid
 from collections import defaultdict
-from datetime import datetime, timezone
 from typing import List
 from uuid import UUID
 
@@ -25,6 +24,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 from background_vectorization import get_background_vectorizer
 from exceptions import InternalError
+from knowledge.acl_epoch import trusted_acl_epoch
 from knowledge.backends import get_async_default_client
 from knowledge.pipeline.base import PipelineContext
 from knowledge.pipeline.cognifiers.context_generator import ContextGeneratorCognifier
@@ -47,8 +47,17 @@ from knowledge.schemas.vectorization import (
     VectorizeFactsResponse,
     VectorizeJobStatusResponse,
 )
-from knowledge.search_filters import parse_fact_metadata
 from knowledge.vector_membership import vectorized_ids
+from knowledge.vectorization_jobs import (
+    clear_failed_jobs,
+    delete_job,
+    failed_jobs,
+    flush_pending_vectors,
+    load_job,
+    new_job,
+    record_job,
+    run_vectorization_job,
+)
 from knowledge_factory import get_or_create_knowledge_base
 from type_defs.common import Metadata
 from utils.chroma_paging import gather_pages
@@ -336,7 +345,9 @@ async def _status_of(kb, fact_ids: List[str], include_dimensions: bool, use_cach
         summary = _calculate_vectorization_summary(0, 0)
         return {"statuses": {}, "summary": summary, "check_time_ms": 0.0, "cached": False}
     shape = "dimensions" if include_dimensions else "plain"
-    cache_key = f"cache:vectorization_status:{shape}:{_generate_cache_key(fact_ids)}"
+    epoch = await trusted_acl_epoch()  # replaced by every KB write, so a cached answer never outlives one (#24215)
+    use_cache = use_cache and epoch is not None
+    cache_key = f"cache:vectorization_status:{shape}:{epoch}:{_generate_cache_key(fact_ids)}"
     if use_cache:
         cached_result = await _get_cached_vectorization_status(kb, cache_key, len(fact_ids))
         if cached_result:
@@ -601,6 +612,7 @@ async def vectorize_existing_facts(
         processed_facts,
         total_batches,
     ) = await _process_all_batches(kb, fact_keys, batch_size, batch_delay, skip_existing)
+    await flush_pending_vectors(kb)
 
     logger.info("Batched vectorization complete - index updated automatically")
 
@@ -608,189 +620,6 @@ async def vectorize_existing_facts(
 
 
 # ===== INDIVIDUAL DOCUMENT VECTORIZATION =====
-
-
-async def _update_job_status(kb_instance, job_id: str, job_data: Metadata) -> None:
-    """
-    Update job status in Redis with 1-hour TTL.
-
-    Issue #281: Extracted helper for job status updates.
-
-    Args:
-        kb_instance: KnowledgeBase instance with redis_client
-        job_id: Job tracking ID
-        job_data: Job data dictionary to store
-    """
-    # Issue #361 - avoid blocking
-    await asyncio.to_thread(
-        kb_instance.redis_client.setex,
-        f"vectorization_job:{job_id}",
-        3600,  # 1 hour TTL
-        json.dumps(job_data),
-    )
-
-
-async def _get_fact_content(kb_instance, fact_id: str) -> tuple:
-    """
-    Retrieve fact content and metadata from Redis.
-
-    Issue #281: Extracted helper for fact retrieval.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        fact_id: ID of fact to retrieve
-
-    Returns:
-        Tuple of (content, metadata)
-
-    Raises:
-        ValueError: If fact not found
-    """
-    fact_key = f"fact:{fact_id}"
-    # Issue #361 - avoid blocking
-    fact_hash = await asyncio.to_thread(kb_instance.redis_client.hgetall, fact_key)
-
-    if not fact_hash:
-        raise ValueError(f"Fact {fact_id} not found in knowledge base")
-
-    # Extract content
-    content = (
-        fact_hash.get("content", "")
-        if isinstance(fact_hash.get("content"), str)
-        else fact_hash.get("content", b"").decode("utf-8")
-    )
-
-    metadata_str = fact_hash.get("metadata", "{}")
-    metadata = parse_fact_metadata(fact_id, metadata_str, strict=True)  # #18220
-    if metadata is None:
-        raise ValueError(f"Fact {fact_id} has non-object metadata")
-
-    return content, metadata
-
-
-async def _check_already_vectorized(kb_instance, fact_id: str) -> bool:
-    """
-    Check if fact is already vectorized.
-
-    Issue #281: Extracted helper for vectorization check.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        fact_id: ID of fact to check
-
-    Returns:
-        True if already vectorized, False otherwise
-    """
-    vector_key = f"llama_index/vector_{fact_id}"
-    # Issue #361 - avoid blocking
-    return await asyncio.to_thread(kb_instance.redis_client.exists, vector_key)
-
-
-def _create_initial_job_data(job_id: str, fact_id: str) -> Metadata:
-    """
-    Create initial job data structure.
-
-    Issue #281: Extracted helper for job initialization.
-
-    Args:
-        job_id: Job tracking ID
-        fact_id: Fact ID being processed
-
-    Returns:
-        Initial job data dictionary
-    """
-    return {
-        "job_id": job_id,
-        "fact_id": fact_id,
-        "status": "processing",
-        "progress": 10,
-        "started_at": datetime.now(tz=timezone.utc).isoformat(),
-        "completed_at": None,
-        "error": None,
-        "result": None,
-    }
-
-
-async def _fetch_existing_job(kb_instance, job_id: str) -> tuple:
-    """
-    Fetch existing job data from Redis.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        job_id: Job ID to fetch
-
-    Returns:
-        Tuple of (job_data dict, fact_id). Issue #620.
-
-    Raises:
-        HTTPException: If job not found or missing fact_id
-    """
-    job_json = await asyncio.to_thread(kb_instance.redis_client.get, f"vectorization_job:{job_id}")
-
-    if not job_json:
-        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
-
-    job_data = json.loads(job_json)
-    fact_id = job_data.get("fact_id")
-
-    if not fact_id:
-        raise HTTPException(status_code=400, detail="Job does not contain fact_id")
-
-    return job_data, fact_id
-
-
-def _create_retry_job_data(new_job_id: str, fact_id: str, original_job_id: str) -> Metadata:
-    """
-    Create job data structure for a retry job.
-
-    Args:
-        new_job_id: New job tracking ID
-        fact_id: Fact ID to vectorize
-        original_job_id: ID of the original failed job
-
-    Returns:
-        Retry job data dictionary. Issue #620.
-    """
-    return {
-        "job_id": new_job_id,
-        "fact_id": fact_id,
-        "status": "pending",
-        "progress": 0,
-        "started_at": datetime.now(tz=timezone.utc).isoformat(),
-        "completed_at": None,
-        "error": None,
-        "result": None,
-        "retry_of": original_job_id,
-    }
-
-
-async def _store_and_start_retry_job(
-    kb_instance,
-    new_job_id: str,
-    job_data: dict,
-    fact_id: str,
-    background_tasks: BackgroundTasks,
-    force: bool,
-) -> None:
-    """
-    Store retry job in Redis and start background vectorization.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        new_job_id: New job ID
-        job_data: Job data to store
-        fact_id: Fact ID to vectorize
-        background_tasks: FastAPI background tasks
-        force: Force re-vectorization flag. Issue #620.
-    """
-    await asyncio.to_thread(
-        kb_instance.redis_client.setex,
-        f"vectorization_job:{new_job_id}",
-        3600,
-        json.dumps(job_data),
-    )
-
-    background_tasks.add_task(_vectorize_fact_background, kb_instance, fact_id, new_job_id, force)
 
 
 async def _validate_fact_exists(kb_instance, fact_id: str) -> None:
@@ -810,180 +639,12 @@ async def _validate_fact_exists(kb_instance, fact_id: str) -> None:
         raise HTTPException(status_code=404, detail=f"Fact {fact_id} not found in knowledge base")
 
 
-def _create_pending_job_data(job_id: str, fact_id: str) -> Metadata:
-    """
-    Create pending job data structure for individual vectorization.
+async def _store_and_start_job(kb_instance, job: Metadata, background_tasks: BackgroundTasks, force: bool) -> None:
+    """Record *job* and run it in the background; a job that cannot be recorded is not started."""
+    if not await record_job(job):
+        raise HTTPException(status_code=500, detail="Vectorization job could not be recorded")
 
-    Args:
-        job_id: Job tracking ID
-        fact_id: Fact ID to vectorize
-
-    Returns:
-        Pending job data dictionary. Issue #620.
-    """
-    return {
-        "job_id": job_id,
-        "fact_id": fact_id,
-        "status": "pending",
-        "progress": 0,
-        "started_at": datetime.now(tz=timezone.utc).isoformat(),
-        "completed_at": None,
-        "error": None,
-        "result": None,
-    }
-
-
-async def _store_and_start_job(
-    kb_instance,
-    job_id: str,
-    job_data: dict,
-    fact_id: str,
-    background_tasks: BackgroundTasks,
-    force: bool,
-) -> None:
-    """
-    Store job in Redis and start background vectorization.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        job_id: Job ID
-        job_data: Job data to store
-        fact_id: Fact ID to vectorize
-        background_tasks: FastAPI background tasks
-        force: Force re-vectorization flag. Issue #620.
-    """
-    await asyncio.to_thread(
-        kb_instance.redis_client.setex,
-        f"vectorization_job:{job_id}",
-        3600,
-        json.dumps(job_data),
-    )
-
-    background_tasks.add_task(_vectorize_fact_background, kb_instance, fact_id, job_id, force)
-
-
-async def _handle_already_vectorized(kb_instance, job_id: str, job_data: dict, fact_id: str) -> None:
-    """
-    Handle case where fact is already vectorized.
-
-    Issue #665: Extracted helper for already-vectorized case.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        job_id: Job tracking ID
-        job_data: Job data to update
-        fact_id: Fact ID
-    """
-    logger.info(f"Fact {fact_id} already vectorized, skipping (use force=true to re-vectorize)")
-    job_data.update(
-        {
-            "status": "completed",
-            "progress": 100,
-            "completed_at": datetime.now(tz=timezone.utc).isoformat(),
-            "result": {
-                "status": "skipped",
-                "message": "Fact already vectorized",
-                "fact_id": fact_id,
-                "vector_indexed": True,
-            },
-        }
-    )
-    await _update_job_status(kb_instance, job_id, job_data)
-
-
-async def _perform_vectorization(kb_instance, fact_id: str, job_id: str, job_data: dict) -> None:
-    """
-    Perform the actual vectorization and update job status.
-
-    Issue #665: Extracted helper for vectorization execution.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        fact_id: Fact ID to vectorize
-        job_id: Job tracking ID
-        job_data: Job data to update
-    """
-    # Debug: Log KB state before vectorization
-    logger.debug(
-        f"KB state before vectorization: initialized={getattr(kb_instance, 'initialized', 'N/A')}, "
-        f"vector_store={kb_instance.vector_store is not None}, "
-        f"llama_index_configured={getattr(kb_instance, 'llama_index_configured', 'N/A')}"
-    )
-
-    # Issue #552: vectorize_existing_fact() only takes fact_id
-    # The method retrieves content/metadata internally via _get_fact_for_vectorization
-    result = await kb_instance.vectorize_existing_fact(fact_id=fact_id)
-
-    # Update job with result
-    job_data["progress"] = 90
-    job_data["result"] = result
-
-    if result.get("status") == "success" and result.get("vector_indexed"):
-        job_data["status"] = "completed"
-        job_data["progress"] = 100
-        logger.info("Successfully vectorized fact %s in job %s", fact_id, job_id)
-    else:
-        job_data["status"] = "failed"
-        job_data["error"] = result.get("message", "Unknown error")
-        logger.error(f"Failed to vectorize fact {fact_id} in job {job_id}: {job_data['error']}")
-
-    job_data["completed_at"] = datetime.now(tz=timezone.utc).isoformat()
-    await _update_job_status(kb_instance, job_id, job_data)
-
-
-async def _vectorize_fact_background(kb_instance, fact_id: str, job_id: str, force: bool = False):
-    """
-    Background task to vectorize a single fact and track progress in Redis.
-
-    Issue #665: Refactored from 95 lines to use additional extracted helpers.
-
-    Args:
-        kb_instance: KnowledgeBase instance
-        fact_id: ID of fact to vectorize
-        job_id: Job tracking ID
-        force: Force re-vectorization even if already vectorized
-    """
-    job_data = _create_initial_job_data(job_id, fact_id)
-
-    try:
-        # Initialize job status
-        await _update_job_status(kb_instance, job_id, job_data)
-        logger.info("Started vectorization job %s for fact %s", job_id, fact_id)
-
-        # Get fact content (Issue #281: uses helper)
-        content, metadata = await _get_fact_content(kb_instance, fact_id)
-
-        # Update progress to 30%
-        job_data["progress"] = 30
-        await _update_job_status(kb_instance, job_id, job_data)
-
-        # Check if already vectorized (Issue #665: uses helper)
-        if not force and await _check_already_vectorized(kb_instance, fact_id):
-            await _handle_already_vectorized(kb_instance, job_id, job_data, fact_id)
-            return
-
-        # Update progress to 50%
-        job_data["progress"] = 50
-        await _update_job_status(kb_instance, job_id, job_data)
-
-        # Perform vectorization (Issue #665: uses helper)
-        await _perform_vectorization(kb_instance, fact_id, job_id, job_data)
-
-    except Exception:
-        error_msg = "Vectorization did not succeed"
-        logger.error(f"Error in vectorization job {job_id} for fact {fact_id}: {error_msg}")
-
-        # Update job with error
-        job_data.update(
-            {
-                "status": "failed",
-                "progress": 0,
-                "completed_at": datetime.now(tz=timezone.utc).isoformat(),
-                "error": error_msg,
-                "result": None,
-            }
-        )
-        await _update_job_status(kb_instance, job_id, job_data)
+    background_tasks.add_task(run_vectorization_job, kb_instance, job, force)
 
 
 @router.post("/vectorize_fact/{fact_id}", response_model=VectorizeFactJobResponse)
@@ -1019,11 +680,8 @@ async def vectorize_individual_fact(
     # Validate fact exists (Issue #620: uses helper)
     await _validate_fact_exists(kb, fact_id)
 
-    # Create and store job (Issue #620: uses helpers)
     job_id = str(uuid.uuid4())
-    job_data = _create_pending_job_data(job_id, fact_id)
-
-    await _store_and_start_job(kb, job_id, job_data, fact_id, background_tasks, force)
+    await _store_and_start_job(kb, new_job(job_id, fact_id), background_tasks, force)
 
     logger.info("Created vectorization job %s for fact %s (force=%s)", job_id, fact_id, force)
 
@@ -1098,6 +756,7 @@ async def batch_vectorize_documents(
             return await _vectorize_single_document(kb, doc_id)
 
     results = await asyncio.gather(*[_bounded_vectorize(doc_id) for doc_id in request.document_ids])
+    await flush_pending_vectors(kb)
 
     succeeded = sum(1 for r in results if r["status"] == "success")
     logger.info(
@@ -1134,42 +793,11 @@ async def get_vectorization_job_status(job_id: str, req: Request, _user: dict = 
     if kb is None:
         raise HTTPException(status_code=500, detail="Knowledge base not initialized")
 
-    # Get job data from Redis
-    # Issue #361 - avoid blocking
-    job_json = await asyncio.to_thread(kb.redis_client.get, f"vectorization_job:{job_id}")
-
-    if not job_json:
-        raise HTTPException(status_code=404, detail=f"Vectorization job {job_id} not found")
-
-    job_data = json.loads(job_json)
-    if not await readable_fact_ids(kb, [job_data.get("fact_id") or ""], _user):
+    job_data = await load_job(job_id)
+    if job_data is None or not await readable_fact_ids(kb, [job_data.get("fact_id") or ""], _user):
         raise HTTPException(status_code=404, detail=f"Vectorization job {job_id} not found")
 
     return {"status": "success", "job": job_data}
-
-
-def _filter_failed_jobs(results: list) -> List[dict]:
-    """Filter and parse failed jobs from Redis results."""
-    failed_jobs = []
-    for job_json in results:
-        if not job_json:
-            continue
-        job_data = json.loads(job_json)
-        if job_data.get("status") == "failed":
-            failed_jobs.append(job_data)
-    return failed_jobs
-
-
-def _collect_failed_keys(keys: list, results: list) -> List[str]:
-    """Collect keys of failed jobs from Redis results."""
-    failed_keys = []
-    for key, job_json in zip(keys, results):
-        if not job_json:
-            continue
-        job_data = json.loads(job_json)
-        if job_data.get("status") == "failed":
-            failed_keys.append(key)
-    return failed_keys
 
 
 @router.get("/vectorize_jobs/failed", response_model=FailedJobsResponse)
@@ -1190,41 +818,15 @@ async def get_failed_vectorization_jobs(req: Request, _user: dict = Depends(get_
     if kb is None:
         raise HTTPException(status_code=500, detail="Knowledge base not initialized")
 
-    # Use SCAN to iterate through keys efficiently
-    # Issue #361 - avoid blocking - wrap all Redis ops in helper
-    def _scan_failed_jobs():
-        failed_jobs = []
-        cursor = 0
-        while True:
-            cursor, keys = kb.redis_client.scan(cursor, match="vectorization_job:*", count=100)
-
-            if not keys:
-                if cursor == 0:
-                    break
-                continue
-
-            # Use pipeline for batch operations
-            pipe = kb.redis_client.pipeline()
-            for key in keys:
-                pipe.get(key)
-            results = pipe.execute()
-
-            # Filter failed jobs (extracted helper reduces nesting)
-            failed_jobs.extend(_filter_failed_jobs(results))
-
-            if cursor == 0:
-                break
-        return failed_jobs
-
-    failed_jobs = await asyncio.to_thread(_scan_failed_jobs)
-    owners = [str(job.get("fact_id") or "") for job in failed_jobs]
+    jobs = await failed_jobs()
+    owners = [str(job.get("fact_id") or "") for job in jobs]
     allowed = set(await readable_fact_ids(kb, owners, _user))
-    failed_jobs = [job for job, fact_id in zip(failed_jobs, owners) if fact_id in allowed]
+    jobs = [job for job, fact_id in zip(jobs, owners) if fact_id in allowed]
 
     return {
         "status": "success",
-        "failed_jobs": failed_jobs,
-        "total_failed": len(failed_jobs),
+        "failed_jobs": jobs,
+        "total_failed": len(jobs),
     }
 
 
@@ -1258,14 +860,16 @@ async def retry_vectorization_job(
     if kb is None:
         raise HTTPException(status_code=500, detail="Knowledge base not initialized")
 
-    # Fetch original job data (Issue #620: uses helper)
-    _, fact_id = await _fetch_existing_job(kb, job_id)
+    original = await load_job(job_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
 
-    # Create and store retry job (Issue #620: uses helpers)
+    fact_id = original.get("fact_id")
+    if not fact_id:
+        raise HTTPException(status_code=400, detail="Job does not contain fact_id")
+
     new_job_id = str(uuid.uuid4())
-    job_data = _create_retry_job_data(new_job_id, fact_id, job_id)
-
-    await _store_and_start_retry_job(kb, new_job_id, job_data, fact_id, background_tasks, force)
+    await _store_and_start_job(kb, new_job(new_job_id, fact_id, retry_of=job_id), background_tasks, force)
 
     logger.info("Retrying vectorization job %s as %s", job_id, new_job_id)
 
@@ -1299,11 +903,7 @@ async def delete_vectorization_job(job_id: str, req: Request, _admin: bool = Dep
     if kb is None:
         raise HTTPException(status_code=500, detail="Knowledge base not initialized")
 
-    # Delete job from Redis
-    # Issue #361 - avoid blocking
-    deleted = await asyncio.to_thread(kb.redis_client.delete, f"vectorization_job:{job_id}")
-
-    if deleted == 0:
+    if not await delete_job(job_id):
         raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
 
     logger.info("Deleted vectorization job %s", job_id)
@@ -1333,37 +933,7 @@ async def clear_failed_vectorization_jobs(req: Request, _admin: bool = Depends(c
     if kb is None:
         raise HTTPException(status_code=500, detail="Knowledge base not initialized")
 
-    # Issue #361 - avoid blocking - wrap all Redis ops in helper
-    def _clear_failed_jobs():
-        deleted_count = 0
-        cursor = 0
-        while True:
-            cursor, keys = kb.redis_client.scan(cursor, match="vectorization_job:*", count=100)
-
-            if not keys:
-                if cursor == 0:
-                    break
-                continue
-
-            # Use pipeline for batch operations
-            pipe = kb.redis_client.pipeline()
-            for key in keys:
-                pipe.get(key)
-            results = pipe.execute()
-
-            # Collect failed job keys (using extracted helper)
-            failed_keys = _collect_failed_keys(keys, results)
-
-            # Delete failed jobs in batch
-            if failed_keys:
-                kb.redis_client.delete(*failed_keys)
-                deleted_count += len(failed_keys)
-
-            if cursor == 0:
-                break
-        return deleted_count
-
-    deleted_count = await asyncio.to_thread(_clear_failed_jobs)
+    deleted_count = await clear_failed_jobs()
 
     logger.info("Cleared %s failed vectorization jobs", deleted_count)
 

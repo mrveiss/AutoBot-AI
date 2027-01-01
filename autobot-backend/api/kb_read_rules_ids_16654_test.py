@@ -14,7 +14,9 @@ import pytest
 from fastapi import HTTPException
 
 from knowledge.ownership import KnowledgeOwnership
+from knowledge.vectorization_jobs import new_job, record_job
 from testkit.fake_redis_pipeline import FakePipeline
+from testkit.progress_store import use_fake_progress_store
 
 U1 = {"user_id": "u1", "role": "user", "org_id": "org-1"}
 U2 = {"user_id": "u2", "role": "user", "org_id": "org-1"}
@@ -24,7 +26,17 @@ FACTS = {
     "f2": {"metadata": {"owner_id": "u2", "visibility": "private"}},
 }
 CASES = [(U1, ["f1"]), (U2, ["f2"]), (ADMIN, ["f1", "f2"])]
-JOBS = {f"vectorization_job:{n}": {"job_id": str(n), "fact_id": f"f{n}", "status": "failed"} for n in (1, 2)}
+
+
+@pytest.fixture(autouse=True)
+def progress_store(monkeypatch):
+    return use_fake_progress_store(monkeypatch)
+
+
+async def _record_failed_jobs() -> None:
+    """One failed job of each fact, ids "1" and "2"."""
+    for n in (1, 2):
+        await record_job({**new_job(str(n), f"f{n}"), "status": "failed"})
 
 
 def _fact_client() -> MagicMock:
@@ -41,8 +53,6 @@ def _kb(store: dict) -> MagicMock:
     kb.ownership_manager = KnowledgeOwnership(redis_client=_fact_client())
     kb.redis_client.get = MagicMock(side_effect=store.get)
     kb.redis_client.setex = MagicMock(side_effect=lambda key, _ttl, value: store.__setitem__(key, value))
-    kb.redis_client.scan = MagicMock(return_value=(0, list(JOBS)))
-    kb.redis_client.pipeline.return_value.execute = MagicMock(return_value=[json.dumps(job) for job in JOBS.values()])
     return kb
 
 
@@ -91,6 +101,7 @@ async def test_a_cached_status_without_dimensions_does_not_answer_a_request_for_
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("user", "facts"), CASES)
 async def test_failed_jobs_are_those_of_readable_facts(user, facts):
+    await _record_failed_jobs()
     with _vectorization({}) as mod:
         answer = await mod.get_failed_vectorization_jobs(MagicMock(), user)
 
@@ -100,8 +111,8 @@ async def test_failed_jobs_are_those_of_readable_facts(user, facts):
 
 @pytest.mark.asyncio
 async def test_an_unreadable_job_answers_like_an_unknown_one():
-    store = {key: json.dumps(job) for key, job in JOBS.items()}
-    with _vectorization(store) as mod:
+    await _record_failed_jobs()
+    with _vectorization({}) as mod:
         assert (await mod.get_vectorization_job_status("1", MagicMock(), U1))["job"]["fact_id"] == "f1"
         assert (await mod.get_vectorization_job_status("1", MagicMock(), ADMIN))["job"]["fact_id"] == "f1"
         for job_id in ("1", "9"):

@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from api import knowledge_vectorization as mod
+from knowledge import vectorization_jobs as mod
 
 BAD = ["[1, 2]", '"owner"', "42", "null", "{not json"]
 
@@ -34,16 +34,16 @@ async def test_a_bad_fact_is_a_clean_value_error_naming_the_id(bad):
 async def test_the_background_job_for_a_bad_fact_fails_without_raising_and_the_next_job_runs(bad):
     statuses = []
 
-    async def record(kb, job_id, data):
-        statuses.append((job_id, data["status"]))
+    async def record(job):
+        statuses.append((job["job_id"], job["status"]))
 
     good_kb = _kb('{"a": 1}')
     with (
-        patch.object(mod, "_update_job_status", record),
+        patch.object(mod, "record_job", record),
         patch.object(mod, "_check_already_vectorized", AsyncMock(return_value=True)),
-        patch.object(mod, "_handle_already_vectorized", AsyncMock()),
+        patch.object(mod, "_skip_vectorized", AsyncMock()),
     ):
-        await mod._vectorize_fact_background(_kb(bad), "f-bad", "job-bad")
-        await mod._vectorize_fact_background(good_kb, "f-good", "job-good")
+        await mod.run_vectorization_job(_kb(bad), mod.new_job("job-bad", "f-bad"))
+        await mod.run_vectorization_job(good_kb, mod.new_job("job-good", "f-good"))
     assert ("job-bad", "failed") in statuses
     assert good_kb.redis_client.hgetall.called

@@ -29,6 +29,7 @@ publisher.
 | Track a task's lifecycle (start → complete/fail) | `TaskExecutionTracker.track_task` (context manager) |
 | Emit fine-grained in-flight progress for any task | `TaskExecutionTracker.update_progress(task_id, percent, current_step, ...)` |
 | Read the latest progress snapshot for a task | `TaskExecutionTracker.get_progress(task_id)` |
+| Keep a job record that expires, and list or remove those of one type | `update_progress(..., ttl_seconds=...)`, `list_progress(operation_type)`, `delete_progress(task_id)` (`task_progress.py`); used by `knowledge/vectorization_jobs.py` |
 | Subscribe an in-process callback for the long-running-operations framework | `OperationProgressTracker.subscribe_to_progress(operation_id, callback)` |
 | Receive progress over WebSocket | Subscribe to Redis channel `operations:progress` (global) or `operation:{task_id}:progress` (per-task) |
 
@@ -66,6 +67,7 @@ Both Redis storage and pub/sub use the same JSON envelope:
 ```
 
 Storage key: `operation:{task_id}:progress` (latest snapshot, `SET`).
+A snapshot written with a lifetime is also listed in `operations:index:{operation_type}` until it expires.
 Per-task channel: `operation:{task_id}:progress` (PUBLISH).
 Global channel: `operations:progress` (PUBLISH).
 
