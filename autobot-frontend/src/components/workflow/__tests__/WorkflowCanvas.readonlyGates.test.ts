@@ -27,7 +27,8 @@ vi.mock('@/composables/useConfirmDialog', () => ({
 import WorkflowCanvas from '../WorkflowCanvas.vue'
 import type { CanvasNode } from '../canvasNode'
 import { firePointer } from './pointerTestUtils'
-import { buildProcessCanvasNodes, buildToolCanvasNodes } from '@/composables/llc/orgCanvasGraph'
+import { buildProcessCanvasNodes } from '@/composables/llc/orgCanvasGraph'
+import { buildToolCanvasNodes } from '@/composables/llc/orgCanvasTools'
 
 function step(id: string, x: number, y: number): CanvasNode {
   return {

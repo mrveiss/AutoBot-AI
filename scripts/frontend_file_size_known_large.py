@@ -84,7 +84,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue": 1867,
     "autobot-frontend/src/components/visualizations/WorkflowVisualization.vue": 1014,  # #16744: 1020 -> 1019
     "autobot-frontend/src/components/workflow/PhaseProgressionIndicator.vue": 618,
-    "autobot-frontend/src/components/workflow/WorkflowCanvas.vue": 2849,  # #20682: -38 (CanvasDetachButton)
+    "autobot-frontend/src/components/workflow/WorkflowCanvas.vue": 2844,  # #20682; #14844: -5
     "autobot-frontend/src/components/workflow/WorkflowLiveDashboard.vue": 777,
     "autobot-frontend/src/composables/__tests__/useClipboard.test.ts": 696,
     "autobot-frontend/src/composables/__tests__/useConnectionTester.test.ts": 944,
@@ -130,13 +130,13 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/WorkflowBuilderView.vue": 2120,  # #21520: 2142 -> 2120; #21043; #17677; #13421
     "autobot-frontend/src/views/llc/CompanyCreationWizard.vue": 826,  # #22965: 909 -> 826
     "autobot-frontend/src/views/llc/CompanyPortabilityView.vue": 755,
-    "autobot-frontend/src/views/llc/CostDashboard.vue": 1001,  # #20123: 1015 -> 1012; #22824: 1007
+    "autobot-frontend/src/views/llc/CostDashboard.vue": 851,  # #20123: 1015 -> 1012; #22824: 1007; #14844: 1001 -> 851
     "autobot-frontend/src/views/llc/GanttTimelineView.vue": 815,
     "autobot-frontend/src/views/llc/HeartbeatMonitor.vue": 800,
     # #21469: 1435 -> 1362 (the People sources moved to a composable)
-    "autobot-frontend/src/views/llc/OrgChart.vue": 1362,  # #14780: 1527 -> 1522 (kit BaseDrawer); #20682: -75
+    "autobot-frontend/src/views/llc/OrgChart.vue": 1273,  # #14780 (kit BaseDrawer); #20682; #14844: -89
     "autobot-frontend/src/views/llc/ProjectBrowserView.vue": 1271,  # #18819, #18849, #14778; #15765: -98
-    "autobot-frontend/src/views/llc/CompanyRolesView.vue": 1015,  # #18819 1029->1027; #18849 one kit import (-1)
+    "autobot-frontend/src/views/llc/CompanyRolesView.vue": 953,  # #18819; #18849; #14844: -62
     "autobot-frontend/src/views/llc/RoutinesView.vue": 654,
     "autobot-frontend/src/views/llc/SprintBoardView.vue": 664,
     # #14780: 1046 -> 1013 (kit BaseDrawer); #18750: 994 (comments tab returns)

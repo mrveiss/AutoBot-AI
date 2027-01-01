@@ -46,7 +46,7 @@
 import type { CanvasNode } from '@/components/workflow/canvasNode'
 import { applyRoleLens, nodeTitle } from './orgRoleLens'
 import { teamGroupIdOfMemberNode } from './orgCanvasGraph'
-import type { ToolNodeSource } from './orgCanvasGraph'
+import type { ToolNodeSource } from './orgCanvasTools'
 import { groupPeopleByTeam } from './orgPeople'
 import type { CompanyTeam, OrgPerson } from './orgPeople'
 

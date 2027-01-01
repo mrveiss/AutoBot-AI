@@ -12,11 +12,15 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildProcessCanvasNodes,
-  buildToolCanvasNodes,
   canvasBottom,
+} from '../orgCanvasGraph'
+import {
+  buildToolCanvasNodes,
+  markProcessNodes,
+  processToolText,
   toolNameFromNode,
   TOOL_NODE_PREFIX,
-} from '../orgCanvasGraph'
+} from '../orgCanvasTools'
 
 const TOOLS = [
   { role_id: 'r1', role_name: 'Head of Sales', tool_name: 'web_search' },
@@ -122,5 +126,38 @@ describe('tool canvas nodes (#14597)', () => {
 
   it('returns nothing for a company with no tools', () => {
     expect(buildToolCanvasNodes([], [], 0)).toEqual([])
+  })
+})
+
+describe('catalogue facts on tool nodes (#14852)', () => {
+  it('carries address, logo and tags, and nothing for a tool without an entry', () => {
+    const entry = { name: 'web_search', description: '', tags: ['web'], url: 'u', logo_url: 'l', role_count: 1 }
+    const nodes = buildToolCanvasNodes(TOOLS, [], 0, new Map([['web_search', entry]]))
+    const data = Object.fromEntries(nodes.map((n) => [n.id, n.data as Record<string, unknown>]))
+
+    expect(data['tool:web_search']).toMatchObject({ url: 'u', logo_url: 'l', tags: ['web'] })
+    expect(data['tool:shell_exec']).not.toHaveProperty('tags')
+  })
+})
+
+describe('the shortfall marker on process nodes (#14844)', () => {
+  const t = (key: string, params?: Record<string, unknown>) => `${key}${params ? ` ${params.tools}` : ''}`
+  const processes = buildProcessCanvasNodes([{ role_id: 'r1', role_name: 'Sales', workflow_id: 'wf' }], 0)
+  const row = (state: 'ok' | 'missing' | 'not_measured', missing: string[] = []) => ({
+    role_id: 'r1', role_name: 'Sales', workflow_id: 'wf', state, missing, measured: true,
+  })
+  const words = (rows: ReturnType<typeof row>[] | null, failed: boolean) =>
+    processToolText(markProcessNodes(processes, rows, failed)[0].data, t)
+
+  it('names what is missing and stays silent only for ok', () => {
+    expect(words([row('missing', ['crm'])], false)).toBe('llc.toolScreens.missing crm')
+    expect(words([row('not_measured')], false)).toBe('llc.toolScreens.notMeasured')
+    expect(words([row('ok')], false)).toBe('')
+  })
+
+  it('never reads as equipped when the pair has no answer', () => {
+    expect(words(null, true)).toBe('llc.toolScreens.unchecked')
+    expect(words([], false)).toBe('llc.toolScreens.unchecked')
+    expect(words(null, false)).toBe('llc.toolScreens.checking')
   })
 })

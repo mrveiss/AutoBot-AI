@@ -26,7 +26,7 @@ import { useSplitAttrs } from '../composables/useSplitAttrs'
 defineOptions({ inheritAttrs: false })
 
 export type InputSize = 'sm' | 'md' | 'lg'
-export type InputType = 'text' | 'email' | 'password' | 'search' | 'tel' | 'url' | 'number'
+export type InputType = 'text' | 'email' | 'password' | 'search' | 'tel' | 'url' | 'number' | 'date'
 
 const props = withDefaults(
   defineProps<{

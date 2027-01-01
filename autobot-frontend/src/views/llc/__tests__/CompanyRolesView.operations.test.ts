@@ -60,6 +60,8 @@ function respond(): void {
     // served the role list and the picker would render from strings. Empty
     // here on purpose: with no catalogue the panel keeps its text box, which
     // is the control these tests were written against.
+    // #14844: a detach reads the tool's usage first; no workflow of the role needs it here.
+    if (url.endsWith('/usage')) return Promise.resolve({ role_ids: ['r1'], workflow_ids: [] })
     if (url.startsWith('/api/llc/tools/')) return Promise.resolve([])
     if (url.includes('/tools')) return Promise.resolve(['llc.create_work_item'])
     if (url.includes('/credentials')) return Promise.resolve(['sec-1'])

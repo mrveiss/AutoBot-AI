@@ -29,11 +29,11 @@ import WorkflowCanvas from '../WorkflowCanvas.vue'
 import {
   buildOrgCanvasGraph,
   buildProcessCanvasNodes,
-  buildToolCanvasNodes,
   buildTeamCanvasNodes,
   canvasBottom,
   flattenOrgNodes,
 } from '@/composables/llc/orgCanvasGraph'
+import { buildToolCanvasNodes } from '@/composables/llc/orgCanvasTools'
 import { buildOrgPeople } from '@/composables/llc/orgPeople'
 import type { OrgNode } from '@/views/llc/OrgTreeNode.vue'
 import type { CompanyTeam } from '@/composables/llc/orgPeople'

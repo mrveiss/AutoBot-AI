@@ -157,62 +157,9 @@
         </template>
     </BaseModal>
 
-    <!-- #14599: what the mapped operation costs to run. A sum over the steps
-         the canvas shows, from the same derivation the per-step panel uses. -->
-    <div class="chart-section" data-testid="step-rollup">
-      <h3 class="section-title">{{ $t('llc.cost.stepRollup') }}</h3>
-
-      <p v-if="rollupFailed" class="state-msg" data-testid="step-rollup-unavailable">
-        {{ $t('llc.cost.stepRollupUnavailable') }}
-      </p>
-      <p
-        v-else-if="rollupByRole.length === 0"
-        class="state-msg"
-        data-testid="step-rollup-empty"
-      >
-        {{ $t('llc.cost.stepRollupEmpty') }}
-      </p>
-
-      <template v-else>
-        <div v-for="group in rollupGroups" :key="group.key" :data-testid="`step-rollup-${group.key}`">
-          <h4 class="rollup-heading">{{ group.title }}</h4>
-          <table class="cost-table">
-            <thead>
-              <tr>
-                <th>{{ group.columnLabel }}</th>
-                <th>{{ $t('llc.cost.perMonth') }}</th>
-                <th>{{ $t('llc.cost.coverage') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="bucket in group.buckets" :key="bucket.key">
-                <td>{{ bucket.label }}</td>
-                <td class="num-cell">
-                  <template v-if="bucket.is_mixed_currency">
-                    <div v-for="entry in bucket.per_currency" :key="entry.currency">{{ $t('llc.cost.currencyAmount', { amount: entry.per_month, currency: entry.currency }) }}</div>
-                  </template>
-                  <template v-else>
-                    {{ bucket.per_month }}
-                    <span v-if="bucket.currencies.length">{{ bucket.currencies.join(' / ') }}</span>
-                  </template>
-                </td>
-                <!-- Coverage sits beside every total, never behind a tooltip: a
-                     partial figure presented alone reads as a complete one. -->
-                <td :data-testid="`rollup-coverage-${group.key}-${bucket.key}`">
-                  <span v-if="bucket.is_complete">{{ $t('llc.cost.coverageComplete') }}</span>
-                  <span v-else>
-                    {{ $t('llc.cost.coveragePartial', { costed: bucket.costed, total: bucket.total_steps }) }}
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="state-msg" data-testid="step-rollup-tool-note">
-          {{ $t('llc.cost.stepRollupToolNote') }}
-        </p>
-      </template>
-    </div>
+    <!-- #14599, #14847: labour, tools and total, from the same derivation the per-step panel uses. -->
+    <StepRollupSplit class="chart-section" :failed="rollupFailed" :by-role="rollupByRole" :by-tool="rollupByTool"
+      :totals="rollupTotals" :loading="rollupLoading" @retry="fetchStepRollup" />
 
     <!-- Bar chart: daily spend. Hidden after a failed load: "no spend" would be a guess. -->
     <div v-if="!failed.events" class="chart-section">
@@ -305,6 +252,7 @@ import { BaseAlert, BaseButton, BaseModal, EmptyState, saveTextFile, ownValue } 
 import { useI18n } from 'vue-i18n'
 import { useCostDashboardData, type BudgetEntry, type CostEvent } from '@/composables/llc/useCostDashboardData'
 import { isPendingApproval } from '@/utils/pendingApproval'
+import StepRollupSplit from '@/components/llc/cost/StepRollupSplit.vue'
 import { limitPatchBody, limitHintKey, tokenLimitInvalid, tokenLimitPct,
   TOKEN_LIMIT_MIN, defaultBudgetForm } from './budgetLimitRequest'
 
@@ -317,15 +265,10 @@ const props = defineProps<{ companyId?: string }>()
 const companyId = computed(() => (route.params.companyId as string) ?? props.companyId ?? '')
 
 const {
-  budgets, costEvents, rollupByRole, rollupByTool, rollupFailed,
-  isLoading, costEventsUnavailable, failed, fetchBudgets, loadAll,
+  budgets, costEvents, rollupByRole, rollupByTool, rollupTotals, rollupFailed,
+  rollupLoading, isLoading, costEventsUnavailable, failed, fetchBudgets, fetchStepRollup, loadAll,
 } = useCostDashboardData(companyId)
 
-/** The two groupings, so the table markup is written once rather than twice. */
-const rollupGroups = computed(() => [
-  { key: 'role', title: t('llc.cost.byRole'), columnLabel: t('llc.cost.role'), buckets: rollupByRole.value },
-  { key: 'tool', title: t('llc.cost.byTool'), columnLabel: t('llc.cost.tool'), buckets: rollupByTool.value },
-])
 const filters = ref({ agent: '', dateFrom: '', dateTo: '' })
 
 const settingsModal = reactive({

@@ -35,7 +35,8 @@ vi.mock('@/composables/useConfirmDialog', () => ({
 
 import WorkflowCanvas from '../WorkflowCanvas.vue'
 import type { CanvasNode } from '../canvasNode'
-import { buildProcessCanvasNodes, buildToolCanvasNodes } from '@/composables/llc/orgCanvasGraph'
+import { buildProcessCanvasNodes } from '@/composables/llc/orgCanvasGraph'
+import { buildToolCanvasNodes } from '@/composables/llc/orgCanvasTools'
 
 function step(id: string, x: number, y: number): CanvasNode {
   return {
@@ -322,5 +323,17 @@ describe('a context-menu action actually performs its action (#14612)', () => {
     await fit.trigger('click')
 
     expect((w.find('.canvas-content').attributes('style') ?? '')).not.toBe(before)
+  })
+})
+
+describe('a tool node can be opened from the menu (#14852)', () => {
+  it('offers select on a tool node and emits the same selection a click does', async () => {
+    const nodes = buildToolCanvasNodes([{ role_id: 'r1', role_name: 'Ops', tool_name: 'crm' }], [], 0)
+    const canvas = mountCanvas({ nodes })
+
+    await node(canvas, 'tool:crm').trigger('contextmenu', { clientX: 10, clientY: 10 })
+    await menuItem(canvas, 'select').trigger('click')
+
+    expect(canvas.emitted('node-selected')?.at(-1)).toEqual(['tool:crm'])
   })
 })

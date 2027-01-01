@@ -86,6 +86,8 @@ async def viewer_standing(
     return {
         "viewer_role": role,
         "viewer_can_manage": await _may_manage(session, company_id, viewer_id, platform_admin),
+        # The writes that have no platform bypass (a tool's price, a process): ``require_company_admin`` itself.
+        "viewer_is_company_admin": await _may_manage(session, company_id, viewer_id, False),
         "viewer_grantable_roles": grantable_roles(role, platform_admin=platform_admin),
     }
 

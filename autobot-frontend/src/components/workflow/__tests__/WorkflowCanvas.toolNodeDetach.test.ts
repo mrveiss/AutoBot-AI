@@ -15,7 +15,7 @@ import en from '@/i18n/locales/en.json'
 import ar from '@/i18n/locales/ar.json'
 
 import WorkflowCanvas from '../WorkflowCanvas.vue'
-import { buildToolCanvasNodes } from '@/composables/llc/orgCanvasGraph'
+import { buildToolCanvasNodes } from '@/composables/llc/orgCanvasTools'
 
 const ONE_ROLE_TOOL_NODES = buildToolCanvasNodes(
   [{ role_id: 'role-1', role_name: 'Head of Ops', tool_name: 'web_search' }],

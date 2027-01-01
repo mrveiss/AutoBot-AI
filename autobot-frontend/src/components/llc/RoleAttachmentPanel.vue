@@ -27,7 +27,17 @@
 
     <ul v-else class="attachment-list">
       <li v-for="item in items" :key="item" class="attachment-chip">
-        <span class="attachment-value">{{ item }}</span>
+        <BaseButton
+          v-if="openLabel"
+          variant="ghost"
+          size="xs"
+          :aria-label="`${openLabel}: ${item}`"
+          :data-testid="`attachment-open-${item}`"
+          @click="$emit('open', item)"
+        >
+          {{ item }}
+        </BaseButton>
+        <span v-else class="attachment-value">{{ item }}</span>
         <button
           type="button"
           class="attachment-remove"
@@ -98,6 +108,8 @@ const props = defineProps<{
   removeLabel: string
   emptyLabel: string
   placeholder?: string
+  /** When supplied, each item is a button that opens it (`open`), named "<openLabel>: <item>". */
+  openLabel?: string
   /**
    * When supplied, the free-text box becomes a picker over these options
    * (#14852). Tools pass the company catalogue; permissions, workflows and
@@ -119,6 +131,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'add', value: string): void
   (e: 'remove', value: string): void
+  (e: 'open', value: string): void
 }>()
 
 const draft = ref('')

@@ -1,5 +1,5 @@
 <template>
-  <div class="workflow-canvas-container">
+  <div class="workflow-canvas-container" tabindex="-1">
     <!-- Toolbar -->
     <div class="canvas-toolbar">
       <div class="toolbar-left">
@@ -341,9 +341,7 @@
                 <input v-model.number="(node.data as any).timeout_ms" type="number" :placeholder="$t('workflow.canvas.timeoutPlaceholder')" @click.stop />
               </template>
             </template>
-            <!-- #13963: a workflow a role runs. Read-only, like the other org
-                 nodes — the canvas is a way in to the automation module, not a
-                 second place to edit a workflow. -->
+            <!-- #13963: a workflow a role runs, read-only: a way in to the automation module. -->
             <template v-else-if="node.type === 'org-process'">
               <!-- The node is a way in to the automation module, and the only
                    visible text is a workflow id and a role name — neither says
@@ -354,6 +352,7 @@
                 :title="$t('llc.orgChart.processOpensWorkflow')"
                 :aria-label="$t('llc.orgChart.processOpensWorkflow')"
               >{{ nodeText(node, 'workflow_id') }}</p>
+              <CanvasProcessToolMarker :data="node.data" />
               <div class="org-meta">
                 <span class="process-role">{{ nodeText(node, 'role_name') }}</span>
                 <!-- #14549: the canvas shows the attachment but could not
@@ -368,14 +367,10 @@
                 />
               </div>
             </template>
-            <!-- #14597: a tool one or more roles carry. `roles` is empty
-                 for the moment a node exists with zero roles left, which
-                 cannot happen from the API today (a tool node is only ever
-                 built from at least one attachment) but is handled the same
-                 defensive way `org-group`'s size guard is: no crash, just an
-                 empty list. -->
+            <!-- #14597: a tool one or more roles carry; a node with no roles left draws an empty list. -->
             <template v-else-if="node.type === 'org-tool'">
               <p class="org-title">{{ nodeText(node, 'tool_name') }}</p>
+              <CanvasToolFacts :data="node.data" />
               <ul v-if="toolRoles(node).length > 0" class="tool-roles">
                 <li
                   v-for="role in toolRoles(node)"
@@ -552,6 +547,9 @@
 <script setup lang="ts">
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import CanvasDetachButton from './CanvasDetachButton.vue'
+import CanvasProcessToolMarker from './CanvasProcessToolMarker.vue';
+import CanvasToolFacts from './CanvasToolFacts.vue';
+import { processToolText } from '@/composables/llc/orgCanvasTools';
 import { ref, reactive, computed, nextTick, useId, watch, toRaw } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
@@ -718,7 +716,7 @@ function nodeKindAndName(node: CanvasNode): string {
  * legend happens to be colouring by.
  */
 function nodeAriaLabel(node: CanvasNode): string {
-  const state = nodeStatusLabel(node);
+  const state = nodeStatusLabel(node) || (node.type === 'org-process' ? processToolText(node.data, t) : '');
   if (!state) return nodeKindAndName(node);
   return t('workflow.canvas.nodeAriaLabelWithState', {
     kind: nodeKindLabel(node),
@@ -2455,10 +2453,8 @@ function onNodeContextMenu(node: CanvasNode, e: MouseEvent): void {
 /**
  * The action set for whichever node the menu is currently open on — never a
  * hand-maintained list that could drift from what the card/sidebar actually
- * offer (#14612 acceptance). `select`/`open-workflow` are omitted for
- * `org-group`/`org-tool`: selecting either is already a dead click today
- * (`OrgChart.onCanvasNodeSelected` finds no matching tree node for either
- * id), and a menu item that does nothing is worse than an absent one.
+ * offer (#14612 acceptance). `org-group` has neither `select` nor
+ * `open-workflow`: selecting it does nothing. An `org-tool` opens its own view.
  */
 const contextMenuActions = computed<CanvasContextMenuAction[]>(() => {
   const nodeId = contextMenu.nodeId;
@@ -2474,7 +2470,7 @@ const contextMenuActions = computed<CanvasContextMenuAction[]>(() => {
       label: t('workflow.canvas.contextMenuOpenWorkflow'),
       run: () => selectNode(node.id),
     });
-  } else if (node.type !== 'org-group' && node.type !== 'org-tool') {
+  } else if (node.type !== 'org-group') {
     actions.push({ id: 'select', label: t('common.select'), run: () => selectNode(node.id) });
   }
 

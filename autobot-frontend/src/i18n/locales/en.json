@@ -10585,6 +10585,67 @@
         "search": "Search of the handbook in Knowledge and chat",
         "handoffs": "Which roles a role works with"
       }
+    },
+    "toolScreens": {
+      "missing": "missing: {tools}",
+      "missingMaybeMore": "missing: {tools} (there may be more)",
+      "notMeasured": "not measured",
+      "checking": "checking tools",
+      "unchecked": "tools not checked",
+      "open": "Open",
+      "notRecorded": "Not recorded",
+      "price": "{amount} {currency} {period}",
+      "period": {
+        "month": "per month",
+        "year": "per year",
+        "seat_month": "per seat per month",
+        "seat_year": "per seat per year"
+      },
+      "priceSeats": "{price}, seats: {seats}",
+      "priceNoSeats": "{price}, seats not recorded, so no monthly figure",
+      "noPrice": "No price",
+      "amount": "Amount",
+      "currency": "Currency",
+      "periodLabel": "Period",
+      "seats": "Seats",
+      "renewalDate": "Renewal date",
+      "priceLabel": "Price",
+      "priceIncomplete": "Amount, currency and period go together.",
+      "saveFailed": "Could not save.",
+      "loadFailed": "Could not load.",
+      "loading": "Loading",
+      "notRegistered": "This tool is not in the registry.",
+      "noAddress": "No address recorded",
+      "roles": "Roles that carry it",
+      "noRoles": "No role carries it.",
+      "workflows": "Workflows those roles run or own",
+      "noWorkflows": "No workflows.",
+      "needsIt": "needs it",
+      "detachTitle": "Detach {tool}?",
+      "detachNeeds": "These workflows of the role need it:",
+      "detachUnchecked": "These workflows do not declare all their tools, so they may need it:",
+      "detachUnreadable": "Could not check which workflows need this tool.",
+      "detachAnyway": "Detach",
+      "shortfallFailed": "Could not check for missing tools.",
+      "catalogueFailed": "Could not load the tool details.",
+      "requiredTools": "Required tools",
+      "declare": {
+        "undeclared": "Not declared",
+        "none": "Needs no tools",
+        "list": "Needs these tools"
+      },
+      "labour": "Labour",
+      "tools": "Tools",
+      "total": "Total",
+      "perMonthAmount": "{amount} {currency} per month",
+      "nothingToCost": "Nothing to cost",
+      "partCosted": "{costed} of {total} recorded",
+      "halfMissing": {
+        "labour": "Labour is not fully recorded.",
+        "tools": "Tool cost is not fully recorded."
+      },
+      "bucketsLabourOnly": "The figures by role and by tool count labour only.",
+      "ownCost": "Tool's own cost"
     }
   },
   "mobile": {

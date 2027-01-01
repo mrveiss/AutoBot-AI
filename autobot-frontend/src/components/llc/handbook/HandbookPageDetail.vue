@@ -69,6 +69,7 @@
             <li v-for="s in requiredSkills" :key="s">{{ s }}</li>
           </ul>
         </div>
+        <ProcessRequiredTools :key="`${companyId}:${page.id}`" :company-id="companyId" :process-key="page.id" />
       </section>
 
       <section v-else class="flex flex-col gap-3">
@@ -100,10 +101,12 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseBadge } from '@autobot/ui'
+import ProcessRequiredTools from './ProcessRequiredTools.vue'
 import { graphSteps, type GraphNames } from '@/composables/llc/handbookGraphText'
 import type { HandbookPage, HandbookProcess, HandbookWorkflow, PageDetail } from '@/composables/llc/useHandbook'
 
 const props = defineProps<{
+  companyId: string
   page: HandbookPage
   detail: PageDetail
   pages: HandbookPage[]

@@ -69,6 +69,7 @@ function respond(viewerCanManage: boolean): void {
   let processCalls = 0
   get.mockImplementation((url: string) => {
     if (url.startsWith('/api/llc/workflows/')) return Promise.resolve([])
+    if (url.endsWith('/usage')) return Promise.resolve({ role_ids: ['r1'], workflow_ids: [] })
     if (url.includes('/process-nodes')) {
       processCalls += 1
       return Promise.resolve({ nodes: processCalls === 1 ? PROCESSES : [] })

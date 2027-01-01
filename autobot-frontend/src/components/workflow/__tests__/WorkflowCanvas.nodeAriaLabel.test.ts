@@ -32,9 +32,9 @@ import WorkflowCanvas from '../WorkflowCanvas.vue'
 import {
   buildOrgCanvasGraph,
   buildProcessCanvasNodes,
-  buildToolCanvasNodes,
   canvasBottom,
 } from '@/composables/llc/orgCanvasGraph'
+import { buildToolCanvasNodes } from '@/composables/llc/orgCanvasTools'
 import type { OrgNode } from '@/views/llc/OrgTreeNode.vue'
 
 function orgNode(id: string, name: string, children: OrgNode[] = []): OrgNode {

@@ -120,7 +120,7 @@ describe('step rollup on the cost dashboard (#14599)', () => {
     respond({ by_role: [MIXED], by_tool: [] })
     const wrapper = await mountDashboard()
 
-    const amounts = wrapper.find('[data-testid="step-rollup-role"]').find('tbody td.num-cell')
+    const amounts = wrapper.find('[data-testid="step-rollup-role"]').find('tbody .num-cell')
     expect(amounts.text()).toContain('300.000000 EUR')
     expect(amounts.text()).toContain('500.000000 USD')
     // No total, and no joined currency list standing in for one.
@@ -133,7 +133,7 @@ describe('step rollup on the cost dashboard (#14599)', () => {
     respond({ by_role: [COMPLETE], by_tool: [] })
     const wrapper = await mountDashboard()
 
-    const amounts = wrapper.find('[data-testid="step-rollup-role"]').find('tbody td.num-cell')
+    const amounts = wrapper.find('[data-testid="step-rollup-role"]').find('tbody .num-cell')
     expect(amounts.text()).toBe('120.000000 EUR')
   })
 

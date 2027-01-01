@@ -63,7 +63,7 @@ PINS: dict[str, dict[str, int]] = {
         "views/UsageView.vue": 3,
         "views/VisionAutomationView.vue": 2,
         "views/llc/BacklogView.vue": 1,
-        "views/llc/CostDashboard.vue": 2,
+        "views/llc/CostDashboard.vue": 1,
         "views/llc/HeartbeatMonitor.vue": 1,
         "views/llc/RoutinesView.vue": 1,
         "views/secrets/LlmApiKeysView.vue": 1,

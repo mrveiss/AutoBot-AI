@@ -75,6 +75,26 @@ can differ by a cent from the sum of the rounded lines. A yearly price counts as
 `per_currency` is empty when nothing is recorded. A `by_tool` bucket also carries the tool's own cost in
 `tool_cost`.
 
+## On screen
+
+A tool logo is loaded only when its address is on our own origin, so no other server learns who looked.
+
+| Screen | What it shows |
+|---|---|
+| Roles, tools of a role | each tool opens the tool's own view; under the tools, each workflow that is `missing` tools or `not measured` |
+| Organization chart, canvas | tool nodes carry address, logo and tags, and open the tool's own view; process nodes say `missing: …`, `not measured`, "checking tools" or "tools not checked" |
+| Tool view (drawer) | registry details, address, logo, price, renewal date, the roles that carry the tool, the workflows those roles run or own; owners and admins set the price and renewal date |
+| Cost dashboard | labour, tools and total, which half is not recorded, and each tool's own cost |
+| Handbook, a process page | the declared tools; owners and admins choose "not declared", "needs no tools" or a list of registered tools |
+
+Only `ok` is silent: a read that failed or has not answered says so, with a Retry where there is room for one.
+
+Detaching a tool, on either screen, asks first when a workflow of that role needs it, when a workflow of the role does not
+declare all its tools, or when the usage cannot be read.
+
 ## Not built yet
 
-No screen shows any of this (#14844, #14847, #14852).
+- No screen sets a tool's address or logo.
+- The process page chooses whole tools; a `<tool>:<action>` entry that is already declared is kept, but none can be added
+  there.
+- Workflows are named by id on the shortfall, detach and tool views.

@@ -47379,6 +47379,8 @@ export interface components {
             viewer_role?: string | null;
             /** Viewer Can Manage */
             viewer_can_manage: boolean;
+            /** Viewer Is Company Admin */
+            viewer_is_company_admin: boolean;
             /** Viewer Grantable Roles */
             viewer_grantable_roles: string[];
         } & {

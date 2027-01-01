@@ -33,4 +33,5 @@ class CompanyMembersResponse(BaseModel):
     members: List[CompanyMemberRow]
     viewer_role: Optional[str] = None
     viewer_can_manage: bool
+    viewer_is_company_admin: bool
     viewer_grantable_roles: List[str]

@@ -6,6 +6,7 @@
  * did not answer is reported as failed, so the view never shows it as "no spend" (#12707).
  */
 import { reactive, ref, type Ref } from 'vue'
+import { useLatestRequest } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import type { components } from '@/types/generated/api'
@@ -70,6 +71,11 @@ export function useCostDashboardData(companyId: Readonly<Ref<string>>) {
    */
   const rollupByRole = ref<RollupBucket[]>([])
   const rollupByTool = ref<RollupBucket[]>([])
+  /** Labour, tools and total (#14847); null until an answer carries all three. */
+  const rollupTotals = ref<components['schemas']['OperationTotalsOut'] | null>(null)
+  /** Only the newest rollup request may land: Retry can overtake a slow first load. */
+  const rollupLatest = useLatestRequest()
+  const rollupLoading = ref(false)
   /** The request did not answer — distinct from answering "nothing is mapped". */
   const rollupFailed = ref(false)
 
@@ -88,20 +94,29 @@ export function useCostDashboardData(companyId: Readonly<Ref<string>>) {
   async function fetchStepRollup() {
     if (!companyId.value) return
     rollupFailed.value = false
+    rollupLoading.value = true
+    const mine = rollupLatest.begin()
     try {
       const data = await api.get<components['schemas']['StepRollupResponse']>(
         `/api/llc/costs/step-rollup?company_id=${companyId.value}`,
       )
+      if (!rollupLatest.isCurrent(mine)) return
       // Validated before it is rendered: a payload of the wrong shape reaching
       // the template is what took the whole role detail down in #14598, and the
       // dashboard down in #13617.
       rollupByRole.value = Array.isArray(data?.by_role) ? data.by_role : []
       rollupByTool.value = Array.isArray(data?.by_tool) ? data.by_tool : []
+      const totals = data?.totals
+      rollupTotals.value = totals?.labour && totals.tools && totals.total ? totals : null
     } catch (err) {
+      if (!rollupLatest.isCurrent(mine)) return
       logger.error('Step rollup fetch failed', err)
       rollupByRole.value = []
       rollupByTool.value = []
+      rollupTotals.value = null
       rollupFailed.value = true
+    } finally {
+      if (rollupLatest.isCurrent(mine)) rollupLoading.value = false
     }
   }
 
@@ -133,7 +148,7 @@ export function useCostDashboardData(companyId: Readonly<Ref<string>>) {
   }
 
   return {
-    budgets, costEvents, rollupByRole, rollupByTool, rollupFailed,
-    isLoading, costEventsUnavailable, failed, fetchBudgets, loadAll,
+    budgets, costEvents, rollupByRole, rollupByTool, rollupTotals, rollupFailed, rollupLoading,
+    isLoading, costEventsUnavailable, failed, fetchBudgets, fetchStepRollup, loadAll,
   }
 }

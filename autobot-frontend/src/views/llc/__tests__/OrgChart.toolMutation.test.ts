@@ -52,6 +52,8 @@ vi.mock('@/composables/llc/useLlcCompanyContext', () => ({
 
 import OrgChart from '../OrgChart.vue'
 import WorkflowCanvas from '@/components/workflow/WorkflowCanvas.vue'
+import ToolDetachConfirm from '@/components/llc/ToolDetachConfirm.vue'
+import ToolDetailDrawer from '@/components/llc/ToolDetailDrawer.vue'
 
 const PEOPLE = [
   {
@@ -74,6 +76,9 @@ const PEOPLE = [
 const TOOLS = [{ role_id: 'r1', role_name: 'Head of Sales', tool_name: 'web_search' }]
 const ROLES = [{ id: 'r1', name: 'Head of Sales' }, { id: 'r2', name: 'SRE' }]
 
+/** What `GET .../usage` answers; a test that expects the question replaces it. */
+let usage: unknown = { role_ids: ['r1'], workflow_ids: [], required_by: [], not_measured: [] }
+
 /** GET responses. `tools` is swapped for the SECOND tool-nodes call, so a test
  * can tell the pre-mutation list apart from the post-mutation one. */
 function respond(tools: unknown = TOOLS, afterTools: unknown = tools): void {
@@ -85,6 +90,8 @@ function respond(tools: unknown = TOOLS, afterTools: unknown = tools): void {
       toolCalls += 1
       return Promise.resolve({ nodes: toolCalls === 1 ? tools : afterTools })
     }
+    // #14844: a detach reads the usage first; this one names no workflow, so it goes straight through.
+    if (url.endsWith('/usage')) return Promise.resolve(usage)
     if (url.includes('/members')) return Promise.resolve(ADMIN_MEMBERS)
     if (url.includes('/org-chart')) return Promise.resolve({ nodes: PEOPLE })
     if (url.includes('/api/llc/roles/')) return Promise.resolve(ROLES)
@@ -101,8 +108,9 @@ function toolFetchCount(): number {
 // mutates the instance, so building it once is enough.
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
-async function mountChart() {
+async function mountChart(attachTo?: HTMLElement) {
   const wrapper = mount(OrgChart, {
+    attachTo,
     global: { plugins: [i18n], stubs: { CanvasNodeSidebar: true, OrgPeopleList: true } },
   })
   await flushPromises()
@@ -120,6 +128,55 @@ describe('OrgChart tool attach/detach (#14597)', () => {
     post.mockReset()
     del.mockReset()
     push.mockReset()
+    usage = { role_ids: ['r1'], workflow_ids: [], required_by: [], not_measured: [] }
+  })
+
+  it('names the workflows that need the tool and deletes only once confirmed (#14844)', async () => {
+    usage = { role_ids: ['r1'], workflow_ids: ['wf-invoice'], required_by: [{ role_id: 'r1', workflow_id: 'wf-invoice' }] }
+    respond(TOOLS, [])
+    const wrapper = await mountChart(document.body)
+    await openCanvas(wrapper)
+
+    wrapper.findComponent(WorkflowCanvas).vm.$emit('tool-detached', 'r1', 'web_search')
+    await flushPromises()
+
+    const question = wrapper.findComponent(ToolDetachConfirm).props('question') as { needs: string[] }
+    expect(question.needs).toEqual(['wf-invoice'])
+    expect(del).not.toHaveBeenCalled()
+
+    wrapper.findComponent(ToolDetachConfirm).vm.$emit('confirm')
+    await flushPromises()
+    expect(del).toHaveBeenCalledWith('/api/llc/roles/c1/r1/tools/web_search')
+    // The button that asked is gone, so focus goes to the canvas rather than to the page body.
+    expect(document.activeElement?.classList.contains('workflow-canvas-container')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('asks, and says it could not check, when the usage cannot be read (#14844)', async () => {
+    usage = { unexpected: true }
+    respond(TOOLS)
+    const wrapper = await mountChart()
+    await openCanvas(wrapper)
+
+    wrapper.findComponent(WorkflowCanvas).vm.$emit('tool-detached', 'r1', 'web_search')
+    await flushPromises()
+
+    const question = wrapper.findComponent(ToolDetachConfirm).props('question') as { unreadable: boolean }
+    expect(question.unreadable).toBe(true)
+    wrapper.findComponent(ToolDetachConfirm).vm.$emit('cancel')
+    await flushPromises()
+    expect(del).not.toHaveBeenCalled()
+  })
+
+  it('opens the tool view from a tool node (#14852)', async () => {
+    respond()
+    const wrapper = await mountChart()
+    await openCanvas(wrapper)
+
+    wrapper.findComponent(WorkflowCanvas).vm.$emit('node-selected', 'tool:web_search')
+    await flushPromises()
+
+    expect(wrapper.findComponent(ToolDetailDrawer).props('toolName')).toBe('web_search')
   })
 
   // A failed fetch and an empty answer are different claims, and a plain

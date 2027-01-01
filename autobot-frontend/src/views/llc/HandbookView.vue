@@ -54,7 +54,7 @@
           </BaseCard>
 
           <BaseCard class="min-w-64 flex-[2]">
-            <HandbookPageDetail v-if="selected" :page="selected" :detail="handbook.detail.value" :pages="handbook.pages.value"
+            <HandbookPageDetail v-if="selected" :company-id="companyId" :page="selected" :detail="handbook.detail.value" :pages="handbook.pages.value"
               :workflows="handbook.workflows.value" :processes="handbook.processes.value" :names="names" />
             <p v-else class="m-0 text-autobot-text-secondary" data-testid="handbook-pick">{{ t('llc.handbook.pickPage') }}</p>
           </BaseCard>

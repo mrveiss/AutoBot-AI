@@ -35,13 +35,15 @@ import {
   buildOrgCanvasGraph,
   buildTeamCanvasNodes,
   buildProcessCanvasNodes,
-  buildToolCanvasNodes,
   flattenOrgNodes,
   ORG_GROUP_PREFIX,
   TEAM_GROUP_PREFIX,
   type ProcessNodeSource,
-  type ToolNodeSource,
 } from '../orgCanvasGraph'
+import {
+  buildToolCanvasNodes,
+  type ToolNodeSource,
+} from '../orgCanvasTools'
 import { buildOrgPeople } from '../orgPeople'
 import type { CompanyTeam } from '../orgPeople'
 import type { OrgNode } from '@/views/llc/OrgTreeNode.vue'

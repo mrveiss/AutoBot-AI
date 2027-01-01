@@ -132,6 +132,8 @@ async def test_a_platform_admin_with_no_membership_can_manage(session_factory): 
 
     assert rows["viewer_role"] is None
     assert rows["viewer_can_manage"] is True
+    # The writes without a platform bypass refuse this caller, so the flag that gates their forms is False.
+    assert rows["viewer_is_company_admin"] is False
 
 
 @pytest.mark.asyncio
@@ -145,6 +147,7 @@ async def test_viewer_can_manage_follows_the_company_admin_gate(session_factory,
     rows = await _list_as(session_factory, company, viewer)
 
     assert rows["viewer_can_manage"] is expected
+    assert rows["viewer_is_company_admin"] is expected
 
 
 @pytest.mark.asyncio
@@ -201,7 +204,13 @@ async def test_http_populated_company_returns_the_envelope_with_role_strings(ses
 
     assert resp.status_code == 200
     body = resp.json()
-    assert set(body) == {"members", "viewer_role", "viewer_can_manage", "viewer_grantable_roles"}
+    assert set(body) == {
+        "members",
+        "viewer_role",
+        "viewer_can_manage",
+        "viewer_is_company_admin",
+        "viewer_grantable_roles",
+    }
     assert body["viewer_role"] == "owner"
     assert body["viewer_can_manage"] is True
     assert body["viewer_grantable_roles"] == _ALL
@@ -218,5 +227,6 @@ async def test_http_empty_company_returns_an_envelope_not_an_array(session_facto
         "members": [],
         "viewer_role": None,
         "viewer_can_manage": True,
+        "viewer_is_company_admin": False,
         "viewer_grantable_roles": _ALL,
     }
