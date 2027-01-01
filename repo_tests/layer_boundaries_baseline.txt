@@ -66,7 +66,6 @@ autobot-backend/config/registry.py	env-read-outside-ssot	1
 autobot-backend/config/service_config.py	env-read-outside-ssot	4
 autobot-backend/config/validation.py	env-read-outside-ssot	1
 autobot-backend/constants/event_stream_constants.py	env-read-outside-ssot	2
-autobot-backend/content_reach/_url_guard.py	env-read-outside-ssot	1
 autobot-backend/content_reach/chain.py	env-read-outside-ssot	1
 autobot-backend/content_reach/registry.py	env-read-outside-ssot	1
 autobot-backend/desktop_streaming_manager.py	env-read-outside-ssot	2
@@ -163,7 +162,7 @@ autobot-backend/services/provider_key_vault.py	env-read-outside-ssot	1
 autobot-backend/services/push_notification_service.py	env-read-outside-ssot	3
 autobot-backend/services/realtime_mcp_bridge.py	imports-api	2
 autobot-backend/services/redis_service_errors.py	env-read-outside-ssot	1
-autobot-backend/services/run_jwt.py	env-read-outside-ssot	5
+autobot-backend/services/run_jwt.py	env-read-outside-ssot	3
 autobot-backend/services/secret_duplicate_cleanup_action.py	imports-api	1
 autobot-backend/services/secrets_access_audit.py	imports-module	1
 autobot-backend/services/secrets_authz.py	imports-module	1

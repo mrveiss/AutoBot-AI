@@ -16,6 +16,7 @@ from typing import Any, Dict, List
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from code_analysis.src.scan_target import scan_target
 from constants.ttl_constants import TTL_1_HOUR
 from utils.line_index import LineIndex  # #12884
 
@@ -832,10 +833,9 @@ async def main():
 
     analyzer = APIConsistencyAnalyzer()
 
-    # Analyze API endpoints for consistency
-    results = await analyzer.analyze_api_consistency(root_path=".", patterns=["backend/**/*.py"])
+    root, patterns = scan_target()
+    results = await analyzer.analyze_api_consistency(root_path=root, patterns=patterns)
 
-    # Print summary
     print(f"\n=== API Consistency Analysis Results ===")  # noqa: print
     print(f"Total endpoints: {results['total_endpoints']}")  # noqa: print
     print(f"Inconsistencies found: {results['inconsistencies_found']}")  # noqa: print

@@ -55,6 +55,7 @@ from autobot_shared.async_compat import run_or_schedule  # noqa: E402
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError  # noqa: E402
 from autobot_shared.auth.mcp_tool_permissions import required_permission  # noqa: E402
 from autobot_shared.auth.permissions import is_admin_role, role_has_permission  # noqa: E402
+from autobot_shared.env_utils import parse_flag_or_default  # noqa: E402
 from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
 from autobot_shared.security.failure_description import describe_failure  # noqa: E402
 from autobot_shared.security.redaction import safe_log_text  # noqa: E402
@@ -79,13 +80,13 @@ from utils.workspaces_root import bind_workspace_claim  # noqa: E402
 logger = get_logger("mcp_worker")
 
 # Run-scoped JWT is enforced on every ``call`` request when MCP_RUN_JWT_ENFORCE
-# is "1" (#6473). It shipped defaulting ON; the #7437 config migration dropped
+# is on (#6473). It shipped defaulting ON; the #7437 config migration dropped
 # the default to "" and silently turned it OFF (#13263).
 # #13265 removed the blocker: services/mcp_dispatch.py now mints and forwards a
 # run JWT on every isolated call, and the parent provisions RUN_JWT_SECRET into
 # this scrubbed child's environment so the token can actually be verified.
 # Flipping the default back to "1" belongs to #13263.
-_JWT_ENFORCE = config.mcp_run_jwt_enforce == "1"
+_JWT_ENFORCE = parse_flag_or_default("MCP_RUN_JWT_ENFORCE", config.mcp_run_jwt_enforce, False)
 
 _JSONRPC = "2.0"
 

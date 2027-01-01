@@ -13,6 +13,7 @@ from automated_fix_generator import AutomatedFixGenerator
 from code_quality_dashboard import CodeQualityDashboard
 
 from autobot_shared.async_compat import run_or_schedule
+from code_analysis.src.scan_target import scan_target
 
 
 def _print_fix_summary_stats(fix_results: dict) -> None:
@@ -204,12 +205,12 @@ async def generate_comprehensive_fixes():
     # Issue #1183: Delegate intro to extracted helper
     _print_fix_intro()
 
-    # First run comprehensive analysis
+    root, patterns = scan_target()
     dashboard = CodeQualityDashboard()
 
     print("📊 Running comprehensive code quality analysis...")  # noqa: print
     analysis_results = await dashboard.generate_comprehensive_report(
-        root_path=".", patterns=["src/**/*.py", "backend/**/*.py"], include_trends=False
+        root_path=root, patterns=patterns, include_trends=False
     )
 
     # Extract detailed analysis results for fix generation

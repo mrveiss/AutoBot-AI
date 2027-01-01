@@ -8,7 +8,7 @@ Public API
 ----------
 - :func:`ensure_public_url` — raises BackendError if url is falsy or non-public (SSRF guard).
 - :func:`ensure_robots_allowed` — raises BackendError if robots.txt disallows fetching url.
-  No-op when ``AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS`` is ``0``, ``false``, or ``no``.
+  No-op when ``AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS`` is ``0``, ``false``, ``no`` or ``off``.
   Fail-open on robots-fetch errors (log warning + allow).
 
 Both functions must be awaited BEFORE any httpx/browser/caption call.
@@ -24,21 +24,17 @@ from __future__ import annotations
 
 import functools
 import logging
-import os
 import urllib.robotparser
 from urllib.parse import urlparse
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.robots_text import read_robots_text
 from autobot_shared.single_flight import SingleFlight
 
 logger = logging.getLogger(__name__)
 
 # Module-level constant: read once at import time.
-_RESPECT_ROBOTS: bool = os.environ.get("AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS", "1").strip().lower() not in (
-    "0",
-    "false",
-    "no",
-)
+_RESPECT_ROBOTS: bool = env_flag("AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS", True)
 
 # User-agent used when checking robots.txt.
 _ROBOTS_UA = "autobot-content-reach/1.0"
@@ -155,7 +151,7 @@ async def ensure_public_url(url: str) -> None:
 async def ensure_robots_allowed(url: str) -> None:
     """Raise BackendError if robots.txt disallows fetching url.
 
-    No-op when AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS is 0/false/no.
+    No-op when AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS is 0/false/no/off.
     Fail-open on robots-fetch errors (log warning, allow) — a broken robots endpoint
     must not block content, matching web_fetch behavior.
     """

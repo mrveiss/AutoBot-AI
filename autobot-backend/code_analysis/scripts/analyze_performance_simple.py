@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from autobot_shared.status_enums import Severity
+from code_analysis.src.scan_target import NothingScanned, scan_target
 from utils.line_index import LineIndex  # #12884
 
 
@@ -145,6 +146,9 @@ class SimplePerformanceAnalyzer:
             f for f in python_files if not any(skip in str(f) for skip in ["venv", "__pycache__", ".git", "test_"])
         ]
 
+        if not python_files:
+            raise NothingScanned(f"no Python file to analyse under {root_path!r}")
+
         print(f"Analyzing {len(python_files)} Python files...")  # noqa: print
 
         for file_path in python_files:
@@ -239,7 +243,8 @@ def main():
     """Run simple performance analysis"""
     print("🚀 Running simple performance analysis...")  # noqa: print
     analyzer = SimplePerformanceAnalyzer()
-    results = analyzer.analyze_directory(".")
+    root, _ = scan_target()
+    results = analyzer.analyze_directory(root)
     print(f"\n=== Performance Analysis Results ===")  # noqa: print
     print(f"Files analyzed: {results['files_analyzed']}")  # noqa: print
     print(f"Total issues found: {results['total_issues']}")  # noqa: print

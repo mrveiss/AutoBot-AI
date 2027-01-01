@@ -23,7 +23,7 @@ from typing import Any, Callable, Coroutine, Dict, TypeVar
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.retry_mechanism import RetryMechanism, RetryPolicy, RetryStrategy
-from autobot_shared.ssot_constants import RetryConfig, model_config
+from autobot_shared.ssot_constants import model_config
 
 logger = get_logger(__name__)
 
@@ -339,43 +339,11 @@ class RateLimitHandler:
             self._metrics.clear()
 
 
-# Convenience decorator for rate-limited functions
-def with_rate_limit_retry(
-    provider: str = "default",
-    max_retries: int = RetryConfig.DEFAULT_RETRIES,
-    handler: RateLimitHandler = None,
-):
-    """
-    Decorator to add retry logic to async functions.
-
-    Args:
-        provider: Provider name for metrics
-        max_retries: Maximum retry attempts
-        handler: RateLimitHandler instance (creates default if None)
-    """
-    _handler = handler or RateLimitHandler()
-
-    def decorator(
-        func: Callable[..., Coroutine[Any, Any, T]],
-    ) -> Callable[..., Coroutine[Any, Any, T]]:
-        async def wrapper(*args: Any, **kwargs: Any) -> T:
-            return await _handler.execute_with_retry(
-                lambda: func(*args, **kwargs),
-                provider=provider,
-                max_retries=max_retries,
-            )
-
-        return wrapper
-
-    return decorator
-
-
 __all__ = [
     "RateLimitHandler",
     "RateLimitConfig",
     "RateLimitError",
     "RetryMetrics",
-    "with_rate_limit_retry",
     "llm_rate_limiter",
 ]
 

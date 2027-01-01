@@ -28,6 +28,7 @@ from autobot_shared.slug import sanitize_token
 from autobot_shared.ssot_config import QUALITY_MODEL, config
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
+from code_analysis.src.scan_target import scan_target
 from utils.file_categorization import SKIP_DIRS
 from utils.line_index import LineIndex  # #12884
 
@@ -1644,10 +1645,9 @@ async def main():
 
     analyzer = EnvironmentAnalyzer()
 
-    # Analyze the codebase
-    results = await analyzer.analyze_codebase(root_path=".", patterns=["src/**/*.py", "backend/**/*.py"])
+    root, patterns = scan_target()
+    results = await analyzer.analyze_codebase(root_path=root, patterns=patterns)
 
-    # Log summary
     logger.info("=== Environment Variable Analysis Results ===")
     logger.info("Total hardcoded values: %d", results["total_hardcoded_values"])
     logger.info("High priority issues: %d", results["high_priority_count"])

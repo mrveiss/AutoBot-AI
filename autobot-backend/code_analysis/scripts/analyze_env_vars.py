@@ -11,6 +11,7 @@ from pathlib import Path
 from env_analyzer import EnvironmentAnalyzer
 
 from autobot_shared.async_compat import run_or_schedule
+from code_analysis.src.scan_target import FRONTEND_PATTERNS, PYTHON_PATTERNS, scan_target
 from constants.network_constants import NetworkConstants
 
 
@@ -62,15 +63,8 @@ async def analyze_environment_variables():
     """Analyze codebase for hardcoded values that should be environment variables"""
     print("Starting environment variable analysis...")  # noqa: print
     analyzer = EnvironmentAnalyzer()
-    results = await analyzer.analyze_codebase(
-        root_path=".",
-        patterns=[
-            "src/**/*.py",
-            "backend/**/*.py",
-            "autobot-frontend/src/**/*.js",
-            "autobot-frontend/src/**/*.vue",
-        ],
-    )
+    root, patterns = scan_target(PYTHON_PATTERNS + FRONTEND_PATTERNS)
+    results = await analyzer.analyze_codebase(root_path=root, patterns=patterns)
     _print_analysis_summary(results)
     high_priority = [item for item in results["hardcoded_details"] if item["severity"] == "high"]
     _print_high_priority_issues(high_priority)

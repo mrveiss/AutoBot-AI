@@ -29,6 +29,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.ssot_constants import TTL_1_HOUR
+from code_analysis.src.scan_target import PYTHON_PATTERNS, require_files, scan_target
 from constants.ttl_constants import TTL_30_DAYS
 
 logger = get_logger(__name__)
@@ -181,7 +182,8 @@ class CodeQualityDashboard(AsyncRedisAttributeMixin):
     ) -> Dict[str, Any]:
         """Generate comprehensive code quality report"""
         start_time = time.time()
-        patterns = patterns or ["src/**/*.py", "backend/**/*.py"]
+        patterns = patterns or list(PYTHON_PATTERNS)
+        require_files(root_path, patterns)  # each analysis swallows its own error
         logger.info("Starting comprehensive code quality analysis...")
         analysis_results = await self._gather_analysis_results(root_path, patterns)
         quality_metrics = self._calculate_quality_metrics(analysis_results)
@@ -793,13 +795,10 @@ async def main():
 
     dashboard = CodeQualityDashboard()
 
-    # Generate comprehensive report
     print("🚀 Generating comprehensive code quality report...")  # noqa: print
-    report = await dashboard.generate_comprehensive_report(
-        root_path=".", patterns=["src/**/*.py", "backend/**/*.py"], include_trends=True
-    )
+    root, patterns = scan_target()
+    report = await dashboard.generate_comprehensive_report(root_path=root, patterns=patterns, include_trends=True)
 
-    # Print executive summary
     summary = await dashboard.generate_executive_summary(report)
     print(summary)  # noqa: print
 

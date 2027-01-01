@@ -41,6 +41,7 @@ from code_analysis.src.anti_pattern_cache import (
     latest_report_key,
     root_report_key,
 )
+from code_analysis.src.scan_target import scan_target
 from utils.file_categorization import SKIP_DIRS
 
 # Anti-pattern severity → 0-100 integer score. Kept as a module-level helper
@@ -2419,12 +2420,11 @@ async def run_analysis(root_path: str = ".") -> AntiPatternReport:
 
 
 if __name__ == "__main__":
-    pass
 
     async def main():
-        """Example usage"""
         detector = AntiPatternDetector()
-        report = await detector.analyze(root_path=".", patterns=["src/**/*.py", "backend/**/*.py"])
+        root, patterns = scan_target()
+        report = await detector.analyze(root_path=root, patterns=patterns)
 
         print(f"\n{'='*60}")  # noqa: print
         print("ANTI-PATTERN ANALYSIS REPORT")  # noqa: print

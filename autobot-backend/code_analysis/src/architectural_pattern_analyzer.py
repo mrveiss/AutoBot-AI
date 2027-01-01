@@ -41,6 +41,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.release_info import describe_analyzed_tree
 from autobot_shared.ssot_constants import TTL_1_HOUR
+from code_analysis.src.scan_target import scan_target
 
 logger = get_logger(__name__)
 
@@ -234,8 +235,8 @@ async def main():
     """Example usage of architectural pattern analyzer."""
     analyzer = ArchitecturalPatternAnalyzer()
 
-    # Analyze architectural patterns
-    results = await analyzer.analyze_architecture(root_path=".", patterns=["src/**/*.py", "backend/**/*.py"])
+    root, patterns = scan_target()
+    results = await analyzer.analyze_architecture(root_path=root, patterns=patterns)
 
     # Print summary
     print("\n=== Architectural Pattern Analysis Results ===")  # noqa: print

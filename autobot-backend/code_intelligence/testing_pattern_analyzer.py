@@ -32,7 +32,12 @@ from typing import Any, Dict, List, Set
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.status_enums import Severity
 from autobot_shared.testfile_names import is_test_filename
-from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, discover_files, read_source_text
+from code_intelligence.python_files import (
+    ANALYSIS_EXCLUDE_DIRS,
+    discover_files,
+    matches_exclusion,
+    read_source_text,
+)
 
 logger = get_logger(__name__)
 
@@ -327,41 +332,25 @@ class TestPatternAnalyzer:
 
         Args:
             exclude_dirs: Directories to exclude from analysis
-            exclude_patterns: File patterns to exclude
-            test_file_patterns: Name patterns to identify test files; when omitted the
+            exclude_patterns: Files to leave out, in the ``matches_exclusion`` grammar
+            test_file_patterns: File-name globs of test files; when omitted the
                 canonical ``is_test_filename`` rule applies
         """
         self.exclude_dirs = exclude_dirs or sorted(ANALYSIS_EXCLUDE_DIRS)
-        self.exclude_patterns = exclude_patterns or [
-            r".*\.pyc$",
-            r".*\.pyo$",
-            r".*\.egg-info.*",
-        ]
+        self.exclude_patterns = list(exclude_patterns or ())
         self.test_file_patterns = test_file_patterns
 
         # Compile patterns
         self._flaky_patterns = [re.compile(p) for p in self.FLAKY_PATTERNS]
         self._external_patterns = [re.compile(p) for p in self.EXTERNAL_DEPENDENCY_PATTERNS]
         self._database_patterns = [re.compile(p) for p in self.DATABASE_PATTERNS]
-        self._exclude_patterns = [re.compile(p) for p in self.exclude_patterns]
-        self._test_patterns = [re.compile(p) for p in test_file_patterns or []]
 
     def is_test_file(self, file_path: str) -> bool:
         """Check if a file is a test file based on naming patterns."""
         filename = os.path.basename(file_path)
-        if not self._test_patterns:
+        if not self.test_file_patterns:
             return is_test_filename(filename, include_js=False, include_conftest=False)
-        return any(p.match(filename) for p in self._test_patterns)
-
-    def _should_exclude(self, path: str) -> bool:
-        """Check a path against the file-name exclusion patterns.
-
-        Directory exclusion is done once, root-relative, by ``discover_files`` (#21004).
-        """
-        for pattern in self._exclude_patterns:
-            if pattern.match(path):
-                return True
-        return False
+        return matches_exclusion(filename, self.test_file_patterns)
 
     # =========================================================================
     # AST Analysis Helpers
@@ -716,7 +705,7 @@ class TestPatternAnalyzer:
         tested_modules = self._build_tested_modules(test_files)
 
         for source_file in source_files:
-            if self._should_exclude(source_file) or self.is_test_file(source_file):
+            if self.is_test_file(source_file):
                 continue
 
             module_name = os.path.basename(source_file)[:-3]  # Remove ".py"
@@ -858,9 +847,9 @@ class TestPatternAnalyzer:
         source_files: List[str] = []
 
         for path in discover_files(directory, ("*.py",), self.exclude_dirs):
-            file_path = str(path)
-            if self._should_exclude(file_path):
+            if matches_exclusion(path.relative_to(directory), self.exclude_patterns):
                 continue
+            file_path = str(path)
 
             if self.is_test_file(file_path):
                 test_files.append(file_path)

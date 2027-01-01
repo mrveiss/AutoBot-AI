@@ -66,7 +66,7 @@ from autobot_shared.auth.jwt_core import (
     decode_jwt,
     encode_jwt,
 )
-from autobot_shared.env_utils import env_float
+from autobot_shared.env_utils import env_flag, env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_write import run_redis_write
@@ -348,7 +348,7 @@ def _unavailable(reason: str) -> bool:
     Returning False means "not revoked" and is only safe when the operator has
     explicitly accepted that a revoked token may be honoured during an outage.
     """
-    if os.environ.get(_ENV_FAIL_OPEN) == "1":  # ssot-config-exempt: dynamic env var name
+    if env_flag(_ENV_FAIL_OPEN):
         logger.warning("run_jwt: %s — denylist check skipped (RUN_JWT_REDIS_FAIL_OPEN=1)", reason)
         return False
     raise JWTDecodeError(
@@ -535,7 +535,7 @@ async def refresh_run_jwt(token: str, run_id: str) -> str:
     # availability is more critical than the revocation guarantee.
     redis = await get_async_redis_client(database="main")
     if redis is None:
-        if os.environ.get(_ENV_FAIL_OPEN) == "1":  # ssot-config-exempt: dynamic env var name
+        if env_flag(_ENV_FAIL_OPEN):
             logger.warning("run_jwt: Redis unavailable — refresh denylist skipped (RUN_JWT_REDIS_FAIL_OPEN=1)")
         else:
             raise JWTDecodeError(

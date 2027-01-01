@@ -11,6 +11,7 @@ from pathlib import Path
 from performance_analyzer import LegacyPerformanceAnalyzer
 
 from autobot_shared.async_compat import run_or_schedule
+from code_analysis.src.scan_target import scan_target
 
 
 def _print_perf_summary(results: dict) -> None:
@@ -82,7 +83,8 @@ async def analyze_performance_issues():
     """Analyze codebase for performance and memory issues"""
     print("🚀 Starting performance and memory leak analysis...")  # noqa: print
     analyzer = LegacyPerformanceAnalyzer()
-    results = await analyzer.analyze_performance(root_path=".", patterns=["src/**/*.py", "backend/**/*.py"])
+    root, patterns = scan_target()
+    results = await analyzer.analyze_performance(root_path=root, patterns=patterns)
     _print_perf_summary(results)
     details = results["performance_details"]
     _print_critical_and_high_issues(details)

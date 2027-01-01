@@ -35,9 +35,6 @@ _ALLOWED_POLICY_LISTS = {
     # An INCLUDE match (which pre-commit checks apply to a file), not an exclusion.
     ("precommit_analyzer.py", "<module>"): "fnmatch import: check applicability, not file exclusion",
     # Deferred to the open PR that owns this file (#21162): regex exclude list, still to be converted.
-    ("testing_pattern_analyzer.py", "exclude_patterns"): "regex list; converts with #21162",
-    ("testing_pattern_analyzer.py", "_should_exclude"): "regex exclusion; converts with #21162",
-    ("testing_pattern_analyzer.py", "is_test_file"): "test_file_patterns classification; converts with #21162",
 }
 
 
@@ -579,3 +576,15 @@ def test_read_source_lines_keeps_physical_lines(tmp_path: Path):
     module = _load_real_module()
     (tmp_path / "a.py").write_text("x = 1\f\ny = 2\n", encoding="utf-8")
     assert module.read_source_lines(tmp_path / "a.py") == ["x = 1\f\n", "y = 2\n"]
+
+
+def test_testing_pattern_analyzer_filters_through_the_one_predicate(tmp_path: Path):
+    """Its own regex predicate and default list are gone: patterns use the ``matches_exclusion`` grammar."""
+    from code_intelligence import testing_pattern_analyzer as tpa
+
+    _touch(tmp_path, "pkg/a.py", "pkg/a_gen.py", "pkg/test_a.py", "venv/skipped.py")
+    analyzer = tpa.TestPatternAnalyzer(exclude_patterns=["*_gen.py"], test_file_patterns=["test_*.py"])
+    tests, sources = analyzer._collect_python_files(str(tmp_path))
+    assert [Path(p).name for p in tests] == ["test_a.py"]
+    assert [Path(p).name for p in sources] == ["a.py"]
+    assert tpa.TestPatternAnalyzer().exclude_patterns == []

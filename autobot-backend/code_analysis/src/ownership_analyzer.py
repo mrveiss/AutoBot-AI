@@ -31,6 +31,7 @@ from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
+from code_analysis.src.scan_target import FRONTEND_PATTERNS, PYTHON_PATTERNS, scan_target
 from utils.file_categorization import SKIP_DIRS
 
 # Issue #542: Handle imports for both standalone execution and backend import
@@ -941,10 +942,8 @@ async def main():
     """Example usage of ownership analyzer"""
     analyzer = OwnershipAnalyzer()
 
-    results = await analyzer.analyze_ownership(
-        root_path=".",
-        patterns=["src/**/*.py", "backend/**/*.py", "autobot-frontend/src/**/*.vue"],
-    )
+    root, patterns = scan_target(PYTHON_PATTERNS + FRONTEND_PATTERNS)
+    results = await analyzer.analyze_ownership(root_path=root, patterns=patterns)
 
     print("\n=== Code Ownership Analysis Results ===")  # noqa: print
     print(f"Total files analyzed: {results['summary']['total_files']}")  # noqa: print

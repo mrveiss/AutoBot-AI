@@ -16,6 +16,7 @@ from frontend_analyzer import FrontendAnalyzer
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.status_enums import Severity
+from code_analysis.src.scan_target import FRONTEND_PATTERNS, scan_target
 
 
 def _print_analysis_summary(results: dict) -> None:
@@ -242,18 +243,8 @@ async def analyze_frontend_code():
     analyzer = FrontendAnalyzer()
 
     # Analyze frontend code
-    results = await analyzer.analyze_frontend_code(
-        root_path=".",
-        patterns=[
-            "**/*.js",
-            "**/*.ts",
-            "**/*.jsx",
-            "**/*.tsx",
-            "**/*.vue",
-            "**/*.svelte",
-            "**/*.html",
-        ],
-    )
+    root, patterns = scan_target(FRONTEND_PATTERNS)
+    results = await analyzer.analyze_frontend_code(root_path=root, patterns=patterns)
 
     print("=== Frontend Code Analysis Results ===\n")  # noqa: print
 
@@ -369,12 +360,6 @@ async def generate_frontend_fix_examples():
 
 async def main():
     """Run frontend analysis and examples"""
-
-    # Check if we're in the right directory
-    if not Path("src").exists():
-        print("❌ Please run this script from the code-analysis-suite directory")  # noqa: print
-        print("Usage: cd code-analysis-suite && python scripts/analyze_frontend.py")  # noqa: print
-        return
 
     # Run analysis
     await analyze_frontend_code()

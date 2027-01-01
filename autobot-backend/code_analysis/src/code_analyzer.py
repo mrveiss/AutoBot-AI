@@ -20,6 +20,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from code_analysis.src.scan_target import matching_files, scan_target
 from constants.ttl_constants import TTL_1_HOUR
 
 logger = get_logger(__name__)
@@ -139,15 +140,12 @@ class CodeAnalyzer(AsyncRedisAttributeMixin):
         """Extract all functions from Python files"""
 
         functions = []
-        root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                if file_path.is_file():
-                    try:
-                        functions.extend(await self._extract_functions_from_file(str(file_path)))
-                    except Exception as e:
-                        logger.warning(f"Failed to parse {file_path}: {e}")
+        for file_path in matching_files(root_path, patterns):
+            try:
+                functions.extend(await self._extract_functions_from_file(str(file_path)))
+            except Exception as e:
+                logger.warning(f"Failed to parse {file_path}: {e}")
 
         return functions
 
@@ -573,8 +571,8 @@ async def main():
 
     analyzer = CodeAnalyzer(use_npu=True)
 
-    # Analyze the codebase
-    results = await analyzer.analyze_codebase(root_path=".", patterns=["src/**/*.py", "backend/**/*.py"])
+    root, patterns = scan_target()
+    results = await analyzer.analyze_codebase(root_path=root, patterns=patterns)
 
     # Print summary
     print(f"\n=== Code Analysis Results ===")  # noqa: print

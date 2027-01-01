@@ -17,6 +17,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.testfile_names import is_test_filename
+from code_analysis.src.scan_target import scan_target
 
 logger = get_logger(__name__)
 
@@ -842,10 +843,8 @@ async def main():
 
     analyzer = TestingCoverageAnalyzer()
 
-    # Analyze testing coverage
-    results = await analyzer.analyze_testing_coverage(
-        root_path=".", patterns=["src/**/*.py", "backend/**/*.py", "tests/**/*.py"]
-    )
+    root, patterns = scan_target()
+    results = await analyzer.analyze_testing_coverage(root_path=root, patterns=patterns)
 
     # Print summary
     print(f"\n=== Testing Coverage Analysis Results ===")  # noqa: print

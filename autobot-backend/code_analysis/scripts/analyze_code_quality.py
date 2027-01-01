@@ -17,6 +17,7 @@ from pathlib import Path
 from code_quality_dashboard import CodeQualityDashboard
 
 from autobot_shared.async_compat import run_or_schedule
+from code_analysis.src.scan_target import scan_target
 
 
 def _print_executive_metrics(metrics: dict, issues: dict, report: dict) -> None:
@@ -275,10 +276,8 @@ async def run_comprehensive_quality_analysis():
 
     dashboard = CodeQualityDashboard()
 
-    # Generate comprehensive report
-    report = await dashboard.generate_comprehensive_report(
-        root_path=".", patterns=["src/**/*.py", "backend/**/*.py"], include_trends=True
-    )
+    root, patterns = scan_target()
+    report = await dashboard.generate_comprehensive_report(root_path=root, patterns=patterns, include_trends=True)
 
     print("=== Code Quality Executive Summary ===\n")  # noqa: print
 

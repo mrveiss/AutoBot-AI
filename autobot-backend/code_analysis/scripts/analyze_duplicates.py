@@ -15,6 +15,7 @@ from code_analyzer import CodeAnalyzer
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from code_analysis.src.scan_target import scan_target
 
 logger = get_logger(__name__)
 
@@ -130,7 +131,8 @@ async def analyze_command_execution_duplicates():
     logger.info("Starting code analysis for command execution duplicates...")
 
     analyzer = CodeAnalyzer(use_npu=False)
-    results = await analyzer.analyze_codebase(root_path=".", patterns=["src/**/*.py", "backend/**/*.py"])
+    root, patterns = scan_target()
+    results = await analyzer.analyze_codebase(root_path=root, patterns=patterns)
 
     command_duplicates = _find_command_duplicates(results)
     _print_duplicate_analysis(command_duplicates)

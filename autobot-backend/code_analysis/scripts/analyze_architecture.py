@@ -16,6 +16,7 @@ from pathlib import Path
 from architectural_pattern_analyzer import ArchitecturalPatternAnalyzer
 
 from autobot_shared.async_compat import run_or_schedule
+from code_analysis.src.scan_target import scan_target
 
 
 async def analyze_architectural_patterns():
@@ -26,7 +27,8 @@ async def analyze_architectural_patterns():
     analyzer = ArchitecturalPatternAnalyzer()
 
     # Run analysis
-    results = await analyzer.analyze_architecture(root_path=".", patterns=["src/**/*.py", "backend/**/*.py"])
+    root, patterns = scan_target()
+    results = await analyzer.analyze_architecture(root_path=root, patterns=patterns)
 
     print("\n=== Architectural Pattern Analysis Results ===\n")  # noqa: print
 

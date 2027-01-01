@@ -482,3 +482,16 @@ register_env_var(
         component="auth",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS",
+        type=bool,
+        default=True,
+        description=(
+            "Whether the content_reach tool follows a site's robots.txt before it fetches a page. "
+            "Off: the page is fetched regardless; the address checks still apply."
+        ),
+        component="security",
+    )
+)

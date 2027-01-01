@@ -511,6 +511,25 @@ in-place parser in the backend, SLM backend and `autobot_shared`.
 
 ---
 
+## NPU worker image states `NPU_WORKER_PORT` itself
+
+**Shared authority not used:** `autobot_shared/env_registry_npu.py` (`NPU_WORKER_PORT`)
+**Issue:** #18094
+
+| File and variable | Reason |
+|---|---|
+| `autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` (`NPU_WORKER_PORT`) | the image has no `autobot_shared` |
+| `autobot-infrastructure/autobot-npu-worker/docker/npu_worker_main.py` (`NPU_WORKER_PORT`) | the image has no `autobot_shared` |
+
+Both literals are held to the registry default by `check_env_forks` and by the port pins in
+`repo_tests/_service_port_data.py`.
+
+**Revisit when:** the image ships `autobot_shared`.
+
+**Grep check:** `grep -rn "^from autobot_shared" autobot-infrastructure/autobot-npu-worker/docker` — a match means this entry is obsolete.
+
+---
+
 ## Retry and token counting kept beside the shared authority
 
 **Issue:** #17855
