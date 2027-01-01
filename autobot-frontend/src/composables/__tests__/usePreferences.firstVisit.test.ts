@@ -113,7 +113,7 @@ describe('a stored value the app has no texts for', () => {
     expect(storedKey()).toBe('xx')
   })
 
-  it('in the saved preferences gives way to a valid stored one', async () => {
+  it('in the saved preferences gives way to a valid stored one and stays saved', async () => {
     localStorage.setItem('autobot-preferences', JSON.stringify({ language: 'xx' }))
     localStorage.setItem('autobot-language', 'de')
     setBrowserLanguages('ar')
@@ -122,6 +122,10 @@ describe('a stored value the app has no texts for', () => {
     expect(prefs.language.value).toBe('de')
     expect(htmlAttr('lang')).toBe('de')
     expect(storedKey()).toBe('de')
+
+    prefs.setFontSize('large')
+    await nextTick()
+    expect(savedPreferences()).toMatchObject({ fontSize: 'large', language: 'xx' })
   })
 
   it('in the saved preferences alone survives a change of another preference', async () => {

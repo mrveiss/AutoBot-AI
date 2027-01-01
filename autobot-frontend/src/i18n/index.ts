@@ -4,6 +4,7 @@
 // Author: mrveiss
 
 import { createI18n } from 'vue-i18n'
+import { importLocaleFile } from './localeFiles'
 
 // Issue #12342: the English message bundle (~366KB) is no longer statically
 // imported — that pulled the whole locale JSON into the initial chunk on every
@@ -43,8 +44,8 @@ const LOCALE_STORAGE_KEY = 'autobot-language'
 /**
  * The one decision on which language to start in (#24230): `preferred` (from the saved
  * preferences), else the stored language, else the browser's. A value the app has no texts
- * for is passed over and left where it is. `chosen` is false for the browser's, so a caller
- * knows not to store it.
+ * for is passed over. `chosen` is false for the browser's, so a caller knows not to store it;
+ * showing a chosen one stores it under the key, replacing whatever was there.
  */
 export function startingLocale(preferred?: string): { locale: string; chosen: boolean } {
   const stored = [preferred, localStorage.getItem(LOCALE_STORAGE_KEY)].find(
@@ -94,7 +95,7 @@ export async function loadLocaleMessages(locale: string): Promise<boolean> {
   }
 
   try {
-    const messages = await import(`./locales/${locale}.json`)
+    const messages = await importLocaleFile(locale)
     i18n.global.setLocaleMessage(locale, messages.default)
     return true
   } catch {
@@ -112,34 +113,47 @@ export function getLocaleDir(locale: string): 'rtl' | 'ltr' {
   return meta?.dir === 'rtl' ? 'rtl' : 'ltr'
 }
 
+// Numbers the locale requests: only the newest may apply and store (#24230).
+let latestRequest = 0
+
 /**
  * Show a locale without storing it: loads the locale file if needed, then sets the
  * active locale, html[lang] and html[dir] for RTL languages (#1337, #1812).
+ * Resolves false, changing nothing, when a newer request was made while the file
+ * loaded. Throws, changing nothing, when the newest request's file cannot be loaded.
  */
-export async function applyLocale(locale: string): Promise<void> {
-  await loadLocaleMessages(locale)
+export async function applyLocale(locale: string): Promise<boolean> {
+  const request = ++latestRequest
+  const loaded = await loadLocaleMessages(locale)
+  if (request !== latestRequest) return false
+  if (!loaded) throw new Error(`Locale file could not be loaded: ${locale}`)
   setActiveLocale(locale)
   document.documentElement.setAttribute('lang', locale)
   document.documentElement.setAttribute('dir', getLocaleDir(locale))
+  return true
 }
 
-/** Show a chosen locale and store it as the choice. */
-export async function setLocale(locale: string): Promise<void> {
-  await applyLocale(locale)
-  localStorage.setItem(LOCALE_STORAGE_KEY, locale)
+/** Show a chosen locale and store it as the choice; resolves and throws as applyLocale() does. */
+export async function setLocale(locale: string): Promise<boolean> {
+  const applied = await applyLocale(locale)
+  if (applied) localStorage.setItem(LOCALE_STORAGE_KEY, locale)
+  return applied
 }
 
 /**
  * Load the active locale and the English fallback, then set html lang/dir.
  * Awaited by main.ts before app.mount() so the first render never flashes
- * missing strings even when the active locale isn't English (#12342).
+ * missing strings even when the active locale isn't English (#12342). A locale
+ * whose file cannot be loaded gives way to English, which is not stored (#24230).
  */
 export async function initI18n(): Promise<void> {
-  const active = activeLocale()
-  await Promise.all([
+  const wanted = activeLocale()
+  const [, loaded] = await Promise.all([
     loadLocaleMessages('en'),
-    active === 'en' ? Promise.resolve(true) : loadLocaleMessages(active),
+    wanted === 'en' ? Promise.resolve(true) : loadLocaleMessages(wanted),
   ])
+  const active = loaded ? wanted : 'en'
+  setActiveLocale(active)
   document.documentElement.setAttribute('lang', active)
   document.documentElement.setAttribute('dir', getLocaleDir(active))
 }

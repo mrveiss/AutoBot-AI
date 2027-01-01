@@ -32,6 +32,10 @@ Issue #1330: Language switcher component in Settings
             class="language-select"
             :aria-label="t('settings.languageSelect')"
           >
+            <!-- #24230: until a language is chosen, picking the one in use must still change the value -->
+            <option v-if="!languageChosen" value="" disabled hidden>
+              {{ languages[language] ?? language }}
+            </option>
             <option
               v-for="(name, code) in languages"
               :key="code"
@@ -49,7 +53,7 @@ Issue #1330: Language switcher component in Settings
 
 <script setup lang="ts">
 // Issue #1331: Use usePreferences for language persistence
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePreferences } from '@/composables/usePreferences'
 import { useAvailableLanguages } from '@/composables/useAvailableLanguages'
@@ -60,11 +64,16 @@ import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('LanguageSettingsPanel')
 const { t } = useI18n()
-const { language, setLanguage } = usePreferences()
+const { language, languageChosen, setLanguage } = usePreferences()
 const { languages: availableLanguages } = useAvailableLanguages()
 const { showToast } = useNotificationBus()
 
-const selectedLanguage = ref(language.value)
+// '' selects the unchosen placeholder, which carries the name of the language in use.
+const shownSelection = () => (languageChosen.value ? language.value : '')
+const selectedLanguage = ref(shownSelection())
+watch([language, languageChosen], () => {
+  selectedLanguage.value = shownSelection()
+})
 // Convert to Record<string,string> for the existing template's v-for="(name, code) in languages"
 const languages = computed<Record<string, string>>(() =>
   Object.fromEntries(availableLanguages.value.map(l => [l.code, l.name]))
@@ -75,12 +84,14 @@ async function handleLanguageChange() {
   const locale = selectedLanguage.value
 
   try {
-    await setLanguage(locale)
+    // False: a newer request decides what is shown, so nothing is reported for this one.
+    if (!(await setLanguage(locale))) return
 
     showToast(t('settings.languageChanged'), 'success')
     announce(t('settings.languageChanged'))
     logger.debug(`Language changed to: ${locale}`)
   } catch (error) {
+    selectedLanguage.value = shownSelection()
     logger.error('Failed to change language', error)
     showToast(t('settings.languageChangeFailed'), 'error')
   }

@@ -102,21 +102,28 @@ const APPEARANCE_SYNC_DEBOUNCE_MS = 600
 let _initialized = false
 
 // #24230: false while the language is only the browser's; it is then never stored.
-let _languageChosen = false
-// What the saved preferences held: written back as it was until a language is chosen.
-let _savedLanguage: string | undefined
+const languageChosen = ref(false)
+// What the saved preferences hold. Only a choice or a reset changes it, so an unknown value stays.
+let _preferenceLanguage: string | undefined
 
 /** Take the starting language: `saved` from the preferences, else what i18n starts in. */
 function adoptStartingLanguage(saved?: string): void {
   const { locale, chosen } = startingLocale(saved)
   language.value = locale
-  _languageChosen = chosen
-  _savedLanguage = saved
+  languageChosen.value = chosen
+  _preferenceLanguage = saved
 }
 
-/** Show the language, storing it only when it was chosen (#24230). */
-function showLanguage(): void {
-  void (_languageChosen ? setLocale : applyLocale)(language.value)
+/** Show the language, storing it only when chosen; English, unstored, if its file will not load. */
+async function showLanguage(): Promise<void> {
+  try {
+    await (languageChosen.value ? setLocale : applyLocale)(language.value)
+  } catch (error) {
+    logger.warn('Language could not be loaded, showing English', error)
+    language.value = 'en'
+    languageChosen.value = false
+    await applyLocale('en').catch((fallbackError) => logger.error('English could not be loaded', fallbackError))
+  }
 }
 
 /**
@@ -160,8 +167,8 @@ function savePreferences(): void {
       accentColor: accentColor.value,
       layoutDensity: layoutDensity.value,
       voiceDisplayMode: voiceDisplayMode.value,
-      // Unchosen and never saved: undefined, so left out of the JSON (#24230).
-      language: _languageChosen ? language.value : _savedLanguage,
+      // Undefined until saved or chosen, so left out of the JSON (#24230).
+      language: _preferenceLanguage,
       contextOverflowMode: contextOverflowMode.value,
       reasoningEffort: reasoningEffort.value
     }
@@ -337,7 +344,7 @@ export function usePreferences() {
     applyFontSize(fontSize.value)
     applyAccentColor(accentColor.value)
     applyLayoutDensity(layoutDensity.value)
-    showLanguage()
+    void showLanguage()
 
     // Debounced account sync so rapid changes coalesce into one request (#8988)
     let _appearanceSyncTimer: ReturnType<typeof setTimeout> | null = null
@@ -420,12 +427,26 @@ export function usePreferences() {
     reasoningEffort.value = effort
   }
 
-  async function setLanguage(code: string): Promise<void> {
+  /**
+   * Choose a language. Nothing changes until its file has loaded (#24230): resolves false
+   * when a newer request or a reset overtook this one, throws when the file will not load.
+   */
+  async function setLanguage(code: string): Promise<boolean> {
+    let applied: boolean
+    try {
+      applied = await setLocale(code)
+    } catch (error) {
+      // This request may have overtaken one still loading: ask for the current language again.
+      void showLanguage()
+      throw error
+    }
+    if (!applied) return false
     language.value = code
-    _languageChosen = true
-    await setLocale(code)
+    languageChosen.value = true
+    _preferenceLanguage = code
     savePreferences()
     syncLanguageToBackend(code)
+    return true
   }
 
   /**
@@ -441,7 +462,7 @@ export function usePreferences() {
     reasoningEffort.value = DEFAULT_PREFERENCES.reasoningEffort
     forgetStoredLocale()
     adoptStartingLanguage()
-    showLanguage()
+    void showLanguage()
     // The watchers fire only for values that changed; the language must go regardless.
     savePreferences()
     logger.debug('Preferences reset to defaults')
@@ -455,6 +476,7 @@ export function usePreferences() {
     layoutDensity,
     voiceDisplayMode,
     language,
+    languageChosen,
     contextOverflowMode,
     reasoningEffort,
 

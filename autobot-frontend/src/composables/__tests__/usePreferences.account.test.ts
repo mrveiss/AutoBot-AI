@@ -19,8 +19,8 @@ vi.mock('@/utils/ApiClient', () => ({
   },
 }))
 vi.mock('@/i18n', () => ({
-  setLocale: () => Promise.resolve(),
-  applyLocale: () => Promise.resolve(),
+  setLocale: () => Promise.resolve(true),
+  applyLocale: () => Promise.resolve(true),
   startingLocale: () => ({ locale: 'en', chosen: false }),
   forgetStoredLocale: () => {},
 }))
