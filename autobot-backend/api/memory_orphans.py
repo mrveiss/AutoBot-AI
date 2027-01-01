@@ -13,6 +13,7 @@ from fastapi import HTTPException, Request
 
 from autobot_memory_graph import AutoBotMemoryGraph
 from autobot_memory_graph.owner_scope import UNSCOPED_ALL_USERS
+from knowledge.serving import is_servable
 
 ORPHAN_SCAN_LIMIT = 1000
 
@@ -52,12 +53,20 @@ def _is_orphan(entity: Dict, live_ids: set) -> bool:
 
 async def scan_memory_orphans(memory_graph: AutoBotMemoryGraph, request: Request) -> MemoryOrphanScan:
     """Read the conversation entries and pick out those whose chat is gone."""
-    entities = await memory_graph.search_entities(
-        query="*", entity_type="CONVERSATION", limit=ORPHAN_SCAN_LIMIT, owner=UNSCOPED_ALL_USERS, strict=True
+    # One more than the limit, and unfiltered: only then does the count say whether the cap left entries out.
+    found = await memory_graph.search_entities(
+        query="*",
+        entity_type="CONVERSATION",
+        limit=ORPHAN_SCAN_LIMIT + 1,
+        include_expired=True,
+        owner=UNSCOPED_ALL_USERS,
+        strict=True,
     )
+    truncated = len(found) > ORPHAN_SCAN_LIMIT
+    entities = [entity for entity in found[:ORPHAN_SCAN_LIMIT] if is_servable(entity)]
     if not entities:
-        return MemoryOrphanScan([], 0, [], False)
+        return MemoryOrphanScan([], 0, [], truncated)
 
     live_ids = await _live_session_ids(request)
     orphaned = [entity for entity in entities if _is_orphan(entity, live_ids)]
-    return MemoryOrphanScan(entities, len(live_ids), orphaned, len(entities) >= ORPHAN_SCAN_LIMIT)
+    return MemoryOrphanScan(entities, len(live_ids), orphaned, truncated)

@@ -94,6 +94,7 @@ import type { ApexOptions, ApexChartEventOpts } from 'apexcharts'
 import { useResourceMetrics } from '@/composables/visualizations/useResourceMetrics'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { getCssVar } from '@/composables/useCssVars'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -279,7 +280,7 @@ function getMetricLabel(): string {
     disk: t('visualizations.resourceHeatmap.diskIo'),
     network: t('visualizations.resourceHeatmap.networkIo')
   }
-  return labels[selectedMetric.value] || t('visualizations.resourceHeatmap.usage')
+  return ownValue(labels, selectedMetric.value, t('visualizations.resourceHeatmap.usage'))
 }
 
 function getValueClass(value: number): string {

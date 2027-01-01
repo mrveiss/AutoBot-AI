@@ -19,6 +19,7 @@ from typing import Any, FrozenSet
 
 from autobot_memory_graph import RELATION_TYPES, AutoBotMemoryGraph, canonical_relation_type
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from knowledge.where_combine import and_where
 from services.security_memory_scope import SECURITY_ENTITY_TYPES, SECURITY_TO_BASE_ENTITY, PlatformGraphAccess
 
@@ -1001,20 +1002,12 @@ class SecurityMemoryIntegration(PlatformGraphAccess):
             return {"ids": [], "documents": [], "metadatas": [], "distances": []}
 
 
-# Singleton instance (thread-safe)
-import asyncio as _asyncio_lock
+# Singleton instance
+async def _build_security_memory() -> SecurityMemoryIntegration:
+    """One initialised integration."""
+    integration = SecurityMemoryIntegration()
+    await integration.initialize()
+    return integration
 
-_security_memory: SecurityMemoryIntegration | None = None
-_security_memory_lock = _asyncio_lock.Lock()
 
-
-async def get_security_memory_integration() -> SecurityMemoryIntegration:
-    """Get or create the security memory integration singleton (thread-safe)."""
-    global _security_memory
-    if _security_memory is None:
-        async with _security_memory_lock:
-            # Double-check after acquiring lock
-            if _security_memory is None:
-                _security_memory = SecurityMemoryIntegration()
-                await _security_memory.initialize()
-    return _security_memory
+get_security_memory_integration = async_lazy_singleton(_build_security_memory)

@@ -68,12 +68,15 @@ async def test_cleanup_deletes_by_id_and_keeps_migrated_entries(monkeypatch) -> 
 
 
 @pytest.mark.asyncio
-async def test_cleanup_says_when_the_entries_were_cut_at_the_limit(monkeypatch) -> None:
+@pytest.mark.parametrize("stored, cut", [(1, False), (2, True)])
+async def test_cleanup_says_cut_only_when_entries_were_left_out(monkeypatch, stored, cut) -> None:
     monkeypatch.setattr(memory_orphans, "ORPHAN_SCAN_LIMIT", 1)
+    graph = _graph([_entity(f"e-{n}", "gone") for n in range(stored)])
 
-    data = await _clean_up(_graph([_entity("e-1", "gone")]), _request(monkeypatch, chat_ids=["here"]), dry_run=True)
+    data = await _clean_up(graph, _request(monkeypatch, chat_ids=["here"]), dry_run=True)
 
-    assert data["truncated"] is True
+    assert (data["truncated"], data["orphaned_count"]) == (cut, 1)
+    assert graph.search_entities.await_args.kwargs["limit"] == 2
 
 
 @pytest.mark.asyncio

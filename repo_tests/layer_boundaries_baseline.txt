@@ -43,7 +43,6 @@ autobot-backend/api/redis_mcp/rbac.py	env-read-outside-ssot	1
 autobot-backend/api/secrets_system_vault.py	imports-module	6
 autobot-backend/api/source_scope.py	imports-module	1
 autobot-backend/api/system_startup_state.py	imports-module	1
-autobot-backend/api/task_workspace_ws.py	env-read-outside-ssot	1
 autobot-backend/api/terminal_workspace.py	imports-module	1
 autobot-backend/api/user_management/dependencies.py	imports-module	1
 autobot-backend/backup/scheduler.py	env-read-outside-ssot	1
@@ -181,7 +180,7 @@ autobot-backend/services/terminal_completion_service.py	env-read-outside-ssot	1
 autobot-backend/services/terminal_secrets_service.py	env-read-outside-ssot	1
 autobot-backend/services/terminal_websocket/audit.py	imports-api	1
 autobot-backend/services/terminal_websocket/security.py	imports-api	1
-autobot-backend/services/tool_output_filter.py	env-read-outside-ssot	2
+autobot-backend/services/tool_output_filter.py	env-read-outside-ssot	1
 autobot-backend/services/trigger_secrets.py	imports-module	4
 autobot-backend/services/vault_bound_key.py	env-read-outside-ssot	1
 autobot-backend/services/workflow_automation/read_routes.py	imports-api	1

@@ -415,7 +415,7 @@ async def find_orphaned_conversation_entities(
 
         scan = await scan_memory_orphans(memory_graph, request)
 
-        if not scan.entities:
+        if not scan.entities and not scan.truncated:
             return _build_empty_orphan_response(request_id, "No conversation entities found")
 
         logger.info("[%s] Found %d orphaned of %d entities", request_id, len(scan.orphaned), len(scan.entities))
