@@ -8,6 +8,7 @@ Pure-Python path matching, ``ast`` and ``re`` over thousands of files, so the de
 code-analysis process (``process_offload.run_isolated``): a thread of the API process would hold its GIL.
 """
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -30,6 +31,7 @@ class CrossLanguageScanResult:
     python_patterns: List[Dict[str, Any]]
     typescript_patterns: List[Dict[str, Any]]
     vue_patterns: List[Dict[str, Any]]
+    timed_out: bool = False  # the deadline passed: the patterns are partial
 
 
 class CrossLanguageScan:
@@ -38,6 +40,12 @@ class CrossLanguageScan:
     def __init__(self, project_root: str, pattern_cap: int) -> None:
         self.project_root = Path(project_root)
         self.pattern_cap = pattern_cap
+        self._deadline: float | None = None
+        self._timed_out = False
+
+    def _past_deadline(self) -> bool:
+        self._timed_out = self._timed_out or (self._deadline is not None and time.time() >= self._deadline)
+        return self._timed_out
 
     def collect_files(self) -> Tuple[List[Path], List[Path], List[Path]]:
         """Collect files to analyze by language.
@@ -65,6 +73,8 @@ class CrossLanguageScan:
         """Patterns of one language, stopping at *cap* (#1217: prevents OOM)."""
         patterns: List[Dict] = []
         for file_path in files:
+            if self._past_deadline():
+                break
             if len(patterns) >= cap:
                 logger.info("%s pattern cap reached (%d), skipping remaining files", label, cap)
                 break
@@ -74,8 +84,13 @@ class CrossLanguageScan:
                 logger.warning("Failed to extract patterns from %s: %s", file_path, e)
         return patterns
 
-    def scan(self) -> CrossLanguageScanResult:
-        """Collect the files and extract every language's patterns."""
+    def scan(self, deadline: float | None = None) -> CrossLanguageScanResult:
+        """Collect the files and extract every language's patterns.
+
+        *deadline* (``time.time()``) is checked between files, so a scan nobody waits for frees its worker.
+        It is reported, not raised: an exception would shut the shared pool down under other scans.
+        """
+        self._deadline, self._timed_out = deadline, False
         python_files, typescript_files, vue_files = self.collect_files()
         typescript = TypeScriptPatternExtractor()
         python_patterns = self._extract(PythonPatternExtractor(), python_files, self.pattern_cap, "Python")
@@ -90,4 +105,5 @@ class CrossLanguageScan:
             python_patterns,
             typescript_patterns,
             vue_patterns,
+            self._timed_out,
         )

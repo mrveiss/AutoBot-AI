@@ -88,6 +88,7 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         use_llm: bool = True,
         use_cache: bool = True,
         source_id: str | None = None,
+        scan_limit_s: float | None = None,
     ):
         """
         Initialize the detector.
@@ -101,10 +102,12 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
                 embedding-cache key so one project can never read another
                 project's cross-language patterns when they share a fallback
                 ChromaDB path (e.g. AutoBot's own root).
+            scan_limit_s: The caller's own time limit. The file scan stops at it (#22621).
         """
         self.project_root = Path(project_root) if project_root else Path.cwd()
         self.use_llm = use_llm
         self.use_cache = use_cache
+        self.scan_limit_s = scan_limit_s
         space = index_embedding_space(PATTERNS_COLLECTION)  # #18143: the index's model, not the active one
         self.embedding_model = space.model_id
         # Issue #12356: scope tag for chroma metadata/query and embedding cache.
@@ -952,7 +955,10 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
     async def _scan_tree(self, analysis: CrossLanguageAnalysis) -> CrossLanguageScanResult:
         """Collect the files and extract their patterns outside this process (#22621), and record the counts."""
         init = {"project_root": str(self.project_root), "pattern_cap": MAX_PATTERNS_PER_LANGUAGE}
-        scan = await run_isolated(CrossLanguageScan, init, "scan")
+        deadline = None if self.scan_limit_s is None else time.time() + self.scan_limit_s
+        scan = await run_isolated(CrossLanguageScan, init, "scan", deadline)
+        if scan.timed_out:
+            raise TimeoutError(f"the file scan did not finish within {self.scan_limit_s:.0f}s")
         analysis.python_files_analyzed = scan.python_files
         analysis.typescript_files_analyzed = scan.typescript_files
         analysis.vue_files_analyzed = scan.vue_files
