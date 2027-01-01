@@ -133,6 +133,7 @@ def test_the_converted_jobs_are_exactly_the_expected_ones() -> None:
         "import-hermeticity-sweep.yml": 1,
         "cache-warm.yml": 1,  # #23497: warms the venv caches from main
         "llm-optimization-real-torch.yml": 1,  # #23520: real torch comes from the suite env, not a forked install
+        "built-glob-guards.yml": 1,  # #19353: guards run in the same environment the suite gives them
     }
 
 

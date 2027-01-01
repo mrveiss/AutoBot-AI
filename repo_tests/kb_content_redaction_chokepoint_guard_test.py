@@ -171,6 +171,9 @@ _EXEMPT_INFRASTRUCTURE = frozenset(
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "add"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "upsert"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "update"),
+        # #24434: RunRecords forwards a code analysis's run record (how a run ended) to its collection.
+        # The caller composes that text from the run's own state; no ingested content passes here.
+        ("autobot-backend/knowledge/code_generations.py", "upsert"),
     }
 )
 

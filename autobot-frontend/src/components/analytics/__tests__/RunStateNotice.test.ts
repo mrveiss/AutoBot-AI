@@ -60,6 +60,16 @@ describe('RunStateNotice (#21003)', () => {
     expect(text).not.toContain(msg.partialFindings)
   })
 
+  it('says neither "partial" nor "updating" when the last complete result is shown (#24434)', () => {
+    const ended = render(run({ status: 'failed', shows_last_complete: true })).text()
+    expect(ended).toContain(msg.partialTitle)
+    expect(ended).not.toContain(msg.partialFindings)
+    expect(ended).toContain(msg.lastCompleted.split('{')[0])
+    const running = render(run({ status: 'running', reason: '', shows_last_complete: true })).text()
+    expect(running).not.toContain(msg.running)
+    expect(running).toContain(msg.lastCompleted.split('{')[0])
+  })
+
   it('shows nothing for a completed run, for no run record, or without a provider', () => {
     expect(render(run({ status: 'completed', partial: false })).find('[data-testid="run-state-notice"]').exists()).toBe(false)
     expect(render(null).find('[data-testid="run-state-notice"]').exists()).toBe(false)
