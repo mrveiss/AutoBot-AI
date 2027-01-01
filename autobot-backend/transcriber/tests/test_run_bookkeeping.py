@@ -17,6 +17,7 @@ from transcriber.draft import Draft, DraftSegment, SeparationResult, store_draft
 from transcriber.models import RecordingOut
 from transcriber.orchestrator import TranscriberOrchestrator
 from transcriber.video_probe import with_video_probed
+from voice_processing.providers import TranscriptionUnavailableError
 
 
 @pytest_asyncio.fixture
@@ -223,3 +224,28 @@ async def test_a_run_whose_result_is_refused_does_not_report_itself_complete(ctx
     result = await orchestrator._process_audio(await db.get_recording(rid), run_id, "a.wav", 0.0)
     assert result["status"] == ("superseded" if replaced else "complete")
     assert ("segments_count" in result) is not replaced
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_recognised_little_leaves_the_shown_transcript(ctx, monkeypatch):
+    db, rid = ctx
+    orchestrator, run_id, draft = await _run_ready_to_publish(db, rid)
+    assert await orchestrator._publish(rid, run_id, draft, [], "en", 0.0)
+    orchestrator.ffmpeg_service = AsyncMock()
+    orchestrator.ffmpeg_service.get_audio_duration.return_value = 10.0
+    orchestrator.ffmpeg_service.has_video_stream.return_value = False
+    poor = Draft(
+        [DraftSegment("SPEAKER_00", 0.0, 1.0, "less")],
+        SeparationResult("ran"),
+        unrecognised=[[1.0, 10.0, "engine_failed"]],
+        recognised_seconds=1.0,
+    )
+    monkeypatch.setattr(orchestrator, "_language_for", AsyncMock(return_value=("en", "en")))
+    monkeypatch.setattr(orchestrator, "_build_draft", AsyncMock(return_value=poor))
+    window = {"stale_after": 1.0, "stuck_after": 1.0, "expected_speakers": None, "language": None}
+    await db.queue_run(rid, now=2.0, **window)
+    run_id = await db.claim_run(rid, 3.0)
+
+    with pytest.raises(TranscriptionUnavailableError):
+        await orchestrator._process_audio(await db.get_recording(rid), run_id, "a.wav", 0.0)
+    assert [s["text"] for s in await db.list_segments(rid)] == ["said"]

@@ -24,7 +24,13 @@ from transcriber.draft import SeparationResult, store_draft
 from transcriber.orchestrator import TranscriberOrchestrator
 from transcriber.per_turn import draft_per_turn
 from transcriber.turn_language import TurnLanguageRoute
-from voice_processing.providers import AUTO_LANGUAGE, SpeechProviderRegistry, TranscriptSegment
+from voice_processing.providers import (
+    AUTO_LANGUAGE,
+    ProviderMayHaveTaken,
+    SpeechProviderRegistry,
+    TranscriptionUnavailableError,
+    TranscriptSegment,
+)
 
 
 def _audio(path, parts, rate=16_000):
@@ -179,3 +185,14 @@ async def test_what_is_dropped_as_noise_is_counted_and_its_text_is_not_logged(tm
     assert draft.noise_turns == 1
     assert "known noise artifacts" in caplog.text
     assert "Amara" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_whole_file_that_timed_out_is_not_sent_again_turn_by_turn(tmp_path, monkeypatch):
+    orchestrator, cloud, _ = _orchestrator(monkeypatch, _Ear(), [("A", 0, 3)])
+    wav = await asyncio.to_thread(_audio, tmp_path / "a.wav", [(3, 9000)])
+    monkeypatch.setattr(cloud, "transcribe", AsyncMock(side_effect=ProviderMayHaveTaken("timed out")))
+    with pytest.raises(TranscriptionUnavailableError):
+        await orchestrator._build_draft({"id": 1, "requested_language": "lv"}, wav, "lv", "lv")
+    assert cloud.transcribe.await_count == 1
+    orchestrator._diarize.assert_not_awaited()  # the run ends there
