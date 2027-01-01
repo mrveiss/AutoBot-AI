@@ -282,6 +282,7 @@ class MultiModalProcessor:
 
             # Set to evaluation mode
             self.fusion_network.eval()
+            self.attention_layer.eval()  # dropout off: the same input gives the same result
 
             self.logger.info("Cross-modal fusion components initialized on %s", self.device)
         except Exception as e:
