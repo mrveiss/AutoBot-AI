@@ -2331,7 +2331,8 @@
         "namePlaceholder": "e.g. AutoBot Main",
         "repoPlaceholder": "owner/repository",
         "branchPlaceholder": "main",
-        "localPathPlaceholder": "/home/user/projects/myapp"
+        "localPathPlaceholder": "/home/user/projects/myapp",
+        "credentialRefused": "The selected credential cannot be used for this source."
       }
     },
     "codeGeneration": {
@@ -10901,7 +10902,8 @@
       "credentialNone": "None (public repo)",
       "credentialHelp": "Pick a stored credential for private repos. Public repos need none.",
       "credentialLoadError": "Could not load credentials.",
-      "attachErrorDetail": "Failed to attach repository: {detail}"
+      "attachErrorDetail": "Failed to attach repository: {detail}",
+      "credentialRefused": "The selected credential cannot be used for this source."
     },
     "lifecycle": {
       "active": "Active",

@@ -1366,6 +1366,11 @@
         "maintainability": "Łatwość utrzymania",
         "documentation": "Dokumentacja"
       }
+    },
+    "sources": {
+      "form": {
+        "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła."
+      }
     }
   },
   "knowledge": {
@@ -4479,6 +4484,9 @@
       "severity": "Powaga",
       "unavailable": "Zasady ustaleń niedostępne — skanowanie nie może zostać udostępnione.",
       "forbidden": "Nie masz uprawnień do skanowania tego projektu."
+    },
+    "repo": {
+      "credentialRefused": "Wybranych danych uwierzytelniających nie można użyć dla tego źródła."
     }
   },
   "admin": {
