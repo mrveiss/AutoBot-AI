@@ -83,7 +83,7 @@ jobs:
             autobot-infrastructure/shared/mcp/tools/mcp-structured-thinking/package-lock.json
 
       # --- .mcp (#15674) -------------------------------------------------
-      # `node --test autobot-mcp-server.test.js` — 8 tests asserting the MCP
+      # `node --test autobot-mcp-server.test.js` — tests asserting the MCP
       # server's PROJECT_ROOT clamping and command validation. Measured at
       # 0.25s; the install is the only part with any cost.
       - name: Install .mcp dependencies

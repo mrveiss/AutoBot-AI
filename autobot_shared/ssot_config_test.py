@@ -409,65 +409,28 @@ class TestMCPAuthDefaults:
 class TestChatCitationInstructionAliasChoices:
     """#10736: Both env vars set chat_citation_instruction_enabled correctly."""
 
+    @staticmethod
+    def _flag(monkeypatch, env: dict) -> bool:
+        """The real field on ``LLMConfig``, read with only *env* of its two variables set."""
+        from autobot_shared.ssot_config import LLMConfig
+
+        monkeypatch.delenv("AUTOBOT_CHAT_CITATION_INSTRUCTION", raising=False)
+        monkeypatch.delenv("AUTOBOT_CHAT_GROUNDING", raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        return LLMConfig(_env_file=None).chat_citation_instruction_enabled
+
     def test_canonical_env_var_sets_flag_false(self, monkeypatch) -> None:
         """AUTOBOT_CHAT_CITATION_INSTRUCTION=false → chat_citation_instruction_enabled=False."""
-        from pydantic import AliasChoices, Field
-        from pydantic_settings import BaseSettings, SettingsConfigDict
-
-        class _IsolatedLLMConfig(BaseSettings):
-            model_config = SettingsConfigDict(extra="ignore")
-            chat_citation_instruction_enabled: bool = Field(
-                default=True,
-                validation_alias=AliasChoices(
-                    "AUTOBOT_CHAT_CITATION_INSTRUCTION",
-                    "AUTOBOT_CHAT_GROUNDING",
-                ),
-            )
-
-        monkeypatch.setenv("AUTOBOT_CHAT_CITATION_INSTRUCTION", "false")
-        monkeypatch.delenv("AUTOBOT_CHAT_GROUNDING", raising=False)
-        cfg = _IsolatedLLMConfig()
-        assert cfg.chat_citation_instruction_enabled is False
+        assert self._flag(monkeypatch, {"AUTOBOT_CHAT_CITATION_INSTRUCTION": "false"}) is False
 
     def test_legacy_env_var_sets_flag_false(self, monkeypatch) -> None:
         """AUTOBOT_CHAT_GROUNDING=false → chat_citation_instruction_enabled=False (back-compat)."""
-        from pydantic import AliasChoices, Field
-        from pydantic_settings import BaseSettings, SettingsConfigDict
-
-        class _IsolatedLLMConfig(BaseSettings):
-            model_config = SettingsConfigDict(extra="ignore")
-            chat_citation_instruction_enabled: bool = Field(
-                default=True,
-                validation_alias=AliasChoices(
-                    "AUTOBOT_CHAT_CITATION_INSTRUCTION",
-                    "AUTOBOT_CHAT_GROUNDING",
-                ),
-            )
-
-        monkeypatch.delenv("AUTOBOT_CHAT_CITATION_INSTRUCTION", raising=False)
-        monkeypatch.setenv("AUTOBOT_CHAT_GROUNDING", "false")
-        cfg = _IsolatedLLMConfig()
-        assert cfg.chat_citation_instruction_enabled is False
+        assert self._flag(monkeypatch, {"AUTOBOT_CHAT_GROUNDING": "false"}) is False
 
     def test_default_when_neither_env_var_set(self, monkeypatch) -> None:
         """Default=True when neither env var is set."""
-        from pydantic import AliasChoices, Field
-        from pydantic_settings import BaseSettings, SettingsConfigDict
-
-        class _IsolatedLLMConfig(BaseSettings):
-            model_config = SettingsConfigDict(extra="ignore")
-            chat_citation_instruction_enabled: bool = Field(
-                default=True,
-                validation_alias=AliasChoices(
-                    "AUTOBOT_CHAT_CITATION_INSTRUCTION",
-                    "AUTOBOT_CHAT_GROUNDING",
-                ),
-            )
-
-        monkeypatch.delenv("AUTOBOT_CHAT_CITATION_INSTRUCTION", raising=False)
-        monkeypatch.delenv("AUTOBOT_CHAT_GROUNDING", raising=False)
-        cfg = _IsolatedLLMConfig()
-        assert cfg.chat_citation_instruction_enabled is True
+        assert self._flag(monkeypatch, {}) is True
 
 
 class TestEnvIntSafeParse:

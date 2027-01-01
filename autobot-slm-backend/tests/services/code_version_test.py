@@ -26,6 +26,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+from _code_sync_import import import_code_sync  # noqa: E402
 from _real_orm_import import build_real_modules, real_modules_swapped  # noqa: E402
 
 from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
@@ -241,6 +242,17 @@ def _heartbeat(nodes, code_version: str | None, latest_version: str) -> tuple[Si
     return node, response.json()
 
 
+def _package_download_path(node_id: str) -> str:
+    """The path the real code-sync router serves a node's package on, mounted as ``main.py`` mounts it."""
+    from fastapi import FastAPI
+
+    main = (Path(__file__).resolve().parents[2] / "main.py").read_text(encoding="utf-8")
+    assert 'include_router(code_sync_router, prefix="/api",' in main
+    app = FastAPI()
+    app.include_router(import_code_sync().router, prefix="/api")
+    return app.url_path_for("get_code_package", node_id=node_id)
+
+
 class TestHeartbeatVersionTracking:
     """Tests for heartbeat version tracking (Issue #741)."""
 
@@ -265,7 +277,7 @@ class TestHeartbeatVersionTracking:
 
         assert answer["update_available"] is True
         assert answer["latest_version"] == "def456"
-        assert answer["update_url"].endswith("/nodes/test-node/package")
+        assert answer["update_url"] == _package_download_path("test-node")
 
     def test_heartbeat_response_update_available_false(self, nodes_module):
         """An up-to-date node is told nothing."""

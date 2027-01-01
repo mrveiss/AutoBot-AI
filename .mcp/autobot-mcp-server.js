@@ -18,9 +18,9 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { execSync } from 'child_process';
 import fs from 'fs/promises';
 import path from 'path';
+import { runInRoot } from './execute-command.js';
 
 const PROJECT_ROOT = '/home/kali/Desktop/AutoBot';
 
@@ -789,32 +789,9 @@ class AutoBotMCPServer {
   }
 
   // Utility methods — commands are always hardcoded strings from this server,
-  // never from user/environment input. cwd is always enforced to PROJECT_ROOT
-  // regardless of any options passed by the caller.
+  // never from user/environment input. cwd is held inside PROJECT_ROOT.
   async executeCommand(command, options = {}) {
-    if (typeof command !== 'string' || command.length === 0) {
-      throw new Error('Command must be a non-empty string');
-    }
-    try {
-      // Allow caller-supplied cwd only when it is PROJECT_ROOT itself or a
-      // direct subdirectory of it (e.g. frontendDir for npm build/test).
-      // Any path outside PROJECT_ROOT is silently clamped to PROJECT_ROOT.
-      const requested = options.cwd ? path.resolve(String(options.cwd)) : PROJECT_ROOT;
-      const rootPrefix = PROJECT_ROOT.endsWith(path.sep) ? PROJECT_ROOT : PROJECT_ROOT + path.sep;
-      const safeCwd = (requested === PROJECT_ROOT || requested.startsWith(rootPrefix))
-        ? requested
-        : PROJECT_ROOT;
-      // codeql[js/shell-command-injection-from-environment] — callers pass hardcoded strings; local dev server only
-      const result = execSync(command, {
-        encoding: 'utf8',
-        maxBuffer: 1024 * 1024,
-        ...options,
-        cwd: safeCwd,
-      });
-      return result.toString().trim();
-    } catch (error) {
-      throw new Error(`Command failed: ${command}\n${error.message}`);
-    }
+    return runInRoot(PROJECT_ROOT, command, options);
   }
 
   async fileExists(filePath) {

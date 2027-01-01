@@ -136,7 +136,7 @@ def test_frontend_config():
 
     try:
         # Check if the frontend is making requests to the right place
-        frontend_env_file = Path("autobot-vue/.env")
+        frontend_env_file = Path("autobot-frontend/.env")
         if frontend_env_file.exists():
             with open(frontend_env_file, "r", encoding="utf-8") as f:
                 content = f.read()
@@ -146,7 +146,7 @@ def test_frontend_config():
                         logger.info(f"      {line}")
 
         # Check the actual API config
-        api_config_file = Path("autobot-vue/src/config/api.js")
+        api_config_file = Path("autobot-frontend/src/config/ssot-config.ts")
         if api_config_file.exists():
             logger.info("   ✅ Frontend API config exists")
         else:

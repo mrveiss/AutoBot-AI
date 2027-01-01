@@ -1935,7 +1935,7 @@ async def node_heartbeat(
             status="ok",
             update_available=update_available,
             latest_version=latest_version if update_available else None,
-            update_url=(f"/api/nodes/{node_id}/package" if update_available else None),
+            update_url=(f"/api/code-sync/nodes/{node_id}/package" if update_available else None),
             inventory_ack=await acknowledged_inventory_hash(db, node.node_id),
         )
 

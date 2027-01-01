@@ -9,43 +9,22 @@
  * Uses Node's built-in test runner (node:test), available since Node 18.
  * Run with: node --test autobot-mcp-server.test.js
  *
- * Strategy: inject a fake execSync so tests exercise the real production
- * logic (path resolution, spread order, guard checks) without spawning
- * shell processes.
+ * Strategy: call the server's own runInRoot with a fake execSync, so the real
+ * logic (path resolution, spread order, guard checks) runs without spawning
+ * shell processes. The last test pins the server's method to that function.
  */
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { runInRoot } from './execute-command.js';
 
-const PROJECT_ROOT = '/home/kali/Desktop/AutoBot';
+const PROJECT_ROOT = '/home/user/project';
 
-/**
- * Minimal host that mirrors the production executeCommand body exactly.
- * Accepts an injected execSync so tests can verify the resolved options.
- */
+/** The server method's shape: async, with the root fixed. */
 function makeExecuteCommand(fakeExecSync) {
-  return async function executeCommand(command, options = {}) {
-    if (typeof command !== 'string' || command.length === 0) {
-      throw new Error('Command must be a non-empty string');
-    }
-    try {
-      const requested = options.cwd ? path.resolve(String(options.cwd)) : PROJECT_ROOT;
-      const rootPrefix = PROJECT_ROOT.endsWith(path.sep) ? PROJECT_ROOT : PROJECT_ROOT + path.sep;
-      const safeCwd = (requested === PROJECT_ROOT || requested.startsWith(rootPrefix))
-        ? requested
-        : PROJECT_ROOT;
-      const result = fakeExecSync(command, {
-        encoding: 'utf8',
-        maxBuffer: 1024 * 1024,
-        ...options,
-        cwd: safeCwd,
-      });
-      return result.toString().trim();
-    } catch (error) {
-      throw new Error(`Command failed: ${command}\n${error.message}`);
-    }
-  };
+  return async (command, options = {}) => runInRoot(PROJECT_ROOT, command, options, fakeExecSync);
 }
 
 // ---------------------------------------------------------------------------
@@ -138,4 +117,11 @@ test('executeCommand always sets encoding utf8', async () => {
   await executeCommand('git log --oneline -5');
 
   assert.equal(calls[0].opts.encoding, 'utf8');
+});
+
+test('the server runs every command through runInRoot', async () => {
+  const server = await readFile(new URL('./autobot-mcp-server.js', import.meta.url), 'utf8');
+
+  assert.match(server, /return runInRoot\(PROJECT_ROOT, command, options\);/);
+  assert.doesNotMatch(server, /child_process/);
 });
