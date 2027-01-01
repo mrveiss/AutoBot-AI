@@ -307,6 +307,7 @@ process autobot-backend/task_execution_tracker.py:TaskExecutionTracker.active_ta
 process autobot-backend/task_execution_tracker.py:TaskExecutionTracker.task_callbacks
 process autobot-backend/temporal_knowledge_manager.py:TemporalKnowledgeManager.temporal_analytics
 process autobot-backend/temporal_knowledge_manager.py:TemporalKnowledgeManager.temporal_metadata
+process autobot-backend/tools/terminal_tool.py:TerminalTool.active_sessions
 process autobot-backend/transcriber/store_relocation_proposal.py:_recopy_records
 process autobot-backend/transcriber/store_startup.py:_recopies
 process autobot-backend/transcriber/upload_security.py:_opened
@@ -456,7 +457,6 @@ redis ?autobot-backend/api/batch_jobs.py
 redis ?autobot-backend/api/chat_folders.py
 redis ?autobot-backend/api/chat_presets.py
 redis ?autobot-backend/api/codebase_analytics/call_graph_summary.py
-redis ?autobot-backend/api/codebase_analytics/index_dedup.py
 redis ?autobot-backend/api/codebase_analytics/index_fence.py
 redis ?autobot-backend/api/codebase_analytics/progress_tracker.py
 redis ?autobot-backend/api/documents.py
@@ -688,7 +688,6 @@ redis codebase:file_hash:*
 redis codebase:index_beat:*
 redis codebase:index_queue
 redis codebase:index_queue_reserved
-redis codebase:index_queued:*
 redis collection:*
 redis collection:all
 redis collection:facts:*

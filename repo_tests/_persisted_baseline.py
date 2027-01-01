@@ -78,7 +78,7 @@ REACH = declare(
     discover=product_modules,
     what="tracked product Python modules",
     growth=300,
-    floor=4553,  # mid-window: population 4703, window (4403, 4703); pins until it lands (#19676)
+    floor=4586,  # mid-window: population 4736, window (4436, 4736); pins until it lands (#19676)
 )
 
 
