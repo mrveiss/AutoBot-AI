@@ -81,7 +81,13 @@ _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.auth.mcp_bridge_scan import all_declared_tools, bridge_files, bridge_name  # noqa: E402
+from autobot_shared.auth.mcp_bridge_scan import (  # noqa: E402
+    EXTERNAL_SERVER,
+    all_declared_tools,
+    bridge_files,
+    bridge_name,
+    external_server_tools,
+)
 from autobot_shared.auth.mcp_tool_permissions import (  # noqa: E402
     _DECLARED_AHEAD_OF_TIME,
     TOOL_PERMISSIONS,
@@ -105,12 +111,12 @@ SELF_REL = "tools/lint/check_mcp_tool_permission_coverage.py"
 
 #: Floor for the sweep's own discovery, summed over every bridge. The eleven
 #: governed bridges registered 104 tools when this landed; #14586 added
-#: manual_mcp's 3, so 107 today. A sweep that suddenly reaches a handful has
+#: manual_mcp's 3; #13228 added the external MCP server's 16. A sweep that suddenly reaches a handful has
 #: broken, and a clean result from it would assert nothing. Kept as a coarse
 #: aggregate sanity net alongside the per-bridge floors below (#14523) — those
 #: catch a single bridge's own count dropping; this one is the cheap "did the
 #: sweep basically work at all" check.
-DISCOVERY_FLOOR = 93
+DISCOVERY_FLOOR = 109
 
 #: Per-bridge floor (#14523): each governed bridge's own tool count today, so
 #: one bridge silently dropping to near-zero cannot hide inside a total the
@@ -124,7 +130,7 @@ PER_BRIDGE_DISCOVERY_FLOOR: dict[str, int] = {
     "filesystem_mcp": 13,
     "git_mcp": 6,
     "http_client_mcp": 6,
-    "knowledge_mcp": 12,
+    "knowledge_mcp": 11,
     # #14586: the twelfth bridge — lookup_man_page, search_man_pages, get_doc_index.
     "manual_mcp": 3,
     "prometheus_mcp": 6,
@@ -135,15 +141,35 @@ PER_BRIDGE_DISCOVERY_FLOOR: dict[str, int] = {
 }
 
 
+#: The external MCP server's own floor. Kept apart from the bridge floors, which must match the bridges on disk.
+EXTERNAL_SERVER_FLOOR = 16
+
+
+def _all_tools(base: pathlib.Path | None = None) -> dict[str, set[str]]:
+    """Every bridge's tools, plus the external MCP server's (#13228)."""
+    return {**all_declared_tools(base), EXTERNAL_SERVER: external_server_tools(base)}
+
+
+def external_server_gaps(base: pathlib.Path | None = None) -> list[str]:
+    """The external server's scan fell below its floor."""
+    count = len(external_server_tools(base))
+    if count >= EXTERNAL_SERVER_FLOOR:
+        return []
+    return [
+        f"{EXTERNAL_SERVER}: scan reached only {count} tool(s), below its floor of {EXTERNAL_SERVER_FLOOR} — "
+        "either the parser stopped matching, or a tool was removed without lowering EXTERNAL_SERVER_FLOOR."
+    ]
+
+
 def undeclared_tools(base: pathlib.Path | None = None) -> dict[str, list[str]]:
-    """Bridge -> live tool names with no exact ``TOOL_PERMISSIONS`` entry.
+    """Bridge or server -> live tool names with no exact ``TOOL_PERMISSIONS`` entry.
 
     This is the primary defect #14494 exists to catch: a tool a bridge really
     registers, reachable today, resolving through the bridge default because
     nobody declared it.
     """
     problems: dict[str, list[str]] = {}
-    for bridge, tools in all_declared_tools(base).items():
+    for bridge, tools in _all_tools(base).items():
         missing = sorted(t for t in tools if t not in TOOL_PERMISSIONS)
         if missing:
             problems[bridge] = missing
@@ -210,7 +236,7 @@ def tool_name_collisions(base: pathlib.Path | None = None) -> dict[str, list[str
     tool with the same name would have one silently resolve through the
     other's declared permission — this is what would catch that before merge.
     """
-    found = all_declared_tools(base)
+    found = _all_tools(base)
     name_to_bridges: dict[str, list[str]] = {}
     for bridge, tools in found.items():
         for tool in tools:
@@ -227,7 +253,7 @@ def stale_declarations(base: pathlib.Path | None = None) -> list[str]:
     went undeclared under its real name while ``intercept_requests`` still sat
     in the table (#14494).
     """
-    live = {tool for tools in all_declared_tools(base).values() for tool in tools}
+    live = {tool for tools in _all_tools(base).values() for tool in tools}
     unexplained = set(TOOL_PERMISSIONS) - live - set(_DECLARED_AHEAD_OF_TIME)
     return sorted(unexplained)
 
@@ -240,7 +266,7 @@ def declared_ahead_of_time_problems(base: pathlib.Path | None = None) -> list[st
     `select`/`select_index` and this pass's `intercept_api` did, or the fact
     that it is now reachable stops being reviewed by anyone.
     """
-    live = {tool for tools in all_declared_tools(base).values() for tool in tools}
+    live = {tool for tools in _all_tools(base).values() for tool in tools}
     now_live = sorted(name for name in _DECLARED_AHEAD_OF_TIME if name in live)
     if not now_live:
         return []
@@ -253,8 +279,8 @@ def declared_ahead_of_time_problems(base: pathlib.Path | None = None) -> list[st
 
 
 def audit(base: pathlib.Path | None = None) -> tuple[int, list[str]]:
-    """Sweep every governed bridge. Returns (tools reached, problems)."""
-    found = all_declared_tools(base)
+    """Sweep every governed bridge and the external server. Returns (tools reached, problems)."""
+    found = _all_tools(base)
     reached = sum(len(tools) for tools in found.values())
 
     problems: list[str] = []
@@ -269,13 +295,14 @@ def audit(base: pathlib.Path | None = None) -> tuple[int, list[str]]:
     # reads as silence (#14631).
     problems.extend(floor_membership_gaps(base))
     problems.extend(bridge_discovery_gaps(base))
+    problems.extend(external_server_gaps(base))
 
     undeclared = undeclared_tools(base)
     if undeclared:
         lines = "\n".join(f"  {bridge}: {', '.join(names)}" for bridge, names in sorted(undeclared.items()))
         problems.append(
-            "tool(s) a live bridge registers with no exact entry in TOOL_PERMISSIONS "
-            "(autobot_shared/auth/mcp_tool_permissions.py) — each one is refused outright at "
+            "tool(s) a live bridge or the external MCP server registers with no exact entry in TOOL_PERMISSIONS "
+            "(autobot_shared/auth/mcp_tool_permissions.py) — a bridge tool without one is refused at "
             f"runtime rather than inheriting a bridge default (#14523):\n{lines}\n\nAdd an exact "
             "entry for each, at the permission the tool actually needs."
         )
@@ -317,7 +344,7 @@ def main(argv: list[str]) -> int:
         parser.error("nothing to do — pass --audit")
 
     reached, problems = audit()
-    scope = f"{reached} tools across every governed MCP bridge"
+    scope = f"{reached} tools across every governed MCP bridge and the external MCP server"
 
     if problems:
         logger.error("%s", "\n\n".join(problems))

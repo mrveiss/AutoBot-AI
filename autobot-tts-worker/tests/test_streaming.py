@@ -24,7 +24,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from testkit.tts_worker_template import load_tts_worker_template
+from testkit.tts_worker_template import load_tts_worker_template, loader_with_edit
 
 SAMPLE_RATE = 24000
 
@@ -72,7 +72,8 @@ def _worker(frames, *, transform=None):
         "_STREAM_CHUNK_MS",
         "_STREAM_FIXED_SCALE",
     }
-    provide = {"_model": model, "_get_voice_state": lambda voice_id: "state", "torch": types.SimpleNamespace(cat=_cat)}
+    torch = types.SimpleNamespace(cat=_cat)
+    provide = {"_model": model, "_get_voice_state": lambda voice_id, model: "state", "torch": torch}
     return load_tts_worker_template(names, provide=provide, transform=transform)
 
 
@@ -245,3 +246,12 @@ class TestCooperativeCancellation:
         await gen.__anext__()
         await gen.aclose()
         assert observed.get("was_set") is True
+
+
+def test_a_changed_chunk_target_makes_the_batching_check_fail(monkeypatch):
+    """#21363: the check above, run against an edited template, does not pass."""
+    edited = loader_with_edit("_STREAM_CHUNK_MS = 250", "_STREAM_CHUNK_MS = 500")
+    monkeypatch.setitem(globals(), "load_tts_worker_template", edited)
+
+    with pytest.raises(AssertionError):
+        TestSynthesisStreamBatching().test_batches_into_multiple_chunks_at_target_duration()

@@ -90,6 +90,15 @@
         app_log_dir_owner: "{{ backend_user }}"
         app_log_dir_group: "{{ backend_group }}"
 
+    - name: "Backend | Keep the Redis address in use, or take the fleet's (#24030)"
+      ansible.builtin.include_tasks:
+        file: ../_shared/tasks/keep_redis_address.yml
+      vars:
+        redis_address_for: backend
+        redis_address_var: backend_redis_host
+        redis_address_files:
+          - "{{ backend_code_dir }}/.env"
+
     - name: Deploy backend environment file
       ansible.builtin.template:
         src: ../roles/backend/templates/backend.env.j2
@@ -100,6 +109,7 @@
       diff: false  # the file carries secrets (#20941)
       become_user: "{{ backend_user }}"
       notify: restart backend
+      when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
       vars:
         internal_api_key_render: "{{ (internal_api_key_by_file | default({})).get(backend_code_dir ~ '/.env', internal_api_key_resolved | default(autobot_internal_api_key)) }}"  # #20750: the file keeps its key
 
@@ -126,6 +136,14 @@
       environment:
         PIP_NO_BINARY: ":none:"
         PIP_USE_DEPRECATED: "legacy-resolver"
+
+    - name: Read host memory for the unit's limits (#24498)
+      ansible.builtin.include_tasks: ../_shared/tasks/host_memory_mb.yml
+
+    - name: Stop when host memory cannot be read, or the unit renders no limits (#24498)
+      ansible.builtin.assert:
+        that: (host_memtotal_mb | default(0) | int) > 0
+        fail_msg: Cannot detect host memory (no MemTotal could be read from /proc/meminfo)
 
     - name: Deploy backend systemd service
       ansible.builtin.template:

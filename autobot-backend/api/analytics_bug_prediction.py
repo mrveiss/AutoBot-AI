@@ -56,6 +56,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
+from code_intelligence.shared.scoring import get_bug_risk_level, get_bug_risk_recommendation
 from constants.threshold_constants import TimingConstants
 from tasks.analytics_tasks import run_bug_prediction_analysis
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
@@ -124,7 +125,7 @@ def _build_file_risk_dict(
     return {
         "file_path": file_path,
         "risk_score": round(risk_score, 1),
-        "risk_level": get_risk_level(risk_score).value,
+        "risk_level": get_bug_risk_level(risk_score).value,
         "factors": factors,
         "bug_count_history": bug_count_history,
         "prevention_tips": get_prevention_tips(factors),
@@ -195,19 +196,6 @@ PREVENTION_TIPS = {
 # ============================================================================
 # Utility Functions
 # ============================================================================
-
-
-def get_risk_level(score: float) -> RiskLevel:
-    """Convert risk score to level."""
-    if score >= 80:
-        return RiskLevel.CRITICAL
-    if score >= 60:
-        return RiskLevel.HIGH
-    if score >= 40:
-        return RiskLevel.MEDIUM
-    if score >= 20:
-        return RiskLevel.LOW
-    return RiskLevel.MINIMAL
 
 
 def get_prevention_tips(factors: dict[str, float]) -> list[str]:
@@ -755,7 +743,7 @@ async def _run_bug_analysis(source_id: str, include_pattern: str, limit: int) ->
 
     risk_dist = {level.value: 0 for level in RiskLevel.score_ladder()}
     for f in analyzed_files:
-        level = get_risk_level(f["risk_score"])
+        level = get_bug_risk_level(f["risk_score"])
         risk_dist[level.value] += 1
 
     asyncio.create_task(
@@ -827,7 +815,7 @@ def _build_analysis_result(
     high_risk = sum(1 for f in analyzed_files if f["risk_score"] >= 60)
     risk_dist = {level.value: 0 for level in RiskLevel.score_ladder()}
     for f in analyzed_files:
-        level = get_risk_level(f["risk_score"])
+        level = get_bug_risk_level(f["risk_score"])
         risk_dist[level.value] += 1
     return {
         "status": "success",
@@ -950,13 +938,13 @@ def _build_file_risk_response(file_path: str, factors: dict, bug_history: dict) 
     return {
         "file_path": file_path,
         "risk_score": round(risk_score, 1),
-        "risk_level": get_risk_level(risk_score).value,
+        "risk_level": get_bug_risk_level(risk_score).value,
         "factors": factors,
         "factor_weights": {k.value: v for k, v in RISK_WEIGHTS.items()},
         "bug_count_history": bug_history.get(file_path, 0),
         "prevention_tips": get_prevention_tips(factors),
         "suggested_tests": get_suggested_tests(file_path, factors),
-        "recommendation": _get_file_recommendation(risk_score, factors),
+        "recommendation": get_bug_risk_recommendation(risk_score),
     }
 
 
@@ -1004,19 +992,6 @@ async def get_file_risk(
         return no_data_response(f"Analysis failed for {file_path}", files=[], summary={})
 
 
-def _get_file_recommendation(risk_score: float, factors: dict[str, float]) -> str:
-    """Generate a recommendation based on risk analysis."""
-    if risk_score >= 80:
-        return "CRITICAL: Immediate attention required. Consider comprehensive code review and refactoring."
-    if risk_score >= 60:
-        return "HIGH RISK: Prioritize testing and code review. Add monitoring for this file."
-    if risk_score >= 40:
-        return "MODERATE: Regular monitoring recommended. Consider improving test coverage."
-    if risk_score >= 20:
-        return "LOW RISK: Standard maintenance practices sufficient."
-    return "MINIMAL RISK: File is well-maintained with low bug probability."
-
-
 # Heatmap legend configuration (Issue #398: extracted)
 _HEATMAP_LEGEND = {
     "critical": {"min": 80, "color": "#ef4444"},
@@ -1043,7 +1018,7 @@ def _group_files_by_directory(files: list) -> list:
                 "name": group_name,
                 "value": round(avg_risk, 1),
                 "file_count": len(group_files),
-                "risk_level": get_risk_level(avg_risk).value,
+                "risk_level": get_bug_risk_level(avg_risk).value,
                 "files": group_files,
             }
         )
@@ -1056,7 +1031,7 @@ def _get_flat_heatmap_data(files: list) -> list:
         {
             "name": f["file_path"],
             "value": f["risk_score"],
-            "risk_level": get_risk_level(f["risk_score"]).value,
+            "risk_level": get_bug_risk_level(f["risk_score"]).value,
         }
         for f in sorted(files, key=lambda x: x["risk_score"], reverse=True)
     ]
@@ -1177,7 +1152,7 @@ def _calculate_risk_distribution(analyzed_files: list) -> dict[str, int]:
     """
     risk_dist = {level.value: 0 for level in RiskLevel.score_ladder()}
     for f in analyzed_files:
-        level = get_risk_level(f["risk_score"])
+        level = get_bug_risk_level(f["risk_score"])
         risk_dist[level.value] += 1
     return risk_dist
 

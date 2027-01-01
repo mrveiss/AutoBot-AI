@@ -399,7 +399,7 @@ const tabs: Tab[] = [
 
 .wr-field-error {
   font-size: 0.8rem;
-  color: var(--color-error);
+  color: var(--alert-text);
   margin: 0;
 }
 
@@ -547,7 +547,7 @@ const tabs: Tab[] = [
   border: 1px solid color-mix(in srgb, var(--color-error) 30%, transparent);
   border-radius: var(--radius-lg);
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .wr-error__icon {
@@ -671,17 +671,17 @@ const tabs: Tab[] = [
 
 .wr-badge--success {
   background: color-mix(in srgb, var(--color-success) 15%, transparent);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .wr-badge--error {
   background: color-mix(in srgb, var(--color-error) 15%, transparent);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .wr-badge--warning {
   background: color-mix(in srgb, var(--color-warning) 15%, transparent);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .wr-badge--info {

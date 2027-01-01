@@ -71,6 +71,8 @@ from api.performance import metrics_router as performance_metrics_router
 from api.performance import router as performance_router
 from api.personality_proxy import router as personality_proxy_router
 from api.voice_proxy import router as voice_proxy_router
+from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.env_utils import env_flag
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
 from autobot_shared.logging_manager import setup_logging
@@ -85,6 +87,7 @@ from middleware import install_middleware
 from services.a2a_card_fetcher import start_card_refresh_task
 from services.auth import require_service_management, require_service_management_or_internal
 from services.background_tasks import cancel_and_wait
+from services.backup_jobs import running_restores
 from services.compose_fleet import (
     _compose_nodes_enabled,
     seed_compose_nodes,
@@ -105,10 +108,7 @@ from services.node_seeder import heal_existing_slm_node_roles
 from services.pending_backend_copy_deletes import start_pending_copy_delete_worker
 from services.reconciler import reconciler_service
 from services.schedule_executor import start_schedule_executor, stop_schedule_executor
-from services.security_posture_auditor import (
-    start_security_posture_auditor,
-    stop_security_posture_auditor,
-)
+from services.security_posture_auditor import start_security_posture_auditor, stop_security_posture_auditor
 from services.startup_reconcile import startup_reconcile
 
 # #12488: split root-logger output by level instead of a single stdout
@@ -152,12 +152,11 @@ async def _init_user_management_tables() -> None:
     try:
         # Import all models so they register with the Base metadata
         import user_management.models  # noqa: F401  (registers all UM models)
-        from user_management.database import get_slm_engine
+        from user_management.database import prepare_slm_users_database, verify_autobot_users_database
         from user_management.models.base import Base as UMBase
 
-        engine = get_slm_engine()
-        async with engine.begin() as conn:
-            await conn.run_sync(UMBase.metadata.create_all)
+        await prepare_slm_users_database(UMBase.metadata)
+        fire_and_forget(verify_autobot_users_database(), name="verify-autobot-users-database")
         logger.info("User management tables initialised")
     except Exception as exc:
         logger.error("User management table init failed: %s", exc)
@@ -337,6 +336,7 @@ async def lifespan(app: FastAPI):
         (version_checker_task, "Version checker stopped"),
         (a2a_card_task, "A2A card refresh task stopped"),
         (copy_delete_task, "Pending backend-copy delete worker stopped"),
+        *running_restores(),  # #24367: uvicorn ends the process without cancelling tasks; Redis would stay off
     )
     stop_schedule_executor()
     logger.info("Schedule executor stopped")
@@ -559,8 +559,8 @@ install_middleware(app, cors_origins=settings.cors_origins)  # the whole stack, 
 # file keeps that inventory. The same check now also covers routes added
 # directly with `@app.<verb>(...)` or `app.add_api_route(...)` instead of a
 # router (#14363), and resolves a simple module-level alias of `app` before
-# deciding what a mount's receiver is (#14366) — both used to slip past
-# entirely because the check only ever looked for `app.include_router(...)`.
+# deciding what a mount's receiver is (#14366). A sub-application (`app.mount`)
+# is never gated from here, so it always needs a line of its own (#14415).
 
 # Service-management gate (#10198, epic #10193): all other routers require
 # Permission.SERVICE_MANAGEMENT.  #20631: the SLM is admin only, so the operator role, which
@@ -689,9 +689,8 @@ if __name__ == "__main__":
     from autobot_shared.env_registry_tls import DEFAULT_TLS_REMOTE_CERT_DIR
 
     # TLS Configuration - Issue #725 Phase 5
-    tls_enabled = os.getenv("SLM_TLS_ENABLED", "false").lower() == "true"
-    ssl_keyfile = None
-    ssl_certfile = None
+    tls_enabled = env_flag("SLM_TLS_ENABLED")
+    ssl_keyfile = ssl_certfile = None
     port = settings.port
 
     if tls_enabled:

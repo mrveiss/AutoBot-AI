@@ -44,17 +44,13 @@ from __future__ import annotations
 import ast
 import configparser
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from autobot_shared.paths import (
-    GitRepoRootUnavailable,
-    git_repo_root,
-    scrubbed_git_env,
-)
+from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 
 def project_root() -> Path:
@@ -313,18 +309,10 @@ def _tracked_test_files_by_pattern() -> dict[str, list[str]]:
     form is listed alongside it so that dependence is written down rather than
     assumed.
     """
-    root = str(project_root())
+    root = project_root()
     matched: dict[str, list[str]] = {}
     for pattern in _python_files_patterns():
-        out = subprocess.run(
-            ["git", "ls-files", f":(glob){pattern}", f":(glob)**/{pattern}"],
-            capture_output=True,
-            text=True,
-            cwd=root,
-            env=scrubbed_git_env(),
-            check=False,
-        )
-        matched[pattern] = sorted({line for line in out.stdout.splitlines() if line})
+        matched[pattern] = sorted(set(tracked_paths(root, f":(glob){pattern}", f":(glob)**/{pattern}")))
     return matched
 
 

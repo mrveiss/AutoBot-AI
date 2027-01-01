@@ -513,6 +513,7 @@ register_env_var(
             "holds 443 (#18593, #20620)."
         ),
         component="slm",
+        range=(1, 65535),
     )
 )
 
@@ -560,5 +561,16 @@ register_env_var(
         default=300,
         description="Seconds /code-sync/status waits on a drift scan before serving the last result (#20250).",
         component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLM_HF_PROBE_TIMEOUT_SECONDS",
+        type=float,
+        default=10.0,
+        description="Seconds the check of a HuggingFace token waits for an answer when the token is saved (#23168).",
+        component="slm",
+        range=(1.0, 120.0),
     )
 )

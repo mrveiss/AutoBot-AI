@@ -25,7 +25,6 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from redis.exceptions import ResponseError
-from sqlalchemy import text
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
@@ -39,6 +38,7 @@ from services.kb_approved_delete import (
     refuse_more_than_approved,
     require_approved,
     run_audited_delete,
+    the_only_proposer,
     write_audit,
 )
 from services.kb_wipe_action import CHANNEL_OPERATOR, decision_details, refresh_pending_plan, review_kb_proposal
@@ -119,7 +119,7 @@ async def propose_claude_md_reindex(session: "AsyncSession", requested_by: str, 
     """
     from services.approval_gate_service import ApprovalGateService
 
-    await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": ACTION})
+    await the_only_proposer(session, ACTION)
     if (pending := await _pending_proposal(session)) is not None:
         await refresh_pending_plan(
             session,

@@ -32,7 +32,6 @@ Gaps (documented, not force-tested):
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import importlib
 import sys
 import types
@@ -40,7 +39,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from _real_orm_import import build_real_modules
+from _real_orm_import import build_real_modules, real_modules_swapped
 from fastapi import HTTPException
 
 _SLM_ROOT = Path(__file__).resolve().parents[2]
@@ -50,24 +49,9 @@ if str(_SLM_ROOT) not in sys.path:
 _REAL_MODULES = build_real_modules(("models.database", "models.schemas", "services.code_status"))
 
 
-@contextlib.contextmanager
-def _real_modules_swapped():
-    """Temporarily put the real sqlalchemy/models modules into sys.modules."""
-    saved = {name: sys.modules.get(name) for name in _REAL_MODULES}
-    sys.modules.update(_REAL_MODULES)
-    try:
-        yield
-    finally:
-        for name, mod in saved.items():
-            if mod is not None:
-                sys.modules[name] = mod
-            else:
-                sys.modules.pop(name, None)
-
-
 def _load_api_module(dotted: str):
     """Import a real ``api.*`` router module under the real-module swap."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         sys.modules.pop(dotted, None)
         sys.modules.pop("services.node_events", None)  # re-bind to the real models (#17856)
         return importlib.import_module(dotted)
@@ -94,7 +78,7 @@ BackupCreate = _schemas.BackupCreate
 ReplicationCreate = _schemas.ReplicationCreate
 DataVerifyRequest = _schemas.DataVerifyRequest
 
-with _real_modules_swapped():
+with real_modules_swapped(_REAL_MODULES):
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # Any already-authenticated principal — the route functions only receive the
@@ -138,7 +122,7 @@ async def _close_session_and_engine(session, engine) -> None:
 @pytest.fixture
 async def db():
     """A fresh real in-memory SQLite AsyncSession per test."""
-    with _real_modules_swapped():
+    with real_modules_swapped(_REAL_MODULES):
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -336,7 +320,39 @@ def no_bg_tasks(monkeypatch):
     ``asyncio`` shim stubbed a call nobody makes; patching the module's own
     ``fire_and_forget`` keeps that blast radius, as #13329 requires.
     """
-    monkeypatch.setattr(_stateful, "fire_and_forget", lambda coro, **_: coro.close())
+
+    def _never_run(coro, **_):
+        coro.close()
+        return asyncio.Future()  # stands for a task that has not ended; its holds stay
+
+    monkeypatch.setattr(_stateful, "fire_and_forget", _never_run)
+    monkeypatch.setattr(sys.modules["services.backup_jobs"], "_held", set())  # and end with the test
+
+
+@pytest.fixture
+def add_completed_backup(db, monkeypatch, tmp_path):
+    """Store a completed Redis backup; its file is in backup storage unless another *path* is given."""
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    monkeypatch.setitem(sys.modules, "services.backup", types.SimpleNamespace(BACKUP_STORAGE_DIR=storage))
+
+    async def _add(backup_id: str, node_id: str = "n-any", path: str | None = None) -> Backup:
+        if path is None:
+            path = str(storage / f"{backup_id}.rdb")
+            await asyncio.to_thread(Path(path).write_bytes, b"REDIS")
+        row = Backup(
+            backup_id=backup_id,
+            node_id=node_id,
+            service_type="redis",
+            status=BackupStatus.COMPLETED.value,
+            backup_path=path,
+        )
+        db.add(row)
+        await db.commit()
+        return row
+
+    _add.storage = storage
+    return _add
 
 
 class TestStatefulBackups:
@@ -359,6 +375,8 @@ class TestStatefulBackups:
         assert created.node_id == "n-bk"
         assert created.status == BackupStatus.PENDING.value
         assert created.backup_id
+        # #24267: held for its job, so the delete route refuses it until that job ends.
+        assert sys.modules["services.backup_jobs"].may_still_start(created.backup_id)
 
         listed = await _stateful.list_backups(
             db=db, _=_PRINCIPAL, node_id=None, service_type=None, status_filter=None, page=1, per_page=20
@@ -394,18 +412,58 @@ class TestStatefulBackups:
             await _stateful.restore_backup(backup_id=created.backup_id, db=db, _=_PRINCIPAL)
         assert exc.value.status_code == 400
 
-    async def test_restore_completed_backup_starts_job(self, db, no_bg_tasks):
-        backup = Backup(
-            backup_id="bk-done",
-            node_id="n-any",
-            service_type="redis",
-            status=BackupStatus.COMPLETED.value,
-        )
-        db.add(backup)
-        await db.commit()
+    async def test_restore_completed_backup_starts_job(self, db, no_bg_tasks, add_completed_backup):
+        await add_completed_backup("bk-done")
         result = await _stateful.restore_backup(backup_id="bk-done", db=db, _=_PRINCIPAL)
         assert result.success is True
         assert result.job_id
+
+    async def test_a_second_restore_to_the_same_node_409(self, db, no_bg_tasks, add_completed_backup):
+        """#24367: two restores at once would swap each other's data files."""
+        for backup_id in ("bk-first", "bk-second"):
+            await add_completed_backup(backup_id, node_id="n-one-at-a-time")
+        first = await _stateful.restore_backup(backup_id="bk-first", db=db, _=_PRINCIPAL)
+        with pytest.raises(HTTPException) as exc:
+            await _stateful.restore_backup(backup_id="bk-second", db=db, _=_PRINCIPAL)
+        assert first.success is True
+        assert exc.value.status_code == 409 and "already running" in exc.value.detail
+
+    @pytest.mark.parametrize("where", ["on the node", "gone from storage", "no path"])
+    async def test_an_old_backup_without_a_file_on_the_server_says_so(
+        self, db, no_bg_tasks, add_completed_backup, where
+    ):
+        """#24375: shown in the list and on its own, refused at restore, and the stored entry stays as it is."""
+        gone = str(add_completed_backup.storage / "gone.rdb")
+        path = {"on the node": "/var/lib/redis/dump.rdb", "gone from storage": gone, "no path": ""}[where]
+        row = await add_completed_backup("bk-old", node_id="n-old", path=path)
+        await add_completed_backup("bk-good", node_id="n-old")
+
+        listed = await _stateful.list_backups(
+            db=db, _=_PRINCIPAL, node_id="n-old", service_type=None, status_filter=None, page=1, per_page=20
+        )
+        got = await _stateful.get_backup(backup_id="bk-old", db=db, _=_PRINCIPAL)
+        with pytest.raises(HTTPException) as exc:
+            await _stateful.restore_backup(backup_id="bk-old", db=db, _=_PRINCIPAL)
+
+        reason = "The file of this backup is not on the server"
+        shown = {answer.backup_id: (answer.error, answer.restorable) for answer in listed.backups}
+        assert shown == {"bk-old": (reason, False), "bk-good": (None, True)}
+        assert (got.error, got.restorable) == (reason, False)
+        assert exc.value.status_code == 409 and exc.value.detail == reason
+        assert not sys.modules["services.backup_jobs"].restore_running("bk-old")
+        await db.refresh(row)
+        assert (row.status, row.error, row.backup_path) == (BackupStatus.COMPLETED.value, None, path)
+
+    async def test_an_old_backup_in_an_earlier_storage_directory_is_offered(
+        self, db, no_bg_tasks, add_completed_backup, tmp_path
+    ):
+        """#13307 moved the storage directory; the file is still on the server."""
+        earlier = tmp_path / "bk-moved_20260101_000000.rdb"
+        await asyncio.to_thread(earlier.write_bytes, b"REDIS")
+        await add_completed_backup("bk-moved", path=str(earlier))
+        got = await _stateful.get_backup(backup_id="bk-moved", db=db, _=_PRINCIPAL)
+        assert (got.error, got.restorable) == (None, True)
+        assert (await _stateful.restore_backup(backup_id="bk-moved", db=db, _=_PRINCIPAL)).success
 
     async def test_restore_missing_backup_404(self, db, no_bg_tasks):
         with pytest.raises(HTTPException) as exc:

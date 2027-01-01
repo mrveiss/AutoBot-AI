@@ -211,7 +211,7 @@ const getPhaseIcon = (status: string): IconName => {
 }
 
 .phase-completed {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 

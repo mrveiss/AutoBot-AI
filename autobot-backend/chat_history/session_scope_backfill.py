@@ -92,6 +92,7 @@ class BackfillPlan:
     taggable: List[Candidate] = field(default_factory=list)
     already_tagged: List[Candidate] = field(default_factory=list)
     unclassified: List[Candidate] = field(default_factory=list)
+    unreadable: List[str] = field(default_factory=list)  # ids of chats whose file could not be read (#20981)
 
     @property
     def scanned(self) -> int:
@@ -206,6 +207,7 @@ def render(plan: BackfillPlan, *, applied: int | None = None) -> str:
         f"  taggable       {len(plan.taggable)}",
         f"  already tagged {len(plan.already_tagged)}",
         f"  unclassified   {len(plan.unclassified)} (left untouched)",
+        f"not scanned, unreadable: {len(plan.unreadable)}",
     ]
     if plan.taggable:
         lines.append("\ntaggable:")
@@ -213,6 +215,9 @@ def render(plan: BackfillPlan, *, applied: int | None = None) -> str:
     if plan.unclassified:
         lines.append("\nunclassified (reported, never guessed):")
         lines += [f"  {c.session_id}  {c.name!r} — {c.reason}" for c in plan.unclassified]
+    if plan.unreadable:
+        lines.append("\nunreadable (not scanned, left untouched):")
+        lines += [f"  {session_id}" for session_id in plan.unreadable]
     if applied is None:
         lines.append("\nDRY RUN — nothing was written. Re-run with --apply to write.")
     else:
@@ -257,7 +262,10 @@ async def plan_dry_run(chat_mgr) -> BackfillPlan:
             f"company: {exc}. Nothing was written."
         ) from exc
 
-    return build_plan(sessions, known)
+    plan = build_plan(sessions, known)
+    listed = {str(session.get("chatId")) for session in sessions}
+    plan.unreadable = [e["chatId"] for e in await chat_mgr.list_session_ids() if e["chatId"] not in listed]
+    return plan
 
 
 async def _main(apply_changes: bool) -> None:

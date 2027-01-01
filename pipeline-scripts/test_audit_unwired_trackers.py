@@ -86,6 +86,10 @@ def test_extract_tracker_refs_unreadable_file(tmp_path: Path) -> None:
         (Path("autobot-backend/agent_loop/test_loop_repetition.py"), True),
         (Path("autobot-backend/knowledge/test_rag_benchmarks.py"), True),
         (Path("autobot-backend/knowledge/backends/test_async_base.py"), True),
+        # #22874: what tests share; nine of these were filed as "wire in" issues.
+        (Path("autobot-backend/testkit/fake_proc.py"), True),
+        (Path("autobot_shared/testkit/module_loader.py"), True),
+        (Path("autobot-backend/services/testkit_report.py"), False),
         (Path("autobot-backend/foo.py"), False),
         # Edge: 'test' in a non-test segment shouldn't match
         (Path("autobot-backend/contestant.py"), False),
@@ -168,6 +172,7 @@ def test_grep_count_excludes_self_and_test_paths() -> None:
         f"{audit.REPO_ROOT}/autobot-backend/foo.py:10:from foo import bar\n"  # self
         f"{audit.REPO_ROOT}/autobot-backend/foo_test.py:5:from foo import bar\n"  # test
         f"{audit.REPO_ROOT}/autobot-backend/tests/test_foo.py:5:from foo import bar\n"  # test
+        f"{audit.REPO_ROOT}/autobot-backend/testkit/fake_foo.py:5:from foo import bar\n"  # shared by tests
         f"{audit.REPO_ROOT}/autobot-backend/__pycache__/foo.cpython-310.pyc:0:cached\n"  # pyc
         f"{audit.REPO_ROOT}/autobot-backend/real_caller.py:42:from foo import bar\n"  # real
     )

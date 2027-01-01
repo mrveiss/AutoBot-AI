@@ -337,18 +337,13 @@ async def test_ingest_markdown_empty_content():
 @pytest.mark.asyncio
 async def test_ingest_markdown_success():
     """ingest_markdown returns True when DocIndexerService stores >=1 chunk."""
-    import sys
-
     from web_fetch.ingest import ingest_markdown
 
     mock_indexer = AsyncMock()
     mock_indexer._initialized = True
     mock_indexer._index_file_chunks = AsyncMock(return_value=(2, 3))
 
-    mock_module = MagicMock()
-    mock_module.get_doc_indexer_service = MagicMock(return_value=mock_indexer)
-
-    with patch.dict(sys.modules, {"services.knowledge.doc_indexer": mock_module}):
+    with patch("services.knowledge.doc_indexer.get_doc_indexer_service", return_value=mock_indexer):
         result = await ingest_markdown("https://example.com", "# Hello\nworld", "Hello")
 
     assert result is True
@@ -357,18 +352,13 @@ async def test_ingest_markdown_success():
 @pytest.mark.asyncio
 async def test_ingest_markdown_zero_chunks():
     """ingest_markdown returns False when DocIndexerService stores 0 chunks."""
-    import sys
-
     from web_fetch.ingest import ingest_markdown
 
     mock_indexer = AsyncMock()
     mock_indexer._initialized = True
     mock_indexer._index_file_chunks = AsyncMock(return_value=(0, 5))
 
-    mock_module = MagicMock()
-    mock_module.get_doc_indexer_service = MagicMock(return_value=mock_indexer)
-
-    with patch.dict(sys.modules, {"services.knowledge.doc_indexer": mock_module}):
+    with patch("services.knowledge.doc_indexer.get_doc_indexer_service", return_value=mock_indexer):
         result = await ingest_markdown("https://example.com", "# Hello\nworld")
 
     assert result is False

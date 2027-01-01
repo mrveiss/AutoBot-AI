@@ -37,7 +37,7 @@ import functools
 import ipaddress
 import os
 import socket
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from urllib.parse import urlparse
 
 # ---------------------------------------------------------------------------
@@ -363,6 +363,57 @@ async def _resolve_addresses(host: str, timeout: float) -> list[ipaddress.IPv4Ad
     return found
 
 
+# Cloud metadata and platform endpoints outside the link-local range: refused for a browser in every mode (#16562).
+_CLOUD_METADATA = frozenset(
+    ipaddress.ip_address(text)
+    for text in ("100.100.100.200", "168.63.129.16", "192.0.0.192", "fd00:ec2::254", "fd20:ce::254")
+)
+
+
+def browser_target_allowed(ip: IPAddress, *, internal: bool = False) -> bool:
+    """Whether a browser page may connect to *ip* (#16562). The two modes never overlap.
+
+    By default public addresses only. *internal* is an operator's own page: loopback and private addresses only,
+    so nothing running there can reach a public one. Link-local, metadata, multicast, reserved, unspecified and
+    IPv6 forms carrying an IPv4 address (other than IPv4-mapped) are refused internally too.
+    """
+    candidate = getattr(ip, "ipv4_mapped", None) or ip
+    if candidate in _CLOUD_METADATA or embedded_ipv4(candidate) in _CLOUD_METADATA:
+        return False
+    if not internal:
+        return _ip_is_public(candidate)
+    if candidate.is_loopback:
+        return True
+    if embedded_ipv4(candidate) is not None:
+        return False  # e.g. a Teredo address, which names a public client
+    return _ip_is_public(candidate, allow_private=True) and not _ip_is_public(candidate)
+
+
+async def resolve_egress_addresses(
+    host: str,
+    *,
+    internal: bool = False,
+    timeout: float = _DNS_TIMEOUT_SECONDS,
+    resolve: Callable[[str, float], Awaitable[list[IPAddress]]] | None = None,
+) -> list[str]:
+    """The addresses a browser connection to *host* may dial, from ONE lookup; ``ValueError`` if refused.
+
+    The caller must connect to these and never resolve *host* again, so a second answer cannot differ from the
+    judged one. One refused address among the answers refuses the host.
+    """
+    host = _unbracket(host.strip().lower())
+    literal = _parse_literal(host)
+    if literal is not None:
+        found = [ipaddress.ip_address(_bare_literal(host))]
+    elif not host or (not internal and _name_verdict(host, False) is False):
+        raise ValueError("host name is not a public address")
+    else:
+        found = await (resolve or _resolve_addresses)(host, timeout)
+    if not found or not all(browser_target_allowed(ip, internal=internal) for ip in found):
+        raise ValueError("host does not resolve to an allowed address")
+    return [str(ip) for ip in found]
+
+
 def _safe_literal_ip(host: str, allow_private: bool) -> str | None:
     """*host* as an IP literal when it is an acceptable target, ``None`` for a name, ``ValueError`` if refused."""
     verdict = _literal_verdict(host, allow_private=allow_private)
@@ -512,4 +563,6 @@ __all__ = [
     "require_allowlisted_https",
     "get_oauth_allowed_hosts",
     "host_matches",
+    "browser_target_allowed",
+    "resolve_egress_addresses",
 ]

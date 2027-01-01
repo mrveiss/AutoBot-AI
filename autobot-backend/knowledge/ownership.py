@@ -14,15 +14,17 @@ Issue #688: User ownership model for chat-derived knowledge
 import asyncio
 import json
 from enum import Enum
-from typing import Dict, List, Set
+from typing import AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.scoping import Principal, ResourceDescriptor, ScopeLevel, is_visible
 from knowledge.acl_epoch import bump_acl_epoch
-from knowledge.utils import decode_id_list
+from knowledge.utils import compared_team_id, decode_id_list, lists_not_in_force
 
 logger = get_logger(__name__)
+
+_METADATA_BATCH = 500  # facts whose stored metadata is read in one round trip
 
 
 class AccessLevel(str, Enum):
@@ -98,13 +100,11 @@ class KnowledgeOwnership:
         if organization_id:
             await asyncio.to_thread(self.redis_client.sadd, f"org:kb:facts:{organization_id}", fact_id)
 
-        # Add to group indexes
-        if visibility == VisibilityLevel.GROUP and group_ids:
+        # Each list is indexed only where it is in force (#24137)
+        if visibility in (VisibilityLevel.SHARED, VisibilityLevel.GROUP):
             for group_id in group_ids:
                 await asyncio.to_thread(self.redis_client.sadd, f"group:kb:facts:{group_id}", fact_id)
-
-        # Add to shared users' indexes
-        if visibility == VisibilityLevel.SHARED and shared_with:
+        if visibility == VisibilityLevel.SHARED:
             for user_id in shared_with:
                 await asyncio.to_thread(self.redis_client.sadd, f"user:kb:shared:{user_id}", fact_id)
 
@@ -187,15 +187,10 @@ class KnowledgeOwnership:
         user_group_ids: List[str],
         is_authenticated: bool,
     ) -> bool:
-        """Helper for check_access. Ref: #1088.
+        """Helper for check_access (#1088): owner, visibility, org, group and share grants.
 
-        Evaluates owner, visibility, org, group, and share grants.
-
-        #11290: thin adapter over the canonical
-        ``autobot_shared.scoping.is_visible`` primitive — owner, system/public
-        (authenticated), org, and group rules delegate to the shared rule; the
-        explicit ``shared_with`` list is modeled as this subsystem's grant
-        lookup.
+        #11290: a thin adapter over ``autobot_shared.scoping.is_visible``. The knowledge rule lives here:
+        ``shared`` reaches the listed people and teams, ``group`` the listed teams (#24137).
         """
         principal = Principal(
             user_id=user_id,
@@ -213,7 +208,9 @@ class KnowledgeOwnership:
             scope=scope,
             group_ids=frozenset(fact_group_ids),
         )
-        return is_visible(principal, resource, lambda: scope is ScopeLevel.SHARED and user_id in shared_with)
+        same_org = resource.company_id in (None, principal.company_id)  # a stored team of another one gives nothing
+        listed = user_id in shared_with or (same_org and bool(resource.group_ids & principal.group_ids))
+        return is_visible(principal, resource, lambda: scope is ScopeLevel.SHARED and listed)
 
     async def check_access(
         self,
@@ -270,11 +267,7 @@ class KnowledgeOwnership:
         )
 
     async def _share_with_users(self, fact_id: str, user_ids: List[str], shared_with: set) -> List[str]:
-        """Helper for share_fact. Ref: #1088.
-
-        Adds user_ids to the shared set and updates Redis indexes.
-        Returns list of newly added user IDs.
-        """
+        """Helper for share_fact (#1088): add and index *user_ids*; returns the newly added."""
         new_users = []
         for user_id in user_ids:
             if user_id not in shared_with:
@@ -284,11 +277,7 @@ class KnowledgeOwnership:
         return new_users
 
     async def _share_with_groups(self, fact_id: str, group_ids: List[str], fact_group_ids: set) -> List[str]:
-        """Helper for share_fact. Ref: #1088.
-
-        Adds group_ids to the group set and updates Redis indexes.
-        Returns list of newly added group IDs.
-        """
+        """Helper for share_fact (#1088): add and index *group_ids*; returns the newly added."""
         new_groups = []
         for group_id in group_ids:
             if group_id not in fact_group_ids:
@@ -307,6 +296,7 @@ class KnowledgeOwnership:
         """Share a fact with additional users and/or groups.
 
         Issue #679: Extended to support group sharing.
+        ``group`` is read by the listed teams; ``shared`` by the listed people and teams (#24137).
 
         Args:
             fact_id: Fact ID to share
@@ -323,6 +313,7 @@ class KnowledgeOwnership:
         if fact_metadata is None:
             fact_metadata = {}
 
+        await self.drop_lists_not_in_force(fact_id, fact_metadata)  # a share never brings an old name back
         shared_with = set(decode_id_list(fact_metadata.get("shared_with")))  # #16662: may be comma-joined
         fact_group_ids = set(decode_id_list(fact_metadata.get("group_ids")))
 
@@ -333,11 +324,12 @@ class KnowledgeOwnership:
         fact_metadata["shared_with"] = list(shared_with)
         fact_metadata["group_ids"] = list(fact_group_ids)
 
-        # Set appropriate visibility
-        if group_ids and not user_ids:
-            fact_metadata["visibility"] = VisibilityLevel.GROUP
-        elif fact_metadata.get("visibility") == VisibilityLevel.PRIVATE:
+        # #24137: naming a person gives shared, only teams keeps a private fact to them; wider ones stay
+        current = fact_metadata.get("visibility", VisibilityLevel.PRIVATE)
+        if user_ids and current in (VisibilityLevel.PRIVATE, VisibilityLevel.GROUP):
             fact_metadata["visibility"] = VisibilityLevel.SHARED
+        elif group_ids and current == VisibilityLevel.PRIVATE:
+            fact_metadata["visibility"] = VisibilityLevel.GROUP
 
         logger.info(
             "Shared fact %s with %d new users and %d new groups (total: %d users, %d groups)",
@@ -351,11 +343,7 @@ class KnowledgeOwnership:
         return fact_metadata
 
     async def _unshare_from_users(self, fact_id: str, user_ids: List[str], shared_with: set) -> List[str]:
-        """Helper for unshare_fact. Ref: #1088.
-
-        Removes user_ids from the shared set and updates Redis indexes.
-        Returns list of removed user IDs.
-        """
+        """Helper for unshare_fact (#1088): remove and unindex *user_ids*; returns the removed."""
         removed_users = []
         for user_id in user_ids:
             if user_id in shared_with:
@@ -365,18 +353,24 @@ class KnowledgeOwnership:
         return removed_users
 
     async def _unshare_from_groups(self, fact_id: str, group_ids: List[str], fact_group_ids: set) -> List[str]:
-        """Helper for unshare_fact. Ref: #1088.
-
-        Removes group_ids from the group set and updates Redis indexes.
-        Returns list of removed group IDs.
-        """
-        removed_groups = []
-        for group_id in group_ids:
-            if group_id in fact_group_ids:
-                fact_group_ids.remove(group_id)
-                removed_groups.append(group_id)
-                await asyncio.to_thread(self.redis_client.srem, f"group:kb:facts:{group_id}", fact_id)
+        """Helper for unshare_fact (#1088): remove and unindex *group_ids*, however spelled; returns the removed."""
+        named = {compared_team_id(group_id) for group_id in group_ids}
+        removed_groups = [group_id for group_id in fact_group_ids if compared_team_id(group_id) in named]
+        for group_id in removed_groups:
+            fact_group_ids.remove(group_id)
+            await asyncio.to_thread(self.redis_client.srem, f"group:kb:facts:{group_id}", fact_id)
         return removed_groups
+
+    async def drop_lists_not_in_force(self, fact_id: str, fact_metadata: Dict) -> None:
+        """Remove the stored lists the visibility does not put in force, and their index entries (#24137)."""
+        ignored = lists_not_in_force(fact_metadata.get("visibility"))
+        people = set(decode_id_list(fact_metadata.get("shared_with")))
+        teams = set(decode_id_list(fact_metadata.get("group_ids")))
+        if "shared_with" in ignored:
+            await self._unshare_from_users(fact_id, list(people), people)
+        if "group_ids" in ignored:
+            await self._unshare_from_groups(fact_id, list(teams), teams)
+        fact_metadata["shared_with"], fact_metadata["group_ids"] = list(people), list(teams)
 
     async def unshare_fact(
         self,
@@ -414,8 +408,9 @@ class KnowledgeOwnership:
         fact_metadata["group_ids"] = list(fact_group_ids)
         await asyncio.to_thread(bump_acl_epoch, self.redis_client)  # #16664: orphan cached RAG results
 
-        # Adjust visibility if needed
-        if not shared_with and not fact_group_ids:
+        # Private again only when nobody in force is left (#24137)
+        people = shared_with if fact_metadata.get("visibility") == VisibilityLevel.SHARED else set()
+        if not people and not fact_group_ids:
             if fact_metadata.get("visibility") in (
                 VisibilityLevel.SHARED,
                 VisibilityLevel.GROUP,
@@ -595,112 +590,67 @@ class KnowledgeOwnership:
 
         return fact_ids
 
+    async def _stored_metadata(self, fact_ids: List[str]) -> AsyncIterator[tuple[str, Dict]]:
+        """Each fact's id and stored metadata, in the order given, read in batches; a missing record is left out.
+
+        Metadata that is not a JSON object reads as ``{}``: no owner and private, so it grants nobody access.
+        """
+        for start in range(0, len(fact_ids), _METADATA_BATCH):
+            batch = fact_ids[start : start + _METADATA_BATCH]
+            pipeline = self.redis_client.pipeline(transaction=False)
+            for fact_id in batch:
+                pipeline.hget(f"fact:{fact_id}", "metadata")
+            for fact_id, raw in zip(batch, await asyncio.to_thread(pipeline.execute), strict=True):
+                if raw is None:
+                    continue
+                try:
+                    metadata = json.loads(decode_redis_value(raw))
+                except (ValueError, RecursionError):  # one unreadable record must not fail the whole list
+                    metadata = {}
+                yield fact_id, metadata if isinstance(metadata, dict) else {}
+
     async def filter_accessible_facts(
         self,
         fact_ids: List[str],
         user_id: str,
-        redis_client,
         user_org_id: str | None = None,
         user_group_ids: List[str] | None = None,
-    ) -> Set[str]:
-        """Filter list of facts to only those accessible by user.
+    ) -> List[str]:
+        """The facts of *fact_ids* the user may read, in the same order (#679, #16654).
 
-        Issue #679: Extended with hierarchical access control.
-
-        Args:
-            fact_ids: List of fact IDs to filter
-            user_id: User ID requesting access
-            redis_client: Redis client for fact metadata lookup
-            user_org_id: User's organization ID
-            user_group_ids: List of group IDs user belongs to
-
-        Returns:
-            Set of accessible fact IDs
+        An index says where a fact is filed, not who may read it: ``check_access`` decides on the stored record.
         """
-        accessible = set()
+        return [
+            fact_id
+            async for fact_id, metadata in self._stored_metadata(fact_ids)
+            if await self.check_access(fact_id, user_id, metadata, user_org_id, user_group_ids)
+        ]
 
-        # Batch fetch all fact metadata
-        pipeline = redis_client.pipeline()
-        for fact_id in fact_ids:
-            pipeline.hgetall(f"fact:{fact_id}")
-        facts_data = await asyncio.to_thread(pipeline.execute)
+    async def filter_stored_facts(self, fact_ids: List[str], visibility: VisibilityLevel | None = None) -> List[str]:
+        """The facts of *fact_ids* that have a record, with *visibility* if given, in order; no access decision."""
+        return [f async for f, meta in self._stored_metadata(fact_ids) if visibility in (None, meta.get("visibility"))]
 
-        for fact_id, fact_data in zip(fact_ids, facts_data):
-            if not fact_data:
-                continue
-
-            # Decode and parse metadata
-            metadata_str = fact_data.get(b"metadata") or fact_data.get("metadata")
-            if metadata_str:
-                try:
-                    metadata_str = decode_redis_value(metadata_str)
-                    metadata = json.loads(metadata_str)
-
-                    if await self.check_access(fact_id, user_id, metadata, user_org_id, user_group_ids):
-                        accessible.add(fact_id)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    # If metadata is malformed, skip this fact
-                    continue
-
-        return accessible
+    async def get_indexed_facts(
+        self, user_id: str, user_org_id: str | None = None, user_group_ids: List[str] | None = None
+    ) -> List[str]:
+        """Sorted ids filed under the user, the user's organization and groups, and the system; not access-checked."""
+        found = {
+            *await self.get_user_facts(user_id),
+            *await self.get_shared_facts(user_id),
+            *await self.get_system_facts(),
+        }
+        if user_org_id:
+            found.update(await self.get_organization_facts(user_org_id))
+        for group_id in user_group_ids or []:
+            found.update(await self.get_group_facts(group_id))
+        return sorted(found)
 
     async def get_all_accessible_facts(
-        self,
-        user_id: str,
-        user_org_id: str | None = None,
-        user_group_ids: List[str] | None = None,
-        limit: int | None = None,
-        offset: int = 0,
+        self, user_id: str, user_org_id: str | None = None, user_group_ids: List[str] | None = None
     ) -> List[str]:
-        """Get all facts accessible to a user across all scopes.
-
-        Issue #679: Aggregates facts from all accessible scopes.
-
-        Args:
-            user_id: User ID
-            user_org_id: User's organization ID
-            user_group_ids: List of group IDs user belongs to
-            limit: Optional limit on results
-            offset: Pagination offset
-
-        Returns:
-            List of fact IDs accessible to the user
-        """
-        user_group_ids = user_group_ids or []
-        all_fact_ids = set()
-
-        # Get user's own facts
-        own_facts = await self.get_user_facts(user_id)
-        all_fact_ids.update(own_facts)
-
-        # Get facts shared with user
-        shared_facts = await self.get_shared_facts(user_id)
-        all_fact_ids.update(shared_facts)
-
-        # Get system facts
-        system_facts = await self.get_system_facts()
-        all_fact_ids.update(system_facts)
-
-        # Get organization facts
-        if user_org_id:
-            org_facts = await self.get_organization_facts(user_org_id)
-            all_fact_ids.update(org_facts)
-
-        # Get group facts
-        for group_id in user_group_ids:
-            group_facts = await self.get_group_facts(group_id)
-            all_fact_ids.update(group_facts)
-
-        # Convert to sorted list
-        fact_ids = sorted(all_fact_ids)
-
-        # Apply pagination
-        if offset > 0:
-            fact_ids = fact_ids[offset:]
-        if limit is not None:
-            fact_ids = fact_ids[:limit]
-
-        return fact_ids
+        """Sorted ids of the facts the user may read across all scopes, each one checked (#679, #16654)."""
+        indexed = await self.get_indexed_facts(user_id, user_org_id, user_group_ids)
+        return await self.filter_accessible_facts(indexed, user_id, user_org_id, user_group_ids)
 
     async def cleanup_ownership_indexes(self, fact_id: str, fact_metadata: Dict):
         """Clean up Redis indexes when a fact is deleted.

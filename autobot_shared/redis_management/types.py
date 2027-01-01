@@ -26,7 +26,7 @@ import os
 from enum import Enum
 from typing import Dict
 
-from autobot_shared.redis_management.database_overrides import apply_overrides, override_source
+from autobot_shared.redis_management.database_overrides import apply_overrides, declared_number, override_source
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,23 @@ def resolve_databases_yaml() -> str | None:
     return None
 
 
+def _usable_numbers(databases: Dict[str, dict]) -> Dict[str, int]:
+    """The declared numbers a Redis server has. A database with any other number is logged at ERROR and
+    left out, so ``database_number()`` refuses it by name; the others keep their numbers (#19751)."""
+    numbers: Dict[str, int] = {}
+    for name, cfg in databases.items():
+        if not isinstance(cfg, dict):
+            logger.error("redis-databases.yaml: %r declares no settings; this database is not available", name)
+            continue
+        if "db" not in cfg:
+            continue
+        try:
+            numbers[name] = declared_number(name, cfg["db"])
+        except ValueError as exc:
+            logger.error("%s; this database is not available", exc)
+    return numbers
+
+
 def load_database_mapping_from_yaml() -> Dict[str, int] | None:
     """Load database name→number mapping from redis-databases.yaml.
 
@@ -117,8 +134,7 @@ def load_database_mapping_from_yaml() -> Dict[str, int] | None:
         with open(yaml_path, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
 
-        databases = data.get("redis_databases", {})
-        return {name: cfg["db"] for name, cfg in databases.items() if "db" in cfg}
+        return _usable_numbers(data.get("redis_databases", {}))
     except Exception as e:
         logger.warning("Failed to load redis-databases.yaml: %s", e)
         return None
@@ -142,6 +158,7 @@ _FALLBACK_MAPPING: Dict[str, int] = {
     "temp": 9,
     "audit": 10,
     "analytics": 11,
+    "mcp_tracker": 12,
     "testing": 13,
     "celery_broker": 14,
     "celery_results": 15,
@@ -207,6 +224,7 @@ class RedisDatabase(Enum):
     TEMP = _FALLBACK_MAPPING["temp"]
     AUDIT = _FALLBACK_MAPPING["audit"]
     ANALYTICS = _FALLBACK_MAPPING["analytics"]
+    MCP_TRACKER = _FALLBACK_MAPPING["mcp_tracker"]
     TESTING = _FALLBACK_MAPPING["testing"]
     CELERY_BROKER = _FALLBACK_MAPPING["celery_broker"]
     CELERY_RESULTS = _FALLBACK_MAPPING["celery_results"]

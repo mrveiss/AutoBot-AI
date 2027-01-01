@@ -12,7 +12,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi, type NPUWorker } from '@/composables/useAutobotApi'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
-import { BaseAlert, BaseModal, PollingPausedAlert, createLogger, httpErrorText } from '@autobot/ui'
+import { BaseAlert, BaseModal, PollingPausedAlert, createLogger, httpErrorText, ownValue } from '@autobot/ui'
 import NPUAssignedWorkersPanel from './NPUAssignedWorkersPanel.vue'
 
 const logger = createLogger('NPUWorkersSettings')
@@ -142,7 +142,7 @@ function openEditModal(worker: NPUWorker): void {
   workerForm.name = worker.definition.name
   workerForm.ip_address = url.hostname
   // URL elides a scheme's default port, so an empty port means that default, not the form's 8081.
-  workerForm.port = Number(url.port) || DEFAULT_PORTS[url.protocol] || workerForm.port
+  workerForm.port = Number(url.port) || ownValue(DEFAULT_PORTS, url.protocol, workerForm.port)
   workerForm.platform = worker.definition.platform
   workerForm.enabled = worker.definition.enabled
   workerForm.priority = worker.definition.priority
@@ -251,9 +251,9 @@ function getStatusColor(status: string): string {
   switch (status) {
     case 'online': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
     case 'busy': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
-    case 'offline': return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    case 'offline': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -481,13 +481,13 @@ onMounted(() => {
                   <span
                     v-for="cap in worker.capabilities?.slice(0, 3)"
                     :key="cap"
-                    class="px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                    class="px-2 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                   >
                     {{ cap }}
                   </span>
                   <span
                     v-if="(worker.capabilities?.length || 0) > 3"
-                    class="px-2 py-0.5 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm text-xs"
+                    class="px-2 py-0.5 bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm text-xs"
                   >
                     +{{ (worker.capabilities?.length || 0) - 3 }}
                   </span>

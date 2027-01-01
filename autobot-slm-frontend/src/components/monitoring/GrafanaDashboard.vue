@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { BaseSpinner } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
@@ -7,24 +6,21 @@ import { BaseSpinner } from '@autobot/ui'
 /**
  * GrafanaDashboard.vue - Grafana Dashboard Embedding Component for SLM Admin
  *
- * Embeds Grafana dashboards via iframe for detailed metric visualization.
+ * Embeds one Grafana dashboard, named by the uid Grafana gave it, in the console's own light or
+ * dark scheme (#22158). Which dashboards exist is useGrafanaDashboards' question.
  */
 
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { getGrafanaUrl } from '@/config/ssot-config'
-
-type DashboardType =
-  | 'overview'
-  | 'system'
-  | 'performance'
-  | 'nodes'
-  | 'redis'
-  | 'api-health'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { BaseAlert, BaseButton, BaseSpinner, colorSchemeFor } from '@autobot/ui'
+import { GRAFANA_HEIGHT_PX, GRAFANA_REFRESH, GRAFANA_TIMEOUT_MS, GRAFANA_TIME_RANGE } from '@/constants/monitoring'
+import { grafanaDashboardUrl } from '@/composables/useGrafanaDashboards'
+import { useSlmTheme } from '@/composables/useSlmTheme'
 
 interface Props {
-  dashboard: DashboardType
+  uid: string
+  title: string
   timeRange?: string
-  theme?: 'light' | 'dark'
   refresh?: string
   width?: string | number
   height?: string | number
@@ -32,11 +28,10 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  timeRange: 'now-1h',
-  theme: 'light',
-  refresh: '5s',
+  timeRange: GRAFANA_TIME_RANGE,
+  refresh: GRAFANA_REFRESH,
   width: '100%',
-  height: 600,
+  height: GRAFANA_HEIGHT_PX,
   showControls: true,
 })
 
@@ -47,97 +42,91 @@ const emit = defineEmits<{
   (e: 'refreshChange', interval: string): void
 }>()
 
-// Dashboard ID mappings
-const dashboardIds: Record<DashboardType, string> = {
-  overview: 'autobot-overview',
-  system: 'autobot-system',
-  performance: 'autobot-performance',
-  nodes: 'autobot-multi-machine',
-  redis: 'autobot-redis',
-  'api-health': 'autobot-api-health',
-}
+const NS = 'monitoring.grafanaDashboard'
+const { t } = useI18n()
+const { theme } = useSlmTheme()
 
-const dashboardTitles: Record<DashboardType, string> = {
-  overview: 'AutoBot Overview',
-  system: 'System Metrics',
-  performance: 'GPU/NPU Performance',
-  nodes: 'Node Metrics',
-  redis: 'Redis Performance',
-  'api-health': 'API Health',
-}
-
-// State
-const iframe = ref<HTMLIFrameElement | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const isFullscreen = ref(false)
 const selectedTimeRange = ref(props.timeRange)
 const selectedRefresh = ref(props.refresh)
-const loadTimeout = ref<ReturnType<typeof setTimeout> | null>(null)
+/** Counts the retries: a new key mounts a new iframe, which asks Grafana again. */
+const attempt = ref(0)
+let loadTimer: ReturnType<typeof setTimeout> | undefined
 
-// Computed properties
-const dashboardTitle = computed(() => dashboardTitles[props.dashboard])
+interface Choice { value: string; label: string }
 
-const dashboardUrl = computed(() => {
-  const baseUrl = getGrafanaUrl()
-  const dashboardId = dashboardIds[props.dashboard]
-  const params = new URLSearchParams({
-    orgId: '1',
-    theme: props.theme,
-    kiosk: 'tv',
-    from: selectedTimeRange.value,
-    to: 'now',
-    refresh: selectedRefresh.value,
-  })
-  return `${baseUrl}/d/${dashboardId}?${params}`
-})
-
-const iframeStyle = computed(() => ({
-  width: typeof props.width === 'number' ? `${props.width}px` : props.width,
-  height: typeof props.height === 'number' ? `${props.height}px` : props.height,
-}))
-
-// Methods
-function onIframeLoad() {
-  loading.value = false
-  error.value = null
-  if (loadTimeout.value) {
-    clearTimeout(loadTimeout.value)
-    loadTimeout.value = null
-  }
-  emit('load')
+/** The choices, with the configured one among them: it stays there after another is picked. */
+function withConfigured(choices: Choice[], configured: string): Choice[] {
+  if (choices.some((choice) => choice.value === configured)) return choices
+  return [{ value: configured, label: configured }, ...choices]
 }
 
-function onIframeError() {
+const timeRanges = computed(() => withConfigured([
+  { value: 'now-15m', label: t(`${NS}.last15Minutes`) },
+  { value: 'now-1h', label: t(`${NS}.last1Hour`) },
+  { value: 'now-6h', label: t(`${NS}.last6Hours`) },
+  { value: 'now-1d', label: t(`${NS}.last24Hours`) },
+  { value: 'now-7d', label: t(`${NS}.last7Days`) },
+], props.timeRange))
+
+const refreshRates = computed(() => withConfigured([
+  { value: '5s', label: t(`${NS}.refresh5s`) },
+  { value: '10s', label: t(`${NS}.refresh10s`) },
+  { value: '30s', label: t(`${NS}.refresh30s`) },
+  { value: '1m', label: t(`${NS}.refresh1m`) },
+  { value: 'off', label: t(`${NS}.refreshOff`) },
+], props.refresh))
+
+const dashboardUrl = computed(() => grafanaDashboardUrl(props.uid, {
+  theme: colorSchemeFor(theme.value),
+  kiosk: 'tv',
+  from: selectedTimeRange.value,
+  to: 'now',
+  refresh: selectedRefresh.value,
+}))
+
+const frameHeight = computed(() => {
+  if (isFullscreen.value) return 'calc(100vh - 50px)'
+  return typeof props.height === 'number' ? `${props.height}px` : props.height
+})
+const iframeStyle = computed(() => ({
+  width: typeof props.width === 'number' ? `${props.width}px` : props.width,
+  height: frameHeight.value,
+}))
+
+const fullscreenLabel = computed(() => t(isFullscreen.value ? `${NS}.exitFullscreen` : `${NS}.enterFullscreen`))
+
+function settle(message: string | null) {
+  clearTimeout(loadTimer)
   loading.value = false
-  error.value = 'Failed to load Grafana dashboard. Please check if Grafana is running.'
-  emit('error', error.value)
+  error.value = message
+}
+
+function fail(message: string) {
+  settle(message)
+  emit('error', message)
+}
+
+/** A page that comes after all is shown, but its attempt was already reported as failed. */
+function onIframeLoad() {
+  const late = error.value !== null
+  settle(null)
+  if (!late) emit('load')
+}
+
+/** A dashboard starts to load: show that, and say so when Grafana takes too long. */
+function begin() {
+  clearTimeout(loadTimer)
+  loading.value = true
+  error.value = null
+  loadTimer = setTimeout(() => fail(t(`${NS}.tooSlow`)), GRAFANA_TIMEOUT_MS)
 }
 
 function retry() {
-  loading.value = true
-  error.value = null
-  if (iframe.value) {
-    const currentSrc = iframe.value.src
-    iframe.value.src = ''
-    setTimeout(() => {
-      if (iframe.value) {
-        iframe.value.src = currentSrc
-      }
-    }, 100)
-  }
-}
-
-function updateTimeRange() {
-  emit('timeRangeChange', selectedTimeRange.value)
-}
-
-function updateRefresh() {
-  emit('refreshChange', selectedRefresh.value)
-}
-
-function toggleFullscreen() {
-  isFullscreen.value = !isFullscreen.value
+  attempt.value++
+  begin()
 }
 
 watch(() => props.timeRange, (newRange) => {
@@ -148,85 +137,68 @@ watch(() => props.refresh, (newRefresh) => {
   selectedRefresh.value = newRefresh
 })
 
-onMounted(() => {
-  loadTimeout.value = setTimeout(() => {
-    if (loading.value) {
-      loading.value = false
-      error.value = 'Grafana dashboard is taking too long to load. It may be unavailable.'
-      emit('error', error.value)
-    }
-  }, 15000)
-})
+// Another dashboard, range, rate or theme is a new page in the iframe.
+watch(dashboardUrl, begin, { immediate: true })
 
-onUnmounted(() => {
-  if (loadTimeout.value) {
-    clearTimeout(loadTimeout.value)
-  }
-})
+onUnmounted(() => clearTimeout(loadTimer))
 </script>
 
 <template>
   <div class="grafana-embed" :class="{ 'fullscreen': isFullscreen }">
-    <!-- Loading State -->
-    <div v-if="loading" class="loading-overlay">
+    <!-- The iframe is hidden while one of these shows, so they give the box its height. -->
+    <div v-if="loading" class="overlay" role="status" :style="{ minHeight: frameHeight }">
       <BaseSpinner size="md" />
-      <p class="text-sm text-autobot-text-secondary mt-2">{{ $t('monitoring.grafanaDashboard.loadingValue0', { value0: dashboardTitle }) }}</p>
+      <p class="text-sm text-autobot-text-secondary mt-2">{{ t(`${NS}.loadingValue0`, { value0: title }) }}</p>
     </div>
 
-    <!-- Error State -->
-    <div v-if="error" class="error-overlay">
-      <div class="text-4xl mb-4">⚠️</div>
-      <p class="text-autobot-text-secondary mb-4">{{ error }}</p>
-      <button @click="retry" class="btn btn-primary">
-        {{ $t('monitoring.grafanaDashboard.retry') }}
-      </button>
+    <div v-if="error" class="overlay" :style="{ minHeight: frameHeight }">
+      <BaseAlert variant="error" :message="error" />
+      <BaseButton class="mt-4" @click="retry">{{ t(`${NS}.retry`) }}</BaseButton>
     </div>
 
     <!-- Iframe -->
     <iframe
       v-show="!loading && !error"
-      ref="iframe"
+      :key="attempt"
       :src="dashboardUrl"
-      frameborder="0"
-      :width="width"
-      :height="height"
-      @load="onIframeLoad"
-      @error="onIframeError"
+      :title="title"
       :style="iframeStyle"
+      @load="onIframeLoad"
+      @error="fail(t(`${NS}.unreachable`))"
     />
 
-    <!-- Controls -->
-    <div class="controls" v-if="showControls && !loading && !error">
-      <select v-model="selectedTimeRange" @change="updateTimeRange" class="select-sm">
-        <option value="now-15m">{{ $t('monitoring.grafanaDashboard.last15Minutes') }}</option>
-        <option value="now-1h">{{ $t('monitoring.grafanaDashboard.last1Hour') }}</option>
-        <option value="now-6h">{{ $t('monitoring.grafanaDashboard.last6Hours') }}</option>
-        <option value="now-1d">{{ $t('monitoring.grafanaDashboard.last24Hours') }}</option>
-        <option value="now-7d">{{ $t('monitoring.grafanaDashboard.last7Days') }}</option>
-      </select>
-
-      <select v-model="selectedRefresh" @change="updateRefresh" class="select-sm">
-        <option value="5s">{{ $t('monitoring.grafanaDashboard.refresh5s') }}</option>
-        <option value="10s">{{ $t('monitoring.grafanaDashboard.refresh10s') }}</option>
-        <option value="30s">{{ $t('monitoring.grafanaDashboard.refresh30s') }}</option>
-        <option value="1m">{{ $t('monitoring.grafanaDashboard.refresh1m') }}</option>
-        <option value="off">{{ $t('monitoring.grafanaDashboard.refreshOff') }}</option>
-      </select>
-
-      <button
-        @click="toggleFullscreen"
-        class="btn-icon"
-        :title="isFullscreen ? 'Exit fullscreen' : 'Fullscreen'"
-        :aria-label="isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'"
+    <!-- They stay while it loads or fails: a choice keeps its focus, and fullscreen can always be left. -->
+    <div v-if="showControls" class="controls">
+      <select
+        v-model="selectedTimeRange" class="select-sm" :aria-label="t(`${NS}.timeRange`)"
+        @change="emit('timeRangeChange', selectedTimeRange)"
       >
-        {{ isFullscreen ? '⬇️' : '⬆️' }}
-      </button>
+        <option v-for="range in timeRanges" :key="range.value" :value="range.value">{{ range.label }}</option>
+      </select>
+
+      <select
+        v-model="selectedRefresh" class="select-sm" :aria-label="t(`${NS}.refreshRate`)"
+        @change="emit('refreshChange', selectedRefresh)"
+      >
+        <option v-for="rate in refreshRates" :key="rate.value" :value="rate.value">{{ rate.label }}</option>
+      </select>
+
+      <BaseButton
+        class="ms-auto" variant="secondary" size="sm" :title="fullscreenLabel" :aria-label="fullscreenLabel"
+        @click="isFullscreen = !isFullscreen"
+      >
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            :d="isFullscreen ? 'M6 18L18 6M6 6l12 12' : 'M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4'"
+          />
+        </svg>
+      </BaseButton>
     </div>
   </div>
 </template>
 
 <style scoped>
-@reference "../../assets/styles/main.css";
 .grafana-embed {
   position: relative;
   width: 100%;
@@ -246,23 +218,13 @@ onUnmounted(() => {
   border-radius: 0;
 }
 
-.grafana-embed.fullscreen iframe {
-  height: calc(100vh - 50px) !important;
-}
-
-.loading-overlay,
-.error-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+.overlay {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  padding: var(--spacing-4);
   background: var(--surface2);
-  z-index: var(--z-10);
 }
 
 .controls {
@@ -279,37 +241,8 @@ onUnmounted(() => {
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-default);
-  font-size: 13px;
+  font-size: var(--text-sm);
   cursor: pointer;
-}
-
-.select-sm:focus {
-  outline: none;
-  border-color: var(--color-info);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
-}
-
-.btn-icon {
-  margin-left: auto;
-  padding: 6px var(--spacing-3);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-default);
-  cursor: pointer;
-  font-size: 14px;
-  transition: background 0.2s;
-}
-
-.btn-icon:hover {
-  background: var(--bg-tertiary);
-}
-
-.btn {
-  @apply px-4 py-2 rounded-lg font-medium transition-colors;
-}
-
-.btn-primary {
-  @apply bg-autobot-primary text-autobot-text-on-primary hover:bg-autobot-primary-hover;
 }
 
 iframe {

@@ -33,6 +33,7 @@ from autobot_shared.auth.device_capabilities import (
     capability_granted,
 )
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.time_utils import now_utc
 from user_management.models.base import Base
 
@@ -100,8 +101,8 @@ class MobileDevice(Base):
             from encryption_service import decrypt_data
 
             return decrypt_data(self._device_token_encrypted)
-        except Exception:
-            logger.exception("Failed to decrypt device token for device %s", self.id)
+        except Exception as exc:
+            logger.error("Failed to decrypt device token for device %s: %s", self.id, describe_failure(exc))
             raise
 
     @device_token.setter
@@ -111,6 +112,6 @@ class MobileDevice(Base):
             from encryption_service import encrypt_data
 
             self._device_token_encrypted = encrypt_data(plaintext_token)
-        except Exception:
-            logger.exception("Failed to encrypt device token for device %s", self.id)
+        except Exception as exc:
+            logger.error("Failed to encrypt device token for device %s: %s", self.id, describe_failure(exc))
             raise

@@ -14,9 +14,9 @@ from typing import Any, Dict, List, Literal
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from api.schemas_knowledge_audio import AudioIngestRequest  # noqa: F401 -- re-export (#23678)
-from api.schemas_knowledge_entry import EntryAccessChoice
+from api.schemas_knowledge_entry import AddFactsRequest  # noqa: F401 -- re-export (#24012)
 from api.schemas_knowledge_graph import GraphRequest, GraphStats  # noqa: F401  (GraphRequest re-export)
-from api.schemas_knowledge_share import ShareKnowledgeRequest  # noqa: F401 -- re-export (#18795)
+from api.schemas_knowledge_share import MAX_SHARE_IDS, ShareKnowledgeRequest, TeamId  # noqa: F401 -- re-export (#18795)
 from autobot_memory_graph.core import (
     ENTITY_TYPES,
     RELATION_TYPE_ALIASES,
@@ -379,13 +379,11 @@ class KnowledgeMultiSourceSearchResponse(BaseModel):
     documentation: List[Any]
     sources_searched: List[str]
     total_results: int
+    sources_failed: List[str] = []  # sources whose search failed (#22373)
 
 
 class KnowledgeMultiSourceStatsResponse(BaseModel):
-    """Response for GET /multi-source/stats.
-
-    Sections are populated dynamically — extra fields allowed.
-    """
+    """Response for GET /multi-source/stats; sections are dynamic, extra fields allowed."""
 
     model_config = {"extra": "allow"}
 
@@ -4179,26 +4177,6 @@ class QuerySuggestionResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class AddFactsRequest(EntryAccessChoice):
-    """Request model for adding text content to knowledge base."""
-
-    content: str = Field(..., min_length=1, max_length=100000, description="Text content")
-    title: str = Field(default="", max_length=500, description="Document title")
-    source: str = Field(default="Manual Entry", max_length=500, description="Content source")
-    category: str = Field(default=CategoryDefaults.GENERAL, max_length=100, description="Category")
-    tags: List[str] = Field(default_factory=list, description="Tags for the content")
-    board_id: str | None = Field(
-        default=None, max_length=100, description="Board ID to scope this fact. None means global board."
-    )
-
-    @field_validator("tags")
-    @classmethod
-    def validate_tags(cls, v):
-        if len(v) > 20:
-            raise ValueError("Maximum 20 tags allowed")
-        return [tag[:50] for tag in v]
-
-
 class AddUrlRequest(BaseModel):
     """Request model for adding URL content to knowledge base."""
 
@@ -4416,7 +4394,7 @@ class UpdatePermissionsRequest(BaseModel):
 
     visibility: VisibilityLevel = Field(description="New visibility level")
     organization_id: str | None = Field(default=None, description="Organization ID for org-level knowledge")
-    group_ids: List[str] | None = Field(default=None, description="Group IDs for group-level knowledge")
+    group_ids: List[TeamId] | None = Field(default=None, max_length=MAX_SHARE_IDS, description="Teams that may read it")
 
 
 class KnowledgeAccessResponse(BaseModel):
@@ -4512,7 +4490,7 @@ class OrganizationKnowledgeStats(BaseModel):
     total_size_bytes: int
     user_count: int
     team_count: int
-    top_contributors: List[Dict[str, str]]
+    top_contributors: List[Dict[str, str | int]]  # user_id and count
 
 
 class UpdateOrganizationPolicyRequest(BaseModel):

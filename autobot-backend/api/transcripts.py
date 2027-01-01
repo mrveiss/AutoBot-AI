@@ -32,10 +32,12 @@ from auth_middleware import authenticate_websocket, get_current_user
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.principal import resolve_principal_id
+from autobot_shared.principal import require_principal_id, resolve_principal_id
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.threshold_constants import CategoryDefaults
 from knowledge import get_knowledge_base
+from knowledge.upload_rejections import UploadRejection
+from knowledge.write_scope import server_source_type
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.chat_budget_gate import ChatBudgetExceeded
 from services.llm_fallback_chain import ProviderNotAllowed, only_external
@@ -244,7 +246,7 @@ async def analyze_transcript_ws(websocket: WebSocket, transcript_id: str):
             await websocket.close(code=1011)
 
 
-def _build_kb_metadata(request: TranscriptKBPushRequest, transcript_id: str, caller_id: str) -> dict:
+def _build_kb_metadata(request: TranscriptKBPushRequest, transcript_id: str) -> dict:
     """Build KB metadata; system fields last so clients cannot override them."""
     user_metadata = {}
     if request.speaker:
@@ -264,7 +266,6 @@ def _build_kb_metadata(request: TranscriptKBPushRequest, transcript_id: str, cal
         "transcript_id": transcript_id,
         "source": f"transcript:{transcript_id}",
         "verification_status": "unverified",
-        "user_id": caller_id,
     }
 
 
@@ -286,29 +287,24 @@ async def push_transcript_to_kb(
     """
     caller_id = resolve_user_id(user)
     await _load_recording(raw_request.app.state, transcript_id, caller_id)
+    require_principal_id(user)  # a 401 rather than "failed": the entry is stored as theirs (#24070)
+    from api.knowledge import _store_entry_of_caller
 
     try:
         kb = await get_knowledge_base()
-        result = await kb.add_document(
-            content=request.segment_text,
-            metadata=_build_kb_metadata(request, transcript_id, caller_id),
+        with server_source_type("transcript"):
+            ingested = await _store_entry_of_caller(
+                raw_request, kb, request.segment_text, _build_kb_metadata(request, transcript_id), user
+            )
+        return TranscriptKBPushResponse(
+            success=True,
+            doc_id=ingested["fact_id"],
+            message="Transcript segment added to Knowledge Base",
         )
 
-        if result.get("status") == "success":
-            # add_document returns the id under "fact_id" -- "doc_id" is a key it has
-            # never set, so the response advertised a document identifier that was
-            # always null and gave the caller nothing to find the segment by (#17022).
-            return TranscriptKBPushResponse(
-                success=True,
-                doc_id=result.get("fact_id"),
-                message="Transcript segment added to Knowledge Base",
-            )
+    except UploadRejection as refused:
         # Security: log the KB-internal reason; return only a generic message
-        logger.warning(
-            "KB push rejected for transcript %s: %s",
-            transcript_id,
-            result.get("message"),
-        )
+        logger.warning("KB push rejected for transcript %s: %s", transcript_id, refused.detail)
         return TranscriptKBPushResponse(
             success=False,
             message="Failed to add to Knowledge Base",

@@ -40,6 +40,7 @@ from autobot_shared.user_management.revocation_outcome import (
 )
 from autobot_shared.user_management.user_service_errors import (
     DuplicateUserError,
+    UserLimitError,
     UserNotFoundError,
 )
 from services.database import db_service
@@ -199,6 +200,11 @@ def _base_url(request: Request) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _is_true(value: object) -> bool:
+    """A flag as it was meant: some directories send the text "False"."""
+    return value.strip().lower() == "true" if isinstance(value, str) else bool(value)
+
+
 def _extract_scim_user_fields(body: dict) -> dict:
     """Parse a SCIM User body into UserService-compatible kwargs."""
     username = body.get("userName", "")
@@ -215,7 +221,7 @@ def _extract_scim_user_fields(body: dict) -> dict:
         "email": primary_email or f"{username}@scim.local",
         "display_name": display,
         "external_id": body.get("externalId", ""),
-        "active": body.get("active", True),
+        "active": _is_true(body.get("active", True)),
     }
 
 
@@ -296,8 +302,8 @@ async def scim_replace_user(user_id: str, request: Request, db: AsyncSession = D
     user_svc = UserService(db, context)
     await _refuse_before_changes(user_svc, user, not fields["active"])
     try:
+        await _apply_active_flag(user, fields["active"], user_svc)  # first, see _apply_patch_ops
         await user_svc.update_user(user.id, email=fields["email"], display_name=fields["display_name"])
-        await _apply_active_flag(user, fields["active"], user_svc)
     except LastPlatformAdminError as exc:  # a refusal that arose after the early check
         raise await _scim_last_admin_refusal(db, exc, late=True) from exc
     await _commit_scim(db)
@@ -323,42 +329,57 @@ async def scim_patch_user(user_id: str, request: Request, db: AsyncSession = Dep
     context = TenantContext(is_platform_admin=True)
     user_svc = UserService(db, context)
     ops = body.get("Operations", [])
-    await _refuse_before_changes(user_svc, user, any(_op_active(op) is False for op in ops))
+    await _refuse_before_changes(user_svc, user, _requested_active(ops) is False)
     try:
         await _apply_patch_ops(ops, user, user_svc)
-    except LastPlatformAdminError as exc:  # e.g. one operation reactivates the admin, a later one deactivates it
+    except LastPlatformAdminError as exc:  # a refusal that arose after the early check
         raise await _scim_last_admin_refusal(db, exc, late=True) from exc
     await _commit_scim(db)
     updated = await user_svc.get_user(user.id)
     return JSONResponse(content=_user_to_scim(updated, _base_url(request)))
 
 
+def _op_attributes(op: dict) -> dict:
+    """What a PATCH operation sets, by lower-case path; one without a path names its attributes in its value."""
+    value, path = op.get("value"), op.get("path")
+    if path:
+        return {path.lower(): value}
+    return {name.lower(): part for name, part in value.items()} if isinstance(value, dict) else {}
+
+
 def _op_active(op: dict) -> bool | None:
     """The ``active`` value a PATCH operation sets, or None when it does not touch ``active``."""
-    path = (op.get("path") or "").lower()
-    value = op.get("value")
-    if path == "active" or (not path and isinstance(value, dict) and "active" in value):
-        return bool(value if isinstance(value, bool) else (value or {}).get("active", True))
-    return None
+    attributes = _op_attributes(op)
+    if "active" not in attributes:
+        return None
+    value = attributes["active"]
+    if isinstance(value, dict) or (value is None and op.get("path")):  # no value means active
+        value = (value or {}).get("active", True)
+    return _is_true(value)
+
+
+def _requested_active(ops: list[dict]) -> bool | None:
+    """The ``active`` value a PATCH request ends with, or None when no operation sets it."""
+    return next((active for op in reversed(ops) if (active := _op_active(op)) is not None), None)
 
 
 async def _apply_patch_ops(ops: list[dict], user: User, user_svc: UserService) -> None:
-    """Apply SCIM PATCH Operations list (add/replace/remove)."""
-    for op in ops:
-        path = (op.get("path") or "").lower()
-        value = op.get("value")
-        active_val = _op_active(op)
-        if active_val is not None:
-            await _apply_active_flag(user, active_val, user_svc)
-        elif path in ("displayname", "name.formatted"):
+    """Apply SCIM PATCH Operations list (add/replace/remove), ``active`` first and once.
+
+    It locks the organization or the admins, and every change writes an audit row, whose chain lock has to be
+    the last one of the transaction (#24104).
+    """
+    active = _requested_active(ops)
+    if active is not None:
+        await _apply_active_flag(user, active, user_svc)
+    for path, value in (attribute for op in ops for attribute in _op_attributes(op).items()):
+        if path in ("displayname", "name.formatted"):
             await user_svc.update_user(user.id, display_name=str(value))
-        elif path == "emails" and isinstance(value, list) and value:
-            email = value[0].get("value", "")
-            if email:
-                try:
-                    await user_svc.update_user(user.id, email=email)
-                except DuplicateUserError:
-                    pass
+        elif path == "emails" and isinstance(value, list) and value and (email := value[0].get("value")):
+            try:
+                await user_svc.update_user(user.id, email=email)
+            except DuplicateUserError:
+                pass
 
 
 async def _apply_active_flag(user: User, active: bool, user_svc: UserService) -> None:
@@ -367,7 +388,11 @@ async def _apply_active_flag(user: User, active: bool, user_svc: UserService) ->
         await user_svc.deactivate_user(user.id)  # the last-admin guard already ran, see _refuse_before_changes
     else:
         # Also for an active user: a repeat of a reactivation whose epoch bump failed must queue it again (#20443).
-        await user_svc.activate_user(user.id)
+        try:
+            await user_svc.activate_user(user.id)
+        except UserLimitError as exc:  # #24104; nothing of the request is committed
+            code = exc.status_code
+            raise HTTPException(status_code=code, detail=scim_error(str(exc), None, code)) from exc
 
 
 @router.delete("/Users/{user_id}", dependencies=[Depends(_require_scim_bearer)], status_code=204)

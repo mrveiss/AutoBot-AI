@@ -157,3 +157,17 @@ class TestRunDevelopmentPipeline:
                         result = await _run_development_pipeline("capability", "bot", "semi_auto")
         mock_promote.assert_not_called()
         assert result["state"] == "pending_approval"
+
+    @pytest.mark.anyio
+    async def test_an_approval_that_cannot_be_stored_is_not_answered_as_queued(self):
+        fake_pkg = {"name": "new-skill", "skill_md": "", "skill_py": None, "manifest": {}, "gap_description": "cap"}
+        with patch("skills.generator.SkillGenerator") as MockGen:
+            MockGen.return_value.generate = AsyncMock(return_value=fake_pkg)
+            with patch(
+                "skills.builtin.autonomous_skill_development._save_draft",
+                new=AsyncMock(return_value="draft-id"),
+            ):
+                with patch("skills.db.skills_session_context", side_effect=OSError("disk full")):
+                    result = await _run_development_pipeline("capability", "bot", "semi_auto")
+        assert (result["success"], result["state"]) == (False, "approval_failed")
+        assert "approval_id" not in result and "queued" not in result["message"]

@@ -7,7 +7,7 @@
         <div class="status-card" :class="{ healthy: status?.status === 'operational' }">
           <div class="card-icon"><Icon name="heartbeat" /></div>
           <div class="card-info">
-            <span class="card-value">{{ status?.status || 'Unknown' }}</span>
+            <span class="card-value">{{ status?.status || $t('common.unknown') }}</span>
             <span class="card-label">{{ $t('workflow.orchestration.systemStatus') }}</span>
           </div>
         </div>
@@ -129,6 +129,7 @@ import { computed } from 'vue';
 import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress';
 import { useI18n } from 'vue-i18n';
 import type { OrchestrationStatus, StrategyInfo, ActiveWorkflow } from '@/composables/useWorkflowBuilder';
+import { ownValue } from '@autobot/ui';
 
 const { t } = useI18n();
 
@@ -169,7 +170,7 @@ function getStrategyIcon(strategy: string): IconName {
     collaborative: 'users',
     adaptive: 'random'
   };
-  return icons[strategy] || 'cog';
+  return ownValue(icons, strategy, 'cog');
 }
 </script>
 
@@ -185,14 +186,14 @@ function getStrategyIcon(strategy: string): IconName {
 .status-card { display: flex; align-items: center; gap: var(--spacing-3-5); padding: var(--spacing-4); background: var(--bg-secondary); border: 1px solid var(--border-default); border-radius: var(--radius-xl); }
 .status-card.healthy { border-color: var(--color-success); }
 .card-icon { width: 44px; height: 44px; border-radius: var(--radius-xl); background: var(--bg-tertiary); display: flex; align-items: center; justify-content: center; font-size: var(--text-lg); color: var(--text-secondary); }
-.status-card.healthy .card-icon { background: var(--color-success-bg); color: var(--color-success); }
+.status-card.healthy .card-icon { background: var(--color-success-bg); color: var(--ok-fg); }
 .card-value { display: block; font-size: var(--text-lg); font-weight: 600; color: var(--text-primary); text-transform: capitalize; }
 .card-label { font-size: var(--text-xs); color: var(--text-tertiary); }
 
 .capabilities-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); padding: var(--spacing-5); }
 .capabilities-list { display: flex; flex-wrap: wrap; gap: var(--spacing-3); }
 .capability-item { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-2) var(--spacing-3-5); background: var(--bg-tertiary); border-radius: var(--radius-2xl); font-size: var(--text-sm); color: var(--text-muted); }
-.capability-item.enabled { background: var(--color-success-bg); color: var(--color-success); }
+.capability-item.enabled { background: var(--color-success-bg); color: var(--ok-fg); }
 .capability-item .icon { width: var(--text-sm); height: var(--text-sm); }
 
 .strategies-panel { background: var(--bg-secondary); border-radius: var(--radius-xl); padding: var(--spacing-5); }
@@ -224,10 +225,10 @@ function getStrategyIcon(strategy: string): IconName {
 .detail-item .label { font-size: var(--text-xs); color: var(--text-tertiary); text-transform: uppercase; }
 .detail-item .value { font-size: var(--text-sm); font-weight: 500; color: var(--text-primary); }
 .status-badge { padding: var(--spacing-0-5) var(--spacing-2-5); border-radius: var(--radius-xl); font-size: var(--text-xs); }
-.status-badge.running { background: var(--color-success-bg); color: var(--color-success); }
-.status-badge.paused { background: var(--color-warning-bg); color: var(--color-warning); }
-.status-badge.completed { background: var(--color-info-bg); color: var(--color-info); }
-.status-badge.cancelled { background: var(--color-error-bg); color: var(--color-error); }
+.status-badge.running { background: var(--color-success-bg); color: var(--ok-fg); }
+.status-badge.paused { background: var(--color-warning-bg); color: var(--warn-fg); }
+.status-badge.completed { background: var(--color-info-bg); color: var(--info-fg); }
+.status-badge.cancelled { background: var(--color-error-bg); color: var(--alert-text); }
 
 .no-workflow { flex: 1; display: flex; align-items: center; justify-content: center; }
 .empty-viz { text-align: center; padding: var(--spacing-10); }

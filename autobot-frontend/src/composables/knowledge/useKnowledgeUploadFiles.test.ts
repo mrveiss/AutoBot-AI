@@ -6,16 +6,17 @@ import { useKnowledgeUploadFiles } from './useKnowledgeUploadFiles'
 import type { UploadFeedback } from './useKnowledgeUploadFeedback'
 
 const uploadInChunks = vi.fn()
+const addFileDocument = vi.fn()
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/models/controllers', () => ({
-  useKnowledgeController: () => ({ loadCategories: vi.fn(), loadAllDocuments: vi.fn(), addFileDocument: vi.fn() }),
+  useKnowledgeController: () => ({ loadCategories: vi.fn(), loadAllDocuments: vi.fn(), addFileDocument }),
 }))
 vi.mock('@/composables/knowledge/useKnowledgeUploadLimit', () => ({
   useKnowledgeUploadLimit: () => ({ maxMb: { value: 10 }, loadLimit: vi.fn(), exceedsLimit: () => false }),
 }))
 vi.mock('@/composables/knowledge/useChunkedUpload', () => ({
   useChunkedUpload: () => ({
-    uploadInChunks, cancelUpload: vi.fn(), loadLimits: vi.fn(), isMedia: () => true,
+    uploadInChunks, cancelUpload: vi.fn(), loadLimits: vi.fn(), isMedia: (name: string) => name.endsWith('.mp3'),
     maxBytesFor: () => null, uploadAccept: { value: '.mp3' },
   }),
 }))
@@ -31,21 +32,22 @@ const feedback = {
 } as unknown as UploadFeedback
 
 const talk = () => new File(['x'], 'talk.mp3')
+const notes = () => new File(['x'], 'notes.txt')
 const pick = (files: File[]) => ({ target: { files, value: '' } }) as unknown as Event
 
 describe('useKnowledgeUploadFiles and a file that was not simply added (#24026)', () => {
   const IN_PART = { status: 'partial', chunks_stored: 3, chunks_total: 9, reused_parts: 0 }
-  const STORED_IN_PART = 'knowledge.upload.storedInPart knowledge.upload.transcribeAgain'
+  const STORED_IN_PART = 'knowledge.upload.storedInPart knowledge.upload.uploadAgain'
   const isSummary = (key: string) => [`knowledge.upload.${key}`, expect.any(Function)]
 
   async function uploadedWith(...results: object[]) {
     vi.mocked(feedback.showSuccess).mockClear()
     vi.mocked(feedback.showNotice).mockClear()
-    uploadInChunks.mockReset()
-    for (const result of results) uploadInChunks.mockResolvedValueOnce({ result })
+    addFileDocument.mockReset() // a document sent in one request: only that is answered `partial`
+    for (const result of results) addFileDocument.mockResolvedValueOnce(result)
     const files = useKnowledgeUploadFiles(feedback, '.mp3')
     files.fileEntry.category = 'Talks'
-    files.onFileSelect(pick([talk()]))
+    files.onFileSelect(pick([notes()]))
     await files.uploadFiles()
     return files
   }
@@ -61,7 +63,7 @@ describe('useKnowledgeUploadFiles and a file that was not simply added (#24026)'
     expect(vi.mocked(feedback.showNotice).mock.lastCall).toEqual(isSummary('uploadSummaryInPart'))
 
     await files.uploadFiles()
-    expect(uploadInChunks).toHaveBeenCalledTimes(2)
+    expect(addFileDocument).toHaveBeenCalledTimes(2)
     expect(files.selectedFiles.value).toEqual([])
     expect(files.fileEntry.category).toBe('')
     expect(vi.mocked(feedback.showSuccess).mock.lastCall).toEqual(isSummary('uploadSummaryAll'))
@@ -69,7 +71,7 @@ describe('useKnowledgeUploadFiles and a file that was not simply added (#24026)'
 
   it('keeps what is known about a file when the next try fails', async () => {
     const files = await uploadedWith(IN_PART)
-    uploadInChunks.mockRejectedValueOnce(new Error('offline'))
+    addFileDocument.mockRejectedValueOnce(new Error('offline'))
     await files.uploadFiles()
     expect(rows(files)).toEqual([['failed', STORED_IN_PART]])
     expect(files.waitingCount.value).toBe(1)
@@ -89,7 +91,7 @@ describe('useKnowledgeUploadFiles and a file that was not simply added (#24026)'
 
   it('says so when a repeat stored nothing new', async () => {
     const files = await uploadedWith({ ...IN_PART, reused_parts: 3 })
-    expect(rows(files)).toEqual([['partial', 'knowledge.upload.nothingNewStored knowledge.upload.transcribeAgain']])
+    expect(rows(files)).toEqual([['partial', 'knowledge.upload.nothingNewStored knowledge.upload.uploadAgain']])
   })
 
   it('does not count a file that was there already as uploaded, and does not send it again', async () => {

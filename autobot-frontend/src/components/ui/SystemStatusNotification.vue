@@ -89,7 +89,7 @@
             </div>
             <div v-if="notificationData.statusDetails.consecutiveFailures" class="flex justify-between text-sm">
               <dt class="text-autobot-text-secondary">{{ t('ui.systemStatus.consecutiveFailures') }}</dt>
-              <dd class="text-autobot-pill-bad-fg font-medium">
+              <dd class="text-autobot-error font-medium">
                 {{ notificationData.statusDetails.consecutiveFailures }}
               </dd>
             </div>
@@ -121,7 +121,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 
 // Now using wrapper div to avoid fragment root issues
 
@@ -222,7 +222,7 @@ const TOAST_AUTO_HIDE: Record<string, number> = {
 }
 
 const setupAutoHide = () => {
-  const canonical = TOAST_AUTO_HIDE[notificationData.value.severity] ?? 4000
+  const canonical = ownValue(TOAST_AUTO_HIDE, notificationData.value.severity, 4000)
   const hideDelay = notificationData.value.autoHide > 0
     ? notificationData.value.autoHide
     : canonical
@@ -259,7 +259,7 @@ watch(() => notificationData.value.visible, (newValue) => {
 const STATE_TONE: Record<string, string> = {
   healthy: 'text-autobot-pill-ok-fg',
   degraded: 'text-autobot-pill-warn-fg',
-  critical: 'text-autobot-pill-bad-fg',
+  critical: 'text-autobot-error',
 }
 const knownState = (state: string): boolean => Object.hasOwn(STATE_TONE, state)
 const stateTone = (state: string): string => (knownState(state) ? STATE_TONE[state] : 'text-autobot-text-secondary')
@@ -268,10 +268,11 @@ const stateLabel = (state: string): string =>
 
 // Severity colours are the theme's status pill pairs (#16253): each text/background pair is
 // AA in every theme, which the plain state colours were not as text on a light card.
+// `text` stands on the plain card, where the bad pair's text would be white on white in two themes.
 // Spelled out in full: Tailwind generates only the class names it finds in source.
 const TONES = {
   error: {
-    text: 'text-autobot-pill-bad-fg',
+    text: 'text-autobot-error',
     header: 'bg-autobot-pill-bad-bg border-autobot-pill-bad-fg',
     hover: 'hover:text-autobot-pill-bad-fg',
     button: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg border border-autobot-pill-bad-fg hover:opacity-90 focus:ring-autobot-pill-bad-fg',
@@ -295,7 +296,7 @@ const TONES = {
     button: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg border border-autobot-pill-ok-fg hover:opacity-90 focus:ring-autobot-pill-ok-fg',
   },
 } as const
-const tone = (severity: string | undefined) => TONES[severity as keyof typeof TONES] ?? TONES.success
+const tone = (severity: string | undefined) => ownValue(TONES, severity as keyof typeof TONES, TONES.success)
 
 const formatTimestamp = createDateFormatter({ kind: 'time', intl: { hour: '2-digit', minute: '2-digit', second: '2-digit' } })
 

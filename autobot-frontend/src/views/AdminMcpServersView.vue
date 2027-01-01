@@ -11,8 +11,9 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseModal } from '@autobot/ui'
+import { BaseBadge, BaseModal, BaseTabs } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import McpClientTokensPanel from '@/components/admin/McpClientTokensPanel.vue'
 import {
   useMcpExternalServersApi,
   type McpServer,
@@ -24,6 +25,13 @@ const { t } = useI18n()
 const { list, create, update, remove } = useMcpExternalServersApi()
 
 const PLATFORM_ROLES = ['admin', 'superadmin', 'operator', 'analyst', 'editor', 'user', 'readonly'] as const
+
+/** Servers that AutoBot connects to, and the tokens with which clients connect to AutoBot (#22217). */
+const activeTab = ref('servers')
+const tabs = computed(() => [
+  { value: 'servers', label: t('admin.mcpServers.tabServers') },
+  { value: 'tokens', label: t('admin.mcpServers.tabTokens') },
+])
 
 const servers = ref<McpServer[]>([])
 const loading = ref(false)
@@ -193,7 +201,7 @@ onMounted(load)
         <h1 class="page-title">{{ t('admin.mcpServers.title') }}</h1>
         <p class="page-subtitle">{{ t('admin.mcpServers.subtitle') }}</p>
       </div>
-      <div class="page-actions">
+      <div v-if="activeTab === 'servers'" class="page-actions">
         <button class="btn-action-primary" @click="openCreate">
           <Icon name="plus-circle" />
           {{ t('admin.mcpServers.newServer') }}
@@ -205,70 +213,75 @@ onMounted(load)
       </div>
     </div>
 
-    <div class="admin-mcp-servers-body">
-      <div v-if="error" class="alert alert-error">
-        <Icon name="exclamation-circle" />
-        <span>{{ error }}</span>
-      </div>
+    <BaseTabs v-model="activeTab" class="admin-mcp-servers-body" :items="tabs" :label="t('admin.mcpServers.tabsLabel')">
+      <template #panel-servers>
+        <div v-if="error" class="alert alert-error">
+          <Icon name="exclamation-circle" />
+          <span>{{ error }}</span>
+        </div>
 
-      <div v-if="loading && servers.length === 0" class="empty-state">
-        <Icon name="sync-alt" :spin="true" class="empty-state-icon" />
-        <p class="empty-state-desc">{{ t('admin.mcpServers.loading') }}</p>
-      </div>
-      <div v-else-if="!loading && servers.length === 0" class="empty-state">
-        <Icon name="network-wired" class="empty-state-icon" />
-        <p class="empty-state-desc">{{ t('admin.mcpServers.empty') }}</p>
-      </div>
+        <div v-if="loading && servers.length === 0" class="empty-state">
+          <Icon name="sync-alt" :spin="true" class="empty-state-icon" />
+          <p class="empty-state-desc">{{ t('admin.mcpServers.loading') }}</p>
+        </div>
+        <div v-else-if="!loading && servers.length === 0" class="empty-state">
+          <Icon name="network-wired" class="empty-state-icon" />
+          <p class="empty-state-desc">{{ t('admin.mcpServers.empty') }}</p>
+        </div>
 
-      <div v-else class="data-table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>{{ t('admin.mcpServers.colName') }}</th>
-              <th>{{ t('admin.mcpServers.colTransport') }}</th>
-              <th>{{ t('admin.mcpServers.colTarget') }}</th>
-              <th>{{ t('admin.mcpServers.colCredential') }}</th>
-              <th>{{ t('admin.mcpServers.colRoles') }}</th>
-              <th>{{ t('admin.mcpServers.colStatus') }}</th>
-              <th>{{ t('admin.mcpServers.colActions') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="server in servers" :key="server.server_id">
-              <td>{{ server.name }}</td>
-              <td>
-                <BaseBadge variant="neutral" size="sm">{{ transportLabel(server.transport) }}</BaseBadge>
-              </td>
-              <td class="cell-mono">{{ server.command || server.url || '—' }}</td>
-              <td>
-                <BaseBadge :variant="server.has_credential ? 'success' : 'neutral'" size="sm">
-                  {{ server.has_credential ? t('admin.mcpServers.credentialSet') : t('admin.mcpServers.credentialNone') }}
-                </BaseBadge>
-              </td>
-              <td class="cell-muted">{{ server.allowed_roles.join(', ') }}</td>
-              <td>
-                <BaseBadge :variant="server.enabled ? 'success' : 'neutral'" size="sm">
-                  {{ server.enabled ? t('admin.mcpServers.statusEnabled') : t('admin.mcpServers.statusDisabled') }}
-                </BaseBadge>
-              </td>
-              <td class="cell-actions">
-                <button class="btn-icon-action" :title="t('common.edit')" @click="openEdit(server)">
-                  <Icon name="pencil-alt" />
-                </button>
-                <button
-                  class="btn-icon-action"
-                  style="color: var(--color-error)"
-                  :title="t('common.delete')"
-                  @click="confirmDelete(server)"
-                >
-                  <Icon name="trash-alt" />
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+        <div v-else class="data-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>{{ t('admin.mcpServers.colName') }}</th>
+                <th>{{ t('admin.mcpServers.colTransport') }}</th>
+                <th>{{ t('admin.mcpServers.colTarget') }}</th>
+                <th>{{ t('admin.mcpServers.colCredential') }}</th>
+                <th>{{ t('admin.mcpServers.colRoles') }}</th>
+                <th>{{ t('admin.mcpServers.colStatus') }}</th>
+                <th>{{ t('admin.mcpServers.colActions') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="server in servers" :key="server.server_id">
+                <td>{{ server.name }}</td>
+                <td>
+                  <BaseBadge variant="neutral" size="sm">{{ transportLabel(server.transport) }}</BaseBadge>
+                </td>
+                <td class="cell-mono">{{ server.command || server.url || '—' }}</td>
+                <td>
+                  <BaseBadge :variant="server.has_credential ? 'success' : 'neutral'" size="sm">
+                    {{ server.has_credential ? t('admin.mcpServers.credentialSet') : t('admin.mcpServers.credentialNone') }}
+                  </BaseBadge>
+                </td>
+                <td class="cell-muted">{{ server.allowed_roles.join(', ') }}</td>
+                <td>
+                  <BaseBadge :variant="server.enabled ? 'success' : 'neutral'" size="sm">
+                    {{ server.enabled ? t('admin.mcpServers.statusEnabled') : t('admin.mcpServers.statusDisabled') }}
+                  </BaseBadge>
+                </td>
+                <td class="cell-actions">
+                  <button class="btn-icon-action" :title="t('common.edit')" @click="openEdit(server)">
+                    <Icon name="pencil-alt" />
+                  </button>
+                  <button
+                    class="btn-icon-action"
+                    style="color: var(--alert-text)"
+                    :title="t('common.delete')"
+                    @click="confirmDelete(server)"
+                  >
+                    <Icon name="trash-alt" />
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+      <template #panel-tokens>
+        <McpClientTokensPanel />
+      </template>
+    </BaseTabs>
 
     <!-- Create / Edit Modal -->
     <BaseModal

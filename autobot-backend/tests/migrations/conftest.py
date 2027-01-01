@@ -39,7 +39,8 @@ _TRUTHY = frozenset({"1", "true", "yes"})
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_ROOT.parent
 
-pytestmark = pytest.mark.migration_gate
+# Each file carries its own `migration_gate` marker (a conftest's `pytestmark` marks nothing, #15888); the guard
+# repo_tests/migration_gate_filter_covers_what_its_tests_import_test.py checks that.
 
 #: Test files that import no first-party code beyond what this conftest already needs (the models, the
 #: migration chain, the root-key helpers): they exercise alembic up/down and the schema alone. They carry

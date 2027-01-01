@@ -186,6 +186,9 @@
       "deletedWithFactsRemoved": "Bate-papos {count} excluídos e fatos associados removidos",
       "deletedWithFactsPreserved": "Bate-papos {count} excluídos (fatos preservados na base de conhecimento)",
       "deletedSuccess": "Bate-papos {count} excluídos",
+      "filesKept": "O bate-papo não foi excluído porque alguns arquivos não puderam ser movidos. Se tentar novamente não ajudar, escolha outra pasta ou outra opção.",
+      "filesNotMoved": "Não movidos: {files}.",
+      "filesCopiedKept": "Copiados, mas o original permaneceu: {files}.",
       "deleteFailed": "Falha ao excluir alguns bate-papos",
       "sharedSuccess": "Bate-papo compartilhado com sucesso",
       "showFallbackChip": "Mostrar selo de reserva"
@@ -4026,8 +4029,6 @@
       "loading": "Carregando...",
       "noPending": "Nenhuma aprovação aguardando",
       "requestedBy": "Solicitado por: {id}",
-      "showPayload": "Mostrar payload",
-      "hidePayload": "Ocultar payload",
       "approve": "Aprovar",
       "reject": "Rejeitar",
       "requestChanges": "Solicitar alterações",
@@ -5730,5 +5731,24 @@
     "label": "Árvore de arquivos do sandbox",
     "empty": "O sandbox está vazio",
     "loading": "Carregando…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Este pedido mudou depois de o ter aberto. Leia-o novamente e depois decida.",
+      "read": "Li a nova versão",
+      "reload": "Recarregue a página antes de decidir. Esta página não tem a versão atual do pedido.",
+      "settled": "Este pedido já foi decidido ou retirado. A lista foi atualizada.",
+      "reviewInInbox": "Rever na caixa de entrada",
+      "fields": "Campos alterados: {fields}"
+    },
+    "details": {
+      "show": "Mostrar detalhes",
+      "hide": "Ocultar detalhes",
+      "openToApprove": "Abra os detalhes antes de aprovar.",
+      "label": "Detalhes do pedido"
+    },
+    "requester": {
+      "named": "{id} (identifica-se como: {name})"
+    }
   }
 }

@@ -34,7 +34,7 @@ async def _add(route, body, user=ALICE, **result) -> dict:
     """What *route* stores and answers for *body*, sent by *user*, and the person whose write it is."""
     stored = {}
 
-    async def add_document(_content, metadata):
+    async def add_document(_content, metadata, **_resume):  # a part-stored text is gone on with (#24013)
         caller = current_caller_write()
         stored.update(metadata=metadata, written_by=caller and caller.user_id)
         return {"status": "success", "fact_id": "f1", **result}
@@ -205,3 +205,13 @@ async def test_the_count_says_what_the_access_check_does(metadata) -> None:
 def test_the_count_is_split_by_category() -> None:
     facts = [{"metadata": {"category": "notes"}}, {"metadata": {"category": "notes"}}, {"metadata": None}]
     assert private_to_nobody(facts) == {"total": 3, "by_category": {"notes": 2, "-": 1}}
+
+
+@pytest.mark.asyncio
+async def test_a_page_whose_body_times_out_is_a_failed_fetch() -> None:
+    """#24260: the body is read to the end now, so the total timeout can end it."""
+    with patch("autobot_shared.security.ssrf_guard.fetch_safe_url", AsyncMock(side_effect=TimeoutError)):
+        with pytest.raises(HTTPException) as refused:
+            await mod._fetch_and_extract_url("https://example.com/p", "")
+
+    assert (refused.value.status_code, refused.value.detail) == (400, "Failed to fetch URL")

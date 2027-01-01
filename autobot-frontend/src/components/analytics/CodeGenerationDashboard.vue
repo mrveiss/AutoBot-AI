@@ -584,7 +584,7 @@ onMounted(() => {
 
 .stat-icon.generation {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .stat-icon.refactor {
@@ -594,12 +594,12 @@ onMounted(() => {
 
 .stat-icon.tokens {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-icon.success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-content {
@@ -801,11 +801,11 @@ onMounted(() => {
 }
 
 .result-status.success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .result-status.error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .result-meta {
@@ -844,11 +844,11 @@ onMounted(() => {
 }
 
 .warning-header {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .error-header {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .warning-header svg,
@@ -865,11 +865,11 @@ onMounted(() => {
 }
 
 .validation-warnings li {
-  color: var(--color-warning-light);
+  color: var(--warn-fg);
 }
 
 .validation-errors li {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 /* Changes List */
@@ -884,7 +884,7 @@ onMounted(() => {
 .changes-header {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   margin-bottom: var(--spacing-2);
 }
 
@@ -892,7 +892,7 @@ onMounted(() => {
   margin: var(--spacing-0);
   padding-left: var(--spacing-6);
   font-size: 0.8125rem;
-  color: var(--color-info-light);
+  color: var(--info-fg);
 }
 
 /* Code Output */
@@ -994,17 +994,17 @@ onMounted(() => {
 }
 
 .diff-block :deep(.diff-add) {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .diff-block :deep(.diff-remove) {
-  color: var(--color-error);
+  color: var(--alert-text);
   background: var(--color-error-bg);
 }
 
 .diff-block :deep(.diff-info) {
-  color: var(--color-info-light);
+  color: var(--info-fg);
 }
 
 /* Validation Panel */
@@ -1071,11 +1071,11 @@ onMounted(() => {
 }
 
 .validation-status.valid {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .validation-status.invalid {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .ast-info {

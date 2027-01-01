@@ -28,7 +28,7 @@ _CLEANUP_TASK_PREFIX = "source-delete-cleanup-"
 
 
 async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = None) -> bool:
-    """Delete a CodeSource: its clone dir (only under CODE_SOURCES_BASE), its
+    """Delete a CodeSource: its own managed clone dir, its
     ChromaDB documents, and its Redis record. Idempotent; returns False on a
     cleanup failure (#17036) as well as a missing source, so a caller cannot
     tell those apart from the return value alone -- both mean "not deleted"
@@ -64,15 +64,18 @@ async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = 
 
 
 async def _remove_clone_dir(source_id: str, source: CodeSource) -> bool:
-    """Remove the clone directory, only one under CODE_SOURCES_BASE; False when its removal failed."""
+    """Remove the source's own managed clone directory, never another path; False when its removal failed.
+
+    A local source's path is the user's directory, and a path to another source's clone is that source's (#12358).
+    """
     import shutil  # noqa: PLC0415
     from pathlib import Path  # noqa: PLC0415
 
-    from .source_paths import CODE_SOURCES_BASE  # noqa: PLC0415
+    from .source_paths import owns_clone_dir  # noqa: PLC0415
 
     if not source.clone_path or not Path(source.clone_path).exists():
         return True
-    if not Path(source.clone_path).resolve().is_relative_to(CODE_SOURCES_BASE):
+    if not owns_clone_dir(source):
         return True
     try:
         shutil.rmtree(source.clone_path)
@@ -132,6 +135,9 @@ async def _purge_source_index(source_id: str) -> bool:
         collection = await get_existing_code_collection_async()
         if collection is not None:
             await _delete_source_documents(collection, task_id="dispose", source_id=source_id)
+        from .collection_retirement import purge_source_generations  # noqa: PLC0415
+
+        await purge_source_generations(source_id)
     except Exception as exc:  # noqa: BLE001 — reported to the caller, which keeps the record
         logger.error("ChromaDB purge for source %s failed: %s", source_id, exc, exc_info=True)
         return False

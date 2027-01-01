@@ -509,7 +509,7 @@
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
 
-import { saveTextFile } from '@autobot/ui'
+import { saveTextFile, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted, watch } from 'vue'
@@ -726,7 +726,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'frontend'),
-      host: config.vm.frontend,
       port: config.port.frontendServed,
       description: 'Vue 3 + TypeScript web interface',
       metrics: 'Active',
@@ -743,7 +742,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'vnc'),
-      host: config.vm.main,
       port: config.port.vnc,
       description: 'NoVNC web-based remote desktop',
       group: 'presentation'
@@ -761,7 +759,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'backend'),
-      host: config.vm.main,
       port: config.port.backend,
       description: 'Main API server and orchestration',
       metrics: '8001',
@@ -792,7 +789,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'playwright'),
-      host: config.vm.browser,
       port: config.port.browser,
       description: 'Headless browser automation via Playwright',
       group: 'services'
@@ -810,7 +806,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'redis'),
-      host: config.vm.redis,
       port: config.port.redis,
       description: 'Multi-purpose cache, queues, and search',
       metrics: '6379',
@@ -871,7 +866,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'npu'),
-      host: config.vm.npu,
       port: config.port.npu,
       description: 'Intel NPU acceleration via OpenVINO',
       group: 'ai'
@@ -887,7 +881,6 @@ function generateArchitecture(serviceHealth: Record<string, unknown>) {
       width: 140,
       height: 80,
       status: getServiceStatus(serviceHealth, 'ai_stack'),
-      host: config.vm.aistack,
       port: config.port.aistack,
       description: 'Advanced AI processing pipeline',
       group: 'ai'
@@ -1031,7 +1024,7 @@ function getConnectionColor(type: string): string {
     data: getCssVar('--color-success', '#10b981'),
     event: getCssVar('--color-warning', '#f59e0b')
   }
-  return colors[type] || getCssVar('--text-muted', '#475569')
+  return ownValue(colors, type, getCssVar('--text-muted', '#475569'))
 }
 
 /**
@@ -1044,7 +1037,7 @@ function getStatusColor(status: string): string {
     error: getCssVar('--color-error', '#ef4444'),
     unknown: getCssVar('--text-muted', '#475569')
   }
-  return colors[status] || getCssVar('--text-muted', '#475569')
+  return ownValue(colors, status, getCssVar('--text-muted', '#475569'))
 }
 
 /**
@@ -1058,7 +1051,7 @@ function getComponentCategoryColor(category: string): string {
     ai: getCssVar('--chart-purple', '#8b5cf6'),
     infrastructure: getCssVar('--color-primary', '#6366f1')
   }
-  return colors[category] || getCssVar('--text-muted', '#475569')
+  return ownValue(colors, category, getCssVar('--text-muted', '#475569'))
 }
 
 function formatMetric(metric: string | undefined): string {
@@ -1622,17 +1615,17 @@ watch(() => currentView.value, () => {
 
 .status-badge.status-healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.status-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.status-error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-badge.status-unknown {

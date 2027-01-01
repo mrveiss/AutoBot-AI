@@ -39,6 +39,8 @@ from autobot_shared.http_egress_guard import (
 # `constants.threshold_constants`, an autobot-backend module that is itself a
 # pure re-export of ssot_constants — so autobot_shared depended on the backend
 # to reach its own constants, and could not be imported standalone.
+from autobot_shared.security.failure_description import describe_failed_request, describe_failure, keep_failed_address
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TimingConstants
 from autobot_shared.tracing import get_trace_context
 
@@ -112,6 +114,7 @@ class HTTPClientManager:
             self._session = None
             self._connector: TCPConnector | None = None
             self._closed = False
+            self._session_flight: SingleFlight[None, None] = SingleFlight()
             self._request_count = 0
             self._error_count = 0
             self._counter_lock = asyncio.Lock()  # Lock for thread-safe counter access
@@ -126,25 +129,22 @@ class HTTPClientManager:
             self._pending_pool_recreation = False  # Issue #352: Track deferred recreation
 
     async def get_session(self) -> ClientSession:
-        """
-        Get or create the singleton aiohttp ClientSession.
-
-        Returns:
-            ClientSession: The shared aiohttp session
-        """
+        """The shared aiohttp session, opened on first use or after it was closed."""
         if self._closed:
             raise RuntimeError("HTTPClientManager has been closed")
 
         if self._session is None or self._session.closed:
-            async with self._lock:
-                if self._closed:  # close() ran while this call waited for the lock
-                    raise RuntimeError("HTTPClientManager has been closed")
-                # Double-check after acquiring lock
-                if self._session is None or self._session.closed:
-                    await self._create_session()
-
-        assert self._session is not None  # _create_session() always sets it
+            await self._session_flight.run(None, self._open_session)
+        if self._closed or self._session is None:  # close() began or ran before this caller resumed
+            raise RuntimeError("HTTPClientManager has been closed")
         return self._session
+
+    async def _open_session(self) -> None:
+        async with self._lock:  # close() and a pool recreation take it too
+            if self._closed:  # close() ran while this call waited for the lock
+                raise RuntimeError("HTTPClientManager has been closed")
+            if self._session is None or self._session.closed:
+                await self._create_session()
 
     async def _create_session(self) -> None:
         """Create a new aiohttp ClientSession with optimized settings."""
@@ -160,17 +160,19 @@ class HTTPClientManager:
             enable_cleanup_closed=True,
         )
 
-        # Create session with timeout and connector
         timeout = ClientTimeout(
             total=30,  # Total timeout
             connect=5,  # Connection timeout
             sock_read=10,  # Socket read timeout
         )
 
+        tracing = aiohttp.TraceConfig()
+        tracing.on_request_exception.append(keep_failed_address)
         self._session = ClientSession(
             connector=self._connector,
             timeout=timeout,
             headers={"User-Agent": "AutoBot/1.0"},
+            trace_configs=[tracing],
         )
 
         logger.info(f"Created new aiohttp ClientSession with pool size: {self._current_pool_size}")
@@ -338,8 +340,8 @@ class HTTPClientManager:
         # on the hot path. An adjustment failure must never fail the request it rode on.
         try:
             await self._adjust_pool_size()
-        except Exception:
-            logger.exception("http-client pool adjustment failed")
+        except Exception as exc:
+            logger.error("http-client pool adjustment failed: %s", describe_failure(exc))
 
         session = await self.get_session()
 
@@ -351,21 +353,18 @@ class HTTPClientManager:
             self._release_active_slot()
             raise
 
+        failed: Dict[str, Any] = {}
         # Issue #697: Inject W3C trace context into outgoing headers
         try:
             kwargs["headers"] = _with_trace_headers(kwargs.pop("headers", None))
-            return await session.request(method, url, **kwargs)
+            return await session.request(method, url, trace_request_ctx=failed, **kwargs)
         except Exception as e:
             # Also decrement active on error since we're not returning response
             self._error_count += 1
             self._release_active_slot()
-            # Default to ERROR so genuine outbound-call failures are visible.
-            # Health-probe call sites opt out via suppress_error_log=True to avoid
-            # spamming for expected failures against optional services (#9767).
-            if suppress_error_log:
-                logger.debug("HTTP request failed: %s", e)
-            else:
-                logger.error("HTTP request failed: %s", e)
+            # A probe of an optional service opts out (#9767). Only the host: the error may quote a token (#23989).
+            level = logging.DEBUG if suppress_error_log else logging.ERROR
+            logger.log(level, "HTTP request failed: %s", describe_failed_request(method, failed.get("url", ""), e))
             raise
         except BaseException:
             # A cancellation (an ``asyncio.timeout`` deadline, a cancelled task) is not an ``Exception``: without
@@ -561,6 +560,7 @@ class HTTPClientManager:
     async def close(self) -> None:
         """Close the HTTP client session and cleanup resources."""
         async with self._lock:
+            self._closed = True  # before the first await: from here on no caller is handed the session
             if self._session and not self._session.closed:
                 await self._session.close()
                 logger.info(
@@ -571,7 +571,6 @@ class HTTPClientManager:
 
             self._session = None
             self._connector = None
-            self._closed = True
 
     def get_stats(self) -> Dict[str, Any]:
         """Get client usage statistics."""

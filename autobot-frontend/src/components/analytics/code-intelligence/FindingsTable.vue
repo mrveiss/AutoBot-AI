@@ -111,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseSpinner } from '@autobot/ui'
+import { BaseSpinner, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -180,7 +180,7 @@ function getSeverityIcon(severity: Severity): string {
     low: '🔵',
     info: '⚪'
   }
-  return icons[severity] || '⚪'
+  return ownValue(icons, severity, '⚪')
 }
 
 function formatFilePath(path: string): string {
@@ -279,12 +279,12 @@ function copyPath(finding: Finding): void {
 
 .severity-badge.critical {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .severity-badge.high {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .severity-badge.medium {
@@ -294,7 +294,7 @@ function copyPath(finding: Finding): void {
 
 .severity-badge.low {
   background: var(--color-info-bg);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 .severity-badge.info {
@@ -397,7 +397,7 @@ code {
   display: inline-block;
   padding: var(--spacing-0-5) var(--spacing-2);
   background: var(--color-info-bg);
-  color: var(--color-info-dark);
+  color: var(--info-fg);
   border-radius: var(--radius-xs);
   font-size: var(--text-xs);
   font-family: var(--font-mono);

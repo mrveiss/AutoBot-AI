@@ -198,7 +198,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
         answer = await controller.addFileDocument(item.file, category, tags, false)
       }
       item.progress = 100
-      item.storedNote = storedNote(answer, t, target === 'transcript' ? 'transcribeAgain' : 'uploadAgain')
+      item.storedNote = storedNote(answer, t, 'uploadAgain')
       item.status = answer?.status === 'partial' ? 'partial' : 'completed'
     } catch (error: unknown) {
       item.status = 'failed'

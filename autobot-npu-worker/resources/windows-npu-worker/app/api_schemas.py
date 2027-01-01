@@ -39,7 +39,6 @@ class NPUTaskResponse(BaseModel):
     result: Dict[str, Any] | None = None
     error: str | None = None
     processing_time_ms: float | None = None
-    npu_utilization_percent: float | None = None
     optimization_metrics: Dict[str, Any] | None = None
 
 

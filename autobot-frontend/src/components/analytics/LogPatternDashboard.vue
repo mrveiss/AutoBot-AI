@@ -649,17 +649,17 @@ onUnmounted(() => {
 
 .level-error, .level-critical {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .level-warning {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .level-info {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .level-debug {
@@ -713,22 +713,22 @@ onUnmounted(() => {
 
 .severity-badge.severity-critical {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .severity-badge.severity-high {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .severity-badge.severity-medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-badge.severity-low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .anomaly-type {
@@ -785,11 +785,11 @@ onUnmounted(() => {
 }
 
 .direction-increasing {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .direction-decreasing {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .direction-stable {

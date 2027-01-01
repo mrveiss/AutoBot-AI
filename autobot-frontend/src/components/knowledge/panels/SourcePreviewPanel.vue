@@ -20,7 +20,7 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { BaseButton, BaseDrawer } from '@autobot/ui'
+import { BaseButton, BaseDrawer, ownValue } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('SourcePreviewPanel')
@@ -165,7 +165,7 @@ function getTypeIcon(type?: string): IconName {
     'guide': 'book',
     'reference': 'book-open'
   }
-  return icons[type || 'document'] || 'file'
+  return ownValue(icons, type || 'document', 'file')
 }
 
 // Another document resets the copy feedback instead of inheriting it.
@@ -294,7 +294,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-radius: var(--radius-lg);
   font-size: var(--text-lg);
   flex-shrink: 0;
@@ -360,11 +360,11 @@ onUnmounted(() => {
 }
 
 .meta-item.relevance {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .meta-item.relevance .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Content */
@@ -393,7 +393,7 @@ onUnmounted(() => {
 }
 
 .panel-footer .success {
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-color: var(--color-success);
 }
 

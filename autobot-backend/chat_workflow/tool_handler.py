@@ -12,7 +12,6 @@ and approval workflows.
 from __future__ import annotations
 
 import asyncio
-import html
 import inspect
 import json
 import re
@@ -69,7 +68,7 @@ from chat_workflow.module_tool_handler import ModuleToolMixin
 from chat_workflow.step_evidence import begin_step
 from chat_workflow.step_outcome import exit_code_field
 from chat_workflow.tool_call_args import parse_tool_args
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
+from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, decode_reply
 from chat_workflow.tool_dispatch_guards import (
     COMMAND_APPROVED_KEY,
     COMMAND_FORCE_APPROVAL_KEY,
@@ -86,13 +85,15 @@ from chat_workflow.tool_dispatch_guards import (
     module_tool_schemas,
     unknown_tool_error,
 )
-from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
+from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, note_refused, permission_denial
 from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
 from chat_workflow.web_search_results import (
+    blocked_search,
     cap_entries,
     format_search_entries,
     page_text_fallback,
     parse_search_entries,
+    vm_search_url,
 )
 from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
@@ -964,7 +965,7 @@ async def _try_mcp_dispatch(
 
     cancellation_message = await _run_before_tool_execute_hook(tool_name, tool, arguments, role, session_id)
     if cancellation_message is not None:
-        return cancellation_message
+        return await note_refused(cancellation_message, tool, ctx, session_id)
 
     try:
         mcp_result = await dispatch_bridge_call(dispatcher, tool_name, arguments, role, ctx, session_id, call)
@@ -1190,7 +1191,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             "[_parse_tool_calls] Searching for TOOL_CALL markers in text of length %d",
             len(text),
         )
-        text = html.unescape(text)
+        text = decode_reply(text)
         has_tool_call, has_planning = self._detect_tool_call_markers(text)
 
         if self._should_defer_for_planning(is_first_iteration, has_planning, has_tool_call):
@@ -2319,7 +2320,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             )
             return
 
-        logger.info("[Issue #2306] Web search: query=%s fetch_full=%s max_pages=%d", query, fetch_full, max_pages)
+        logger.info("[Issue #2306] Web search: query_chars=%d full=%s pages=%d", len(query), fetch_full, max_pages)
 
         yield WorkflowMessage(
             type="tool_execution",
@@ -2333,6 +2334,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
         denial = await permission_denial(
             "web_search", params, session_id, permission_value_for("web_search"), role, execution_results
         )
+        denial = denial or blocked_search(query, execution_results)
         if denial is not None:
             yield denial
             return
@@ -2365,7 +2367,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
         except Exception as e:
             # Issue #4261: Wire TOOL_ERROR hook for web_search
             await _emit_tool_error("web_search", e, session_id, {})
-            logger.error("[Issue #2306] Web search failed: %s", e)
+            logger.error("[Issue #2306] Web search failed: %s", type(e).__name__)
             execution_results.append({"tool": "web_search", "status": "error", "error": "Web search failed"})
             yield WorkflowMessage(
                 type="error",
@@ -2669,7 +2671,7 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             if result:
                 return result
         except Exception as e:
-            logger.warning("web_search path=playwright-text failed: %s", e)
+            logger.warning("web_search path=playwright-text failed: %s", type(e).__name__)
 
         # Fallback: browser VM with DuckDuckGo HTML
         return await self._web_search_final_fallback(query, session_id, max_pages)
@@ -2762,19 +2764,16 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             if result:
                 return result
         except Exception as exc:
-            logger.warning("web_search path=browser-vm failed: %s", exc)
+            logger.warning("web_search path=browser-vm failed: %s", type(exc).__name__)
         return _search_unavailable_message(query)
 
     async def _web_search_via_browser_vm(self, query: str, session_id: str = "", max_pages: int = _SEARCH_MAX) -> str:
         """Fallback: browser VM DuckDuckGo HTML page; entries, else flagged page text. #2306, #23512."""
-        from urllib.parse import quote_plus  # stdlib — lazy to match surrounding pattern
-
         from api.browser_mcp import DEFAULT_BROWSER_SESSION_ID, send_to_browser_vm  # lazy: circular import
 
-        search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
         # #11539: route through this conversation's isolated browser context.
         vm_session_id = session_id or DEFAULT_BROWSER_SESSION_ID
-        nav_result = await send_to_browser_vm("navigate", {"url": search_url}, session_id=vm_session_id)
+        nav_result = await send_to_browser_vm("navigate", {"url": vm_search_url(query)}, session_id=vm_session_id)
         if not nav_result.get("success", True):
             raise RuntimeError(f"Failed to navigate to search page: {nav_result.get('error', 'unknown')}")
 

@@ -24,7 +24,7 @@ import {
   type AgentDirectReport,
   type AgentOrgNode,
 } from '@/composables/useAutobotApi'
-import { BaseFormField, BaseButton, BaseBadge, BaseTree } from '@autobot/ui'
+import { BaseFormField, BaseButton, BaseBadge, BaseTree, ownValue } from '@autobot/ui'
 import OrgTreeNode, { roleText, roleVariant } from './OrgTreeNode.vue'
 
 const { t, te } = useI18n()
@@ -122,7 +122,7 @@ function statusBadgeClass(status: string): string {
     failed: 'badge-red',
     escalated: 'badge-orange',
   }
-  return map[status] || 'badge-gray'
+  return ownValue(map, status, 'badge-gray')
 }
 
 onMounted(fetchTree)
@@ -268,10 +268,10 @@ onMounted(fetchTree)
 .tree-panel h3, .detail-panel h3 { font-size: var(--text-lg); font-weight: 600; margin: 0 0 var(--spacing-4) 0; color: var(--text-primary); }
 .tree-list { max-height: 600px; overflow-y: auto; }
 .badge-blue { background: var(--info-bg); color: var(--info-fg); }
-.badge-green { background: var(--color-success-bg); color: var(--color-success-hover); }
+.badge-green { background: var(--color-success-bg); color: var(--ok-fg); }
 .badge-gray { background: var(--bg-tertiary); color: var(--muted); }
-.badge-red { background: var(--color-error-bg); color: var(--color-error-hover); }
-.badge-orange { background: var(--color-warning-bg); color: var(--color-warning-hover); }
+.badge-red { background: var(--color-error-bg); color: var(--alert-text); }
+.badge-orange { background: var(--color-warning-bg); color: var(--warn-fg); }
 .agent-title { color: var(--text-secondary); font-size: var(--text-sm); margin: var(--spacing-1) 0 var(--spacing-4); }
 .capabilities { font-size: 13px; color: var(--text-secondary); margin-bottom: var(--spacing-4); line-height: 1.5; }
 .activity-summary, .direct-reports, .delegate-section, .delegations-list { margin-top: var(--spacing-5); padding-top: var(--spacing-4); border-top: 1px solid var(--border); }
@@ -293,8 +293,8 @@ h4 { font-size: var(--text-sm); font-weight: 600; margin: 0 0 var(--spacing-3) 0
 .delegation-time { font-size: 11px; color: var(--text-secondary); }
 .detail-panel.empty-state { display: flex; align-items: center; justify-content: center; min-height: 400px; color: var(--text-secondary); }
 .empty-state { color: var(--text-secondary); text-align: center; padding: var(--spacing-10); }
-.error-banner { background: var(--color-error-bg); border: 1px solid var(--color-error); color: var(--color-error-dark); padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-lg); margin-bottom: var(--spacing-4); display: flex; justify-content: space-between; align-items: center; }
-.error-inline { background: var(--color-error-bg); color: var(--color-error-dark); padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-md); font-size: 13px; margin-bottom: var(--spacing-3); }
+.error-banner { background: var(--color-error-bg); border: 1px solid var(--color-error); color: var(--alert-text); padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-lg); margin-bottom: var(--spacing-4); display: flex; justify-content: space-between; align-items: center; }
+.error-inline { background: var(--color-error-bg); color: var(--alert-text); padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-md); font-size: 13px; margin-bottom: var(--spacing-3); }
 .loading { text-align: center; color: var(--text-secondary); padding: 60px; }
 .detail-header { display: flex; align-items: center; gap: var(--spacing-3); margin-bottom: var(--spacing-2); }
 </style>

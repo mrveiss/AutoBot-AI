@@ -14,11 +14,13 @@ import os
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from autobot_shared.audit_chain_writer import require_chain_key
 from autobot_shared.env_utils import env_registered
 from autobot_shared.ssot_config import config as config_ssot
+from autobot_shared.user_management.database import verify_engine
 from config import settings
 from models.auth_revocation import PasswordEpoch, RevokedToken
 from models.backend_copy_tombstone import BackendCopyTombstone
@@ -101,6 +103,7 @@ class DatabaseService:
 
         install_epoch_store()
 
+        await verify_engine(self.engine)  # #23429: a database still coming up is retried, a refused password is not
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
@@ -249,8 +252,10 @@ class DatabaseService:
             try:
                 yield session
                 await session.commit()
-            except Exception:
-                logger.exception("Database session error, rolling back")
+            except Exception as exc:
+                # A route's 4xx refusal passes through here: it is an answer, not a database error.
+                if not (isinstance(exc, HTTPException) and exc.status_code < 500):
+                    logger.exception("Database session error, rolling back")
                 await session.rollback()
                 raise
 

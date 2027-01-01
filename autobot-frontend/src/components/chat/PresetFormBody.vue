@@ -269,7 +269,7 @@ async function executeDelete(id: string): Promise<void> {
   padding: var(--spacing-3) var(--spacing-4);
   margin-bottom: var(--spacing-4);
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
 }
@@ -331,7 +331,7 @@ async function executeDelete(id: string): Promise<void> {
 
 .field-error {
   font-size: var(--text-xs);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .form-actions {

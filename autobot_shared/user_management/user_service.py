@@ -27,10 +27,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.time_utils import now_utc
 from autobot_shared.user_management.email_normalization import normalize_email
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from autobot_shared.user_management.models.audit import AuditResourceType, IdentityAuditAction
 from autobot_shared.user_management.models.role import UserRole
 from autobot_shared.user_management.models.user import UserCore
 from autobot_shared.user_management.schemas.user import refuse_reserved_username
+from autobot_shared.user_management.user_limit import refuse_beyond_user_limit
 from autobot_shared.user_management.user_service_access import UserAccessMixin
 from autobot_shared.user_management.user_service_conflict import insert_user_or_raise_duplicate
 from autobot_shared.user_management.user_service_errors import (
@@ -134,6 +136,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
             DuplicateUserError: the email or username is taken, including by a
                 concurrent insert that won the race.
             ReservedUsernameError: the username is reserved (#22420).
+            UserLimitError: the organization has no free place (#24104).
         """
         refuse_reserved_username(username)
         email_lower, username_lower = normalize_email(email), username.lower()
@@ -142,6 +145,7 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
         user = self._build_user_object(
             email_lower, username_lower, password, display_name, username, effective_org_id, is_platform_admin
         )
+        await refuse_beyond_user_limit(self.session, self.user_model, effective_org_id)  # locks: after the hashing
         await self._persist_user(user, role_ids, email, username)
         await self._log_user_creation(user, email, username, effective_org_id, is_platform_admin)
         logger.info("Created user: %s (id=%s)", username, user.id)
@@ -154,9 +158,8 @@ class UserService(UserLifecycleMixin, UserAccessMixin):
     def _build_user_list_base_query(self, include_inactive: bool, search: str | None) -> Any:
         """Filtered, tenant-scoped base query for ``list_users`` (Issue #576)."""
         user = self.user_model
-        base_query = select(user).where(user.deleted_at.is_(None))
-        if not include_inactive:
-            base_query = base_query.where(user.is_active.is_(True))
+        standing = (user.deleted_at.is_(None),) if include_inactive else usable_account_criteria(user)
+        base_query = select(user).where(*standing)
         base_query = self.apply_tenant_filter(base_query, user)
         if search:
             pattern = f"%{search}%"

@@ -12,6 +12,8 @@
  */
 
 import { computed } from 'vue'
+import { useFigureText } from '@/composables/useFigureText'
+import NPUUsageBar from './NPUUsageBar.vue'
 import type { SLMNode, NPUNodeStatus } from '@/types/slm'
 
 const props = defineProps<{
@@ -33,7 +35,7 @@ const statusColor = computed(() => {
     case 'error':
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 })
 
@@ -52,7 +54,7 @@ const deviceTypeLabel = computed(() => {
 })
 
 const deviceTypeColor = computed(() => {
-  if (!props.npuStatus?.capabilities?.deviceType) return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+  if (!props.npuStatus?.capabilities?.deviceType) return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   switch (props.npuStatus.capabilities.deviceType) {
     case 'intel-npu':
       return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
@@ -61,28 +63,17 @@ const deviceTypeColor = computed(() => {
     case 'amd-gpu':
       return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 })
 
-const utilizationColor = computed(() => {
-  const util = props.npuStatus?.capabilities?.utilization ?? 0
-  if (util >= 80) return 'bg-autobot-dot-bad'
-  if (util >= 60) return 'bg-autobot-dot-warn'
-  return 'bg-autobot-dot-ok'
-})
+const shown = useFigureText()
 
-const modelsCount = computed(() => {
-  return props.npuStatus?.capabilities?.models?.length ?? 0
-})
+const loadedModelsCount = computed(() =>
+  props.npuStatus?.capabilities ? (props.npuStatus.loadedModels?.length ?? 0) : null
+)
 
-const loadedModelsCount = computed(() => {
-  return props.npuStatus?.loadedModels?.length ?? 0
-})
-
-const utilization = computed(() => {
-  return props.npuStatus?.capabilities?.utilization ?? 0
-})
+const utilization = computed(() => props.npuStatus?.capabilities?.utilization)
 
 const detectionStatus = computed(() => {
   if (!props.npuStatus) return 'pending'
@@ -128,30 +119,23 @@ const detectionStatus = computed(() => {
     <!-- Stats -->
     <div class="grid grid-cols-2 gap-3 mb-3">
       <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
-        <p class="text-lg font-semibold text-autobot-text-primary">{{ loadedModelsCount }}/{{ modelsCount }}</p>
+        <p class="text-lg font-semibold text-autobot-text-primary">{{ shown(loadedModelsCount) }}</p>
         <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUNodeCard.modelsLoaded') }}</p>
       </div>
       <div class="text-center p-2 bg-autobot-bg-secondary rounded-sm">
-        <p class="text-lg font-semibold text-autobot-text-primary">{{ npuStatus?.queueDepth ?? 0 }}</p>
+        <p class="text-lg font-semibold text-autobot-text-primary">{{ shown(npuStatus?.queueDepth) }}</p>
         <p class="text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUNodeCard.queueDepth') }}</p>
       </div>
     </div>
 
     <!-- Utilization Bar -->
-    <div>
-      <div class="flex items-center justify-between text-xs text-autobot-text-tertiary mb-1">
-        <span>{{ $t('fleet.nPUNodeCard.utilization') }}</span>
-        <span>{{ utilization }}%</span>
-      </div>
-      <div class="w-full h-2 bg-autobot-bg-active rounded-full overflow-hidden">
-        <div
-          :class="['h-full transition-all', utilizationColor]"
-          :style="{ width: `${utilization}%` }"
-        />
-      </div>
-    </div>
+    <NPUUsageBar
+      :label="$t('fleet.nPUNodeCard.utilization')"
+      :text="shown(utilization, 1, '%')"
+      :percent="utilization"
+    />
 
     <!-- Memory Info -->
-    <div v-if="npuStatus?.capabilities?.memoryGB" class="mt-3 text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUNodeCard.value0GBMemoryMaxValue1Concurrent', { value0: npuStatus.capabilities.memoryGB, value1: npuStatus.capabilities.maxConcurrent }) }}</div>
+    <div v-if="npuStatus?.capabilities?.memoryGB" class="mt-3 text-xs text-autobot-text-tertiary">{{ $t('fleet.nPUNodeCard.value0GBMemory', { value0: shown(npuStatus.capabilities.memoryGB, 1) }) }}</div>
   </div>
 </template>

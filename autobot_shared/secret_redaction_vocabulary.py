@@ -71,6 +71,13 @@ BROAD_ONLY_STEMS: Tuple[str, ...] = ("private", "jwt", "cookie", "pwd")
 BROAD_FRAGMENTS: Tuple[str, ...] = tuple(dict.fromkeys(CREDENTIAL_SUFFIXES + AUTHORIZATION_TERMS + BROAD_ONLY_STEMS))
 
 
+#: Words that name a field a person types a password or one-time code into (#24000). Whole words only, used to judge
+#: the TARGET of a typed value (``chat_workflow/typed_values.py``); not a ``MatchPolicy``, never applied to key names.
+PASSWORD_FIELD_WORDS: FrozenSet[str] = frozenset(
+    {"password", "passwd", "pwd", "pw", "pass", "passphrase", "passcode", "pin", "otp"}
+)
+
+
 # Fragments of the CONFIG_VALUE policy: a SUBSTRING of the separator-stripped name (``api_key`` ->
 # ``apikey``).  The config cache keeps every ordinary setting (``ssl_cert_path``, ``keybindings``, ``seed``)
 # readable on the way back out, so this is a narrower set than ``BROAD_FRAGMENTS`` (#18169).

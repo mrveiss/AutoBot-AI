@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Two validators for git revisions reaching argv (#18125).
+"""Validators for git revisions reaching argv (#18125).
 
 Nine separate allow-lists existed, and **every one of them accepted a leading-dash git
 flag**. Measured, with each pattern copied verbatim:
@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["is_safe_ref", "is_safe_range", "is_safe_rev_pathspec", "REF_CHARS"]
+__all__ = ["is_branch_name", "is_safe_ref", "is_safe_range", "is_safe_rev_pathspec", "REF_CHARS"]
 
 #: Characters a revision may contain. `^ ~ @ { }` are here because `HEAD~1`, `HEAD^` and
 #: `HEAD@{1}` are ordinary revisions. `:` is absent on purpose — `main:path/to/file` is a
@@ -59,6 +59,26 @@ _SAFE_REF_RE = re.compile(rf"(?!-)(?!.*\.\.)[{REF_CHARS}]{{1,128}}\Z")
 # — the separator is literally `..` — so each side is validated as a revision in its own
 # right, which is also what stops `a..b..c` and `..main`.
 _RANGE_SPLIT_RE = re.compile(r"\.{2,3}")
+
+# The characters git forbids in a branch name (`git check-ref-format`), so that a name stays one revision, and
+# `;&|`$` and an encoded `..`, which the git bridge refuses in every argument. `#`, `+` and `=` are allowed here.
+_BRANCH_NAME_RE = re.compile(r"(?!-)(?!.*(?:\.\.|%2[eE]%2[eE]|@\{|//))[^\x00-\x20\x7f~^:?*\[\\;&|`$]{1,240}\Z")
+
+
+def is_branch_name(value: str) -> bool:
+    """True when ``value`` names one local branch; pass it to git as ``refs/heads/<value>`` (#23956).
+
+    Behind that prefix it can be neither an option nor a tag of the same name.
+
+    Examples:
+        >>> is_branch_name("fix/#12")
+        True
+        >>> is_branch_name("--output=/tmp/x")
+        False
+        >>> is_branch_name("main:README.md")
+        False
+    """
+    return bool(_BRANCH_NAME_RE.fullmatch(value))
 
 
 def is_safe_ref(value: str) -> bool:

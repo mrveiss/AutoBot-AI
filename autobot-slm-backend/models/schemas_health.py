@@ -36,5 +36,9 @@ class HealthResponse(BaseModel):
     # long as Postgres answered. Required (not Optional): the single caller
     # (api/health.py::health_check) always sets it.
     redis: str
+    # #23431: without the first nobody can sign in to the SLM, so it degrades the answer. AutoBot's own users database
+    # is reported only: the SLM works without it.
+    slm_users_database: str = "unknown"
+    autobot_users_database: str = "unknown"
     nodes_online: int
     nodes_total: int

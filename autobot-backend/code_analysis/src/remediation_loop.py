@@ -31,10 +31,9 @@ Guardrail constants (all env-backed with safe defaults):
 from __future__ import annotations
 
 import json
-import os
 from typing import TYPE_CHECKING, Any
 
-from autobot_shared.env_utils import env_float, env_int
+from autobot_shared.env_utils import env_flag, env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
 
@@ -61,7 +60,7 @@ REMEDIATION_MIN_CONFIDENCE: float = env_float("REMEDIATION_MIN_CONFIDENCE", 0.0)
 # always the disabled one.  Set REMEDIATION_DISPATCH_ENABLED=true to enable
 # work-item preparation.  This never enables code mutation; it only controls
 # whether structured work-item payloads are returned for external filing.
-REMEDIATION_DISPATCH_ENABLED: bool = os.environ.get("REMEDIATION_DISPATCH_ENABLED", "false").lower() == "true"
+REMEDIATION_DISPATCH_ENABLED: bool = env_flag("REMEDIATION_DISPATCH_ENABLED")
 
 # Redis sorted-set key for persisting remediation deltas (analytics DB).
 # Score = timestamp-ms; value = JSON-encoded delta record.

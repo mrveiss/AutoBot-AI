@@ -598,7 +598,7 @@ async function executeFindPath(): Promise<void> {
 }
 
 .chain-edge.incoming .icon {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .edge-relation {
@@ -645,7 +645,7 @@ async function executeFindPath(): Promise<void> {
 .missing-list li {
   padding: var(--spacing-xs) var(--spacing-sm);
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
@@ -660,7 +660,7 @@ async function executeFindPath(): Promise<void> {
   border: 1px solid var(--color-error-border);
   border-left: 4px solid var(--color-error);
   border-radius: var(--radius-md);
-  color: var(--color-error-text);
+  color: var(--alert-text);
 }
 
 .error-notification span {

@@ -15,6 +15,7 @@ backend dependencies).
 from __future__ import annotations
 
 from autobot_shared.jina_parser import parse_jina_output
+from autobot_shared.testkit.module_loader import reimport_source
 
 
 def test_empty_input_returns_empty_pair() -> None:
@@ -53,29 +54,6 @@ def test_title_without_blank_separator_returns_full_content_as_body() -> None:
     assert body == raw
 
 
-def _reimport_source(key: str) -> str:
-    """Import *key* from scratch and return its source, restoring sys.modules.
-
-    #13361: the re-import is the point of the test — it proves the module loads
-    with nothing but the stdlib behind it — but the replacement module object it
-    leaves under *key* is not. Anything that already imported from the original
-    keeps a symbol the live module no longer owns, which is the identity split
-    that silently made ``mock.patch`` inert in #13162. Install and restore in the
-    same ``try/finally``, so the fresh import lasts exactly one statement.
-    """
-    import importlib  # noqa: PLC0415
-    import sys  # noqa: PLC0415
-
-    cached = sys.modules.pop(key, None)
-    try:
-        module = importlib.import_module(key)
-        with open(module.__file__, encoding="utf-8") as handle:
-            return handle.read()
-    finally:
-        if cached is not None:
-            sys.modules[key] = cached
-
-
 def test_extracted_module_has_zero_backend_dependencies() -> None:
     """The whole point of #7460: the parser must import without pulling in
     autobot-backend's heavy chain. This test imports
@@ -86,7 +64,7 @@ def test_extracted_module_has_zero_backend_dependencies() -> None:
     # (re, typing, __future__) — zero autobot-backend / autobot_shared deps
     # beyond the future-import. We assert by checking the module doesn't
     # import anything from media.link or knowledge.
-    source = _reimport_source("autobot_shared.jina_parser")
+    source = reimport_source("autobot_shared.jina_parser")
 
     assert "from media.link" not in source
     assert "from knowledge" not in source

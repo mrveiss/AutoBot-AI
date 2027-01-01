@@ -33,11 +33,25 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_SHUTDOWN_SETUP_WAIT_SECONDS",
+        type=float,
+        default=3.0,
+        description=(
+            "Seconds one shutdown step waits for a shared service that is still being set up, before it closes "
+            "what is there. The unit's stop timeout is shared by every shutdown step."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_BACKEND_PORT",
-        type=str,
-        default="8001",
+        type=int,
+        default=8001,
         description="TCP port of the AutoBot backend service.",
         component="backend",
+        range=(1, 65535),
     )
 )
 

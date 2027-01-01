@@ -93,6 +93,7 @@
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
+import { ownValue } from '@autobot/ui'
 
 
 interface Category {
@@ -165,7 +166,7 @@ const showDocsSelected = computed(() => {
 })
 
 const getCategoryIcon = (categoryId: string): IconName => {
-  return categoryIcons[categoryId] || categoryIcons.general
+  return ownValue(categoryIcons, categoryId, categoryIcons.general)
 }
 
 const isSelected = (categoryId: string): boolean => {
@@ -247,7 +248,7 @@ const selectDocumentation = () => {
 
 .clear-btn {
   font-size: 0.6875rem;
-  color: var(--color-info);
+  color: var(--info-fg);
   background: none;
   border: none;
   cursor: pointer;
@@ -271,12 +272,12 @@ const selectDocumentation = () => {
 }
 
 .error-state {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .retry-btn {
   font-size: 0.6875rem;
-  color: var(--color-info);
+  color: var(--info-fg);
   background: none;
   border: none;
   cursor: pointer;

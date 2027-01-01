@@ -498,15 +498,15 @@
 }
 
 .status-online {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .status-muted {

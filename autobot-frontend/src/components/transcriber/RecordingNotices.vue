@@ -19,8 +19,10 @@ const notices = computed(() => {
   const { failed_turns: failed, noise_turns: noise } = props.recording
   if (failed) list.push(t('transcriber.notices.failedTurns', { count: failed }))
   if (noise) list.push(t('transcriber.notices.noiseTurns', { count: noise }))
-  if (props.recording.speech_model_note) {
-    list.push(t('transcriber.notices.smallerModel', { model: props.recording.speech_model }))
+  const { speech_model_note: note, speech_model: model } = props.recording
+  if (note) {
+    const key = note === 'language_model_not_installed' ? 'languageModelNotInstalled' : 'smallerModel'
+    list.push(t(`transcriber.notices.${key}`, { model }))
   }
   return list
 })

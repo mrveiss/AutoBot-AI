@@ -9,6 +9,7 @@ import { useNotificationBus } from '@/composables/useNotificationBus'
 import { BaseAlert, BaseButton } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { useLiveEvents } from '@/composables/useLiveEvents'
+import { useReloadNotice } from '@/composables/useApprovalVersions'
 import { createLogger } from '@/utils/debugUtils'
 import { useRouter } from 'vue-router'
 import { useLlcCompanyContext } from '@/composables/llc/useLlcCompanyContext'
@@ -27,14 +28,18 @@ import {
 import {
   mapActivityRow,
   mapAgent,
+  mapApproval,
   mapBudget,
   mapRun,
   type CompanyDashboardData,
-  type PendingApproval,
   type RawAgentRow,
   type RawBudgetRow,
   type RawRunRow,
 } from './companyDashboardTypes'
+import type { components } from '@/types/generated/api'
+import { readDecisionFailure, versionBody, type Versioned } from '@/utils/approvalVersion'
+
+type ApprovalRow = Versioned<components['schemas']['ApprovalResponse']>
 
 const logger = createLogger('CompanyDashboard')
 const api = useApiClient()
@@ -79,7 +84,7 @@ async function fetchDashboardData() {
     const cid = companyId.value
     const [agentsResp, approvalsResp, budgetsResp, runsResp, activityResp] = await Promise.all([
       api.get<RawAgentRow[]>(`/api/llc/agents?company_id=${cid}`),
-      api.get<PendingApproval[]>(`/api/llc/approvals?company_id=${cid}`),
+      api.get<ApprovalRow[]>(`/api/llc/approvals?company_id=${cid}`),
       api.get<RawBudgetRow[]>(`/api/llc/budget?company_id=${cid}`),
       api.get<RawRunRow[]>('/api/llc/heartbeat-runs?limit=20'),
       api.get<{ items: Array<Record<string, unknown>> }>(`/api/llc/companies/${cid}/activity?page_size=50`),
@@ -88,7 +93,7 @@ async function fetchDashboardData() {
     const labels = agentLabelMap(agentsResp ?? [])
     data.value = {
       agents: (agentsResp ?? []).map(mapAgent),
-      approvals: approvalsResp ?? [],
+      approvals: (approvalsResp ?? []).map(mapApproval),
       budgets: (budgetsResp ?? []).map((b) => mapBudget(b, labels.get(b.agent_id))),
       runs: (runsResp ?? []).map((r) => mapRun(r, labels.get(r.agent_id))),
       // Backend returns ActivityLogEntry rows, not the display shape — map them
@@ -104,14 +109,45 @@ async function fetchDashboardData() {
   }
 }
 
+// #23882: the version sent is the one of the row on screen; a row that turns out to be other than shown
+// is redrawn and decided in the inbox, where its content can be read.
+const changedIds = ref<string[]>([])
+const { needReload, reloadNeeded } = useReloadNotice(() => data.value.approvals)
+const approvingIds = ref<string[]>([])
+
 async function quickApprove(approvalId: string) {
+  if (approvingIds.value.includes(approvalId)) return
+  approvingIds.value = [...approvingIds.value, approvalId]
+  const shown = data.value.approvals.find((a) => a.id === approvalId)
   try {
-    await api.post(`/api/llc/approvals/${approvalId}/decide`, { decision: 'approved' })
-    data.value.approvals = data.value.approvals.filter(a => a.id !== approvalId)
+    await api.post(`/api/llc/approvals/${approvalId}/decide`, { decision: 'approved', ...versionBody(shown?.content_version) })
+    dropApproval(approvalId)
   } catch (err: unknown) {
     logger.error('Quick approve failed', err)
-    showToast(t('llcBrowser.approvals.decideError'), 'error')
+    onApprovalRefused(approvalId, err)
+  } finally {
+    approvingIds.value = approvingIds.value.filter((id) => id !== approvalId)
   }
+}
+
+function dropApproval(id: string) {
+  data.value.approvals = data.value.approvals.filter((a) => a.id !== id)
+}
+
+function onApprovalRefused(id: string, err: unknown) {
+  const failure = readDecisionFailure<ApprovalRow>(err)
+  if (failure.outcome === 'changed') {
+    data.value.approvals = data.value.approvals.map((a) => (a.id === id ? mapApproval(failure.current) : a))
+    changedIds.value = [...changedIds.value, id]
+  } else if (failure.outcome === 'reload') needReload(id)
+  else if (failure.outcome === 'settled') {
+    dropApproval(id)
+    showToast(t('approvals.version.settled'), 'warning')
+  } else showToast(t('llcBrowser.approvals.decideError'), 'error')
+}
+
+function openInbox() {
+  router.push({ name: 'llc-approvals', params: { companyId: companyId.value } })
 }
 
 function launchCeoChat() {
@@ -207,6 +243,7 @@ onMounted(async () => {
       <BaseAlert v-if="loadError" variant="warning" :message="$t('views.customDashboard.loadFailed')" />
       <BaseAlert v-if="saveError" variant="error" :message="$t('views.customDashboard.saveFailed')" />
       <BaseAlert v-if="resetError" variant="error" :message="$t('views.customDashboard.resetFailed')" />
+      <BaseAlert v-if="reloadNeeded" variant="warning" :message="$t('approvals.version.reload')" data-testid="approval-reload" />
 
       <div v-if="!companyId" class="py-12 text-center text-autobot-text-muted">
         {{ $t('llc.dashboard.selectCompany') }}
@@ -224,7 +261,7 @@ onMounted(async () => {
 
         <DashboardGrid :widgets="widgets" :editing="editing" :label-of="labelOf" @update:widgets="onWidgetsChange">
           <template #widget="{ widget }">
-            <CompanyDashboardWidget :type="widget.type" :data="data" @approve="quickApprove" />
+            <CompanyDashboardWidget :type="widget.type" :data="data" :changed-ids="changedIds" :approving-ids="approvingIds" @approve="quickApprove" @review="openInbox" />
           </template>
         </DashboardGrid>
       </template>

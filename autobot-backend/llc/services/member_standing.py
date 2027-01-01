@@ -12,11 +12,13 @@ so a client can only reflect it. The server still refuses a change the caller ma
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.user_management.login_eligibility import login_refusal
 from user_management.models.user import User
 
 from .authz import NotAuthorisedError, membership_role, require_company_admin_unless_platform
@@ -35,10 +37,8 @@ def person_is_active(is_active: Optional[bool], deleted_at: Optional[Any]) -> bo
     A user row that is missing entirely (outer join miss) is inactive: nothing is known about them,
     and "unknown" must never read as "available".
     """
-    if deleted_at is not None:
-        return False
-    # `None` reaches here from an outer-join miss, not from a real column value.
-    return bool(is_active)
+    # `None` for `is_active` reaches here from an outer-join miss, not from a real column value: refused.
+    return login_refusal(SimpleNamespace(is_active=is_active, deleted_at=deleted_at)) is None
 
 
 async def member_people(

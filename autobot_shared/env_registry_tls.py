@@ -52,7 +52,8 @@ register_env_var(
         type=str,
         default=DEFAULT_TLS_REMOTE_CERT_DIR,
         description=(
-            "Flat directory a fleet node serves TLS from (server-cert.pem, server-key.pem, ca-cert.pem) (#19317)."
+            "Flat directory a fleet node serves TLS from (server-cert.pem, server-key.pem, ca-cert.pem) (#19317). "
+            "Ansible never reads it: it writes it for the backend from autobot_tls_remote_cert_dir (#19774)."
         ),
         component="tls",
     )
@@ -118,5 +119,18 @@ register_env_var(
         description="Port nginx serves the frontend over plain HTTP; used when AUTOBOT_FRONTEND_SERVED_BY=nginx.",
         component="network",
         range=(1, 65535),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SKIP_TLS_VERIFY",
+        type=str,
+        default=None,
+        description=(
+            "A true value turns off verification of internal TLS certificates, for development only "
+            "(autobot_shared/tls.py, #2852). Unset: verification is on."
+        ),
+        component="network",
     )
 )

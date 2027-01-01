@@ -44,7 +44,7 @@ _MAX_UNMATCHED_OUTPUT_CHARS = env_int("AUTOBOT_MAX_UNMATCHED_OUTPUT_CHARS", 2000
 # result routinely exceeds the cap -- so third-party page content was being persisted without bound and without
 # expiry.
 _TEE_RETENTION_HOURS = env_int("AUTOBOT_TEE_RETENTION_HOURS", 168)
-_TEE_MAX_TOTAL_BYTES = int(os.environ.get("AUTOBOT_TEE_MAX_TOTAL_MB", "256")) * 1024 * 1024
+_TEE_MAX_TOTAL_BYTES = env_int("AUTOBOT_TEE_MAX_TOTAL_MB", 256) * 1024 * 1024
 _NO_OP_PATTERNS = re.compile(
     r"(Everything up-to-date|nothing to commit|Already up to date|" r"no changes added|working tree clean)",
     re.IGNORECASE,

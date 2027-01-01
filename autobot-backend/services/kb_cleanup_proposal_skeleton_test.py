@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The proposal skeleton the per-action ``*_proposals`` modules share: lookup, title bound, create-or-none (#23552)."""
 
+import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -103,6 +104,18 @@ async def test_a_proposal_is_created_with_the_agent_context_and_a_bounded_title(
     assert kwargs["requested_by_agent"] == AGENT and kwargs["context"] == context
     assert kwargs["approval_type"] == ApprovalType.DESTRUCTIVE_ACTION.value
     assert kwargs["description"] == "why" and len(kwargs["title"]) == Approval.title.type.length
+    assert "approval_id" not in kwargs
+
+
+async def test_a_proposal_takes_the_id_its_audit_row_names() -> None:
+    service = SimpleNamespace(create_approval=AsyncMock(return_value="approval"))
+    named = uuid.uuid4()
+
+    await create_proposal_or_none(
+        MagicMock(), service, requested_by=AGENT, title="t", description="d", context={}, approval_id=named
+    )
+
+    assert service.create_approval.await_args.kwargs["approval_id"] == named
 
 
 async def test_a_lost_unique_index_race_rolls_back_and_returns_none() -> None:

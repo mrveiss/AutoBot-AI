@@ -13,6 +13,7 @@
 # operator's override would be lost; deploy-backend-env.yml derives it only when undefined, and the update
 # path takes it from the role defaults (include_role puts them in scope).
 # backend_redis_port likewise (#17854): backend.env.j2 falls back to redis_port itself.
+# backend_llm_endpoint likewise (#24268): its readers and the role default carry the fallback themselves.
 ---
 backend_user: autobot
 backend_group: autobot
@@ -22,11 +23,14 @@ backend_log_dir: /var/log/autobot
 backend_data_dir: /var/lib/autobot
 backend_host: "0.0.0.0"
 backend_port: 8001
-backend_redis_host: "{{ hostvars[groups['database'][0]]['ansible_host'] | default('127.0.0.1') }}"
+# #24030: the updater's inventory names the Redis node. The `database` group also holds the SLM and any postgres
+# node, so its first host is only used for an inventory that does not name it.
+backend_redis_host: >-
+  {{ (('' if fleet_redis_node == inventory_hostname else fleet_redis_host) or '127.0.0.1')
+     if fleet_redis_problem is defined else (hostvars[groups['database'][0]]['ansible_host'] | default('127.0.0.1')) }}
 backend_redis_password: ""
 backend_cors_origins: "http://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }},https://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }},http://{{ slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1')) }},https://{{ slm_host | default(hostvars[groups.get('slm_manager', groups.get('slm', ['localhost']))[0]]['ansible_host'] | default('127.0.0.1')) }}"
 backend_llm_provider: "ollama"
-backend_llm_endpoint: "http://{{ backend_ollama_host | default('127.0.0.1') }}:{{ backend_ollama_port | default(11434) }}"  # #19861: backend_ollama_host from the wizard
 # 6-tier model mapping (#2553) — defaults from SSOT, overridable via env
 backend_llm_model: "{{ lookup('env', 'AUTOBOT_DEFAULT_LLM_MODEL') | default('qwen3.5:9b', true) }}"
 backend_routing_model: "{{ lookup('env', 'AUTOBOT_ROUTING_MODEL') | default('llama3.2:1b', true) }}"
@@ -34,7 +38,7 @@ backend_classification_model: "{{ lookup('env', 'AUTOBOT_CLASSIFICATION_MODEL') 
 backend_light_model: "{{ lookup('env', 'AUTOBOT_LIGHT_PROCESSING_MODEL') | default('phi3:mini', true) }}"
 backend_instruction_model: "{{ lookup('env', 'AUTOBOT_INSTRUCTION_MODEL') | default('mistral:7b-instruct', true) }}"
 backend_system_model: "{{ lookup('env', 'AUTOBOT_SYSTEM_MODEL') | default('dolphin-llama3:8b', true) }}"
-backend_embedding_model: "{{ lookup('env', 'AUTOBOT_EMBEDDING_MODEL') | default('nomic-embed-text:latest', true) }}"
+backend_embedding_model: "{{ lookup('env', 'AUTOBOT_EMBEDDING_MODEL') | default(ollama_default_embedding_model, true) }}"
 # AI Stack connection (#4087: derive from inventory SSOT — same pattern as redis_host/frontend_host)
 # co-located (single-host): backend_ai_stack_host stays 127.0.0.1
 # distributed (fleet):      backend_ai_stack_host is set from ai_stack_host in production.yml

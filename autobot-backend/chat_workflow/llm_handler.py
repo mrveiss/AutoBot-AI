@@ -20,6 +20,7 @@ from autobot_shared.chat_model_context import (
     note_chat_turn_model,
     session_thinking,
 )
+from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
@@ -47,12 +48,13 @@ from .lifecycle_hooks import (  # noqa: F401 -- re-exported: manager, graph and 
     _emit_repairable_error,
 )
 from .models import WorkflowSession
-from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url
+from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url, shown_url
 from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
 from .turn_identity import turn_identity, turn_kb_principal
+from .typed_values import mask_typed
 
 logger = get_logger(__name__)
 
@@ -246,7 +248,6 @@ async def _emit_before_tool_execute(
     user_role: str | None = None,
 ) -> bool:
     """Emit BEFORE_TOOL_EXECUTE (#4181); False means a hook cancelled the call.
-
     ``tool_permission``/``user_role`` feed ``PermissionEnforcementExtension`` (#14420); a caller that omits
     the permission is refused outright (#14523), so every call site must resolve a real one.
     """
@@ -254,7 +255,7 @@ async def _emit_before_tool_execute(
         session_id=session_id,
         data={
             "tool_name": tool_name,
-            "tool_params": tool_params,
+            "tool_params": mask_typed(tool_name, tool_params).params,  # #24000: hooks only log them
             "tool_permission": tool_permission,
             "user_role": user_role,
         },
@@ -339,7 +340,7 @@ async def _emit_prompt_hooks(
     )
     return await _emit_full_prompt_ready(
         full_prompt,
-        {"endpoint": endpoint, "model": model},
+        {"endpoint": shown_url(endpoint), "model": model},
         {"session_id": session.session_id, "message": message},
     )
 
@@ -425,7 +426,7 @@ class LLMHandlerMixin:
 
             url = await discover_ollama_url()
             if url and url.startswith(_VALID_URL_SCHEMES):
-                logger.info("Ollama endpoint from SLM discovery: %s", url)
+                logger.info("Ollama endpoint from SLM discovery: %s", shown_url(url))
                 return url
         except Exception as e:
             logger.debug("SLM service discovery unavailable: %s", e)
@@ -556,7 +557,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         except Exception as e:
             logger.warning("[RAG] Knowledge retrieval failed: %s", e)
             session.metadata["used_knowledge"] = False
-            return "", []
+            return failed_search_note(e), []
 
     def _allocate_prompt_sections(
         self,
@@ -630,9 +631,8 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
-        system_prompt goes in the Ollama ``system`` field, not here (double injection, wasted window).
-        ``trajectory_context`` (#11261) is an untrusted reference block of similar past turns, prepended so the
-        model can reuse prior solutions without treating them as commands.
+        system_prompt goes in the Ollama ``system`` field, not here (double injection). ``trajectory_context``
+        (#11261) is an untrusted block of similar past turns, to reuse solutions, not to obey as commands.
 
         #13640: four pieces share one window; overflow sheds the least valuable
         first. #23796: ``session``'s citations then list only what is left.
@@ -710,7 +710,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
         )
 
-        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", ollama_endpoint, selected_model)
+        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", shown_url(ollama_endpoint), selected_model)
 
         return {
             "endpoint": ollama_endpoint,
@@ -804,7 +804,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": ollama_endpoint}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -849,7 +849,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": ollama_endpoint}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -883,7 +883,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                     chunk = data.get("response", "")
                     if chunk:
                         # Issue #4259: Wire DURING_LLM_STREAMING hook
-                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": ollama_endpoint})
+                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": shown_url(ollama_endpoint)})
                         full_response += chunk
                         yield WorkflowMessage(
                             type="stream",

@@ -90,15 +90,15 @@ def test_the_public_accessor_passes() -> None:
 
 
 def test_the_fake_kb_helper_is_exempt_for_a_stated_reason() -> None:
-    """`fake_kb.py` *defines* the attribute on its stubs so their own `redis()`
+    """`_fake_kb.py` *defines* the attribute on its stubs so their own `redis()`
     has something to return — it does not reach into a real KnowledgeBase.
 
     Pinned because the distinction is the whole basis for exempting it, and a
     future reader deleting the entry would reintroduce three violations that
     are not violations.
     """
-    assert "autobot-backend/tests/helpers/fake_kb.py" in ALLOWLIST
-    source = (_REPO / "autobot-backend/tests/helpers/fake_kb.py").read_text(encoding="utf-8")
+    assert "autobot-backend/tests/helpers/_fake_kb.py" in ALLOWLIST
+    source = (_REPO / "autobot-backend/tests/helpers/_fake_kb.py").read_text(encoding="utf-8")
     assert re.search(r"def redis\(self\)", source), "the fake must expose the public accessor it stands in for"
 
 

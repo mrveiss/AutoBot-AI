@@ -308,10 +308,10 @@ onUnmounted(() => {
   color: var(--text-tertiary);
 }
 
-.value.simple { color: var(--color-success); }
-.value.research { color: var(--color-info); }
-.value.install { color: var(--color-warning); }
-.value.complex { color: var(--color-error); }
+.value.simple { color: var(--ok-fg); }
+.value.research { color: var(--info-fg); }
+.value.install { color: var(--warn-fg); }
+.value.complex { color: var(--alert-text); }
 
 .current-step {
   margin-bottom: var(--spacing-4);

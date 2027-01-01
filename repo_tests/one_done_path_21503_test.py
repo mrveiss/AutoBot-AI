@@ -17,9 +17,8 @@ What can still bypass it is code that skips ``transition_status``:
 * a LITERAL write of ``WorkItemStatus.IN_REVIEW`` outside its one home (the handoff's ``agent_to_human``),
   since an item put in review with no reviewer named has nobody entitled to approve it (#21591). This census
   sees only literal-member writes (``.status = IN_REVIEW``, a stamp helper given the literal,
-  ``.values(status=...)``, ``LLCWorkItem(status=...)``). The generic ``WorkItemService.transition_status``
-  path writes a status held in a variable, so it can still enter review without a reviewer; that path is
-  the open decision in #21645.
+  ``.values(status=...)``, ``LLCWorkItem(status=...)``). The writers that hold a status in a variable
+  (``transition_status``, ``create``) refuse review with no named reviewer at run time (#21645).
 
 Boundary: a name is followed through ``import ... as`` and ``Alias = Name``; a write is an assignment (plain or
 annotated) of the member to ``.status``, a stamp helper given it, ``.values(status=...)`` or ``LLCWorkItem(status=...)``
@@ -287,7 +286,7 @@ def test_nothing_outside_the_homes_writes_done_to_a_work_item() -> None:
 
 def test_nothing_outside_the_homes_writes_in_review_to_a_work_item() -> None:
     offenders = [f"{rel}:{n}" for rel, text in _production() if rel not in _REVIEW_HOMES for n in review_writes(text)]
-    message = "a literal IN_REVIEW write outside HandoffService.agent_to_human (generic transition path: #21645): "
+    message = "a literal IN_REVIEW write outside HandoffService.agent_to_human (put it in review through the handoff): "
     assert not offenders, message + ", ".join(offenders)
 
 

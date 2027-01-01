@@ -34,7 +34,8 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from chat_history import ChatHistoryManager
 from security.session_ownership import build_owner_metadata
-from services.agent_terminal.session_workspace import release_workspace_hold, workspace_owner
+from services.agent_terminal.session_workspace import release_workspace_hold
+from utils.workspaces_root import workspace_owner
 
 logger = get_logger(__name__)
 

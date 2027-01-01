@@ -10,8 +10,8 @@ import type { UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadF
 
 type Translate = ReturnType<typeof useI18n>['t']
 
-/** What helps when only some parts are stored; a recording is transcribed from the start for that. */
-export type StoreTheRest = 'addAgain' | 'uploadAgain' | 'transcribeAgain'
+/** What helps when only some parts are stored. */
+export type StoreTheRest = 'addAgain' | 'uploadAgain'
 
 /** Null when the content is stored whole and this request added at least a part of it. */
 export function storedNote(answer: StoredParts | undefined, t: Translate, remedy: StoreTheRest = 'addAgain'): string | null {

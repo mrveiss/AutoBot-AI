@@ -691,6 +691,9 @@
       "deletedWithFactsMixed": "Deleted {count} chats (facts removed from some, preserved in others)",
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "گفتگو حذف نشد، زیرا برخی فایل‌ها منتقل نشدند. اگر تلاش دوباره کمک نکرد، پوشه یا گزینهٔ دیگری انتخاب کنید.",
+      "filesNotMoved": "منتقل نشدند: {files}.",
+      "filesCopiedKept": "کپی شدند، اما نسخهٔ اصلی باقی ماند: {files}.",
       "showFallbackChip": "نمایش نشان جایگزین"
     },
     "overseer": {
@@ -2503,5 +2506,24 @@
     "label": "درخت فایل‌های سندباکس",
     "empty": "سندباکس خالی است",
     "loading": "در حال بارگذاری…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "این درخواست پس از باز کردن آن تغییر کرده است. دوباره آن را بخوانید و سپس تصمیم بگیرید.",
+      "read": "نسخهٔ جدید را خواندم",
+      "reload": "پیش از تصمیم‌گیری صفحه را دوباره بارگذاری کنید. این صفحه نسخهٔ فعلی درخواست را ندارد.",
+      "settled": "دربارهٔ این درخواست قبلاً تصمیم گرفته شده یا پس گرفته شده است. فهرست به‌روز شد.",
+      "reviewInInbox": "بررسی در صندوق ورودی",
+      "fields": "فیلدهای تغییرکرده: {fields}"
+    },
+    "details": {
+      "show": "نمایش جزئیات",
+      "hide": "پنهان کردن جزئیات",
+      "openToApprove": "پیش از تأیید، جزئیات را باز کنید.",
+      "label": "جزئیات درخواست"
+    },
+    "requester": {
+      "named": "{id} (خود را چنین می‌نامد: {name})"
+    }
   }
 }

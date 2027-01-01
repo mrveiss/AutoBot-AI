@@ -249,7 +249,7 @@ onMounted(() => {
 }
 
 .error-content .icon {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-message {

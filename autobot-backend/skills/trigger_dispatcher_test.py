@@ -15,6 +15,7 @@ the event (``api.files.upload_file``, ``AgentExecutor._maybe_trigger_gap_develop
 so they prove the whole chain and not just the dispatcher's own input handling.
 """
 
+import asyncio
 import inspect
 import io
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from starlette.datastructures import UploadFile
 
+from autobot_shared.async_compat import fire_and_forget
 from skills.base_skill import BaseSkill, DeclarativeSkill, SkillManifest
 from skills.builtin.autonomous_skill_development import AutonomousSkillDevelopmentSkill
 from skills.builtin.document_analysis import DocumentAnalysisSkill
@@ -185,7 +187,11 @@ async def test_file_upload_endpoint_emits_document_uploaded(registry, monkeypatc
 
     handler = AsyncMock(return_value={"success": True})
     with patch.object(DocumentAnalysisSkill, "_analyze", new=handler):
+        # The route launches the skills in the background (#14490); keep the task so that the test can wait for it.
+        launched = []
+        monkeypatch.setattr(files_api, "fire_and_forget", lambda *a, **kw: launched.append(fire_and_forget(*a, **kw)))
         await files_api.upload_file(request=request, file=upload, path="", overwrite=False)
+        await asyncio.gather(*launched)
 
     handler.assert_awaited_once()
     assert handler.await_args.args[0]["file_path"] == str(tmp_path / "notes.txt")

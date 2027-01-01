@@ -6,7 +6,7 @@
   the auto-detected category, its upload progress or result, and the expandable content preview.
 -->
 <template>
-  <li class="file-item flex flex-col gap-2 rounded-md border bg-[var(--surface)] p-3" :class="[item.status, BORDERS[item.status] ?? 'border-[var(--border)]', { expanded }]">
+  <li class="file-item flex flex-col gap-2 rounded-md border bg-[var(--surface)] p-3" :class="[item.status, ownValue(BORDERS, item.status, 'border-[var(--border)]'), { expanded }]">
     <div class="flex cursor-pointer items-center gap-3" @click="emit('toggle', item.id)">
       <Icon :name="getFileIcon(item.file.name, false)" aria-hidden="true" />
       <div class="flex min-w-0 flex-1 flex-col">
@@ -44,7 +44,7 @@
     <p v-else-if="item.status === 'completed'" class="file-status success m-0 flex items-center gap-2 text-sm text-[var(--ok-fg)]">
       <Icon name="check-circle" aria-hidden="true" />{{ $t('knowledge.upload.uploadedSuccessfully') }}
     </p>
-    <p v-if="item.noSpeech && item.status !== 'uploading'" class="file-no-speech m-0 flex items-center gap-2 text-sm text-[var(--muted)]">
+    <p v-if="item.status === 'completed' && item.noSpeech" class="file-no-speech m-0 flex items-center gap-2 text-sm text-[var(--muted)]">
       <Icon name="info-circle" aria-hidden="true" />{{ $t('knowledge.upload.noSpeechRanges', { ranges: item.noSpeech }) }}
     </p>
     <p v-if="item.status === 'failed'" class="file-status error m-0 flex items-center gap-2 text-sm text-[var(--bad-fg)]">
@@ -65,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseBadge, BaseButton, BaseProgress } from '@autobot/ui'
+import { BaseBadge, BaseButton, BaseProgress, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useKnowledgeIcons } from '@/composables/knowledge/useKnowledgeIcons'
 import { getFileExtension, truncateFileName } from '@/composables/knowledge/knowledgeUploadFileUtils'

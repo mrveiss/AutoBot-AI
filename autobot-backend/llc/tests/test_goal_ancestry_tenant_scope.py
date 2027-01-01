@@ -40,7 +40,9 @@ async def session():
         # must not cross a tenant boundary, so it is the one tested for real;
         # the work-item predicate is asserted on the compiled SQL below.
         await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[LLCGoal.__table__]))
-    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    maker = async_sessionmaker(  # canonical: ignore py-adhoc-db-engine (test-local session factory)
+        engine, class_=AsyncSession, expire_on_commit=False
+    )
     async with maker() as s:
         yield s
     await engine.dispose()
@@ -73,15 +75,20 @@ class TestWorkItemLookupIsScoped:
         sql = str(scoped)
         assert "company_id" in sql, "a scoped fetch must filter on the owning company"
 
-    def test_the_service_applies_the_predicate_only_when_scoped(self):
-        """Optional by design: internal callers' scope is set by their entry point."""
-        import inspect
+    @pytest.mark.asyncio
+    async def test_the_service_always_applies_the_predicate(self):
+        """No unscoped form is left: the query filters on the company, and a call that names none fails (#15989)."""
+        from unittest.mock import AsyncMock
 
         from llc.services.work_item_service import WorkItemService
 
-        src = inspect.getsource(WorkItemService.get)
-        assert "if company_id is not None:" in src
-        assert "LLCWorkItem.company_id ==" in src
+        db = AsyncMock()
+        db.execute.return_value.scalar_one_or_none = lambda: None
+        await WorkItemService().get(db, uuid.uuid4(), company_id=str(ALICE_CO))
+        assert "llc_work_items.company_id =" in str(db.execute.await_args.args[0])
+
+        with pytest.raises(TypeError, match="company_id"):
+            await WorkItemService().get(db, uuid.uuid4())
 
 
 class TestGoalAncestryIsScoped:
@@ -103,13 +110,12 @@ class TestGoalAncestryIsScoped:
         assert [node["title"] for node in chain] == ["Confidential objective"]
 
     @pytest.mark.asyncio
-    async def test_unscoped_call_is_unchanged_for_the_llc_context_builder(self, session):
-        """`llc/kb/context_builder.py:199` passes no company and must keep working."""
+    async def test_a_call_that_names_no_company_fails(self, session):
+        """The unscoped form returned any company's chain; since #15989 it does not exist."""
         goal = await _seed_goal(session, BOB_CO)
 
-        chain = await GoalService().get_goal_ancestry_for_work_item(session, goal.id)
-
-        assert len(chain) == 1
+        with pytest.raises(TypeError, match="company_id"):
+            await GoalService().get_goal_ancestry_for_work_item(session, goal.id)
 
 
 class TestCrossCompanyParentEdgeCannotLeakTheChain:

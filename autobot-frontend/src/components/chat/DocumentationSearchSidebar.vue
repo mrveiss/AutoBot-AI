@@ -174,9 +174,9 @@ import { ref, onMounted, watch } from 'vue'
 import DocumentationResultCard from './DocumentationResultCard.vue'
 import DocumentationSuggestionChip from './DocumentationSuggestionChip.vue'
 import DocumentationCategoryFilter from './DocumentationCategoryFilter.vue'
-import { useDocumentationSearch } from '@/composables/chat/useDocumentationSearch'
-import type { DocResult, DocCategory } from '@/composables/chat/useDocumentationSearch'
+import { useDocumentationSearch, type DocResult, type DocCategory } from '@/composables/chat/useDocumentationSearch'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('DocumentationSearchSidebar')
 
@@ -250,7 +250,7 @@ const categoryIcons: Record<string, IconName> = {
 }
 
 const getCategoryIcon = (category: string): IconName => {
-  return categoryIcons[category] || categoryIcons.general
+  return ownValue(categoryIcons, category, categoryIcons.general)
 }
 
 // Methods
@@ -312,7 +312,7 @@ const handleSortChange = () => {
     category: (a, b) => a.category.localeCompare(b.category),
     date: (_a, _b) => 0 // Would need indexed_at field
   }
-  results.value.sort(sortFns[sortBy.value] || sortFns.relevance)
+  results.value.sort(ownValue(sortFns, sortBy.value, sortFns.relevance))
 }
 
 const loadMore = async () => {
@@ -570,7 +570,7 @@ onMounted(() => {
 
 .clear-search-btn:hover {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .category-filter-section {
@@ -637,7 +637,7 @@ onMounted(() => {
   margin-top: var(--spacing-2);
   font-size: var(--text-xs);
   font-weight: var(--font-medium);
-  color: var(--color-info);
+  color: var(--info-fg);
   background: var(--color-info-bg);
   border: 1px solid var(--color-info);
   border-radius: var(--radius-md);

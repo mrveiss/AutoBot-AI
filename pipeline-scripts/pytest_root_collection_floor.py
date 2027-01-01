@@ -25,8 +25,13 @@ un-fakeable question: **does pytest reach any test at all under this path?**
   `scripts`), so a per-root *selection* floor would be false. A root that
   collects zero items, by contrast, is never legitimate — it is either a
   broken conftest or a path that no longer holds tests, and both are defects.
-* ONE pytest process over every root, so the run costs a single collection pass
-  and the node ids come back relative to the repository root.
+* ONE pytest process per pytest command of the workflow, over the roots that
+  command names, so node ids come back relative to the repository root. Never one
+  process over every root: the workflow runs `autobot-slm-backend` in a command of
+  its own because both backends define top-level `config`, `models` and `api`, and
+  the SLM conftest refuses to load where the other backend's are already imported
+  (#23021). A root that two commands name is collected in both, because each of
+  them has to reach tests under it.
 * The roots are DERIVED from the workflow, never listed here. A root added to
   `marker-tests.yml` is checked the moment it is added; a root renamed at one
   end breaks this instead of quietly narrowing what is checked.
@@ -90,8 +95,8 @@ def roots_in(tokens: Sequence[str], repo_root: Path) -> List[str]:
     ]
 
 
-def workflow_roots(workflow: Path, repo_root: Path = REPO_ROOT) -> List[str]:
-    """Every root named by every pytest invocation in the workflow, deduplicated.
+def workflow_invocations(workflow: Path, repo_root: Path = REPO_ROOT) -> List[List[str]]:
+    """The roots of each pytest invocation in the workflow, one list per invocation that names any.
 
     Parsed off the raw text rather than the YAML tree: this file only needs the
     `python -m pytest ...` command lines, and reading them directly keeps the
@@ -99,25 +104,26 @@ def workflow_roots(workflow: Path, repo_root: Path = REPO_ROOT) -> List[str]:
     requirements are necessarily installed.
     """
     text = workflow.read_text(encoding="utf-8")
-    seen: Dict[str, None] = {}
+    invocations: List[List[str]] = []
     for block in re.findall(r"python -m pytest(?:.|\n)*?(?=\n\s*\n|\Z)", text):
         tokens = command_tokens(block)
         if tokens[:3] != ["python", "-m", "pytest"]:
             continue
-        for root in roots_in(tokens[3:], repo_root):
-            seen.setdefault(root, None)
-    return list(seen)
+        roots = list(dict.fromkeys(roots_in(tokens[3:], repo_root)))
+        if roots:
+            invocations.append(roots)
+    return invocations
 
 
 def collect(roots: Sequence[str], repo_root: Path = REPO_ROOT) -> subprocess.CompletedProcess:
-    """One `--collect-only` pass over every root, node ids on stdout.
+    """One `--collect-only` pass over the roots of one invocation, node ids on stdout.
 
     `-q -q` is required, not cosmetic: pytest prints the *tree* form of
     `--collect-only` at verbosity >= 0, and the repository's `addopts` already
     carries `--verbose`, so a single `-q` only cancels it back to the tree.
     Node ids appear only below zero.
 
-    `--continue-on-collection-errors` so the node ids of every root are emitted
+    `--continue-on-collection-errors` so the node ids of each root are emitted
     even when one module fails to import. Without it pytest raises Interrupted
     at the first error batch, and a root listed after the broken one would read
     as empty for a reason that has nothing to do with that root.
@@ -199,32 +205,44 @@ def check(result: subprocess.CompletedProcess, roots: Sequence[str]) -> Dict[str
     return tally
 
 
+def check_invocations(invocations: Sequence[Sequence[str]]) -> int:
+    """Check each invocation in a pytest process of its own; the exit status, 0 only when all of them hold.
+
+    A failed one does not end the run, so one run names every root that needs attention.
+    """
+    if not invocations:
+        print("FAIL: no pytest root was derived from the workflow, so this check inspected nothing", file=sys.stderr)
+        return 1
+    failed = 0
+    for number, roots in enumerate(invocations, 1):
+        print(f"Invocation {number} of {len(invocations)}, {len(roots)} pytest root(s): {' '.join(roots)}", flush=True)
+        try:
+            tally = check(collect(roots), roots)
+        except CollectionFloorError as error:
+            print(f"FAIL: {error}", file=sys.stderr, flush=True)
+            failed += 1
+            continue
+        width = max(len(root) for root in roots)
+        for root, count in tally.items():
+            print(f"  {root:<{width}}  {count:>6} collected")
+    if failed:
+        print(f"FAIL: {failed} of {len(invocations)} pytest invocation(s) did not hold.", file=sys.stderr)
+        return 1
+    print("OK: every named root collects at least one test.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
         "roots",
         nargs="*",
-        help="roots to check; default is every root named by the workflow (CI passes none)",
+        help="roots to check in one pytest process; default is each invocation of the workflow (CI passes none)",
     )
     parser.add_argument("--workflow", type=Path, default=DEFAULT_WORKFLOW)
     args = parser.parse_args(argv)
 
-    roots = args.roots or workflow_roots(args.workflow)
-    print(f"Checking {len(roots)} pytest root(s) named by {args.workflow.name}:")
-    for root in roots:
-        print(f"  {root}")
-
-    try:
-        tally = check(collect(roots), roots)
-    except CollectionFloorError as error:
-        print(f"FAIL: {error}", file=sys.stderr)
-        return 1
-
-    width = max(len(root) for root in roots)
-    for root, count in tally.items():
-        print(f"  {root:<{width}}  {count:>6} collected")
-    print(f"OK: every named root collects at least one test ({sum(tally.values())} in total).")
-    return 0
+    return check_invocations([args.roots] if args.roots else workflow_invocations(args.workflow))
 
 
 if __name__ == "__main__":

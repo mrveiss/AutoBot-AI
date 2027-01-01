@@ -80,6 +80,12 @@ MID: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Ansible YAML and templates are a subset of tracked files; other trees grow independently of it.",
     ),
+    "ansible-collections-file-lists-used-24034": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Ansible YAML is a subset of all tracked YAML; workflow and compose YAML grow independently of the "
+        "ansible tree, so a share of all YAML sinks with nothing wrong.",
+    ),
     "ansible-apt-repo-budget-override-sweep": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -91,6 +97,12 @@ MID: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Ansible YAML is a subset of all tracked YAML under the SLM backend; templates, scripts and "
         "docs beside it grow independently, so a share of the tree sinks with nothing wrong.",
+    ),
+    "ansible-include-passes-its-tags-20782": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Ansible YAML without the fixtures is a subset of all tracked YAML; workflow and compose YAML grow "
+        "independently of it, so a share of all YAML sinks with nothing wrong.",
     ),
     "import-cycle-edges": (
         ABSOLUTE,
@@ -319,5 +331,15 @@ MID: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Every tracked .py file, so a blocking sleep in a coroutine anywhere is seen (#21527); files are added "
         "in every PR, so an exact floor would fail any new file.",
+    ),
+    "config-writers-gate-23908": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under autobot-backend; the test-file share drifts.",
+    ),
+    "admin-only-surfaces-17812": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "The main app's view components, a small subset of all tracked `.vue`; the components and the other app drift.",
     ),
 }

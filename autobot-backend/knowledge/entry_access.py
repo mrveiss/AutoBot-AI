@@ -65,7 +65,8 @@ def _given_to_somebody(metadata: Dict[str, Any]) -> bool:
     if visibility == "organization":
         return bool(metadata.get("organization_id"))
     if visibility in ("group", "shared"):
-        return bool(decode_id_list(metadata.get("group_ids" if visibility == "group" else "shared_with")))
+        people = decode_id_list(metadata.get("shared_with")) if visibility == "shared" else []
+        return bool(people or decode_id_list(metadata.get("group_ids")))
     return visibility in PLATFORM_WIDE_VISIBILITY
 
 

@@ -307,6 +307,19 @@ def test_dump_slm_openapi_omits_websocket_paths_on_request(tmp_path, monkeypatch
     assert "x-websocket-paths" not in json.loads(dropped.read_text(encoding="utf-8"))
 
 
+def test_dump_slm_openapi_writes_the_file_the_slm_frontend_generates_from(tmp_path, monkeypatch):
+    """Key order decides the order of api.ts: sorted, indent 2, one newline, as scripts/dump_openapi.py (#21050)."""
+    app = type("App", (), {"routes": [], "openapi": lambda self: {"paths": {"/api/b": {}, "/api/a": {}}}})()
+    monkeypatch.setitem(sys.modules, "main", type("Main", (), {"app": app}))
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(os, "chdir", lambda *_a, **_k: None)
+    out = tmp_path / "openapi.json"
+    assert audit.dump_slm_openapi(str(out), include_websocket_paths=False) == 0
+    text = out.read_text(encoding="utf-8")
+    assert text == json.dumps(json.loads(text), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    assert text.index("/api/a") < text.index("/api/b")
+
+
 def test_dump_slm_openapi_strips_prose_with_the_shared_function(tmp_path, monkeypatch):
     """The SLM codegen dump drops descriptions and summaries through the main app's one strip_prose (#22745)."""
     spec = {
@@ -486,3 +499,15 @@ def test_extension_values_stay_opaque_while_prose_is_stripped():
     schema = {"description": "prose", "x-audit": {"description": "machine-value"}, "type": "object"}
     assert strip_prose(schema) == {"x-audit": {"description": "machine-value"}, "type": "object"}
     assert strip_prose({"x-audit": {"description": "machine-value"}}) == {"x-audit": {"description": "machine-value"}}
+
+
+def test_joining_normalized_parts_equals_normalizing_the_whole_path_13580():
+    routes = ["", "/", "status", "/{item_id}", "/{item_id}/files/{path:path}", "/x/:id", "/a?full=1", "/a/"]
+    prefixes = {"", "/api", "/api/teams/{team_id}"}  # the scan hands them over without a trailing slash
+    whole = {
+        audit.norm_path(pre + (route if route.startswith("/") else "/" + route if route else ""))
+        for pre in prefixes
+        for route in routes
+    }
+    alone = {audit.norm_path(route) for route in routes if route}
+    assert audit._combine_prefixed_paths({"m.py": routes}, {}, prefixes) == whole | alone

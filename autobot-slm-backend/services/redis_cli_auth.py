@@ -20,10 +20,13 @@ import os
 import shlex
 from dataclasses import dataclass
 
+from autobot_shared.secret_redaction import LOG_MASK
 from autobot_shared.ssot_config import config as ssot_config
 
 #: Remote shell prefix: read one stdin line into the env var redis-cli authenticates with.
 _STDIN_TO_REDISCLI_ENV = "IFS= read -r REDISCLI_AUTH && export REDISCLI_AUTH && "
+#: How the formatted output of ``redis-cli`` writes these bytes; any other byte outside printable ASCII is ``\xNN``.
+_ESCAPES = {34: '\\"', 92: "\\\\", 10: "\\n", 13: "\\r", 9: "\\t", 7: "\\a", 8: "\\b"}
 
 
 @dataclass(frozen=True)
@@ -64,3 +67,21 @@ def redis_cli_auth(secret: str | None = None) -> RedisCliAuth:
         return RedisCliAuth(user_flag="", stdin=None)
     username = ssot_config.redis.username or "default"
     return RedisCliAuth(user_flag=f"--user {shlex.quote(username)} ", stdin=f"{secret}\n".encode())
+
+
+def config_get_values(output: str, *names: str) -> dict[str, str]:
+    """The values of *names* in the output of ``CONFIG GET <name>`` commands; one Redis did not answer is missing.
+
+    Each name is looked up rather than every second line taken: a message of ``ssh`` may come before the replies.
+    """
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return {name: lines[lines.index(name) + 1] for name in names if name in lines[:-1]}
+
+
+def mask_redis_password(text: str) -> str:
+    """*text* from ``redis-cli`` with the configured password masked, as it is and as formatted output escapes it."""
+    secret = ssot_config.redis.password
+    if not secret:
+        return text
+    escaped = "".join(_ESCAPES.get(b) or (chr(b) if 32 <= b < 127 else f"\\x{b:02x}") for b in secret.encode())
+    return text.replace(escaped, LOG_MASK).replace(secret, LOG_MASK)

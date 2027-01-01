@@ -16,8 +16,8 @@ never cached, so a config reload or a new discovery is seen by the very next che
 
 Every origin is shaped by :func:`autobot_shared.egress_allowlist.strict_origin`. Nothing here makes a network
 call: the config manager and the config registry are read from memory, and the discovered host is the one
-:func:`discover_ollama_url` last returned, from whichever source answered (SLM, cache or the ``OLLAMA_URL`` env
-fallback).
+:func:`discover_ollama_url` last returned (SLM or its cache). With no SLM answer it returns nothing and chat
+dials the configured address.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from typing import Any, List, Optional
 from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from config.model_config import ModelConfigMixin
+from config.model_config import ModelConfigMixin, gpu_ollama_url
 from config.registry import ConfigRegistry
 from config.service_config import ServiceConfigMixin
 from dependencies import provide_config_manager
@@ -88,8 +88,8 @@ def _resolved_url(manager: Any) -> Optional[str]:
 
     None when a value carrying credentials decided it: the request path drops them, and that origin is not trusted.
     """
-    url = _LoadedConfig(manager)._resolve_default_ollama_endpoint()
-    return url if url == _LoadedConfig(manager, credentials=False)._resolve_default_ollama_endpoint() else None
+    url = _LoadedConfig(manager).resolve_default_ollama_endpoint()
+    return url if url == _LoadedConfig(manager, credentials=False).resolve_default_ollama_endpoint() else None
 
 
 def _config_origins() -> List[str]:
@@ -104,7 +104,7 @@ def _config_origins() -> List[str]:
     ollama_cfg = manager.get_nested_loaded("backend.llm.ollama", {}) or {}
     urls = [
         ollama_cfg.get("endpoint"),
-        ollama_cfg.get("gpu_endpoint"),
+        gpu_ollama_url(ollama_cfg),
         config.ollama_url,
         config.llm.ollama_gpu_endpoint,
     ]
