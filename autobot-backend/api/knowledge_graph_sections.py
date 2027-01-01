@@ -99,7 +99,7 @@ async def bucket_sections_for_graph(
     if not body.include_buckets or body.category_filter:
         return []
     try:
-        viewer = viewer_for(current_user, ledger)
+        viewer = await viewer_for(current_user, ledger)
         built = await _built_buckets(kb, body, viewer)
     except Exception as e:
         logger.warning("Failed to build bucket sections: %s", e)

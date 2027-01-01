@@ -48491,6 +48491,25 @@ export interface components {
         ConversationDistributionResponse: {
             [key: string]: unknown;
         };
+        /** ConversationFileCleanupStatus */
+        ConversationFileCleanupStatus: {
+            /** Pending Cleanup Files */
+            pending_cleanup_files: number;
+            /** Pending Cleanup Bytes */
+            pending_cleanup_bytes: number;
+            /** Stuck Cleanup Files */
+            stuck_cleanup_files: number;
+            /** Stuck Cleanup Bytes */
+            stuck_cleanup_bytes: number;
+            /** Stuck Cleanup */
+            stuck_cleanup: components["schemas"]["StuckConversationFile"][];
+            /** Gone Chat Files */
+            gone_chat_files: number | null;
+            /** Gone Chat Bytes */
+            gone_chat_bytes: number | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** ConversationFileInfo */
         ConversationFileInfo: {
             /** File Id */
@@ -76259,6 +76278,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** StuckConversationFile */
+        StuckConversationFile: {
+            /** File Id */
+            file_id: string;
+            /** File Size */
+            file_size?: number | null;
+            /** Failed Attempts */
+            failed_attempts: number;
+            /** Last Reason */
+            last_reason?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** SubStep */
         SubStep: {
             /** Key */
@@ -88267,9 +88299,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConversationFileCleanupStatus"];
                 };
             };
         };
@@ -136172,8 +136202,8 @@ export interface operations {
     find_duplicates_endpoint_api_dev_speedup_duplicates_get: {
         parameters: {
             query: {
-                min_lines?: number;
                 path: string;
+                min_lines?: number;
             };
             header?: never;
             path?: never;
@@ -136202,8 +136232,8 @@ export interface operations {
     analyze_patterns_endpoint_api_dev_speedup_patterns_get: {
         parameters: {
             query: {
-                pattern_type?: string | null;
                 path: string;
+                pattern_type?: string | null;
             };
             header?: never;
             path?: never;
@@ -136232,8 +136262,8 @@ export interface operations {
     analyze_imports_endpoint_api_dev_speedup_imports_get: {
         parameters: {
             query: {
-                show_unused?: boolean;
                 path: string;
+                show_unused?: boolean;
             };
             header?: never;
             path?: never;
@@ -136291,8 +136321,8 @@ export interface operations {
     find_refactoring_opportunities_endpoint_api_dev_speedup_refactoring_get: {
         parameters: {
             query: {
-                min_complexity?: number;
                 path: string;
+                min_complexity?: number;
             };
             header?: never;
             path?: never;
@@ -136321,8 +136351,8 @@ export interface operations {
     analyze_quality_endpoint_api_dev_speedup_quality_get: {
         parameters: {
             query: {
-                severity?: string | null;
                 path: string;
+                severity?: string | null;
             };
             header?: never;
             path?: never;

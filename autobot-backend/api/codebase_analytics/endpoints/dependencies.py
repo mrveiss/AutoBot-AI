@@ -25,6 +25,7 @@ from auth_middleware import get_current_user
 from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.release_info import describe_analyzed_tree
 from tasks.analytics_tasks import run_dependency_analysis
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.chromadb_client import get_all_paginated
@@ -341,6 +342,7 @@ def _build_visualization_graph(
     import_relationships: List[Dict],
     external_deps: Dict[str, int],
     circular_deps: List[Dict],
+    analyzed_tree: Dict[str, str | None],
 ) -> Dict:
     """
     Build graph structure and response dict for visualization.
@@ -352,6 +354,7 @@ def _build_visualization_graph(
         import_relationships: List of import relationships
         external_deps: External dependency counts
         circular_deps: Detected circular dependencies
+        analyzed_tree: Which tree was scanned (#17583)
 
     Returns:
         Complete response dictionary
@@ -384,6 +387,7 @@ def _build_visualization_graph(
     return {
         "status": "success",
         "dependency_data": {
+            "analyzed_tree": analyzed_tree,
             "modules": list(modules.values()),
             "import_relationships": import_relationships[:1000],  # Limit for UI
             "graph": {"nodes": nodes[:500], "edges": edges[:2000]},
@@ -439,10 +443,11 @@ async def _scan_filesystem_imports(
     import_relationships: List[Dict],
     external_deps: Dict[str, int],
     runtime_rels: List[Dict],
-) -> None:
+) -> Dict[str, str | None]:
     """Helper for get_dependencies. Scan filesystem Python files for imports.
 
     Ref: #1088. Issue #1197: also collects runtime_rels for circular detection.
+    Returns which tree was scanned (#17583).
     """
     python_files = await asyncio.to_thread(source_python_files, project_root)  # Issue #358 - avoid blocking
     # Prioritize source directories over infrastructure/tooling (#1197)
@@ -457,6 +462,7 @@ async def _scan_filesystem_imports(
             external_deps,
             runtime_rels,
         )
+    return await asyncio.to_thread(describe_analyzed_tree, project_root)
 
 
 @router.get("/analytics/dependencies")
@@ -496,7 +502,7 @@ async def get_dependencies(
         await _load_modules_from_chromadb(code_collection, modules, source_id=source_id)
 
     project_root = await resolve_scan_root(source_id)
-    await _scan_filesystem_imports(
+    analyzed_tree = await _scan_filesystem_imports(
         project_root,
         modules,
         import_relationships,
@@ -507,7 +513,7 @@ async def get_dependencies(
     # Build module index and detect circular imports (#1197)
     module_index = _build_module_index(modules)
     circular_deps = _detect_circular_deps(runtime_rels, module_index)
-    graph = _build_visualization_graph(modules, import_relationships, external_deps, circular_deps)
+    graph = _build_visualization_graph(modules, import_relationships, external_deps, circular_deps, analyzed_tree)
     return {**graph, "source_id": source_id}
 
 

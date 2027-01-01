@@ -10,6 +10,7 @@
 import { createLogger } from '@/utils/debugUtils'
 import { ICONS } from '@/components/ui/Icon.vue'
 import type { IconName } from '@/components/ui/Icon.vue'
+import { ownValue } from '@autobot/ui'
 
 // ============================================================================
 // STATUS ICONS
@@ -170,7 +171,7 @@ export function getFileIcon(filename: string, isFolder: boolean = false): string
   const ext = filename.split('.').pop()?.toLowerCase()
   if (!ext) return fileTypeIcons.file
 
-  return fileTypeIcons[ext as keyof typeof fileTypeIcons] || fileTypeIcons.file
+  return ownValue(fileTypeIcons, ext as keyof typeof fileTypeIcons, fileTypeIcons.file)
 }
 
 // ============================================================================
@@ -238,7 +239,7 @@ export function getFileIconName(filename: string, isFolder: boolean = false): Ic
   }
   const ext = filename.split('.').pop()?.toLowerCase()
   if (!ext) return 'file'
-  return fileExtensionIconNames[ext] ?? 'file'
+  return ownValue(fileExtensionIconNames, ext, 'file')
 }
 
 /**
@@ -280,7 +281,7 @@ const documentTypeIconNames: Record<string, IconName> = {
  */
 export function getDocumentTypeIconName(type: string): IconName {
   const normalizedType = typeof type === 'string' ? type.toLowerCase() : ''
-  return documentTypeIconNames[normalizedType] ?? 'file'
+  return ownValue(documentTypeIconNames, normalizedType, 'file')
 }
 
 /**
@@ -288,7 +289,7 @@ export function getDocumentTypeIconName(type: string): IconName {
  */
 export function getStatusIcon(status: string): IconName {
   const normalizedStatus = status.toLowerCase()
-  return statusIcons[normalizedStatus] || statusIcons['unknown']
+  return ownValue(statusIcons, normalizedStatus, statusIcons['unknown'])
 }
 
 /**
@@ -296,7 +297,7 @@ export function getStatusIcon(status: string): IconName {
  */
 export function getPlatformIcon(platform: string): string {
   const normalizedPlatform = platform.toLowerCase()
-  return platformIcons[normalizedPlatform as keyof typeof platformIcons] || platformIcons.unknown
+  return ownValue(platformIcons, normalizedPlatform as keyof typeof platformIcons, platformIcons.unknown)
 }
 
 /**
@@ -304,7 +305,7 @@ export function getPlatformIcon(platform: string): string {
  */
 export function getDocumentTypeIcon(type: string): string {
   const normalizedType = type.toLowerCase()
-  return documentTypeIcons[normalizedType as keyof typeof documentTypeIcons] || documentTypeIcons.file
+  return ownValue(documentTypeIcons, normalizedType as keyof typeof documentTypeIcons, documentTypeIcons.file)
 }
 
 /**
@@ -365,7 +366,7 @@ export function getStatusColorClass(status: string): string {
     loading: 'text-blue-600'
   }
 
-  return colorMap[normalizedStatus] || 'text-gray-400'
+  return ownValue(colorMap, normalizedStatus, 'text-gray-400')
 }
 
 /**

@@ -19,6 +19,7 @@
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { orgScope } from '@/utils/orgContext'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useCompanyStatusApi')
 
@@ -59,7 +60,7 @@ export const DESTRUCTIVE_ACTIONS: ReadonlySet<CompanyStatusAction> = new Set([
 /** Actions valid from the given status (empty for an unknown/terminal state). */
 export function transitionsFor(status: string | undefined | null): CompanyStatusAction[] {
   if (!status) return []
-  return VALID_TRANSITIONS[status as CompanyStatus] ?? []
+  return ownValue(VALID_TRANSITIONS, status as CompanyStatus, [])
 }
 
 export function useCompanyStatusApi() {

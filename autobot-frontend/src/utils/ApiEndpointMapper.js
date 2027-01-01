@@ -5,7 +5,7 @@
  * Provides graceful fallback handling and caching for API endpoint calls
  */
 
-import { HttpError } from '@autobot/ui';
+import { HttpError, ownValue } from '@autobot/ui';
 import { createLogger } from '@/utils/debugUtils';
 import { fetchWithAuth } from '@/utils/fetchWithAuth';
 import { silenceLimit } from '@/utils/silenceLimit';
@@ -126,7 +126,7 @@ class ApiEndpointMapper {
       }
     }
 
-    return defaults[endpoint] || { error: 'No fallback data available' }
+    return ownValue(defaults, endpoint, { error: 'No fallback data available' })
   }
 
   /**

@@ -3,8 +3,8 @@
 /** Uploading files into a conversation, with one progress figure for the whole batch (#21226). */
 
 import { ref, type Ref } from 'vue'
+import type { UploadProgressEvent } from '@autobot/ui'
 import i18n from '@/i18n'
-import type { UploadProgressEvent } from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { failureText, tr, type ConversationFileContext } from './conversationFileContext'
 import { useLatestRequest } from './useLatestRequest'
@@ -60,10 +60,14 @@ async function postFile(
 
 /** Post the files one after the other; stops at the first one the server did not store. */
 async function postEach(ctx: ConversationFileContext, batch: UploadBatch, progress: Ref<number>): Promise<boolean> {
-  for (const [index, file] of batch.files.entries()) {
+  // By bytes, so a large file moves the bar as far as its part of the batch; a batch of empty files has none.
+  const totalBytes = batch.files.reduce((sum, file) => sum + file.size, 0) || 1
+  let sentBytes = 0
+  for (const file of batch.files) {
     const stored = await postFile(ctx, batch.session, file, (share) => {
-      if (batch.owns()) progress.value = Math.round(((index + share) * COMPLETE_PERCENT) / batch.files.length)
+      if (batch.owns()) progress.value = Math.round(((sentBytes + share * file.size) * COMPLETE_PERCENT) / totalBytes)
     })
+    sentBytes += file.size
     if (!stored) return false
     batch.stored += 1
   }
