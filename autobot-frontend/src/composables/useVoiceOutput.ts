@@ -763,8 +763,7 @@ function _connectTtsWs(): Promise<WebSocket> {
       } else if (msg.type === 'tts_end') {
         // #12460: the backend sends tts_end even on a mid-stream failure, so this
         // is also what guarantees held audio is never stranded.
-        _endUtterance()
-        sentenceEnded(msg.sentence_id)
+        if (sentenceEnded(msg.sentence_id)) _endUtterance()
         _drainWhenFree()
       } else if (msg.type === 'error') {
         logger.warn('Voice WS server error:', msg.message)
@@ -966,7 +965,7 @@ export function useVoiceOutput() {
 
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await hasVoicesAvailable()) || stopSeq !== _stopSeq) return
+    if (!(await hasVoicesAvailable(refuseSpeech)) || stopSeq !== _stopSeq) return
 
     _speakController?.abort()
     _speakController = new AbortController()
@@ -988,7 +987,7 @@ export function useVoiceOutput() {
     const stopSeq = _stopSeq
     // #9999: surface a clear message instead of failing silently when the
     // deployment has no TTS voices installed.
-    if (!(await hasVoicesAvailable()) || stopSeq !== _stopSeq) return
+    if (!(await hasVoicesAvailable(refuseSpeech)) || stopSeq !== _stopSeq) return
     const sentence = asChosen(text.trim())
     try {
       const ws = await _connectTtsWs()

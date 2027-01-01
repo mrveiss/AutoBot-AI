@@ -379,7 +379,7 @@ async def voice_clone_api(
 async def voice_list_api(current_user: dict = Depends(voice_access.require_voice_list)):
     """List available voice profiles from TTS worker."""
     with speech_failures():
-        return voice_access.voices_for(current_user, await resolve_tts_provider().list_voices())
+        return await voice_access.voices_for(current_user, await resolve_tts_provider().list_voices())
 
 
 @router.post(

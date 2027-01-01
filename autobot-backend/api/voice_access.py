@@ -8,13 +8,17 @@ A cloned voice is somebody's voice. A non-administrator is offered, and may name
 the voices an administrator put on the active personality. Server speakers are an administrator's.
 """
 
+import asyncio
+import time
 from collections.abc import Callable
+from weakref import WeakKeyDictionary
 
 from fastapi import Depends, HTTPException, Request
 
 from api.voice_failures import speech_failures
 from auth_middleware import get_current_user
 from autobot_shared.auth.permissions import ADMIN_ROLES, is_admin_role, role_value
+from autobot_shared.env_utils import env_int_clamped
 from services.personality_service import get_personality_manager
 
 #: The right of the role table that listing the voices and the voice connection take.
@@ -24,6 +28,10 @@ VOICE_NOT_OFFERED_CODE = "voice.not_offered"
 #: All a non-administrator is told about a voice: no consent record, no creation date.
 _LISTED_FIELDS = ("id", "name", "builtin")
 _ADMIN_REQUIRED = "Admin permission required for this operation"
+#: How long the built-in voice ids of a speech service are kept before it is asked again.
+BUILTIN_VOICES_TTL_SECONDS = env_int_clamped("AUTOBOT_VOICE_BUILTIN_IDS_TTL_SECONDS", 300, 1, 86_400)
+#: Per speech service: (when to ask again, the ids). A failed listing is never stored.
+_builtin_ids: WeakKeyDictionary = WeakKeyDictionary()
 
 
 def _refuse_non_admin(request: Request, user: dict, detail: str | dict = _ADMIN_REQUIRED) -> None:
@@ -49,18 +57,28 @@ async def require_voice_list(request: Request, current_user: dict = Depends(get_
 
 
 def _personality_voices() -> set[str]:
-    """The voices an administrator put on the active personality."""
-    profile = get_personality_manager().get_active_profile()
+    """The voices an administrator put on the active personality; none when the personalities cannot be read."""
+    profile = get_personality_manager().get_active_profile(require_index=True)
     if not profile:
         return set()
     return {voice for voice in (profile.voice_id, *profile.voice_ids.values()) if voice}
 
 
-def voices_for(user: dict, voices: list[dict]) -> list[dict]:
+async def _builtin_voice_ids(service) -> frozenset:
+    """The ids of *service*'s built-in voices, asked at most once per TTL."""
+    kept = _builtin_ids.get(service)
+    if kept and time.monotonic() < kept[0]:
+        return kept[1]
+    ids = frozenset(voice.get("id") for voice in await service.list_voices() if voice.get("builtin"))
+    _builtin_ids[service] = (time.monotonic() + BUILTIN_VOICES_TTL_SECONDS, ids)
+    return ids
+
+
+async def voices_for(user: dict, voices: list[dict]) -> list[dict]:
     """*voices* as *user* may see them: all of it for an administrator or the named service."""
     if user.get("service") or is_admin_role(user.get("role")):
         return voices
-    chosen = _personality_voices()
+    chosen = await asyncio.to_thread(_personality_voices)
     return [
         {field: voice[field] for field in _LISTED_FIELDS if field in voice}
         for voice in voices
@@ -71,24 +89,21 @@ def voices_for(user: dict, voices: list[dict]) -> list[dict]:
 class OfferedVoices:
     """Which voices *user* may name: the one rule of the routes and of the voice connection.
 
-    The built-in voices are asked of the speech service once and remembered, so a connection that keeps this
-    does not ask for every sentence. The active personality is read on every check: when an administrator
-    changes its voice, the next sentence is judged by the new one.
+    The built-in ids are kept for a while; the active personality is read on every check, so a voice an
+    administrator changes there counts for the next sentence.
     """
 
     def __init__(self, user: dict, provider: Callable) -> None:
         self._user = user
         self._provider = provider
-        self._builtin: set[str] | None = None
 
     async def offers(self, voice_id: str) -> bool:
         """Whether *voice_id*, as the caller named it (empty: none named), may be used."""
-        if not voice_id or is_admin_role(self._user.get("role")) or voice_id in _personality_voices():
+        if not voice_id or is_admin_role(self._user.get("role")):
             return True
-        if self._builtin is None:
-            voices = await self._provider().list_voices()
-            self._builtin = {voice.get("id") for voice in voices if voice.get("builtin")}
-        return voice_id in self._builtin
+        if voice_id in await asyncio.to_thread(_personality_voices):
+            return True
+        return voice_id in await _builtin_voice_ids(self._provider())
 
 
 async def require_offered_voice(request: Request, user: dict, voice_id: str, provider: Callable) -> None:

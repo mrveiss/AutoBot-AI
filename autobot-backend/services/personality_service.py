@@ -314,8 +314,25 @@ class PersonalityManager:
         logger.info("Personality profile reset to default: %s", pid)
         return profile
 
-    def get_active_profile(self) -> PersonalityProfile | None:
-        """Return the active profile if personality is enabled, else None."""
+    def _index_readable(self) -> bool:
+        """False for an index that is there and cannot be read; a missing one is seeded on first read."""
+        if not self._index_path.exists():
+            return True
+        try:
+            _load_json(self._index_path)
+        except Exception as exc:
+            logger.error("Failed to read personality index: %s", exc)
+            return False
+        return True
+
+    def get_active_profile(self, *, require_index: bool = False) -> PersonalityProfile | None:
+        """Return the active profile if personality is enabled, else None.
+
+        With *require_index*, an unreadable index gives None instead of the default profile: for a caller
+        that grants something by what the profile names (#24385).
+        """
+        if require_index and not self._index_readable():
+            return None
         index = self._read_index()
         if not index.get("enabled", True):
             return None

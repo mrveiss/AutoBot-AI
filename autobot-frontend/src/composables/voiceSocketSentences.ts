@@ -39,7 +39,7 @@ export function asChosen(text: string): Sentence {
 }
 
 /** `reply` marks a "speak": the server streams it beside its sentence queue. */
-let _awaited: (Sentence & { id: string; reply: boolean })[] = []
+let _awaited: (Sentence & { id: string; reply: boolean; started?: boolean })[] = []
 let _sent = 0
 let _audioScheduled: Promise<void> = Promise.resolve()
 let _lastDecoded: Promise<unknown> = Promise.resolve()
@@ -58,14 +58,19 @@ export function sentenceSent(id: string, sentence: Sentence, reply = false): voi
 export function sentenceStarted(id: unknown): void {
   const at = _at(id)
   if (at < 0) return
+  _awaited[at].started = true
   const { reply } = _awaited[at]
   _awaited = _awaited.filter((sentence, i) => i >= at || sentence.reply !== reply)
 }
 
-/** An end without an id (an older server) settles the oldest one: answers come in the order asked. */
-export function sentenceEnded(id: unknown): void {
+/**
+ * An end without an id (an older server) settles the oldest one: answers come in the order asked.
+ * False for a sentence that never started: its end must not close the audio of the one that did.
+ */
+export function sentenceEnded(id: unknown): boolean {
   const at = id === undefined ? 0 : _at(id)
-  if (at >= 0) _awaited.splice(at, 1)
+  const ended = at >= 0 ? _awaited.splice(at, 1)[0] : undefined
+  return id === undefined || ended?.started === true
 }
 
 /** Whether a frame carrying *id* is still waited for. Without an id (an older server) it cannot be told: take it. */

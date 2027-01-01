@@ -20,7 +20,8 @@ from starlette.websockets import WebSocketDisconnect
 
 from api.voice_stream import router as voice_stream_router
 from security_layer import SecurityLayer
-from services.tts_client import TTSClient
+from services.personality_service import PersonalityManager
+from services.tts_client import TTSClient, TTSWorkerUnavailable
 
 VOICES = [
     {"id": "alba", "name": "Alba", "builtin": True},
@@ -117,3 +118,33 @@ def test_the_voices_are_listed_once_and_the_personality_is_read_for_every_senten
         profile.voice_id = "own00001"  # an administrator puts it on the personality
         assert _say(socket, "own00001", sentence_id="s3")["type"] == "tts_audio"
         assert tts.list_voices.await_count == 1
+
+
+@pytest.mark.parametrize("kind", ["speak", "speak_sentence"])
+def test_a_sentence_whose_voice_cannot_be_checked_is_still_ended(kind, fixture_wav) -> None:
+    with _connection("user", fixture_wav) as (socket, tts, _):
+        tts.list_voices.side_effect = TTSWorkerUnavailable("down")
+        socket.send_json({"type": kind, "text": "hello", "voice_id": "alba", "sentence_id": "s1"})
+        answers = []
+        while not answers or answers[-1]["type"] != "tts_end":
+            message = socket.receive_json()
+            if message.get("sentence_id") == "s1":
+                answers.append(message)
+    assert [message["type"] for message in answers] == ["error", "tts_end"]
+    assert (answers[0]["code"], answers[0]["audio_sent"]) == ("voice.speech_unavailable", False)
+    tts.stream_or_synthesize.assert_not_called()
+
+
+def test_a_failed_listing_is_not_kept(fixture_wav) -> None:
+    with _connection("user", fixture_wav) as (socket, tts, _):
+        tts.list_voices.side_effect = [TTSWorkerUnavailable("down"), VOICES]
+        assert _say(socket, "alba", sentence_id="s1")["code"] == "voice.speech_unavailable"
+        assert _say(socket, "alba", sentence_id="s2")["type"] == "tts_audio"
+        assert tts.list_voices.await_count == 2
+
+
+def test_an_unreadable_personality_index_offers_no_personality_voice(tmp_path) -> None:
+    manager = PersonalityManager()
+    manager._index_path = tmp_path / "index.json"
+    manager._index_path.write_text("not json", encoding="utf-8")
+    assert manager.get_active_profile(require_index=True) is None

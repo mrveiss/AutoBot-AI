@@ -104,12 +104,15 @@ function _sharedVoiceFetch(fetchVoices: () => Promise<ApiResourceOutcome>): Prom
  * once; each check used to call fetchVoices() independently, and useApiResource's `abortPrior` default cancels
  * the previous in-flight request — so the checks aborted each other (nginx 499), left `voices` empty, and fired
  * the "no voices" message on a deployment whose voices were fine.
+ *
+ * #24385: a 403 on the list is the missing speak right, which *onRefused* is told.
  */
-export async function hasVoicesAvailable(): Promise<boolean> {
+export async function hasVoicesAvailable(onRefused?: () => void): Promise<boolean> {
   const { voices, fetchVoices } = useVoiceProfiles()
   if (voices.value.length === 0) {
     const outcome = await _sharedVoiceFetch(fetchVoices)
     if (!outcome.ok) {
+      if (outcome.error?.message.endsWith(' 403')) onRefused?.() // useFetchEndpoint: "fetchVoices returned 403"
       // A failed or aborted fetch is NOT evidence of a zero-voice deployment; the next call re-checks (#11802).
       logger.warn('fetchVoices did not complete during TTS voice check:', outcome)
       return voices.value.length > 0

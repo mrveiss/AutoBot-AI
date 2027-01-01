@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import auth_middleware
+from api import voice_access
 from api.voice import router as voice_router
 from security_layer import SecurityLayer
 from services.tts_client import TTSClient
@@ -189,7 +190,31 @@ def _gates(dependant) -> set:
 
 
 def test_every_route_states_its_own_gate() -> None:
+    admin = auth_middleware.check_admin_permission
+    signed_in = auth_middleware.get_current_user
+    listing = voice_access.require_voice_list
+    expected = {
+        ("POST", "/listen"): {admin, signed_in},
+        ("POST", "/speak"): {signed_in},
+        ("POST", "/synthesize"): {signed_in},
+        ("POST", "/clone-voice"): {admin, signed_in},
+        ("GET", "/voices"): {listing, signed_in},
+        ("POST", "/voices/create"): {admin, signed_in},
+        ("DELETE", "/voices/{voice_id}"): {admin},
+        ("POST", "/transcribe"): {signed_in},
+    }
     assert not voice_router.dependencies
-    gates = {auth_middleware.check_admin_permission, auth_middleware.get_current_user}
-    for route in voice_router.routes:
-        assert gates & _gates(route.dependant), route.path
+    gates = {admin, signed_in, listing}
+    stated = {
+        (method, route.path): gates & _gates(route.dependant)
+        for route in voice_router.routes
+        for method in route.methods
+    }
+    assert stated == expected
+
+
+def test_the_built_in_voices_are_asked_for_once_across_requests(fixture_wav) -> None:
+    with _voice_api("user", fixture_wav) as (client, tts):
+        for _ in range(2):
+            assert client.post("/api/voice/synthesize", data={"text": "hello", "voice_id": "alba"}).status_code == 200
+    assert tts.list_voices.await_count == 1

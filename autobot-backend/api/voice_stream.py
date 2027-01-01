@@ -145,9 +145,9 @@ async def _stream_chunks_pipelined(
         await _send_json(ws, {"type": "tts_end", **ref})
         return
 
-    tts = get_tts_client()
     index = 0
     try:
+        tts = get_tts_client()  # inside: a sentence that has started must be ended
         async with aclosing(tts.stream_or_synthesize(text, voice_id=voice_id, language=language)) as stream:
             async for wav_bytes in stream:
                 if cancel_event.is_set():
@@ -328,6 +328,7 @@ async def _asks_offered_voice(msg: dict, ws: WebSocket, ctx: dict) -> bool:
     except SPEECH_SERVICE_DOWN as exc:
         logger.warning("The voices could not be listed: %s", type(exc).__name__)
         await _send_synthesis_failed(ws, text, False, ctx["cancel_tts"], _sentence_ref(msg))
+        await _send_json(ws, {"type": "tts_end", **_sentence_ref(msg)})  # the page waits until the sentence ends
         return False
     refusal = {"type": "error", "code": VOICE_NOT_OFFERED_CODE, "message": "That voice is not available"}
     await _send_json(ws, {**refusal, **_sentence_ref(msg)})

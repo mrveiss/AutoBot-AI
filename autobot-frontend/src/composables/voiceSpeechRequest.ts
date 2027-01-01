@@ -28,6 +28,7 @@ export function speechRefused(): boolean {
 }
 
 export function refuseSpeech(): void {
+  if (speechRefused()) return // said once, whichever request met the refusal first
   _refusedFor = _signedIn()
   forgetSentences() // nothing will answer them, and they are not said to be lost
   notifySpeechNotPermitted()

@@ -47,6 +47,7 @@ import {
   notifyVoiceNotOffered,
 } from '@/composables/voiceOutputNotices'
 import { useVoiceOutput } from '../useVoiceOutput'
+import { sentenceEnded, sentenceSent, sentenceStarted } from '../voiceSocketSentences'
 
 class FakeWebSocket {
   static OPEN = 1
@@ -110,6 +111,15 @@ describe('useVoiceOutput — what the server does not offer this person', () => 
     expect(selectedVoiceId.value).toBe('')
     await speakStreaming('again')
     expect(socket.sent[1].voice_id).toBe('')
+  })
+
+  it('does not close the audio of another sentence on the end of one that never started', () => {
+    sentenceSent('a', { text: 'one', voiceId: '', language: '' })
+    sentenceSent('b', { text: 'two', voiceId: '', language: '' })
+    sentenceStarted('a')
+
+    expect(sentenceEnded('b')).toBe(false)
+    expect(sentenceEnded('a')).toBe(true)
   })
 
   it('stops after one notice when the connection is refused, until another sign-in', async () => {
