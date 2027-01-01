@@ -122,15 +122,20 @@ class PersonalityManager:
     # Index helpers
     # ------------------------------------------------------------------
 
-    def _read_index(self) -> dict:
-        """Read index.json; return seeded defaults if missing."""
+    def _readable_index(self) -> dict | None:
+        """index.json as read once; None for one that is there and cannot be read. A missing one is seeded."""
         if not self._index_path.exists():
             return self._seed_index()
         try:
             return _load_json(self._index_path)
         except Exception as exc:
             logger.error("Failed to read personality index: %s", exc)
-            return {"active_id": "default", "enabled": True, "profiles": []}
+            return None
+
+    def _read_index(self) -> dict:
+        """Read index.json; return seeded defaults if missing, and the built-in ones if it cannot be read."""
+        index = self._readable_index()
+        return {"active_id": "default", "enabled": True, "profiles": []} if index is None else index
 
     def _write_index(self, index: dict) -> None:
         _save_json(self._index_path, index)
@@ -314,27 +319,14 @@ class PersonalityManager:
         logger.info("Personality profile reset to default: %s", pid)
         return profile
 
-    def _index_readable(self) -> bool:
-        """False for an index that is there and cannot be read; a missing one is seeded on first read."""
-        if not self._index_path.exists():
-            return True
-        try:
-            _load_json(self._index_path)
-        except Exception as exc:
-            logger.error("Failed to read personality index: %s", exc)
-            return False
-        return True
-
     def get_active_profile(self, *, require_index: bool = False) -> PersonalityProfile | None:
         """Return the active profile if personality is enabled, else None.
 
         With *require_index*, an unreadable index gives None instead of the default profile: for a caller
         that grants something by what the profile names (#24385).
         """
-        if require_index and not self._index_readable():
-            return None
-        index = self._read_index()
-        if not index.get("enabled", True):
+        index = self._readable_index() if require_index else self._read_index()
+        if index is None or not index.get("enabled", True):
             return None
         active_id = index.get("active_id", "default")
         return self._load_profile(active_id)
@@ -369,11 +361,13 @@ def resolve_voice_id(request_voice_id: str = "", language: str = "") -> str:
     voice_ids[language] > active profile voice_id > "" (worker DEFAULT_VOICE).
     The voice id is a library/builtin name or an uploaded ``.safetensors``
     profile id; never the user's STT input audio (#10561, #1135, #1333).
+    A voice the request does not name is taken from a readable index only, so it
+    is one that a request naming it would be offered (#24385).
     """
     if request_voice_id:
         return request_voice_id
     try:
-        profile = get_personality_manager().get_active_profile()
+        profile = get_personality_manager().get_active_profile(require_index=True)
         if profile:
             per_lang = profile.voice_ids.get(language) if language else None
             return per_lang or profile.voice_id or ""
