@@ -21,6 +21,7 @@ import type { SLMNode, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
 import { meanOfReported } from '@/composables/fleetMetricsModel'
 import { useFigureText } from '@/composables/useFigureText'
+import NPUNoTasksBadge from './NPUNoTasksBadge.vue'
 import NPUUsageBar from './NPUUsageBar.vue'
 
 const logger = createLogger('NPUWorkerMonitor')
@@ -227,6 +228,7 @@ onMounted(() => refresh())
           <div class="flex items-center gap-1.5 shrink-0 ml-2">
             <span :class="['w-2.5 h-2.5 rounded-full', nodeStatusIndicator(node)]" />
             <span class="text-xs text-autobot-text-tertiary">{{ nodeStatusLabel(node) }}</span>
+            <NPUNoTasksBadge :npu-status="fleetStore.getNpuStatus(node.node_id)" />
           </div>
         </div>
 

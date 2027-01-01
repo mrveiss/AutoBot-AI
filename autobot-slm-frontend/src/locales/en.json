@@ -740,6 +740,7 @@
   },
   "fleet": {
     "notReported": "Not reported",
+    "takesNoTasks": "Takes no tasks",
     "assignNPURoleModal": {
       "afterAssigningTheRole": "After assigning the role, the system will automatically detect NPU capabilities\n                including device type, available models, and memory capacity.",
       "allAvailableNodesEither": "All available nodes either already have the NPU Worker role or are offline.\n                Ensure nodes are online before assigning roles.",

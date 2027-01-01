@@ -11,6 +11,7 @@ The Windows worker reads ``task_type``, ``model_name`` and ``input_data``; the c
 import json
 from typing import Any, Awaitable, Callable, Dict, List, Tuple
 
+from autobot_shared.npu_worker_report import reported_task_types
 from autobot_shared.ssot_constants import LLMDefaults
 
 #: The task type of a request for generated text, and of one for a vector.
@@ -41,8 +42,8 @@ def takes_in(health: Dict[str, Any], task_type: str) -> bool:
 
     A worker lists them as ``task_types``. One that lists none is older than the list, and is sent what it was sent.
     """
-    listed = health.get("task_types")
-    return not isinstance(listed, list) or wire_task_type(task_type) in listed
+    listed = reported_task_types(health)
+    return listed is None or wire_task_type(task_type) in listed
 
 
 def healthy_and_takes(health: Dict[str, Any], task_type: str) -> bool:
@@ -52,11 +53,11 @@ def healthy_and_takes(health: Dict[str, Any], task_type: str) -> bool:
 
 def remember_task_types(url: str, health: Dict[str, Any]) -> Dict[str, Any]:
     """Keep what the worker at *url* listed, for a caller that picks a worker without asking it; returns *health*."""
-    listed = health.get("task_types")
-    if isinstance(listed, list):
-        _task_types[url.rstrip("/")] = tuple(str(name) for name in listed)
-    else:
+    listed = reported_task_types(health)
+    if listed is None:
         _task_types.pop(url.rstrip("/"), None)
+    else:
+        _task_types[url.rstrip("/")] = tuple(listed)
     return health
 
 

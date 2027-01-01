@@ -8794,6 +8794,8 @@ export interface components {
             models?: string[];
             /** Npuavailable */
             npuAvailable?: boolean | null;
+            /** Tasktypes */
+            taskTypes?: string[] | null;
             /** Utilization */
             utilization?: number | null;
         } & {
