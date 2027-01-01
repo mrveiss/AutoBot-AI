@@ -1307,6 +1307,8 @@
     "stopListening": "Stop listening",
     "speaking": "Speaking...",
     "speechUnavailable": "Speech is not available right now.",
+    "voiceNotOffered": "That voice is not available to you, so the default voice is used.",
+    "speechNotPermitted": "Your account is not permitted to use speech.",
     "noVoicesInstalled": "Text-to-speech is not available on this deployment — no speech voices are installed.",
     "listening": "Listening...",
     "voiceName": "Voice name",
