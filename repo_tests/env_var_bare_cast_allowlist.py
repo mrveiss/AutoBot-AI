@@ -6,7 +6,8 @@
 check (#15691, #15710).
 
 ``env_var_bare_cast_test.py`` asks a fixed question: is every module-level
-``int(...)``/``float(...)`` wrapping ``os.getenv(...)`` OR ``os.environ.get(...)``
+``int(...)``/``float(...)`` wrapping ``os.getenv(...)`` OR ``os.environ.get(...)``,
+alone, inside ``max``/``min``/``abs``/``round`` or inside arithmetic (#15717),
 in the tree either converted to a crash-safe reader from
 ``autobot_shared/env_utils.py``, or named here with the reason a bare cast is
 deliberately still there? A bare cast raises ``ValueError`` at IMPORT on a
@@ -74,5 +75,7 @@ MAX_BARE_ENV_CASTS = 0
 #: cast is caught by MAX_BARE_ENV_CASTS long before this constant would need
 #: to move). 43 os.getenv(...) sites (#15691) + 58 os.environ.get(...) sites
 #: (#15710) = 101; every one of the 58 was converted, so the ceiling itself
-#: never moved off the 7 left over from #15691.
+#: never moved off the 7 left over from #15691. #15717 widened the scope to casts
+#: inside arithmetic and found 2 more, converted in the same change, so the
+#: ceiling is unchanged and this figure stays the #15691 + #15710 measurement.
 STARTING_POPULATION = 101
