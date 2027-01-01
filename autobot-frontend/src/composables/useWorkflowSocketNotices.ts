@@ -44,6 +44,14 @@ export function useWorkflowSocketNotices() {
     return t('workflow.builder.stepRejectedByJudge', { reason });
   }
 
+  /** Why a step was refused before it ran: a step it needs did not complete, or the judge's answer. */
+  function refusal(data: Record<string, unknown>): string {
+    const code = text(data.reason_code);
+    if (code !== 'prerequisite_not_completed') return judgeRefusal(code, text(data.reason));
+    const missing = Array.isArray(data.missing_steps) ? data.missing_steps.map(String).join(', ') : '';
+    return t('workflow.builder.stepPrerequisiteNotCompleted', { step: text(data.step_name), missing });
+  }
+
   /** Show the notice for one socket message; returns its workflow id. */
   function showWorkflowNotice(data: Record<string, unknown>): string {
     const step = (data.step_data ?? {}) as Record<string, unknown>;
@@ -51,7 +59,7 @@ export function useWorkflowSocketNotices() {
       const label = text(step.description) || text(data.step_id);
       showToast(t('workflow.builder.stepAwaitingApproval', { step: label }), 'warning');
     } else if (data.type === 'step_rejected_by_judge') {
-      showToast(judgeRefusal(text(data.reason_code), text(data.reason)), 'error');
+      showToast(refusal(data), 'error');
     } else {
       showToast(t('workflow.builder.controlRefused'), 'error');
     }

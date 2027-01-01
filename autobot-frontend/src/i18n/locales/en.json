@@ -5379,7 +5379,11 @@
       "noticesNotArriving": "Workflow notices are not arriving, so a step waiting for you may not show. Reload the page if this message stays.",
       "judgeUnavailable": "Step refused before it ran: no judgment could be read, because the judge was unavailable.",
       "judgeEvaluationError": "Step refused before it ran: no judgment could be read, because the safety check failed.",
-      "judgeRefusedUnknown": "Step refused before it ran: the safety check gave no readable judgment."
+      "judgeRefusedUnknown": "Step refused before it ran: the safety check gave no readable judgment.",
+      "planPrerequisiteNotOffered": "Needs \"{prerequisite}\" first, which is not a step of this plan.",
+      "planDependenciesNotUnderstood": "The order of the steps may be incomplete: some dependencies of the plan were not understood.",
+      "planOrderWarningUnknown": "There is a warning about the order of the steps that cannot be described here.",
+      "stepPrerequisiteNotCompleted": "Step \"{step}\" was not run: it needs {missing}, which did not complete."
     },
     "editStep": {
       "title": "Edit Step {step}",

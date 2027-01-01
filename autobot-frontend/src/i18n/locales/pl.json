@@ -2381,7 +2381,11 @@
       "noticesNotArriving": "Powiadomienia przepływu pracy nie docierają, więc krok czekający na Ciebie może się nie pokazać. Jeśli ten komunikat nie zniknie, odśwież stronę.",
       "judgeUnavailable": "Krok odrzucono przed wykonaniem: nie udało się odczytać oceny, ponieważ sędzia był niedostępny.",
       "judgeEvaluationError": "Krok odrzucono przed wykonaniem: nie udało się odczytać oceny, ponieważ kontrola bezpieczeństwa nie powiodła się.",
-      "judgeRefusedUnknown": "Krok odrzucono przed wykonaniem: kontrola bezpieczeństwa nie dała czytelnej oceny."
+      "judgeRefusedUnknown": "Krok odrzucono przed wykonaniem: kontrola bezpieczeństwa nie dała czytelnej oceny.",
+      "planPrerequisiteNotOffered": "Wymaga najpierw \"{prerequisite}\", które nie jest krokiem tego planu.",
+      "planDependenciesNotUnderstood": "Kolejność kroków może być niepełna: niektórych zależności planu nie zrozumiano.",
+      "planOrderWarningUnknown": "Istnieje ostrzeżenie dotyczące kolejności kroków, którego nie można tu opisać.",
+      "stepPrerequisiteNotCompleted": "Krok \"{step}\" nie został wykonany: wymaga {missing}, które nie zostało ukończone."
     },
     "notifications": {
       "invalidEmail": "Nieprawidłowy adres e-mail: {emails}",

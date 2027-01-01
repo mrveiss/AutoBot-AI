@@ -2381,7 +2381,11 @@
       "noticesNotArriving": "Os avisos do fluxo de trabalho não estão a chegar, por isso um passo à sua espera pode não aparecer. Recarregue a página se esta mensagem persistir.",
       "judgeUnavailable": "Passo recusado antes de ser executado: não foi possível ler nenhum parecer, porque o avaliador estava indisponível.",
       "judgeEvaluationError": "Passo recusado antes de ser executado: não foi possível ler nenhum parecer, porque a verificação de segurança falhou.",
-      "judgeRefusedUnknown": "Passo recusado antes de ser executado: a verificação de segurança não deu um parecer legível."
+      "judgeRefusedUnknown": "Passo recusado antes de ser executado: a verificação de segurança não deu um parecer legível.",
+      "planPrerequisiteNotOffered": "Precisa primeiro de \"{prerequisite}\", que não é um passo deste plano.",
+      "planDependenciesNotUnderstood": "A ordem dos passos pode estar incompleta: algumas dependências do plano não foram compreendidas.",
+      "planOrderWarningUnknown": "Há um aviso sobre a ordem dos passos que não pode ser descrito aqui.",
+      "stepPrerequisiteNotCompleted": "O passo \"{step}\" não foi executado: precisa de {missing}, que não foi concluído."
     },
     "notifications": {
       "invalidEmail": "Endereço de e-mail inválido: {emails}",

@@ -2359,7 +2359,11 @@
       "noticesNotArriving": "Darbplūsmas paziņojumi nepienāk, tāpēc solis, kas jūs gaida, var netikt parādīts. Ja šis ziņojums nepazūd, pārlādējiet lapu.",
       "judgeUnavailable": "Solis noraidīts pirms izpildes: vērtējumu neizdevās nolasīt, jo vērtētājs nebija pieejams.",
       "judgeEvaluationError": "Solis noraidīts pirms izpildes: vērtējumu neizdevās nolasīt, jo drošības pārbaude neizdevās.",
-      "judgeRefusedUnknown": "Solis noraidīts pirms izpildes: drošības pārbaude nesniedza nolasāmu vērtējumu."
+      "judgeRefusedUnknown": "Solis noraidīts pirms izpildes: drošības pārbaude nesniedza nolasāmu vērtējumu.",
+      "planPrerequisiteNotOffered": "Vispirms vajag \"{prerequisite}\", kas nav šī plāna solis.",
+      "planDependenciesNotUnderstood": "Soļu secība var būt nepilnīga: dažas plāna atkarības netika saprastas.",
+      "planOrderWarningUnknown": "Par soļu secību ir brīdinājums, ko šeit nevar aprakstīt.",
+      "stepPrerequisiteNotCompleted": "Solis \"{step}\" netika izpildīts: tam vajag {missing}, kas netika pabeigts."
     },
     "notifications": {
       "invalidEmail": "Nederīga e-pasta adrese: {emails}",

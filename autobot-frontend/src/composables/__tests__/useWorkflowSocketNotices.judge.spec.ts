@@ -21,6 +21,22 @@ function refusal(code: string | null, reason = 'Held: the judge raised'): string
   return String(toast.mock.calls[0][0])
 }
 
+describe('skipped step notice (#24553)', () => {
+  beforeEach(() => toast.mockReset())
+
+  it('is worded from its code and names, not from the server sentence', () => {
+    useWorkflowSocketNotices().showWorkflowNotice({
+      type: 'step_rejected_by_judge',
+      workflow_id: 'wf-1',
+      reason: 'step_2 (sum) needs step_1 (fetch), which did not complete',
+      reason_code: 'prerequisite_not_completed',
+      step_name: 'sum',
+      missing_steps: ['fetch', 'check'],
+    })
+    expect(toast).toHaveBeenCalledWith('workflow.builder.stepPrerequisiteNotCompleted|sum,fetch, check', 'error')
+  })
+})
+
 describe('judge refusal notices (#24512)', () => {
   beforeEach(() => toast.mockReset())
 

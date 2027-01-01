@@ -561,7 +561,11 @@
       "noticesNotArriving": "התראות תהליך העבודה אינן מגיעות, ולכן ייתכן ששלב שממתין לך לא יוצג. טען מחדש את הדף אם ההודעה נשארת.",
       "judgeUnavailable": "השלב נדחה לפני הרצתו: לא ניתן היה לקרוא הכרעה, כי השופט לא היה זמין.",
       "judgeEvaluationError": "השלב נדחה לפני הרצתו: לא ניתן היה לקרוא הכרעה, כי בדיקת הבטיחות נכשלה.",
-      "judgeRefusedUnknown": "השלב נדחה לפני הרצתו: בדיקת הבטיחות לא החזירה הכרעה קריאה."
+      "judgeRefusedUnknown": "השלב נדחה לפני הרצתו: בדיקת הבטיחות לא החזירה הכרעה קריאה.",
+      "planPrerequisiteNotOffered": "נדרש קודם \"{prerequisite}\", שאינו שלב בתוכנית זו.",
+      "planDependenciesNotUnderstood": "ייתכן שסדר השלבים חלקי: חלק מהתלויות של התוכנית לא הובנו.",
+      "planOrderWarningUnknown": "יש אזהרה לגבי סדר השלבים שלא ניתן לתאר כאן.",
+      "stepPrerequisiteNotCompleted": "השלב \"{step}\" לא הורץ: הוא זקוק ל-{missing}, שלא הושלם."
     },
     "notifications": {
       "invalidEmail": "כתובת אימייל לא תקינה: {emails}",

@@ -119,6 +119,7 @@ export interface PlanApprovalRequest {
   plan_summary: string;
   total_steps: number;
   steps: WorkflowStep[];
+  order_warnings?: import('@/types/workflowTemplates').OrderWarning[];
   approval_mode: PlanApprovalMode;
   status: PlanApprovalStatus;
   risk_assessment?: string;

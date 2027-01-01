@@ -3178,7 +3178,11 @@
       "noticesNotArriving": "No están llegando los avisos del flujo de trabajo, así que puede que no se muestre un paso que le está esperando. Recargue la página si este mensaje permanece.",
       "judgeUnavailable": "Paso rechazado antes de ejecutarse: no se pudo leer ningún dictamen porque el evaluador no estaba disponible.",
       "judgeEvaluationError": "Paso rechazado antes de ejecutarse: no se pudo leer ningún dictamen porque falló la comprobación de seguridad.",
-      "judgeRefusedUnknown": "Paso rechazado antes de ejecutarse: la comprobación de seguridad no dio un dictamen legible."
+      "judgeRefusedUnknown": "Paso rechazado antes de ejecutarse: la comprobación de seguridad no dio un dictamen legible.",
+      "planPrerequisiteNotOffered": "Necesita antes \"{prerequisite}\", que no es un paso de este plan.",
+      "planDependenciesNotUnderstood": "El orden de los pasos puede estar incompleto: no se entendieron algunas dependencias del plan.",
+      "planOrderWarningUnknown": "Hay una advertencia sobre el orden de los pasos que no se puede describir aquí.",
+      "stepPrerequisiteNotCompleted": "El paso \"{step}\" no se ejecutó: necesita {missing}, que no se completó."
     },
     "notifications": {
       "invalidEmail": "Dirección de correo electrónico no válida: {emails}",

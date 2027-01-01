@@ -519,21 +519,7 @@
                 </div>
               </div>
 
-              <div class="approval-steps">
-                <div
-                  v-for="step in pendingApproval.steps"
-                  :key="step.step_id"
-                  class="approval-step"
-                  :class="{ 'high-risk': step.risk_tier === 'high' || step.risk_tier === 'critical' }"
-                >
-                  <div class="step-header">
-                    <span class="step-description">{{ step.description }}</span>
-                    <RiskBadge v-if="step.risk_tier" :tier="step.risk_tier" :label="t(`common.riskTier.${step.risk_tier}`)" />
-                    <BaseBadge v-else size="sm" :label="step.risk_level" />
-                  </div>
-                  <code class="step-command">{{ step.command }}</code>
-                </div>
-              </div>
+              <PlanApprovalSteps :steps="pendingApproval.steps" :warnings="pendingApproval.order_warnings" />
             </ApprovalEnvelope>
           </div>
         </section>
@@ -699,7 +685,7 @@ import { WORKFLOW_QUERY_KEY, workflowIdFromQuery } from '@/composables/workflow/
 import { useQueryTarget } from '@/composables/useQueryTarget';
 import { useWorkflowCompanySwitch, companyContextAgrees, gateOnCompany } from '@/composables/workflow/useWorkflowCompanySwitch';
 import { useI18n } from 'vue-i18n';
-import { BaseBadge, RiskBadge, BaseButton, ownValue } from '@autobot/ui';
+import { BaseButton, ownValue } from '@autobot/ui';
 import { createLogger } from '@/utils/debugUtils';
 import { useNotificationBus } from '@/composables/useNotificationBus';
 import {
@@ -712,6 +698,7 @@ import { useWorkflowTemplates } from '@/composables/useWorkflowTemplates';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import Icon, { type IconName } from '@/components/ui/Icon.vue';
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue';
+import PlanApprovalSteps from '@/components/workflow/PlanApprovalSteps.vue';
 import StepApprovalList from '@/components/workflow/StepApprovalList.vue';
 import { usePlanDecision } from '@/composables/usePlanDecision';
 import { useStepAnswerToast } from '@/composables/useStepAnswerToast';
@@ -1895,46 +1882,6 @@ watch(hasActiveWorkflows, (hasActive) => {
   display: flex;
   align-items: center;
   gap: var(--spacing-1-5);
-}
-
-.approval-steps {
-  margin: var(--spacing-4) var(--spacing-0);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-}
-
-.approval-step {
-  padding: var(--spacing-3);
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-lg);
-  border-left: 3px solid var(--border-default);
-}
-
-.approval-step.high-risk {
-  border-left-color: var(--color-error);
-}
-
-.step-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-2);
-}
-
-.step-description {
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-}
-
-.step-command {
-  display: block;
-  padding: var(--spacing-2);
-  background: var(--bg-primary);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  overflow-x: auto;
 }
 
 /* Agents Section */

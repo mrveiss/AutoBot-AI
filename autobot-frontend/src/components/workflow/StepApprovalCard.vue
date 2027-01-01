@@ -16,9 +16,10 @@ export type StepAnswer = (workflowId: string, stepId: string) => Promise<unknown
 </script>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue'
+import OrderWarnings from '@/components/workflow/OrderWarnings.vue'
 import { useStepAnswerState } from '@/composables/useStepAnswerState'
 import type { WorkflowStep } from '@/composables/useWorkflowBuilder'
 import { createLogger } from '@/utils/debugUtils'
@@ -34,6 +35,7 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const localDeciding = ref(false)
+const warningsId = useId()
 const { isStepLocked } = useStepAnswerState()
 // Shared per (workflow, step): the same step's card elsewhere is disabled by this answer too.
 const deciding = computed(() => localDeciding.value || isStepLocked(props.workflowId, props.step.step_id))
@@ -53,7 +55,12 @@ async function decide(answer: StepAnswer): Promise<void> {
 </script>
 
 <template>
-  <div class="my-3" role="region" :aria-label="t('workflow.builder.stepApprovalTitle')">
+  <div
+    class="my-3"
+    role="region"
+    :aria-label="t('workflow.builder.stepApprovalTitle')"
+    :aria-describedby="step.order_warnings?.length ? warningsId : undefined"
+  >
     <!-- Announced once when the card appears; kept apart from the buttons so a `deciding` toggle never re-reads the card. -->
     <span class="sr-only" aria-live="polite" data-testid="step-approval-announcement">{{ t('workflow.builder.stepApprovalTitle') }}</span>
     <ApprovalEnvelope
@@ -68,6 +75,9 @@ async function decide(answer: StepAnswer): Promise<void> {
     >
       <p class="mb-2">{{ step.description }}</p>
       <code class="block overflow-x-auto">{{ step.command }}</code>
+      <div v-if="step.order_warnings?.length" :id="warningsId" class="mt-2 flex flex-col gap-2">
+        <OrderWarnings :warnings="step.order_warnings" />
+      </div>
     </ApprovalEnvelope>
   </div>
 </template>

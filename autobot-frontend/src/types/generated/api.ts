@@ -82194,6 +82194,13 @@ export interface components {
             started_at?: string | null;
             /** Completed At */
             completed_at?: string | null;
+            /**
+             * Order Warnings
+             * @default []
+             */
+            order_warnings: {
+                [key: string]: unknown;
+            }[];
         } & {
             [key: string]: unknown;
         };

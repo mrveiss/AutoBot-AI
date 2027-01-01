@@ -98,6 +98,17 @@ export interface AutomationWorkflowStep {
   execution_result?: Record<string, unknown>
   started_at: string | null
   completed_at: string | null
+  /** The status response's copy of the warnings this step is to be approved with (#24553). */
+  order_warnings?: OrderWarning[]
+}
+
+/** One thing an approver is to know about the order of the steps: `manager._order_warnings` (#17979). */
+export interface OrderWarning {
+  code: string
+  step_id?: string
+  /** Written by the model, as is `details`: plain text only. */
+  prerequisite?: string
+  details?: unknown
 }
 
 export interface SecretRequirement {

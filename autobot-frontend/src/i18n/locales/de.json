@@ -3244,7 +3244,11 @@
       "noticesNotArriving": "Workflow-Benachrichtigungen kommen nicht an, daher wird ein auf Sie wartender Schritt eventuell nicht angezeigt. Laden Sie die Seite neu, wenn diese Meldung bleibt.",
       "judgeUnavailable": "Schritt vor der Ausführung abgelehnt: Es konnte keine Bewertung gelesen werden, weil der Prüfer nicht verfügbar war.",
       "judgeEvaluationError": "Schritt vor der Ausführung abgelehnt: Es konnte keine Bewertung gelesen werden, weil die Sicherheitsprüfung fehlgeschlagen ist.",
-      "judgeRefusedUnknown": "Schritt vor der Ausführung abgelehnt: Die Sicherheitsprüfung hat keine lesbare Bewertung geliefert."
+      "judgeRefusedUnknown": "Schritt vor der Ausführung abgelehnt: Die Sicherheitsprüfung hat keine lesbare Bewertung geliefert.",
+      "planPrerequisiteNotOffered": "Benötigt zuerst \"{prerequisite}\", was kein Schritt dieses Plans ist.",
+      "planDependenciesNotUnderstood": "Die Reihenfolge der Schritte ist möglicherweise unvollständig: Einige Abhängigkeiten des Plans wurden nicht verstanden.",
+      "planOrderWarningUnknown": "Es gibt eine Warnung zur Reihenfolge der Schritte, die hier nicht beschrieben werden kann.",
+      "stepPrerequisiteNotCompleted": "Schritt \"{step}\" wurde nicht ausgeführt: Er benötigt {missing}, was nicht abgeschlossen wurde."
     },
     "notifications": {
       "invalidEmail": "Ungültige E-Mail-Adresse: {emails}",

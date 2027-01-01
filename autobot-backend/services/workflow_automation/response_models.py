@@ -29,6 +29,7 @@ class WorkflowStepStatusPayload(BaseModel):
     risk_tier: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
+    order_warnings: List[Dict[str, Any]] = []  # #24553: added by ``ActiveWorkflow.to_status_dict``
 
 
 class WorkflowStatusPayload(BaseModel):

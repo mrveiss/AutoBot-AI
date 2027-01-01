@@ -2737,7 +2737,11 @@
       "noticesNotArriving": "Les notifications du workflow n’arrivent pas ; une étape qui vous attend peut donc ne pas s’afficher. Rechargez la page si ce message reste.",
       "judgeUnavailable": "Étape refusée avant son exécution : aucun jugement n’a pu être lu, car le juge était indisponible.",
       "judgeEvaluationError": "Étape refusée avant son exécution : aucun jugement n’a pu être lu, car le contrôle de sécurité a échoué.",
-      "judgeRefusedUnknown": "Étape refusée avant son exécution : le contrôle de sécurité n’a fourni aucun jugement lisible."
+      "judgeRefusedUnknown": "Étape refusée avant son exécution : le contrôle de sécurité n’a fourni aucun jugement lisible.",
+      "planPrerequisiteNotOffered": "Nécessite d’abord \"{prerequisite}\", qui n’est pas une étape de ce plan.",
+      "planDependenciesNotUnderstood": "L’ordre des étapes est peut-être incomplet : certaines dépendances du plan n’ont pas été comprises.",
+      "planOrderWarningUnknown": "Il existe un avertissement sur l’ordre des étapes qui ne peut pas être décrit ici.",
+      "stepPrerequisiteNotCompleted": "L’étape \"{step}\" n’a pas été exécutée : elle nécessite {missing}, qui n’a pas abouti."
     },
     "notifications": {
       "invalidEmail": "Adresse e-mail invalide : {emails}",

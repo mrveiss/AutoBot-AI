@@ -277,6 +277,11 @@ class ActiveWorkflow:
 
         return asdict(self.notification_config)
 
+    def _step_status(self, step: WorkflowStep) -> Metadata:
+        """A step's status with what it is to be approved with: its order warnings and the plan-wide ones (#24553)."""
+        warnings = [w for w in self.order_warnings if w.get("step_id") in (None, step.step_id)]
+        return {**step.to_status_dict(), "order_warnings": warnings}
+
     def to_status_dict(self) -> Metadata:
         """Convert workflow to status dictionary (Issue #372 - reduces feature envy)."""
         return {
@@ -294,7 +299,7 @@ class ActiveWorkflow:
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "completed_at": (self.completed_at.isoformat() if self.completed_at else None),
-            "steps": [step.to_status_dict() for step in self.steps],
+            "steps": [self._step_status(step) for step in self.steps],
             "user_interventions": self.user_interventions,
             "notification_config": self._serialize_notification_config(),
             "trigger_payload": self.trigger_payload,

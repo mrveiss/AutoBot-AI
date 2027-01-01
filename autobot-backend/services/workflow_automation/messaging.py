@@ -45,6 +45,8 @@ def _frame(message: Metadata) -> Metadata:
     elif kind == "step_rejected_by_judge":
         frame["reason"] = message.get("reason")
         frame["reason_code"] = message.get("reason_code")
+        # #24553: what the builder words a skipped step's notice from
+        frame.update({key: message[key] for key in ("step_name", "missing_steps") if key in message})
     elif kind == "workflow_plan_presented":
         frame["plan"] = message["plan"]  # the approval dialog shows it; the pending-approval route gives the same
     return frame
@@ -58,12 +60,16 @@ def unmet_prerequisite_notice(workflow: Any, step: Any) -> Metadata:
     """
     done = {s.step_id for s in workflow.steps if s.status == WorkflowStepStatus.COMPLETED}
     names = {s.step_id: s.description for s in workflow.steps}
-    missing = ", ".join(f"{dep} ({names.get(dep, 'unknown')})" for dep in step.dependencies if dep not in done)
+    unmet = [dep for dep in step.dependencies if dep not in done]
+    missing = ", ".join(f"{dep} ({names.get(dep, 'unknown')})" for dep in unmet)
     return {
         "type": "step_rejected_by_judge",
         "workflow_id": workflow.workflow_id,
         "step_id": step.step_id,
-        "reason": f"{step.step_id} ({step.description}) needs {missing}, which did not complete",
+        "reason": f"{step.step_id} ({step.description}) needs {missing}, which did not complete",  # older clients
+        "reason_code": "prerequisite_not_completed",
+        "step_name": step.description,
+        "missing_steps": [names.get(dep, dep) for dep in unmet],
         "suggestions": [],
     }
 
