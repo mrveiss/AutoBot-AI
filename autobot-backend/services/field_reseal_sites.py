@@ -56,7 +56,7 @@ _REDIS_SEALERS = {
     "whatsapp": "autobot-backend/services/whatsapp_service.py",
 }
 _PM_SEALER = "autobot-backend/llc/sync/outbound_sync.py"
-_SLM_NOTE = "stored in the SLM database, which this backend does not hold; its helper has no runtime caller"
+_SLM_NOTE = "stored in the SLM database, which this backend does not hold; the SLM re-seals it under its own approval"
 
 FIELD_SITES: tuple[FieldSite, ...] = (
     FieldSite("company_pm_config", STORE_DB, "organizations.external_pm_config", _PM_SEALER),

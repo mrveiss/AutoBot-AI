@@ -822,6 +822,7 @@ def main():
     )
 
     args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")  # CLI only (#17629)
 
     async def run_command():
         """Execute dashboard generation command based on arguments."""
@@ -860,6 +861,4 @@ def main():
 
 
 if __name__ == "__main__":
-    import sys
-
     sys.exit(main())

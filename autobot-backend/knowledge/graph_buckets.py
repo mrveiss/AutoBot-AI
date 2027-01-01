@@ -22,6 +22,12 @@ from typing import Any, Awaitable, Callable, Dict, List, NamedTuple, Tuple
 from autobot_shared import kb_collection_prefixes as kb_prefixes
 from autobot_shared.logging_manager import get_logger
 from knowledge.backends.async_chromadb_adapter import _chroma_safe_name
+from knowledge.code_generations import (
+    LEGACY_COLLECTION,
+    RUNS_COLLECTION,
+    live_generations,
+    parse_generation_name,
+)
 from knowledge.graph_bucket_visibility import (
     OWNER,
     PUBLIC,
@@ -111,7 +117,8 @@ BUCKET_SECTIONS: Tuple[BucketSection, ...] = (
 
 # Covered by the Redis fact listing (facts section) or deliberately not sections.
 FACT_VECTOR_COLLECTIONS: Tuple[str, ...] = ("autobot_kb",)
-EXCLUDED_COLLECTIONS: Tuple[str, ...] = ("semantic_query_cache", "topic_retrieval_cache")  # decision 2026-11-06
+#: ``RUNS_COLLECTION`` holds run records and live pointers, not findings (#24434).
+EXCLUDED_COLLECTIONS: Tuple[str, ...] = ("semantic_query_cache", "topic_retrieval_cache", RUNS_COLLECTION)  # 2026-11-06
 # Created and deleted inside one benchmark run (api/knowledge_rag.py, knowledge/rag_benchmarks.py,
 # services/knowledge/autonomous_loop.py), and a Milvus collection that is not a ChromaDB bucket at all.
 SCRATCH_COLLECTIONS: Tuple[str, ...] = ("benchmark_run", "real_kb_bench", "loop_eval_bench", "autobot_memories")
@@ -119,6 +126,8 @@ SCRATCH_COLLECTIONS: Tuple[str, ...] = ("benchmark_run", "real_kb_bench", "loop_
 
 def section_for(collection: str) -> BucketSection | None:
     """The section a collection feeds, or None when it is excluded or unmapped."""
+    if parse_generation_name(collection):  # #24434: a source's code index is the code collection
+        collection = LEGACY_COLLECTION
     return next((s for s in BUCKET_SECTIONS if s.matches(collection)), None)
 
 
@@ -139,6 +148,16 @@ def is_accounted_for(collection: str) -> bool:
 
 def _collection_names(listed: List[Any]) -> List[str]:
     return sorted(c if isinstance(c, str) else c.name for c in listed)
+
+
+async def _shown_code_indexes(client: Any, names: List[str]) -> Tuple[List[str], frozenset]:
+    """*names* without the generations nothing reads, and the sources whose rows in the old collection are stale
+    (#24434): a source is shown from its live generation, every other one still from the old collection."""
+    if not any(parse_generation_name(n) for n in names):
+        return names, frozenset()
+    live = await live_generations(client)
+    shown = [n for n in names if not parse_generation_name(n) or n in live.values()]
+    return shown, frozenset(live)
 
 
 def _preview(document: str | None) -> str:
@@ -225,7 +244,13 @@ class SectionScan(NamedTuple):
 
 
 async def _section_rows(
-    client: Any, section: BucketSection, names: List[str], viewer: Viewer, manager, kb: Any = None
+    client: Any,
+    section: BucketSection,
+    names: List[str],
+    viewer: Viewer,
+    manager,
+    kb: Any = None,
+    moved: frozenset = frozenset(),
 ) -> SectionScan:
     """Every record of the section's collections the viewer may read, sorted, and how each scan ended."""
     rows: List[Tuple[str, str, Dict[str, Any]]] = []
@@ -234,6 +259,8 @@ async def _section_rows(
         decided: Dict[str, bool] = {}  # code-source decisions of this scan, shared by its windows
 
         async def readable(window: list, name: str = name, decided: Dict[str, bool] = decided) -> list:
+            if name == LEGACY_COLLECTION:  # a moved source's rows there are its old ones (#24434)
+                window = [r for r in window if r["metadata"].get("source_id") not in moved]
             return await _readable_rows(section, name, window, viewer, manager, kb, decided)
 
         try:
@@ -309,7 +336,8 @@ async def build_bucket_sections(
     report: List[Dict[str, Any]] = []
     unmapped: List[str] = []
     by_section: Dict[str, List[str]] = {}
-    for name in _collection_names(await client.list_collections()):
+    names, moved = await _shown_code_indexes(client, _collection_names(await client.list_collections()))
+    for name in names:
         section = _section_in(name, kb)
         if section is None:
             if not is_accounted_for(name):
@@ -318,7 +346,8 @@ async def build_bucket_sections(
         if section.access != TENANT_ADMIN or viewer.admin_read:
             by_section.setdefault(section.key, []).append(name)
     for section in (s for s in BUCKET_SECTIONS if s.key in by_section):
-        scan = await _section_rows(client, section, by_section[section.key], viewer, ownership_manager, kb)
+        members = by_section[section.key]
+        scan = await _section_rows(client, section, members, viewer, ownership_manager, kb, moved)
         rows = scan.rows
         if not rows and not (scan.truncated or scan.exhausted or scan.failed):
             continue

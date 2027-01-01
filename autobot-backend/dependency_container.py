@@ -8,7 +8,6 @@ Dependency Injection Container for AutoBot
 Manages all async services with proper lifecycle and dependency resolution
 """
 
-import asyncio
 import inspect
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -18,6 +17,7 @@ import redis.asyncio as async_redis
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.single_flight import SHUTDOWN_SETUP_WAIT_SECONDS, SingleFlight
 from autobot_shared.singleton_factory import lazy_singleton
 from config.manager import ConfigManager, get_config_manager
 from services.llm_service import LLMService, get_llm_service  # Phase 2D #3185
@@ -28,6 +28,13 @@ T = TypeVar("T")
 
 # Issue #380: Module-level tuple for critical service names
 _CRITICAL_SERVICES = ("redis", "config", "llm")
+
+
+async def _call(hook: Callable, *args: Any) -> Any:
+    """Call *hook* and await an awaitable result: an object with ``async __call__``, and some partials, are no
+    coroutine function to ``inspect``, so their coroutine would be dropped."""
+    result = hook(*args)
+    return await result if inspect.isawaitable(result) else result
 
 
 @dataclass
@@ -52,7 +59,8 @@ class AsyncServiceContainer:
         """Initialize container with empty service registry and core services."""
         self._services: Dict[str, ServiceDescriptor] = {}
         self._instances: Dict[str, Any] = {}
-        self._initialization_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[str, Any] = SingleFlight()  # one set-up per service
+        self._retiring: set[str] = set()  # services the shutdown has begun to close
         self._shutdown_hooks: list = []
         self._initialized_services: set = set()
 
@@ -125,6 +133,7 @@ class AsyncServiceContainer:
         )
         self._instances[name] = instance
         self._initialized_services.add(name)
+        self._retiring.discard(name)
 
         logger.debug("Registered instance: %s (%s)", name, service_type.__name__)
 
@@ -138,9 +147,7 @@ class AsyncServiceContainer:
     async def _create_service_instance(self, descriptor: ServiceDescriptor) -> Any:
         """Create service instance from factory or direct instantiation. Issue #620."""
         if descriptor.factory:
-            if inspect.iscoroutinefunction(descriptor.factory):
-                return await descriptor.factory()
-            return descriptor.factory()
+            return await _call(descriptor.factory)
         if descriptor.instance:
             return descriptor.instance
         return descriptor.service_type()
@@ -156,11 +163,7 @@ class AsyncServiceContainer:
     async def _run_init_hook(self, descriptor: ServiceDescriptor, instance: Any) -> None:
         """Run initialization lifecycle hook if defined. Issue #620."""
         if "on_init" in descriptor.lifecycle_hooks:
-            hook = descriptor.lifecycle_hooks["on_init"]
-            if inspect.iscoroutinefunction(hook):
-                await hook(instance)
-            else:
-                hook(instance)
+            await _call(descriptor.lifecycle_hooks["on_init"], instance)
 
     async def get_service(self, name: str) -> Any:
         """Get service instance with dependency resolution."""
@@ -171,25 +174,48 @@ class AsyncServiceContainer:
 
         # Return existing instance if singleton
         if descriptor.singleton and descriptor.initialized and descriptor.instance:
-            return descriptor.instance
+            return self._unless_retiring(name, descriptor.instance)
 
         # Check instances cache
         if name in self._instances:
+            return self._unless_retiring(name, self._instances[name])
+
+        if not descriptor.singleton:
+            return await self._build_service(name, descriptor)
+        instance = await self._init_flight.run(name, lambda: self._build_service(name, descriptor))
+        return self._unless_retiring(name, instance)
+
+    def _unless_retiring(self, name: str, instance: Any) -> Any:
+        """*instance*, unless the shutdown has begun to close it: then the caller is told so."""
+        if name in self._retiring:
+            raise RuntimeError(f"Service '{name}' is shutting down")
+        return instance
+
+    async def _close_instance(self, name: str, instance: Any) -> None:
+        """Call the instance's ``close``, if it has one; a failure is logged."""
+        if hasattr(instance, "close") and callable(instance.close):
+            try:
+                await _call(instance.close)
+            except Exception as e:
+                logger.warning("Error closing service %s: %s", name, e)
+
+    async def _build_service(self, name: str, descriptor: ServiceDescriptor) -> Any:
+        """Build a service; it is stored only once its init hook has run (#24257)."""
+        if name in self._instances:
             return self._instances[name]
 
-        # Initialize with dependency resolution
-        async with self._initialization_lock:
-            # Double-check after acquiring lock
-            if name in self._instances:
-                return self._instances[name]
-
-            await self._resolve_dependencies(descriptor)
-            instance = await self._create_service_instance(descriptor)
-            self._store_singleton_instance(name, descriptor, instance)
+        await self._resolve_dependencies(descriptor)
+        instance = await self._create_service_instance(descriptor)
+        try:
             await self._run_init_hook(descriptor, instance)
+        except BaseException:  # it is never stored, so no shutdown would find it
+            await self._close_instance(name, instance)
+            raise
+        self._retiring.discard(name)
+        self._store_singleton_instance(name, descriptor, instance)
 
-            logger.info("Initialized service: %s", name)
-            return instance
+        logger.info("Initialized service: %s", name)
+        return instance
 
     @asynccontextmanager
     async def get_scoped_service(self, name: str) -> AsyncGenerator[Any, None]:
@@ -198,15 +224,7 @@ class AsyncServiceContainer:
         try:
             yield instance
         finally:
-            # Run cleanup if service has close method
-            if hasattr(instance, "close") and callable(instance.close):
-                try:
-                    if inspect.iscoroutinefunction(instance.close):
-                        await instance.close()
-                    else:
-                        instance.close()
-                except Exception as e:
-                    logger.warning("Error closing service %s: %s", name, e)
+            await self._close_instance(name, instance)
 
     async def initialize_all_services(self) -> Dict[str, bool]:
         """Initialize all registered services"""
@@ -261,46 +279,50 @@ class AsyncServiceContainer:
         """Add shutdown hook"""
         self._shutdown_hooks.append(hook)
 
+    async def _shutdown_service(self, service_name: str) -> None:
+        """Run one service's shutdown hook and close it; a failure is logged, not raised."""
+        try:
+            descriptor = self._services.get(service_name)
+            if not descriptor or not descriptor.instance:
+                return
+
+            instance = descriptor.instance
+            self._retiring.add(service_name)  # a lookup that joined its build must not get it closed
+
+            # Run shutdown hook if exists
+            if "on_shutdown" in descriptor.lifecycle_hooks:
+                await _call(descriptor.lifecycle_hooks["on_shutdown"], instance)
+
+            # Call close method if exists
+            if hasattr(instance, "close") and callable(instance.close):
+                await _call(instance.close)
+
+            logger.info("Shutdown service: %s", service_name)
+
+        except Exception as e:
+            logger.error("Error shutting down service %s: %s", service_name, e)
+
     async def shutdown_all_services(self) -> None:
         """Shutdown all services in reverse order"""
         # Run shutdown hooks first
         for hook in reversed(self._shutdown_hooks):
             try:
-                if inspect.iscoroutinefunction(hook):
-                    await hook()
-                else:
-                    hook()
+                await _call(hook)
             except Exception as e:
                 logger.warning("Shutdown hook error: %s", e)
 
-        # Shutdown services in reverse initialization order
-        for service_name in reversed(list(self._initialized_services)):
-            try:
-                descriptor = self._services.get(service_name)
-                if not descriptor or not descriptor.instance:
-                    continue
-
-                instance = descriptor.instance
-
-                # Run shutdown hook if exists
-                if "on_shutdown" in descriptor.lifecycle_hooks:
-                    hook = descriptor.lifecycle_hooks["on_shutdown"]
-                    if inspect.iscoroutinefunction(hook):
-                        await hook(instance)
-                    else:
-                        hook(instance)
-
-                # Call close method if exists
-                if hasattr(instance, "close") and callable(instance.close):
-                    if inspect.iscoroutinefunction(instance.close):
-                        await instance.close()
-                    else:
-                        instance.close()
-
-                logger.info("Shutdown service: %s", service_name)
-
-            except Exception as e:
-                logger.error("Error shutting down service %s: %s", service_name, e)
+        # A build under way is waited for, and what it stores is shut down too. One that outlasts the wait is left.
+        done: set = set()
+        wait = SHUTDOWN_SETUP_WAIT_SECONDS
+        while True:
+            if not await self._init_flight.drain(wait):
+                wait = 0.0  # the time is spent once, not once per round
+            waiting = [name for name in reversed(list(self._initialized_services)) if name not in done]
+            if not waiting:  # no await between here and the clear
+                break
+            for service_name in waiting:
+                done.add(service_name)
+                await self._shutdown_service(service_name)
 
         # Clear all caches
         self._instances.clear()
@@ -321,12 +343,7 @@ class AsyncServiceContainer:
             try:
                 instance = self._instances.get(service_name)
                 if instance and hasattr(instance, "health_check"):
-                    if inspect.iscoroutinefunction(instance.health_check):
-                        health = await instance.health_check()
-                    else:
-                        health = instance.health_check()
-
-                    results[service_name] = health
+                    results[service_name] = await _call(instance.health_check)
                 else:
                     results[service_name] = {
                         "status": "healthy",

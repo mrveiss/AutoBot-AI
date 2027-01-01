@@ -41,8 +41,10 @@ async def test_the_shared_with_me_route_returns_the_fact():
     from api import knowledge_ownership as ownership_api
 
     request = MagicMock()
-    request.state.user = {"user_id": "u2"}
-    with patch.object(ownership_api, "get_or_create_knowledge_base", AsyncMock(return_value=_kb())):
+    with (
+        patch.object(ownership_api, "get_or_create_knowledge_base", autospec=True, return_value=_kb()),
+        patch.object(ownership_api, "resolve_human_user", autospec=True, return_value={"user_id": "u2"}),
+    ):
         response = await ownership_api.get_shared_facts(request, limit=50, offset=0, _={})
 
     assert [(f["fact_id"], f["owner_id"]) for f in response["facts"]] == [("f1", "u1")]

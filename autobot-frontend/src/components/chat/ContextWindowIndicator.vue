@@ -24,7 +24,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseProgress, BaseTooltip } from '@autobot/ui'
+import { BaseProgress, BaseTooltip, ownValue } from '@autobot/ui'
 import type { SemanticVariant } from '@autobot/ui'
 
 interface Props {
@@ -58,7 +58,7 @@ const TEXT_CLASS: Record<string, string> = {
   error: 'text-[var(--aui-color-error-text)]',
   info: 'text-[var(--aui-color-info-text)]',
 }
-const textClass = computed(() => TEXT_CLASS[variant.value] ?? 'text-[var(--aui-color-text-muted)]')
+const textClass = computed(() => ownValue(TEXT_CLASS, variant.value, 'text-[var(--aui-color-text-muted)]'))
 
 const formattedUsed = computed(() => formatTokens(props.tokensUsed))
 const formattedMax = computed(() => formatTokens(props.contextWindow))

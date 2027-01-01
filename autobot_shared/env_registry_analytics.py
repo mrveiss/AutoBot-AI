@@ -71,7 +71,7 @@ register_env_var(
         name="AUTOBOT_INDEXING_ABANDON_GRACE_SECONDS",
         type=int,
         default=300,
-        description="Seconds past the hard timeout before a still-running indexing run reads as abandoned.",
+        description="Slack past the progress window or the hard timeout before a running indexing run reads as gone.",
         component="analytics",
         range=(30, 86400),
     )
@@ -81,8 +81,8 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_INDEXING_HARD_TIMEOUT",
         type=int,
-        default=1800,
-        description="Seconds a codebase indexing subprocess may run in total before it is killed.",
+        default=86400,
+        description="Absolute maximum of one indexing run, in seconds; a run that stops reporting ends long before.",
         component="analytics",
         range=(60, 86400),
     )
@@ -107,6 +107,17 @@ register_env_var(
         description="Seconds between the indexing watchdog's progress checks.",
         component="analytics",
         range=(1, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_INDEXING_MIN_WRITE_RATE",
+        type=int,
+        default=5,
+        description="Slowest vector-store write speed, in items per second, one indexing write is sized for (#18055).",
+        component="analytics",
+        range=(1, 10000),
     )
 )
 
@@ -505,5 +516,16 @@ register_env_var(
         description="Seconds a per-root anti-pattern report is kept; matches the debt result lifetime (#22359).",
         component="backend",
         range=(1, 31104000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_ANALYSIS_MAX_FILE_BYTES",
+        type=int,
+        default=1_000_000,
+        description="A larger file is left out of code analyses and counted as left out (#24409).",
+        component="analytics",
+        range=(1_000, 100_000_000),
     )
 )

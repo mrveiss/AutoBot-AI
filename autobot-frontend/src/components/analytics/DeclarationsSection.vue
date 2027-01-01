@@ -145,7 +145,7 @@ const isExpandedType = typeExpansion.isExpanded
 // Issue #4036: Memoized type grouping with export counts
 const declarationsByType = useGroupingMemo(
   () => {
-    const groups: Record<string, { declarations: Declaration[], exportedCount: number }> = {}
+    const groups: Record<string, { declarations: Declaration[], exportedCount: number }> = Object.create(null)
     props.declarations.forEach(d => {
       const type = d.declaration_type || 'unknown'
       if (!groups[type]) {

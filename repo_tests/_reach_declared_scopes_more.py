@@ -11,6 +11,7 @@ merges this part in and refuses a name recorded in both.
 from __future__ import annotations
 
 MORE_DECLARED_SCOPES = {
+    "admin-only-surfaces-17812": ("autobot-frontend/src/views",),
     "config-writers-gate-23908": ("autobot-backend",),
     "deferred-import-swept-files": ("autobot-backend/",),
     "inline-lazy-singleton": (

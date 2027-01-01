@@ -93,7 +93,7 @@ class TestCombineMultimodalInputsResponsePayload:
 
         mock_processor = MagicMock()
         mock_processor.process = AsyncMock(return_value=fake_process_result)
-        mock_processor._process_combined = AsyncMock(return_value=fake_fusion_result)
+        mock_processor.fuse_results = MagicMock(return_value=fake_fusion_result)
 
         with patch("api.multimodal.processor", mock_processor):
             response = client.post(

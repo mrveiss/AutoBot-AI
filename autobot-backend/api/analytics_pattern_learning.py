@@ -48,8 +48,10 @@ from api.system_health import ComponentHealth, register_health_probe
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_constants import TTL_90_DAYS
 from autobot_shared.time_utils import parse_utc_iso
+from utils.async_initializable import AsyncInitializable
 
 logger = get_logger(__name__)
 
@@ -88,7 +90,7 @@ CONFIDENCE_DECAY_RATE = 0.95  # Per week
 # =============================================================================
 
 
-class PatternLearningEngine:
+class PatternLearningEngine(AsyncInitializable):
     """
     Core engine for self-improving pattern recognition.
 
@@ -97,40 +99,29 @@ class PatternLearningEngine:
 
     def __init__(self):
         """Initialize pattern learning engine with empty patterns and stats."""
+        super().__init__(component_name="pattern_learning_engine")
         self.patterns: Dict[str, PatternDefinition] = {}
         self.pattern_stats: Dict[str, PatternStats] = {}
         self.feedback_queue: List[FeedbackRecord] = []
         self.learning_phase = LearningPhase.COLLECTING
         self.redis_client = None
-        self._initialized = False
-        self._lock = asyncio.Lock()
 
-    async def initialize(self) -> bool:
-        """Initialize the learning engine with Redis connection."""
-        if self._initialized:
-            return True
+    async def _initialize_impl(self) -> bool:
+        """Connect to Redis and load what it holds; without it the engine runs in memory."""
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
 
-        async with self._lock:
-            if self._initialized:
-                return True
-
-            try:
-                from autobot_shared.redis_client import get_async_redis_client
-
-                self.redis_client = await get_async_redis_client(database="analytics")
-                # Issue #379: Parallelize independent Redis loading operations
-                await asyncio.gather(
-                    self._load_patterns_from_redis(),
-                    self._load_feedback_from_redis(),
-                )
-                self._initialized = True
-                logger.info("Pattern Learning Engine initialized successfully")
-                return True
-            except Exception as e:
-                logger.error("Failed to initialize Pattern Learning Engine: %s", e)
-                # Continue with in-memory storage
-                self._initialized = True
-                return True
+            self.redis_client = await get_async_redis_client(database="analytics")
+            # Issue #379: Parallelize independent Redis loading operations
+            await asyncio.gather(
+                self._load_patterns_from_redis(),
+                self._load_feedback_from_redis(),
+            )
+            logger.info("Pattern Learning Engine initialized successfully")
+        except Exception as e:
+            logger.error("Failed to initialize Pattern Learning Engine: %s", e)
+            # Continue with in-memory storage
+        return True
 
     async def _load_patterns_from_redis(self):
         """Load pattern definitions from Redis."""
@@ -770,21 +761,15 @@ class PatternLearningEngine:
 # Global Instance
 # =============================================================================
 
-_learning_engine: PatternLearningEngine | None = None
-_learning_engine_lock = asyncio.Lock()
+
+async def _build_learning_engine() -> PatternLearningEngine:
+    """One initialised pattern learning engine."""
+    engine = PatternLearningEngine()
+    await engine.initialize()
+    return engine
 
 
-async def get_learning_engine() -> PatternLearningEngine:
-    """Get or create the global pattern learning engine."""
-    global _learning_engine
-
-    if _learning_engine is None:
-        async with _learning_engine_lock:
-            if _learning_engine is None:
-                _learning_engine = PatternLearningEngine()
-                await _learning_engine.initialize()
-
-    return _learning_engine
+get_learning_engine = async_lazy_singleton(_build_learning_engine)
 
 
 # =============================================================================

@@ -46,7 +46,6 @@ _KNOWN_BROKEN = {
     ("services/command_extraction_service.py", "services.knowledge_base"),
     ("services/kb_folder_watcher.py", "api.knowledge._extract_text_content"),
     ("services/nl_database_service.py", "aiomysql"),  # declared in no requirements file
-    ("services/offline_speech.py", "pyttsx3"),  # declared in no requirements file
     ("services/remote_approval_sender.py", "services.gateway.types.MessageType"),
     ("utils/system_validator.py", "utils.model_optimizer.TaskComplexity"),
 }

@@ -11,6 +11,7 @@ coroutine (and emitting a "coroutine was never awaited" RuntimeWarning). It is
 now `async` and awaits the save directly.
 """
 
+import asyncio
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -26,17 +27,18 @@ def _make_manager(config_file: Path) -> NPUWorkerManager:
     """Construct NPUWorkerManager with __init__ bypassed for heavy I/O."""
     mgr = NPUWorkerManager.__new__(NPUWorkerManager)
     mgr._workers = {}
+    mgr._unreachable = {}
     mgr._worker_clients = {}
     mgr._health_check_task = None
     mgr._failover_monitor_task = None
     mgr._pulse_task = None
     mgr._running = False
+    mgr._config_unread = False
     mgr._load_balancing_config = MagicMock()
     mgr._load_balancing_config.health_check_interval = 30
     mgr._load_balancing_config.timeout_seconds = 10
     mgr._worker_failure_counts = {}
     mgr._worker_next_check = {}
-    mgr._pulse_failure_counts = {}
     mgr._pulse_canaries = {}
     mgr._pulse_defaults = {}
     mgr.redis_client = None
@@ -77,7 +79,7 @@ async def test_load_workers_from_config_persists_file_end_to_end(tmp_path):
 async def test_load_workers_from_config_does_not_save_when_file_present(tmp_path):
     """Existing config file: the save path must not be invoked at all."""
     existing_config = tmp_path / "npu_workers.yaml"
-    existing_config.write_text("workers: []\nload_balancing: {}\n", encoding="utf-8")
+    await asyncio.to_thread(existing_config.write_text, "workers: []\nload_balancing: {}\n", encoding="utf-8")
 
     mgr = _make_manager(existing_config)
     mgr._save_workers_to_config = AsyncMock()
