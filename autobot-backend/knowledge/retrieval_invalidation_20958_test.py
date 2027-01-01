@@ -367,6 +367,7 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     ("knowledge/backends/async_memory_adapter.py", "upsert"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "delete_collection"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "upsert"): _BACKEND_ADAPTER,
+    ("knowledge/code_generations.py", "upsert"): _NOT_RAG,  # RunRecords: how a code analysis run ended
     (
         "knowledge/fact_delete.py",
         "delete_fact_vector",

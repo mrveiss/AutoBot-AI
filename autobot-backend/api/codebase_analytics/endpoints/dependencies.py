@@ -492,7 +492,7 @@ async def get_dependencies(
     - circular_dependencies: Detected circular import issues
     - external_dependencies: Third-party package dependencies
     """
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     modules: Dict[str, Dict] = {}
     import_relationships: List[Dict] = []
     external_deps: Dict[str, int] = {}
