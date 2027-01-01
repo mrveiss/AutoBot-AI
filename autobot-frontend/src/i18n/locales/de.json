@@ -253,7 +253,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "Datei „{name}“ ist zu groß (max. {max})",
       "voiceUnsupported": "Spracheingabe erfordert Chrome, Edge oder Safari 15+. Die Transkription ist in diesem Browser nicht verfügbar.",
-      "micDenied": "Der Mikrofonzugriff wurde verweigert. Bitte erlauben Sie den Mikrofonzugriff in den Browsereinstellungen."
+      "micDenied": "Der Mikrofonzugriff wurde verweigert. Bitte erlauben Sie den Mikrofonzugriff in den Browsereinstellungen.",
+      "stopFinishing": "Eine bereits begonnene Aktion wird noch abgeschlossen."
     },
     "translate": {
       "title": "Text übersetzen",

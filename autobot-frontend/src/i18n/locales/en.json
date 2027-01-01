@@ -446,6 +446,7 @@
       "thinkingOnLabel": "thinking On",
       "moreActions": "More actions",
       "stopFailed": "Couldn't stop the reply",
+      "stopFinishing": "An action that had already started is still finishing.",
       "fileTooLarge": "File \"{name}\" is too large (max {max})",
       "recordingKept": "You will find the recording in the transcriber.",
       "dictationCancelled": "Dictation cancelled. The recording was not transcribed.",

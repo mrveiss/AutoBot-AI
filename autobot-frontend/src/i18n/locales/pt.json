@@ -258,7 +258,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "O arquivo \"{name}\" é grande demais (máx. {max})",
       "voiceUnsupported": "A entrada de voz requer Chrome, Edge ou Safari 15+. A transcrição não está disponível neste navegador.",
-      "micDenied": "O acesso ao microfone foi negado. Permita o acesso ao microfone nas configurações do navegador."
+      "micDenied": "O acesso ao microfone foi negado. Permita o acesso ao microfone nas configurações do navegador.",
+      "stopFinishing": "Uma ação que já tinha começado ainda está a ser concluída."
     },
     "translate": {
       "title": "Traduzir texto",

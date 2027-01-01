@@ -260,7 +260,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "Fails “{name}” ir pārāk liels (maks. {max})",
       "voiceUnsupported": "Balss ievadei nepieciešama Chrome, Edge vai Safari 15+. Transkripcija šajā pārlūkprogrammā nav pieejama.",
-      "micDenied": "Piekļuve mikrofonam tika liegta. Lūdzu, atļaujiet piekļuvi mikrofonam pārlūkprogrammas iestatījumos."
+      "micDenied": "Piekļuve mikrofonam tika liegta. Lūdzu, atļaujiet piekļuvi mikrofonam pārlūkprogrammas iestatījumos.",
+      "stopFinishing": "Jau sākta darbība vēl tiek pabeigta."
     },
     "translate": {
       "title": "Tulkot tekstu",

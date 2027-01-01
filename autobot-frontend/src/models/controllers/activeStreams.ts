@@ -7,6 +7,18 @@
 export class ActiveStreams {
   private counts = new Map<string, number>()
   private unnamed = 0
+  private messages = new Map<string, number>()
+
+  /**
+   * `begin` for a new message. The server replaces the sender's earlier turn by itself (#16805); the returned
+   * check turns true once a later message was sent to the same chat.
+   */
+  beginMessage(sessionId: string): () => boolean {
+    this.begin(sessionId)
+    const place = (this.messages.get(sessionId) ?? 0) + 1
+    this.messages.set(sessionId, place)
+    return () => this.messages.get(sessionId) !== place
+  }
 
   begin(sessionId: string | undefined): void {
     if (sessionId) this.counts.set(sessionId, (this.counts.get(sessionId) ?? 0) + 1)

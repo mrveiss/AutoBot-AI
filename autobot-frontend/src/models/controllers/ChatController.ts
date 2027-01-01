@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/useAppStore'
 import { chatRepository } from '@/models/repositories'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import { extractErrorMessage, isRequestTimeout, streamErrorText } from '@/utils/errorExtract'
+import { extractErrorMessage, streamErrorText } from '@/utils/errorExtract'
 import i18n from '@/i18n'
 import type { ChatMessage } from '@/types/api'
 import { requestQueue } from '@/composables/useRequestQueue'
@@ -17,6 +17,7 @@ import { clearForReload, importLoadedSessions } from './loadedSessions'
 import { adoptCreatedSession, companyMetadata } from './createdSession'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
+import { sendErrorText } from './sendErrorText'
 import { confirmDeletionPersisted } from './deletionCheck'
 import { StreamThrottle } from './streamThrottle'
 import { mapMessageType, streamMetadata } from './streamFormat'
@@ -138,7 +139,7 @@ export class ChatController {
       // see #6745). Order: session-first, then attach message.
       // #21357: keep the id creation returned. #23167: a restored id the list lacks (a company chat) gets a new chat
       originSessionId = this.chatStore.currentSession?.id ?? (await this._activeStreams.making(() => this.createNewSession()))
-      this._activeStreams.begin(originSessionId) // before the POST: a switch away and back mid-request keeps the indicator
+      const replaced = this._activeStreams.beginMessage(originSessionId) // before the POST (#21357); true once a later message is sent
       registered = true
       if (this.isOpenChat(originSessionId)) this.chatStore.setTyping(true) // #24051: making its chat ended it
       const userMessageId = this.chatStore.addMessage({
@@ -151,9 +152,11 @@ export class ChatController {
       }
 
       let lastError: Error | null = null
+      let accepted = false // the server has answered this message at least once
 
       // Retry mechanism for message sending
       for (let attempt = 1; attempt <= this.retryAttempts; attempt++) {
+        if (replaced()) break // #16805: a retry would replace the newer message's turn
         try {
           // Send to backend with timeout and retry logic
           // Issue #6313: Route through requestQueue for concurrency backpressure
@@ -165,9 +168,10 @@ export class ChatController {
               options: options || {}
             }, attempt),
             priority: 'high',
-            dedupeKey: `chat-send-${chatId}-${attempt}`,
+            dedupeKey: `chat-send-${chatId}-${userMessageId}-${attempt}`, // a later message is its own request (#16805)
           })
 
+          accepted = true
           // Update user message status to sent
           this.chatStore.updateMessage(userMessageId, { status: 'sent' }, originSessionId)
 
@@ -176,7 +180,7 @@ export class ChatController {
 
           // Handle response based on type
           if (response.type === 'streaming') {
-            await this.handleStreamingResponse(response.response!, originSessionId, true)
+            await this.handleStreamingResponse(response.response!, originSessionId, true, replaced)
           } else {
             this.handleJsonResponse(response.data, originSessionId)
           }
@@ -192,6 +196,7 @@ export class ChatController {
             this.chatStore.updateMessage(userMessageId, { status: 'error' }, originSessionId)
             throw new CompanyRefusalHandled()
           }
+          if (replaced()) break
 
           if (attempt < this.retryAttempts) {
             // Wait before retrying
@@ -204,6 +209,12 @@ export class ChatController {
             }, originSessionId)
           }
         }
+      }
+
+      // #16805: a replaced message's turn did not fail; one the server never answered still did not arrive
+      if (replaced()) {
+        this.chatStore.updateMessage(userMessageId, { status: accepted ? 'sent' : 'error' }, originSessionId)
+        return userMessageId
       }
 
       // All retry attempts failed
@@ -223,7 +234,7 @@ export class ChatController {
 
     } catch (error: unknown) {
       // user-friendly message, except a company refusal already shown to the person was already shown to the person (closeOnCompanyRefusal)
-      if (!(error instanceof CompanyRefusalHandled)) this.getAppStore()?.setGlobalError(this.getUserFriendlyErrorMessage(error))
+      if (!(error instanceof CompanyRefusalHandled)) this.getAppStore()?.setGlobalError(sendErrorText(error))
       throw error
     } finally {
       // #21357: typing belongs to the chat that sent; another open chat keeps its own indicator
@@ -307,30 +318,6 @@ export class ChatController {
     }
   }
 
-  private getUserFriendlyErrorMessage(error: unknown): string {
-    const status = (error as { status?: number }).status
-    const message = extractErrorMessage(error, i18n.global.t('common.unknownError'))
-
-    if (status === 422) {
-      return i18n.global.t('chat.errors.invalidFormat')
-    }
-    if (status === 404) {
-      return i18n.global.t('chat.errors.serviceUnavailable')
-    }
-    if (status === 500) {
-      return i18n.global.t('chat.errors.serverError')
-    }
-    if ((error as { name?: string }).name === 'NetworkError') {
-      return i18n.global.t('chat.errors.networkFailed')
-    }
-    // By type only: the send path is native fetch / the kit client, no producer of ours words a timeout as text (#21581)
-    if (isRequestTimeout(error) || isRequestTimeout((error as { cause?: unknown } | null)?.cause)) {
-      return i18n.global.t('chat.errors.timeout')
-    }
-
-    return i18n.global.t('chat.errors.sendFailed', { error: message })
-  }
-
   private flushStreamUpdate(): void {
     this._throttle.flush()
   }
@@ -339,7 +326,8 @@ export class ChatController {
   async handleStreamingResponse(
     response: Response,
     sessionId: string | undefined = this.chatStore.currentSessionId ?? undefined, // #21357: bound once, at start
-    registered = false // the caller already counts this stream (sendMessage registers before the POST)
+    registered = false, // the caller already counts this stream (sendMessage registers before the POST)
+    replaced: () => boolean = () => false // a later message was sent to this chat (#16805)
   ): Promise<boolean> {
     const streamState: StreamState = { reportedError: false, sessionId, frames: new DeltaAssembler() } // per stream: overlapping streams must not share it
     const reader = response.body?.getReader()
@@ -369,7 +357,9 @@ export class ChatController {
 
     } catch (error) {
       logger.error('Streaming response error:', error)
-      if (fallbackMessageId) {
+      if (replaced()) {
+        this._finalizeStreamMessages(messageIdMap, fallbackMessageId, sessionId) // keeps what had arrived
+      } else if (fallbackMessageId) {
         this.chatStore.updateMessage(fallbackMessageId, {
           content: 'Response was interrupted due to an error.',
           status: 'error'
@@ -474,7 +464,8 @@ export class ChatController {
         if (backendMessageId) {
           messageIdMap.set(backendMessageId, frontendMessageId)
         }
-        fallbackMessageId = frontendMessageId
+        // #16805: a `system` line is its own entry, so a later `error` of this stream does not overwrite it
+        if (data.type !== 'system') fallbackMessageId = frontendMessageId
       }
 
       if (data.type === 'command_approval_request') {

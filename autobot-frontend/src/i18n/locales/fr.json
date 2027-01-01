@@ -254,7 +254,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "Le fichier « {name} » est trop volumineux (max. {max})",
       "voiceUnsupported": "La saisie vocale nécessite Chrome, Edge ou Safari 15+. La transcription n'est pas disponible dans ce navigateur.",
-      "micDenied": "L'accès au microphone a été refusé. Veuillez autoriser l'accès au microphone dans les paramètres de votre navigateur."
+      "micDenied": "L'accès au microphone a été refusé. Veuillez autoriser l'accès au microphone dans les paramètres de votre navigateur.",
+      "stopFinishing": "Une action déjà commencée est encore en train de se terminer."
     },
     "translate": {
       "title": "Traduire le texte",

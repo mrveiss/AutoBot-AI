@@ -257,7 +257,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "Plik „{name}” jest zbyt duży (maks. {max})",
       "voiceUnsupported": "Wprowadzanie głosowe wymaga przeglądarki Chrome, Edge lub Safari 15+. Transkrypcja nie jest dostępna w tej przeglądarce.",
-      "micDenied": "Odmówiono dostępu do mikrofonu. Zezwól na dostęp do mikrofonu w ustawieniach przeglądarki."
+      "micDenied": "Odmówiono dostępu do mikrofonu. Zezwól na dostęp do mikrofonu w ustawieniach przeglądarki.",
+      "stopFinishing": "Rozpoczęte już działanie jest jeszcze kończone."
     },
     "translate": {
       "title": "Przetłumacz tekst",

@@ -786,7 +786,8 @@
       "imagePromptLabel": "image Prompt",
       "fileTooLarge": "הקובץ \"{name}\" גדול מדי (מקסימום {max})",
       "voiceUnsupported": "קלט קולי דורש Chrome,‏ Edge או Safari 15+. התמלול אינו זמין בדפדפן זה.",
-      "micDenied": "הגישה למיקרופון נדחתה. נא לאפשר גישה למיקרופון בהגדרות הדפדפן."
+      "micDenied": "הגישה למיקרופון נדחתה. נא לאפשר גישה למיקרופון בהגדרות הדפדפן.",
+      "stopFinishing": "פעולה שכבר החלה עדיין מסתיימת."
     },
     "message": {
       "fallback": {

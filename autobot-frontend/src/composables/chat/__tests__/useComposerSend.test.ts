@@ -7,8 +7,8 @@
  * options, the Overseer route and its fall-back, the file-turn exception (#20195), and restoring the draft
  * when a send throws.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { defineComponent, h, provide, ref, type Ref } from 'vue'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { defineComponent, h, nextTick, provide, reactive, ref, type Ref } from 'vue'
 import { mount } from '@vue/test-utils'
 
 const m = vi.hoisted(() => ({
@@ -251,5 +251,44 @@ describe('sendMessage, Overseer route (#690)', () => {
     expect(await h1.api.sendMessage()).toBe(false) // a failed send is told apart from a sent one
     expect(cancelDraftAdoption).toHaveBeenCalledTimes(1)
     expect(h1.text.value).toBe('hello') // the draft comes back
+  })
+})
+
+describe('sending while a reply streams (#16805)', () => {
+  const original = Object.getOwnPropertyDescriptor(m.store, 'currentSession')!
+  afterEach(() => Object.defineProperty(m.store, 'currentSession', original))
+
+  it('stays blocked until the server answered the first message, then lets the next one go', async () => {
+    const chat = reactive({ current: undefined as { id: string; messages: { sender: string; status: string }[] } | undefined })
+    Object.defineProperty(m.store, 'currentSession', { configurable: true, get: () => chat.current })
+    const ends: (() => void)[] = []
+    m.sendMessage.mockImplementation(() => new Promise<string>((resolve) => ends.push(() => resolve('id'))))
+    const h1 = setup(false)
+
+    const first = h1.api.sendMessage() // a new chat: none yet
+    h1.text.value = 'and another thing'
+    expect(h1.api.canSend.value).toBe(false)
+    chat.current = { id: 'sess-1', messages: [{ sender: 'user', status: 'sending' }] }
+    await nextTick()
+    expect(h1.api.canSend.value).toBe(false)
+    chat.current.messages[0].status = 'sent' // the server answered; its reply still streams
+    await nextTick()
+    expect(h1.api.canSend.value).toBe(true)
+
+    const second = h1.api.sendMessage()
+    expect(m.sendMessage).toHaveBeenCalledTimes(2)
+    ends.forEach((end) => end())
+    await Promise.all([first, second])
+  })
+
+  it('a failed send does not overwrite a newer draft', async () => {
+    let fail!: (e: Error) => void
+    m.sendMessage.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    const h1 = setup(false)
+    const sending = h1.api.sendMessage()
+    h1.text.value = 'the next one'
+    fail(new Error('offline'))
+    await sending
+    expect(h1.text.value).toBe('the next one')
   })
 })
