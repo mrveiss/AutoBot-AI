@@ -20,7 +20,6 @@ from starlette.websockets import WebSocketDisconnect
 
 from api.voice_stream import router as voice_stream_router
 from security_layer import SecurityLayer
-from services.personality_service import PersonalityManager
 from services.tts_client import TTSClient, TTSWorkerUnavailable
 
 VOICES = [
@@ -146,8 +145,8 @@ def test_a_failed_listing_is_not_kept(fixture_wav) -> None:
         assert tts.list_voices.await_count == 2
 
 
-def test_an_unreadable_personality_index_offers_no_personality_voice(tmp_path) -> None:
-    manager = PersonalityManager()
+def test_an_unreadable_personality_index_offers_no_personality_voice(real_personality_service, tmp_path) -> None:
+    manager = real_personality_service.PersonalityManager()  # a plain import gives the root conftest's stand-in
     manager._index_path = tmp_path / "index.json"
     manager._index_path.write_text("not json", encoding="utf-8")
     assert manager.get_active_profile(require_index=True) is None
