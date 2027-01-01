@@ -19,6 +19,7 @@ work. That is a drift between two files that no single-file test can see.
 
 import re
 
+import yaml
 from repo_tests._paths import repo_root
 
 # #15925: one spelling of "the repository root" for every guard here. Re-deriving
@@ -41,6 +42,32 @@ def _archival_prefixes() -> list[str]:
     match = re.search(r'BRANCH_ARCHIVAL_PREFIXES="\$\{BRANCH_ARCHIVAL_PREFIXES:-([^}"]+)\}"', text)
     assert match, "branch-guards.sh no longer defines BRANCH_ARCHIVAL_PREFIXES"
     return match.group(1).split()
+
+
+def _changelog_pr_script() -> str:
+    steps = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release"]["steps"]
+    found = [step["run"] for step in steps if str(step.get("name", "")).startswith("Open changelog PR")]
+    assert len(found) == 1, f"expected one changelog PR step, found {len(found)}"
+    return found[0]
+
+
+def _bases(script: str) -> list[str]:
+    """Every ``--base`` a script names: the command it runs and the one it tells a person to run."""
+    return re.findall(r"--base[ =]+([\w./-]+)", script)
+
+
+def test_the_changelog_pr_targets_main():
+    """release only receives promoted main commits; a PR into it makes the next sync refuse (#22757, #18958)."""
+    script = _changelog_pr_script()
+    assert _bases(script) == ["main", "main"], "the automated call and the manual fallback"
+    assert "gh pr merge" not in script and "pr merge" not in script, "the workflow merges nothing into main"
+
+
+def test_contrast_a_release_base_is_reported():
+    assert _bases('gh pr create --base release --head x\nretry_gh_pr_create "x" --base=release') == [
+        "release",
+        "release",
+    ]
 
 
 def test_changelog_branch_name_carries_no_slash():

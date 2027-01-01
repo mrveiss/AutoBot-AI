@@ -161,7 +161,7 @@ ls .git/hooks/pre-commit.legacy  # what pre-commit displaced, if anything
 
 The protected-branch rule is enforced on the server regardless, so a displaced branch guard costs you a rejected push rather than a bad commit on `release`.
 
-Not every hook's verdict carries the same weight in CI, and the split is deliberate. Formatter and linter findings are reported as warnings by `enforce-precommit.yml`; a hook that could not *execute* fails the job (#14181); and a **behavioural** hook — one whose entry is a test suite asserting shipped behaviour, currently `ssot-config-lib-guard` — fails the job on a finding (#14878), because there the finding *is* the regression.
+Not every hook's verdict carries the same weight in CI, and the split is deliberate. Formatter and linter findings are reported as warnings by `enforce-precommit.yml`; a hook that could not *execute* fails the job (#14181); and a **behavioural** hook — one whose entry is a test suite asserting shipped behaviour, currently `ssot-config-lib-guard`, which runs in CI only (#24335) — fails the job on a finding (#14878), because there the finding *is* the regression.
 
 ---
 
