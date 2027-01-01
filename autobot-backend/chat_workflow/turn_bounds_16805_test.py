@@ -411,6 +411,23 @@ async def test_a_compose_approval_wait_that_fails_ends_the_wait(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_an_approval_request_that_fails_before_the_wait_ends_the_wait(monkeypatch):
+    turn = SimpleNamespace(awaiting_approval=False)
+    turn_marks.CURRENT_TURN.set(turn)  # this test's own context
+    monkeypatch.setattr(tool_handler_module, "_emit_approval_required", AsyncMock(side_effect=OSError("down")))
+    handler = tool_handler_module.ToolHandlerMixin()
+    request = {"risk": "high", "command_id": "c1"}
+
+    marked = []
+    with pytest.raises(OSError):
+        async for _ in handler._handle_approval_workflow("s", "rm x", "main", request, "t", "", "e", "m"):
+            marked.append(turn.awaiting_approval)
+
+    assert marked == [True]  # the card was shown while the turn waited
+    assert turn.awaiting_approval is False
+
+
+@pytest.mark.asyncio
 async def test_the_claim_works_against_the_real_work_claim_registry(monkeypatch):
     """The stand-in accepts any argument; the registry does not."""
     pytest.importorskip("lupa")  # its scripts need a real EVAL
