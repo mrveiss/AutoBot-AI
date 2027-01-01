@@ -13,7 +13,6 @@ import { ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { BaseProgress, BaseSwitch } from '@autobot/ui'
 import en from '@/locales/en.json'
-import { useAutobotApi } from '@/composables/useAutobotApi'
 import NodeCard from '@/components/fleet/NodeCard.vue'
 import NPUUsageBar from '@/components/fleet/NPUUsageBar.vue'
 import NPUDetailsPanel from '@/components/fleet/NPUDetailsPanel.vue'
@@ -97,7 +96,7 @@ const classesOf = (text: string) =>
   wrapper.findAll('span, div, p').filter((el) => el.element.children.length === 0 && el.text() === text)
     .map((el) => el.classes().join(' '))
 
-afterEach(() => wrapper?.unmount())
+afterEach(() => wrapper.unmount())
 
 const node = (percent: number) => ({
   node_id: 'n', hostname: 'h', ip_address: 'n/a', status: 'online', roles: [],
@@ -132,18 +131,6 @@ describe('usage percentages', () => {
     show(NPUPerformanceMetrics)
     await flushPromises()
     expect(classesOf(`${utilization.toFixed(1)}%`).join(' ')).toContain(colour)
-  })
-})
-
-describe('the metric summary of the admin tab', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  it('grades a usage figure by the same lines', async () => {
-    const components = { cpu_usage: '69%', memory_usage: '89%', disk_usage: '90%' }
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      new Response(JSON.stringify({ components }), { status: 200, headers: { 'content-type': 'application/json' } })))
-    const { metrics } = await useAutobotApi().getMetricsSummary()
-    expect(metrics.map((metric) => metric.status)).toEqual(['good', 'warning', 'critical'])
   })
 })
 

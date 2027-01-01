@@ -16,6 +16,7 @@ import ErrorMonitor from '@/views/monitoring/ErrorMonitor.vue'
 import TracingView from '@/views/performance/TracingView.vue'
 import { useFleetMetrics } from '@/composables/useFleetMetrics'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
+import { useAutobotApi } from '@/composables/useAutobotApi'
 
 vi.mock('@/constants/monitoring', async (original) => ({
   ...(await original<typeof import('@/constants/monitoring')>()),
@@ -88,6 +89,16 @@ describe('page sizes and windows', () => {
     await open(TracingView)
     expect(query('/performance/traces', 'hours')).toBe('6')
     expect(query('/performance/traces', 'per_page')).toBe('11')
+  })
+})
+
+describe('the metric summary of the admin tab', () => {
+  it('grades a usage figure by the same lines', async () => {
+    const components = { cpu_usage: '69%', memory_usage: '89%', disk_usage: '90%' }
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(JSON.stringify({ components }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    const { metrics } = await useAutobotApi().getMetricsSummary()
+    expect(metrics.map((metric) => metric.status)).toEqual(['good', 'warning', 'critical'])
   })
 })
 
