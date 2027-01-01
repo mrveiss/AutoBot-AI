@@ -376,3 +376,28 @@ register_env_var(
         range=SPEAKING_RATE_RANGE,
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="TTS_WARM_VOICES",
+        type=int,
+        default=4,
+        description=(
+            "Speech worker: how many lately used voices, besides the default one, are remembered and warmed after "
+            "a restart; 0 remembers none (#21365)."
+        ),
+        component="voice",
+        range=(0, 64),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="TTS_WARM_VOICES_MAX_AGE_DAYS",
+        type=int,
+        default=30,
+        description="Speech worker: days without use after which a voice is no longer warmed after a restart (#21365).",
+        component="voice",
+        range=(1, 3650),
+    )
+)

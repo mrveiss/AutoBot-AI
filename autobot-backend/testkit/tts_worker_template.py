@@ -52,6 +52,11 @@ def load_tts_stretch() -> ModuleType:
     return _load_role_module("tts_stretch")
 
 
+def load_tts_recent_voices() -> ModuleType:
+    """The worker's list of lately used voices (#21365); standard library only."""
+    return _load_role_module("tts_recent_voices")
+
+
 def render_template(transform: Callable[[str], str] | None = None) -> str:
     """The template rendered with the role's literal defaults; *transform* edits the source first."""
     defaults = yaml.safe_load(_DEFAULTS.read_text(encoding="utf-8"))
@@ -117,6 +122,7 @@ def load_tts_worker_template(
     provided = dict(provide or {})
     provided.setdefault("tts_device", load_tts_device())  # the worker's own sibling module, never a fake of it
     provided.setdefault("tts_stretch", load_tts_stretch())
+    provided.setdefault("tts_recent_voices", load_tts_recent_voices())
     tree = ast.parse(render_template(transform))
     body = [n for n in _closure(tree, set(names), set(provided)) if not (_bound_names(n) & set(provided))]
     namespace: dict[str, Any] = {"__name__": "tts_worker_template", **provided}

@@ -26,6 +26,7 @@ from typing import Annotated, Optional
 import numpy as np
 import torch
 import tts_device
+import tts_recent_voices
 import tts_stretch
 import uvicorn
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -48,6 +49,11 @@ TTS_WATERMARK = os.getenv("TTS_WATERMARK", "false").strip().lower() == "true"
 # recognition share the card. The thread count is not set here: pocket-tts sets one thread when it is imported.
 TTS_GPU_MIN_FREE_MB = int(os.getenv("TTS_GPU_MIN_FREE_MB", "{{ tts_gpu_min_free_mb }}"))
 TTS_GPU_RETRY_SECONDS = int(os.getenv("TTS_GPU_RETRY_SECONDS", "{{ tts_gpu_retry_seconds }}"))  # 0: never again
+
+# Voices warmed again after a restart, besides the default one (#21365): how many of the lately used ones are
+# remembered and warmed (0: none), and for how many days without use one stays on the list.
+TTS_WARM_VOICES = int(os.getenv("TTS_WARM_VOICES", "{{ tts_warm_voices }}"))
+TTS_WARM_VOICES_MAX_AGE_DAYS = int(os.getenv("TTS_WARM_VOICES_MAX_AGE_DAYS", "{{ tts_warm_voices_max_age_days }}"))
 
 # Speaking rate a request may ask for (#23136): 1.0 is the voice's own speed, 2.0 twice as fast. The stretch method
 # holds from 0.5 to 2.0, so these only narrow that range.
@@ -112,6 +118,7 @@ _card = tts_device.Placement(TTS_GPU_MIN_FREE_MB, TTS_GPU_RETRY_SECONDS)  # whic
 #: metadata.json read-modify-write (create, delete), so neither loses the other's change.
 _voice_leases: dict = {}
 _lease_lock = threading.Lock()
+_no_lease = threading.Condition(_lease_lock)  # notified when no render holds a voice; warm-up waits on it (#21365)
 VOICE_IN_USE_CODE = "voice.in_use"
 
 # Degraded-engine tracking (#11718): an invalid/missing HF token makes the
@@ -128,7 +135,7 @@ _model_name: Optional[str] = None
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load Pocket TTS model and pre-warm DEFAULT_VOICE on startup."""
+    """Load Pocket TTS model and pre-warm DEFAULT_VOICE on startup; the lately used voices follow (#21365)."""
     global _model_loaded, _model_error
     loop = asyncio.get_event_loop()
     await loop.run_in_executor(None, _preload_watermark)  # #23316: raises, so a broken watermark stops startup
@@ -137,6 +144,8 @@ async def lifespan(app: FastAPI):
     _model_error = err
     if success:
         await loop.run_in_executor(None, _prewarm_default_voice)
+        # Its own thread, not waited for: the worker serves requests while the other voices are warmed.
+        threading.Thread(target=_warm_recent_voices, name="warm-voices", daemon=True).start()
     yield
 
 
@@ -282,6 +291,45 @@ def _prewarm_default_voice() -> None:
         logger.warning("Failed to pre-warm default voice %s: %s", DEFAULT_VOICE, e)
 
 
+def _recent_voices_path() -> Path:
+    """The list of lately used voices, beside the voices themselves: outside the directory an update replaces."""
+    return VOICES_DIR / "recent-voices.json"
+
+
+def _remember_voice(voice_id: str) -> None:
+    """Note that a render used *voice_id*, so the next start warms it (#21365); call it while the voice is leased."""
+    if voice_id != DEFAULT_VOICE:  # warmed at every start without being listed
+        path = _recent_voices_path()
+        tts_recent_voices.remember_voice(path, voice_id, TTS_WARM_VOICES, TTS_WARM_VOICES_MAX_AGE_DAYS)
+
+
+def _forget_voice(voice_id: str) -> None:
+    """Take *voice_id* off the list: it is gone."""
+    path = _recent_voices_path()
+    tts_recent_voices.forget_voice(path, voice_id, TTS_WARM_VOICES, TTS_WARM_VOICES_MAX_AGE_DAYS)
+
+
+def _warm_voice(voice_id: str) -> None:
+    """Compute one voice state ahead of its next request; a failure is logged and goes no further."""
+    try:
+        _resolve_leased(voice_id)
+        logger.info("Warmed voice state: %s", voice_id)
+    except VoiceNotFound:
+        logger.warning("Voice %s is no longer there; not warmed", voice_id)
+        _forget_voice(voice_id)
+    except Exception as e:
+        logger.warning("Failed to warm voice %s: %s", voice_id, e)
+
+
+def _warm_recent_voices() -> None:
+    """Warm the lately used voices, most recent first, starting each only while no render is running (#21365)."""
+    path = _recent_voices_path()
+    for voice_id in tts_recent_voices.recent_voices(path, TTS_WARM_VOICES, TTS_WARM_VOICES_MAX_AGE_DAYS):
+        with _no_lease:
+            _no_lease.wait_for(lambda: not _voice_leases)  # requests go first
+        _warm_voice(voice_id)
+
+
 def _preload_watermark() -> None:
     """With ``TTS_WATERMARK`` on, fetch and verify the weights and load the generator before serving (#23316).
 
@@ -409,6 +457,8 @@ def _voice_lease(voice_id: str):
                 _voice_leases[voice_id] = held
             else:
                 del _voice_leases[voice_id]
+                if not _voice_leases:
+                    _no_lease.notify_all()
 
 
 def _resolve_leased(voice_id: str):
@@ -425,6 +475,7 @@ def _run_synthesis(text: str, voice_id: str, rate: Optional[float] = None) -> by
         model = _model  # one model for the whole attempt, whatever is adopted meanwhile
         with _voice_lease(voice_id):
             audio = model.generate_audio(_get_voice_state(voice_id, model), text)
+            _remember_voice(voice_id)
         return _rated_wav(audio, model.sample_rate, rate)
 
     return _on_card_or_cpu(render)
@@ -447,6 +498,7 @@ def _render_stream(text: str, voice_id: str, cancel_flag: "threading.Event | Non
     with _voice_lease(voice_id):  # released when the generator ends, fails or is closed (#23315)
         frames = model.generate_audio_stream(_get_voice_state(voice_id, model), text)
         yield from _batched_wav_chunks(frames, model.sample_rate, cancel_flag, rate)
+        _remember_voice(voice_id)
 
 
 def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event | None", rate=None):
@@ -899,6 +951,7 @@ def _delete_voice_profile(voice_id: str) -> None:
         with _cache_lock:
             _voice_cache.pop(voice_id, None)
         sf_path.unlink(missing_ok=True)
+        _forget_voice(voice_id)
 
 
 @app.delete("/voices/{voice_id}")

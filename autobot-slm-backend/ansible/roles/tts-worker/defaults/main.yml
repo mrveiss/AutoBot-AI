@@ -28,6 +28,11 @@ tts_port: 8083  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU worker
 tts_rate_min: 0.5
 tts_rate_max: 2.0
 
+# Voices warmed again after a restart, besides the default one (#21365): how many of the lately used ones the worker
+# remembers and warms (0: none; an allowance, not a measurement), and the days without use after which one is dropped.
+tts_warm_voices: 4
+tts_warm_voices_max_age_days: 30
+
 # Which torch build the node gets (#13766): "auto" asks nvidia-smi, "true"/"false" override. It follows the
 # backend's setting, so one host answers the question once.
 tts_has_gpu: "{{ backend_has_gpu | default('auto') }}"
