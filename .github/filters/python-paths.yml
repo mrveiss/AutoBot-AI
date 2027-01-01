@@ -705,3 +705,9 @@ python:
   - 'tox.ini'  # #23643
   - 'pipeline-scripts/targeted_*'  # #23643
   - 'pipeline-scripts/targeted_*/**'  # #23643
+  # #14783: what repo_tests/storybook_three_packages_14783_test.py reads. Its two workflows are covered above.
+  - 'autobot-frontend/.storybook*/**'  # #14783
+  - 'autobot-slm-frontend/.storybook/**'  # #14783
+  - 'libs/autobot-ui/storybook/**'  # #14783
+  - 'libs/autobot-ui/index.ts'  # #14783
+  - 'libs/autobot-ui/src/components/*.stories.ts'  # #14783

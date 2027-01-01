@@ -8,14 +8,21 @@ import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
 import '@fontsource/inter/latin-600.css';
 import '@fontsource/inter/latin-700.css';
-// Each app's token values as text, so that only the chosen app's is in the page: both define the
-// same names on :root.
+import '@fortawesome/fontawesome-free/css/all.min.css';
+// Each app's own global stylesheets as text, so that only the chosen app's are in the page: both
+// define the same names on :root. The main app's are those of src/assets/global-styles.ts, in its
+// order, Tailwind included; the SLM's main.css imports Tailwind itself.
+import mainTailwind from '../src/assets/tailwind.css?inline';
+import mainNotus from '../src/assets/vue-notus.css?inline';
+import mainView from '../src/assets/styles/view.css?inline';
 import mainTokens from '../src/assets/css/index.css?inline';
+import mainPolish from '../src/assets/css/interaction-polish.css?inline';
 import mainBase from '../src/assets/base.css?inline';
 import slmStyles from '../../autobot-slm-frontend/src/assets/styles/main.css?inline';
 import { sharedParameters } from '../../libs/autobot-ui/storybook/preview.mjs';
 
-const TOKEN_SETS: Record<string, string> = { main: `${mainTokens}\n${mainBase}`, slm: slmStyles };
+const MAIN_STYLES = [mainTailwind, mainNotus, mainView, mainTokens, mainPolish, mainBase].join('\n');
+const TOKEN_SETS: Record<string, string> = { main: MAIN_STYLES, slm: slmStyles };
 
 function applyTokens(app: string): void {
   let sheet = document.getElementById('kit-app-tokens');

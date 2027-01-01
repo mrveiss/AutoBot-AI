@@ -47,10 +47,10 @@
     "gen:types:openapi": "python3 ../scripts/audit_api_wiring.py --dump-openapi openapi.json --no-websocket-paths",
     "gen:types": "npm run gen:types:openapi && openapi-typescript openapi.json -o src/types/generated/api.ts --additional-properties",
     "verify:types": "git diff --exit-code src/types/generated/api.ts",
-    "storybook": "storybook dev -p 6006",
-    "build-storybook": "storybook build",
-    "storybook:kit": "storybook dev -p 6008 -c .storybook-kit",
-    "build-storybook:kit": "storybook build -c .storybook-kit -o storybook-static-kit"
+    "storybook": "storybook dev --disable-telemetry -p 6006",
+    "build-storybook": "storybook build --disable-telemetry",
+    "storybook:kit": "storybook dev --disable-telemetry -p 6008 -c .storybook-kit",
+    "build-storybook:kit": "storybook build --disable-telemetry -c .storybook-kit -o storybook-static-kit"
   },
   "dependencies": {
     "@autobot/terminal": "file:../autobot-plugins/terminal",

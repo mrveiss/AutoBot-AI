@@ -9,6 +9,9 @@
 export const KIT_STORIES = '../../libs/autobot-ui/src/**/*.stories.ts'
 
 export const sharedMain = {
+  // Storybook reports usage to its vendor and asks it for news unless told not to; external telemetry is off
+  // everywhere. One report goes out before this file is read: the package scripts pass --disable-telemetry for it.
+  core: { disableTelemetry: true, disableWhatsNewNotifications: true },
   addons: ['@storybook/addon-docs'],
   framework: {
     name: '@storybook/vue3-vite',

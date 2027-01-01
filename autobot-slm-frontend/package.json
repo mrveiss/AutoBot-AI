@@ -29,9 +29,9 @@
     "test": "vitest",
     "test:unit": "vitest run",
     "prestorybook": "npm run gen:locales",
-    "storybook": "VITE_API_URL=/slm storybook dev -p 6007",
+    "storybook": "VITE_API_URL=/slm storybook dev --disable-telemetry -p 6007",
     "prebuild-storybook": "npm run gen:locales",
-    "build-storybook": "VITE_API_URL=/slm storybook build",
+    "build-storybook": "VITE_API_URL=/slm storybook build --disable-telemetry",
     "precheck:locales": "npm run gen:locales",
     "check:locales": "python3 ../autobot-frontend/scripts/check-locale-completeness.py --locales src/locales"
   },

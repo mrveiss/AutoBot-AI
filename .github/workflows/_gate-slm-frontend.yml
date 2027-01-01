@@ -189,6 +189,7 @@ jobs:
 
       - name: Build Storybook (#14783)
         if: inputs.slm_frontend == 'true'
+        timeout-minutes: 30
         run: npm run build-storybook -- --quiet
 
       # #15667: this app's 55 vitest files — an entire suite, including the
