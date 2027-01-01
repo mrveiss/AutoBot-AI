@@ -116,25 +116,55 @@ def _pieces_of(turn_path: str, turn) -> list:
     ]
 
 
-async def _hear_pieces(registry, wav_path: str, path: str, rms: float, turn, route, session) -> list[tuple]:
-    """``(outcome, stretch, peak_rms)`` of each piece of *turn* with sound; to *route* it is one turn."""
+async def _hear_pieces(registry, wav_path: str, path: str, rms: float, turn, route, session) -> tuple[list, list]:
+    """``(heard, missed)`` of the pieces of *turn* with sound; to *route* it is one turn.
+
+    *heard* is ``(outcome, stretch, peak_rms)``, *missed* ``(stretch, error)``: a piece that fails takes no other
+    with it. A hung engine ends the run. After a provider has failed, *session* lets nothing more reach it.
+    """
     pieces = await asyncio.to_thread(_pieces_of, path, turn)
     if len(pieces) == 1:
-        return [(await route.transcribe(registry, path, turn, session), turn, rms)]
-    heard = []
+        return [(await route.transcribe(registry, path, turn, session), turn, rms)], []
+    heard, missed = [], []
     for piece in pieces:
         async with _slice_off_loop(wav_path, piece) as (piece_path, peak):
-            if peak >= hallucination_filter.SILENCE_RMS_THRESHOLD:
+            if peak < hallucination_filter.SILENCE_RMS_THRESHOLD:
+                continue
+            try:
                 heard.append((await route.transcribe(registry, piece_path, turn, session), piece, peak))
-    return heard
+            except TranscriptionUnavailableError as exc:
+                if engine_hung_in(exc):
+                    raise
+                missed.append((piece, exc))
+    return heard, missed
 
 
-def _keep_speech(tally: _Tally, turn, language: str | None, heard: list[tuple]) -> None:
-    """Add the speech of one turn's *heard* pieces to *tally*; noise counts once for the turn."""
+def _record_missed(tally: _Tally, missed: list[tuple]) -> None:
+    """Note what of one turn was not recognised, and why; pieces that touch and failed alike are one stretch."""
+    stretches: list[list] = []
+    for stretch, exc in missed:
+        logger.warning("Turn %.2f-%.2fs failed: %s", stretch.start_time, stretch.end_time, exc)
+        tally.reasons.extend(exc.reasons)
+        start, end = round(stretch.start_time, 2), round(stretch.end_time, 2)
+        if stretches and stretches[-1][1:] == [start, exc.code]:
+            stretches[-1][1] = end
+        else:
+            stretches.append([start, end, exc.code])
+    tally.unrecognised.extend(stretches)
+
+
+def _keep_speech(tally: _Tally, turn, language: str | None, heard: list[tuple], missing: bool) -> None:
+    """Add the speech of one turn's *heard* pieces to *tally*; noise counts once for the turn.
+
+    A turn that gave no speech has failed when part of it is *missing*, and is noise otherwise.
+    """
     worded = [(s, outcome, piece, rms) for outcome, piece, rms in heard for s in outcome.segments if s.text.strip()]
     kept = [(s, outcome, piece) for s, outcome, piece, rms in worded if not _is_noise(s.text, language, rms)]
     if not kept:
-        tally.drop_as_noise(turn, "no speech recognised")
+        if missing:
+            tally.failed += 1
+        else:
+            tally.drop_as_noise(turn, "no speech recognised")
         return
     if len(kept) < len(worded):
         tally.drop_as_noise(turn, f"{len(worded) - len(kept)} piece(s) of it are known noise artifacts")
@@ -149,6 +179,8 @@ def _keep_speech(tally: _Tally, turn, language: str | None, heard: list[tuple]) 
 async def _transcribe_turn(registry, wav_path: str, turn, route, session: ExternalSession, tally: _Tally) -> None:
     """One turn: transcribed, dropped as noise with a reason, or counted as failed. Never silently lost.
 
+    A long turn of which only a part failed keeps the rest and is not counted as failed.
+
     A hung engine ends the run instead: the earlier transcript stays the one shown.
     """
     async with _slice_off_loop(wav_path, turn) as (path, rms):
@@ -156,16 +188,13 @@ async def _transcribe_turn(registry, wav_path: str, turn, route, session: Extern
             tally.drop_as_noise(turn, f"peak audio RMS {rms:.5f} is below the silence floor")
             return
         try:
-            heard = await _hear_pieces(registry, wav_path, path, rms, turn, route, session)
+            heard, missed = await _hear_pieces(registry, wav_path, path, rms, turn, route, session)
         except TranscriptionUnavailableError as exc:
             if engine_hung_in(exc):  # a run cut short is a failed run, also when the engine has since recovered
                 raise
-            logger.warning("Turn %.2f-%.2fs failed: %s", turn.start_time, turn.end_time, exc)
-            tally.failed += 1
-            tally.reasons.extend(exc.reasons)
-            tally.unrecognised.append([round(turn.start_time, 2), round(turn.end_time, 2), exc.code])
-            return
-    _keep_speech(tally, turn, route.language_of(turn), heard)
+            heard, missed = [], [(turn, exc)]
+    _record_missed(tally, missed)
+    _keep_speech(tally, turn, route.language_of(turn), heard, bool(missed))
 
 
 def readable_turns(separation: SeparationResult) -> list:
