@@ -76,8 +76,7 @@ pydantic-settings>=2.16.4
 # One floor (the highest any declaring file asked for, with any #20649 patch bump) plus the
 # tightest cap any file carried. Component files list these BARE and carry `-c <rel>/constraints/shared.txt`;
 # scripts/check_constraint_drift.py fails any PR that re-declares one or adds a second declaration outside here.
-# Exempt (declared per file on purpose -- the reason for each is EXEMPT in the guard): huggingface-hub,
-# transformers, tokenizers, redis.
+# One recorded exception: the Windows NPU worker's transformers pin (PLATFORM_PINS in the guard).
 aiofiles>=25.1.0
 aiohttp>=3.14.5
 aiosqlite>=0.22.1
@@ -103,6 +102,8 @@ docker>=7.2.0
 fakeredis>=2.41.0  # >=2.41.0: handles redis 8.2 deprecated_args wrapper (#22120)
 faiss-cpu>=1.16.1
 greenlet>=3.5.6
+# huggingface-hub: transformers 5.26+ requires >=2.4 (#24497). roles/tts-worker reads this line by name.
+huggingface_hub>=2.6.0,<3.0
 httpx>=0.29.0
 # httpx2: the HTTP client authlib.integrations.httpx_client and starlette.testclient now prefer; without it both
 # warn and fall back to the deprecated httpx path (#22933).
@@ -145,7 +146,9 @@ opentelemetry-exporter-otlp-proto-grpc==1.45.2
 opentelemetry-exporter-otlp-proto-http==1.45.2
 # Declared by requirements.txt (production) and requirements-ci/storage.txt (CI: the instrumentation test
 # needs it, #21685). Paired with opentelemetry-api/sdk 1.45.x (0.N pairs with 1.(N-21)); bump together.
+opentelemetry-instrumentation-aiohttp-client>=0.66b2,<0.67
 opentelemetry-instrumentation-fastapi>=0.66b2,<0.67
+opentelemetry-instrumentation-redis>=0.66b2,<0.67
 opentelemetry-propagator-b3==1.45.2
 opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
@@ -174,6 +177,8 @@ python-dotenv>=1.2.4
 python-json-logger>=4.2.0
 python-multipart==0.0.34  # exact, schema-shaping (#22726)
 pyyaml>=6.0.5
+# redis-py 8 talks RESP3 unless told otherwise; autobot_shared's pools ask for RESP2, as 7.x did (#21282).
+redis>=8.2.1,<9.0
 reportlab>=5.1.3
 requests>=2.34.2
 rich>=15.0.0
@@ -186,9 +191,14 @@ sqlalchemy>=2.0.59,<2.1
 structlog>=26.1.0
 tenacity>=9.2.1
 tiktoken>=0.14.0
+# tokenizers follows what transformers declares (#17838); scripts/tokenizers_transformers_range_test.py holds that.
+tokenizers>=0.23.1,<0.24
 torchmetrics>=1.9.0,<2.0.0
 tqdm>=4.70.2
 trafilatura>=2.4.0
+# transformers: the release CI tests and production installs. The marker leaves out the Windows NPU worker, which
+# keeps its own exact pin until a newer release is proven on an NPU host (#15298, #19908).
+transformers==5.27.1; sys_platform != "win32"
 tree-sitter>=0.27.0
 tree-sitter-python>=0.25.0
 typing-extensions>=4.16.0

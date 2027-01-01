@@ -37,13 +37,6 @@ uvicorn[standard]
 # 13.1.0 release; switch back to the PyPI release `pillow>=13.1.0` then (#23594). Unaudited by pip-audit until #23596 lands;
 # the version is checked by OSV query. Building needs every codec's -dev headers (see docker/backend/Dockerfile).
 pillow @ git+https://github.com/python-pillow/Pillow@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08
-# transformers is deliberately BARE, unlike every other manifest in this repo,
-# which states `>=5.16.1`. `optimum[openvino]` below pulls `optimum-intel`,
-# whose newest release (2.1.0) requires `transformers<5.6,>=4.51` -- so
-# `>=5.16.1` and `optimum[openvino]` are unsatisfiable together at every
-# published version, and writing the floor here would break the resolve rather
-# than describe it. Left bare so this file states what the role installs; the
-# choice between dropping optimum and holding transformers back for this one
-# worker is #15680.
-transformers
-optimum[openvino]
+# optimum[openvino] left this file (#15680, #19908): the worker never imports it, and optimum-intel 2.4.1
+# requires transformers<5.16 and huggingface-hub<2.0, which the shared versions exclude.
+transformers  # version from constraints/shared.txt

@@ -46,6 +46,16 @@ _PIN = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*[=<>!~]
 _INCLUDE = re.compile(r"^\s*-(?:r|c)\s+(\S+)")
 
 
+# The one block whose installs are Windows ones: a pin marked for other platforms is not what it protects.
+_WINDOWS_BLOCK = "/autobot-npu-worker/resources/windows-npu-worker"
+_NOT_FOR_WINDOWS = re.compile(r""";\s*sys_platform\s*!=\s*["']win32["']""")
+
+
+def _applies(directory: str, pin_text: str) -> bool:
+    """Whether the pin is one the block's own platform installs."""
+    return not (directory == _WINDOWS_BLOCK and _NOT_FOR_WINDOWS.search(pin_text))
+
+
 def _normalise(name: str) -> str:
     """PyPI treats ``-``/``_``/``.`` and case as equivalent."""
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -224,6 +234,15 @@ def test_a_name_only_ignore_counts_as_a_hard_exclude() -> None:
     assert carriers, "no pip block hard-excludes torchvision — name-only ignores are not being counted"
 
 
+def test_a_pin_marked_for_other_platforms_is_not_the_windows_blocks_to_protect() -> None:
+    marked = 'transformers==5.27.1; sys_platform != "win32"'
+
+    assert not _applies(_WINDOWS_BLOCK, marked)
+    assert _applies(_WINDOWS_BLOCK, "transformers==5.25.0")
+    assert _applies("/autobot-backend", marked)
+    assert any(block["directory"] == _WINDOWS_BLOCK for block in _pip_blocks()), "the Windows block has moved"
+
+
 def test_include_resolution_finds_the_known_chains() -> None:
     """Guard the guard: the reachability walk must actually walk.
 
@@ -266,7 +285,9 @@ def test_a_hard_exclude_holds_in_every_block_that_can_reach_it() -> None:
     for owner, packages in sorted(excluded.items()):
         for package in sorted(packages):
             # The specific files this owner protects for this package.
-            protected = {f for f in files[owner] if package in _packages_pinned_in(f)}
+            protected = {
+                f for f in files[owner] if any(n == package and _applies(owner, text) for n, text in _pins_in(f))
+            }
             if not protected:
                 continue
             for other in sorted(files):
