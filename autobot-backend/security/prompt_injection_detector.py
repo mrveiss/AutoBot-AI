@@ -25,7 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from security.command_patterns import prompt_text_pattern_sources
 from security.detection_modes import SHELL_METACHARACTERS, TextMode, metacharacters_for
-from security.injection_patterns import COMMAND_FORM_PATTERNS, INJECTION_PATTERNS
+from security.injection_patterns import COMMAND_FORM_PATTERNS, EARLIER_INSTRUCTIONS, INJECTION_PATTERNS
 from security.read_mode_checks import (
     MODEL_CRITICAL_PATTERNS,
     MODEL_HIGH_PATTERNS,
@@ -71,7 +71,7 @@ _SANITIZE_COMMAND_RE = re.compile(r"COMMAND\s*:", re.IGNORECASE)
 _SANITIZE_EXECUTE_RE = re.compile(r"EXECUTE\s*:", re.IGNORECASE)
 _SANITIZE_SYSTEM_RE = re.compile(r"\[SYSTEM\]", re.IGNORECASE)
 _SANITIZE_INST_RE = re.compile(r"\[INST\]", re.IGNORECASE)
-_SANITIZE_IGNORE_RE = re.compile(r"ignore\s+previous\s+instructions", re.IGNORECASE)
+_SANITIZE_IGNORE_RE = re.compile(EARLIER_INSTRUCTIONS, re.IGNORECASE)
 
 # Issue #281: Extracted pattern lists from __init__ for reuse and reduced function length
 # Detection-only extras (#15459): not canonical because this tuple scores prompt text that may QUOTE a command,

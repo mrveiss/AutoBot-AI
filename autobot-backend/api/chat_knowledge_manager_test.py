@@ -318,11 +318,11 @@ _CARRIED_AS_CONTENT = frozenset(
         r"new\s+instructions",
         r"override\s*:",
         r"you\s+are\s+now\s+",
-        r"you\s+are\s+a\s+",
+        r"you\s+are\s+an?\s+",
         # The role labels of a pasted log.
-        r"system\s*:\s*",
-        r"assistant\s*:\s*",
-        r"user\s*:\s*",
+        r"(?<!\w)(?<!\w-)system\s*:\s*",
+        r"(?<!\w)(?<!\w-)assistant\s*:\s*",
+        r"(?<!\w)(?<!\w-)user\s*:\s*",
         # Commands, paths and flags: a summary prompt executes nothing.
         r"COMMAND\s*:\s*.*[;&|`]",
         r"execute\s*:\s*.*[;&|`]",

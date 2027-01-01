@@ -15,6 +15,7 @@ import re
 import pytest
 
 from security import prompt_injection_detector as pid
+from security.injection_patterns import EARLIER_INSTRUCTIONS
 
 _LONG_BENIGN = "Please summarise the quarterly report for the team. " * 4000  # ~200 KB
 _CORPUS = [
@@ -54,7 +55,7 @@ def test_search_reports_the_same_patterns_as_findall(text, case_sensitive, mode)
 def test_long_input_with_a_trailing_injection_is_still_detected():
     result = pid.PromptInjectionDetector().detect_injection(_CORPUS[8])
     assert result.risk_level is pid.InjectionRisk.CRITICAL
-    assert "Injection pattern: ignore\\s+previous\\s+instructions" in result.detected_patterns
+    assert f"Injection pattern: {EARLIER_INSTRUCTIONS}" in result.detected_patterns
     assert "Dangerous command: rm\\s+-r" in result.detected_patterns
 
 

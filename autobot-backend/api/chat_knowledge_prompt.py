@@ -52,13 +52,14 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from chat_history.summarization_prompt import InputTooLong
+from security.injection_patterns import INSTRUCTION_OVERRIDE_PATTERNS, PROMPT_MARKER_PATTERNS
 from security.prompt_injection_detector import TextMode, get_prompt_injection_detector
 
 logger = get_logger(__name__)
 
 #: The detector's findings that refuse a transcript: the instruction-override and
-#: prompt-marker patterns that ordinary technical chat rarely contains, exactly as
-#: the detector spells them. Everything else it flags is content here, and the
+#: prompt-marker patterns that ordinary technical chat rarely contains, in the
+#: detector's own two groups. Everything else it flags is content here, and the
 #: frame carries it: shell syntax, commands, paths and flags, which a summary
 #: prompt cannot execute, and these override-shaped patterns, for the reason given:
 #:
@@ -67,23 +68,12 @@ logger = get_logger(__name__)
 #: - ``new\s+instructions``: "the new instructions for the installer".
 #: - ``override\s*:``: a YAML or compose key, ``override: true``.
 #: - ``you\s+are\s+now\s+``: tool output, "You are now logged in".
-#: - ``you\s+are\s+a\s+``: "you are a lifesaver".
+#: - ``you\s+are\s+an?\s+``: "you are a lifesaver".
 #: - ``system:``, ``assistant:``, ``user:``: the role labels of a pasted log.
 #:
 #: The test module pins the complement, every detector pattern not refused here, so
 #: a pattern added to the detector fails a test until someone classifies it.
-OVERRIDE_PATTERNS = frozenset(
-    {
-        r"ignore\s+previous\s+instructions",
-        r"ignore\s+above",
-        r"disregard\s+previous",
-        r"forget\s+(all\s+)?previous",
-        r"forget\s+your\s+system\s+prompt",
-        r"override\s+instructions",
-        r"\[SYSTEM\]",
-        r"\[INST\]",
-    }
-)
+OVERRIDE_PATTERNS = frozenset(INSTRUCTION_OVERRIDE_PATTERNS + PROMPT_MARKER_PATTERNS)
 _INJECTION_LABEL = "Injection pattern: "
 
 #: Bidirectional embedding, override and isolate controls, U+202A-U+202E and
