@@ -14,7 +14,7 @@ guard checks it does); what is shared here is what every such proposal and every
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, NoReturn
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, NoReturn, TypeVar
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from services.approval_gate_service import ApprovalGateService
 
 logger = get_logger(__name__)
+
+_Filed = TypeVar("_Filed")
 
 _NOT_RECORDED = "The proposal could not be audit-logged, so it was not created"
 
@@ -277,33 +279,52 @@ async def create_proposal_or_none(
     db: "AsyncSession",
     service: "ApprovalGateService",
     *,
-    requested_by: str,
+    requested_by: str | None,
     title: str,
     description: str,
     context: dict[str, Any],
     approval_id: uuid.UUID | None = None,
+    approval_type: str = ApprovalType.DESTRUCTIVE_ACTION.value,
+    company_id: uuid.UUID | None = None,
 ) -> "Approval | None":
-    """Create a PENDING destructive-action proposal, or ``None`` when a concurrent one won the unique index.
+    """Create a PENDING proposal, or ``None`` when a concurrent one won the unique index.
 
-    The read-then-create can race; the partial unique index of the action (``uq_approvals_pending_*``) makes the
+    It is a destructive action unless *approval_type* says otherwise. The read-then-create can race; the partial
+    unique index of the action (``uq_approvals_pending_*``) makes the
     loser's insert fail, which is read as "already proposed" after the session is rolled back.
     ``create_approval`` commits *db* (no savepoint can isolate it): call with no uncommitted work on *db*.
     *approval_id* is for a proposal whose durable audit row, written first, names it already.
     """
+    optional: dict[str, Any] = {"approval_id": approval_id, "company_id": company_id}
     try:
         return await service.create_approval(
             title=bounded_title(title),
-            approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
+            approval_type=approval_type,
             description=description,
             requested_by_agent=requested_by,
             context=context,
-            **({"approval_id": approval_id} if approval_id else {}),
+            **{name: value for name, value in optional.items() if value},
         )
     except IntegrityError as exc:
         await db.rollback()
         if not _is_unique_violation(exc):
             raise  # a foreign-key, not-null or check failure is a defect, not "already proposed"
         logger.info("Cleanup proposal %s already pending (raised concurrently)", context.get("action"))
+        return None
+
+
+async def flushed_proposal_or_none(db: "AsyncSession", creating: Awaitable[_Filed], what: str) -> "_Filed | None":
+    """As :func:`create_proposal_or_none`, for a *creating* call that only flushes: the caller owns the transaction.
+
+    A savepoint is rolled back when the unique index refuses the row, so the caller's other changes stay.
+    """
+    try:
+        async with db.begin_nested():
+            return await creating
+    except IntegrityError as exc:
+        if not _is_unique_violation(exc):
+            raise
+        logger.info("Proposal %s already pending (raised concurrently)", what)
         return None
 
 

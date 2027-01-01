@@ -258,7 +258,7 @@ async def test_an_integrity_error_with_no_winner_is_raised_not_swallowed(monkeyp
     """With no pending proposal after the rollback, the insert failed for another reason, which must surface."""
     session = FakeAsyncSession(results=[FakeResult([]), FakeResult([])])
     _wire(monkeypatch, session)
-    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Losing)
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Broken)
     with pytest.raises(IntegrityError):
         await proposal.propose_store_relocation()
     assert session.rollbacks == 1
@@ -271,7 +271,15 @@ class _Losing:
         pass
 
     async def create_approval(self, **_kwargs):
-        raise IntegrityError("INSERT", {}, Exception("uq_approvals_pending_transcriber_store_relocate"))
+        index = "uq_approvals_pending_transcriber_store_relocate"
+        raise IntegrityError("INSERT", {}, Exception(f'duplicate key value violates unique constraint "{index}"'))
+
+
+class _Broken(_Losing):
+    """An approval gate whose insert violates something other than a unique index."""
+
+    async def create_approval(self, **_kwargs):
+        raise IntegrityError("INSERT", {}, Exception("null value violates not-null constraint"))
 
 
 def test_the_pair_index_is_in_a_migration_and_its_adoption_marker():

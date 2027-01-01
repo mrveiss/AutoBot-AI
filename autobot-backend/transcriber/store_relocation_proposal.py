@@ -17,7 +17,6 @@ import asyncio
 from pathlib import Path
 
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
 from services.transcriber_owed_records import OwedRecord, new_run_id, owed_records, save_owed_record
@@ -187,17 +186,20 @@ async def recover_run_record() -> None:
             await record_run_or_retry(approval, db, ok=True, body=body, have=frozenset(have), run_id=run_id)
 
 
-async def _create_proposal(db, old: Path, new: Path, kind: str, text: tuple[str, str]) -> str:
-    from models.approval import ApprovalType
+async def _create_proposal(db, old: Path, new: Path, kind: str, text: tuple[str, str]) -> str | None:
+    """The new request's id; None when another worker's insert won the one-pending index."""
     from services.approval_gate_service import ApprovalGateService
+    from services.kb_cleanup_proposals import create_proposal_or_none
 
-    approval = await ApprovalGateService(db).create_approval(
+    approval = await create_proposal_or_none(
+        db,
+        ApprovalGateService(db),
+        requested_by=None,
         title=text[0],
-        approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
         description=text[1],
         context={"action": ACTION, "old": str(old), "new": str(new), **({} if kind == KIND_COPY else {"kind": kind})},
     )
-    return str(approval.id)
+    return None if approval is None else str(approval.id)
 
 
 async def propose_store_relocation() -> str | None:
@@ -220,13 +222,9 @@ async def propose_store_relocation() -> str | None:
         if prior := await _prior_proposal(db, *plan, kind):
             gate_id, status = prior
             return gate_id if status == ApprovalStatus.PENDING.value else None
-        try:
-            gate_id = await _create_proposal(db, *plan, kind, text)
-        except IntegrityError:
-            await db.rollback()  # uq_approvals_pending_transcriber_store_relocate: another worker's proposal won
+        gate_id = await _create_proposal(db, *plan, kind, text)
+        if gate_id is None:
             winner = await _prior_proposal(db, *plan, kind)
-            if winner is None:
-                raise  # nothing won the index, so this is not that race: the error is real
-            return winner[0] if winner[1] == ApprovalStatus.PENDING.value else None
+            return winner[0] if winner and winner[1] == ApprovalStatus.PENDING.value else None
     logger.warning("Proposed relocation of the transcriber store (approval %s, #23526)", gate_id)
     return gate_id

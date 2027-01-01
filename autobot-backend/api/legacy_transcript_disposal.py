@@ -28,6 +28,7 @@ from sqlalchemy import select
 
 from autobot_shared.logging_manager import get_logger
 from chat_history.legacy_transcripts import legacy_transcript_file
+from services.kb_cleanup_proposals import create_proposal_or_none
 from services.legacy_transcript_disposal_action import ACTION, register_disposal_action
 
 logger = get_logger(__name__)
@@ -51,7 +52,6 @@ async def _pending_proposal_id(db, session_id: str) -> str | None:
 
 async def propose_transcript_disposal(session_id: str, requested_by: str | None, why: str) -> str:
     """Raise (or reuse the pending) #17038 proposal to remove one legacy transcript."""
-    from models.approval import ApprovalType
     from services.approval_gate_service import ApprovalGateService
     from user_management.database import get_async_session_factory
 
@@ -59,14 +59,20 @@ async def propose_transcript_disposal(session_id: str, requested_by: str | None,
         existing = await _pending_proposal_id(db, session_id)
         if existing:
             return existing
-        approval = await ApprovalGateService(db).create_approval(
+        approval = await create_proposal_or_none(
+            db,
+            ApprovalGateService(db),
+            requested_by=requested_by,
             title=f"Remove legacy chat transcript: {session_id}",
-            approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
             description=why,
-            requested_by_agent=requested_by,
             context={"action": ACTION, "session_id": session_id, "requested_by": requested_by},
         )
-    return str(approval.id)
+        if approval is not None:
+            return str(approval.id)
+        winner = await _pending_proposal_id(db, session_id)  # a concurrent request filed it first
+    if winner is None:
+        raise RuntimeError(f"the proposal for session {session_id} was filed and decided by another request")
+    return winner
 
 
 async def _refer(session_id: str, requested_by: str | None, why: str) -> str | None:

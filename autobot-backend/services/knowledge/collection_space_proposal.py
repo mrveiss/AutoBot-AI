@@ -19,6 +19,7 @@ from sqlalchemy import select
 from autobot_shared.logging_manager import get_logger
 from models.approval import Approval, ApprovalStatus, ApprovalType
 from services.approval_gate_service import ApprovalGateService
+from services.kb_cleanup_proposals import create_proposal_or_none
 from services.knowledge.collection_space_stamp_action import ACTION
 from user_management.database import get_async_session_factory
 
@@ -41,10 +42,11 @@ async def propose_stamp(collection: str, model: str, dim: int) -> bool:
             )
             if any((a.context or {}).get("collection") == collection for a in pending.scalars().all()):
                 return True
-            await ApprovalGateService(session).create_approval(
+            await create_proposal_or_none(  # None: a concurrent one is pending, which is what this asks for
+                session,
+                ApprovalGateService(session),
+                requested_by=REQUESTER,
                 title=f"Record INFERRED embedding space on '{collection}' (dimension match only, model unverified)",
-                approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-                requested_by_agent=REQUESTER,
                 description=(
                     f"The model '{model}' is INFERRED from a {dim}-d dimension match, not observed: the collection "
                     "records no model, and another model of the same dimension would match too. Approving writes "

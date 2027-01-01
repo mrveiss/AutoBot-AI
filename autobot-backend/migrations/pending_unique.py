@@ -4,9 +4,9 @@
 # Author: mrveiss
 """A unique index over pending approvals that old duplicate rows cannot fail (#23552, #17038).
 
-The one home for revisions ``20261225_139`` and ``20261228_142``. Rows already duplicated are left exactly as they
-are: the index then covers only rows created after the newest surplus one, so an upgrade always completes and the
-predicate stays the same size however many there are.
+The one home for revisions ``20261225_139``, ``20261228_142`` and ``20270101_145``. Rows already duplicated are
+left exactly as they are: the index then covers only rows created after the newest surplus one, so an upgrade always
+completes and the predicate stays the same size however many there are.
 """
 
 from datetime import datetime, timezone
@@ -21,8 +21,8 @@ logger = get_logger(__name__)
 _TABLE = "approvals"
 
 
-def pending_where(action: str) -> str:
-    return f"status = 'pending' AND context ->> 'action' = '{action}'"
+def pending_where(value: str, field: str = "action") -> str:
+    return f"status = 'pending' AND context ->> '{field}' = '{value}'"
 
 
 def _surplus(bind, where: str, keys: tuple[str, ...]) -> tuple[int, datetime | None]:
@@ -50,8 +50,9 @@ def timestamp_literal(value: datetime) -> str:
     return f"{kind} '{value.isoformat(sep=' ', timespec='microseconds')}'"
 
 
-def create_over_duplicates(bind, index: str, action: str, keys: tuple[str, ...]) -> None:
-    where = pending_where(action)
+def create_over_duplicates(bind, index: str, value: str, keys: tuple[str, ...], field: str = "action") -> None:
+    """*value* is what ``context[field]`` of the covered rows holds: the action, or how a kind names itself."""
+    where = pending_where(value, field)
     count, newest = _surplus(bind, where, keys)
     if count:
         logger.warning("%s: %d already-duplicated pending proposal(s); older rows stay outside it", index, count)

@@ -11,6 +11,8 @@ line store, and an already-pending request for the same company, action and line
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from sqlalchemy import select
 
 from autobot_shared.ai_lines import SCOPE_COMPANY, AiLine, LineScope
@@ -19,7 +21,11 @@ from llc.services.ai_lines import normalise_key
 from models.approval import Approval, ApprovalStatus, ApprovalType
 from services.ai_line_change_action import ACTION
 from services.approval_gate_service import ApprovalGateService
+from services.kb_cleanup_proposals import create_proposal_or_none
 from user_management.database import get_async_session_factory
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
 
@@ -91,23 +97,28 @@ async def propose_line_change(
     requester = f"{REQUESTER_PREFIX}:{requested_by}"
     context = {"action": ACTION, "action_key": key, "line": line.value, **scope_ctx}
     context.update({"plan_ref": plan_ref} if plan_ref else {})
+    wanted = (ACTION, key, line.value, scope_ctx["scope_id"])
+    match = {"company_id": company_id, "requester": requester, "wanted": wanted}
+    match.update(plan_ref=plan_ref, legacy_plan_refs=legacy_plan_refs)
+    request = {
+        "requested_by": requester,
+        "title": f"Set the AI line for '{key}' to {line.value}",
+        "description": reason or f"Change the line for '{key}' to {line.value}. Nothing changes until approved.",
+        "context": context,
+        "approval_type": ApprovalType.WORKFLOW_GATE.value,
+        "company_id": company_id,
+    }
     async with get_async_session_factory()() as session:
-        wanted = (ACTION, key, line.value, scope_ctx["scope_id"])
-        found = await _pending_match(
-            session,
-            company_id=company_id,
-            requester=requester,
-            wanted=wanted,
-            plan_ref=plan_ref,
-            legacy_plan_refs=legacy_plan_refs,
-        )
-        if found is not None:
-            return found
-        return await ApprovalGateService(session).create_approval(
-            title=f"Set the AI line for '{key}' to {line.value}",
-            approval_type=ApprovalType.WORKFLOW_GATE.value,
-            requested_by_agent=requester,
-            description=reason or f"Change the line for '{key}' to {line.value}. Nothing changes until approved.",
-            context=context,
-            company_id=company_id,
-        )
+        filed = await _find_or_file(session, match, request)
+        # None: another request won the one-pending index, so the second pass finds that one.
+        filed = filed or await _find_or_file(session, match, request)
+    if filed is None:
+        raise RuntimeError(f"the line change for {key!r} was filed and decided by another request")
+    return filed
+
+
+async def _find_or_file(session: "AsyncSession", match: dict, request: dict) -> Approval | None:
+    """The open request *match* describes, or a new one; None when a concurrent request filed it in between."""
+    if (found := await _pending_match(session, **match)) is not None:
+        return found
+    return await create_proposal_or_none(session, ApprovalGateService(session), **request)

@@ -36,6 +36,7 @@ from llc.models.enums import ApprovalStatus, ApprovalType
 from llc.services import removal_outbox
 from llc.services.approval import ApprovalService
 from models.approval import Approval
+from services.kb_cleanup_proposals import flushed_proposal_or_none
 
 logger = get_logger(__name__)
 
@@ -178,14 +179,19 @@ async def propose_stuck(session: AsyncSession) -> list:
     if not by_company:
         return []
     waiting = await _companies_awaiting_review(session)
-    return [
-        await ApprovalService().request_approval(
+    filed = [
+        await flushed_proposal_or_none(
             session,
-            company_id=company_id,
-            gate_type=ApprovalType.DESTRUCTIVE_ACTION,
-            payload=_proposal_payload(rows),
-            requested_by=PROPOSAL_REQUESTER,
+            ApprovalService().request_approval(
+                session,
+                company_id=company_id,
+                gate_type=ApprovalType.DESTRUCTIVE_ACTION,
+                payload=_proposal_payload(rows),
+                requested_by=PROPOSAL_REQUESTER,
+            ),
+            ACTION,
         )
         for company_id, rows in by_company.items()
         if company_id not in waiting
     ]
+    return [approval for approval in filed if approval is not None]

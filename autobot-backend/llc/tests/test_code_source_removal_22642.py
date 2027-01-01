@@ -3,6 +3,7 @@
 """Code-source removal outbox: retry, stuck and proposal behaviour (#22642)."""
 
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -130,6 +131,7 @@ async def test_each_company_is_proposed_only_its_own_stuck_entries_and_nothing_i
     ours, theirs = _entry(attempts=10), _entry(attempts=10)
     session = AsyncMock()
     session.execute = AsyncMock(side_effect=[_rows([ours, theirs]), _rows([]), _rows([])])
+    session.begin_nested = MagicMock(return_value=nullcontext())
     with patch.object(svc, "ApprovalService") as approval:
         approval.return_value.request_approval = AsyncMock(side_effect=["a1", "a2"])
         assert await svc.propose_stuck(session) == ["a1", "a2"]
@@ -156,6 +158,7 @@ async def test_a_rejected_proposal_stands_and_its_entry_is_not_proposed_again():
     session = AsyncMock()
     rejected = _rows([{"removal_ids": [str(refused.id)]}])
     session.execute = AsyncMock(side_effect=[_rows([refused, fresh]), rejected, _rows([])])
+    session.begin_nested = MagicMock(return_value=nullcontext())
     with patch.object(svc, "ApprovalService") as approval:
         approval.return_value.request_approval = AsyncMock(return_value="a1")
         assert await svc.propose_stuck(session) == ["a1"]

@@ -179,12 +179,9 @@ def _calls_create_approval(source: str) -> bool:
 
 
 def test_no_service_proposer_hand_writes_the_create_call():
-    """A ``services/**/*_proposals.py`` module files through the shared helper, never ``create_approval`` (#23552).
-
-    Limit: the singular ``*_proposal.py`` modules (AI line change, collection space, project backfill) are not
-    covered -- they still call ``create_approval`` themselves.
-    """
-    modules = [p for p in (_BACKEND / "services").rglob("*_proposals.py") if p.name != "kb_cleanup_proposals.py"]
+    """A ``services/**/*_proposal(s).py`` module files through the shared helper, never ``create_approval`` (#23552)."""
+    found = [p for pattern in ("*_proposal.py", "*_proposals.py") for p in (_BACKEND / "services").rglob(pattern)]
+    modules = [p for p in found if p.name != "kb_cleanup_proposals.py"]
     assert modules, "no proposer module found: the sweep is looking in the wrong place"
     own = sorted(p.name for p in modules if _calls_create_approval(p.read_text(encoding="utf-8")))
     assert not own, f"use services.kb_cleanup_proposals.create_proposal_or_none in {own}"

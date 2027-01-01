@@ -41,6 +41,7 @@ from llc.storage_root import (
     is_store_internal,
 )
 from models.approval import Approval
+from services.kb_cleanup_proposals import flushed_proposal_or_none
 
 logger = get_logger(__name__)
 
@@ -151,8 +152,8 @@ async def propose_orphan_files(session: AsyncSession, root: Path) -> tuple[dict[
     digest = _digest(orphans)
     if any(_recently_rejected(a, digest) for a in await _proposals(session, ApprovalStatus.REJECTED)):
         return counts, None
-    approval = await _request(session, orphans, truncated)
-    counts["orphan_proposed"] = 1
+    approval = await flushed_proposal_or_none(session, _request(session, orphans, truncated), PROPOSAL_KIND)
+    counts["orphan_proposed" if approval is not None else "orphan_pending"] = 1
     return counts, approval
 
 
