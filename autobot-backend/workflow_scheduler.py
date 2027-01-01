@@ -15,6 +15,10 @@ from __future__ import annotations
 import asyncio
 import threading
 
+from croniter import croniter  # type: ignore[import-untyped]  # no stubs shipped
+
+from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.cron_expression import validate_cron_expression
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -983,28 +987,28 @@ _autonomous_loop_task: asyncio.Task | None = None
 async def _autonomous_loop_runner(llm_service: Any) -> None:
     """Background task that polls the autonomous_loop_cron schedule and fires runs.
 
-    Uses a simple asyncio loop with 60-second resolution rather than a full cron
-    library to avoid adding a new dependency.  Checks ``autonomous_loop_enabled``
-    on every tick so the feature can be toggled at runtime without restart.
+    Fires once per matching UTC minute. The day rule is the triggers' one
+    (``day_or=False``). An unreadable schedule is reported when the RAG config is
+    loaded and never fires. ``autonomous_loop_enabled`` is read on every tick.
     """
 
     from services.knowledge.autonomous_loop import run_scheduled_loop
-    from services.knowledge.autonomous_loop_cron import cron_matches_now
     from services.rag_config import get_rag_config
 
     logger.info("AutonomousLoopRunner: background task started")
-    _last_fired_minute: int | None = None
+    last_fired: datetime | None = None
 
     while True:
         try:
             cfg = get_rag_config()
             if cfg.autonomous_loop_enabled:
-                now = datetime.now(tz=timezone.utc)
-                current_minute = now.hour * 60 + now.minute
-                if cron_matches_now(cfg.autonomous_loop_cron) and current_minute != _last_fired_minute:
-                    _last_fired_minute = current_minute
+                cron = cfg.autonomous_loop_cron
+                minute = datetime.now(tz=timezone.utc).replace(second=0, microsecond=0)
+                due = validate_cron_expression(cron) and croniter.match(cron, minute, day_or=False)
+                if due and minute != last_fired:
+                    last_fired = minute
                     logger.info("AutonomousLoopRunner: cron matched — firing loop run")
-                    asyncio.create_task(run_scheduled_loop(llm_service))
+                    fire_and_forget(run_scheduled_loop(llm_service), name="autonomous_loop_run")
         except Exception:
             logger.exception("AutonomousLoopRunner: tick error (non-fatal)")
 

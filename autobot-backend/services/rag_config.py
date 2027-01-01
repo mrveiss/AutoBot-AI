@@ -13,6 +13,7 @@ All reranking parameters are configurable without code changes.
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from autobot_shared.cron_expression import log_stored_cron_findings
 from autobot_shared.logging_manager import get_llm_logger
 from constants.model_constants import model_config
 from constants.rag_graph_constants import RAG_GRAPH_TIMEOUT_SECONDS, RAG_GRAPH_TRAVERSAL_DEPTH, RAG_GRAPH_WEIGHT
@@ -125,7 +126,7 @@ class RAGConfig:
 
     # Issue #4680: Autonomous improvement loop configuration
     autonomous_loop_enabled: bool = False  # opt-in; false by default for safety
-    autonomous_loop_cron: str = "0 2 * * *"  # 2 am nightly
+    autonomous_loop_cron: str = "0 2 * * *"  # 5-field cron in UTC; 2 am nightly
     autonomous_loop_dry_run: bool = True  # dry-run until explicitly disabled
     autonomous_loop_promotion_threshold: float = 0.05  # 5 % improvement required
 
@@ -204,6 +205,9 @@ class RAGConfig:
         # Issue #1718: Agentic search iteration guard
         if self.max_search_iterations < 1:
             raise ValueError(f"max_search_iterations must be >= 1, got {self.max_search_iterations}")
+
+        # Issue #24480: report an unreadable schedule here, once per load; the loop does not run on it.
+        log_stored_cron_findings(logger, "RAG setting", "autonomous_loop_cron", self.autonomous_loop_cron)
 
     @classmethod
     def from_dict(cls, config_dict: Metadata) -> "RAGConfig":
