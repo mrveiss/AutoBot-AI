@@ -35,8 +35,9 @@ def combined_status(health: NPUWorkerStatus, probe: Mapping[str, str]) -> NPUWor
     """
     if health.status != WorkerStatus.ONLINE:
         return health
-    if probe.get("state"):
-        return health.model_copy(update={"status": WorkerStatus(probe["state"]), "error_message": probe.get("message")})
+    if probe.get("state"):  # a marked worker that cannot be probed now shows both
+        message = ". ".join(text for text in (probe.get("message"), probe.get("note")) if text)
+        return health.model_copy(update={"status": WorkerStatus(probe["state"]), "error_message": message})
     if probe.get("note"):
         return health.model_copy(update={"error_message": health.error_message or probe["note"]})
     return health

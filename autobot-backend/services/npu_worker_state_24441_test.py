@@ -4,6 +4,7 @@
 # Author: mrveiss
 """What the probe found stays over the health checks, ends when it should, and is shared (#24441)."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,6 +15,7 @@ from services import npu_worker_manager
 from testkit.npu_worker_manager_state import WORKER_ID, manager_of, probe_record, seen_online
 
 WORKER_URL = "http://worker"
+_OTHER_URL = "http://moved"
 _HEALTHY = {"status": "healthy", "loaded_models": ["gemma-3-4b"]}
 _PASS = {"output": "PULSE_OK"}
 _FAULT = {"error": "inference failed"}
@@ -150,21 +152,120 @@ async def test_a_heartbeat_that_reports_an_error_ends_the_run():
     assert ((await _shown(manager))[0], await probe_record(manager)) == (WorkerStatus.ERROR, {})
 
 
-async def test_another_backend_process_and_a_restarted_one_see_and_count_the_same_run():
+async def test_one_process_probes_a_worker_and_the_others_see_its_run():
     first = await seen_online(manager_of(_client(), WORKER_URL))
     second = manager_of(_client(), WORKER_URL, redis=first.redis_client)
-    await _probes(first, 2)
-    await _probes(second, 1)
 
-    assert (await _shown(first))[0] is WorkerStatus.DEGRADED
-    assert (await probe_record(second))["failures"] == "3"
+    for _ in range(3):
+        await first._probe_round()
+        await second._probe_round()
+
+    assert (await probe_record(second))["failures"] == "3"  # not six
+    assert (await _shown(second))[0] is WorkerStatus.DEGRADED
+    second._worker_clients[WORKER_ID].run_inference.assert_not_called()
 
 
-async def test_a_state_lapses_when_the_probe_stops():
+async def test_a_released_turn_goes_to_another_process_which_counts_on():
+    first = await seen_online(manager_of(_client(), WORKER_URL))
+    restarted = manager_of(_client(), WORKER_URL, redis=first.redis_client)
+    await first._probe_round()
+    await first._probe_turns.release()
+
+    await restarted._probe_round()
+
+    assert (await probe_record(restarted))["failures"] == "2"
+
+
+async def test_without_redis_every_round_probes():
+    manager = manager_of(_client(), WORKER_URL)
+    manager.redis_client = None
+
+    await manager._probe_round()
+    await manager._probe_round()
+
+    assert manager._worker_clients[WORKER_ID].run_inference.await_count == 2
+
+
+@pytest.mark.parametrize("change", ["removed", "moved"])
+async def test_a_probe_in_flight_writes_nothing_for_a_changed_worker(change):
+    client = _client()
+    manager = await seen_online(manager_of(client, WORKER_URL))
+
+    async def _change_then_fail(**_request):
+        if change == "removed":
+            del manager._workers[WORKER_ID]
+        else:
+            manager._workers[WORKER_ID] = manager._workers[WORKER_ID].model_copy(update={"url": _OTHER_URL})
+        return _FAULT
+
+    client.run_inference.side_effect = _change_then_fail
+
+    await _probes(manager, 1)
+
+    client.run_inference.assert_awaited_once()
+    assert await probe_record(manager) == {}
+
+
+@pytest.mark.parametrize(("url", "kept"), [(WORKER_URL, True), (_OTHER_URL, False)], ids=["same-url", "new-url"])
+async def test_an_update_drops_the_record_only_for_a_new_url(url, kept):
     manager = await seen_online(manager_of(_client(), WORKER_URL))
     await _probes(manager, 3)
-    key = f"npu:worker:{WORKER_ID}:probe"
+    manager.test_worker_connection = AsyncMock(return_value=SimpleNamespace(success=True))
+    manager._save_workers_to_config = manager._check_worker_health = AsyncMock()
 
-    assert 0 < await manager.redis_client.ttl(key) <= 900  # three probe intervals
-    await manager.redis_client.delete(key)  # what the expiry does
-    assert await _shown(manager) == (WorkerStatus.ONLINE, None)
+    await manager.update_worker(WORKER_ID, manager._workers[WORKER_ID].model_copy(update={"url": url}))
+
+    assert bool(await probe_record(manager)) is kept
+
+
+async def test_an_added_worker_starts_without_the_record_of_an_earlier_one():
+    manager = await seen_online(manager_of(_client(), WORKER_URL))
+    await _probes(manager, 3)
+    definition = manager._workers.pop(WORKER_ID)
+    manager.test_worker_connection = AsyncMock(return_value=SimpleNamespace(success=True))
+    manager._save_workers_to_config = manager._check_worker_health = AsyncMock()
+
+    await manager.add_worker(definition)
+
+    assert await probe_record(manager) == {}
+
+
+async def test_a_worker_removed_by_failover_leaves_no_record():
+    manager = await seen_online(manager_of(_client(), WORKER_URL))
+    await _probes(manager, 3)
+
+    await manager._failover_dead_worker(WORKER_ID, "tasks", 1)
+
+    assert await probe_record(manager) == {}
+
+
+async def test_a_marked_worker_that_cannot_be_probed_shows_both_reasons():
+    client = _client()
+    manager = await seen_online(manager_of(client, WORKER_URL))
+    await _probes(manager, 3)
+    client.check_health.return_value = {"status": "healthy", "loaded_models": []}
+
+    await _probes(manager, 1)
+
+    state, message = await _shown(manager)
+    assert state is WorkerStatus.DEGRADED
+    assert "3 consecutive failures" in message and "Not probed: the worker reports no loaded model" in message
+    assert (await manager.get_worker(WORKER_ID)).to_event_dict()["error_message"] == message
+
+
+async def test_a_state_lapses_while_the_probe_can_only_note():
+    client = _client()
+    manager = await seen_online(manager_of(client, WORKER_URL))
+    manager._pulse_defaults["pulse_interval_seconds"] = 1  # so a record lives three seconds
+    await _probes(manager, 3)
+    client.check_health.return_value = {"status": "healthy", "loaded_models": []}
+
+    async def _noting_until_online() -> None:
+        while (await _shown(manager))[0] is not WorkerStatus.ONLINE:
+            await _probes(manager, 1)  # a note each time
+            await asyncio.sleep(0.2)
+
+    await asyncio.wait_for(_noting_until_online(), timeout=15)
+    await _probes(manager, 1)
+
+    assert await _shown(manager) == (WorkerStatus.ONLINE, "Not probed: the worker reports no loaded model")
