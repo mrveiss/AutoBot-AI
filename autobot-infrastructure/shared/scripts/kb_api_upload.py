@@ -65,6 +65,9 @@ def upload_doc(file_path: str, root: str, title_prefix: str, render: Render = _a
         asyncio.run(assert_egress_policy(url))  # rule 8: the backend is an internal origin, so this passes
         resp = requests.post(url, json=data, timeout=ADD_TEXT_TIMEOUT_S, allow_redirects=False)
         if resp.status_code == 200:
+            stored = resp.json()
+            if stored.get("status") == "partial":  # #24026: a 200 that stored only some of the parts
+                return UploadResult(rel_path=rel_path, success=False, error=stored.get("message") or "Stored in part")
             return UploadResult(rel_path=rel_path, success=True)
         return UploadResult(rel_path=rel_path, success=False, error=resp.text)
     except Exception as e:

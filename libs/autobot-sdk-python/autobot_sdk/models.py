@@ -389,13 +389,18 @@ class KnowledgeAddResult(BaseModel):
 
     The new fact's identifier is ``fact_id``; ``id`` was never emitted, and
     ``success`` duplicated a flag that route does not send either -- the
-    outcome is in ``status`` (#15118).
+    outcome is in ``status`` (#15118). ``partial`` means only ``chunks_stored``
+    of ``chunks_total`` parts are stored; adding the text again stores the rest
+    (#24026).
     """
 
     model_config = ConfigDict(extra="allow")
 
     status: str | None = None
     message: str | None = None
+    chunks_total: int | None = None
+    chunks_stored: int | None = None
+    reused_parts: int | None = None
     fact_id: str | None = None
     text_length: int | None = None
     title: str | None = None

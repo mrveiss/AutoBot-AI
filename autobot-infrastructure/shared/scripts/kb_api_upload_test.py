@@ -15,8 +15,8 @@ _MODULE_PATH = pathlib.Path(__file__).with_name("kb_api_upload.py")
 kb_api_upload = load_module_from_path("kb_api_upload", _MODULE_PATH)
 
 
-def _ok():
-    return MagicMock(status_code=200, text="")
+def _ok(**answer):
+    return MagicMock(status_code=200, text="", json=lambda: {"status": "success", **answer})
 
 
 def test_a_doc_is_posted_to_add_text_with_its_title_and_the_egress_check_passes(tmp_path) -> None:
@@ -52,6 +52,16 @@ def test_an_empty_file_and_a_server_error_are_failures_not_exceptions(tmp_path) 
     full.write_text("x", encoding="utf-8")
     with patch.object(kb_api_upload.requests, "post", return_value=MagicMock(status_code=500, text="boom")):
         assert kb_api_upload.upload_doc(str(full), str(tmp_path), "x").error == "boom"
+
+
+def test_a_document_stored_in_part_is_a_failure_and_one_already_stored_is_not(tmp_path) -> None:
+    doc = tmp_path / "long.md"
+    doc.write_text("x", encoding="utf-8")
+    with patch.object(kb_api_upload.requests, "post", return_value=_ok(status="partial", message="2 of 5 parts")):
+        result = kb_api_upload.upload_doc(str(doc), str(tmp_path), "x")
+    assert (result.success, result.error) == (False, "2 of 5 parts")
+    with patch.object(kb_api_upload.requests, "post", return_value=_ok(status="duplicate")):
+        assert kb_api_upload.upload_doc(str(doc), str(tmp_path), "x").success
 
 
 def test_a_batch_returns_one_result_per_file(tmp_path) -> None:
