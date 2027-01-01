@@ -1086,7 +1086,9 @@
         "dryViolation": "Violation SEC",
         "semanticPatternMatches": "Correspondances de modèles sémantiques",
         "aiDetected": "IA détectée",
-        "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser."
+        "noData": "Aucune donnée d'analyse multilingue. Cliquez sur Analyse complète pour analyser.",
+        "scanFailed": "L'analyse inter-langages a échoué.",
+        "scanLost": "L'analyse inter-langages ne s'est pas terminée : son état est introuvable ou illisible. Relancez-la."
       },
       "bugPrediction": {
         "title": "Analyse de prédiction de bogues",

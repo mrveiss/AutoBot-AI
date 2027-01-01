@@ -1,0 +1,94 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * Composable: useCrossLanguageScan (#22612)
+ *
+ * Follows a cross-language analysis task until it ends. The analysis is a
+ * background task: the POST only names it, and its status route says whether
+ * it is running, completed, failed or unknown.
+ */
+
+import { onScopeDispose, getCurrentScope } from 'vue'
+import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
+import { usePollingJob } from '@/composables/usePollingJob'
+
+const CROSS_LANGUAGE_PATH = '/api/analytics/codebase/cross-language'
+
+const POLL_INTERVAL_MS = 2000
+const MAX_UNREAD_STATUSES = 5
+
+/**
+ * `lost`: the task will never finish, or its status cannot be read.
+ * `stopped`: nobody is waiting any more (page left, or another source).
+ */
+export type CrossLanguageScanOutcome = 'completed' | 'failed' | 'timedOut' | 'lost' | 'stopped'
+
+interface StatusRaw {
+  status: 'running' | 'completed' | 'failed' | 'unknown'
+  reason?: 'timeout' | null
+}
+
+export function useCrossLanguageScan(withSourceId: (url: string) => string) {
+  let scope = ''
+  let unread = 0
+  let current: { taskId: string; done: Promise<CrossLanguageScanOutcome> } | null = null
+  let settle: ((outcome: CrossLanguageScanOutcome) => void) | null = null
+
+  const finish = (outcome: CrossLanguageScanOutcome) => {
+    settle?.(outcome)
+    settle = null
+    current = null
+  }
+
+  const readStatus = async (taskId: string): Promise<CrossLanguageScanOutcome | null> => {
+    if (withSourceId(CROSS_LANGUAGE_PATH) !== scope) return 'stopped'
+    const endpoint = useFetchEndpoint<StatusRaw, StatusRaw>(
+      {
+        path: `/api/analytics/codebase/cross-language/status/${encodeURIComponent(taskId)}`,
+        scopeToSource: true,
+        requireSource: true,
+        pickData: (raw) => raw,
+        label: 'Cross-language status',
+      },
+      { withSourceId },
+    )
+    await endpoint.load()
+    const status = endpoint.data.value?.status
+    if (!status) {
+      unread += 1
+      return unread >= MAX_UNREAD_STATUSES ? 'lost' : null
+    }
+    unread = 0
+    if (status === 'running') return null
+    if (status === 'failed' && endpoint.data.value?.reason === 'timeout') return 'timedOut'
+    return status === 'unknown' ? 'lost' : status
+  }
+
+  // No attempt limit: the server ends every task as completed, failed or unknown.
+  const poller = usePollingJob<CrossLanguageScanOutcome | null>(readStatus, {
+    intervalMs: POLL_INTERVAL_MS,
+    maxAttempts: Number.MAX_SAFE_INTEGER,
+    isComplete: (outcome) => outcome !== null,
+    onDone: (outcome) => finish(outcome as CrossLanguageScanOutcome),
+  })
+
+  const follow = (taskId: string): Promise<CrossLanguageScanOutcome> => {
+    if (current?.taskId === taskId) return current.done
+    finish('stopped')
+    scope = withSourceId(CROSS_LANGUAGE_PATH)
+    unread = 0
+    const done = new Promise<CrossLanguageScanOutcome>((resolve) => {
+      settle = resolve
+    })
+    current = { taskId, done }
+    poller.start(taskId)
+    return done
+  }
+
+  if (getCurrentScope()) onScopeDispose(() => finish('stopped'))
+
+  return { follow }
+}

@@ -16,9 +16,10 @@
  * per-call patterns established in #5208 + #5235.
  */
 
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { runTimed } from '@/composables/api/useTimedNotify'
+import { useCrossLanguageScan } from './useCrossLanguageScan'
 import { createLogger } from '@/utils/debugUtils'
 import type {
   UseCodeIntelAnalysisDeps,
@@ -35,6 +36,7 @@ interface CrossLanguageSummaryRaw {
   status: string
   summary?: Record<string, unknown>
   message?: string
+  running_task_id?: string | null
 }
 
 function _mapCrossLanguageSummary(
@@ -108,6 +110,14 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     semanticMatches: false,
   })
 
+  // --- The scan task (#22612) ----------------------------------------------
+
+  const scan = useCrossLanguageScan(withSourceId)
+  const scanning = ref(false)
+  const scanError = ref('')
+  let runningTaskId: string | null = null
+  let endedTaskId: string | null = null
+
   // --- Summary endpoint (#5253) --------------------------------------------
 
   const summaryEndpoint = useFetchEndpoint<
@@ -118,8 +128,10 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
       path: '/api/analytics/codebase/cross-language/summary',
       scopeToSource: true,
       requireSource: true,
-      pickData: (r) =>
-        r.status === 'success' && r.summary ? r.summary : null,
+      pickData: (r) => {
+        runningTaskId = r.running_task_id ?? null
+        return r.status === 'success' && r.summary ? r.summary : null
+      },
       onNoData: () => {
         crossLanguageAnalysis.value = null
         logger.info('Cross-language analysis: No cached data available')
@@ -133,8 +145,8 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     { withSourceId },
   )
 
-  const loadingCrossLanguage = summaryEndpoint.loading
-  const crossLanguageError = summaryEndpoint.error
+  const loadingCrossLanguage = computed(() => scanning.value || summaryEndpoint.loading.value)
+  const crossLanguageError = computed(() => scanError.value || summaryEndpoint.error.value)
 
   const loadCrossLanguageDetails = async () => {
     if (!crossLanguageAnalysis.value) return
@@ -217,23 +229,29 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
           'error',
         )
       },
-    )
+    ).then(() => {
+      // A run started elsewhere, or before a reload: show it and follow it.
+      if (runningTaskId && runningTaskId !== endedTaskId && !scanning.value) {
+        const taskId = runningTaskId
+        void trackScan(async () => taskId)
+      }
+    })
 
   // --- Run full analysis (POST) --------------------------------------------
 
   interface AnalyzeScanRaw {
     status: string
-    message?: string
+    task_id?: string
   }
 
-  const runAnalyzeEndpoint = useFetchEndpoint<AnalyzeScanRaw, true>(
+  const runAnalyzeEndpoint = useFetchEndpoint<AnalyzeScanRaw, string>(
     {
       path: '/api/analytics/codebase/cross-language/analyze',
       method: 'POST',
       scopeToSource: true,
       requireSource: true,
       body: () => ({ use_llm: true, use_cache: true }),
-      pickData: (r) => (r.status === 'success' ? true : null),
+      pickData: (r) => r.task_id ?? null,
       onResponse: async (response) => {
         const text = await response.text().catch(() => '')
         return `Status ${response.status}${text ? `: ${text}` : ''}`
@@ -243,18 +261,42 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     { withSourceId },
   )
 
-  const runCrossLanguageAnalysis = () =>
-    runTimed(
+  const startScan = async (): Promise<string> => {
+    await runAnalyzeEndpoint.load()
+    const taskId = runAnalyzeEndpoint.data.value
+    if (runAnalyzeEndpoint.error.value || !taskId) {
+      throw new Error(
+        runAnalyzeEndpoint.error.value || t('analytics.codebase.crossLanguage.scanFailed'),
+      )
+    }
+    return taskId
+  }
+
+  /** What the panel says about a scan that ended without a result. */
+  const scanProblem = (outcome: 'failed' | 'timedOut' | 'lost'): string => {
+    if (outcome === 'lost') return t('analytics.codebase.crossLanguage.scanLost')
+    const failed = t('analytics.codebase.crossLanguage.scanFailed')
+    return outcome === 'timedOut' ? `${failed} ${t('errors.timeout')}` : failed
+  }
+
+  /** Show the scan as running until its task ends; a failed or lost one stays on screen. */
+  const trackScan = (begin: () => Promise<string>) => {
+    scanning.value = true
+    scanError.value = ''
+    return runTimed(
       async () => {
-        await runAnalyzeEndpoint.load()
-        if (runAnalyzeEndpoint.error.value) {
-          throw new Error(runAnalyzeEndpoint.error.value)
+        const taskId = await begin()
+        const outcome = await scan.follow(taskId)
+        if (outcome !== 'stopped') endedTaskId = taskId
+        if (outcome === 'failed' || outcome === 'timedOut' || outcome === 'lost') {
+          scanError.value = scanProblem(outcome)
+          throw new Error(scanError.value)
         }
-        if (!runAnalyzeEndpoint.data.value) {
-          throw new Error('Analysis failed')
-        }
+        return outcome
       },
-      async (_result, responseTime) => {
+      async (outcome, responseTime) => {
+        scanning.value = false
+        if (outcome === 'stopped') return
         notify(
           t('analytics.codebase.notify.crossLanguageScanComplete', {
             time: responseTime,
@@ -264,6 +306,8 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         await getCrossLanguageAnalysis()
       },
       (message, responseTime) => {
+        scanning.value = false
+        scanError.value ||= t('analytics.codebase.crossLanguage.scanFailed')
         notify(
           t('analytics.codebase.notify.crossLanguageScanFailed', {
             error: message,
@@ -273,6 +317,13 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
         )
       },
     )
+  }
+
+  const runCrossLanguageAnalysis = () => trackScan(startScan)
+
+  /** The panel's retry and refresh: a scan that failed is run again, else the results are re-read. */
+  const retryCrossLanguage = () =>
+    scanError.value ? runCrossLanguageAnalysis() : getCrossLanguageAnalysis()
 
   const getCrossLanguageSeverityClass = (severity: string): string => {
     switch (severity?.toLowerCase()) {
@@ -296,6 +347,7 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
     expandedCrossLanguageGroups,
     getCrossLanguageAnalysis,
     runCrossLanguageAnalysis,
+    retryCrossLanguage,
     getCrossLanguageSeverityClass,
   }
 }

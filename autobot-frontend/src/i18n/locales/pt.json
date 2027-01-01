@@ -1104,7 +1104,9 @@
         "dryViolation": "Violação SECA",
         "semanticPatternMatches": "Correspondências de padrões semânticos",
         "aiDetected": "IA detectada",
-        "noData": "Não há dados de análise entre idiomas. Clique em Verificação completa para analisar."
+        "noData": "Não há dados de análise entre idiomas. Clique em Verificação completa para analisar.",
+        "scanFailed": "A análise entre linguagens falhou.",
+        "scanLost": "A análise entre linguagens não terminou: não foi possível encontrar nem ler o seu estado. Execute-a novamente."
       },
       "bugPrediction": {
         "title": "Análise de previsão de bugs",

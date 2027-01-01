@@ -507,3 +507,38 @@ register_env_var(
         range=(1, 31104000),
     )
 )
+
+# --- cross-language analysis run (#22612) -------------------------------------
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_LEASE_SECONDS",
+        type=int,
+        default=120,
+        description="Seconds a running cross-language analysis keeps its source after its last renewal.",
+        component="analytics",
+        range=(20, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS",
+        type=int,
+        default=3600,
+        description="Longest one cross-language analysis may run (scan and model calls) before it fails as timed out.",
+        component="analytics",
+        range=(60, 21600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CROSS_LANGUAGE_QUEUE_SECONDS",
+        type=int,
+        default=3600,
+        description="Seconds a cross-language analysis may wait for a Celery worker before it counts as lost.",
+        component="analytics",
+        range=(60, 86400),
+    )
+)

@@ -1090,7 +1090,9 @@
         "dryViolation": "DRY-Verstoß",
         "semanticPatternMatches": "Semantische Musterübereinstimmungen",
         "aiDetected": "KI erkannt",
-        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“."
+        "noData": "Keine sprachübergreifenden Analysedaten. Klicken Sie zur Analyse auf „Vollständiger Scan“.",
+        "scanFailed": "Die sprachübergreifende Analyse ist fehlgeschlagen.",
+        "scanLost": "Die sprachübergreifende Analyse wurde nicht abgeschlossen: Ihr Status konnte nicht gefunden oder gelesen werden. Starten Sie sie erneut."
       },
       "bugPrediction": {
         "title": "Fehlervorhersageanalyse",

@@ -1101,7 +1101,9 @@
         "dryViolation": "SUCHE naruszenie",
         "semanticPatternMatches": "Dopasowania wzorców semantycznych",
         "aiDetected": "Wykryto sztuczną inteligencję",
-        "noData": "Brak danych do analizy międzyjęzykowej. Kliknij opcję Pełne skanowanie, aby przeprowadzić analizę."
+        "noData": "Brak danych do analizy międzyjęzykowej. Kliknij opcję Pełne skanowanie, aby przeprowadzić analizę.",
+        "scanFailed": "Analiza międzyjęzykowa nie powiodła się.",
+        "scanLost": "Analiza międzyjęzykowa nie została ukończona: nie udało się znaleźć ani odczytać jej stanu. Uruchom ją ponownie."
       },
       "bugPrediction": {
         "title": "Analiza przewidywania błędów",

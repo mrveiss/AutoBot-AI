@@ -127,6 +127,7 @@ celery_app.conf.update(
         "analytics.run_duplicate_analysis": {"queue": "analytics"},
         "analytics.run_dependency_analysis": {"queue": "analytics"},
         "analytics.run_pattern_analysis": {"queue": "analytics"},
+        "analytics.run_cross_language_analysis": {"queue": "analytics"},
         "analytics.run_bug_prediction_analysis": {"queue": "analytics"},
         "analytics.run_security_analysis": {"queue": "analytics"},
         "analytics.run_dashboard_analysis": {"queue": "analytics"},

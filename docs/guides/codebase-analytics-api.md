@@ -1339,6 +1339,18 @@ Clear all codebase analytics data from Redis.
 }
 ```
 
+### Cross-language analysis (a background task)
+
+All under `/api/analytics/codebase/cross-language`, all with `?source_id=`.
+
+| Route | Answer |
+|-------|--------|
+| `POST /analyze` | `{"status": "running", "task_id": ..., "already_running": false}` at once. While a run of the source is going, its task id comes back with `already_running: true`. |
+| `GET /status/{task_id}` | `running` (`stage`: `queued` or `analyzing`), `completed` (with `result`), `failed` (a fixed sentence; `reason: "timeout"` when it ran out of time) or `unknown` (never existed, expired, another source's, or its process died). |
+| `GET /summary` | The last successful analysis, and `running_task_id` when one is going. |
+
+The analysis runs on the Celery `analytics` queue. One run may take up to `AUTOBOT_CROSS_LANGUAGE_TIMEOUT_SECONDS` (1 hour). A successful result stays readable for 24 hours.
+
 ---
 
 ## 7. Code Source Registry

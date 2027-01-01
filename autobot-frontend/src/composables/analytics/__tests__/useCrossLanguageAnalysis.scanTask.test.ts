@@ -1,0 +1,121 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+/** The cross-language scan is a task the panel follows (#22612): running, failed, lost, done. */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { effectScope } from 'vue'
+import { useCrossLanguageAnalysis } from '../useCrossLanguageAnalysis'
+import type { UseCodeIntelAnalysisDeps } from '../codeIntelTypes'
+
+const fetchWithAuth = vi.fn()
+vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: (...a: unknown[]) => fetchWithAuth(...a) }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getServiceUrl: async () => 'http://backend' } }))
+vi.mock('@/utils/debugUtils', () => ({
+  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+}))
+
+const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => '' })
+const urls = () => fetchWithAuth.mock.calls.map((c) => String(c[0]))
+const statusReads = () => urls().filter((u) => u.includes('/cross-language/status/t1')).length
+const starts = () => urls().filter((u) => u.includes('/cross-language/analyze')).length
+
+let source = 's1'
+let status = 'running'
+let runningTaskId: string | null = null
+
+function mount() {
+  const scope = effectScope()
+  const notify = vi.fn()
+  const deps = {
+    withSourceId: (u: string) => `${u}${u.includes('?') ? '&' : '?'}source_id=${source}`,
+    t: (key: string) => key,
+    notify,
+  } as unknown as UseCodeIntelAnalysisDeps
+  const api = scope.run(() => useCrossLanguageAnalysis(deps))!
+  return { api, scope, notify }
+}
+
+describe('useCrossLanguageAnalysis scan task (#22612)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    source = 's1'
+    status = 'running'
+    runningTaskId = null
+    fetchWithAuth.mockReset()
+    fetchWithAuth.mockImplementation(async (url: string) => {
+      if (url.includes('/analyze')) return ok({ status: 'running', task_id: 't1' })
+      if (url.includes('/status/')) return ok({ status })
+      return ok({ status: 'empty', running_task_id: runningTaskId })
+    })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('stays running until the task completes, then reads the results', async () => {
+    const { api } = mount()
+    const run = api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(api.loadingCrossLanguage.value).toBe(true)
+    status = 'completed'
+    await vi.advanceTimersByTimeAsync(2000)
+    await run
+    await vi.advanceTimersByTimeAsync(0)
+    expect(api.loadingCrossLanguage.value).toBe(false)
+    expect(api.crossLanguageError.value).toBe('')
+    expect(urls().some((u) => u.includes('/cross-language/summary'))).toBe(true)
+  })
+
+  it.each([
+    ['failed', 'analytics.codebase.crossLanguage.scanFailed'],
+    ['unknown', 'analytics.codebase.crossLanguage.scanLost'],
+  ])('shows a %s task and retry starts another', async (ending, message) => {
+    const { api } = mount()
+    status = ending
+    const run = api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    await run
+    expect(api.crossLanguageError.value).toBe(message)
+    expect(api.loadingCrossLanguage.value).toBe(false)
+    status = 'completed'
+    const retry = api.retryCrossLanguage()
+    await vi.advanceTimersByTimeAsync(2000)
+    await retry
+    expect(starts()).toBe(2)
+    expect(api.crossLanguageError.value).toBe('')
+  })
+
+  it('tells a timed-out scan from another failure', async () => {
+    const { api } = mount()
+    fetchWithAuth.mockImplementation(async (url: string) =>
+      url.includes('/analyze') ? ok({ task_id: 't1' }) : ok({ status: 'failed', reason: 'timeout' }),
+    )
+    const run = api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    await run
+    expect(api.crossLanguageError.value).toBe('analytics.codebase.crossLanguage.scanFailed errors.timeout')
+  })
+
+  it('follows a run that was already going when the page opened', async () => {
+    const { api } = mount()
+    runningTaskId = 't1'
+    await api.getCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(statusReads()).toBeGreaterThan(0)
+    expect(starts()).toBe(0)
+    expect(api.loadingCrossLanguage.value).toBe(true)
+  })
+
+  it.each([
+    ['the page is left', (scope: ReturnType<typeof effectScope>) => scope.stop()],
+    ['the source changes', () => { source = 's2' }],
+  ])('stops polling when %s', async (_name, leave) => {
+    const { api, scope, notify } = mount()
+    const run = api.runCrossLanguageAnalysis()
+    await vi.advanceTimersByTimeAsync(2000)
+    leave(scope)
+    await vi.advanceTimersByTimeAsync(2000)
+    const seen = statusReads()
+    await vi.advanceTimersByTimeAsync(10000)
+    await run
+    expect(statusReads()).toBe(seen)
+    expect(notify).not.toHaveBeenCalled()
+  })
+})

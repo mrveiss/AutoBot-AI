@@ -1105,7 +1105,9 @@
         "dryViolation": "DRY pārkāpums",
         "semanticPatternMatches": "Semantisko modeļu atbilstības",
         "aiDetected": "AI konstatēts",
-        "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana."
+        "noData": "Nav starpvalodu analīzes datu. Lai analizētu, noklikšķiniet uz Pilna skenēšana.",
+        "scanFailed": "Starpvalodu analīze neizdevās.",
+        "scanLost": "Starpvalodu analīze netika pabeigta: tās statusu neizdevās atrast vai nolasīt. Palaidiet to vēlreiz."
       },
       "bugPrediction": {
         "title": "Kļūdu prognozēšanas analīze",
