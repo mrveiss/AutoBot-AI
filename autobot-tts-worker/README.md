@@ -1,14 +1,15 @@
 # AutoBot TTS Worker
 
 Text-to-speech microservice using [Pocket TTS](https://huggingface.co/kyutai/pocket-tts)
-(400M params, Apache 2.0). Runs natively on the NPU VM (172.16.168.22) via systemd.
+(Kyutai). Runs as a systemd service on the node that holds the `tts-worker` role, which may be the same host as
+the backend. The model runs on the node's NVIDIA card when it has room there, else on the processor (#13766).
 
 ## Architecture
 
 ```
 autobot-backend POST /api/voice/synthesize
-    └─► TTS Worker POST /tts/synthesize (NPU node, port 8083)
-            └─► Kani-TTS-2 (CPU mode, ~3GB RAM)
+    └─► TTS Worker POST /tts/synthesize (port 8083)
+            └─► Pocket TTS (graphics card or processor)
 ```
 
 ## Endpoints
@@ -17,16 +18,16 @@ autobot-backend POST /api/voice/synthesize
 |--------|------|-------------|
 | GET | /health | Service health + model status |
 | POST | /tts/synthesize | Text → WAV audio (form: `text`) |
+| POST | /tts/synthesize/stream | The same, in chunks as they are made |
 | POST | /tts/clone-voice | Zero-shot voice cloning (form: `text` + `reference_audio` file) |
+| GET | /voices | The voices that can be used |
+| POST | /voices/create | Store a cloned voice |
+| DELETE | /voices/{voice_id} | Remove a stored voice |
 
 ## Deployment
 
-Managed by Ansible role `tts-worker`. Deploy via:
-
-```bash
-cd autobot-slm-backend/ansible
-ansible-playbook playbooks/deploy-full.yml --tags tts-worker
-```
+Managed by the Ansible role `tts-worker`. The SLM admin pages assign the role to a node, and the update function
+there refreshes the worker. Neither is run by hand.
 
 ## Configuration (environment variables)
 
@@ -46,9 +47,9 @@ ansible-playbook playbooks/deploy-full.yml --tags tts-worker
 
 ## Resource Requirements
 
-- RAM: ~3 GB (CPU inference)
-- Disk: ~3 GB (model weights cached on first startup)
-- CPU: multi-core recommended (inference is CPU-bound)
+- Graphics card: optional, NVIDIA; `TTS_GPU_MIN_FREE_MB` says how much free memory it needs
+- Processor: without a card the speech library computes on one thread, so more cores do not make one reply faster
+- Disk: the model weights are cached in `TTS_MODELS_DIR`
 
 ## Issue
 
