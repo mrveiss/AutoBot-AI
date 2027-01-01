@@ -298,7 +298,10 @@ async def test_a_sitemap_is_read_whole_or_not_at_all(limit, expected) -> None:
 
     @asynccontextmanager
     async def _answer(method, url, **kwargs):
-        yield SimpleNamespace(status=200, content=streamed_content(b"<urls", b"et/>"))
+        async def _text(**kwargs):  # a real response offers this too: reading by it must fail the limit case
+            return "<urlset/>"
+
+        yield SimpleNamespace(status=200, content=streamed_content(b"<urls", b"et/>"), text=_text)
 
     with (
         patch("autobot_shared.security.ssrf_guard.pinned_request_with_redirects", _answer),

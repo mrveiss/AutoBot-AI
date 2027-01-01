@@ -21,7 +21,7 @@ import signal
 import subprocess
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 #: Where the kernel lists processes; without it (not Linux) no group is taken for zombies only.
 _PROC = Path("/proc")
@@ -45,6 +45,30 @@ def process_group_is_dead(pgid: int) -> bool:
         # A process with this pgid exists but signalling it is refused (e.g. uid mismatch): not dead.
         return False
     return False
+
+
+def boot_id() -> Optional[str]:
+    """The kernel's id of this boot; None where /proc cannot be read."""
+    try:
+        return (_PROC / "sys/kernel/random/boot_id").read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def process_start_id(pid: int) -> Optional[str]:
+    """``<boot id>:<start ticks>`` of *pid*, or None where /proc cannot tell (#19898).
+
+    Compare it exactly: it tells one process from a later holder of the same pid. Ticks (field 22 of ``stat``)
+    do not move with the clock, and restart at a reboot, which the boot id covers.
+    """
+    boot = boot_id()
+    try:
+        # The name may hold spaces and parentheses: what follows the last ")" starts at field 3.
+        stat = (_PROC / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+        ticks = stat.rpartition(")")[2].split()[19]
+    except (OSError, IndexError):
+        return None
+    return f"{boot}:{ticks}" if boot else None
 
 
 def _only_zombies_left(pgid: int) -> bool:

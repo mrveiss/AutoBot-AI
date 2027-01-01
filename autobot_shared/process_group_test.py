@@ -75,3 +75,27 @@ def test_a_thread_that_cannot_be_read_may_still_run(monkeypatch, tmp_path) -> No
     (tmp_path / "9" / "task" / "9" / "stat").mkdir(parents=True)  # reading a directory raises OSError
     with pytest.raises(process_group.ProcessGroupSurvivedError):
         process_group.stop_process_group(_process(), grace_s=0)
+
+
+def _fake_proc(monkeypatch, tmp_path, *, name: str = "a ) (b) c", ticks: str = "123456789") -> None:
+    (tmp_path / "sys/kernel/random").mkdir(parents=True)
+    (tmp_path / "sys/kernel/random/boot_id").write_text("this-boot\n", encoding="utf-8")
+    (tmp_path / "4242").mkdir()
+    fields = ["S"] + ["0"] * 18 + [ticks, "0"]  # field 3 onwards, so the ticks are field 22
+    (tmp_path / "4242/stat").write_text(f"4242 ({name}) {' '.join(fields)}\n", encoding="utf-8")
+    monkeypatch.setattr(process_group, "_PROC", tmp_path)
+
+
+def test_a_start_id_is_the_boot_and_the_ticks(monkeypatch, tmp_path) -> None:
+    """The command name may hold spaces and parentheses."""
+    _fake_proc(monkeypatch, tmp_path)
+
+    assert process_group.process_start_id(4242) == "this-boot:123456789"
+
+
+@pytest.mark.parametrize("missing", ["4242/stat", "sys/kernel/random/boot_id"])
+def test_there_is_no_start_id_where_proc_cannot_tell(monkeypatch, tmp_path, missing) -> None:
+    _fake_proc(monkeypatch, tmp_path)
+    (tmp_path / missing).unlink()
+
+    assert process_group.process_start_id(4242) is None

@@ -34,12 +34,19 @@ import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (
 
 from autobot_shared.network_constants import NetworkConstants, ServiceURLs  # noqa: E402
 
-from autobot_shared.process_group import ProcessGroupSurvivedError, stop_process_group  # noqa: E402
+from autobot_shared.generated_file_output import exclusive_file_lock  # noqa: E402
+from autobot_shared.process_group import ProcessGroupSurvivedError, process_start_id, stop_process_group  # noqa: E402
 from autobot_shared.log_dir import FirstWriteFileHandler, resolve_logs_dir  # noqa: E402
 from autobot_shared.redis_client import get_async_redis_client  # noqa: E402
 from autobot_shared.redis_management.endpoint import resolve_redis_endpoint  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
-from startup_state import blocked_by_earlier_run, forget_state_if_idle, stop_recorded, write_state  # noqa: E402
+from startup_state import (
+    adopt_ready_dependencies,
+    blocked_by_earlier_run,
+    forget_state_if_idle,
+    stop_recorded,
+    write_state,
+)  # noqa: E402
 
 # Configure logging
 logging.basicConfig(
@@ -106,7 +113,7 @@ class ComponentInfo:
     name: str
     state: ComponentState = ComponentState.PENDING
     pid: Optional[int] = None
-    pid_started: Optional[float] = None  # the leader's own start time: tells it from a later reuse of the pid
+    pid_started: Optional[str] = None  # process_start_id of the leader: tells it from a later reuse of the pid
     port: Optional[int] = None
     health_url: Optional[str] = None
     dependencies: List[str] = None
@@ -177,12 +184,14 @@ class StartupCoordinator:
         # Optional components
         self.components["ai_stack"] = ComponentInfo(name="ai_stack", dependencies=["redis", "config"])
 
-    def save_state(self):
-        """Save current startup state to file"""
+    def save_state(self) -> bool:
+        """Save current startup state to file; False when it could not be saved."""
         try:
             write_state(self.startup_state_file, self.components)
         except Exception as e:
             logger.error("Failed to save startup state: %s", e)
+            return False
+        return True
 
     def load_state(self):
         """Load startup state from file if it exists (Issue #315 - refactored)."""
@@ -304,6 +313,29 @@ class StartupCoordinator:
         self.save_state()
         return False
 
+    def _spawn_recorded(self, component: ComponentInfo) -> subprocess.Popen:
+        """Start and record as one step under the state file's lock; a start that is not recorded is stopped."""
+        env, cwd = self._get_component_env_and_cwd(component)
+        with exclusive_file_lock(self.startup_state_file):
+            # another coordinator may have started it since the sequence began
+            if blocked_by_earlier_run(self.startup_state_file, {component.name}, logger):
+                raise RuntimeError("an earlier start of it may still be running")
+            process = subprocess.Popen(  # nosec B603  # fixed argv from this module, no shell (#19496)
+                component.start_command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                cwd=cwd,
+                start_new_session=True,  # its own process group, so stop reaches its children
+            )
+            self.processes[component.name] = process
+            component.pid = process.pid
+            component.pid_started = process_start_id(process.pid)
+            if not self.save_state():  # --stop could not find it
+                stop_process_group(process)
+                raise OSError("its start could not be recorded, so it was stopped")
+        return process
+
     async def start_component(self, component: ComponentInfo) -> bool:
         """Start a single component"""
         logger.info("🚀 Starting component: %s", component.name)
@@ -315,21 +347,7 @@ class StartupCoordinator:
             if component.start_command:
                 logger.info("Executing: %s", " ".join(component.start_command))
 
-                env, cwd = self._get_component_env_and_cwd(component)
-
-                process = subprocess.Popen(  # nosec B603  # fixed argv from this module, no shell (#19496)
-                    component.start_command,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    env=env,
-                    cwd=cwd,
-                    start_new_session=True,  # its own process group, so stop reaches its children
-                )
-
-                self.processes[component.name] = process
-                component.pid = process.pid
-                component.pid_started = psutil.Process(process.pid).create_time()
-                self.save_state()  # --stop must find it before the first health check ends
+                process = self._spawn_recorded(component)
 
                 logger.info("Started %s with PID %s", component.name, component.pid)
 
@@ -359,6 +377,7 @@ class StartupCoordinator:
 
         if blocked_by_earlier_run(self.startup_state_file, target_components, logger):  # else all start from PENDING
             return False
+        adopt_ready_dependencies(self.startup_state_file, self.components, target_components)
 
         started_components = set()
         failed_components = set()
