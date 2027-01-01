@@ -38,6 +38,7 @@ from chat_history.conversation_tombstone import (
 from chat_history.rolling_summary import schedule_refresh
 
 from .models import WorkflowSession
+from .turn_marks import stores_turn
 from .typed_values import mask_replies
 
 logger = get_logger(__name__)
@@ -287,6 +288,7 @@ class ConversationHandlerMixin:
 
         await self._save_conversation_history(session_id, session.conversation_history)
 
+    @stores_turn  # #16805: written to its end, and then nothing of the turn is unfinished
     async def _persist_turn(
         self,
         session_id: str,
