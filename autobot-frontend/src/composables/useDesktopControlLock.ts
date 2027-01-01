@@ -88,6 +88,8 @@ export function useDesktopControlLock(
   // A -> B -> A) is stale and must not write state, start a heartbeat or leave a lock held.
   let generation = 0
   let disposed = false
+  // The host the user last took, or is taking, control of here; a late answer must not hand that lock back.
+  let takenHost: string | null = null
 
   function stopHeartbeat(): void {
     if (heartbeatTimer !== null) {
@@ -96,7 +98,7 @@ export function useDesktopControlLock(
     }
   }
 
-  function startHeartbeat(): void {
+  function startHeartbeat(tick: () => unknown = () => acquire({ silent: true })): void {
     stopHeartbeat()
     if (disposed) return // nothing could stop a timer started after the component was gone
     // Periodic re-acquire refreshes the Redis TTL; does NOT fire immediately
@@ -104,9 +106,7 @@ export function useDesktopControlLock(
     // ticks. `silent: true` so this background refresh never toggles
     // `loading` (would otherwise flicker/disable the Take/Release button
     // every 30s -- #12002 review nit).
-    heartbeatTimer = setInterval(() => {
-      void acquire({ silent: true })
-    }, HEARTBEAT_INTERVAL_MS)
+    heartbeatTimer = setInterval(() => void tick(), HEARTBEAT_INTERVAL_MS)
   }
 
   // Auto-cleanup when the owning component/effect scope disposes, mirroring
@@ -114,6 +114,7 @@ export function useDesktopControlLock(
   if (getCurrentScope()) {
     onScopeDispose(() => {
       disposed = true
+      takenHost = null
       generation += 1 // an answer still in flight is stale: a lock it grants is handed back
       stopHeartbeat()
     })
@@ -123,6 +124,7 @@ export function useDesktopControlLock(
   // If the user held the OLD host's lock, hand it back to the agent there (using the old id) first.
   watch(currentHostId, async (_next, previous) => {
     generation += 1
+    takenHost = null
     const heldOld = !!previous && isMine.value
     stopHeartbeat()
     owner.value = null
@@ -143,7 +145,8 @@ export function useDesktopControlLock(
     }
   }
 
-  async function refreshStatus(): Promise<DesktopControlLockState | null> {
+  // `renew` false follows a refused heartbeat: a lock still shown as ours is only watched until it runs out.
+  async function refreshStatus(renew = true): Promise<DesktopControlLockState | null> {
     const host = currentHostId()
     if (!host) return null
     const startedIn = generation
@@ -160,7 +163,7 @@ export function useDesktopControlLock(
       // that we already hold the lock -- otherwise its idle-TTL silently
       // expires while the UI still shows "You have control" (#12002 review fix).
       if (result.human_active && result.owner === userStore.currentUser?.username) {
-        startHeartbeat()
+        startHeartbeat(renew ? undefined : () => refreshStatus(false))
       } else {
         stopHeartbeat()
       }
@@ -168,6 +171,12 @@ export function useDesktopControlLock(
     } catch (err: unknown) {
       logger.error('Failed to fetch control-lock status:', err)
       if (startedIn !== generation) return null
+      if (!renew) {
+        // Nothing renews the lock and its state cannot be read: stop saying it is held.
+        stopHeartbeat()
+        owner.value = null
+        humanActive.value = false
+      }
       error.value = extractErrorMessage(err, i18n.global.t('desktop.controlLock.errors.fetchStatus'))
       return null
     }
@@ -182,6 +191,7 @@ export function useDesktopControlLock(
     const sent = scope()
     if (!silent) {
       loading.value = true
+      takenHost = host
     }
     try {
       const result: DesktopControlLockState = await ApiClient.call(
@@ -190,14 +200,16 @@ export function useDesktopControlLock(
         { path, body: { session_id: host }, ...asInit(sent) }
       )
       if (startedIn !== generation) {
-        // The server granted a lock the user has since navigated away from: hand it back on THAT host.
-        if (result.success) await releaseHost(host)
+        // The server granted a lock the user has since released or left: hand it back on THAT host,
+        // unless they have taken that host again since.
+        if (result.success && takenHost !== host) await releaseHost(host)
         return null
       }
       owner.value = result.owner ?? null
       humanActive.value = result.human_active
       if (!result.success) {
         error.value = result.message
+        if (!silent) takenHost = null
       }
       return result
     } catch (err: unknown) {
@@ -207,8 +219,12 @@ export function useDesktopControlLock(
         logger.error('Failed to acquire desktop control:', err)
       }
       if (startedIn !== generation) return null
+      if (!silent) takenHost = null
       // Refused, so asking again every tick cannot help; a rate limit (429) is the one refusal that passes.
-      if (silent && isHttpClientError(err) && err.status !== 429) stopHeartbeat()
+      if (silent && isHttpClientError(err) && err.status !== 429) {
+        stopHeartbeat()
+        void refreshStatus(false)
+      }
       if (isHttpError(err) && movedThisViewer(err.code, sent.node_id, scope().node_id)) onMoved()
       error.value = extractErrorMessage(err, i18n.global.t('desktop.controlLock.errors.takeControl'))
       return null
@@ -232,6 +248,7 @@ export function useDesktopControlLock(
     const host = currentHostId()
     if (!host) return null
     generation += 1 // a heartbeat still in flight must not take the lock back after this
+    takenHost = null
     const startedIn = generation
     loading.value = true
     stopHeartbeat()

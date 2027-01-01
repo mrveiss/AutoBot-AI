@@ -18,7 +18,7 @@ import api.user_ssh_hosts as user_ssh_hosts
 import api.vnc_manager as vnc_manager
 from api.schemas_system import MacroAction, MacroRecording
 from api.vnc_host_target import DESKTOP_VM_HOST_ID
-from services.slm_vnc_registry import DesktopVmEndpoint
+from services.slm_vnc_registry import DesktopVmEndpoint, SlmRegistryUnavailable
 
 NODE_A = DesktopVmEndpoint(node_id="n-a", credential_id="c-a", host="a.example.test", web_port=6090, rfb_port=5901)
 NODE_B = DesktopVmEndpoint(node_id="n-b", credential_id="c-b", host="b.example.test", web_port=6090, rfb_port=5901)
@@ -44,10 +44,13 @@ def registry(monkeypatch):
     class Registry:
         node = cached = NODE_A
         forced = 0
+        down = False  # a forced read fails
 
         async def endpoint(self, *, force_refresh: bool = False):
             if force_refresh:
                 self.forced += 1
+                if self.down:
+                    raise SlmRegistryUnavailable("down")
                 self.cached = self.node
             return self.cached
 
@@ -162,6 +165,17 @@ def test_repeated_wrong_claims_force_one_registry_read(registry, sessions, clien
         assert _click(client, "n-wrong").status_code == 409
 
     assert registry.forced == 1
+
+
+def test_a_failed_forced_read_is_not_an_answer(registry, sessions, client) -> None:
+    registry.down = True
+
+    for _ in range(2):
+        response = _click(client, "n-wrong")
+        assert response.status_code == 503, response.text
+        assert response.json()["detail"]["code"] == "slm_registry_unavailable"
+
+    assert registry.forced == 1 and sessions == []
 
 
 def test_macro_playback_stops_with_the_code(registry, sessions, client, monkeypatch) -> None:

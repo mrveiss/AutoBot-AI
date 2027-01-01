@@ -328,6 +328,42 @@ describe('useDesktopControlLock', () => {
       scope.stop()
       vi.useRealTimers()
     })
+
+    it('keeps the lock taken again while a heartbeat from before the release was in flight', async () => {
+      vi.useFakeTimers()
+      useUserStore().currentUser = { username: 'alice' } as never
+      const held = fakeState({ owner: 'alice', human_active: true })
+      let answer: (v: unknown) => void = () => {}
+      mockPost.mockResolvedValue(held)
+      const scope = effectScope()
+      const lock = scope.run(() => useDesktopControlLock('host-1'))!
+      await lock.takeControl()
+      mockPost.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      await vi.advanceTimersByTimeAsync(30000)
+      await lock.releaseControl()
+      await lock.takeControl()
+      answer(held)
+      await flushPromises()
+      expect(mockPost).toHaveBeenCalledTimes(4) // take, heartbeat, release, take: no hand-back after them
+      scope.stop()
+      vi.useRealTimers()
+    })
+
+    it('stops saying the lock is held once a refused heartbeat has let it run out', async () => {
+      vi.useFakeTimers()
+      useUserStore().currentUser = { username: 'alice' } as never
+      const held = fakeState({ owner: 'alice', human_active: true })
+      mockGet.mockResolvedValueOnce(held).mockResolvedValueOnce(held).mockResolvedValue(fakeState())
+      mockPost.mockRejectedValue(refused(403, 'forbidden'))
+      const scope = effectScope()
+      const lock = scope.run(() => useDesktopControlLock('host-1'))!
+      await lock.refreshStatus()
+      await vi.advanceTimersByTimeAsync(60000)
+      expect(lock.humanActive.value).toBe(false)
+      expect(mockPost).toHaveBeenCalledTimes(1)
+      scope.stop()
+      vi.useRealTimers()
+    })
   })
 
   describe('heartbeat (#12002 review fixes)', () => {

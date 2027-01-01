@@ -46,6 +46,7 @@ DESKTOP_MOVED = "desktop_moved"
 # A node claim that does not match may force one registry read in this time, however many requests make it.
 _forced_read_lock = asyncio.Lock()
 _forced_read_at = float("-inf")
+_forced_read_failed = False
 
 
 @dataclass(frozen=True)
@@ -158,14 +159,22 @@ async def desktop_vm_password(vm: DesktopVm) -> bytes:
 async def _read_again() -> DesktopVm | None:
     """The desktop VM after a fresh registry read, or the cached one when a read was forced a moment ago.
 
-    Held under a lock, so requests arriving during the read wait for its answer instead of the older one.
+    A read that failed is no answer: for the same time every mismatch gets its 503, without asking again.
+    Held under a lock, so requests arriving during the read wait for its outcome instead of the older answer.
     """
-    global _forced_read_at
+    global _forced_read_at, _forced_read_failed
     async with _forced_read_lock:
         if time.monotonic() - _forced_read_at < TTL_10_SECONDS:
+            if _forced_read_failed:
+                raise _registry_unavailable()
             return await find_desktop_vm()
         try:
-            return await find_desktop_vm(force_refresh=True)
+            vm = await find_desktop_vm(force_refresh=True)
+            _forced_read_failed = False
+            return vm
+        except HTTPException:
+            _forced_read_failed = True
+            raise
         finally:
             _forced_read_at = time.monotonic()  # a failed read counts too: an outage is not hammered
 
