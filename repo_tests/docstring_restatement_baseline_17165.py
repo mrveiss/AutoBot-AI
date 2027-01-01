@@ -159,12 +159,8 @@ KNOWN_RESTATEMENTS: dict[str, frozenset[str]] = {
     "autobot-infrastructure/shared/scripts/run_code_analysis.py": frozenset(
         {"run_architecture_analysis", "run_code_quality_analysis"}
     ),
-    "autobot-infrastructure/shared/scripts/utilities/npu_worker.py": frozenset({"get_npu_temperature"}),
     "autobot-infrastructure/shared/scripts/validation_dashboard_generator.py": frozenset({"generate_html_dashboard"}),
     "autobot-npu-worker/resources/windows-npu-worker/app/worker_inference.py": frozenset({"process_task"}),
-    "autobot-npu-worker/resources/windows-npu-worker/app/worker_metrics.py": frozenset(
-        {"get_npu_memory_usage", "get_npu_metrics", "get_npu_status"}
-    ),
     "autobot-npu-worker/resources/windows-npu-worker/app/worker_startup.py": frozenset({"load_default_models"}),
     "autobot-npu-worker/resources/windows-npu-worker/gui/widgets/metrics_display.py": frozenset(
         {"update_metrics_history_table"}

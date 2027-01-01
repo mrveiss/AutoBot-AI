@@ -5,8 +5,8 @@
 """The size cap and per-user byte quota on stored conversation files (#20217).
 
 Every way a file enters the store (upload, create, agent-create, copy, content update) ends in
-``ConversationFileManager.add_file`` or ``_write_and_update_file``; both call the conditional statements
-here, so the quota is enforced where the bytes are recorded, not per route.
+``ConversationFileManager._store_new_file`` (add, copy) or ``_write_and_update_file``; both call the
+conditional statements here, so the quota is enforced where the bytes are recorded, not per route.
 
 What counts against an owner: live files, plus soft-deleted files whose bytes still await removal
 (an unprocessed ``file_cleanup_queue`` row, the representation #20234 uses). A deleted file's bytes
@@ -29,7 +29,12 @@ from typing import Dict
 
 from fastapi import HTTPException
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
+from constants.threshold_constants import TimingConstants
+
+logger = get_logger(__name__)
 
 #: Bytes one owner may keep (``AUTOBOT_CONVERSATION_FILE_USER_QUOTA_BYTES``).
 USER_QUOTA_BYTES: int = int(env("AUTOBOT_CONVERSATION_FILE_USER_QUOTA_BYTES"))
@@ -41,10 +46,8 @@ QUOTA_EXCEEDED = "conversation_file_quota_exceeded"
 # Bytes still on disk for an owner: live files, and deleted files whose removal has not happened.
 # The three statements below embed only this module constant; the owner and sizes are bound parameters (B608).
 _CHARGED = "COALESCE(quota_owner, uploaded_by)"  # who pays (#20678); a pre-#20678 row has no quota_owner
-_HELD = (
-    f"{_CHARGED} IS ? AND (is_deleted = 0 OR file_id IN "  # nosec B608  # constants only, owner is bound
-    "(SELECT file_id FROM file_cleanup_queue WHERE is_processed = 0))"
-)
+STILL_STORED = "(is_deleted = 0 OR file_id IN (SELECT file_id FROM file_cleanup_queue WHERE is_processed = 0))"
+_HELD = f"{_CHARGED} IS ? AND {STILL_STORED}"  # nosec B608  # constants only, owner is bound
 _USAGE_SQL = (
     "SELECT COALESCE(SUM(CASE WHEN is_deleted = 0 THEN file_size END), 0), "  # nosec B608
     "COALESCE(SUM(CASE WHEN is_deleted = 1 THEN file_size END), 0) "
@@ -131,11 +134,28 @@ async def resize_within_quota(connection, row, size: int, file_hash: str) -> Non
 
 
 async def abandon(connection, stored_path: Path, remove_bytes: bool = True) -> None:
-    """Roll back a store that failed or was refused, and remove the bytes this call wrote.
+    """Roll back a store that failed, was refused or was cancelled, and remove the bytes this call wrote.
 
     ``remove_bytes`` is False for a deduplicated add: its path is derived from the hash and may be the
-    existing file's, which this call did not store.
+    existing file's, which this call did not store. Bytes a committed row names are kept: a cancel can arrive
+    after the commit. A cancel, or several, waits for the clean-up to end. The clean-up has a time limit; past it
+    a warning is logged and the caller raises its own first error.
     """
+    discard = asyncio.wait_for(_discard(connection, stored_path, remove_bytes), TimingConstants.SHORT_TIMEOUT)
+    try:
+        await finish_through_cancel(discard, name="conversation file clean-up")
+    except TimeoutError:
+        logger.warning("The clean-up after a failed file store did not finish in time")
+
+
+async def _discard(connection, stored_path: Path, remove_bytes: bool) -> None:
+    """The work of :func:`abandon`."""
     await connection.rollback()
-    if remove_bytes and await asyncio.to_thread(stored_path.exists):
+    if not remove_bytes:
+        return
+    async with connection.execute(
+        "SELECT 1 FROM conversation_files WHERE file_path = ?", (str(stored_path),)
+    ) as cursor:
+        recorded = await cursor.fetchone()
+    if not recorded and await asyncio.to_thread(stored_path.exists):
         await asyncio.to_thread(stored_path.unlink)

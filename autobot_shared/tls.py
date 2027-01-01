@@ -15,6 +15,7 @@ import os
 import ssl
 from typing import Optional
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 
@@ -51,8 +52,8 @@ def tls_verify_enabled() -> bool:
 
     The same switch as step 3 of :func:`get_internal_tls_context`, in the shape
     httpx wants, so an httpx caller cannot end up reading the variable itself
-    and inverting it. Verification is ON unless ``AUTOBOT_SKIP_TLS_VERIFY=true``
-    is set explicitly; the polarity is the whole point. #14653 caught a node
+    and inverting it. Verification is ON unless ``AUTOBOT_SKIP_TLS_VERIFY`` holds a
+    true value (``1/true/yes/on``); the polarity is the whole point. #14653 caught a node
     proxy one commit before merge whose own flag defaulted to *false* — TLS
     verification off unless an operator opted in, on the channel carrying the
     internal API key. A default that has to be opted into is not a default.
@@ -60,7 +61,7 @@ def tls_verify_enabled() -> bool:
     Returns:
         True to verify (the default); False only on an explicit opt-out.
     """
-    return os.environ.get("AUTOBOT_SKIP_TLS_VERIFY", "").lower() != "true"
+    return not env_flag("AUTOBOT_SKIP_TLS_VERIFY")
 
 
 def _project_ca_fallback() -> str:
@@ -84,7 +85,7 @@ def get_internal_tls_context(
     1. Explicit ``ca_path`` argument — mTLS callers that resolve the cert path
        themselves (e.g. celery_app with Redis mTLS).
     2. ``AUTOBOT_TLS_CA_PATH`` env var — production deployments with a shared CA.
-    3. ``AUTOBOT_SKIP_TLS_VERIFY=true`` — development / CI only; never production.
+    3. ``AUTOBOT_SKIP_TLS_VERIFY`` on (``1/true/yes/on``) — development / CI only; never production.
     4. Project CA fallback at ``<project_root>/<AUTOBOT_TLS_CERT_DIR>/ca/ca-cert.pem``
        (single-host installs using the self-signed project CA).
     5. Loopback target with no CA configured — ``CERT_NONE`` (no MITM risk when

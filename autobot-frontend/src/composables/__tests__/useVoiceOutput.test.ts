@@ -7,7 +7,7 @@
 // speak()/speakStreaming() must surface a user-visible toast instead of
 // failing silently.
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { ref } from 'vue'
 
 const mockShowToast = vi.fn()
@@ -40,6 +40,8 @@ vi.mock('@/utils/fetchWithAuth', () => ({
   fetchWithAuth: vi.fn(),
 }))
 
+vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', 't'] }))
+
 vi.mock('@/config/ssot-config', () => ({
   getApiBase: () => '/api',
   getBackendWsUrl: () => 'ws://test',
@@ -54,6 +56,7 @@ vi.mock('@/utils/debugUtils', () => ({
   }),
 }))
 
+import i18n, { loadLocaleMessages } from '@/i18n'
 import { useVoiceOutput } from '../useVoiceOutput'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
@@ -61,6 +64,11 @@ import { fetchWithAuth } from '@/utils/fetchWithAuth'
 // keyed on Date.now(). Advance a monotonic clock well past that window before
 // each test so each test reliably surfaces (or asserts the absence of) a toast.
 let _clock = 10_000_000
+
+// The assertions read the English text, and no locale is loaded until asked for.
+beforeAll(async () => {
+  await loadLocaleMessages('en')
+})
 
 describe('useVoiceOutput — zero-voices UX (#9999)', () => {
   beforeEach(() => {
@@ -114,7 +122,53 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
     await speak('hello', true)
 
     expect(fetchWithAuth).toHaveBeenCalled()
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
+  })
+
+  // #24149: a service that cannot be reached and a deployment without voices are told apart.
+  it('speak() says speech is not available on a 503, not that no voices are installed', async () => {
+    voicesRef.value = [{ id: 'v1' }]
+    ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, status: 503 })
+
+    await useVoiceOutput().speak('hello', true)
+
+    expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
+  })
+
+  // #19866: a 404 naming one unknown voice is not a deployment without voices.
+  it.each([
+    ['{"detail":{"code":"voice.not_found"}}', 'Speech is not available'],
+    ['{"detail":"Not Found"}', 'Text-to-speech is not available'],
+  ])('speak() on a 404 says no voices unless it is one unknown voice (%s)', async (body, notice) => {
+    voicesRef.value = [{ id: 'v1' }]
+    ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: () => Promise.resolve(body),
+    })
+
+    const { speak } = useVoiceOutput()
+    await speak('hello', true)
+
+    expect(mockShowToast).toHaveBeenCalledTimes(1)
+    expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining(notice), 'warning')
+  })
+
+  it('speak() does not report missing voices when the body of a 404 cannot be read', async () => {
+    voicesRef.value = [{ id: 'v1' }]
+    ;(fetchWithAuth as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: false,
+      status: 404,
+      text: () => Promise.reject(new TypeError('network error')),
+    })
+
+    const { speak } = useVoiceOutput()
+    await speak('hello', true)
+
+    // Not the no-voices text; but never silence either (#24149).
+    expect(mockShowToast).toHaveBeenCalledTimes(1)
+    expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
   })
 })
 
@@ -153,7 +207,8 @@ describe('useVoiceOutput — concurrent voice checks (#11802)', () => {
     await Promise.all(inFlight)
 
     expect(mockFetchVoices).toHaveBeenCalledTimes(1)
-    expect(mockShowToast).not.toHaveBeenCalled()
+    const noVoices = expect.stringContaining('Text-to-speech is not available')
+    expect(mockShowToast).not.toHaveBeenCalledWith(noVoices, 'warning')
   })
 
   it('does not claim "no voices" when fetchVoices reports a failed outcome', async () => {

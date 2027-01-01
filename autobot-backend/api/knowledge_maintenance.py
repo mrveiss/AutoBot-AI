@@ -42,11 +42,12 @@ from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
-from knowledge.organization_write import organization_checked_writes, require_writable_organization
+from knowledge.organization_write import organization_checked_writes, require_writable_ownership
 
 # Import Pydantic models from dedicated module
 from knowledge.schemas import (
@@ -76,14 +77,10 @@ from knowledge.schemas import (
     UpdateFactResponse,
 )
 from knowledge.search_filters import parse_fact_metadata
+from knowledge.source_file import FILE_MISSING, NOT_A_FILE, source_file_state
 from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
-from services.knowledge.contradiction_detector import (
-    ContradictionDetector,
-    generate_job_id,
-    load_report,
-    store_report,
-)
+from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
 
@@ -705,15 +702,10 @@ def _check_orphaned_fact(key: str, metadata_str) -> tuple:
     if not file_path:
         return False, False, None
 
-    try:
-        # This is a file-based fact
-        if PathLib(file_path).exists():
-            return True, False, None
-    except (OSError, ValueError) as e:
-        # Invalid path or permission error — treat as orphan
-        logger.warning("Error checking path for %s: %s", key, e)
-
-    # File doesn't exist or path check failed - this is an orphan
+    # #24433: one rule. A web page is not a file; a relative path is read below the project root.
+    state = source_file_state(file_path, PATH.PROJECT_ROOT, outside_root=True)
+    if state != FILE_MISSING:
+        return state != NOT_A_FILE, False, None
     return (
         True,
         True,
@@ -1303,7 +1295,7 @@ async def import_knowledge(
     Returns:
     - success: Boolean status
     - total_facts, imported, skipped, overwritten: Numbers of facts
-    - errors: Any import errors; a fact that names an organization the caller may not write for is one (#24050)
+    - errors: Any import errors; a fact naming an organization or new team the caller may not name is one (#24137)
     - validation_errors: Any validation errors
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
@@ -1421,7 +1413,7 @@ async def update_fact(
     - fact_id: UUID of the fact to update
     - content (optional): New text content
     - category (optional): New category
-    - metadata (optional): Metadata updates (title, source), merged into the stored metadata: a key left out stays
+    - metadata (optional): merged into the stored metadata, a key left out stays; every team named is checked
 
     Returns:
     - status and message: success or error
@@ -1435,8 +1427,8 @@ async def update_fact(
     content_status = "provided" if request.content else "unchanged"
     metadata = _metadata_update(request)
     metadata_status = "provided" if metadata else "unchanged"
-    if organization_id := (metadata or {}).get("organization_id"):  # #24050
-        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
+    if (metadata or {}).keys() & {"organization_id", "group_ids"}:  # #24050, #24137
+        await require_writable_ownership(get_auth_middleware().get_user_from_request(req), metadata)
     logger.info(f"Updating fact {fact_id}: content={content_status}, metadata={metadata_status}")
 
     result = await kb.update_fact(fact_id=fact_id, content=request.content, metadata=metadata)
@@ -1929,6 +1921,7 @@ async def get_synthesis_log(
         le=200,
         description="Max log entries to return (newest first)",
     ),
+    admin_check: bool = Depends(check_admin_permission),
 ):
     """Return recent synthesis provenance log entries from Redis stream.
 

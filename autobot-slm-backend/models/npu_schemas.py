@@ -40,13 +40,14 @@ class NPULoadBalancingStrategy(str, Enum):
 
 
 class NPUCapabilities(BaseModel):
-    """NPU hardware capabilities."""
+    """What a worker said about its hardware; None is what it did not report (#24126)."""
 
     models: List[str] = Field(default_factory=list)
-    max_concurrent: int = Field(default=1, alias="maxConcurrent")
-    memory_gb: float = Field(default=0.0, alias="memoryGB")
+    max_concurrent: int | None = Field(default=None, alias="maxConcurrent")
+    memory_gb: float | None = Field(default=None, alias="memoryGB")
     device_type: str = Field(default="unknown", alias="deviceType")
-    utilization: float = Field(default=0.0)
+    npu_available: bool | None = Field(default=None, alias="npuAvailable")
+    utilization: float | None = None
 
     model_config = {"populate_by_name": True}
 
@@ -57,7 +58,7 @@ class NPUNodeStatusResponse(BaseModel):
     node_id: str
     capabilities: NPUCapabilities | None = None
     loaded_models: List[str] = Field(default_factory=list, alias="loadedModels")
-    queue_depth: int = Field(default=0, alias="queueDepth")
+    queue_depth: int | None = Field(default=None, alias="queueDepth")
     last_health_check: datetime | None = Field(None, alias="lastHealthCheck")
     detection_status: str = Field(default="pending", alias="detectionStatus")
     detection_error: str | None = Field(None, alias="detectionError")
@@ -116,34 +117,35 @@ class NPURoleAssignResponse(BaseModel):
 
 
 class NPUWorkerMetrics(BaseModel):
-    """Performance metrics for an NPU worker node."""
+    """What one worker measured; None is a figure it did not report, and online says whether it answered (#24126)."""
 
     node_id: str
-    utilization: float = 0.0
+    online: bool = False
+    utilization: float | None = None
     temperature_celsius: float | None = None
-    inference_count: int = 0
-    avg_latency_ms: float = 0.0
-    throughput_rps: float = 0.0
-    queue_depth: int = 0
-    memory_used_gb: float = 0.0
-    memory_total_gb: float = 0.0
-    uptime_seconds: int = 0
-    error_count: int = 0
+    inference_count: int | None = None
+    avg_latency_ms: float | None = None
+    throughput_rps: float | None = None
+    queue_depth: int | None = None
+    memory_used_gb: float | None = None
+    memory_total_gb: float | None = None
+    uptime_seconds: int | None = None
+    error_count: int | None = None
     timestamp: datetime | None = None
 
     model_config = {"populate_by_name": True}
 
 
 class NPUFleetMetricsResponse(BaseModel):
-    """Aggregate NPU fleet performance metrics."""
+    """Sums and averages over the workers that reported the figure; None when none of them did (#24126)."""
 
     total_nodes: int = 0
     online_nodes: int = 0
-    total_inference_count: int = 0
-    avg_utilization: float = 0.0
-    avg_latency_ms: float = 0.0
-    total_throughput_rps: float = 0.0
-    total_queue_depth: int = 0
+    total_inference_count: int | None = None
+    avg_utilization: float | None = None
+    avg_latency_ms: float | None = None
+    total_throughput_rps: float | None = None
+    total_queue_depth: int | None = None
     node_metrics: List[NPUWorkerMetrics] = Field(default_factory=list)
 
     model_config = {"populate_by_name": True}

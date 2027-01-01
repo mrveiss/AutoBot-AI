@@ -698,7 +698,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { workflowIdFromQuery } from '@/composables/workflow/workflowDeepLink';
 import { useWorkflowCompanySwitch, companyContextAgrees, gateOnCompany } from '@/composables/workflow/useWorkflowCompanySwitch';
 import { useI18n } from 'vue-i18n';
-import { BaseBadge, RiskBadge, BaseButton } from '@autobot/ui';
+import { BaseBadge, RiskBadge, BaseButton, ownValue } from '@autobot/ui';
 import { createLogger } from '@/utils/debugUtils';
 import { useNotificationBus } from '@/composables/useNotificationBus';
 import {
@@ -884,7 +884,7 @@ const statusIcon = computed((): IconName => {
     degraded: 'exclamation-triangle',
     unhealthy: 'times-circle',
   };
-  return icons[systemStatusClass.value] || 'question-circle';
+  return ownValue(icons, systemStatusClass.value, 'question-circle');
 });
 
 const statusLabel = computed(() => {
@@ -893,7 +893,7 @@ const statusLabel = computed(() => {
     degraded: t('workflow.views.partialAvailability'),
     unhealthy: t('workflow.views.servicesOffline'),
   };
-  return labels[systemStatusClass.value] || t('workflow.views.unknown');
+  return ownValue(labels, systemStatusClass.value, t('workflow.views.unknown'));
 });
 
 const sectionTitle = computed(() => {
@@ -913,7 +913,7 @@ const sectionTitle = computed(() => {
     'video-processing': t('workflow.views.sectionTitleVideoProcessing'),
     'media-gallery': t('workflow.views.sectionTitleMediaGallery'),
   };
-  return titles[activeSection.value] || t('workflow.views.title');
+  return ownValue(titles, activeSection.value, t('workflow.views.title'));
 });
 
 const sectionDescription = computed(() => {
@@ -933,7 +933,7 @@ const sectionDescription = computed(() => {
     'video-processing': t('workflow.views.sectionDescVideoProcessing'),
     'media-gallery': t('workflow.views.sectionDescMediaGallery'),
   };
-  return descriptions[activeSection.value] || '';
+  return ownValue(descriptions, activeSection.value, '');
 });
 
 /** Combine active + completed workflows for the notification config picker (#3139). */
@@ -960,7 +960,7 @@ function getStrategyIcon(strategy: string): IconName {
     collaborative: 'users',
     adaptive: 'random',
   };
-  return icons[strategy] || 'cog';
+  return ownValue(icons, strategy, 'cog');
 }
 
 /** Refresh agent performance and capabilities (#2155). */
@@ -1268,7 +1268,7 @@ watch(hasActiveWorkflows, (hasActive) => {
 .header-icon {
   width: 18px;
   height: 18px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -1303,12 +1303,12 @@ watch(hasActiveWorkflows, (hasActive) => {
 }
 
 .health-indicator.healthy {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: rgba(16, 185, 129, 0.1);
 }
 
 .health-indicator.degraded {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: rgba(245, 158, 11, 0.1);
 }
 
@@ -1342,7 +1342,7 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .category-item.active {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-left-color: var(--color-info);
 }
 
@@ -1521,12 +1521,12 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .status-badge.healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-badge.degraded {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .status-badge.unhealthy {
@@ -1613,7 +1613,7 @@ watch(hasActiveWorkflows, (hasActive) => {
 
 .stat-card .stat-icon.healthy {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-card .stat-icon.unhealthy {

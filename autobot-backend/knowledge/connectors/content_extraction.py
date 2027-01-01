@@ -13,7 +13,7 @@ duplication sweep) instead of carrying its own copy.
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_content
 from media.document.extraction import DocumentExtractionError, ExtractedDocument, extract_docx, extract_pdf
-from media.document.provenance import render_text_and_tables
+from media.document.ingest_text import render_text_and_tables
 
 logger = get_logger(__name__)
 

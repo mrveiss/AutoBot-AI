@@ -149,13 +149,16 @@ async def update_fact_visibility(
             detail="Only the owner can change visibility",
         )
 
-    # Update visibility in metadata
+    # Update visibility in metadata, without the lists the previous one did not put in force (#24137)
+    await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)
     metadata["visibility"] = request_body.visibility
 
     # Save updated metadata; update_fact also moves the fact between the ownership indexes (#16663)
     result = await kb.update_fact(fact_id=fact_id, metadata=metadata)
     if result.get("status") != "success":
-        raise HTTPException(status_code=500, detail="Failed to update visibility")
+        # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
+        detail = result["message"] if result.get("search_stale") else "Failed to update visibility"
+        raise HTTPException(status_code=500, detail=detail)
 
     return {
         "success": True,

@@ -469,11 +469,11 @@ const cleanupOrphans = async () => {
   align-items: center;
   gap: var(--spacing-2);
   font-size: var(--text-sm);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .kept-fact .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .timestamp {
@@ -494,7 +494,7 @@ const cleanupOrphans = async () => {
   gap: var(--spacing-2);
   margin-bottom: var(--spacing-2);
   font-weight: var(--font-medium);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .orphan-details {
@@ -506,7 +506,7 @@ const cleanupOrphans = async () => {
 }
 
 .orphan-category {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-medium);
 }
 

@@ -52,8 +52,9 @@ from autobot_shared.secret_file_names import is_secret_file_name
 from autobot_shared.shell_syntax import SHELL_OPERATOR_WORD
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import communicate_capped, kill_reap_and_drain
-from models.database import EventSeverity, Node, NodeEvent, NodeEventType, NodeStatus
+from models.database import Node, NodeEvent, NodeEventType, NodeStatus
 from services.auth import require_permission
 from services.database import get_db
 from services.node_command_rules import PROGRAM_RULES, NodeCommandRefused, check_program
@@ -273,7 +274,7 @@ async def _audit_execute_event(
     acting_user: str,
     exit_code: int,
     duration_ms: int,
-    severity: EventSeverity,
+    severity: Severity,
 ) -> None:
     """Persist an audit NodeEvent for the remote-execute job.
 
@@ -512,7 +513,7 @@ async def execute_on_node(
     exit_code, stdout, stderr = await _run_following_links(node, tokens, body.timeout)
     duration_ms = int((time.monotonic() - t0) * 1000)
 
-    severity = EventSeverity.INFO if exit_code == 0 else EventSeverity.WARNING
+    severity = Severity.INFO if exit_code == 0 else Severity.WARNING
     await _audit_execute_event(
         db,
         node_id,

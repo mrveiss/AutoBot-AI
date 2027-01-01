@@ -16,12 +16,18 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from api.files_admin_key_material import holds_key_material
+from autobot_shared.key_material import holds_key_material
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.paths import project_root
 from autobot_shared.secret_file_names import is_secret_file_name
-from autobot_shared.security.path_http import PATH_REFUSED_DETAIL, PATH_REFUSED_STATUS, require_contained_path
-from autobot_shared.security.path_validator import canonicalize_path
+from autobot_shared.security.path_http import (
+    PATH_REFUSED_DETAIL,
+    PATH_REFUSED_STATUS,
+    require_contained_path,
+    require_outside_checkouts,
+)
+from autobot_shared.security.path_validator import canonicalize_path, enters_code_sources
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
@@ -102,9 +108,9 @@ def _is_secret_path(requested: Path, resolved: Path) -> bool:
 
 
 def _validate_admin_path(path: str) -> Path:
-    """Resolve *path*; refuse it when it leaves the roots or names secret material."""
+    """Resolve *path*; refuse it when it leaves the roots, names secret material or is in a source checkout."""
     # #13579: one refusal for every reason, so the caller never learns which boundary it hit.
-    resolved = require_contained_path(path, allowed_roots=_admin_roots())
+    resolved = require_outside_checkouts(require_contained_path(path, allowed_roots=_admin_roots()))
     if _is_secret_path(Path(canonicalize_path(path)), resolved):
         logger.warning("admin file browser refused a secret path: %r", path)
         raise HTTPException(status_code=PATH_REFUSED_STATUS, detail=PATH_REFUSED_DETAIL)
@@ -137,5 +143,7 @@ def _entry_to_file_item(entry: Path) -> dict:
 
 def _visible_items(directory: Path) -> list[dict]:
     """What a listing of *directory* shows, directories first. It asks the disk for each entry: run it in a thread."""
-    entries = (e for e in directory.iterdir() if not _is_secret_path(e, Path(os.path.realpath(e))))
+    root = project_root()  # #12358: a source checkout belongs to its own source, so none is listed here
+    listed = (e for e in directory.iterdir() if not enters_code_sources(e, root))
+    entries = (e for e in listed if not _is_secret_path(e, Path(os.path.realpath(e))))
     return [_entry_to_file_item(e) for e in sorted(entries, key=lambda e: (not e.is_dir(), e.name.lower()))]

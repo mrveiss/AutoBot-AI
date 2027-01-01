@@ -159,7 +159,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient';
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseButton, ownValue } from '@autobot/ui'
 
 const { t } = useI18n();
 
@@ -223,7 +223,7 @@ const getModeLabel = (mode: EnforcementMode) => {
     log_only: t('featureFlags.enforcement.modeLogOnly'),
     enforced: t('featureFlags.enforcement.modeEnforced'),
   };
-  return labels[mode] || mode;
+  return ownValue(labels, mode, mode);
 };
 
 const getModeIcon = (mode: EnforcementMode): IconName => {
@@ -232,7 +232,7 @@ const getModeIcon = (mode: EnforcementMode): IconName => {
     log_only: 'clipboard-list',
     enforced: 'shield-alt',
   };
-  return icons[mode] || 'question';
+  return ownValue(icons, mode, 'question');
 };
 
 const editOverride = (endpoint: string, mode: EnforcementMode) => {
@@ -417,12 +417,12 @@ const closeModal = () => {
 
 .mode-badge.log_only {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .mode-badge.enforced {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .vs-global {
@@ -561,12 +561,12 @@ const closeModal = () => {
 
 .mode-selector .option-icon.log_only {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .mode-selector .option-icon.enforced {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .mode-selector .option-content {
@@ -599,7 +599,7 @@ const closeModal = () => {
   margin: 0 auto 16px;
   border-radius: 50%;
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   display: flex;
   align-items: center;
   justify-content: center;

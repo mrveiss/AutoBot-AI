@@ -77,13 +77,13 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
           {{ voice.builtin ? $t('voice.builtIn') : $t('voice.custom') }}
         </span>
         <span
-          v-if="!voice.builtin && !voice.consent"
-          class="voice-badge bg-[var(--color-warning-bg)] text-[var(--color-warning)]"
+          v-if="userStore.isAdmin && !voice.builtin && !voice.consent"
+          class="voice-badge bg-[var(--color-warning-bg)] text-autobot-warning"
         >
           {{ $t('voice.consent.notRecorded') }}
         </span>
         <button
-          v-if="!voice.builtin"
+          v-if="userStore.isAdmin && !voice.builtin"
           class="delete-btn"
           :title="$t('voice.deleteVoice')"
           @click.prevent="handleDelete(voice.id, voice.name)"
@@ -113,8 +113,8 @@ VoiceSettingsPanel.vue - Voice profile selection and management (#1054)
     <div v-if="errorKey" class="error-msg" role="alert">{{ $t(errorKey) }}</div>
     <div v-else-if="error" class="error-msg" role="alert">{{ error }}</div>
 
-    <!-- Add Voice -->
-    <div class="add-voice-section">
+    <!-- Add Voice: an administrator's (#24385) -->
+    <div v-if="userStore.isAdmin" class="add-voice-section">
       <button class="add-voice-btn" @click="showAddDialog = true">
         <Icon name="plus" /> {{ $t('voice.addVoiceProfile') }}
       </button>
@@ -193,13 +193,16 @@ import { ref, computed, onMounted, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVoiceProfiles, type ConsentAttestation } from '@/composables/useVoiceProfiles'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
+import { recordingName } from '@/utils/recordingName'
 import { browserSpeechChosen, setBrowserSpeechChosen } from '@/composables/browserSpeech'
 import { micAudioProcessing, openMicStream, setMicAudioProcessing } from '@/composables/micCapture'
 
 const logger = createLogger('VoiceSettingsPanel')
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()
+const userStore = useUserStore()
 
 const {
   voices,
@@ -273,9 +276,10 @@ async function toggleRecording() {
       if (e.data.size > 0) recordedChunks.push(e.data)
     }
     mediaRecorder.onstop = () => {
-      const blob = new Blob(recordedChunks, { type: 'audio/webm' })
+      const type = mediaRecorder?.mimeType || 'audio/webm' // not every browser records webm (#17993)
+      const blob = new Blob(recordedChunks, { type })
       audioFile.value = blob
-      audioFileName.value = 'recording.webm'
+      audioFileName.value = recordingName('recording', type)
       stream.getTracks().forEach((t) => t.stop())
     }
     mediaRecorder.start()
@@ -389,7 +393,7 @@ async function handleDelete(voiceId: string, name: string) {
 
 .voice-badge.custom {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .delete-btn {

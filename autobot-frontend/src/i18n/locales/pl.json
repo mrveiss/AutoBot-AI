@@ -185,6 +185,9 @@
       "deletedWithFactsRemoved": "Usunięto czaty {count} i usunięto powiązane fakty",
       "deletedWithFactsPreserved": "Usunięte czaty {count} (fakty zachowane w bazie wiedzy)",
       "deletedSuccess": "Usunięto czaty {count}",
+      "filesKept": "Czat nie został usunięty, ponieważ niektórych plików nie udało się przenieść. Jeśli ponowna próba nie pomoże, wybierz inny folder lub inną opcję.",
+      "filesNotMoved": "Nieprzeniesione: {files}.",
+      "filesCopiedKept": "Skopiowane, ale oryginał pozostał: {files}.",
       "deleteFailed": "Nie udało się usunąć niektórych czatów",
       "sharedSuccess": "Czat został udostępniony",
       "showFallbackChip": "Pokaż odznakę awaryjną"
@@ -812,6 +815,8 @@
     "confirmDeleteVoice": "Usunąć głos „{name}”?",
     "languageVoicesActive": "Skonfigurowano głosy specyficzne dla języka {count}",
     "confirmDeleteVoiceTitle": "Usuń profil głosu",
+    "voiceNotOffered": "Ten głos nie jest dla ciebie dostępny, dlatego używany jest głos domyślny.",
+    "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
     "speech": {
       "url": "link",

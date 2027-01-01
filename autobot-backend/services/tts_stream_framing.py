@@ -19,6 +19,8 @@ import aiohttp
 #: which this client still accepts.
 STREAM_END_MARKER_HEADER = "X-TTS-Stream-End"
 STREAM_ERROR_LENGTH = 0xFFFFFFFF
+#: The worker's error code for a voice it does not hold; must match ``tts-worker.py.j2``.
+STREAM_VOICE_NOT_FOUND_CODE = "voice.not_found"
 #: The longest error code read off the wire; the worker's codes are a few bytes, so a longer one is a corrupt frame.
 STREAM_ERROR_CODE_MAX_BYTES = 256
 #: The largest WAV frame read off the wire, a bound of the wire format like the error-code cap above. A frame is
@@ -78,4 +80,4 @@ async def read_stream_frames(content: aiohttp.StreamReader, marked: bool) -> Asy
         try:
             yield await content.readexactly(chunk_len)
         except asyncio.IncompleteReadError as e:
-            raise RuntimeError("TTS stream truncated mid-chunk") from e
+            raise TTSStreamFailed("TTS stream truncated mid-chunk") from e

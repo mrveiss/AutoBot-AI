@@ -6,7 +6,8 @@
 check (#15691, #15710).
 
 ``env_var_bare_cast_test.py`` asks a fixed question: is every module-level
-``int(...)``/``float(...)`` wrapping ``os.getenv(...)`` OR ``os.environ.get(...)``
+``int(...)``/``float(...)`` wrapping ``os.getenv(...)`` OR ``os.environ.get(...)``,
+alone, inside ``max``/``min``/``abs``/``round`` or inside arithmetic (#15717),
 in the tree either converted to a crash-safe reader from
 ``autobot_shared/env_utils.py``, or named here with the reason a bare cast is
 deliberately still there? A bare cast raises ``ValueError`` at IMPORT on a
@@ -56,17 +57,8 @@ Editing rules:
 #: protected the population it drained while leaving the sites it fixed free to
 #: come back, which is the failure this repo keeps finding in its own checks.
 #: Widening it changes nothing here: the count is still 7.
-BARE_ENV_CASTS = {
-    # autobot_knowledge_mcp is packaged independently (own pyproject.toml,
-    # own dependency list, its own console-script entry point) and does not
-    # declare autobot_shared as a dependency. Importing
-    # autobot_shared.env_utils here would add a runtime dependency this
-    # package's own packaging does not include (#15709 tracks the packaging
-    # decision: vendor a small helper, or declare the dependency).
-    "autobot-infrastructure/shared/mcp/tools/knowledge-base-mcp/autobot_knowledge_mcp/server.py::KB_TIMEOUT": (
-        "#15709 -- PENDING, see module docstring above"
-    ),
-}
+#: The last one went with #15709: a package that is installed on its own carries a small reader of its own.
+BARE_ENV_CASTS: dict[str, str] = {}
 
 #: DOWN-ONLY ceiling on sites still bare, combined across both spellings. Was
 #: 43 at the #15691 (``os.getenv``) measurement (see BARE_ENV_CASTS'
@@ -75,7 +67,7 @@ BARE_ENV_CASTS = {
 #: all converted -- none joined the 7. NEVER raise this to let a new bare
 #: cast through, in either spelling -- convert it to a crash-safe reader, or
 #: record it above with an issue number.
-MAX_BARE_ENV_CASTS = 1
+MAX_BARE_ENV_CASTS = 0
 
 #: The combined #15691 + #15710 measurement, kept so a future reader can tell
 #: a population that is draining (this number falling) from one that is
@@ -83,5 +75,7 @@ MAX_BARE_ENV_CASTS = 1
 #: cast is caught by MAX_BARE_ENV_CASTS long before this constant would need
 #: to move). 43 os.getenv(...) sites (#15691) + 58 os.environ.get(...) sites
 #: (#15710) = 101; every one of the 58 was converted, so the ceiling itself
-#: never moved off the 7 left over from #15691.
+#: never moved off the 7 left over from #15691. #15717 widened the scope to casts
+#: inside arithmetic and found 2 more, converted in the same change, so the
+#: ceiling is unchanged and this figure stays the #15691 + #15710 measurement.
 STARTING_POPULATION = 101

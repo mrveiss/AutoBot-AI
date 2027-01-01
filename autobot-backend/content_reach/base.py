@@ -27,6 +27,8 @@ class ContentRequest:
     limit: int = 5
     conversation_id: str = "content-reach"
     options: dict[str, Any] = field(default_factory=dict)
+    #: The query has already been made fit to send, so a chain does not prepare it again.
+    prepared: bool = False
 
 
 @dataclass
@@ -58,6 +60,10 @@ class ContentBackend(ABC):
 
     name: str
     source_type: SourceKind
+
+    def skip_reason(self) -> str | None:
+        """Why this backend must not be used under the saved settings, or None."""
+        return None
 
     @abstractmethod
     async def probe(self) -> bool:

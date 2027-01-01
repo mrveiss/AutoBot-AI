@@ -437,7 +437,7 @@
 import { createDateFormatter, isoDateStamp } from '@/utils/formatHelpers'
 import { ref, computed, onMounted, watch } from 'vue';
 import TruncationNotice from './TruncationNotice.vue';
-import { BaseModal, BaseButton, saveTextFile } from '@autobot/ui'
+import { BaseModal, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils';
 import { getCssVar } from '@/composables/useCssVars'
@@ -582,7 +582,7 @@ const categorySegments = computed(() => {
       category: cat.category,
       count: cat.count,
       percentage: percentage * 100,
-      color: categoryColors[cat.category] || getCssVar('--text-muted', '#666'),
+      color: ownValue(categoryColors, cat.category, getCssVar('--text-muted', '#666')),
       dashArray: `${dashLength} ${circumference - dashLength}`,
       offset: -offset,
       rotation: -90,
@@ -754,7 +754,7 @@ function formatCategoryName(category: string): string {
 }
 
 function getCategoryIcon(category: string): string {
-  return categoryIcons[category] || '📌';
+  return ownValue(categoryIcons, category, '📌');
 }
 
 function getCategoryClass(category: string): string {
@@ -920,7 +920,7 @@ watch(selectedPeriod, () => {
 
 .card-trend.positive {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .card-trend.negative {
@@ -935,7 +935,7 @@ watch(selectedPeriod, () => {
 
 .card-cost {
   font-size: var(--text-sm);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-semibold);
 }
 
@@ -1206,7 +1206,7 @@ watch(selectedPeriod, () => {
 }
 
 .stat-hours {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-severity {
@@ -1229,12 +1229,12 @@ watch(selectedPeriod, () => {
 
 .stat-severity.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .stat-severity.low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .category-bar {
@@ -1339,7 +1339,7 @@ watch(selectedPeriod, () => {
 }
 
 .metric.roi {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .priority-action {
@@ -1443,7 +1443,7 @@ watch(selectedPeriod, () => {
 }
 
 .stat-value.positive {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-value.negative {
@@ -1556,12 +1556,12 @@ watch(selectedPeriod, () => {
 
 .severity-badge.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .severity-badge.low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .category-badge {
@@ -1591,7 +1591,7 @@ watch(selectedPeriod, () => {
 }
 
 .hours-cell {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-medium);
 }
 
@@ -1605,7 +1605,7 @@ watch(selectedPeriod, () => {
 
 .roi-badge.excellent {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .roi-badge.good {
@@ -1615,7 +1615,7 @@ watch(selectedPeriod, () => {
 
 .roi-badge.moderate {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .roi-badge.low {

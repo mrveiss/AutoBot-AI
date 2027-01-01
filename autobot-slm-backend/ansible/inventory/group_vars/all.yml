@@ -361,6 +361,10 @@ nodesource_base_url: "{{ lookup('env', 'AUTOBOT_NODESOURCE_BASE_URL') | default(
 # this index must have CUDA builds of both (#23757: cu130 ends before torchvision 0.29.2). Override for a
 # GPU or driver this CUDA does not suit.
 backend_torch_cuda_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CUDA_INDEX_URL') | default('https://download.pytorch.org/whl/cu132', true) }}"
+# The label that index gives its builds ("+cu132"), empty for an index not named that way. pip keeps an installed
+# +cu132 for `==2.14.1` when the index offers +cu130, so the backend and the speech worker both name it (#23757).
+backend_torch_cuda_label: >-
+  {{ backend_torch_cuda_index_url | regex_findall('(cu[0-9]+)/*$') | map('regex_replace', '^', '+') | join }}
 # The CPU-only builds of the same version, for the speech worker (#23921).
 tts_torch_cpu_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CPU_INDEX_URL') | default('https://download.pytorch.org/whl/cpu', true) }}"
 
@@ -664,6 +668,9 @@ slm_systemd_unit_dir: /etc/systemd/system
 # #19317/#19366: the node's flat TLS directory (server-cert.pem, server-key.pem,
 # ca-cert.pem). Python's home is DEFAULT_TLS_REMOTE_CERT_DIR in
 # autobot_shared/env_registry_tls.py; this is the ONE Ansible spelling of it.
+# #19774: it is also the ONE override. To move a node's TLS files, set it in the inventory (or with -e); no
+# playbook reads AUTOBOT_TLS_REMOTE_CERT_DIR from the environment. backend.env.j2 writes that variable from it,
+# so the backend looks where the playbooks put the files.
 # Plays that do not see group_vars (enable-tls.yml via api/tls.py's static
 # inventory.yml, inline `-i "<ip>,"` runs) fall back per file to
 # `autobot_tls_remote_cert_dir | default('/etc/autobot/certs')`, spelled once

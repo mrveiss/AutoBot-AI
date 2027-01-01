@@ -435,7 +435,7 @@
 // Author: mrveiss
 
 import Icon from '@/components/ui/Icon.vue'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 import { ref, shallowRef, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
 // Type-only imports — runtime load handled by the shared composable (#5234).
 import type cytoscape from 'cytoscape'
@@ -652,7 +652,7 @@ function getNodeColor(type: string): string {
     implementation: getCssVar('--chart-cyan', '#06b6d4'),
     chat_session: getCssVar('--chart-blue', '#3b82f6')
   }
-  return colorMap[type] || getCssVar('--text-tertiary', '#6b7280')
+  return ownValue(colorMap, type, '') || getCssVar('--text-tertiary', '#6b7280')
 }
 
 /**
@@ -678,7 +678,7 @@ function getEntityIcon(type: string): string {
     implementation: '💻',
     chat_session: '💬'
   }
-  return icons[type] || '📄'
+  return ownValue(icons, type, '📄')
 }
 
 /**
@@ -1348,7 +1348,7 @@ watch(layoutMode, () => {
 
 .action-btn.cleanup {
   border-color: var(--color-warning);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .action-btn.cleanup:hover:not(:disabled) {

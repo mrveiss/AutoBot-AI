@@ -22,3 +22,8 @@
 -c constraints/shared.txt  # the torch/torchvision pair lives once there (#19330); `==` matches the +cuNNN build
 torch
 torchvision
+# #23757: speaker separation's two, from the same index as torch. Left to the media step they come from the
+# default index, which can be built for another CUDA than a configured index.
+# An index set through AUTOBOT_TORCH_CUDA_INDEX_URL must offer all four, or this step fails as a whole.
+torchaudio
+torchcodec

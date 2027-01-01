@@ -167,7 +167,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton, httpErrorText, isHttpError } from '@autobot/ui'
+import { BaseAlert, BaseButton, httpErrorText, isHttpError, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue';
 import { ref, onMounted } from 'vue';
@@ -272,7 +272,7 @@ const getTypeColor = (elementType: string): string => {
     icon: '#95a5a6',
     window: '#2c3e50',
   };
-  return colors[elementType.toLowerCase()] || '#7f8c8d';
+  return ownValue(colors, elementType.toLowerCase(), '#7f8c8d');
 };
 
 const getTypeIcon = (elementType: string): IconName => {
@@ -289,7 +289,7 @@ const getTypeIcon = (elementType: string): IconName => {
     icon: 'th-large',
     window: 'window-maximize',
   };
-  return icons[elementType.toLowerCase()] || 'cube';
+  return ownValue(icons, elementType.toLowerCase(), 'cube');
 };
 
 // #9724: hand-pointer/hand-point-right/arrows-alt-v/arrows-alt/hand-point-up
@@ -305,7 +305,7 @@ const getInteractionIcon = (interactionType: string): IconName => {
     drag: 'expand-arrows-alt',
     select: 'check',
   };
-  return icons[interactionType.toLowerCase()] || 'hand-paper';
+  return ownValue(icons, interactionType.toLowerCase(), 'hand-paper');
 };
 
 const getConfidenceClass = (confidence: number): string => {
@@ -437,12 +437,12 @@ onMounted(() => {
 
 .confidence-badge.high {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .confidence-badge.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .confidence-badge.low {

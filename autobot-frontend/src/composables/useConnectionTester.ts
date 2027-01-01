@@ -481,9 +481,7 @@ export function useConnectionTester(
  * import { NetworkConstants } from '@/constants/network'
  *
  * const { testers, testAll, resetAll } = useConnectionTesters({
- *   backend: { endpoint: `${NetworkConstants.getBackendUrl()}/api/health` },
- *   redis: { endpoint: `http://${NetworkConstants.REDIS_VM_IP}:${NetworkConstants.REDIS_PORT}/ping` },
- *   llm: { endpoint: `http://${NetworkConstants.AI_STACK_VM_IP}:${NetworkConstants.OLLAMA_PORT}/api/tags` }
+ *   backend: { endpoint: `${NetworkConstants.getBackendUrl()}/api/health` }
  * })
  *
  * await testAll() // Test all connections in parallel

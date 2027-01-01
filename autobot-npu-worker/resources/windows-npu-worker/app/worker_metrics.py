@@ -4,8 +4,8 @@
 # Author: mrveiss
 """What the worker reports about itself (#15642).
 
-NPU metrics, status, utilisation, temperature, power, memory, the model-size
-estimate and the self-benchmark. Read-only reporting: nothing here changes
+The figures this process measured, the model-size estimate and the
+self-benchmark. Read-only reporting: nothing here changes
 worker state, which is why it separates cleanly from the routes that serve it.
 
 This module ships inside the standalone Windows package: PyInstaller's
@@ -24,10 +24,6 @@ from worker_settings import (
     MODEL_SIZE_3B,
     MODEL_SIZE_DEFAULT,
     MODEL_SIZE_EMBED,
-    NPU_BASE_POWER_W,
-    NPU_BASE_TEMP_C,
-    NPU_POWER_RANGE_W,
-    NPU_TEMP_RANGE_C,
 )
 
 logger = logging.getLogger(__name__)
@@ -36,50 +32,41 @@ logger = logging.getLogger(__name__)
 class WorkerMetricsMixin:
     """Metrics, status and benchmark reporting for :class:`WindowsNPUWorker`."""
 
-    async def get_npu_metrics(self) -> Dict[str, Any]:
-        """Get NPU metrics"""
-        if not self.npu_available:
-            return {"npu_available": False}
+    async def measured(self) -> Dict[str, float]:
+        """Only what this process counted or timed; what it cannot measure is left out (#24126).
 
-        return {
-            "npu_available": True,
-            "utilization_percent": await self.get_npu_utilization(),
-            "temperature_c": await self.get_npu_temperature(),
-            "power_usage_w": await self.get_npu_power_usage(),
-            "memory_usage_mb": await self.get_npu_memory_usage(),
+        No interface used here gives the NPU's utilization, temperature, power or memory. The names are those of
+        ``autobot_shared/npu_worker_report.py``.
+        """
+        stats = await self.task_stats.get_all()
+        figures = {
+            "inference_count": stats["tasks_completed"],
+            "failed_count": stats["tasks_failed"],
+            "queue_depth": stats["tasks_in_work"],
+            "average_inference_time_ms": stats["average_response_time_ms"],
+            "cache_hits": stats["cache_hits"],
+            "cache_misses": stats["cache_misses"],
+            "uptime_seconds": round(time.time() - self.start_time, 1),
         }
+        if self._answers_are_simulated():
+            del figures["inference_count"], figures["average_inference_time_ms"]
+        return {name: value for name, value in figures.items() if value is not None}
 
-    async def get_npu_status(self) -> Dict[str, Any]:
-        """Get NPU status"""
+    def _answers_are_simulated(self) -> bool:
+        """The explicit development mode without a model: its vectors are made up, so nothing was inferred."""
+        return self._allow_mock_inference and not (self._use_real_inference and self._model_manager is not None)
+
+    async def heartbeat_figures(self) -> Dict[str, Any]:
+        """The worker's state for the next heartbeat, in the words of ``BackendTelemetryClient.update_metrics``."""
+        figures = await self.measured()
         return {
-            "available": self.npu_available,
-            "utilization_percent": await self.get_npu_utilization(),
-            "temperature_c": await self.get_npu_temperature(),
-            "power_usage_w": await self.get_npu_power_usage(),
+            "current_load": figures["queue_depth"],
+            "tasks_completed": figures.get("inference_count"),
+            "tasks_failed": figures["failed_count"],
+            "npu_available": self.npu_available,
+            "loaded_models": list(self.loaded_models),
+            "metrics": figures,
         }
-
-    async def get_npu_utilization(self) -> float:
-        """Get NPU utilization (async for thread-safe stats access)"""
-        if self.loaded_models:
-            base = min(len(self.loaded_models) * 20.0, 80.0)
-            tasks_completed = await self.task_stats.get("tasks_completed")
-            activity = min(tasks_completed * 2.0, 20.0)
-            return min(base + activity, 100.0)
-        return 0.0
-
-    async def get_npu_temperature(self) -> float:
-        """Get NPU temperature (simulated based on utilization)"""
-        utilization = await self.get_npu_utilization()
-        return NPU_BASE_TEMP_C + (utilization / 100.0) * NPU_TEMP_RANGE_C
-
-    async def get_npu_power_usage(self) -> float:
-        """Get NPU power usage (simulated based on utilization)"""
-        utilization = await self.get_npu_utilization()
-        return NPU_BASE_POWER_W + (utilization / 100.0) * NPU_POWER_RANGE_W
-
-    async def get_npu_memory_usage(self) -> float:
-        """Get NPU memory usage"""
-        return sum(info.get("size_mb", 0) for info in self.loaded_models.values() if info.get("device") == "NPU")
 
     def estimate_model_size(self, model_name: str) -> int:
         """Estimate model size in MB using constants"""
@@ -117,12 +104,12 @@ class WorkerMetricsMixin:
             "texts_processed": len(test_texts),
             "total_time_ms": embedding_time,
             "avg_time_per_text_ms": embedding_time / len(test_texts),
-            "device_used": "NPU" if self.npu_available else "CPU",
+            "device_used": self.device_in_use("nomic-embed-text"),
         }
 
         # Search benchmark
         start_time = time.time()
-        search_results = await self.perform_semantic_search(
+        search_results, _, search_device = await self.perform_semantic_search(
             "test query", embeddings, [{"text": text} for text in test_texts], 3, 0.5
         )
         search_time = (time.time() - start_time) * 1000
@@ -131,7 +118,7 @@ class WorkerMetricsMixin:
             "documents_searched": len(embeddings),
             "results_returned": len(search_results),
             "total_time_ms": search_time,
-            "device_used": "NPU" if self.npu_available else "CPU",
+            "device_used": search_device,
         }
 
         return results

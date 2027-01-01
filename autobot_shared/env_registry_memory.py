@@ -162,6 +162,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_FACTS_CONSOLIDATE_DRY_RUN",
+        type=bool,
+        default=True,
+        description=(
+            "Whether the nightly consolidation only logs the facts that qualify for pruning; false deletes them "
+            "(knowledge/prune_mode.py)."
+        ),
+        component="knowledge",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_FACTS_PRUNE_QUALITY_FLOOR",
         type=float,
         default=0.1,
@@ -403,6 +416,79 @@ register_env_var(
             "Bytes charged per retained event, on top of its source bytes, against "
             "AUTOBOT_TRANSCRIPT_MAX_RETAINED_BYTES (services/execution/transcript_normalizer.py, #11137)."
         ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLAN_BEST_OF_N_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether the planner generates several candidate plans and picks one "
+            "(autobot_shared/ssot_config.py, #10583)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CLAIM_VERIFICATION_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether low-confidence claims are checked against the knowledge base "
+            "(autobot_shared/ssot_config.py, #10602)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SELF_IMPROVEMENT_ENABLED",
+        type=bool,
+        default=True,
+        description=(
+            "Whether finished workflows record outcomes for later planning " "(autobot_shared/ssot_config.py, #10602)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLANNING_CONTEXT_ENABLED",
+        type=bool,
+        default=True,
+        description=(
+            "Whether planning retrieves learned strategies and similar trajectories "
+            "(autobot_shared/ssot_config.py, #11015)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SUBAGENT_REFLECTION_ENABLED",
+        type=bool,
+        default=False,
+        description=(
+            "Whether a subagent result gets a scoring and revision pass " "(autobot_shared/ssot_config.py, #10602)."
+        ),
+        component="memory",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VERBATIM_SYMBOLIC_INDEX",
+        type=bool,
+        default=False,
+        description=("Whether verbatim memory keeps a term index in Redis " "(memory/verbatim_store.py, #12555)."),
         component="memory",
     )
 )

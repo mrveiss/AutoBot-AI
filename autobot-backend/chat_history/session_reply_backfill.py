@@ -50,6 +50,7 @@ from typing import Any, Callable, Dict, List, Tuple
 from autobot_shared.logging_manager import get_logger, setup_logging
 from autobot_shared.ssot_constants import CategoryDefaults
 from chat_history.legacy_transcripts import read_legacy_transcript_pairs
+from chat_history.message_schema import COMPLETED_KEY
 
 logger = get_logger(__name__)
 
@@ -153,7 +154,12 @@ def _build_backfilled_assistant_message(chat_mgr, text: str) -> Dict[str, Any]:
         CategoryDefaults.ROLE_ASSISTANT,
         text,
         "response",
-        {"message_type": "llm_response", "backfilled_from": "legacy_conversation_transcripts", "streamed": True},
+        {
+            "message_type": "llm_response",
+            "backfilled_from": "legacy_conversation_transcripts",
+            "streamed": True,
+            COMPLETED_KEY: True,  # a whole reply (#24478)
+        },
         None,
         sources=[],
     )

@@ -1,11 +1,4 @@
 {
-  "redis": {
-    "host": "",
-    "port": 6379,
-    "tracking_db": 10,
-    "knowledge_db": 1,
-    "main_db": 0
-  },
   "monitoring": {
     "log_files": {
       "backend": "${AUTOBOT_PROJECT_ROOT:-/opt/autobot/code_source}/data/logs/backend.log",

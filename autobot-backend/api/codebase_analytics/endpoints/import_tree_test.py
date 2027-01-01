@@ -14,8 +14,12 @@ requested source, and the fallback also triggers a background index job so
 the panel self-heals onto the fast path.
 """
 
+import asyncio
 import json
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from api.codebase_analytics.endpoints import import_tree
 
@@ -120,7 +124,7 @@ class TestGetImportTreeConvergence:
         with (
             patch.object(import_tree, "_load_import_tree_from_index", AsyncMock(return_value=None)),
             patch.object(import_tree, "trigger_auto_index_if_unindexed", AsyncMock()) as auto_trigger,
-            patch.object(import_tree, "_scan_import_tree_live", AsyncMock(return_value=({}, {}))) as live_scan,
+            patch.object(import_tree, "_scan_import_tree_live", AsyncMock(return_value=({}, {}, 0))) as live_scan,
         ):
             response = await import_tree.get_import_tree(source_id="src-A")
 
@@ -149,9 +153,10 @@ class TestLiveWalkFallbackStillScoped:
             return root_a if source_id == "A" else tmp_path
 
         with patch.object(import_tree, "resolve_scan_root", side_effect=fake_resolve):
-            file_imports, _file_imported_by = await import_tree._scan_import_tree_live("A")
+            file_imports, _file_imported_by, files_read = await import_tree._scan_import_tree_live("A")
 
         assert "mod_a.py" in file_imports
+        assert files_read == 1
 
 
 class TestRelativeImportLevel:
@@ -209,3 +214,31 @@ class TestPackageMemberImports:
         paths = ["pkg/__init__.py", "pkg/client.py", "pkg/sub.py"]
         imports, _ = self._index("from . import sub\n", "pkg/client.py", paths)
         assert imports[0]["file"] == "pkg/sub.py"
+
+
+class TestEveryFileIsRead:
+    """#24473: the walk is not cut; only the listed files are, and the summary says how many there are."""
+
+    def test_the_list_is_cut_and_the_totals_are_not(self, tmp_path):
+        _write_module(tmp_path, "base.py", "")
+        for name in ("one.py", "two.py", "three.py"):
+            _write_module(tmp_path, name, "import base\nimport types\n")
+        _write_module(tmp_path, "types.py", "")
+        with patch.object(import_tree, "_LISTED_FILES", 2):
+            result = import_tree._import_tree_result(*import_tree._scan_import_files(tmp_path))
+
+        assert len(result["import_tree"]) == 2
+        assert (result["summary"]["total_files"], result["summary"]["files_read"]) == (5, 5)
+        assert result["summary"]["most_imported_files"][0] == {"file": "base.py", "count": 3}
+        assert [f["count"] for f in result["summary"]["most_imported_files"]][1:] == [0, 0, 0, 0]
+
+    def test_a_cancelled_walk_reads_no_file(self, tmp_path):
+        _write_module(tmp_path, "one.py", "import os\n")
+        token = threading.Event()
+        token.set()
+        with (
+            patch.object(import_tree, "read_source_tree") as read,
+            pytest.raises(asyncio.CancelledError),
+        ):
+            import_tree._scan_import_files(tmp_path, token)
+        read.assert_not_called()

@@ -144,7 +144,7 @@
               <label class="secret-label">{{ placeholder }}</label>
               <input
                 v-model="secretMapping[placeholder]"
-                type="text"
+                type="password" autocomplete="new-password"
                 class="secret-input"
                 :placeholder="t('llc.portability.secretValuePlaceholder', { name: placeholder })"
               />
@@ -236,7 +236,7 @@ const collisionColumns = computed<BaseTableColumn[]>(() => [
 ])
 const collisionRows = computed(() => (importPreview.value?.collisions ?? []).map((c, i) => ({ ...c, id: i })))
 const previewPayload = ref<unknown>(null)
-const secretMapping = ref<Record<string, string>>({})
+const secretMapping = ref<Record<string, string>>(Object.create(null)) // keyed by the package's placeholders: inherits nothing
 const executingImport = ref(false)
 const importResult = ref<ImportResultDisplay | null>(null)
 
@@ -366,7 +366,7 @@ function loadFile(file: File): void {
   importPreview.value = null
   previewPayload.value = null
   importResult.value = null
-  secretMapping.value = {}
+  secretMapping.value = Object.create(null)
   secretPlaceholders.value = []
 }
 
@@ -375,7 +375,7 @@ function clearFile(): void {
   importPreview.value = null
   previewPayload.value = null
   importResult.value = null
-  secretMapping.value = {}
+  secretMapping.value = Object.create(null)
   secretPlaceholders.value = []
   if (fileInputRef.value) fileInputRef.value.value = ''
 }
@@ -720,7 +720,7 @@ async function executeImport(): Promise<void> {
 .result-success {
   background: var(--color-success-bg);
   border: 1px solid var(--color-success-border);
-  color: var(--color-success-text, var(--coportability-success-text));
+  color: var(--ok-fg);
 }
 
 .result-error {

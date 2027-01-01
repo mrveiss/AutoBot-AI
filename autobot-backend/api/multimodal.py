@@ -19,8 +19,10 @@ from api.multimodal_outcome import raise_if_failed
 from api.multimodal_payloads import (
     embedding_payload,
     fusion_payload,
+    media_refusals,
     serialize_search_results,
     stats_payload,
+    uploaded_content,
 )
 from api.queued_transcription import QUEUED_RESPONSES, queued_if_long
 from api.schemas_ai_stack import (
@@ -44,6 +46,9 @@ from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
+
+# Import AutoBot multi-modal components
+from knowledge.search_filters import caller_reader
 from media.audio.upload_limits import read_audio_upload, read_capped_audio
 from media.image_upload import require_image_upload
 from multimodal_processor import (
@@ -53,8 +58,6 @@ from multimodal_processor import (
     MultimodalResult,
     processor,
 )
-
-# Import AutoBot multi-modal components
 from npu_semantic_search import get_npu_search_engine
 
 logger = get_logger(__name__)
@@ -269,11 +272,12 @@ async def generate_embedding(
     """
     start_time = time.time()
     device_preference = _device_preference(request.preferred_device)
-    embedding = await accelerated_embedding_generation(
-        content=request.content,
-        modality=request.modality,
-        preferred_device=device_preference,
-    )
+    with media_refusals():
+        embedding = await accelerated_embedding_generation(
+            content=uploaded_content(request.content, request.modality),
+            modality=request.modality,
+            preferred_device=device_preference,
+        )
     return embedding_payload(embedding, request.modality, device_preference, time.time() - start_time)
 
 
@@ -287,21 +291,19 @@ async def cross_modal_search(
     request: CrossModalSearchRequest,
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Perform cross-modal similarity search.
-
-    Issue #744: Requires authenticated user.
-    """
+    """Perform cross-modal similarity search. Issue #744: requires authenticated user."""
     start_time = time.time()
 
     search_engine = await get_npu_search_engine()
-    results = await search_engine.cross_modal_search(
-        query=request.query,
-        query_modality=request.query_modality,
-        target_modalities=request.target_modalities,
-        limit=request.limit,
-        similarity_threshold=request.similarity_threshold,
-    )
+    with media_refusals():
+        results = await search_engine.cross_modal_search(
+            query=uploaded_content(request.query, request.query_modality),
+            query_modality=request.query_modality,
+            target_modalities=request.target_modalities,
+            limit=request.limit,
+            similarity_threshold=request.similarity_threshold,
+            principal=caller_reader(current_user),  # only what the caller may read; an admin read is audited (#16654)
+        )
     serialized_results, total_found = serialize_search_results(results)
     processing_time = time.time() - start_time
 
@@ -432,24 +434,14 @@ async def _collect_modal_inputs(
     return inputs
 
 
-def _create_combined_input(
-    text: str | None,
-    image_file: UploadFile | None,
-    audio_file: UploadFile | None,
-    intent: str,
-    user_id: str | None,
-) -> MultiModalInput:
+def _create_combined_input(text: str | None, intent: str, user_id: str | None) -> MultiModalInput:
     """Create combined MultiModalInput for fusion (Issue #398: extracted)."""
     return MultiModalInput(
         input_id=f"combined_{int(time.time() * 1000)}",
         modality_type=ModalityType.COMBINED,
         intent=_get_processing_intent(intent),
         data="",  # Not used for combined
-        metadata={
-            "image": image_file.filename if image_file else None,
-            "audio": audio_file.filename if audio_file else None,
-            "text_preview": text[:100] if text else None,
-        },
+        metadata={"text_preview": text[:100] if text else None},
         user_id=user_id,
     )
 
@@ -483,9 +475,9 @@ async def combine_multimodal_inputs(
 
     results = [await processor.process(modal_input) for modal_input in inputs]
 
-    # Create combined input and process fusion
-    combined_input = _create_combined_input(text, image_file, audio_file, intent, owner)
-    fusion_result = await processor._process_combined(combined_input)
+    # Fuse what was computed from the uploaded files; no model runs a second time (#24529)
+    media = [r for r in results if r.modality_type != ModalityType.TEXT]
+    fusion_result = processor.fuse_results(_create_combined_input(text, intent, owner), media)
 
     for outcome in (*results, fusion_result):
         raise_if_failed(outcome, "combine_multimodal_inputs")

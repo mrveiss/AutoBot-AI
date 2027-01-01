@@ -11,7 +11,6 @@ Intelligent routing and optimization for NPU/GPU/CPU semantic processing
 from __future__ import annotations
 
 import asyncio
-import io
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,6 +22,7 @@ import numpy as np
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.npu_worker_report import measured_figures
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.single_flight import SingleFlight
@@ -36,28 +36,28 @@ from constants.threshold_constants import (
     TimingConstants,
 )
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
+from knowledge.search_filters import SYSTEM_SCOPE, filter_for_principal
 from llm_shared.torch_loader import LazyAttr, build_or_none, cuda_available, lazy_torch, modules_available
+from media.audio.disk_reserve import MediaLimitError
+from media.embedding_input import RefusedMediaError, embedding_image, embedding_samples
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
     import torch as _torch_type  # noqa: F401
     from PIL import Image as _pil_type  # noqa: F401
 
-# Multi-modal embedding models, resolved on first use: importing transformers here pulled torch in at
-# module import time (#22946), which is not hermetic and not lazy (#3016).
-librosa = LazyAttr("librosa")
+# Embedding models resolve on first use: importing transformers here pulled torch in (#22946, #3016).
 CLIPModel = LazyAttr("transformers", "CLIPModel")
 CLIPProcessor = LazyAttr("transformers", "CLIPProcessor")
 Wav2Vec2Model = LazyAttr("transformers", "Wav2Vec2Model")
 Wav2Vec2Processor = LazyAttr("transformers", "Wav2Vec2Processor")
-MULTIMODAL_MODELS_AVAILABLE = modules_available("transformers", "librosa")
+MULTIMODAL_MODELS_AVAILABLE = modules_available("transformers")
 
 logger = get_llm_logger("ai_hardware_accelerator")
 
-# Issue #3016: lazy module-level imports for torch, torch.nn.functional, PIL
+# Issue #3016: lazy module-level imports for torch, torch.nn.functional
 # Issue #12714: torch loader unified onto the shared thread-safe llm_shared.torch_loader.
 _torch_F = None
-_PILImage = None
 
 
 def _get_torch():
@@ -73,16 +73,6 @@ def _get_torch_F():
 
         _torch_F = F
     return _torch_F
-
-
-def _get_pil_image():
-    """Lazy-load PIL.Image on first use. Issue #3016."""
-    global _PILImage  # noqa: PLW0603
-    if _PILImage is None:
-        from PIL import Image
-
-        _PILImage = Image
-    return _PILImage
 
 
 # Default top-k for semantic search when not specified by caller. Issue #10716.
@@ -147,10 +137,11 @@ class HardwareMetrics:
     """Hardware performance metrics."""
 
     device: HardwareDevice
-    utilization_percent: float
-    temperature_c: float
-    power_usage_w: float
-    available_memory_mb: float
+    # None is a figure nobody measured (#24126)
+    utilization_percent: float | None
+    temperature_c: float | None
+    power_usage_w: float | None
+    available_memory_mb: float | None
     last_updated: datetime
 
 
@@ -345,22 +336,15 @@ class AIHardwareAccelerator:
             self.device_status[HardwareDevice.GPU]["available"] = False
 
     async def _update_npu_metrics(self, health_data: Dict[str, Any]):
-        """Update NPU metrics from health data."""
-        # Estimate NPU utilization from loaded models and task count (Issue #376)
-        loaded_models = len(health_data.get("loaded_models", []))
-        utilization = min(
-            loaded_models * HardwareAcceleratorConfig.NPU_UTILIZATION_PER_MODEL, 100.0
-        )  # Rough estimation
-
-        power_delta = HardwareAcceleratorConfig.NPU_MAX_POWER_W - HardwareAcceleratorConfig.NPU_BASE_POWER_W
+        """Keep what the NPU worker measured; a figure it did not report is None."""
+        figures = measured_figures(health_data)
+        total, used = figures["memory_total_mb"], figures["memory_used_mb"]
         self.device_metrics[HardwareDevice.NPU] = HardwareMetrics(
             device=HardwareDevice.NPU,
-            utilization_percent=utilization,
-            temperature_c=HardwareAcceleratorConfig.NPU_BASE_TEMPERATURE_C
-            + (utilization * HardwareAcceleratorConfig.NPU_TEMP_UTILIZATION_FACTOR),  # Estimated
-            power_usage_w=HardwareAcceleratorConfig.NPU_BASE_POWER_W
-            + (utilization / 100.0 * power_delta),  # 2-10W range
-            available_memory_mb=HardwareAcceleratorConfig.NPU_MEMORY_MB,
+            utilization_percent=figures["utilization_percent"],
+            temperature_c=figures["temperature_c"],
+            power_usage_w=figures["power_usage_w"],
+            available_memory_mb=None if total is None or used is None else total - used,
             last_updated=datetime.now(tz=timezone.utc),
         )
 
@@ -387,7 +371,7 @@ class AIHardwareAccelerator:
         input_data = task.input_data
 
         if task_type == "embedding_generation":
-            text_length = len(input_data.get("text", ""))
+            text_length = len(input_data.get("text") or "")  # None for image and audio (#24529)
             return self._classify_by_threshold(
                 text_length,
                 HardwareAcceleratorConfig.TEXT_LIGHTWEIGHT_LENGTH,
@@ -421,12 +405,12 @@ class AIHardwareAccelerator:
             threshold: Utilization threshold percentage
 
         Returns:
-            True if device is available and under threshold. Issue #620.
+            True if device is available and not known to be over the threshold. Issue #620.
         """
         if not self.device_status[device]["available"]:
             return False
         metrics = self.device_metrics.get(device)
-        return not metrics or metrics.utilization_percent < threshold
+        return not metrics or metrics.utilization_percent is None or metrics.utilization_percent < threshold
 
     def _route_lightweight_task(self) -> HardwareDevice:
         """
@@ -489,11 +473,15 @@ class AIHardwareAccelerator:
         """Process an AI task using optimal hardware (Issue #315 - refactored)."""
         start_time = time.time()
         selected_device = self._select_optimal_device(task)
+        if selected_device == HardwareDevice.NPU and task.input_data.get("modality") in ("image", "audio"):
+            selected_device = self._get_fallback_device(selected_device)  # the worker takes JSON, not bytes (#24529)
         logger.info("Processing task %s on %s", task.task_id, selected_device.value)
 
         try:
             result = await self._route_to_processor(task, selected_device)
             return self._create_success_result(task, selected_device, result, start_time)
+        except (RefusedMediaError, MediaLimitError):
+            raise  # the request is at fault: no other device would read it better (#24529)
         except Exception as e:
             logger.error("Task %s failed on %s: %s", task.task_id, selected_device.value, e)
             return await self._handle_task_failure(task, selected_device, e, start_time)
@@ -683,7 +671,9 @@ class AIHardwareAccelerator:
 
         sentences = [content] if isinstance(content, str) else content
         embeddings = await chunker.embed_sentences(sentences)
-        raw_embedding = embeddings[0] if len(embeddings) > 0 else np.zeros(HardwareAcceleratorConfig.MINILM_OUTPUT_DIM)
+        raw_embedding = embeddings[0]
+        if not np.any(raw_embedding):  # the chunker answers a failed computation with zeros (#24529)
+            raise RuntimeError("Text embedding failed")
 
         if self.text_projection:
             with torch.no_grad():
@@ -693,18 +683,10 @@ class AIHardwareAccelerator:
                 return unified_embedding.cpu().numpy()
         return raw_embedding
 
-    def _generate_image_embedding(self, content: Any, device: Any) -> np.ndarray:
+    def _generate_image_embedding(self, image: Any, device: Any) -> np.ndarray:
         """Generate image embedding using CLIP (Issue #315)."""
         torch = _get_torch()
         F = _get_torch_F()
-        PILImage = _get_pil_image()
-
-        if isinstance(content, bytes):
-            image = PILImage.open(io.BytesIO(content)).convert("RGB")
-        elif isinstance(content, str):
-            image = PILImage.open(content).convert("RGB")
-        else:
-            image = content
 
         with torch.no_grad():
             inputs = self.clip_processor(images=image, return_tensors="pt")
@@ -722,20 +704,13 @@ class AIHardwareAccelerator:
                 return unified_embedding.cpu().numpy()
             return image_features.cpu().numpy().squeeze()
 
-    def _generate_audio_embedding(self, content: Any, device: Any) -> np.ndarray:
+    def _generate_audio_embedding(self, samples: Any, device: Any) -> np.ndarray:
         """Generate audio embedding using Wav2Vec2 (Issue #315)."""
         torch = _get_torch()
         F = _get_torch_F()
 
-        if isinstance(content, bytes):
-            audio_array = np.frombuffer(content, dtype=np.float32)
-        elif isinstance(content, str):
-            audio_array, _ = librosa.load(content, sr=16000)
-        else:
-            audio_array = content
-
         with torch.no_grad():
-            inputs = self.wav2vec_processor(audio_array, sampling_rate=16000, return_tensors="pt")
+            inputs = self.wav2vec_processor(samples, sampling_rate=16000, return_tensors="pt")
             inputs = {k: v.to(device) for k, v in inputs.items()}
 
             if torch.cuda.is_available():
@@ -757,50 +732,40 @@ class AIHardwareAccelerator:
         torch = _get_torch()
 
         modality = input_data.get("modality", "text")
-        content = input_data.get("content") or input_data.get("text", "")
+        content = input_data.get("content")
+        if content is None:  # not `or`: an array of samples has no truth value
+            content = input_data.get("text", "")
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-        try:
-            # Dispatch table for modality handlers (Issue #315)
-            if modality == "text":
-                final_embedding = await self._generate_text_embedding(content, device)
-            elif modality == "image" and self.clip_model:
-                final_embedding = self._generate_image_embedding(content, device)
-            elif modality == "audio" and self.wav2vec_model:
-                final_embedding = self._generate_audio_embedding(content, device)
-            else:
-                raise ValueError(f"Unsupported modality: {modality}")
+        # Dispatch table for modality handlers (Issue #315). Failures are raised: no stand-in vector (#24529)
+        if modality == "text":
+            final_embedding = await self._generate_text_embedding(content, device)
+        elif modality == "image" and self.clip_model:
+            final_embedding = self._generate_image_embedding(await embedding_image(content), device)
+        elif modality == "audio" and self.wav2vec_model:
+            final_embedding = self._generate_audio_embedding(await embedding_samples(content), device)
+        elif modality in ("image", "audio"):
+            raise RuntimeError(f"No {modality} model is loaded")
+        else:
+            raise RefusedMediaError()
 
-            # Clear GPU cache
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        # Clear GPU cache
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
-            return {
-                "embeddings": final_embedding.tolist(),
-                "modality": modality,
-                "device": "GPU",
-                "dimension": len(final_embedding),
-                "unified_space": True,
-            }
-
-        except Exception as e:
-            logger.error("GPU embedding generation failed: %s", e)
-            return {
-                "embeddings": np.zeros(self.unified_dim).tolist(),
-                "modality": modality,
-                "device": "GPU",
-                "dimension": self.unified_dim,
-                "error": "GPU embedding generation failed",
-            }
+        return {
+            "embeddings": final_embedding.tolist(),
+            "modality": modality,
+            "device": "GPU",
+            "dimension": len(final_embedding),
+            "unified_space": True,
+        }
 
     async def _gpu_semantic_search(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
-        """Perform semantic search via the knowledge base. Issue #10716.
+        """Semantic search via the knowledge base, filtered for ``input_data["principal"]``. #10716, #16654.
 
-        Wires the previously-stubbed GPU semantic search path to the canonical
-        knowledge base factory, matching the pattern used in async_chat_workflow.
-        The 'device' label is kept as 'GPU' because this path is only reached
-        when the accelerator routes to the GPU processor — the KB back-end may
-        use CPU vectors, but the dispatch decision was GPU.
+        With no principal only non-private facts are returned. The 'device' label is kept as 'GPU' because
+        this path is only reached when the accelerator routes to the GPU processor.
         """
         _EMPTY: Dict[str, Any] = {"search_results": [], "total_results": 0, "search_time_ms": 0, "device": "GPU"}
 
@@ -820,6 +785,8 @@ class AIHardwareAccelerator:
 
             t0 = time.perf_counter()
             raw: List[Dict[str, Any]] = await kb.search(query=query, top_k=top_k)
+            principal = input_data.get("principal") or SYSTEM_SCOPE
+            raw = await filter_for_principal(raw, principal, getattr(kb, "ownership_manager", None))
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
             results = [map_kb_result_to_dict(r) for r in raw]  # Issue #10740
@@ -943,7 +910,7 @@ async def accelerated_embedding_generation(
     Generate embeddings using optimal hardware acceleration.
 
     Args:
-        content: Input content (text string, image bytes/path, audio array/path)
+        content: Input content (text; image bytes; audio file bytes or samples; image and audio text is base64)
         modality: Type of input ('text', 'image', 'audio')
         preferred_device: Preferred hardware device for processing
 

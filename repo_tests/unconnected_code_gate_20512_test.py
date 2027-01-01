@@ -28,10 +28,11 @@ stated set of referencing files is exactly the live one.
 
 WHAT IT CANNOT SEE (each detector's module docstring has the full list)
 ------------------------------------------------------------------------
-* Dead code that is *referenced*: A imported only by an unused B counts A as connected. A
-  function nobody calls inside a module somebody imports is invisible. Only module, route, queue
-  and table granularity exists; a new function in an old module is not seen.
-* A caller that is itself dead, or that builds its path or key at runtime.
+* A function nobody calls inside a module somebody imports. Only module, route, queue and table
+  granularity exists; a new function in an old module is not seen.
+* A caller of a route, queue or table that is itself dead, and modules that import only each other. (A chain of
+  modules that ends in one nobody imports is reported whole.)
+* A caller that builds its path or key at runtime.
 * Loading by directory scan (plugins, ``skills/builtin``, migrations): no textual reference.
 * Redis keys held in a variable or another module's constant; non-list/stream Redis types.
 * Anything outside the trees named in the detectors. Ansible and shell code that is never called is not
@@ -388,6 +389,17 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
     assert not {k for k in fired if k.startswith("module:autobot-backend/pkg")}, label
 
 
+def test_a_role_file_needs_both_its_deploying_task_and_its_importing_template(tmp_path: Path) -> None:
+    role = "autobot-slm-backend/ansible/roles/w"
+    module = {f"{role}/files/planted.py": "VALUE = 1\n"}
+    task = {f"{role}/tasks/main.yml": "- copy:\n    src: planted.py\n"}
+    template = {f"{role}/templates/worker.py.j2": "import planted\n"}
+    alone = {f"module:{role}/files/planted.py"}
+    assert _fired(tmp_path, {**module, **task, **template}) == set()
+    assert _fired(tmp_path, {**module, **task}) == alone
+    assert _fired(tmp_path, {**module, **template}) == alone
+
+
 @pytest.mark.parametrize(
     ("label", "files", "decoy", "kind"),
     [
@@ -530,6 +542,24 @@ def test_a_parenthesised_import_with_comments_keeps_every_name_20907() -> None:
     )
     refs = modules.import_refs("autobot-backend/x.py", text)
     assert {"autobot_shared.alpha", "autobot_shared.beta", "autobot_shared.gamma"} <= refs, refs
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import os; marker = '#'; import sys, pkg.planted",
+        'import os; marker = "; it\'s"; from pkg import planted  # last',
+        "import os; from pkg import (  # noqa: F401\n    planted,\n)",
+        "from os import (\n    path,\n); import sys, pkg.planted",
+    ],
+)
+def test_a_statement_after_an_import_on_its_line_is_read_too_21146(line: str) -> None:
+    assert "pkg.planted" in modules.import_refs("autobot-backend/x.py", line + "\n")
+
+
+def test_an_import_inside_a_quoted_text_on_such_a_line_is_not_one_21146() -> None:
+    line = "import os; script = 'import sys; import pkg.planted'\n"
+    assert "pkg.planted" not in modules.import_refs("autobot-backend/x.py", line)
 
 
 _DEAD_LEAF = "autobot-backend/services/dead_leaf.py"

@@ -27,7 +27,7 @@
       <span
         v-if="characterCount > 0"
         class="font-mono transition-colors"
-        :class="nearLimit ? 'font-medium text-[var(--aui-color-warning)]' : ''"
+        :class="nearLimit ? 'font-medium text-[var(--aui-color-warning-text)]' : ''"
         data-testid="character-count"
       >
         {{ characterCount }}/{{ maxCharacters }}<template v-if="nearLimit"> · {{ $t('chat.input.charactersLeft', { count: maxCharacters - characterCount }) }}</template>

@@ -182,6 +182,9 @@
       "deletedWithFactsRemoved": "Discussions {count} supprimées et faits associés supprimés",
       "deletedWithFactsPreserved": "Chats {count} supprimés (faits conservés dans la base de connaissances)",
       "deletedSuccess": "Discussions {count} supprimées",
+      "filesKept": "La discussion n'a pas été supprimée, car certains fichiers n'ont pas pu être déplacés. Si un nouvel essai n'aide pas, choisissez un autre dossier ou une autre option.",
+      "filesNotMoved": "Non déplacés : {files}.",
+      "filesCopiedKept": "Copiés, mais l'original est resté : {files}.",
       "deleteFailed": "Échec de la suppression de certaines discussions",
       "sharedSuccess": "Chat partagé avec succès",
       "showFallbackChip": "Afficher le badge de secours"
@@ -798,6 +801,8 @@
     "confirmDeleteVoice": "Supprimer la voix « {name} » ?",
     "languageVoicesActive": "Voix {count} spécifiques à la langue configurées",
     "confirmDeleteVoiceTitle": "Supprimer le profil vocal",
+    "voiceNotOffered": "Cette voix ne vous est pas proposée, la voix par défaut est donc utilisée.",
+    "speechNotPermitted": "Votre compte n'est pas autorisé à utiliser la parole.",
     "tapToEnableAudio": "Touchez n'importe où pour activer la lecture audio",
     "speech": {
       "url": "un lien",

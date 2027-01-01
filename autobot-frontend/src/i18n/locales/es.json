@@ -186,6 +186,9 @@
       "deletedWithFactsRemoved": "Chats {count} eliminados y hechos asociados eliminados",
       "deletedWithFactsPreserved": "Chats {count} eliminados (datos conservados en la base de conocimientos)",
       "deletedSuccess": "Chats {count} eliminados",
+      "filesKept": "El chat no se eliminó porque algunos archivos no se pudieron mover. Si volver a intentarlo no sirve, elija otra carpeta u otra opción.",
+      "filesNotMoved": "No movidos: {files}.",
+      "filesCopiedKept": "Copiados, pero el original permanece: {files}.",
       "deleteFailed": "No se pudieron eliminar algunos chats",
       "sharedSuccess": "Chat compartido exitosamente",
       "showFallbackChip": "Mostrar insignia de reserva"
@@ -815,6 +818,8 @@
     "confirmDeleteVoice": "¿Eliminar la voz \"{name}\"?",
     "languageVoicesActive": "Voces específicas del idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Eliminar perfil de voz",
+    "voiceNotOffered": "Esa voz no está disponible para usted, así que se usa la voz predeterminada.",
+    "speechNotPermitted": "Su cuenta no tiene permiso para usar la voz.",
     "tapToEnableAudio": "Toca en cualquier lugar para habilitar la reproducción de audio",
     "speech": {
       "url": "un enlace",

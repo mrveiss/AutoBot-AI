@@ -123,7 +123,7 @@ class TestExecuteKbSearch:
 
         mock_kb.search.assert_awaited_once_with(
             query="what is autobot",
-            top_k=5,
+            top_k=10,
             filters={
                 "$and": [
                     {"collection": {"$ne": "research"}},

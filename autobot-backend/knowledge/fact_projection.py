@@ -19,9 +19,10 @@ could not distinguish from an empty one:
   makes the Redis copy disposable rather than a second original.
 
 ``knowledge.fact_store`` is imported inside each method, never at module
-scope: it pulls SQLAlchemy, which the startup-import smoke environment does
-not install, so a module-level import would break every importer of this
-file rather than only the paths that actually touch the durable store.
+scope: it brings the database models and the session factory with it, and
+importing this file must not load the database layer for the many callers that
+only use the Redis copy. No environment lacks SQLAlchemy; that was the reason
+once (#15723).
 
 Split out of ``facts.py`` rather than added to it: that module is a
 grandfathered large file whose exemption freezes the size it was granted for
@@ -44,7 +45,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import take_fact_hash
 from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
-from knowledge.ingestion_visibility import is_unowned
+from knowledge.ingestion_visibility import BACKFILL_OUTCOMES, is_unowned, provenance_label
 from knowledge.ownership import VisibilityLevel
 from knowledge.ownership_index import ownership_changed
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
@@ -556,32 +557,28 @@ class FactProjectionMixin:
                 if outcome != "failed":
                     decided.append(fact["fact_id"])
             await fact_store.clear_backfill_candidates(decided)
-        report = {"status": "success", "found": found, **{o: dict(tally[o]) for o in _BACKFILL_OUTCOMES}}
+        report = {"status": "success", "found": found, **{o: dict(tally[o]) for o in BACKFILL_OUTCOMES}}
         (logger.warning if tally["updated"] or tally["failed"] else logger.info)(
             "Visibility backfill (#16693): %s", report
         )
         return report
 
     async def _backfill_one_document(self, fact_id: str, row_metadata: Dict[str, Any]) -> tuple[str, str]:
-        """Backfill one candidate. Returns ``(outcome, label)``; see :data:`_BACKFILL_OUTCOMES`."""
+        """Backfill one candidate. Returns ``(outcome, label)``; see :data:`BACKFILL_OUTCOMES`."""
         from knowledge.ingestion_visibility import BACKFILL_MARK, system_backfill_class
 
         kind = system_backfill_class(row_metadata)
         if kind is None:
-            return "kept_private", _provenance_label(row_metadata)
+            return "kept_private", provenance_label(row_metadata)
         # update_fact merges onto the copy it reads, not onto this row, so the copy is
         # checked too: drift between them must never make an owned or scoped fact SYSTEM.
         current = await self._read_fact_for_write(fact_id)
         if current is None or system_backfill_class(current[1]) != kind:
             return "skipped", kind
         result = await self.update_fact(fact_id, metadata=dict(BACKFILL_MARK))
+        if result.get("search_stale"):
+            logger.warning("Fact %s needs a metadata resync: backfill saved, vector rows not written", fact_id)
         return ("updated" if result.get("status") == "success" else "failed"), kind
-
-
-#: What the backfill did with a candidate. ``updated`` and ``failed`` count by ingestion
-#: class. ``kept_private`` counts by ``source_type/category``, as the owner asked on #16693.
-#: ``skipped`` is a fact that vanished, or whose Redis copy no longer qualifies.
-_BACKFILL_OUTCOMES = ("updated", "failed", "skipped", "kept_private")
 
 
 def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
@@ -591,6 +588,13 @@ def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
     return all(existing.get(key) == new.get(key) for key in ("owner_id", "visibility", "organization_id"))
 
 
-def _provenance_label(metadata: Dict[str, Any]) -> str:
-    """``source_type/category`` for the backfill report."""
-    return f"{metadata.get('source_type') or '-'}/{metadata.get('category') or '-'}"
+async def project_again_if_stored(kb: Any, fact_id: str) -> bool:
+    """Project the row of *fact_id* again, under its lock, and queue it to be embedded; ``False`` without a row."""
+    from background_vectorization import PENDING_SET_KEY
+    from knowledge import fact_store
+
+    async def _project_stored_row(content: str, metadata: Dict[str, Any]) -> None:
+        await kb._project_fact_to_redis(fact_id, content, metadata)
+        await asyncio.to_thread(kb.redis_client.sadd, PENDING_SET_KEY, fact_id)
+
+    return await fact_store.while_stored(fact_id, _project_stored_row)

@@ -33,7 +33,7 @@ from media.document.extraction import (
     extract_plain_text,
     render_pages,
 )
-from media.document.provenance import strip_page_markers
+from media.document.ingest_text import strip_page_markers
 
 _BACKEND_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _REQUIREMENTS = _BACKEND_ROOT / "requirements.txt"

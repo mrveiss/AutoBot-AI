@@ -13,10 +13,11 @@ import asyncio
 import base64
 import os
 import tempfile
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from llm_shared.torch_loader import LazyAttr, modules_available
+from media.audio.container import identify_bytes, video_only_suffix
 from media.core.pipeline import BasePipeline
 from media.core.types import MediaInput, MediaType, ProcessingResult
 
@@ -26,18 +27,15 @@ _CV2_AVAILABLE = modules_available("cv2")
 
 logger = get_logger(__name__)
 
-# Magic bytes for common video formats
-_VIDEO_MAGIC: List[Tuple[bytes, str]] = [
-    (b"\x00\x00\x00\x18ftyp", "mp4"),
-    (b"\x00\x00\x00\x1cftyp", "mp4"),
-    (b"\x00\x00\x00 ftyp", "mp4"),
-    (b"ftyp", "mp4"),  # at offset 4 — checked separately
-    (b"\x1aE\xdf\xa3", "mkv"),
-    (b"RIFF", "avi"),
-    (b"OggS", "ogv"),
-    (b"\x1fG\xef\xff", "ts"),
-    (b"\x47", "ts"),  # MPEG-TS sync byte
-]
+#: What the video pipeline calls a container that ``media.audio.container`` names (#17993: one table).
+_VIDEO_FORMATS = {
+    ".m4a": "mp4",
+    ".mov": "mp4",
+    ".webm": "mkv",
+    ".avi": "avi",
+    ".ogg": "ogv",
+    ".ts": "ts",
+}
 
 _MIME_TO_FORMAT: Dict[str, str] = {
     "video/mp4": "mp4",
@@ -106,30 +104,16 @@ class VideoPipeline(BasePipeline):
             return self._format_only_result(fmt, raw_bytes, mime, media_input.metadata)
 
     # ------------------------------------------------------------------
-    # Input decoding helpers
+    # Format helpers
     # ------------------------------------------------------------------
-
-    def _decode_input(self, data: Any) -> bytes:
-        """Normalize input data to raw bytes."""
-        if isinstance(data, bytes):
-            return data
-        if isinstance(data, str):
-            try:
-                return base64.b64decode(data)
-            except Exception:
-                with open(data, "rb") as fh:
-                    return fh.read()
-        raise ValueError(f"Unsupported video data type: {type(data)}")
 
     def _detect_format(self, raw_bytes: bytes, mime: str) -> str:
         """Detect video format from magic bytes or MIME type."""
-        # Check magic bytes at offset 0
-        for magic, fmt in _VIDEO_MAGIC:
-            if raw_bytes[: len(magic)] == magic:
-                return fmt
-        # MP4/MOV stores 'ftyp' at offset 4
-        if len(raw_bytes) >= 8 and raw_bytes[4:8] == b"ftyp":
-            return "mp4"
+        found = identify_bytes(raw_bytes)
+        if found is None:  # a known container that is no video, a WAV included, gets no second guess
+            found = video_only_suffix(raw_bytes)
+        if found:
+            return _VIDEO_FORMATS.get(found, "unknown")
         # Fall back to MIME type
         if mime in _MIME_TO_FORMAT:
             return _MIME_TO_FORMAT[mime]

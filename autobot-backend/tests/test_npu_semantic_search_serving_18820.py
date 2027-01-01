@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import knowledge.serving as serving
 from knowledge.index_embedding_space import CODE_INDEX
+from knowledge.search_filters import SYSTEM_SCOPE
 from npu_semantic_search import NPUSemanticSearch
 
 PAST = "2000-01-01T00:00:00+00:00"
@@ -109,23 +110,24 @@ def test_cross_modal_text_leg_drops_rejected_and_expired_keeps_valid(monkeypatch
 def _cached_engine(results: list) -> NPUSemanticSearch:
     obj = _engine()
     obj.search_results_cache, obj.cache_ttl_seconds, obj.cache_max_size = {}, 300, 10
-    obj._cache_result("k", (results, SimpleNamespace(cache_hit=False)))
+    obj._cache_result("k", (results, obj._create_empty_metrics()))
     return obj
 
 
 def test_a_cached_fact_that_expires_within_the_cache_ttl_is_not_served_on_the_next_hit(monkeypatch):
     """Store-time filtering is not enough: validity depends on when the cache is READ (#18820)."""
     soon = datetime.now(tz=timezone.utc) + timedelta(seconds=60)
-    meta = {"verification_status": "verified", "valid_to": soon.isoformat()}
+    meta = {"verification_status": "verified", "valid_to": soon.isoformat(), "visibility": "public"}
     fact = SimpleNamespace(content="f", metadata=meta, score=0.5, doc_id="f")
+    monkeypatch.setattr("npu_search_scope.trusted_acl_epoch", AsyncMock(return_value="e1"))
     obj = _cached_engine([fact])
     assert [r.doc_id for r in obj._get_cached_result("k")[0]] == ["f"]  # control: valid when cached
     monkeypatch.setattr(serving, "_as_of_instant", lambda _as_of: soon + timedelta(seconds=1))
     assert time.time() - obj.search_results_cache["k"][1] < obj.cache_ttl_seconds  # still a cache hit
     assert obj._get_cached_result("k")[0] == []
     obj._generate_cache_key = lambda *_a: "k"
-    assert asyncio.run(obj.search("q"))[0] == []
-    assert asyncio.run(obj.batch_search(["q"]))[0][0] == []
+    assert asyncio.run(obj.search("q", principal=SYSTEM_SCOPE))[0] == []
+    assert asyncio.run(obj.batch_search(["q"], principal=SYSTEM_SCOPE))[0][0] == []
 
 
 def test_the_code_search_filter_refuses_a_missing_source_instead_of_dropping_it():
@@ -218,7 +220,7 @@ def test_vector_search_path_runs_one_bounded_cpu_cycle_not_two(monkeypatch):
     obj.knowledge_base.vector_store = obj.knowledge_base.vector_index = None
     obj.search_results_cache, obj.cache_ttl_seconds = {}, 60
     monkeypatch.setattr(obj, "_hybrid_populated", lambda: False)
-    results, metrics = asyncio.run(obj.search("q", 5))
+    results, metrics = asyncio.run(obj.search_store("q", 5))
     assert results == [] and "CPU fallback failed" in metrics.error
     assert search.await_count == npu_cpu_fallback.CPU_FALLBACK_ATTEMPTS
 
@@ -233,7 +235,7 @@ def test_a_non_retryable_failure_after_retries_does_not_start_a_second_cpu_cycle
     obj.knowledge_base.vector_store = obj.knowledge_base.vector_index = None
     obj.search_results_cache, obj.cache_ttl_seconds = {}, 60
     monkeypatch.setattr(obj, "_hybrid_populated", lambda: False)
-    results, metrics = asyncio.run(obj.search("q", 5))
+    results, metrics = asyncio.run(obj.search_store("q", 5))
     assert results == [] and "CPU fallback failed" in metrics.error and "bad" in metrics.error
     assert search.await_count == 3
 

@@ -24,7 +24,9 @@ WHAT A CALLER IS
   its path (``autobot-backend/a/b.py``, ``a/b.py``);
 * a package's own ``connection_points.json`` (#23842) that names a member of the module (``"point": "a.b:attr"``),
   when the module lies inside that package and production Python names the point. A declaration of a point nobody
-  asks for, or of another package's module, connects nothing: the loader refuses the second as well.
+  asks for, or of another package's module, connects nothing: the loader refuses the second as well;
+* an Ansible role, for a module in its ``files/``: a task of the role names the file (it copies it to a node) and
+  a ``.py.j2`` template of the same role imports it there by its bare name (#13766). Either one alone connects nothing.
 
 WHAT IS NOT CANDIDATE
 ---------------------
@@ -80,7 +82,9 @@ _LAUNCHER_SUFFIXES = (
 
 _FROM_RE = re.compile(r"from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+(.*)", re.DOTALL)
 _DOTTED_STR_RE = re.compile(r"""["']([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)["']""")
+_QUOTED_RE = re.compile(r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
 _TOKEN_RE = re.compile(r"[\w./\-]+")
+_ROLE_FILE_RE = re.compile(r"(.+/roles/[^/]+)/files/(\w+)\.py")
 
 
 def candidate_import_name(rel: str) -> str:
@@ -97,21 +101,30 @@ def _package_parts(rel: str) -> list[str]:
     return parts[1:] if parts and parts[0] in _NON_PACKAGE_ROOTS else parts
 
 
-def _statements(text: str):
-    """Import statements of *text*, one string each; a parenthesised list is joined across its lines.
+def _without_texts(line: str) -> str:
+    """*line* without its comment and with every quoted text empty: a ``#``, ``;`` or ``,`` in a text ends nothing."""
+    return _QUOTED_RE.sub("''", line).split("#", 1)[0].strip()
 
-    A trailing comment on any line of the list (``from a import (  # noqa``) is cut before joining, so
-    it never swallows the names after it when ``import_refs`` cuts the joined string at ``#``.
+
+def _statements(text: str):
+    """The statements of every line of *text* that begins with an import, one string each.
+
+    What follows on the line counts too (``import os; x = "#"; import a.b``, #21146). A parenthesised list is
+    joined across its lines, and what follows its bracket is read as well. A trailing comment on any line of the
+    list (``from a import (  # noqa``) is cut before joining, so it never swallows the names after it.
+
+    Limit: a line is read by itself, so a triple-quoted text that begins on such a line is not seen as one, and a
+    ``; import a.b`` inside it counts as an import.
     """
     lines = iter(text.split("\n"))
     for line in lines:
         stripped = line.lstrip()
         if not stripped.startswith(("from ", "import ")):
             continue
-        stripped = stripped.split("#", 1)[0].strip()
-        while "(" in stripped and ")" not in stripped:
-            stripped += " " + next(lines, ")").split("#", 1)[0].strip()
-        yield stripped
+        joined = _without_texts(stripped)
+        while "(" in (last := joined.rpartition(";")[2]) and ")" not in last:
+            joined += " " + _without_texts(next(lines, ")"))
+        yield from (statement.strip() for statement in joined.split(";"))
 
 
 def _is_script_dir(rel: str) -> bool:
@@ -232,6 +245,22 @@ def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
     return out
 
 
+def _deployed_beside_importer(tree: Tree, wanted: dict[str, str]) -> set[str]:
+    """Candidate names in a role's ``files/`` that a task of the role names and a template of the role imports."""
+    out = set()
+    for name, rel in wanted.items():
+        if not (found := _ROLE_FILE_RE.fullmatch(rel)):
+            continue
+        role, stem = found.groups()
+        tasks = tree.select(".yml", under=(f"{role}/tasks",))
+        templates = tree.select(".py.j2", under=(f"{role}/templates",))
+        if any(f"{stem}.py" in _TOKEN_RE.findall(tree.text(t)) for t in tasks) and any(
+            stem in import_refs(t, tree.text(t)) for t in templates
+        ):
+            out.add(name)
+    return out
+
+
 def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """Candidates no live production file reaches, sorted.
 
@@ -241,7 +270,8 @@ def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     """
     cands = candidates(tree) if cands is None else cands
     wanted = {candidate_import_name(rel): rel for rel in cands}
-    importers, launched = _importers(tree, wanted), _launched(tree, wanted) | _provided(tree, wanted)
+    importers = _importers(tree, wanted)
+    launched = _launched(tree, wanted) | _provided(tree, wanted) | _deployed_beside_importer(tree, wanted)
     dead = {name for name in wanted if name not in launched and not importers[name]}
     while True:
         dead_rels = {wanted[name] for name in dead}

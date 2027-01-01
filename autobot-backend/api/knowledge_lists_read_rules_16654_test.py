@@ -18,7 +18,8 @@ import pytest
 import pytest_asyncio
 
 from api import knowledge_collaboration as collab
-from knowledge import ownership
+from api import knowledge_readable_ids
+from knowledge import ownership, search_filters
 from knowledge.ownership import KnowledgeOwnership
 
 _ORG = "org-1"
@@ -140,7 +141,12 @@ async def test_a_group_list_decides_on_the_stored_record_not_on_the_index(knowle
     await knowledge.file_fact("g-group", "anna", "group", group_ids=["team-1"])
     await knowledge.file_fact("h-left", "anna", "group", group_ids=["team-1"])
     knowledge.write("h-left", json.dumps({"owner_id": "anna", "visibility": "private"}))  # its index entry stayed
-    with patch.object(collab, "extract_user_context_from_request", return_value=("ben", _ORG, ["team-1"])):
+    context, member = "request_user_context", ("ben", _ORG, ["team-1"])
+    with (
+        patch.object(collab, context, AsyncMock(return_value=member)),
+        patch.object(knowledge_readable_ids, context, AsyncMock(return_value=member)),
+        patch.object(search_filters, context, AsyncMock(return_value=member)),
+    ):
         answer = await collab.get_group_knowledge("team-1", MagicMock(), _BEN, _pages())
     assert (_ids(answer), answer["count"]) == (["g-group"], 1)
 
@@ -156,6 +162,37 @@ async def test_a_fact_whose_metadata_cannot_be_read_is_left_out_and_the_rest_is_
 async def test_an_index_entry_without_a_record_is_left_out(knowledge):
     del knowledge.store.hashes["fact:c-org"]
     assert _ids(await _organization(_BEN)) == ["b-private", "d-shared"]
+
+
+@pytest.mark.asyncio
+async def test_an_admins_total_counts_only_facts_that_have_a_record(knowledge):
+    del knowledge.store.hashes["fact:c-org"]
+    admin = {"user_id": "root", "org_id": _ORG, "role": "admin"}
+    answer = await _by_scope(admin)
+    assert (_ids(answer), answer["total"]) == (["a-private", "b-private", "d-shared", "e-system"], 4)
+    assert _ids(await _organization(admin, limit=2, offset=1)) == ["b-private", "d-shared"]
+
+
+@pytest.mark.asyncio
+async def test_a_page_of_one_scope_is_cut_after_both_filters(knowledge):
+    await knowledge.file_fact("f-org", "ben", "organization", organization_id=_ORG)
+    first = await _by_scope(_BEN, "organization", limit=1)
+    assert (_ids(first), first["count"], first["total"]) == (["c-org"], 1, 2)
+    assert _ids(await _by_scope(_BEN, "organization", limit=1, offset=1)) == ["f-org"]
+
+
+@pytest.mark.asyncio
+async def test_a_fact_made_private_after_the_list_was_built_is_not_returned(knowledge):
+    listed = knowledge.ownership_manager.filter_accessible_facts
+
+    async def then_made_private(*args):
+        fact_ids = await listed(*args)
+        knowledge.write("c-org", json.dumps({"owner_id": "anna", "visibility": "private"}))
+        return fact_ids
+
+    with patch.object(knowledge.ownership_manager, "filter_accessible_facts", then_made_private):
+        answer = await _organization(_BEN)
+    assert (_ids(answer), answer["count"]) == (["b-private", "d-shared"], 2)
 
 
 @pytest.mark.asyncio

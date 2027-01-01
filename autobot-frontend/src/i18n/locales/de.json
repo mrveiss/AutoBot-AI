@@ -181,6 +181,9 @@
       "deletedWithFactsRemoved": "{count}-Chats gelöscht und zugehörige Fakten entfernt",
       "deletedWithFactsPreserved": "Gelöschte {count}-Chats (Fakten bleiben in der Wissensdatenbank erhalten)",
       "deletedSuccess": "Gelöschte {count}-Chats",
+      "filesKept": "Der Chat wurde nicht gelöscht, weil einige Dateien nicht verschoben werden konnten. Wenn ein neuer Versuch nicht hilft, wählen Sie einen anderen Ordner oder eine andere Option.",
+      "filesNotMoved": "Nicht verschoben: {files}.",
+      "filesCopiedKept": "Kopiert, aber das Original ist geblieben: {files}.",
       "deleteFailed": "Einige Chats konnten nicht gelöscht werden",
       "sharedSuccess": "Chat erfolgreich geteilt",
       "showFallbackChip": "Fallback-Badge anzeigen"
@@ -801,6 +804,8 @@
     "confirmDeleteVoice": "Stimme „{name}“ löschen?",
     "languageVoicesActive": "{count} sprachspezifische(n) Stimme(n) konfiguriert",
     "confirmDeleteVoiceTitle": "Stimmprofil löschen",
+    "voiceNotOffered": "Diese Stimme steht Ihnen nicht zur Verfügung, daher wird die Standardstimme verwendet.",
+    "speechNotPermitted": "Ihr Konto darf die Sprachausgabe nicht verwenden.",
     "tapToEnableAudio": "Tippen Sie irgendwo, um die Audiowiedergabe zu aktivieren",
     "speech": {
       "url": "ein Link",
