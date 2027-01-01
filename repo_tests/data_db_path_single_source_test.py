@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""The location of autobot_data.db comes from SSOT config, not hand-built paths.
+"""Data store locations are declared once: autobot_data.db (#18060) and the ChromaDB folder (#18336).
 
 `config.data_db` (`AUTOBOT_DATA_DB`) is the one place the shared SQLite store's
 location is declared. `nl_database_service.py` and `conversation_file_manager.py`
@@ -11,11 +11,15 @@ deployment that moved the store would have left it reading a stale location.
 A path reassembled from literals is a second declaration of one fact -- the same
 shape as a package version restated in a second manifest. This guard keeps the
 count at one.
+
+The ChromaDB folder has one resolver, `autobot_shared/runtime_data_paths.py`; no other Python module builds
+`data/chromadb` itself. Shell, YAML and ansible files are not read here.
 """
 
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 from repo_tests._paths import repo_root
@@ -23,7 +27,7 @@ from repo_tests._reach import declare
 
 from tools.lint import _parse_cache as parse_cache
 
-_ROOTS = ("autobot-backend", "autobot_shared")
+_ROOTS = ("autobot-backend", "autobot-infrastructure", "autobot_shared")
 
 #: The filename, for the cheap pre-filter only. The real decision is made by
 #: `_path_literals`, because a regex cannot tell a path from prose that happens
@@ -90,13 +94,14 @@ def _all_python(root: Path) -> int:
 #:
 #: 0.50 against a 0.584 reading: the band below is the share of production code
 #: that could become test code before the sweep is meaningfully narrower.
+#: 2027-01-01, with autobot-infrastructure added for the ChromaDB folder (#18336): 4,412 of 8,249, 53.5%.
 PRODUCTION_PY = declare(
     "data-db-path-production-python",
     discover=_discover,
     reference=_all_python,
     min_fraction=0.50,
     roots=_ROOTS,
-    what="production Python files scanned for a hand-built autobot_data.db path (#18060)",
+    what="production Python files scanned for a hand-built data store path (#18060, #18336)",
 )
 
 
@@ -165,3 +170,68 @@ def test_the_matcher_discriminates():
     # The exemption is not earned by naming the key in prose.
     assert not _reads_the_ssot_key("# TODO: switch to config.data_db one day")
     assert not _reads_the_ssot_key('"""Docstring mentioning AUTOBOT_DATA_DB."""')
+
+
+_CHROMA_RESOLVER = "autobot_shared/runtime_data_paths.py"
+#: Files allowed to spell it: held by another open branch (the entry goes when that lands), or a test's sample.
+_CHROMA_ALLOWED = {
+    "autobot-backend/code_intelligence/cross_language_patterns/detector.py": "#24570",
+    "autobot-backend/config/defaults.py": "#24564",
+    "autobot-backend/services/config_service.py": "#24564",
+    "autobot-backend/utils/async_chromadb_client.py": "#24364",
+    "autobot-backend/services/knowledge/test_doc_indexer_populated_20886.py": "a test, named test_*",
+}
+_CHROMA_SPELLING = re.compile(r"(^|/)data/chromadb(/|$)")
+_PATH_BUILDERS = {"join", "joinpath", "Path", "get_data_path"}
+
+
+def _is_chromadb(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value == "chromadb"
+
+
+def _chromadb_constructions(text: str) -> list[int]:
+    """Lines that build the ChromaDB folder: the spelled path, `x / "chromadb"`, or a path call taking it."""
+    try:
+        tree = parse_cache.parse(text)
+    except SyntaxError:
+        return []
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            value = node.value
+            built = bool(_CHROMA_SPELLING.search(value)) and not any(c.isspace() for c in value)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            built = _is_chromadb(node.right)
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+            built = name in _PATH_BUILDERS and any(map(_is_chromadb, node.args))
+        else:
+            continue
+        if built:
+            found.append(node.lineno)
+    return sorted(found)
+
+
+def test_only_the_resolver_builds_the_chromadb_path():
+    offenders = {}
+    for path, text in _production_sources():
+        if "chromadb" in text and (lines := _chromadb_constructions(text)):
+            offenders[path.relative_to(repo_root()).as_posix()] = lines
+    assert _CHROMA_RESOLVER in offenders, "the matcher no longer sees the resolver itself"
+    assert set(offenders) - {_CHROMA_RESOLVER} == set(_CHROMA_ALLOWED), (
+        "build the ChromaDB folder with autobot_shared.runtime_data_paths (chromadb_store_dir); "
+        f"drop an allowed entry that no longer builds it. Found: {offenders}"
+    )
+
+
+def test_the_chromadb_matcher_discriminates():
+    assert _chromadb_constructions('p = Path("data/chromadb")')
+    assert _chromadb_constructions('p = root / "data" / "chromadb"')
+    assert _chromadb_constructions('p = os.path.join(base, "data", "chromadb")')
+    assert _chromadb_constructions('p = get_data_path("chromadb")')
+    assert _chromadb_constructions('f = "data/chromadb/chroma.sqlite3"')
+    assert not _chromadb_constructions("p = chromadb_store_dir()")
+    assert not _chromadb_constructions('register_loader("chromadb")')
+    assert not _chromadb_constructions('x = {"source": "chromadb"}')
+    assert not _chromadb_constructions('log("could not open data/chromadb today")')
+    assert not _chromadb_constructions('p = Path("data/chromadb_kb")')

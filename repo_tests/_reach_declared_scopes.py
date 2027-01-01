@@ -462,7 +462,7 @@ _HERE_DECLARED_SCOPES = {
     "one-claim-model-scan": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "one-compare-and-delete-script": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "direct-secrets-service-callers": ("autobot-backend", "autobot_shared"),
-    "data-db-path-production-python": ("autobot-backend", "autobot_shared"),
+    "data-db-path-production-python": ("autobot-backend", "autobot-infrastructure", "autobot_shared"),
     "jekyll-processed-docs": ("docs",),
     "kb-populate-doc-patterns": ("autobot-infrastructure",),
     "frontend-url-served-by-scan": (

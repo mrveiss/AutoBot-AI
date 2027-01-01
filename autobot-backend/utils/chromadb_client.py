@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.runtime_data_paths import chromadb_store_dir
 from autobot_shared.ssot_config import config as _ssot_config
 
 # Re-export async utilities for convenient imports
@@ -162,7 +163,7 @@ def get_chromadb_client(
             return client
 
         # Fallback: local PersistentClient (shared with the async client, #18789)
-        client = _open_local_client(cache_key, Path(db_path or "data/chromadb"), allow_reset, anonymized_telemetry)
+        client = _open_local_client(cache_key, chromadb_store_dir(db_path), allow_reset, anonymized_telemetry)
         return client
 
     except Exception as e:
@@ -172,7 +173,7 @@ def get_chromadb_client(
 
 def chromadb_endpoint(db_path: str | None = None) -> str:
     """The store ``get_chromadb_client`` opens: the server URL when a host is set, else the local path (#20886)."""
-    return f"http://{_CHROMADB_HOST}:{_CHROMADB_PORT}" if _CHROMADB_HOST else (db_path or "data/chromadb")
+    return f"http://{_CHROMADB_HOST}:{_CHROMADB_PORT}" if _CHROMADB_HOST else str(chromadb_store_dir(db_path))
 
 
 def get_all_paginated(

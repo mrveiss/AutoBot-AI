@@ -49,10 +49,14 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
 
 from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
+from autobot_shared.runtime_data_paths import (  # noqa: E402
+    DEFAULT_CHROMADB_SPELLING,
+    chromadb_migration_store_dir,
+)
 
 _SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"  # config/ and data/ are read from here, as before
 
-from knowledge_factory import get_knowledge_base_async
+from knowledge_factory import get_knowledge_base_async  # noqa: E402
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -78,7 +82,7 @@ class RedisToChromaDBMigration:
             config = yaml.safe_load(f)
 
         chromadb_config = config.get("memory", {}).get("chromadb", {})
-        chromadb_path = chromadb_config.get("path", "data/chromadb")
+        chromadb_path = chromadb_config.get("path", DEFAULT_CHROMADB_SPELLING)
         self.collection_name = chromadb_config.get("collection_name", "autobot_memory")
 
         # Redis source
@@ -87,7 +91,10 @@ class RedisToChromaDBMigration:
         # ChromaDB target
         self.chroma_client = None
         self.chroma_collection = None
-        self.chroma_db_path = _SHARED_DIR / chromadb_path
+        if Path(chromadb_path) == Path(DEFAULT_CHROMADB_SPELLING):
+            self.chroma_db_path = chromadb_migration_store_dir()
+        else:
+            self.chroma_db_path = _SHARED_DIR / chromadb_path
 
         # Migration state
         self.migration_log = []

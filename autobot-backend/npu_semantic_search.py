@@ -13,7 +13,6 @@ import os
 import time
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import aiohttp
@@ -32,6 +31,7 @@ from autobot_shared.embedding_model import (
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.runtime_data_paths import chromadb_store_dir
 from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from config import config_manager as cfg
@@ -225,7 +225,7 @@ class NPUSemanticSearch(ReaderScopedSearchMixin):
 
         # ChromaDB multi-modal collections
         self.chroma_client = None
-        self.chroma_db_path = Path("data/chromadb")
+        self.chroma_db_path = chromadb_store_dir()
         self.collections = {}
         self.collection_names = {
             "text": "autobot_text_embeddings",

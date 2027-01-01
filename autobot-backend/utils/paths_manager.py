@@ -10,6 +10,7 @@ Ensures all log/data writes use consistent, configurable paths.
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.runtime_data_paths import chromadb_store_dir
 from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.ssot_config import config as ssot_config
 from config import config_manager
@@ -252,22 +253,11 @@ class PathsManager:
 
     @staticmethod
     def get_chromadb_path() -> Path:
-        """Get ChromaDB path from memory configuration"""
-        try:
-            # Get from memory.chromadb configuration
-            memory_config = config_manager.get("memory", {})
-            chromadb_config = memory_config.get("chromadb", {})
-            chromadb_path = chromadb_config.get("path")
-
-            if chromadb_path:
-                return Path(require_path_string(chromadb_path, context="memory.chromadb.path"))
-
-            # Fall back to paths configuration
-            return PathsManager.get_data_path("chromadb")
-        except Exception as e:
-            logger.error("Error getting ChromaDB path: %s", str(e))
-            # #14113: absolute, not CWD-relative.
-            return ssot_config.path.data_path / "chromadb"
+        """The local ChromaDB store for ``memory.chromadb.path``, by the one resolver (#18336)."""
+        configured = config_manager.get("memory", {}).get("chromadb", {}).get("path")
+        if configured:
+            configured = require_path_string(configured, context="memory.chromadb.path")
+        return chromadb_store_dir(configured)
 
 
 # Convenience functions for common paths

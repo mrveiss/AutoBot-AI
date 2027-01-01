@@ -146,7 +146,7 @@ class SecurityFindingsIndex:
             return
         from knowledge.backends import get_async_default_client
 
-        client = await get_async_default_client(db_path="data/chromadb")
+        client = await get_async_default_client()
         self._collection = await client.get_or_create_collection(
             name=self.COLLECTION_NAME,
             metadata={"description": "Security assessment findings"},

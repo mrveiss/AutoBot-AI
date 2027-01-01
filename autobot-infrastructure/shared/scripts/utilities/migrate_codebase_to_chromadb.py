@@ -24,8 +24,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.paths import project_root  # noqa: E402
 from autobot_shared.redis_client import require_redis_client  # noqa: E402
+from autobot_shared.runtime_data_paths import chromadb_migration_store_dir  # noqa: E402
 from autobot_shared.source_id import require_source_id  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -70,7 +70,7 @@ class CodebaseChromaDBMigration:
     def connect_chromadb(self):
         """Connect to ChromaDB and create/get autobot_code collection"""
         # Resolved outside the try: an undeterminable root propagates instead of reading as a failed connection.
-        chroma_path = project_root() / "autobot-infrastructure" / "shared" / "data" / "chromadb"
+        chroma_path = chromadb_migration_store_dir()
         try:
             chroma_path.mkdir(parents=True, exist_ok=True)
 

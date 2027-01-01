@@ -16,14 +16,14 @@ and the document index are opened at the default store by their own code.
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Any, Iterable
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.runtime_data_paths import DEFAULT_CHROMADB_SPELLING, chromadb_store_dir
 
 logger = get_logger(__name__)
 
-DEFAULT_PATH = "data/chromadb"
+DEFAULT_PATH = DEFAULT_CHROMADB_SPELLING  # "no override": chromadb_store_dir says which folder (#18336)
 DEFAULT_COLLECTION = "autobot_memory"
 
 
@@ -82,12 +82,12 @@ def is_default_store(path: str) -> bool:
 
     if chromadb_endpoint(path) == chromadb_endpoint(DEFAULT_PATH):
         return True  # the same path, or a server, which ignores the path
-    return Path(path).resolve() == Path(DEFAULT_PATH).resolve()
+    return chromadb_store_dir(path).resolve() == chromadb_store_dir(DEFAULT_PATH).resolve()
 
 
 def holds_store(path: str) -> bool:
     """Whether a local store exists at *path*; asking never creates one."""
-    return (Path(path) / "chroma.sqlite3").is_file()
+    return (chromadb_store_dir(path) / "chroma.sqlite3").is_file()
 
 
 def is_another_store(path: str) -> bool:

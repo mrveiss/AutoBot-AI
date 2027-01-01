@@ -8,7 +8,15 @@ Analyze ChromaDB data contents to determine where the 13,383 vectors actually ar
 """
 
 import sqlite3
+import sys
 from pathlib import Path
+
+# Runs from any directory with no PYTHONPATH: put the repository root on the path for `autobot_shared`.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from autobot_shared.runtime_data_paths import chromadb_store_dir  # noqa: E402
 
 
 def analyze_chromadb(db_path):
@@ -99,7 +107,7 @@ def main():
 
     # Analyze both ChromaDB instances
     chromadb_paths = [
-        Path("data/chromadb/chroma.sqlite3"),
+        chromadb_store_dir() / "chroma.sqlite3",
         Path("data/chromadb_kb/chroma.sqlite3"),
     ]
 

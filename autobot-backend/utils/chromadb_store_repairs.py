@@ -360,9 +360,9 @@ def _infer_hnsw_dimensionality(segment_dir: Path) -> int:
 # only its OWN read, performed solely to patch legacy metadata shapes before
 # ChromaDB's loader runs (#1390).
 #
-# Trust boundary: the default persist directory is the RELATIVE path
-# "data/chromadb", so where the file lies depends on the directory the backend is
-# started in. The filesystem MCP bridge excludes the data roots
+# Trust boundary: where the file lies is decided by chromadb_store_dir (#18336):
+# the project root's store, or the start directory's data/chromadb while that one
+# holds a store. The filesystem MCP bridge excludes the data roots
 # (api/filesystem_mcp.py _EXCLUDED_DIR_PATHS, #14081/#14124); it covers this file
 # only while the start directory puts it under one of them (#14438, #18308). Do
 # not count on that exclusion. The only known writers are ChromaDB's own segment

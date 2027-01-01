@@ -28,6 +28,7 @@ from autobot_shared.redis_client import (  # noqa: E402
     require_redis_client,
     survey_databases,
 )
+from autobot_shared.runtime_data_paths import chromadb_store_dir  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +171,7 @@ def test_chromadb():
     """Test ChromaDB files (Issue #315: refactored)."""
     logger.info("\n=== CHROMADB TEST ===")
 
-    chromadb_dirs = ["data/chromadb", "data/chromadb_kb"]
+    chromadb_dirs = [str(chromadb_store_dir()), "data/chromadb_kb"]
 
     for chroma_dir in chromadb_dirs:
         path = Path(chroma_dir)
