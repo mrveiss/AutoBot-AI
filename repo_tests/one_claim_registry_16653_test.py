@@ -151,6 +151,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#18417 — a dedup name index, not a work claim: SETNX adopts a pre-index entity so a name maps to one entity.",
     ),
+    "autobot-backend/services/knowledge/sync_queue.py": (
+        1,
+        "#24245 -- the 'index it once more' note of a document, not a claim: a late write sets it with `nx` so it "
+        "never replaces the note of an edit. No holder, no expiry, nobody is refused anything.",
+    ),
     "autobot-backend/events/channel_stream.py": (
         1,
         "#14815 — a watermark, not a lock: SETNX keeps the LOWEST broken event id for a channel.",

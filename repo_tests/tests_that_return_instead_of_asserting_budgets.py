@@ -137,9 +137,13 @@ _KNOWN_OFFENDERS = {
     # rule above, since a test with a LIVE assertion is no longer counted.
     # 86 -> 75 with #15189 (continued): config_consolidation_p2_test.py's ten
     # swallowing sections are now ten real tests; all 11 counted returns gone.
-    # 75 -> 73 with #24445: utils/monitoring_alerts_test.py's test_api_integration is gone
+    # 75 -> 71 with #13181: four tests that returned a value and asserted nothing
+    # now assert. test_fact_type_classification and test_fact_filtering in
+    # agents/atomic_facts_extraction_test.py; test_knowledge_base_optimization and
+    # test_chunker_optimization_status in knowledge/kb_optimization_test.py.
+    # 71 -> 69 with #24445: utils/monitoring_alerts_test.py's test_api_integration is gone
     # (it asked a removed route), and its two counted returns with it.
-    "autobot-backend": (73, 18000),
+    "autobot-backend": (69, 18000),
     # 121 -> 118 with #15255: three more swallowing drivers in
     # shared/scripts/test_configuration.py lost their `except Exception:
     # return False` wrappers, so their assertions propagate and stop being

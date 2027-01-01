@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import BaseChart from './BaseChart.vue'
 import type { ApexOptions } from 'apexcharts'
 import { getCssVar } from '@/composables/useCssVars'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -124,7 +125,7 @@ function getColorForTypes(types: string[]): string[] {
 
   return types.map((type) => {
     const key = type.toLowerCase().replace(/[^a-z_]/g, '_')
-    return typeColors[key] || typeColors.other
+    return ownValue(typeColors, key, typeColors.other)
   })
 }
 </script>

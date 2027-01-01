@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from autobot_shared.log_url import url_without_query
 from autobot_shared.logging_manager import get_logger
+from knowledge.source_file import WEB_ENTRY_PREFIX
 
 logger = get_logger(__name__)
 
@@ -172,7 +173,7 @@ def _url_to_rel_path(url: str) -> str:
     parsed = urlparse(url)
     host = parsed.netloc or "unknown"
     path = (parsed.path or "").strip("/") or "index"
-    return f"web/{host}/{path}"
+    return f"{WEB_ENTRY_PREFIX}{host}/{path}"
 
 
 def _prepend_title(markdown: str, title: str) -> str:

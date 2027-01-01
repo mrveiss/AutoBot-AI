@@ -42,8 +42,8 @@ _UNMIGRATED = {
     "autobot-backend/conftest.py": "ancestor of every backend test, 65 sys.modules keys; its agent_loop planting is "
     "load-bearing for other conftests (#13551), so it is its own slice (#13596)",
     "autobot-backend/llc/tests/conftest.py": "ref-counted per-collector/per-test install and restore over MagicMock "
-    "stubs with catch-all __getattr__; a different lifecycle from StubSet.fixture, with the _restore() defect "
-    "tracked on #13386",
+    "stubs with catch-all __getattr__; a different lifecycle from StubSet.fixture (#13596). It imports the real "
+    "knowledge package before stubbing, so its restore rebinds the children (#13386)",
     "autobot-backend/services/knowledge/conftest.py": "snapshots the pre-stub state and restores it per module "
     "(#13386); it restores what the test modules install, it does not install stubs itself",
     "autobot-slm-backend/conftest.py": "slm root conftest, a separate interpreter tree (#13084); own slice (#13596)",

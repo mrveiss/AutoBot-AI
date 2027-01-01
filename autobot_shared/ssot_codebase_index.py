@@ -38,9 +38,11 @@ class CodebaseIndexSettings(BaseSettings):
     # #18057: the indexing subprocess watchdog. Strings, not ints: pydantic refuses an
     # unparseable int when the config loads, and a bad value here must clamp and log in
     # ``indexing_executor`` rather than stop the backend starting.
-    indexing_hard_timeout: str = Field(default="1800", alias="AUTOBOT_INDEXING_HARD_TIMEOUT")
+    indexing_hard_timeout: str = Field(default="86400", alias="AUTOBOT_INDEXING_HARD_TIMEOUT")
     indexing_progress_timeout: str = Field(default="300", alias="AUTOBOT_INDEXING_PROGRESS_TIMEOUT")
     indexing_watchdog_interval: str = Field(default="30", alias="AUTOBOT_INDEXING_WATCHDOG_INTERVAL")
+    # #18055: the slowest vector-store write speed, in items per second, that one write is sized for.
+    indexing_min_write_rate: str = Field(default="5", alias="AUTOBOT_INDEXING_MIN_WRITE_RATE")
 
     # #20683: pydantic refuses an unparseable int when the config loads, which would stop the
     # backend starting before the readers' own fallbacks ran. Fall back to the default and log.

@@ -17,9 +17,15 @@ from api.source_scope import require_source_id
 from autobot_shared.logging_manager import get_logger
 from utils.file_categorization import FILE_CATEGORY_CODE
 
-from .chromadb_storage import CHROMADB_BATCH_SIZE, is_stale_collection_error
+from .chromadb_storage import (
+    CHROMADB_BATCH_SIZE,
+    CHROMADB_EMBEDDING_MODE,
+    _generate_batch_embeddings,
+    is_stale_collection_error,
+)
 from .index_fence import IndexLeaseLost, fenced_write
 from .storage import get_code_collection_async
+from .write_tally import record_write
 
 logger = get_logger(__name__)
 
@@ -70,7 +76,28 @@ def _prepare_problem_chunk(chunk: list, start_idx: int, source_id: str | None):
     return ids, documents, metadatas
 
 
-async def _upsert_problem_chunk(collection, ids: list, documents: list, metadatas: list) -> bool:
+async def _problem_vectors(documents: list) -> list | None:
+    """Vectors from the path functions and classes use (#24434); ``None`` leaves them to the store's client.
+
+    That path answers a failed batch with zero vectors (#23902). A chunk holding one, or short of a vector,
+    is not written with them: the client library computes the vectors instead, more slowly.
+    """
+    if CHROMADB_EMBEDDING_MODE != "precompute":
+        return None
+    try:
+        vectors = await _generate_batch_embeddings(documents)
+    except Exception as e:
+        logger.warning("No vectors computed for %d problems (#24434): %s", len(documents), e)
+        return None
+    if len(vectors) != len(documents) or not all(any(vector) for vector in vectors):
+        logger.warning("Missing or zero vectors for %d problems, not stored as such (#23902)", len(documents))
+        return None
+    return vectors
+
+
+async def _upsert_problem_chunk(
+    collection, ids: list, documents: list, metadatas: list, embeddings: list | None = None
+) -> bool:
     """Upsert one chunk, retrying once on a stale collection (#1712).
 
     Returns True when the chunk reached ChromaDB.  A chunk that fails is
@@ -79,7 +106,9 @@ async def _upsert_problem_chunk(collection, ids: list, documents: list, metadata
     whole run.
     """
     try:
-        await fenced_write(lambda: collection.upsert(ids=ids, documents=documents, metadatas=metadatas))
+        await fenced_write(
+            lambda: collection.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        )
         return True
     except IndexLeaseLost:
         raise
@@ -87,18 +116,22 @@ async def _upsert_problem_chunk(collection, ids: list, documents: list, metadata
         if not is_stale_collection_error(e):
             logger.error("Failed to batch store problems to ChromaDB (#1712): %s", e)
             return False
-        return await _retry_problem_chunk(e, ids, documents, metadatas)
+        return await _retry_problem_chunk(e, ids, documents, metadatas, embeddings)
 
 
-async def _retry_problem_chunk(stale_err: Exception, ids: list, documents: list, metadatas: list) -> bool:
+async def _retry_problem_chunk(
+    stale_err: Exception, ids: list, documents: list, metadatas: list, embeddings: list | None
+) -> bool:
     """Issue #1712: retry a chunk once on a freshly fetched collection (mirrors #1249); False when it cannot land."""
     logger.warning("Problems collection stale, recreating (#1712): %s", stale_err)
-    fresh = await get_code_collection_async()
+    fresh = await get_code_collection_async(metadatas[0].get("source_id"))
     if fresh is None:
         logger.error("Cannot retry — collection unavailable (#1712)")
         return False
     try:
-        await fenced_write(lambda: fresh.upsert(ids=ids, documents=documents, metadatas=metadatas))
+        await fenced_write(
+            lambda: fresh.upsert(ids=ids, documents=documents, metadatas=metadatas, embeddings=embeddings)
+        )
         logger.info("Retry stored %d problems after stale collection", len(ids))
         return True
     except IndexLeaseLost:
@@ -127,7 +160,8 @@ async def _store_problems_batch_to_chromadb(
     the watchdog needs.
 
     A single chunk that still exceeds the watchdog window is killed by design:
-    that is the hang detector working.  ``CHROMADB_BATCH_SIZE`` is the knob.
+    that is the hang detector working.  ``CHROMADB_BATCH_SIZE`` is already lowered
+    to fit that window at ``AUTOBOT_INDEXING_MIN_WRITE_RATE`` (``write_budget``).
 
     **Fail-closed on a bad source_id, deliberately.**  Document preparation now
     runs outside the per-chunk ``except``, so the ``ValueError`` that
@@ -146,7 +180,10 @@ async def _store_problems_batch_to_chromadb(
     for offset in range(0, total, CHROMADB_BATCH_SIZE):
         chunk = problems[offset : offset + CHROMADB_BATCH_SIZE]
         ids, documents, metadatas = _prepare_problem_chunk(chunk, start_idx + offset, source_id)
-        if await _upsert_problem_chunk(collection, ids, documents, metadatas):
+        vectors = await _problem_vectors(documents)
+        written = await _upsert_problem_chunk(collection, ids, documents, metadatas, vectors)
+        record_write(len(chunk), 0 if written else len(chunk))  # #24432
+        if written:
             stored += len(chunk)
         done = offset + len(chunk)
         if progress_callback:
