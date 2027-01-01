@@ -72,15 +72,18 @@ in_the_way() {
 
 # The database, or one of its sidecars, is at the target; a folder among them is never replaced.
 occupied() {
-    taken=1
+    taken=1 by=""
     for suffix in "" $sidecars; do
         exists "$1$suffix" || continue
         [ ! -d "$1$suffix" ] || folder=yes
+        by=${by:-$1$suffix}
         taken=0
     done
     return "$taken"
 }
 
+# The database goes first: after a stop part way no name is left that opens without its log, and the next run sets
+# the sidecars that stayed aside before it puts a database there.
 set_aside() {
     old=$1.before-migration-$stamp
     for suffix in "" $sidecars; do
@@ -120,12 +123,22 @@ place_group() {
     if occupied "$target"; then
         # Only the database itself replaces what is there: a sidecar alone would join the wrong one.
         if [ "$replace" != yes ] || [ "$folder" = yes ] || [ -n "$1" ] || is_env_file "$relative"; then
-            for suffix in "$@"; do echo "left as it was: $target$suffix"; done
+            for suffix in "$@"; do
+                if exists "$target$suffix"; then
+                    echo "left as it was: $target$suffix"
+                else
+                    echo "not moved, its group is occupied by $by: $relative$suffix"
+                fi
+            done
             return 0
         fi
         set_aside "$target"
     fi
-    for suffix in "$@"; do move_in "$from/$relative$suffix" "$target$suffix"; done
+    # The database last: after a stop part way it is not there without its log, and the next run leaves the group.
+    for suffix in "$@"; do
+        [ -z "$suffix" ] || move_in "$from/$relative$suffix" "$target$suffix"
+    done
+    [ -n "$1" ] || move_in "$from/$relative" "$target"
 }
 
 # One arrived file: a sidecar whose database also arrived is handled with that database.

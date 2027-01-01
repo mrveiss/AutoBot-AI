@@ -338,7 +338,9 @@ its owner can read it.
 
 - `deploy-full.yml` moves nothing of an old Docker setup unless `-e migrate_docker_data=true` is passed.
 - A database and its `-wal`, `-shm` and `-journal` files are one group: any of them at the target occupies all, and
-  they move or stay together.
+  they move or stay together. The database is moved last, so a stopped run never leaves it without its log. After a
+  stop while replacing, a sidecar may still stand under its own name while its database is already
+  `<name>.before-migration-<run>`: rename it to `<name>.before-migration-<run>-wal` (or `-shm`, `-journal`).
 - A name with a line break, and a file whose folder is taken by a file at the target, are named and left.
 - A file that is already at a target is left as it was and named. `-e migration_replace_target_files=true` replaces
   files in data, logs and models, keeping the old one as `<name>.before-migration-<run>`. Settings (`/etc/autobot`) and

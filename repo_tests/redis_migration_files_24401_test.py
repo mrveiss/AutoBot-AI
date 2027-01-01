@@ -16,7 +16,7 @@ import os
 
 import pytest
 from repo_tests._ansible_tasks import eval_when, load_tasks, named
-from repo_tests._redis_dump_harness import _ACCESS_BACKUP, _ANSIBLE, _MIGRATION, _SH, _run
+from repo_tests._redis_dump_harness import _ACCESS_BACKUP, _ANSIBLE, _MIGRATION, _SH, _program, _run
 
 pytestmark = pytest.mark.skipif(_SH is None, reason="sh is required")
 
@@ -115,6 +115,11 @@ def test_a_sidecar_without_its_database_occupies_the_group(tmp_path, arrived):
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert _read(tmp_path / "target") == {"x.db-wal": "live"}
+    if "x.db" in arrived:  # nothing is at the database's own name: the line says what occupies its group
+        assert f"its group is occupied by {tmp_path / 'target' / 'x.db-wal'}: x.db" in done.stdout
+        assert "left as it was: " not in done.stdout
+    else:
+        assert f"left as it was: {tmp_path / 'target' / 'x.db-wal'}" in done.stdout
 
 
 def test_a_replaced_database_takes_its_sidecars_with_it(tmp_path):
@@ -152,6 +157,32 @@ def test_a_database_and_its_sidecars_move_together_into_an_empty_target(tmp_path
     assert done.returncode == 0, done.stdout + done.stderr
     assert _read(tmp_path / "target") == files
     assert "moved 3 files" in done.stdout
+
+
+def _mv_that_fails_on(tmp_path, path) -> None:
+    """A stand-in ``mv``, first on the script's PATH, which stops the run at *path*."""
+    _program(tmp_path, "mv", f'[ "$1" != "{path}" ] || exit 1\ncommand -p mv "$@"')
+
+
+def test_a_stop_half_way_never_leaves_a_database_without_its_log(tmp_path):
+    _tree(tmp_path / "arrived", {"x.db": "old", "x.db-wal": "old wal"})
+    _mv_that_fails_on(tmp_path, tmp_path / "arrived" / "x.db")
+
+    done = _place(tmp_path)
+
+    assert done.returncode != 0
+    assert _read(tmp_path / "target") == {"x.db-wal": "old wal"}
+
+
+def test_a_stop_while_setting_aside_puts_no_new_database_beside_an_old_log(tmp_path):
+    _tree(tmp_path / "target", {"x.db": "live", "x.db-wal": "live wal"})
+    _tree(tmp_path / "arrived", {"x.db": "old"})
+    _mv_that_fails_on(tmp_path, tmp_path / "target" / "x.db-wal")
+
+    done = _place(tmp_path, replace="yes")
+
+    assert done.returncode != 0
+    assert _read(tmp_path / "target") == {"x.db.before-migration-run1": "live", "x.db-wal": "live wal"}
 
 
 def test_a_name_with_a_line_break_is_left_and_the_rest_is_moved(tmp_path):
