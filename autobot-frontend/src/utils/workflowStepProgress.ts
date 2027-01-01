@@ -8,9 +8,8 @@
  * The workflow-automation API serialises `current_step` as the 1-based step
  * being run (`current_step_index + 1`), so before the first step runs it is 1
  * and after the last step completes it is `total_steps + 1`. The display value
- * is that number as-is, clamped to the total; the legacy workflow endpoint
- * reports a 0-based index (and has no `started_at`), which callers declare
- * with `indexBase: 0`.
+ * is that number as-is, clamped to the total. Every workflow API answers in
+ * this base (#22457).
  * Screens must call this instead of adding or subtracting an offset.
  *
  * Only a successful completion is "done" (current === total, 100%). The executor's
@@ -47,17 +46,12 @@ function isSuccessfulCompletion(wf: WorkflowStepProgressInput): boolean {
   return Boolean(wf.completed_at) || wf.status === 'completed'
 }
 
-export function getWorkflowStepDisplay(
-  wf: WorkflowStepProgressInput,
-  options: { indexBase?: 0 | 1 } = {},
-): WorkflowStepDisplay {
+export function getWorkflowStepDisplay(wf: WorkflowStepProgressInput): WorkflowStepDisplay {
   const total = Number.isFinite(wf.total_steps) ? Math.max(0, wf.total_steps) : 0
   if (total === 0) return { current: 0, total, percent: 0 }
   if (isSuccessfulCompletion(wf)) return { current: total, total, percent: 100 }
-  const started = options.indexBase === 0 || Boolean(wf.started_at)
-  if (!started) return { current: 0, total, percent: 0 }
+  if (!wf.started_at) return { current: 0, total, percent: 0 }
   const step = Number.isFinite(wf.current_step) ? wf.current_step : 0
-  const oneBased = step + (options.indexBase === 0 ? 1 : 0)
-  const current = Math.min(Math.max(oneBased, 1), total)
+  const current = Math.min(Math.max(step, 1), total)
   return { current, total, percent: Math.floor(((current - 1) / total) * 100) }
 }

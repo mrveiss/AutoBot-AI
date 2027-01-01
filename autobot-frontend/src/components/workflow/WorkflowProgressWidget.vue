@@ -110,7 +110,7 @@ const { start: _startRefresh, stop: _stopRefresh } = usePollingJob(
 
 // Computed properties
 // workflow-automation reports `current_step` 1-based and bounded by total_steps.
-const display = computed(() => (activeWorkflow.value ? getWorkflowStepDisplay(activeWorkflow.value, { indexBase: 1 }) : null))
+const display = computed(() => (activeWorkflow.value ? getWorkflowStepDisplay(activeWorkflow.value) : null))
 
 const progressPercentage = computed(() => {
   if (!activeWorkflow.value) return 0

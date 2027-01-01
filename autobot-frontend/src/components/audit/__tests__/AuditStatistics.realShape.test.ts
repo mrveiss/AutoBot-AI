@@ -54,4 +54,14 @@ describe('AuditStatistics with a real-shaped server response', () => {
     expect(valueOf(w, L.successful)).toBe('0')
     expect(valueOf(w, L.successRate)).toContain('0%')
   })
+
+  it('names a top user, and falls back to the id for services, system and unknown actors (#22387)', () => {
+    const top_users = [
+      { user_id: 'u-123', user_name: 'Ada Admin', count: 7 },
+      { user_id: 'service:slm', user_name: null, count: 2 },
+      { user_id: 'system', count: 1 },
+    ]
+    const w = render({ ...realServerResponse, top_users }, [])
+    expect(w.findAll('.top-name').map((n) => n.text())).toEqual(['Ada Admin', 'service:slm', 'system'])
+  })
 })

@@ -112,7 +112,7 @@
           @click="emit('user-click', item.user_id)"
         >
           <span class="top-rank">{{ index + 1 }}</span>
-          <span class="top-name">{{ item.user_id }}</span>
+          <span class="top-name">{{ item.user_name || item.user_id }}</span>
           <span class="top-count">{{ formatNumber(item.count) }} {{ $t('audit.statistics.events') }}</span>
         </div>
       </div>
