@@ -10,6 +10,9 @@ time and nothing else. ``{concept: reason}``, the concept spelled as the guard p
 """
 
 TRUE_CACHES: dict[str, str] = {
+    "process autobot-backend/api/voice_access.py:_builtin_ids": (
+        "the built-in voice ids each speech service reported, with a time limit; the next check asks the service again"
+    ),
     "process autobot-backend/hardware_acceleration.py:HardwareAccelerationManager.detection_failed": (
         "the detector kinds that failed at the last detection; detection at the next start writes it again"
     ),
