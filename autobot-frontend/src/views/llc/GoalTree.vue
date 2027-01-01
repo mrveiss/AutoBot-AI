@@ -3,7 +3,7 @@
 // Copyright (c) 2025 mrveiss
 // Author: mrveiss
 
-import { ref, onMounted } from 'vue'
+import { computed, ref, shallowRef, onMounted } from 'vue'
 import { BaseAlert, BaseTree } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { useI18n } from 'vue-i18n'
@@ -12,6 +12,9 @@ import { createLogger } from '@/utils/debugUtils'
 import { useLlcCompanyContext } from '@/composables/llc/useLlcCompanyContext'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
 import { buildTreeFromParent } from '@/composables/llc/useLlcTree'
+import { useCompanyPeople } from '@/composables/llc/useCompanyPeople'
+import { agentLabelMap } from '@/composables/llc/agentLabels'
+import type { components } from '@/types/generated/api'
 import GoalTreeNode from './GoalTreeNode.vue'
 import type { Goal } from './GoalTreeNode.vue'
 
@@ -32,20 +35,30 @@ const goalTitle = (goal: Goal): string => goal.title
 // Choosing a goal, not the tree, decides the highlight: choosing it again clears it.
 const keepSelection = (): void => {}
 
+// The agents of the company, to name a goal's owner. It holds either keyspace: node id or slug.
+const people = shallowRef<ReturnType<typeof useCompanyPeople>>()
+const ownerNames = computed(() => {
+  const agents = people.value?.agents.value ?? []
+  const labels = agentLabelMap(agents)
+  const names = new Map<string, string | undefined>()
+  for (const agent of agents) {
+    if (agent.slug) names.set(agent.slug, labels.get(agent.id))
+    names.set(agent.id, labels.get(agent.id))
+  }
+  return names
+})
+const ownerName = (goal: Goal): string | undefined => ownerNames.value.get(goal.owner_agent_id ?? '')
+
 // Flat goal row returned by GET /api/llc/goals?company_id=.
-interface FlatGoal {
-  id: string
-  parent_goal_id: string | null
-  title: string
-  status: string
-}
+type FlatGoal = components['schemas']['GoalResponse']
 
 function toGoalNode(g: FlatGoal): Goal {
   return {
     id: g.id,
     title: g.title,
+    level: g.level as Goal['level'],
     status: g.status as Goal['status'],
-    linked_item_count: 0,
+    owner_agent_id: g.owner_agent_id,
     children: [],
   }
 }
@@ -59,8 +72,10 @@ async function fetchGoals() {
       goals.value = []
       return
     }
-    // No /goals/tree route — fetch flat goals and assemble the tree client-side
-    // from parent_goal_id (#9861).
+    // Not awaited: owner names fill in when they arrive, and the tree does not wait for them.
+    people.value = useCompanyPeople(cid)
+    void people.value.load()
+    // Flat goals, assembled into the tree client-side from parent_goal_id (#9861).
     const flat = await api.get<FlatGoal[]>(`/api/llc/goals?company_id=${cid}`)
     goals.value = buildTreeFromParent(flat ?? [], 'id', 'parent_goal_id', toGoalNode)
     expanded.value = new Set(goals.value.map(goalKey))
@@ -79,18 +94,23 @@ async function selectGoal(goal: Goal) {
     return
   }
   selectedGoal.value = goal
-  if (!goal.linked_items && goal.linked_item_count > 0) {
-    goal.loading_items = true
-    try {
-      // GH#9851: backend route is /tasks and returns an array directly.
-      const resp = await api.get<NonNullable<Goal['linked_items']>>(`/api/llc/goals/${goal.id}/tasks`)
-      goal.linked_items = resp ?? []
-    } catch (err: unknown) {
-      logger.error('Failed to fetch goal items', err)
-      goal.linked_items = []
-    } finally {
-      goal.loading_items = false
-    }
+  await fetchLinkedItems(goal)
+}
+
+async function fetchLinkedItems(goal: Goal) {
+  if (goal.loading_items) return
+  goal.loading_items = true
+  goal.items_failed = false
+  try {
+    // GH#9851: backend route is /tasks and returns an array directly.
+    const items = await api.get<NonNullable<Goal['linked_items']>>(`/api/llc/goals/${goal.id}/tasks`)
+    goal.linked_items = items ?? []
+  } catch (err: unknown) {
+    logger.error('Failed to fetch goal items', err)
+    goal.linked_items = undefined
+    goal.items_failed = true
+  } finally {
+    goal.loading_items = false
   }
 }
 
@@ -131,7 +151,7 @@ onMounted(fetchGoals)
       @activate="selectGoal"
     >
       <template #node="{ item }">
-        <GoalTreeNode :goal="item" />
+        <GoalTreeNode :goal="item" :owner="ownerName(item)" />
       </template>
     </BaseTree>
 
@@ -145,11 +165,14 @@ onMounted(fetchGoals)
           <h2 class="text-base font-semibold text-autobot-text-primary">
             {{ t('llc.goals.linkedItemsFor') }} <span class="text-indigo-600">{{ selectedGoal.title }}</span>
           </h2>
-          <button class="text-autobot-text-muted hover:text-autobot-text-secondary text-sm" @click="selectedGoal = null">✕</button>
+          <button class="text-autobot-text-muted hover:text-autobot-text-secondary text-sm" :aria-label="t('common.close')" @click="selectedGoal = null">✕</button>
         </div>
 
         <div v-if="selectedGoal.loading_items" class="text-sm text-autobot-text-muted">{{ t('llc.goals.loadingItems') }}</div>
-        <div v-else-if="!selectedGoal.linked_items || selectedGoal.linked_items.length === 0" class="text-sm text-autobot-text-muted">
+        <div v-else-if="selectedGoal.items_failed" class="text-sm text-autobot-error" role="alert">
+          {{ t('llc.orgChart.sidebar.itemsUnavailable') }}
+        </div>
+        <div v-else-if="!selectedGoal.linked_items?.length" class="text-sm text-autobot-text-muted">
           {{ t('llc.goals.noLinkedItems') }}
         </div>
         <ul v-else class="space-y-1">

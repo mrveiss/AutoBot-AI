@@ -45,6 +45,15 @@ export function companyStatusColor(status: string): string {
   return 'bg-gray-400'
 }
 
+/** Goal status (backend `GoalStatus`) → badge classes; a status this build does not know is neutral. */
+export function goalStatusBadgeClass(status: string): string {
+  if (status === 'active') return 'bg-green-100 text-green-700'
+  if (status === 'achieved') return 'bg-blue-100 text-blue-700'
+  if (status === 'on_hold') return 'bg-yellow-100 text-yellow-700'
+  if (status === 'cancelled') return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
+  return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+}
+
 /** Run states that ended badly. `timed_out` is on rows written before #14772, as `succeeded` is below. */
 const ERROR_RUN_STATUSES = new Set(['failed', 'timeout', 'timed_out', 'stalled', 'interrupted'])
 

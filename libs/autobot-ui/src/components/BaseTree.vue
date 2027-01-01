@@ -17,7 +17,9 @@
               selected, hasChildren }), empty
     tokens  : --aui-tree-indent (per-level indent, default --aui-space-4)
     keys    : Up/Down move, Right opens or enters the first child, Left closes or goes to the
-              parent, Home/End jump, Enter/Space select and activate
+              parent, Home/End jump, Enter/Space select and activate; with Alt, Ctrl or Meta held
+              the key is left to the browser
+    names   : a treeitem is named by getLabel, not by what its slots draw (badges, buttons)
 
   The kit ships no user-facing text: `label` and the empty slot come from the app. Deferred:
   checkbox multi-select, lazy children, type-ahead, drag and virtualisation.
@@ -178,6 +180,7 @@ function navigate(key: string, row: VisibleRow, index: number): boolean {
 function onKeydown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement
   if (target.getAttribute('role') !== 'treeitem') return // a control inside a slot keeps its own keys
+  if (event.altKey || event.ctrlKey || event.metaKey) return // browser and system shortcuts stay theirs
   const index = visible.value.findIndex((row) => row.key === target.dataset.treeKey)
   if (index < 0) return
   if (navigate(event.key, visible.value[index], index)) event.preventDefault()

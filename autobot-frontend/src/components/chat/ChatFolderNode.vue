@@ -51,7 +51,7 @@
       </span>
 
       <!-- Folder actions (on hover) -->
-      <div
+      <span
         v-if="!editing"
         class="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-0.5 shrink-0 transition-opacity"
         @click.stop
@@ -111,7 +111,7 @@
         >
           <Icon name="trash" class="text-xs" />
         </BaseButton>
-      </div>
+      </span>
     </span>
 
     <!-- Child folder creation input -->
@@ -123,7 +123,7 @@
         class="flex-1 text-xs px-2 py-0.5 border border-[var(--aui-color-border)] rounded bg-[var(--aui-color-surface)] focus:outline-none focus:ring-1 focus:ring-[var(--aui-color-focus-ring)]"
         :placeholder="$t('chat.folders.folderName')"
         @keydown.enter.prevent="$event.isComposing || $event.repeat || createChildFolder()"
-        @keydown.escape="cancelChildCreate"
+        @keydown.escape="escapeChildCreate"
         @blur="cancelChildCreate"
       />
     </span>
@@ -160,6 +160,9 @@ const editInput = ref<HTMLInputElement>()
 const creatingChild = ref(false)
 const childFolderName = ref('')
 const childInput = ref<HTMLInputElement>()
+// The name being saved, and whether the field lost focus before the new name arrived.
+let savingName: string | null = null
+let leftWhileSaving = false
 
 const childFolders = computed(() => folderStore.childrenOf(props.folder.id))
 
@@ -176,14 +179,19 @@ function startRename() {
 async function saveRename() {
   const row = rowOf(editInput.value)
   const name = editName.value.trim()
+  leftWhileSaving = false
   if (name && name !== props.folder.name) {
+    savingName = name
     await folderStore.updateFolder(props.folder.id, { name })
+    savingName = null
   }
   editing.value = false
-  returnFocus(row)
+  if (!leftWhileSaving) returnFocus(row)
 }
 
 function cancelRename() {
+  // A blur before the new name has arrived is the user leaving; after it, the re-sorted row moving.
+  if (savingName !== null && props.folder.name !== savingName) leftWhileSaving = true
   editing.value = false
 }
 
@@ -195,7 +203,7 @@ function escapeRename() {
 
 const rowOf = (input?: HTMLInputElement) => input?.closest<HTMLElement>('[role="treeitem"]')
 
-// A rename ended from the keyboard hands focus back to its tree row, unless the user has moved on.
+// A field closed from the keyboard hands focus back to its tree row, unless the user has moved on.
 // After the re-render: a new name can re-sort the folders, and a moved row loses focus.
 function returnFocus(row?: HTMLElement | null) {
   nextTick(() => {
@@ -215,12 +223,19 @@ function startChildCreate() {
 }
 
 async function createChildFolder() {
+  const input = childInput.value
+  const row = rowOf(input)
   const name = childFolderName.value.trim()
-  if (name) {
-    await folderStore.createFolder({ name, parent_id: props.folder.id })
-  }
-  childFolderName.value = ''
-  creatingChild.value = false
+  if (name) await folderStore.createFolder({ name, parent_id: props.folder.id })
+  const stayed = document.activeElement === input
+  cancelChildCreate()
+  if (stayed) returnFocus(row)
+}
+
+function escapeChildCreate() {
+  const row = rowOf(childInput.value)
+  cancelChildCreate()
+  returnFocus(row)
 }
 
 function cancelChildCreate() {

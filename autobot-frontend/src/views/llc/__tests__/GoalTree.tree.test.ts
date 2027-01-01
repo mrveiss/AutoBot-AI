@@ -3,12 +3,13 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
-// #23405: the goal tree on the kit BaseTree.
+// #23405: the goal tree on the kit BaseTree. #24456: it shows what the server sends.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import type { components } from '@/types/generated/api'
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get }) }))
@@ -22,8 +23,42 @@ vi.mock('@/utils/debugUtils', () => ({
 import GoalTree from '../GoalTree.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
-const goal = (id: string, parent: string | null) => ({ id, parent_goal_id: parent, title: `Goal ${id}`, status: 'active' })
-const goals = [goal('a', null), goal('b', 'a'), goal('c', 'b'), goal('d', null)]
+type Schemas = components['schemas']
+// The server's GoalResponse and WorkItemSummaryResponse, whole.
+const goal = (id: string, parent: string | null, over: Partial<Schemas['GoalResponse']> = {}): Schemas['GoalResponse'] => ({
+  id, company_id: 'coA', parent_goal_id: parent, title: `Goal ${id}`, description: null, level: 'mission',
+  status: 'active', owner_agent_id: null, due_date: null, created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z', ...over,
+})
+const goals = [
+  goal('a', null, { level: 'vision', owner_agent_id: 'node-1' }),
+  goal('b', 'a', { status: 'on_hold' }),
+  goal('c', 'b', { level: 'key_result' }),
+  goal('d', null, { status: 'achieved', owner_agent_id: 'ops-slug' }),
+  goal('e', null, { level: 'objective', status: 'draft', owner_agent_id: 'gone-7f3a' }),
+  goal('f', null, { status: 'cancelled' }),
+]
+const item: Schemas['WorkItemSummaryResponse'] = {
+  id: 'w1', identifier: 'OPS-7', title: 'Rotate keys', type: 'task', status: 'in_progress', priority: 'high',
+  goal_id: 'd', parent_id: null, assignee_agent_id: null, assignee_user_id: null,
+}
+const orgChart = {
+  nodes: [
+    { id: 'lead', node_id: 'node-1', name: 'Ada', is_human: false, children: [
+      { id: 'ops-slug', node_id: 'node-2', name: 'Grace', is_human: false },
+    ] },
+  ],
+}
+
+let tasks: () => Promise<unknown>
+let list: () => Promise<unknown>
+function serve(url: string): Promise<unknown> {
+  if (url.endsWith('/org-chart')) return Promise.resolve(orgChart)
+  if (url.endsWith('/members')) return Promise.resolve({ members: [], viewer_can_manage: false })
+  if (url.endsWith('/tasks')) return tasks()
+  return list()
+}
+const taskCalls = () => get.mock.calls.filter(([url]) => String(url).endsWith('/tasks'))
 
 let wrapper: VueWrapper
 async function show(): Promise<void> {
@@ -43,7 +78,9 @@ async function press(key: string, from: string): Promise<void> {
 }
 
 beforeEach(() => {
-  get.mockResolvedValue(goals)
+  list = () => Promise.resolve(goals)
+  tasks = () => Promise.resolve([])
+  get.mockImplementation(serve)
 })
 
 describe('GoalTree', () => {
@@ -81,22 +118,83 @@ describe('GoalTree', () => {
   })
 
   it('says it is loading, then that there are no goals', async () => {
-    get.mockReturnValue(new Promise(() => {}))
+    list = () => new Promise(() => {})
     await show()
     expect(wrapper.text()).toContain(en.llc.goals.loading)
     wrapper.unmount()
-    get.mockResolvedValue([])
+    list = () => Promise.resolve([])
     await show()
     expect(wrapper.find('[data-testid="goals-empty"]').exists()).toBe(true)
     expect(wrapper.find('[role="tree"]').exists()).toBe(false)
   })
 
   it('shows the error and loads on retry', async () => {
-    get.mockRejectedValueOnce(new Error('goals are down'))
+    list = () => Promise.reject(new Error('goals are down'))
     await show()
     expect(wrapper.text()).toContain('goals are down')
+    list = () => Promise.resolve(goals)
     await wrapper.findAll('button').find((b) => b.text() === en.llc.goals.retry)!.trigger('click')
     await flushPromises()
     expect(row('a').exists()).toBe(true)
+  })
+})
+
+describe('GoalTree with the server shape', () => {
+  const part = (key: string, id: string) => wrapper.find(`[data-tree-key="${key}"] > div [data-testid="${id}"]`)
+
+  it('shows each level and status readably, each status with its colour', async () => {
+    await show()
+    await press('ArrowRight', 'b')
+    expect(part('a', 'goal-level').text()).toBe('vision')
+    expect(part('c', 'goal-level').text()).toBe('key result')
+    const statuses = ['a', 'b', 'd', 'e', 'f'].map((key) => part(key, 'goal-status'))
+    expect(statuses.map((s) => s.text())).toEqual(['active', 'on hold', 'achieved', 'draft', 'cancelled'])
+    expect(new Set(statuses.map((s) => s.classes().join(' '))).size).toBe(5)
+  })
+
+  it('names the owner by node id or slug, and never shows an id it cannot name', async () => {
+    await show()
+    expect(part('a', 'goal-owner').text()).toBe('Ada')
+    expect(part('d', 'goal-owner').text()).toBe('Grace')
+    expect(part('e', 'goal-owner').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('gone-7f3a')
+  })
+
+  it('fetches the linked items every time a goal is chosen, and counts them', async () => {
+    tasks = () => Promise.resolve([item])
+    await show()
+    await clickRow('d')
+    await flushPromises()
+    expect(get).toHaveBeenCalledWith('/api/llc/goals/d/tasks')
+    expect(wrapper.find('ul:not([role])').text()).toContain('OPS-7')
+    expect(part('d', 'goal-item-count').text()).toBe('1 items')
+    await clickRow('d')
+    await clickRow('d')
+    await flushPromises()
+    expect(taskCalls()).toHaveLength(2)
+  })
+
+  it('tells loading, none and failed apart', async () => {
+    let fail: (reason: Error) => void = () => {}
+    tasks = () => new Promise((_resolve, reject) => { fail = reject })
+    await show()
+    await clickRow('d')
+    expect(wrapper.text()).toContain(en.llc.goals.loadingItems)
+    fail(new Error('down'))
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe(en.llc.orgChart.sidebar.itemsUnavailable)
+    expect(wrapper.text()).not.toContain(en.llc.goals.noLinkedItems)
+    tasks = () => Promise.resolve([])
+    await clickRow('e')
+    await flushPromises()
+    expect(wrapper.text()).toContain(en.llc.goals.noLinkedItems)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('names the button that closes the panel', async () => {
+    await show()
+    await clickRow('d')
+    await wrapper.get(`button[aria-label="${en.common.close}"]`).trigger('click')
+    expect(panel().exists()).toBe(false)
   })
 })

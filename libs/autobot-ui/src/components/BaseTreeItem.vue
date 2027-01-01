@@ -85,6 +85,7 @@ const rowIndent = computed(
     class="aui-tree__item"
     role="treeitem"
     :data-tree-key="key"
+    :aria-label="scope.label || undefined"
     :aria-level="level"
     :aria-expanded="hasChildren ? open : undefined"
     :aria-selected="selected"
@@ -167,6 +168,13 @@ const rowIndent = computed(
   width: var(--aui-space-3);
   height: var(--aui-space-3);
   position: relative;
+}
+
+/* A 24px hit area around the smaller mark: a click on the pseudo-element is the chevron's. */
+.aui-tree__chevron:not(.aui-tree__chevron--leaf)::after {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 12px);
 }
 
 .aui-tree__chevron:not(.aui-tree__chevron--leaf)::before {

@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
 import BaseTree from '../BaseTree.vue'
+import itemSource from '../BaseTreeItem.vue?raw'
 
 const items = [
   { id: 'a', label: 'Alpha', children: [{ id: 'a1', label: 'Alpha one' }, { id: 'a2', label: 'Alpha two' }] },
@@ -78,6 +79,19 @@ describe('BaseTree structure and ARIA', () => {
     })
     expect(w.text()).toContain('Why')
     expect(row(w, 'y').attributes('aria-level')).toBe('2')
+  })
+})
+
+describe('BaseTree names and hit areas', () => {
+  it('names a treeitem by its label, not by the buttons or children in it', () => {
+    const w = render({}, { actions: '<template #actions><button>Delete</button></template>' })
+    expect(row(w, 'a').attributes('aria-label')).toBe('Alpha')
+    expect(row(w, 'a1').attributes('aria-label')).toBe('Alpha one')
+  })
+
+  // jsdom applies no scoped styles, so the 24px target is read from the component's style block.
+  it('gives the chevron a 24px hit area, and none to a leaf', () => {
+    expect(itemSource).toMatch(/\.aui-tree__chevron:not\(\.aui-tree__chevron--leaf\)::after \{[^}]*inset: calc\(50% - 12px\);/)
   })
 })
 
@@ -186,6 +200,17 @@ describe('BaseTree keyboard (WAI-ARIA tree)', () => {
     await press(w, ' ', 'a')
     expect(w.emitted('update:selected')).toEqual([['b'], ['a']])
     expect(w.emitted('activate')).toHaveLength(2)
+  })
+
+  it.each(['altKey', 'ctrlKey', 'metaKey'])('leaves a key with %s to the browser', async (modifier) => {
+    const w = render()
+    const el = row(w, 'a').element
+    el.focus()
+    const event = new KeyboardEvent('keydown', { key: 'ArrowDown', [modifier]: true, bubbles: true, cancelable: true })
+    el.dispatchEvent(event)
+    await w.vm.$nextTick()
+    expect(event.defaultPrevented).toBe(false)
+    expect(focusedKey()).toBe('a')
   })
 
   it('ignores keys from a control inside a row and unmapped keys', async () => {

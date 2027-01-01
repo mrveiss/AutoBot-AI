@@ -28,5 +28,7 @@ export function useWorkItemLabels() {
     workItemStatusLabel: (value: string | null | undefined) => label('workItemStatus', value),
     priorityLabel: (value: string | null | undefined) => label('priority', value),
     sprintStatusLabel: (value: string | null | undefined) => label('sprintStatus', value),
+    goalStatusLabel: (value: string | null | undefined) => label('goalStatus', value),
+    goalLevelLabel: (value: string | null | undefined) => label('goalLevel', value),
   }
 }

@@ -15,7 +15,8 @@ const logger = createLogger('useCompanyPeople')
 
 // `id` is the AgentOrgNode UUID PK — assignee_agent_id / target_agent_id. The shape is the one
 // `agentLabelMap` labels, so a picker carries the server's can_run verdict (#20507) to its options.
-export type AgentOption = LabelledAgent
+// `slug` is the agent's logical id, which a free-text reference such as a goal's owner may hold.
+export type AgentOption = LabelledAgent & { slug?: string }
 export interface HumanOption {
   user_id: string
   name: string
@@ -38,6 +39,7 @@ export interface InactiveMember {
 }
 
 interface OrgNode {
+  id?: string
   node_id: string
   name: string
   title?: string | null
@@ -51,6 +53,7 @@ interface OrgNode {
 function agentOption(n: OrgNode): AgentOption {
   return {
     id: n.node_id,
+    slug: n.id,
     name: n.name,
     title: n.title,
     adapter_type: n.adapter_type,

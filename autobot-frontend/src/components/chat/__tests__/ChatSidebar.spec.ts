@@ -31,7 +31,6 @@ vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => (
 vi.mock('@/utils/ApiClient', () => ({ default: { call: h.call, assignChatCompany: h.assign } }))
 vi.mock('@/stores/useLlcCompanyStore', () => ({ useLlcCompanyStore: () => h.company }))
 vi.mock('../ChatFolderTree.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('../ChatFolderNode.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../DeleteConversationDialog.vue', () => ({ default: { props: ['visible', 'sessionId'], template: '<div v-if="visible" data-testid="delete-dialog" :data-session="sessionId" />' } }))
 vi.mock('../ShareConversationDialog.vue', () => ({ default: { props: ['visible'], template: '<div v-if="visible" data-testid="share-dialog" />' } }))
 

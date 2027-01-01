@@ -26,7 +26,7 @@
           :session="item.session"
           :level="level"
           :open="open || expanded.has(item.key)"
-          :current="item.key === selectedKey"
+          :current="item.session?.id === currentSessionId"
           @expand="expand(item.key)"
         />
       </template>
@@ -34,7 +34,7 @@
 
     <!-- Create root folder button -->
     <template v-if="!hideCreate">
-      <BaseButton v-if="!creatingRoot" variant="ghost" size="xs" block @click="creatingRoot = true">
+      <BaseButton v-if="!creatingRoot" ref="newFolderButton" variant="ghost" size="xs" block @click="creatingRoot = true">
         <template #icon-left><Icon name="folder-plus" class="text-xs" /></template>
         {{ $t('chat.folders.newFolder') }}
       </BaseButton>
@@ -46,7 +46,7 @@
           class="flex-1 text-xs px-2 py-1 border border-[var(--aui-color-border)] rounded bg-[var(--aui-color-surface)] focus:outline-none focus:ring-1 focus:ring-[var(--aui-color-focus-ring)]"
           :placeholder="$t('chat.folders.folderName')"
           @keydown.enter.prevent="$event.isComposing || $event.repeat || createRootFolder()"
-          @keydown.escape="cancelRootCreate"
+          @keydown.escape="escapeRootCreate"
           @blur="cancelRootCreate"
         />
       </div>
@@ -89,7 +89,8 @@ function toNode(folder: ChatFolder): FolderTreeNode {
   const folders = folderStore.childrenOf(folder.id).map(toNode)
   const chats = props.sessions
     .filter((session) => folder.session_ids.includes(session.id))
-    .map((session) => ({ key: `session:${session.id}`, folder, session }))
+    // A chat can sit in two folders, so its row is keyed by both.
+    .map((session) => ({ key: `session:${folder.id}:${session.id}`, folder, session }))
   return { key: `folder:${folder.id}`, folder, children: [...folders, ...chats] }
 }
 
@@ -99,8 +100,16 @@ const nodeKey = (node: FolderTreeNode): string => node.key
 const nodeName = (node: FolderTreeNode): string => node.session?.title ?? node.folder.name
 const nodeChildren = (node: FolderTreeNode): FolderTreeNode[] | undefined => node.children
 
-// The highlighted row is always the open chat: choosing a folder never moves the highlight.
-const selectedKey = computed(() => (props.currentSessionId ? `session:${props.currentSessionId}` : null))
+function chatRowKey(rows: FolderTreeNode[], sessionId: string): string | null {
+  for (const row of rows) {
+    const key = row.session?.id === sessionId ? row.key : chatRowKey(row.children ?? [], sessionId)
+    if (key) return key
+  }
+  return null
+}
+
+// The selected row is the open chat's first one: choosing a folder never moves the selection.
+const selectedKey = computed(() => (props.currentSessionId ? chatRowKey(nodes.value, props.currentSessionId) : null))
 const keepSelection = (): void => {}
 
 // A pinned folder starts open, decided once, when the folder is first seen.
@@ -136,21 +145,32 @@ function activate(node: FolderTreeNode): void {
 const creatingRoot = ref(false)
 const rootFolderName = ref('')
 const rootInput = ref<HTMLInputElement>()
+const newFolderButton = ref<InstanceType<typeof BaseButton>>()
 
 async function createRootFolder() {
+  const input = rootInput.value
   const name = rootFolderName.value.trim()
-  if (!name) {
-    creatingRoot.value = false
-    return
-  }
-  await folderStore.createFolder({ name, parent_id: null })
-  rootFolderName.value = ''
-  creatingRoot.value = false
+  if (name) await folderStore.createFolder({ name, parent_id: null })
+  const stayed = document.activeElement === input
+  cancelRootCreate()
+  if (stayed) focusNewFolderButton()
 }
 
 function cancelRootCreate() {
   rootFolderName.value = ''
   creatingRoot.value = false
+}
+
+function escapeRootCreate() {
+  cancelRootCreate()
+  focusNewFolderButton()
+}
+
+// The field is gone after Enter or Escape; focus goes back to the button that opened it.
+function focusNewFolderButton() {
+  nextTick(() => {
+    if (document.activeElement === document.body) (newFolderButton.value?.$el as HTMLElement | undefined)?.focus()
+  })
 }
 
 watch(creatingRoot, async (v) => {
