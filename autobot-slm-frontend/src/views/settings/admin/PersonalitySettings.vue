@@ -23,7 +23,7 @@ import {
   type PersonalityProfile,
   type ProfileCreate,
 } from '@/composables/usePersonality'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 const {
@@ -82,7 +82,7 @@ type TagKey = 'character_traits' | 'operating_style' | 'off_limits'
 function _pushTag(key: TagKey, value: string): void {
   const val = value.trim()
   if (!val) return
-  const list = (editForm[key] ?? []) as string[]
+  const list = ownValue(editForm, key, []) as string[]
   if (!list.includes(val)) {
     editForm[key] = [...list, val]
   }
@@ -93,7 +93,7 @@ function addStyle() { _pushTag('operating_style', styleInput.value); styleInput.
 function addLimit() { _pushTag('off_limits', limitInput.value); limitInput.value = '' }
 
 function removeTag(key: TagKey, tag: string) {
-  editForm[key] = ((editForm[key] ?? []) as string[]).filter((t) => t !== tag)
+  editForm[key] = (ownValue(editForm, key, []) as string[]).filter((t) => t !== tag)
 }
 
 // ---- load profile into editor ----

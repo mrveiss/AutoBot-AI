@@ -46,6 +46,7 @@
 
 import { ref, computed, watch, unref, type Ref, type ComputedRef, type WatchSource } from 'vue'
 import { createLogger } from '../utils/logger'
+import { ownValue } from '../utils/ownValue'
 
 // Create scoped logger for usePagination
 const logger = createLogger('usePagination')
@@ -550,7 +551,7 @@ export function useShowMore(pageSize: number, resetOn?: WatchSource<unknown>) {
 
   // `size` is the step for one key: a nested list (a row's tags or locations) can page by a
   // different amount than the panel's main lists.
-  const limitFor = (key: string, size = pageSize): number => limits.value[key] ?? size
+  const limitFor = (key: string, size = pageSize): number => ownValue(limits.value, key, size)
   const visible = <T>(key: string, items: readonly T[] | null | undefined, size = pageSize): T[] =>
     (items ?? []).slice(0, limitFor(key, size))
   const shown = (key: string, total: number, size = pageSize): number => Math.min(limitFor(key, size), total)

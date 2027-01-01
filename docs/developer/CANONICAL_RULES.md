@@ -37,6 +37,19 @@ Added in PR for issue #10577 (umbrella #10569). All rules are Python AST rules r
 | `py-duplicate-concept` | #10577 | Python | block | `Enhanced*`/`Unified*` class shadows a base-name class in the same file | 0 (promoted to BLOCK in #10666: all 5 sites renamed/consolidated) |
 | `py-client-disconnect-one-home` | #20939 | Python | block | An `except` for `WebSocketDisconnect`/`ClientDisconnect`/connection reset that skips `autobot_shared.client_disconnect` | 0 |
 
+## Frontend lookup rule (#24005)
+
+| Rule ID | Issue | Layer | Severity | Description | Repo-wide count (2026-12-28) |
+|---|---|---|---|---|---|
+| `fe-table-lookup-fallback` | #24005 | Frontend | block | `table[key] ?? fallback` or `\|\|` on a plain table: for a key such as `constructor` it finds what every object inherits. Use `ownValue(table, key, fallback)` from `@autobot/ui` | 0 in its targets; the main app's components and configuration follow |
+
+It is a text rule: it knows a table by its declaration in the same file or by an UPPER_CASE name. Left to review:
+
+- a table reached through a chain the file does not declare (`store.statuses[id]`), or kept in a class field or an object;
+- a literal looked up in place (`{...}[key] ?? x`), and a member of the entry (`table[key]?.length ?? 0`);
+- a fallback in another statement: `if (table[key])`, `table[key] ? a : b`. Use `ownValue(table, key, null)` there too;
+- filling a table by keys from outside (`if (!groups[key]) groups[key] = []`): start it as `Object.create(null)`.
+
 **Severity rationale:**
 
 - `py-banned-suffix-filename` → **block**: repo-wide scan on 2026-06-28 found 0 violations after sibling PR #10575 cleaned all `_fix`-named scripts. Safe to fail-fast on new introductions.

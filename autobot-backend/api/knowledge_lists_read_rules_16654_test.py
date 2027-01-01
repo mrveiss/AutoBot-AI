@@ -141,11 +141,11 @@ async def test_a_group_list_decides_on_the_stored_record_not_on_the_index(knowle
     await knowledge.file_fact("g-group", "anna", "group", group_ids=["team-1"])
     await knowledge.file_fact("h-left", "anna", "group", group_ids=["team-1"])
     knowledge.write("h-left", json.dumps({"owner_id": "anna", "visibility": "private"}))  # its index entry stayed
-    context, member = "extract_user_context_from_request", ("ben", _ORG, ["team-1"])
+    context, member = "request_user_context", ("ben", _ORG, ["team-1"])
     with (
-        patch.object(collab, context, return_value=member),
-        patch.object(knowledge_readable_ids, context, return_value=member),
-        patch.object(search_filters, context, return_value=member),
+        patch.object(collab, context, AsyncMock(return_value=member)),
+        patch.object(knowledge_readable_ids, context, AsyncMock(return_value=member)),
+        patch.object(search_filters, context, AsyncMock(return_value=member)),
     ):
         answer = await collab.get_group_knowledge("team-1", MagicMock(), _BEN, _pages())
     assert (_ids(answer), answer["count"]) == (["g-group"], 1)

@@ -28,7 +28,6 @@ source's own task-id prefix. The other three analyse AutoBot's own project root,
 
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 
 from api.source_scope import source_scoped_prefix
 from autobot_shared.logging_manager import get_logger
@@ -127,11 +126,9 @@ def _build_modules(project_root: str, source_ids: tuple[str, ...] = ()) -> list[
 
 async def _sources_with_checkout() -> tuple[str, ...]:
     """Ids of the registered sources whose checkout directory exists (#20513)."""
-    from api.codebase_analytics.source_storage import list_sources
+    from api.codebase_analytics.source_storage import sources_with_checkout
 
-    return tuple(
-        str(source.id) for source in await list_sources() if source.clone_path and Path(source.clone_path).is_dir()
-    )
+    return tuple(str(source.id) for source in await sources_with_checkout())
 
 
 async def _populate_all(project_root: str, source_ids: tuple[str, ...] = ()) -> dict:

@@ -4,6 +4,7 @@
 // Author: mrveiss
 
 import type { AgentOrgStatusItem, AvailableAgent } from '@/types/agents'
+import { ownValue } from '@autobot/ui'
 
 // #22141: GET /agent/agents/available rows, joined with the agent_org status items (stats) and the
 // AI-stack status items (type) by name or id. A null stat is unmeasured, never 0 (#17514).
@@ -53,7 +54,7 @@ export function joinAgents(
     const o = byKey.get(a.name)
     return {
       ...a,
-      type: types[a.name] ?? o?.type ?? null,
+      type: ownValue(types, a.name, o?.type) ?? null,
       tasksCompleted: o?.tasksCompleted ?? null,
       successRate: o?.successRate ?? null,
     }
