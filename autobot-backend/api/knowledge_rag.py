@@ -19,6 +19,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.partial_search import PartialSearch
 from knowledge.schemas.rag import (
     AdvancedSearchRequest,
     AdvancedSearchResponse,
@@ -207,7 +208,11 @@ async def advanced_search(
 
     # Optionally include optimized context
     if request.return_context:
-        context, _ = await rag_service.get_optimized_context(query=request.query, principal=principal)
+        partial = PartialSearch()  # a failed context never takes the results found above (#22373)
+        building = rag_service.get_optimized_context(query=request.query, principal=principal)
+        context, _ = await partial.leg(building, ("", None))
+        partial.settle(results_dicts)
+        response["metrics"]["degraded"] |= partial.degraded
         response["context"] = context
         response["context_length"] = len(context)
 

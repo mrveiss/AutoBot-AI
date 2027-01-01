@@ -18,6 +18,7 @@ import pytest
 
 from advanced_rag_optimizer import AdvancedRAGOptimizer, RAGMetrics, RankedResult
 from api.knowledge_rag import advanced_search, retrieval_context
+from autobot_shared.embedding_model import SearchFailedError
 from knowledge.ownership import KnowledgeOwnership
 from knowledge.platform_docs import PLATFORM_DOCS_GRANT
 from knowledge.schemas.rag import AdvancedSearchRequest, RetrievalContextRequest
@@ -340,3 +341,22 @@ async def test_doc_chunks_without_a_principal_raise_before_any_read():
         await _chat_service([])._retrieve_raw_doc_results(QUERY)
     with pytest.raises(ValueError):
         await _chat_service([])._retrieve_raw_doc_results(QUERY, principal=None)
+
+
+@pytest.mark.parametrize("found", [True, False])
+@pytest.mark.asyncio
+async def test_the_search_route_keeps_its_results_when_only_the_context_failed(found):
+    """#22373: the missing context is marked; with nothing found either, the request failed."""
+    svc = _service()
+    svc.advanced_search = AsyncMock(return_value=([A_OWN] if found else [], RAGMetrics()))
+    svc.get_optimized_context = AsyncMock(side_effect=SearchFailedError("context down"))
+    request = AdvancedSearchRequest(query=QUERY, return_context=True)
+    call = advanced_search(request, rag_service=svc, current_user=USER_A)
+
+    if not found:
+        with pytest.raises(SearchFailedError):
+            await call
+        return
+    response = await call
+    assert [r["content"] for r in response["results"]] == [A_FACT]
+    assert response["metrics"]["degraded"] is True and response["context"] == ""
