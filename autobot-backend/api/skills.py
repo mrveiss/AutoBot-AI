@@ -54,10 +54,16 @@ from skills.registry import get_skill_registry
 
 logger = get_logger(__name__)
 
+
+async def _follow_stored_state() -> None:
+    """Every route answers from the stored skill state, whichever worker serves it (#24534)."""
+    await get_skill_manager().refresh_state()
+
+
 # #16368: every route needs an authenticated caller, including any route added
 # later. The routes that change state, fetch from outside or execute a skill
 # also need admin, declared per route with Depends(check_admin_permission).
-router = APIRouter(dependencies=[Depends(get_current_user)])
+router = APIRouter(dependencies=[Depends(get_current_user), Depends(_follow_stored_state)])
 
 
 def _get_manager() -> SkillManager:
@@ -68,6 +74,14 @@ def _get_manager() -> SkillManager:
     trigger-driven invocations are metered by the same instance.
     """
     return get_skill_manager()
+
+
+def _changed(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The answer to a state change: 400 for a refusal, 503 when the store did not take it."""
+    if result["success"]:
+        return result
+    status = 503 if result.get("not_saved") else 400
+    raise HTTPException(status_code=status, detail=result.get("errors", result.get("error", "Validation failed")))
 
 
 # --- Endpoints ---
@@ -349,8 +363,7 @@ async def list_skill_bundles() -> dict:
 async def enable_skill_bundle(bundle_id: str, _: None = Depends(check_admin_permission)) -> dict:
     """Enable every member skill of a curated bundle.
 
-    Delegates to the existing ``registry.enable_skill`` +
-    ``manager.persist_skill_enabled`` pair for each member skill — exactly the
+    Delegates to ``manager.set_enabled`` for each member skill — exactly the
     same path taken by ``POST /skills/{name}/enable`` (Issue #10540).
 
     Returns which skills were enabled, which were skipped (not registered),
@@ -363,10 +376,7 @@ async def enable_skill_bundle(bundle_id: str, _: None = Depends(check_admin_perm
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
 
-    registry = get_skill_registry()
-    manager = _get_manager()
-    result = await enable_bundle(bundle_id, registry=registry, manager=manager)
-    return result
+    return await enable_bundle(bundle_id, manager=_get_manager())
 
 
 @router.get("/{name}", summary="Get skill details", response_model=SkillDetailResponse)
@@ -392,13 +402,7 @@ async def get_skill(name: str) -> Dict[str, Any]:
 )
 async def enable_skill(name: str, _: None = Depends(check_admin_permission)) -> Dict[str, Any]:
     """Enable a skill, checking dependencies. Persists state to Redis (Issue #993)."""
-    registry = get_skill_registry()
-    result = registry.enable_skill(name)
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result["error"])
-    manager = _get_manager()
-    await manager.persist_skill_enabled(name, True)
-    return result
+    return _changed(await _get_manager().set_enabled(name, True))
 
 
 @router.post("/{name}/disable", summary="Disable a skill", response_model=SkillToggleResponse)
@@ -409,13 +413,7 @@ async def enable_skill(name: str, _: None = Depends(check_admin_permission)) -> 
 )
 async def disable_skill(name: str, _: None = Depends(check_admin_permission)) -> Dict[str, Any]:
     """Disable a skill. Persists state to Redis (Issue #993)."""
-    registry = get_skill_registry()
-    result = registry.disable_skill(name)
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result["error"])
-    manager = _get_manager()
-    await manager.persist_skill_enabled(name, False)
-    return result
+    return _changed(await _get_manager().set_enabled(name, False))
 
 
 @router.put("/{name}/config", summary="Update skill config", response_model=SkillConfigUpdateResponse)
@@ -428,16 +426,7 @@ async def update_config(
     name: str, body: SkillConfigUpdate, _: None = Depends(check_admin_permission)
 ) -> Dict[str, Any]:
     """Update a skill's configuration values."""
-    registry = get_skill_registry()
-    result = registry.update_config(name, body.config)
-    if not result["success"]:
-        raise HTTPException(
-            status_code=400,
-            detail=result.get("errors", result.get("error", "Validation failed")),
-        )
-    manager = _get_manager()
-    await manager.persist_skill_config(name, body.config)
-    return result
+    return _changed(await _get_manager().set_config(name, body.config))
 
 
 @router.post("/{name}/execute", summary="Execute a skill action", response_model=SkillExecuteResponse)

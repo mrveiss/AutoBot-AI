@@ -219,6 +219,34 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_SKILL_STATE_CACHE_TTL_S",
+        type=float,
+        default=5.0,
+        description=(
+            "Seconds a worker trusts its read of the stored skill state (enabled flags and configs). A change made "
+            "on any worker reaches every other worker within this time, without a restart (#24534)."
+        ),
+        component="backend",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SKILL_STATE_READ_TIMEOUT_S",
+        type=float,
+        default=2.0,
+        description=(
+            "Longest one read of the stored skill state may take. A slower read counts as unreadable, and the "
+            "worker keeps its last known state (#24534)."
+        ),
+        component="backend",
+        range=(0.1, 60),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_PLUGIN_ENABLE_CACHE_TTL_S",
         type=float,
         default=5.0,

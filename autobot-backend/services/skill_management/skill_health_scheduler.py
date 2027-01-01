@@ -13,8 +13,7 @@ import asyncio
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import RedisDatabase, get_redis_client
-from autobot_shared.ssot_constants import TTL_90_DAYS
+from skills.manager import get_skill_manager
 from skills.registry import get_skill_registry
 
 from .skill_metrics import SkillMetrics
@@ -76,6 +75,7 @@ class SkillHealthScheduler:
         Returns:
             Dictionary with health check results
         """
+        await get_skill_manager().refresh_state()
         registry = get_skill_registry()
         skills = registry.list_skills()
 
@@ -158,10 +158,7 @@ class SkillHealthScheduler:
             registry = get_skill_registry()
             result = registry.disable_skill(skill_id)
             if result.get("success"):
-                # Persist to Redis
-                redis = get_redis_client(RedisDatabase.MAIN)
-                redis.set(f"skills:enabled:{skill_id}", "false", ex=TTL_90_DAYS)
-                return True
+                return await get_skill_manager().persist_skill_enabled(skill_id, False)
             return False
         except Exception as e:
             logger.error("Failed to disable skill %s: %s", skill_id, e)
