@@ -495,14 +495,15 @@ it and this entry be removed.
 | `autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` (TLS switch) | the image has no `autobot_shared` |
 | `autobot-infrastructure/shared/docker/ai-stack/ai_api_server.py` (TLS switch) | the image has no `autobot_shared` |
 | `autobot-npu-worker/resources/windows-npu-worker/app/npu_worker.py` (`ALLOW_MOCK_INFERENCE`, TLS switch) | the standalone worker has no `autobot_shared` on disk |
+| `autobot-slm-backend/ansible/roles/tts-worker/files/tts_device.py` (`card_refusal`) | deployed beside the speech worker on its node, which has no `autobot_shared` |
 | `autobot-slm-backend/venv_provenance.py` (`allow_unverified_removal`) | runs on its own on nodes where `autobot_shared` may not import |
 | `autobot-slm-backend/services/pending_role_provisioning.py` | copies Ansible's own boolean rules, which decide what the playbook does |
 | `autobot_shared/chat_model_context.py` (`chat_num_gpu`) | not a flag: the value is a number or the word `off` |
 | `autobot_shared/paths.py` (`_refuse_a_foreign_checkout`) | a test-fixture marker that only the exact value `1` opens; more spellings would widen it |
 
-The first three rows accept only `true` (any case), so `1`, `yes` and `on` leave the switch off.
+The first four rows accept only `true` (any case), so `1`, `yes` and `on` leave the switch off.
 
-**Revisit when:** those images or the Windows worker ship `autobot_shared`.
+**Revisit when:** those images, the Windows worker or the speech node ship `autobot_shared`.
 
 **Grep check:** `grep -n "autobot_shared" autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` — an
 import there means the first row is obsolete. `repo_tests/one_shared_authority_callers_17855_test.py` fails on a new
@@ -790,31 +791,6 @@ keeps `get_logger`.
 
 **Grep check:** `repo_tests/root_plugins_bind_no_backend_package_test.py` imports every root plugin in a fresh
 interpreter and fails naming any that binds a backend package.
-
----
-
-## Code-index run claim — `index_dedup.py`, not `work_claims`
-
-**File:** `autobot-backend/api/codebase_analytics/index_dedup.py` (with `index_fence.py`)
-**Diverges from:** the one claim registry, `autobot_shared/coordination/work_claims.py` (#16653)
-**Issue:** #22435 (the fork); #23236 (the consolidation: a tracked fork until `work_claims` can hold these three)
-
-**Reason:** An index run writes ChromaDB results for one source, and a run whose claim lapsed must be told
-apart from a run that another worker superseded. That takes a last-owner mark that outlives the claim and is
-written in the same script that acquires it, plus fenced writes that check that mark in the writer's own Redis
-database (`analytics`). `work_claims` writes only the claim key and its index set, both gone on expiry or
-release. It keeps its registry in the `main` database, so one Lua script cannot guard an `analytics` write.
-It has no revive-if-unsuperseded renewal. Its holder model needs an agent and task id, which the holderless
-admission mark has none of. Moving the claim would mean adding a fencing record, a guard prefix and
-per-database placement to the registry, which is a registry redesign rather than a migration. The exception
-covers the three primitives in `index_dedup.py`: the acquire script, the renew-or-revive script and the
-admission mark.
-
-**Removal condition:** #23236 gives `work_claims` a last-owner mark, a revive-if-unsuperseded renewal and
-cross-database fencing; the three primitives then move onto it and this entry is deleted.
-
-**Grep check:** `repo_tests/one_claim_registry_16653_test.py` pins the file at exactly 3 primitives, so a 4th
-fails as unreviewed and a removed one fails as a stale entry.
 
 ---
 

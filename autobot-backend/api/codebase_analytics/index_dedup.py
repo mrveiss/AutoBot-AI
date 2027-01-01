@@ -7,9 +7,9 @@
 A source is identified by its ``source_id``, or by its resolved ``root_path`` when the
 request names no source (dev mode, #20513). The deployed backend runs several worker
 processes (``backend_workers`` defaults to 4), and the running/queued state in
-``scanner.py`` is process-local, so the claim on a source is one atomic script in Redis (``SET key value NX
-EX ttl`` plus its last-owner mark) through ``autobot_shared.redis_client``. The process-local dict here
-mirrors it, so a single process still dedups when Redis is unreachable.
+``scanner.py`` is process-local, so the claim on a source is a fenced claim of the claim registry
+(``autobot_shared.coordination.claim_fencing``, #23236), in the ``analytics`` database the index writes to.
+The process-local dict here mirrors it, so a single process still dedups when Redis is unreachable.
 
 A claim is only as good as the job behind it. It has a short TTL that the running job
 refreshes (``start_keepalive``), and a holder counts only while its task is live
@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import Iterable
 
 from api.codebase_analytics.run_status import TERMINAL_STATUSES
+from autobot_shared.coordination import claim_fencing
 from autobot_shared.env_registry_analytics import (
     INDEX_CLAIM_TTL_DEFAULT_S,
     INDEX_CONTENDED_RETRY_DEFAULT_S,
@@ -33,7 +34,7 @@ from autobot_shared.env_registry_analytics import (
 from autobot_shared.env_utils import env_float, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import decode_redis_value, delete_if_value
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 
@@ -92,46 +93,10 @@ _local_only: dict[str, str] = {}  # source key -> task_id
 _local_tasks: dict[str, asyncio.Task] = {}  # task_id -> its task, this process only
 _keepalives: dict[str, asyncio.Task] = {}
 
-# KEYS = claim, last owner; ARGV = task id, claim TTL, last-owner TTL. 1 = renewed, 2 = lapsed and taken again
-# (its own last-owner mark is still there: nobody claimed it since), 0 = another task holds it or held it since, or
-# the mark is gone: this run is superseded and is never revived.
-_REFRESH_OR_REVIVE = """
-local holder = redis.call('get', KEYS[1])
-if holder == ARGV[1] then
-  redis.call('expire', KEYS[1], ARGV[2])
-  redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
-  return 1
-end
-if holder then return 0 end
-if redis.call('get', KEYS[2]) ~= ARGV[1] then return 0 end
-redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
-redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
-return 2
-"""
-# KEYS = claim, last owner, in-flight writes; ARGV = task id, claim TTL, last-owner TTL. The claim and its last owner
-# are one script, so a claimer that pauses between them cannot overwrite a later owner's mark (#22435). The claim is
-# also refused while a former holder still has a marked Chroma write in flight (``index_fence.InflightWrite``): that
-# write was registered atomically with its owner check, so it cannot land beside the new owner's. 1 = claimed,
-# 0 = held by another, -1 = free but a former holder's write is still in flight.
-_ACQUIRE_RUN = """
-if redis.call('exists', KEYS[1]) == 1 then return 0 end
-local t = redis.call('time')
-redis.call('zremrangebyscore', KEYS[3], '-inf', t[1] * 1000 + math.floor(t[2] / 1000))
-if redis.call('zcard', KEYS[3]) > 0 then return -1 end
-redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2])
-redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[3])
-return 1
-"""
-# The write boundary's check as a script prefix (KEYS = claim, last owner; ARGV[1] = task id): a body appended to
-# it runs only while this task owns the source, atomically with the check; false (nil) = not the owner. The
-# body reads its own keys as K[i] and arguments as A[i].
-OWNER_GUARD_LUA = """
-local holder = redis.call('get', KEYS[1])
-if holder then
-  if holder ~= ARGV[1] then return false end
-elseif redis.call('get', KEYS[2]) ~= ARGV[1] then return false end
-local K, A = {unpack(KEYS, 3)}, {unpack(ARGV, 2)}
-"""
+#: This job's fenced claims, in the database the index writes to, so a guarded write can check them.
+INDEX_CLAIMS = claim_fencing.FencedClaims("analytics", _RUN_PREFIX, _LAST_PREFIX, _INFLIGHT_PREFIX, _QUEUED_PREFIX)
+# The guard its fenced writes run under (``claim_fencing.guarded_call``).
+OWNER_GUARD_LUA = claim_fencing.OWNER_GUARD_LUA
 
 
 def source_key(source_id: str | None, root_path: str | None) -> str:
@@ -143,12 +108,12 @@ def source_key(source_id: str | None, root_path: str | None) -> str:
 
 def owner_keys(key: str) -> list[str]:
     """The two Redis keys ``OWNER_GUARD_LUA`` reads for a source: its claim and its last owner."""
-    return [f"{_RUN_PREFIX}{key}", f"{_LAST_PREFIX}{key}"]
+    return INDEX_CLAIMS.owner_keys(key)
 
 
 def inflight_key(key: str) -> str:
     """The Redis sorted set holding the marks of a source's in-flight Chroma writes (``index_fence.InflightWrite``)."""
-    return f"{_INFLIGHT_PREFIX}{key}"
+    return INDEX_CLAIMS.inflight_key(key)
 
 
 async def claim_redis(key: str):
@@ -201,7 +166,7 @@ def _warn_per_process(key: str, reason: object) -> None:
 
 async def _redis(key: str):
     try:
-        redis = await get_async_redis_client(database="analytics")
+        redis = await get_async_redis_client(database=INDEX_CLAIMS.database)
     except Exception as exc:
         _warn_per_process(key, exc)
         return None
@@ -288,8 +253,8 @@ async def peek_running_task(key: str) -> str | None:
 
 
 async def _acquire(redis, key: str, task_id: str):
-    return await redis.eval(
-        _ACQUIRE_RUN, 3, *owner_keys(key), inflight_key(key), task_id, INDEX_CLAIM_TTL_S, INDEX_LAST_OWNER_TTL_S
+    return await claim_fencing.acquire_fenced(
+        redis, INDEX_CLAIMS, key, task_id, ttl_s=INDEX_CLAIM_TTL_S, last_ttl_s=INDEX_LAST_OWNER_TTL_S
     )
 
 
@@ -378,8 +343,8 @@ def _now() -> float:
 
 async def _renew(redis, key: str, task_id: str) -> bool:
     """Run the renewal script and stamp the beat after it: a lost claim never looks alive. False = superseded."""
-    state = await redis.eval(
-        _REFRESH_OR_REVIVE, 2, *owner_keys(key), task_id, INDEX_CLAIM_TTL_S, INDEX_LAST_OWNER_TTL_S
+    state = await claim_fencing.renew_or_revive(
+        redis, INDEX_CLAIMS, key, task_id, ttl_s=INDEX_CLAIM_TTL_S, last_ttl_s=INDEX_LAST_OWNER_TTL_S
     )
     if not state:
         logger.warning(
@@ -431,10 +396,7 @@ async def run_ownership(key: str, task_id: str) -> bool | None:
         _warn_unverifiable(key, task_id, "no Redis client")
         return None
     try:
-        holder = decode_redis_value(await redis.get(f"{_RUN_PREFIX}{key}"))
-        if holder is not None:
-            return holder == task_id
-        return decode_redis_value(await redis.get(f"{_LAST_PREFIX}{key}")) == task_id
+        return await claim_fencing.owns(redis, INDEX_CLAIMS, key, task_id)
     except Exception as exc:
         _warn_unverifiable(key, task_id, exc)
         return None
@@ -500,7 +462,7 @@ async def release_run(key: str, task_id: str) -> None:
     if redis is None:
         return
     try:
-        await delete_if_value(redis, f"{_RUN_PREFIX}{key}", task_id)  # a late release must not free a newer claim
+        await claim_fencing.release_fenced(redis, INDEX_CLAIMS, key, task_id)  # owner-checked
     except Exception as exc:
         logger.warning("Index run release failed for %s (TTL expires it): %s", key, exc)
 
@@ -532,10 +494,10 @@ async def claim_admission(key: str) -> str | None:
     if redis is None:
         return token
     try:
-        won = await redis.set(f"{_QUEUED_PREFIX}{key}", token, nx=True, ex=INDEX_ENQUEUE_MARK_TTL_S)
+        won = await claim_fencing.try_mark(redis, INDEX_CLAIMS, key, token, ttl_s=INDEX_ENQUEUE_MARK_TTL_S)
     except Exception as exc:
         _warn_per_process(key, exc)
-        return token
+        return token  # the mark may be stored with this token: its release must still find it
     return token if won else None
 
 
@@ -545,7 +507,7 @@ async def release_queued(key: str, token: str) -> None:
     if redis is None:
         return
     try:
-        await delete_if_value(redis, f"{_QUEUED_PREFIX}{key}", token)
+        await claim_fencing.release_mark(redis, INDEX_CLAIMS, key, token)
     except Exception as exc:
         logger.warning("Index queue mark release failed for %s (TTL expires it): %s", key, exc)
 

@@ -95,7 +95,7 @@ class SimpleNPUTester:
             results["models_endpoint"] = False
 
         # Check if device is available
-        device = health_data.get("device", "unknown") if health_data else "unknown"
+        device = (health_data or {}).get("device") or "unknown"  # null: the worker does not know (#24280)
         results["device_available"] = device != "unknown"
 
         # Check uptime (should be > 0 if running)

@@ -10,7 +10,7 @@ Registration contract (import side effect, ordering): see ``env_registry`` (#164
 
 from __future__ import annotations
 
-from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -112,6 +112,72 @@ register_env_var(
         type=int,
         default=8443,
         description="Port of the backend's TLS listener; used with AUTOBOT_BACKEND_TLS_ENABLED.",
+        component="network",
+        range=(1, 65535),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHROMADB_HOST",
+        type=str,
+        default="127.0.0.1",
+        description=(
+            "ChromaDB host. Blank in the settings: the local store. The SLM service registry reads it blank when "
+            "unset."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TTS_WORKER_HOST",
+        type=str,
+        default="127.0.0.1",
+        description="Host of the text-to-speech worker. The SLM service registry reads it blank when unset.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_OLLAMA_ENDPOINT",
+        type=str,
+        default=f"http://{REGISTRY['AUTOBOT_OLLAMA_HOST'].default}:{REGISTRY['AUTOBOT_OLLAMA_PORT'].default}",
+        description="URL of the Ollama server.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHROMADB_PORT",
+        type=int,
+        default=8100,
+        description="Port of the ChromaDB server.",
+        component="network",
+        range=(1, 65535),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TTS_WORKER_PORT",
+        type=int,
+        default=8083,
+        description="Port of the text-to-speech worker.",
+        component="network",
+        range=(1, 65535),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FRONTEND_TLS_PORT",
+        type=int,
+        default=443,
+        description="Port of the frontend over HTTPS.",
         component="network",
         range=(1, 65535),
     )
