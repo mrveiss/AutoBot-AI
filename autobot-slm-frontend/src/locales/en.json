@@ -2888,8 +2888,19 @@
         "editKey": "Edit: {key}"
       },
       "speechRecognitionSettings": {
-        "title": "Speech recognition",
-        "description": "How AutoBot turns speech into text. Nothing is chosen for you.",
+        "output": {
+          "title": "Speech output",
+          "notConfiguredHint": "Nothing is spoken.",
+          "local": "Speech worker on AutoBot's own servers",
+          "localHint": "The speech worker speaks; the text stays on AutoBot. Languages: {languages}.",
+          "offline": "Offline engine on AutoBot's own server",
+          "offlineHint": "espeak-ng speaks with one plain voice and no voice cloning; the text stays on AutoBot. Languages: {languages}.",
+          "notInstalled": "What it needs (the pyttsx3 package and espeak-ng) is not on AutoBot's server. Until it is, nothing is spoken.",
+          "externalHint": "The text to be spoken is sent to {name}, a company outside AutoBot. Languages: {languages}.",
+          "saved": "Speech output saved."
+        },
+        "title": "Speech",
+        "description": "How AutoBot turns speech into text, and who speaks its replies. Nothing is chosen for you.",
         "notConfigured": "Not configured",
         "notConfiguredHint": "Speech is not recognised, and no audio is sent anywhere.",
         "local": "AutoBot's own servers",
@@ -3962,7 +3973,7 @@
       "llm": "LLM",
       "llmFallbacks": "LLM Fallbacks",
       "ttsWorker": "TTS Worker",
-      "speechRecognition": "Speech Recognition",
+      "speechRecognition": "Speech",
       "budgetAudit": "Budget Audit",
       "sso": "SSO / OIDC",
       "webResearch": "Web Research",
@@ -3980,9 +3991,9 @@
   },
   "setupWizardView": {
     "speech": {
-      "title": "Speech recognition (optional)",
-      "intro": "Speech is not recognised until you choose how. You can skip this.",
-      "later": "Skipped. You can set it later under Settings, Admin, Speech Recognition.",
+      "title": "Speech (optional)",
+      "intro": "Speech is neither recognised nor spoken until you choose how. You can skip this.",
+      "later": "Skipped. You can set it later under Settings, Admin, Speech.",
       "setUp": "Set it up now",
       "skip": "Skip"
     },

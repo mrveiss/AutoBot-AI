@@ -10,6 +10,7 @@ import { useToast } from '@autobot/ui'
 import i18n, { activeLocale } from '@/i18n'
 import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { SPEECH_NOT_CONFIGURED_CODE } from '@/composables/voiceSpeechSetup'
 import { createLogger } from '@/utils/debugUtils'
 import { languageDisplayName } from '@/utils/languageDisplayName'
 
@@ -27,6 +28,7 @@ let _voiceListFailedAt = 0
 let _tapHintNotifiedAt = 0
 let _voiceNotOfferedAt = 0
 let _textTooLongAt = 0
+let _notConfiguredAt = 0
 const _languagesNotSpoken = new Set<string>()
 
 // #11802: shared in-flight voice-list fetch. useApiResource aborts the prior request on every new load(), so
@@ -48,6 +50,14 @@ export function notifySpeechUnavailable(): void {
   _unavailableNotifiedAt = now
   logger.warn('TTS service cannot be reached')
   useToast().showToast(i18n.global.t('voice.speechUnavailable'), 'warning')
+}
+
+/** #23066: no speech provider is chosen on the SLM; a burst says so once. */
+export function notifySpeechNotConfigured(): void {
+  const now = Date.now()
+  if (now - _notConfiguredAt < NOTICE_COOLDOWN) return
+  _notConfiguredAt = now
+  useToast().showToast(i18n.global.t('voice.speechNotConfigured'), 'warning')
 }
 
 /** #24385: a chosen voice that is not offered gave way to the default one; a burst says so once. */
@@ -105,6 +115,10 @@ function _recordListOutcome(outcome: ApiResourceOutcome): void {
     return
   }
   if (outcome.aborted) return
+  if (outcome.error?.message.endsWith(SPEECH_NOT_CONFIGURED_CODE)) {
+    notifySpeechNotConfigured() // #23066: said at once, as no later failure would say why
+    return
+  }
   const now = Date.now()
   _voiceListFailures = now - _voiceListFailedAt < VOICE_LIST_FAILURE_MEMORY ? _voiceListFailures + 1 : 1
   _voiceListFailedAt = now

@@ -9,6 +9,7 @@
 import {
   notifyLanguageNotSpoken,
   notifyNoVoices,
+  notifySpeechNotConfigured,
   notifySpeechNotPermitted,
   notifySpeechUnavailable,
 } from '@/composables/voiceOutputNotices'
@@ -19,6 +20,7 @@ import {
   forgetSentences,
   type Sentence,
 } from '@/composables/voiceSocketSentences'
+import { saysNotConfigured } from '@/composables/voiceSpeechSetup'
 import { textRefused } from '@/composables/voiceTextLimit'
 import { requestSent } from '@/composables/voiceTiming'
 import { getApiBase } from '@/config/ssot-config'
@@ -79,6 +81,10 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Pr
   }
   if (response.status === 422 && (await response.text().catch(() => '')).includes(LANGUAGE_NOT_SPOKEN_CODE)) {
     notifyLanguageNotSpoken(language) // #20113
+    return false
+  }
+  if (response.status === 503 && (await saysNotConfigured(response))) {
+    notifySpeechNotConfigured() // #23066
     return false
   }
   // 503: unreachable (#24149). 404: no voices (#9999), unless it names one (#19866) or cannot be read.

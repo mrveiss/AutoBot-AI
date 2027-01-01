@@ -307,21 +307,22 @@ async def test_ws_path_still_speaks_when_worker_lacks_stream_route():
 
 
 def test_voice_tts_provider_resolves_through_the_capability_registry():
-    """#22270: the speech entry picks its TTS provider via CapabilityRegistry, falling back to the canonical client."""
-    from unittest.mock import patch
+    """#22270, #23066: the chosen provider comes from the CapabilityRegistry, and nothing stands in for it."""
+    from unittest.mock import MagicMock, patch
 
     from integrations.capability_registry import TTS, CapabilityRegistry
     from services import speech_output
+    from services.tts_client import TTSWorkerUnavailable
 
     registry = CapabilityRegistry()
-    registered = object()
+    registered = MagicMock(provider_id="local")
+    registry.register(TTS, MagicMock(provider_id="another"))
     registry.register(TTS, registered)
     with patch("services.speech_output.get_capability_registry", return_value=registry):
         assert speech_output.resolve_tts_provider() is registered
 
-    sentinel = object()
     with (
         patch("services.speech_output.get_capability_registry", return_value=CapabilityRegistry()),
-        patch("services.speech_output._canonical_tts_client", return_value=sentinel),
+        pytest.raises(TTSWorkerUnavailable),
     ):
-        assert speech_output.resolve_tts_provider() is sentinel
+        speech_output.resolve_tts_provider()

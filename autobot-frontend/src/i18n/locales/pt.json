@@ -831,6 +831,7 @@
     "languageVoicesActive": "Vozes específicas do idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Excluir perfil de voz",
     "voiceNotOffered": "Essa voz não está disponível para si, por isso é usada a voz predefinida.",
+    "speechNotConfigured": "A saída de voz ainda não está configurada. Um administrador escolhe-a nas páginas de administração do SLM.",
     "textTooLong": "Parte do texto é mais longa do que o servidor lê num só pedido, por isso não foi lida.",
     "languageNotSpoken": "A saída de voz não está disponível em {language}, por isso a resposta é mostrada apenas em texto.",
     "replyShortened": "A resposta é longa, por isso só o início é lido.",
@@ -839,7 +840,8 @@
     "tapToEnableAudio": "Toque em qualquer lugar para ativar a reprodução de áudio",
     "errors": {
       "inUse": "Esta voz está a ser usada numa síntese neste momento. Tente eliminá-la novamente daqui a pouco.",
-      "consentRequired": "Clonar uma voz exige o consentimento de quem fala. Confirme que é a sua própria voz ou informe o nome da pessoa que concordou."
+      "consentRequired": "Clonar uma voz exige o consentimento de quem fala. Confirme que é a sua própria voz ou informe o nome da pessoa que concordou.",
+      "providerCannot": "O fornecedor de voz escolhido tem uma única voz integrada e não pode guardar nem clonar vozes."
     },
     "micProcessing": {
       "label": "Limpar o áudio do microfone",

@@ -14,7 +14,7 @@ from api.voice import router as voice_router
 from api.voice_stream import router as stream_router
 from auth_middleware import check_admin_permission, get_current_user
 from services import speech_output
-from services.tts_client import TTSClient
+from voice_processing.synthesis.local_worker import WORKER_SPEECH_LANGUAGES, LocalWorkerSynthesis
 
 LIMIT = 20
 _ADMIN = {"username": "bob", "role": "admin"}
@@ -41,7 +41,8 @@ def _app() -> FastAPI:
 @contextmanager
 def speech(wav: bytes):
     """A client, the speech service behind it and the reading of a clone's reference, with a short limit."""
-    tts = create_autospec(TTSClient, instance=True, spec_set=True)
+    tts = create_autospec(LocalWorkerSynthesis, instance=True)
+    tts.supported_languages = WORKER_SPEECH_LANGUAGES
     tts.synthesize.return_value = wav
     tts.clone_voice.return_value = wav
 

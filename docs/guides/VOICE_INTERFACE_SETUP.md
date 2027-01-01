@@ -7,8 +7,8 @@ Speech in AutoBot goes through shared owners; there is no separate voice stack t
 | Job | Owner |
 | --- | --- |
 | Speech to text (files, uploads, live voice) | the speech provider registry, `voice_processing/providers/`, over the pipeline in `media/audio/pipeline.py` |
-| Text to speech | the speech worker client, `services/tts_client.py` |
-| Offline speech on the backend host | `services/offline_speech.py` (pyttsx3) |
+| Text to speech | `services/speech_output.py`, through the chosen provider in `voice_processing/synthesis/` |
+| Offline speech engine (a provider of its own; answers for no other, #23066) | `services/offline_speech.py` (pyttsx3) |
 | Reserve speech engines | `services/reserve_speech.py` |
 | Backend host microphone and speakers | `voice_interface.VoiceInterface`, using `media/audio/microphone.py` and `media/audio/playback.py` |
 
@@ -39,7 +39,7 @@ Speech recognition uses what an administrator chose, and nothing else: an extern
 nothing. A new install is not configured, and then recognition is answered with "Speech recognition is not configured".
 A stored key is not a choice.
 
-An administrator chooses on the SLM, under **Settings, Admin, Speech recognition** (`PUT
+An administrator chooses on the SLM, under **Settings, Admin, Speech** (`PUT
 /api/voice/speech-setup/choice`, accepted only from that page of a signed-in administrator): Deepgram, AssemblyAI, Google Cloud, Tilde (Latvian), this server, or nothing. The
 choice holds for every way speech is recognised: the transcriber and recordings handed to it, `POST
 /api/voice/transcribe`, knowledge-base audio, multimodal voice input and the server microphone. Nothing switches between
@@ -71,6 +71,36 @@ changed later takes effect without a restart.
 Realtime voice (speech to speech) is separate: it has its own provider setting and does not follow this selection
 (#23703).
 
+## Who speaks
+
+Speech output uses the provider an administrator chose on the same SLM page, under **Speech output** (`PUT
+/api/voice/speech-setup/output-choice`), and no other (#23066). Both providers keep the text on AutoBot and speak
+English:
+
+| Choice | What speaks |
+| --- | --- |
+| Speech worker (`local`) | this installation's speech worker; voices and voice cloning |
+| Offline engine (`offline`) | `espeak-ng` through `pyttsx3` on the backend host; one plain voice, no cloning |
+
+The offline engine needs the `pyttsx3` package, which AutoBot does not install, and the `espeak-ng` system library.
+Without them the page says so and nothing is spoken. It is never chosen automatically. With it, creating, cloning and
+deleting a voice are refused with `voice.provider_cannot`.
+
+- **Where a speech worker was deployed, it is already the speech output**: the deployment writes
+  `AUTOBOT_SPEECH_OUTPUT_PROVIDER=local` into the backend's environment, and empty where there is no worker. An
+  environment written before this variable counts a set `AUTOBOT_TTS_WORKER_HOST` as `local` until the role has run.
+  With Docker Compose, which deploys no speech worker, that is a worker you named there yourself.
+- **Elsewhere nothing is chosen until an administrator chooses**: speech is refused with
+  `voice.speech_not_configured`, and the page says so.
+- A choice saved on the page always wins over the environment.
+- A provider that cannot speak gives an error. No other provider or engine answers for it.
+- A voice turn in a language the chosen provider does not list is refused, and its text stays on screen. Typed chat
+  and read-aloud are spoken as before.
+- People choose a voice, not a provider.
+
+The choice is saved in `config/speech_output.json` of the backend, beside the recognition choice, and survives a
+restart.
+
 ## Speech models for single languages
 
 The speech model used on AutoBot's own servers (`openai/whisper-base`, Apache-2.0, about 0.3 GB) is not fetched by
@@ -86,7 +116,7 @@ A language can have a speech model of its own (`autobot_shared/ssot_hf_models.py
 that is Latvian: `AiLab-IMCS-UL/whisper-large-v3-lv-late-cv19` (Apache-2.0, about 3.2 GB to download). No install,
 update or service start fetches it.
 
-An administrator downloads it on the SLM, under **Settings, Admin, Speech recognition**. The page shows size, licence and
+An administrator downloads it on the SLM, under **Settings, Admin, Speech**. The page shows size, licence and
 free disk space first. A download shows its progress, goes on when the page is left, can be stopped and continues where it
 was, and each file is checked against its pinned size and sha256 before it is used, and again at load.
 Download, stop and remove are for a signed-in administrator on that SLM page. Each is in the audit log. Removal asks
@@ -163,7 +193,8 @@ with your message (#20113). Typed chat, dictation into the message box and read-
 - An external provider is told a language only as named by you or decided by the audio. A kept or interface
   language is a hint: a provider that detects gets none, another gets it only when it takes it. A decided language
   the provider does not take is not sent, so the words are still transcribed.
-- The speech worker speaks English. A voice turn in another language is answered in text, with a notice.
+- A voice turn in a language the chosen speech provider does not speak is answered in text, with a notice. This
+  server's speech worker speaks English.
 
 ## API routes
 
@@ -188,15 +219,15 @@ Vosk and Sphinx are providers in the registry when this host has their packages 
 after Whisper. `preferred_stt: vosk` puts Vosk ahead of Whisper for `stt_language`. The registry reads these settings at
 start.
 
-`preferred_tts: coqui` or `gtts` puts that engine ahead of the usual playback in `speak_with_fallback`; without it, that
-method speaks as `speak_text` does.
+`preferred_tts: coqui` or `gtts` makes `speak_with_fallback` use that engine and no other; without it, that method
+speaks as `speak_text` does.
 
 `preferred_stt: google` no longer has an effect and logs a warning at start.
 
 ## Troubleshooting
 
 - **No microphone detected**: check the system audio settings and permissions; `arecord -l` lists devices.
-- **No offline speech**: install a speech driver (`sudo apt-get install espeak-ng`) and `pyttsx3`.
+- **Speech is not configured**: choose who speaks on the SLM speech page.
 - **A feature says "not available"**: install the package named in the message, from the table above.
 
 ## Tuning how fast a reply starts speaking

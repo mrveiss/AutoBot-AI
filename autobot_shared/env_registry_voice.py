@@ -32,6 +32,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_SPEECH_OUTPUT_PROVIDER",
+        type=str,
+        default="",
+        description=(
+            "Who speaks while no speech-output choice has been saved on the SLM: empty is not configured, 'local' "
+            "the speech worker, 'offline' the offline engine. The deployment writes it. Without the variable, a set "
+            "AUTOBOT_TTS_WORKER_HOST counts as 'local'. A saved choice wins (#23066)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_VOICE_BUILTIN_IDS_TTL_SECONDS",
         type=int,
         default=300,

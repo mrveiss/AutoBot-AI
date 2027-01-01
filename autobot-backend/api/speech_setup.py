@@ -2,12 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""How speech is recognised: read it, and choose not configured, this server, or one external provider (#24187).
+"""How speech is recognised and spoken: read it, and choose.
+
+Recognition: not configured, this server, or one external provider (#24187). Speech output: not configured or this
+server (#23066).
 
 The SLM's speech page reads through its voice proxy with the service key, which the read route admits by name,
 and saves with a single-use permission the SLM gives for that one change (``security/slm_action_gate.py``). The
-choice is the one stored value the backend and the Celery worker already read
-(``voice_processing/providers/selection.py``); nothing is kept anywhere else, and no key is ever returned.
+recognition choice is the one stored value the backend and the Celery worker already read
+(``voice_processing/providers/selection.py``), the speech-output choice the one in
+``voice_processing/synthesis/selection.py``; nothing is kept anywhere else, and no key is ever returned.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from media.audio.speech_models import local_models_supported
 from middleware.audit_middleware import audit_log_from_request
 from security.slm_action_gate import speech_change_gate
 from voice_processing.providers import selection
+from voice_processing.synthesis import selection as synthesis_selection
 
 router = APIRouter(prefix="/speech-setup", tags=["voice", "speech-setup"])
 #: Mounted with ``router``, beside it: /voice/speech-models.
@@ -37,7 +42,12 @@ _SLM = "slm-voice-proxy"
 
 async def _setup() -> SpeechSetup:
     providers = await asyncio.to_thread(selection.list_available_providers)  # #23409: reads the vault
-    return SpeechSetup(choice=await asyncio.to_thread(selection.recognition_choice), providers=providers)
+    return SpeechSetup(
+        choice=await asyncio.to_thread(selection.recognition_choice),
+        providers=providers,
+        output_choice=await asyncio.to_thread(synthesis_selection.speech_output_choice),
+        output_providers=await asyncio.to_thread(synthesis_selection.list_synthesis_providers),
+    )
 
 
 @router.get("/status", response_model=SpeechSetupStatus)
@@ -72,4 +82,22 @@ async def choose_speech_recognition(body: SpeechChoice, request: Request) -> Spe
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="unknown_provider") from exc
     await audit_log_from_request(request, operation="speech_recognition.choose", resource=body.choice or "unset")
+    return await _setup()
+
+
+@router.put(
+    "/output-choice",
+    response_model=SpeechSetup,
+    dependencies=[Depends(speech_change_gate(slm_action.SPEECH_OUTPUT_CHOOSE))],
+)
+@with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="speech_output_choose", error_code_prefix="VOICE")
+async def choose_speech_output(body: SpeechChoice, request: Request) -> SpeechSetup:
+    """Save who speaks; it holds for every backend worker at once (#23066)."""
+    try:
+        await asyncio.to_thread(synthesis_selection.set_speech_output_choice, body.choice)
+    except PassThroughError:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="unknown_provider") from exc
+    await audit_log_from_request(request, operation="speech_output.choose", resource=body.choice or "unset")
     return await _setup()

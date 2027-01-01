@@ -812,6 +812,7 @@
     "languageVoicesActive": "Voix {count} spécifiques à la langue configurées",
     "confirmDeleteVoiceTitle": "Supprimer le profil vocal",
     "voiceNotOffered": "Cette voix ne vous est pas proposée, la voix par défaut est donc utilisée.",
+    "speechNotConfigured": "La synthèse vocale n'est pas encore configurée. Un administrateur la choisit dans les pages d'administration du SLM.",
     "textTooLong": "Une partie du texte dépasse ce que le serveur lit en une seule requête ; elle n’a donc pas été lue.",
     "languageNotSpoken": "La synthèse vocale n'est pas disponible en {language}, la réponse est donc affichée en texte seulement.",
     "replyShortened": "La réponse est longue : seul son début est lu.",
@@ -820,7 +821,8 @@
     "tapToEnableAudio": "Touchez n'importe où pour activer la lecture audio",
     "errors": {
       "inUse": "Cette voix est en cours d'utilisation par une synthèse. Réessayez de la supprimer dans un instant.",
-      "consentRequired": "Cloner une voix exige le consentement de la personne qui parle. Confirmez qu'il s'agit de votre propre voix, ou indiquez le nom de la personne qui a donné son accord."
+      "consentRequired": "Cloner une voix exige le consentement de la personne qui parle. Confirmez qu'il s'agit de votre propre voix, ou indiquez le nom de la personne qui a donné son accord.",
+      "providerCannot": "Le fournisseur de synthèse vocale choisi n'a qu'une voix intégrée et ne peut ni conserver ni cloner de voix."
     },
     "micProcessing": {
       "label": "Nettoyer l'audio du micro",

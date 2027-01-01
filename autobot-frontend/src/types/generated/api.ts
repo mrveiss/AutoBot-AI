@@ -7268,6 +7268,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-setup/output-choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["choose_speech_output_api_voice_speech_setup_output_choice_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/speech-models": {
         parameters: {
             query?: never;
@@ -75579,6 +75595,22 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SpeechOutputProviderState */
+        SpeechOutputProviderState: {
+            /** Id */
+            id: string;
+            /** External */
+            external: boolean;
+            /** Languages */
+            languages: string[];
+            /**
+             * Installed
+             * @default true
+             */
+            installed: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** SpeechProviderState */
         SpeechProviderState: {
             /** Id */
@@ -75598,6 +75630,13 @@ export interface components {
             choice: string | null;
             /** Providers */
             providers: components["schemas"]["SpeechProviderState"][];
+            /** Output Choice */
+            output_choice?: string | null;
+            /**
+             * Output Providers
+             * @default []
+             */
+            output_providers: components["schemas"]["SpeechOutputProviderState"][];
         } & {
             [key: string]: unknown;
         };
@@ -97222,6 +97261,37 @@ export interface operations {
         };
     };
     choose_speech_recognition_api_voice_speech_setup_choice_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeechChoice"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechSetup"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    choose_speech_output_api_voice_speech_setup_output_choice_put: {
         parameters: {
             query?: never;
             header?: never;

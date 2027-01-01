@@ -33,6 +33,6 @@ describe('SpeechRecognitionStep', () => {
     await wrapper.find('[data-test="speech-skip"]').trigger('click')
 
     expect(wrapper.find('[data-test="page"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Speech Recognition')
+    expect(wrapper.text()).toContain('Settings, Admin, Speech')
   })
 })

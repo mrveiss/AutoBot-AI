@@ -19,10 +19,22 @@ class SpeechProviderState(BaseModel):
     languages: list[str]
 
 
+class SpeechOutputProviderState(BaseModel):
+    id: str
+    #: True: the text to be spoken is sent to a company outside AutoBot.
+    external: bool
+    languages: list[str]
+    #: False: what it needs is not on this server, so it cannot speak yet.
+    installed: bool = True
+
+
 class SpeechSetup(BaseModel):
     #: None: not configured. "local": on AutoBot's own servers. Else the external provider's id.
     choice: Optional[str]
     providers: list[SpeechProviderState]
+    #: Who speaks (#23066). None: not configured. "local": the speech worker on AutoBot's own servers.
+    output_choice: Optional[str] = None
+    output_providers: list[SpeechOutputProviderState] = []
 
 
 class SpeechSetupStatus(BaseModel):

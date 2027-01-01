@@ -4,7 +4,7 @@
 // Author: mrveiss
 
 /**
- * Speech recognition setup (#24187): the one choice and the optional speech models (#24022).
+ * Speech setup: the recognition choice (#24187), who speaks (#23066) and the optional speech models (#24022).
  *
  * Both live on AutoBot; the SLM backend forwards these calls and stores nothing. The forwarded
  * routes publish no schema on the SLM, so the shapes are written here; they are those of
@@ -20,10 +20,22 @@ export interface SpeechProvider {
   languages: string[]
 }
 
+export interface SpeechOutputProvider {
+  id: string
+  /** The text to be spoken leaves AutoBot. */
+  external: boolean
+  languages: string[]
+  /** False: what it needs is not on the server, so it cannot speak yet. */
+  installed?: boolean
+}
+
 /** `choice`: null is not configured, `local` is AutoBot's own servers, else a provider id. */
 export interface SpeechSetup {
   choice: string | null
   providers: SpeechProvider[]
+  /** Absent from a backend without speech-output providers (#23066). */
+  output_choice?: string | null
+  output_providers?: SpeechOutputProvider[]
 }
 
 export interface SpeechModel {
@@ -48,6 +60,8 @@ export function useSpeechSetupApi() {
     getSetup: async () => (await slmApiClient.get('/voice/speech-setup')) as SpeechSetup,
     saveChoice: async (choice: string | null) =>
       (await slmApiClient.put('/voice/speech-setup/choice', { choice })) as SpeechSetup,
+    saveOutputChoice: async (choice: string | null) =>
+      (await slmApiClient.put('/voice/speech-setup/output-choice', { choice })) as SpeechSetup,
     listModels: async () => (await slmApiClient.get('/voice/speech-models')) as SpeechModelList,
     downloadModel: async (modelId: string) => {
       await slmApiClient.post('/voice/speech-models/download', { model_id: modelId })

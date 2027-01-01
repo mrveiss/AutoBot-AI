@@ -346,10 +346,27 @@ async def _fits_limit(msg: dict, ws: WebSocket) -> bool:
     return True
 
 
+async def _speech_configured(msg: dict, ws: WebSocket) -> bool:
+    """False, with the client told and the sentence ended, while no speech provider is chosen (#23066)."""
+    if not msg.get("text", "").strip():
+        return True
+    try:
+        await asyncio.to_thread(speech_output.resolve_tts_provider)
+    except speech_output.SpeechOutputNotConfigured:
+        ref = _sentence_ref(msg)
+        refusal = {"type": "error", "code": speech_output.SPEECH_NOT_CONFIGURED_CODE, **ref}
+        await _send_json(ws, {**refusal, "message": speech_output.SPEECH_NOT_CONFIGURED_MESSAGE})
+        await _send_json(ws, {"type": "tts_end", **ref})  # the page waits until the sentence ends
+        return False
+    except SPEECH_SERVICE_DOWN as exc:  # chosen and not answering: the synthesis reports that
+        logger.debug("The speech provider could not be resolved: %s", type(exc).__name__)
+    return True
+
+
 async def _speaks_language(msg: dict, ws: WebSocket) -> bool:
     """False, with the client told and the sentence ended, for a voice turn that cannot be spoken (#20113)."""
     try:
-        speech_output.admit_turn_language(str(msg.get("turn_language") or ""))
+        await asyncio.to_thread(speech_output.admit_turn_language, str(msg.get("turn_language") or ""))
     except speech_output.SpeechLanguageNotSpoken as exc:
         ref = _sentence_ref(msg)
         refusal = {"type": "error", "code": speech_output.LANGUAGE_NOT_SPOKEN_CODE, "message": str(exc)}
@@ -360,8 +377,13 @@ async def _speaks_language(msg: dict, ws: WebSocket) -> bool:
 
 
 async def _admits(msg: dict, ws: WebSocket, ctx: dict) -> bool:
-    """Whether this frame's sentence is spoken: the access rule, then the length limit, then the language."""
-    return await _asks_offered_voice(msg, ws, ctx) and await _fits_limit(msg, ws) and await _speaks_language(msg, ws)
+    """Whether this frame's sentence is spoken: a provider is chosen, then access, the limit and the language."""
+    return (
+        await _speech_configured(msg, ws)
+        and await _asks_offered_voice(msg, ws, ctx)
+        and await _fits_limit(msg, ws)
+        and await _speaks_language(msg, ws)
+    )
 
 
 async def _handle_ws_message(

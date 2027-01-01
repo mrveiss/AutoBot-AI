@@ -23,6 +23,7 @@ def test_the_service_key_is_admitted_by_name_on_the_read_route_only():
         "speech_setup_status": None,
         "read_speech_setup": "slm-voice-proxy",
         "choose_speech_recognition": None,
+        "choose_speech_output": None,
     }
 
 

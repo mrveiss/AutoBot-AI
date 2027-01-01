@@ -1,0 +1,228 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""#23066: the chosen speech provider is the one that speaks, nothing is chosen on a new install, and no other path
+asks for the speech client. The speech service is stood in for."""
+
+import ast
+import asyncio
+import io
+import wave
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi import HTTPException
+
+from api import speech_setup, voice_synthesis
+from autobot_shared import ssot_config
+from services import speech_output
+from services.offline_speech import OfflineSpeechUnavailable
+from services.tts_client import TTSWorkerUnavailable
+from testkit.speech_routes import answers, post, speech
+from voice_interface import VoiceInterface
+from voice_processing.synthesis import selection
+
+_BACKEND = Path(__file__).resolve().parents[2]
+#: The real resolution, over the stand-in that ``speech`` puts in its place.
+_RESOLVE = speech_output.resolve_tts_provider
+#: Where the speech client may be asked for: its own module and the provider that wraps it.
+_MAY_ASK = {"services/tts_client.py", "voice_processing/synthesis/local_worker.py"}
+_ENGINE = "voice_processing.synthesis.offline.get_offline_speech_engine"
+
+
+def _wav() -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(22050)
+        out.writeframes(bytes(200))
+    return buffer.getvalue()
+
+
+@pytest.fixture()
+def choice_file(tmp_path, monkeypatch):
+    """A new install: no saved choice and no default."""
+    path = tmp_path / "speech_output.json"
+    monkeypatch.setattr(selection, "_output_choice_path", lambda: path)
+    monkeypatch.setenv("AUTOBOT_SPEECH_OUTPUT_PROVIDER", "")
+    return path
+
+
+def test_a_new_install_is_not_configured(choice_file):
+    assert selection.speech_output_choice() is None
+
+
+def test_a_saved_choice_wins_over_the_default(choice_file, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_SPEECH_OUTPUT_PROVIDER", "local")
+    assert selection.speech_output_choice() == "local"
+
+    selection.set_speech_output_choice(None)
+
+    assert selection.speech_output_choice() is None
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"tts_provider": 1}', '{"tts_provider": "unheard-of"}'])
+def test_a_file_that_names_no_provider_chooses_nothing(choice_file, monkeypatch, content):
+    monkeypatch.setenv("AUTOBOT_SPEECH_OUTPUT_PROVIDER", "local")
+    choice_file.write_text(content, encoding="utf-8")
+
+    assert selection.speech_output_choice() is None
+
+
+def test_an_unknown_name_is_not_saved(choice_file):
+    with pytest.raises(ValueError):
+        selection.set_speech_output_choice("unheard-of")
+
+    assert not choice_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_the_slm_page_route_saves_the_choice_and_answers_it(choice_file, monkeypatch):
+    monkeypatch.setattr(speech_setup.selection, "recognition_choice", lambda: None)
+    monkeypatch.setattr(speech_setup.selection, "list_available_providers", lambda: [])
+    monkeypatch.setattr(speech_setup, "audit_log_from_request", AsyncMock())
+
+    with patch(_ENGINE, return_value=MagicMock(available=False)):
+        answer = await speech_setup.choose_speech_output(speech_setup.SpeechChoice(choice="local"), MagicMock())
+
+    assert answer.output_choice == "local"
+    assert [(p.id, p.external, p.languages, p.installed) for p in answer.output_providers] == [
+        ("local", False, ["en"], True),
+        ("offline", False, ["en"], False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("written", "host", "chosen"),
+    [
+        (None, "10.0.0.9", "local"),  # an environment written before the variable, with a worker named
+        (None, None, None),
+        ("", "127.0.0.1", None),  # the deployment says there is no worker; the address always has a default
+        ("local", None, "local"),
+    ],
+)
+def test_what_is_chosen_before_anything_is_saved(choice_file, monkeypatch, written, host, chosen):
+    for name, value in (("AUTOBOT_SPEECH_OUTPUT_PROVIDER", written), ("AUTOBOT_TTS_WORKER_HOST", host)):
+        monkeypatch.delenv(name, raising=False)
+        if value is not None:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setattr(ssot_config.config, "vm", ssot_config.VMConfig(_env_file=None))
+
+    assert selection.speech_output_choice() == chosen
+
+
+@pytest.fixture()
+def offline_chosen(choice_file):
+    """An administrator chose the offline engine; the engine itself is stood in for."""
+    selection.set_speech_output_choice("offline")
+    with patch(_ENGINE) as engine:
+        engine.return_value.synthesize_wav.return_value = _wav()
+        yield engine.return_value
+
+
+@pytest.mark.parametrize("stream", ["false", "true"])
+def test_the_chosen_offline_engine_speaks_and_the_worker_is_not_asked(offline_chosen, fixture_wav, stream):
+    with speech(fixture_wav) as (client, tts, _), patch.object(speech_output, "resolve_tts_provider", _RESOLVE):
+        response = client.post("/api/voice/synthesize", data={"text": "hello", "stream": stream})
+
+    assert response.status_code == 200, response.text
+    offline_chosen.synthesize_wav.assert_called_once_with("hello", 150)
+    tts.synthesize.assert_not_awaited()
+    tts.stream_or_synthesize.assert_not_called()
+
+
+def test_an_offline_engine_that_is_not_there_is_a_coded_503(offline_chosen, fixture_wav):
+    offline_chosen.synthesize_wav.side_effect = OfflineSpeechUnavailable("not installed")
+    with speech(fixture_wav) as (client, _, _), patch.object(speech_output, "resolve_tts_provider", _RESOLVE):
+        response = post(client, fixture_wav, "synthesize", "hello")
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "voice.speech_unavailable"
+
+
+def test_cloning_with_the_offline_engine_is_refused_with_a_code(offline_chosen, fixture_wav):
+    with speech(fixture_wav) as (client, _, _), patch.object(speech_output, "resolve_tts_provider", _RESOLVE):
+        response = post(client, fixture_wav, "clone-voice", "hello")
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "voice.provider_cannot"
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_voice_of_the_offline_engine_is_refused_with_a_code(offline_chosen):
+    with pytest.raises(HTTPException) as refused:
+        await voice_synthesis.voice_delete_api("default")
+
+    assert refused.value.status_code == 422
+    assert refused.value.detail["code"] == "voice.provider_cannot"
+
+
+@pytest.mark.asyncio
+async def test_server_playback_with_the_offline_engine_uses_the_configured_rate(offline_chosen, tmp_path):
+    config = tmp_path / "config.yaml"
+    settings = "voice_interface:\n  pyttsx3_rate: 120\n  pyttsx3_volume: 0.5\n"
+    await asyncio.to_thread(config.write_text, settings, encoding="utf-8")
+
+    result = await VoiceInterface(str(config)).speak_text("hello")
+
+    assert result["status"] == "success"
+    offline_chosen.speak.assert_called_once_with("hello", 120, 0.5)
+
+
+def _sources():
+    for path in _BACKEND.rglob("*.py"):
+        name = path.relative_to(_BACKEND).as_posix()
+        if not ({"tests", "testkit", "venv", "node_modules"} & set(name.split("/"))) and "_test" not in path.stem:
+            if not path.name.startswith("test_"):
+                yield name, path.read_text(encoding="utf-8", errors="replace")
+
+
+def test_no_synthesis_path_outside_the_provider_asks_for_the_speech_client():
+    asking = set()
+    for name, text in _sources():
+        if "get_tts_client" not in text and "TTSClient" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Call):
+                called = getattr(node.func, "id", getattr(node.func, "attr", ""))
+                if called in {"get_tts_client", "TTSClient"}:
+                    asking.add(name)
+            if isinstance(node, ast.ImportFrom) and any(a.name == "get_tts_client" for a in node.names):
+                asking.add(name)
+
+    assert asking == _MAY_ASK
+
+
+@pytest.mark.parametrize("route", ["synthesize", "speak", "clone-voice"])
+def test_every_route_says_that_nothing_is_configured(choice_file, fixture_wav, route):
+    with speech(fixture_wav) as (client, tts, _), patch.object(speech_output, "resolve_tts_provider", _RESOLVE):
+        response = post(client, fixture_wav, route, "hello")
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "voice.speech_not_configured"
+    tts.synthesize.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["speak", "speak_sentence"])
+def test_the_connection_says_so_and_ends_the_sentence(choice_file, fixture_wav, kind):
+    with speech(fixture_wav) as (client, tts, _), patch.object(speech_output, "resolve_tts_provider", _RESOLVE):
+        with client.websocket_connect("/api/voice/stream") as socket:
+            seen = answers(socket, kind, "hello")
+
+    assert [message["type"] for message in seen] == ["error", "tts_end"]
+    assert seen[0]["code"] == "voice.speech_not_configured"
+    tts.stream_or_synthesize.assert_not_called()
+
+
+@pytest.mark.parametrize("stream", ["false", "true"])
+def test_a_failing_chosen_provider_is_replaced_by_none(fixture_wav, stream):
+    with speech(fixture_wav) as (client, tts, _):
+        tts.synthesize.side_effect = TTSWorkerUnavailable("503")
+        tts.stream_or_synthesize.side_effect = TTSWorkerUnavailable("503")
+        response = client.post("/api/voice/synthesize", data={"text": "hello", "stream": stream})
+
+    assert response.status_code == 503, response.text
+    assert response.json()["detail"]["code"] == "voice.speech_unavailable"

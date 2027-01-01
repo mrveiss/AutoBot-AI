@@ -110,7 +110,7 @@ class OfferedVoices:
             return True
         if voice_id in await asyncio.to_thread(_personality_voices):
             return True
-        return voice_id in await _builtin_voice_ids(self._provider())
+        return voice_id in await _builtin_voice_ids(await asyncio.to_thread(self._provider))
 
 
 async def require_offered_voice(request: Request, user: dict, voice_id: str, provider: Callable) -> None:

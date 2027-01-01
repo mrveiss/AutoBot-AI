@@ -815,6 +815,7 @@
     "languageVoicesActive": "{count} sprachspezifische(n) Stimme(n) konfiguriert",
     "confirmDeleteVoiceTitle": "Stimmprofil löschen",
     "voiceNotOffered": "Diese Stimme steht Ihnen nicht zur Verfügung, daher wird die Standardstimme verwendet.",
+    "speechNotConfigured": "Die Sprachausgabe ist noch nicht eingerichtet. Ein Administrator wählt sie auf den Verwaltungsseiten des SLM aus.",
     "textTooLong": "Ein Teil des Textes ist länger, als der Server in einer Anfrage vorliest, und wurde deshalb nicht gesprochen.",
     "languageNotSpoken": "Sprachausgabe ist für {language} nicht verfügbar, daher wird die Antwort nur als Text angezeigt.",
     "replyShortened": "Die Antwort ist lang, deshalb wird nur ihr Anfang gesprochen.",
@@ -823,7 +824,8 @@
     "tapToEnableAudio": "Tippen Sie irgendwo, um die Audiowiedergabe zu aktivieren",
     "errors": {
       "inUse": "Diese Stimme wird gerade für eine Sprachausgabe verwendet. Versuchen Sie das Löschen gleich noch einmal.",
-      "consentRequired": "Zum Klonen einer Stimme ist die Einwilligung der sprechenden Person nötig. Bestätigen Sie, dass es Ihre eigene Stimme ist, oder nennen Sie die Person, die zugestimmt hat."
+      "consentRequired": "Zum Klonen einer Stimme ist die Einwilligung der sprechenden Person nötig. Bestätigen Sie, dass es Ihre eigene Stimme ist, oder nennen Sie die Person, die zugestimmt hat.",
+      "providerCannot": "Der gewählte Sprachausgabe-Anbieter hat eine eingebaute Stimme und kann keine Stimmen speichern oder klonen."
     },
     "micProcessing": {
       "label": "Mikrofonton bereinigen",

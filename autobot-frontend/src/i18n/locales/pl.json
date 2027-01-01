@@ -826,6 +826,7 @@
     "languageVoicesActive": "Skonfigurowano głosy specyficzne dla języka {count}",
     "confirmDeleteVoiceTitle": "Usuń profil głosu",
     "voiceNotOffered": "Ten głos nie jest dla ciebie dostępny, dlatego używany jest głos domyślny.",
+    "speechNotConfigured": "Synteza mowy nie jest jeszcze skonfigurowana. Administrator wybiera ją na stronach administracyjnych SLM.",
     "textTooLong": "Część tekstu jest dłuższa, niż serwer odczytuje w jednym żądaniu, więc nie została odczytana.",
     "languageNotSpoken": "Mowa nie jest dostępna dla tego języka ({language}), więc odpowiedź jest pokazana tylko jako tekst.",
     "replyShortened": "Odpowiedź jest długa, więc odczytywany jest tylko jej początek.",
@@ -834,7 +835,8 @@
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
     "errors": {
       "inUse": "Ten głos jest teraz używany przez syntezę mowy. Spróbuj go usunąć ponownie za chwilę.",
-      "consentRequired": "Sklonowanie głosu wymaga zgody osoby mówiącej. Potwierdź, że to Twój własny głos, albo podaj imię i nazwisko osoby, która wyraziła zgodę."
+      "consentRequired": "Sklonowanie głosu wymaga zgody osoby mówiącej. Potwierdź, że to Twój własny głos, albo podaj imię i nazwisko osoby, która wyraziła zgodę.",
+      "providerCannot": "Wybrany dostawca mowy ma jeden wbudowany głos i nie może zapisywać ani klonować głosów."
     },
     "micProcessing": {
       "label": "Oczyszczanie dźwięku z mikrofonu",

@@ -1,12 +1,13 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- How speech is recognised: not configured, AutoBot's own servers, or one external provider (#24187). -->
+<!-- How speech is recognised (#24187) and who speaks (#23066). Nothing is chosen for the administrator. -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseButton } from '@autobot/ui'
 import SpeechModelsPanel from '@/components/speech/SpeechModelsPanel.vue'
+import SpeechOutputChoice from '@/components/speech/SpeechOutputChoice.vue'
 import { useSpeechSetupApi, type SpeechSetup } from '@/composables/useSpeechSetupApi'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
 
@@ -21,6 +22,8 @@ const picked = ref(NOT_CONFIGURED)
 const loading = ref(false)
 const saving = ref(false)
 const saved = ref(false)
+const savingOutput = ref(false)
+const outputSaved = ref(false)
 const error = ref<string | null>(null)
 
 const changed = computed(() => !!setup.value && picked.value !== (setup.value.choice ?? NOT_CONFIGURED))
@@ -64,12 +67,28 @@ async function save(): Promise<void> {
   }
 }
 
+/** Saved apart from recognition: a pick there that is not saved yet stays as it is. */
+async function saveOutput(choice: string | null): Promise<void> {
+  savingOutput.value = true
+  outputSaved.value = false
+  error.value = null
+  try {
+    setup.value = await api.saveOutputChoice(choice)
+    outputSaved.value = true
+  } catch (e: unknown) {
+    error.value = autobotApiErrorMessage(e, t('settings.admin.speechRecognitionSettings.failedToSave'))
+  } finally {
+    savingOutput.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
 <template>
   <div class="p-6 space-y-6">
     <BaseAlert v-if="error" variant="error" :message="error" />
+    <BaseAlert v-if="outputSaved" variant="success" :message="t('settings.admin.speechRecognitionSettings.output.saved')" />
     <BaseAlert v-if="saved && !changed" variant="success" :message="t('settings.admin.speechRecognitionSettings.saved')" />
 
     <div>
@@ -110,6 +129,14 @@ onMounted(load)
         {{ t(`settings.admin.speechRecognitionSettings.${saving ? 'saving' : 'save'}`) }}
       </BaseButton>
     </fieldset>
+
+    <SpeechOutputChoice
+      v-if="setup?.output_providers"
+      :choice="setup.output_choice ?? null"
+      :providers="setup.output_providers"
+      :saving="savingOutput"
+      @save="saveOutput"
+    />
 
     <SpeechModelsPanel />
   </div>

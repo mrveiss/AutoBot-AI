@@ -7,7 +7,7 @@ Voice Interface - this host's own microphone and speakers.
 
 It captures and plays audio; it loads no speech engine (#23678):
 - Speech to text: the captured phrase goes to the speech provider registry.
-- Text to speech: the speech client's audio is played; the offline engine is the only fallback.
+- Text to speech: the chosen speech provider's audio is played; no other engine speaks in its place (#23066).
 - ``listen_with_fallback`` / ``speak_with_fallback`` are a deliberate reserve with no caller (#17783).
 """
 
@@ -24,7 +24,6 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 from autobot_shared.ssot_config import config
 from config.manager import get_config_manager
-from services.offline_speech import get_offline_speech_engine
 
 logger = get_logger(__name__)
 
@@ -140,13 +139,15 @@ class VoiceInterface:
     # -- text to speech -------------------------------------------------
 
     async def _synthesize_with_client(self, text: str) -> bytes | None:
-        """Audio from the speech client; None when the worker cannot be reached or fails server-side."""
-        from services.tts_client import TTSWorkerUnavailable, get_tts_client
+        """Audio from the chosen speech provider (#23066); None when none is chosen or it fails server-side."""
+        from services import speech_output
+        from services.tts_client import TTSWorkerUnavailable
 
         try:
-            return await get_tts_client().synthesize(text)
+            tts = await asyncio.to_thread(speech_output.resolve_tts_provider)
+            return await tts.synthesize(text)
         except (TTSWorkerUnavailable, OSError, asyncio.TimeoutError, aiohttp.ClientError) as exc:
-            logger.warning("TTS worker synthesis failed: %s", exc)
+            logger.warning("Speech synthesis failed: %s", exc)
             return None
 
     @staticmethod
@@ -155,32 +156,43 @@ class VoiceInterface:
 
         return await asyncio.to_thread(play_audio, audio)
 
-    async def _speak_offline(self, text: str) -> bool:
-        """Say *text* with the offline engine and the configured rate and volume."""
-        rate = self.voice_config.get("pyttsx3_rate", 150)
-        volume = self.voice_config.get("pyttsx3_volume", 1.0)
+    async def _speak_offline(self, text: str) -> Optional[Dict[str, Any]]:
+        """Say *text* on the audio device, with the configured rate and volume, when the offline engine is the
+        chosen provider; None when it is not."""
+        from services import speech_output
+        from services.tts_client import TTSWorkerUnavailable
+        from voice_processing.synthesis.offline import OfflineSpeechSynthesis
+
         try:
-            await asyncio.to_thread(get_offline_speech_engine().speak, text, rate, volume)
-        except Exception as exc:
-            logger.warning("Offline speech failed: %s", exc)
-            return False
-        return True
+            tts = await asyncio.to_thread(speech_output.resolve_tts_provider)
+            if not isinstance(tts, OfflineSpeechSynthesis):
+                return None
+            rate = self.voice_config.get("pyttsx3_rate", 150)
+            volume = self.voice_config.get("pyttsx3_volume", 1.0)
+            await asyncio.to_thread(tts.speak, text, rate, volume)
+        except TTSWorkerUnavailable as exc:
+            logger.warning("Speech synthesis failed: %s", exc)
+            return self._error("Speech output is not available.")
+        return self._spoken()
 
     async def speak_text(self, text: str, audio: bytes | None = None) -> Dict[str, Any]:
         """Play *text* on this host's speakers.
 
         Args:
             text: What to say.
-            audio: The speech client's audio for *text*, when the caller already has it.
+            audio: The speech provider's audio for *text*, when the caller already has it.
         """
         if audio is None:
+            spoken = await self._speak_offline(text)
+            if spoken is not None:
+                return spoken
             audio = await self._synthesize_with_client(text)
-        played = await self._play(audio) if audio else False
+        if not audio:
+            return self._error("Speech output is not available.")
+        played = await self._play(audio)
         if played is None:
             return self._busy()
         if played:
-            return self._spoken()
-        if await self._speak_offline(text):
             return self._spoken()
         return self._error("Text-to-speech playback is not available on this server.")
 
@@ -212,18 +224,20 @@ class VoiceInterface:
         return await self._speak_reserve("gTTS", gtts_mp3(text, self.voice_config.get("gtts_lang", "en")))
 
     def _get_tts_backend_priority(self) -> list:
-        """(name, speak) pairs: :meth:`speak_text`, preceded by Coqui or gTTS only when ``preferred_tts`` names it."""
+        """The one (name, speak) pair: Coqui or gTTS when ``preferred_tts`` names it, else :meth:`speak_text`.
+
+        One engine, never another after it (#23066).
+        """
         speakers = {"pyttsx3": self.speak_text, "coqui": self._speak_coqui_tts, "gtts": self._speak_gtts}
-        chosen = [self.preferred_tts] if self.preferred_tts in ("coqui", "gtts") else []
-        order = [*chosen, "pyttsx3"]
-        return [(name, speakers[name]) for name in order]
+        name = self.preferred_tts if self.preferred_tts in ("coqui", "gtts") else "pyttsx3"
+        return [(name, speakers[name])]
 
     async def speak_with_fallback(self, text: str) -> Dict[str, Any]:
-        """Like :meth:`speak_text`, after the engine ``preferred_tts`` names when it names a reserve one."""
-        for name, speak in self._get_tts_backend_priority():
-            result = await speak(text)
-            if result.get("status") in ("success", "busy"):  # busy: no other engine over the running audio
-                return {**result, "backend": name}
+        """Like :meth:`speak_text`, with the reserve engine ``preferred_tts`` names instead when it names one."""
+        ((name, speak),) = self._get_tts_backend_priority()
+        result = await speak(text)
+        if result.get("status") in ("success", "busy"):
+            return {**result, "backend": name}
         return self._error("All TTS backends failed.")
 
 

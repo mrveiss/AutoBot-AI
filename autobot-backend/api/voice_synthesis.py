@@ -10,6 +10,7 @@ goes through ``services/speech_output.py``; who may ask is ``api/voice_access.py
 in ``api/voice.py``.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any, Dict, List
@@ -90,8 +91,8 @@ SERVER_PLAYBACK_HEADER = "X-Server-Playback"
 async def _play_on_server(request: Request, text: str, audio: bytes) -> str:
     """Play *audio*, the speech client's rendering of *text*, on the server's speakers. Returns the header value.
 
-    ``voice_interface`` falls back to the offline engine when the audio cannot be played, and to nothing
-    else: no playback path sends the text off this host (#23678). Absence and failure are both *reported*,
+    ``voice_interface`` plays this audio and no other engine speaks in its place (#23066): no playback path
+    sends the text off this host (#23678). Absence and failure are both *reported*,
     not raised: the caller still receives the synthesized audio and can play it itself. Raising here would
     put a boot accident back in charge of the response, which is the whole defect (#17779).
     """
@@ -174,7 +175,7 @@ async def voice_speak_api(
     # synthesizer this route uses. Audit after synthesis — see voice_synthesize_api.
     response = await _synthesized_audio_response(request, text, voice_id, language, stream)
     playback = "not-requested"
-    if play_locally:  # the offline fallback is an engine too, and gets the prepared text
+    if play_locally:  # the server speakers get the audio, and the text as it was prepared
         playback = await _play_on_server(request, speech_output.spoken_text(text, language), response.body)
     response.headers[SERVER_PLAYBACK_HEADER] = playback
     security_layer.audit_log(
@@ -226,7 +227,7 @@ async def voice_synthesize_api(
     with speech_failures():
         speech_output.admit(text)
         if isinstance(turn_language, str):  # a direct caller that leaves it out hands over the Form default
-            speech_output.admit_turn_language(turn_language)
+            await asyncio.to_thread(speech_output.admit_turn_language, turn_language)
     # Synthesise first, then audit. Logging "success" before the worker is
     # called would record a success for a run that then 500s (#13215 review).
     # With stream=true the status is committed before the body is produced, so
@@ -267,9 +268,10 @@ async def voice_limits_api(current_user: dict = Depends(voice_access.require_spe
 )
 @service_opt_in("slm-voice-proxy")
 async def voice_list_api(current_user: dict = Depends(voice_access.require_voice_list)):
-    """List available voice profiles from TTS worker."""
+    """List the chosen speech provider's voices."""
     with speech_failures():
-        return await voice_access.voices_for(current_user, await speech_output.resolve_tts_provider().list_voices())
+        tts = await asyncio.to_thread(speech_output.resolve_tts_provider)
+        return await voice_access.voices_for(current_user, await tts.list_voices())
 
 
 @router.post(
@@ -294,9 +296,8 @@ async def voice_create_api(
     audio_bytes, consent = await attested_reference(audio, current_user, consent_self, consent_speaker)
     try:
         with speech_failures():
-            return await speech_output.resolve_tts_provider().create_voice(
-                name, audio_bytes, "ref.wav", consent=consent
-            )
+            tts = await asyncio.to_thread(speech_output.resolve_tts_provider)
+            return await tts.create_voice(name, audio_bytes, "ref.wav", consent=consent)
     except TTSReferenceAudioRejected as exc:
         raise reference_rejected(exc) from exc
 
@@ -314,9 +315,10 @@ async def voice_create_api(
 )
 async def voice_delete_api(voice_id: str):
     """Delete a custom voice profile."""
-    tts = speech_output.resolve_tts_provider()
     try:
-        success = await tts.delete_voice(voice_id)
+        with speech_failures():
+            tts = await asyncio.to_thread(speech_output.resolve_tts_provider)
+            success = await tts.delete_voice(voice_id)
     except TTSVoiceInUse:  # #23315: a running synthesis holds it; the client may retry, it is not missing
         raise HTTPException(
             status_code=409, detail={"code": VOICE_IN_USE_CODE, "message": "The voice is in use by a synthesis"}

@@ -18,6 +18,12 @@ import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { appendConsent } from '@/composables/voiceConsentForm'
+import {
+  PROVIDER_CANNOT_CODE,
+  PROVIDER_CANNOT_KEY,
+  SPEECH_NOT_CONFIGURED_CODE,
+  saysNotConfigured,
+} from '@/composables/voiceSpeechSetup'
 
 const logger = createLogger('useVoiceProfiles')
 
@@ -113,9 +119,13 @@ const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
   onSuccess: (data) => {
     voices.value = data
   },
+  onResponse: async (response) =>
+    response.status === 503 && (await saysNotConfigured(response))
+      ? `fetchVoices returned 503 ${SPEECH_NOT_CONFIGURED_CODE}` // #23066
+      : undefined,
   onError: (message) => {
     logger.error('fetchVoices error:', message)
-    failWith({ text: message })
+    failWith(message.endsWith(SPEECH_NOT_CONFIGURED_CODE) ? { key: 'voice.speechNotConfigured' } : { text: message })
   },
 })
 
@@ -173,6 +183,10 @@ export function useVoiceProfiles() {
         failWith({ key: VOICE_CONSENT_REQUIRED_KEY })
         return false
       }
+      if (isHttpError(e) && e.status === 422 && e.code === PROVIDER_CANNOT_CODE) {
+        failWith({ key: PROVIDER_CANNOT_KEY })
+        return false
+      }
       logger.error('createVoice error:', e)
       failWith({ text: String(e) })
       return false
@@ -192,6 +206,10 @@ export function useVoiceProfiles() {
       if (isHttpError(e) && e.status === 409 && e.code === VOICE_IN_USE_CODE) {
         logger.info('deleteVoice refused, voice in use:', voiceId)
         failWith({ key: VOICE_IN_USE_KEY }) // the voice stays listed and selected; a later retry can succeed
+        return false
+      }
+      if (isHttpError(e) && e.status === 422 && e.code === PROVIDER_CANNOT_CODE) {
+        failWith({ key: PROVIDER_CANNOT_KEY })
         return false
       }
       logger.error('deleteVoice error:', e)

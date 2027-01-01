@@ -37,8 +37,8 @@ from voice_processing.providers.sphinx_provider import SphinxProvider
 from voice_processing.providers.vosk_provider import VoskProvider
 from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
 from voice_processing.speech_recognition import SpeechRecognitionEngine
+from voice_processing.synthesis.offline import OfflineSpeechSynthesis
 from voice_processing.system import VoiceProcessingSystem
-from voice_processing.tts_engine import TextToSpeechEngine
 from voice_processing.types import SpeechQuality
 
 _CAPTURE = "media.audio.microphone.capture_phrase_wav"
@@ -46,7 +46,7 @@ _REGISTRY = "voice_processing.providers.get_speech_provider_registry"
 _REGISTRY_INIT = "voice_processing.providers.registry_init"
 _PLAY = "media.audio.playback.play_audio"
 _CLIENT = "services.tts_client.get_tts_client"
-_OFFLINE = "voice_interface.get_offline_speech_engine"
+_OFFLINE = "voice_processing.synthesis.offline.get_offline_speech_engine"
 _REFUSED = AsyncMock(side_effect=EgressBlockedError("refused"))
 
 
@@ -113,12 +113,14 @@ async def test_playback_plays_the_speech_clients_audio(interface):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["worker", "device"])
-async def test_the_offline_engine_is_the_only_fallback(interface, failure):
+@pytest.mark.parametrize("failure", ["worker", "device", "not configured"])
+async def test_no_other_engine_speaks_when_the_chosen_one_cannot(interface, monkeypatch, failure):
+    if failure == "not configured":
+        monkeypatch.setenv("AUTOBOT_SPEECH_OUTPUT_PROVIDER", "")
     answer = {"side_effect": TTSWorkerUnavailable("503")} if failure == "worker" else {"return_value": b"WAV"}
     with patch(_CLIENT, return_value=_client(**answer)), patch(_PLAY, return_value=False), patch(_OFFLINE) as offline:
-        assert (await interface.speak_text("hello"))["status"] == "success"
-    offline.return_value.speak.assert_called_once_with("hello", 150, 1.0)
+        assert (await interface.speak_text("hello"))["status"] == "error"
+    offline.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -216,10 +218,10 @@ def test_a_host_without_the_offline_engine_says_so():
             engine.synthesize_wav("hi")
 
 
-def test_the_voice_processing_engine_uses_the_shared_offline_engine():
-    shared = MagicMock()
-    with patch("voice_processing.tts_engine.get_offline_speech_engine", return_value=shared):
-        assert TextToSpeechEngine().tts_engine is shared
+def test_the_offline_provider_uses_the_shared_offline_engine():
+    shared = MagicMock(available=True)
+    with patch(_OFFLINE, return_value=shared):
+        assert OfflineSpeechSynthesis().installed()
 
 
 @pytest.mark.asyncio
@@ -384,10 +386,10 @@ def test_startup_runs_it_once_as_its_own_step():
     [
         ("pyttsx3", ["pyttsx3"]),
         ("unknown", ["pyttsx3"]),
-        ("coqui", ["coqui", "pyttsx3"]),
-        ("gtts", ["gtts", "pyttsx3"]),
+        ("coqui", ["coqui"]),
+        ("gtts", ["gtts"]),
     ],
 )
-def test_speak_with_fallback_adds_a_reserve_engine_only_when_the_setting_names_it(interface, preferred, order):
+def test_speak_with_fallback_uses_one_engine_the_one_the_setting_names(interface, preferred, order):
     interface.preferred_tts = preferred
     assert [name for name, _ in interface._get_tts_backend_priority()] == order

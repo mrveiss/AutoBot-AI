@@ -23,10 +23,7 @@ import { speechTextLimit } from '@/composables/voiceTextLimit'
 import { firstChunk, firstSample, replyStopped, requestSent, textBoundary } from '@/composables/voiceTiming'
 import { splitForSpeech } from '@/utils/ttsSentences'
 import {
-  SPEECH_UNAVAILABLE_CODE,
-  TEXT_TOO_LONG_CODE,
-  LANGUAGE_NOT_SPOKEN_CODE,
-  VOICE_NOT_OFFERED_CODE,
+  isSentenceRefusal,
   forgetSentences,
   forgetSocketAudio,
   handleSentenceError,
@@ -797,7 +794,7 @@ function _connectTtsWs(): Promise<WebSocket> {
         _drainWhenFree() // a refused sentence has no tts_end
       }
       // #13299: a failed or refused sentence is dealt with above; no "server error" banner beside its retry or notice.
-      if (msg.type === 'error' && [SPEECH_UNAVAILABLE_CODE, TEXT_TOO_LONG_CODE, VOICE_NOT_OFFERED_CODE, LANGUAGE_NOT_SPOKEN_CODE, 'sentence_queue_full'].includes(msg.code)) return
+      if (msg.type === 'error' && isSentenceRefusal(msg.code)) return
       // Fan-out to external subscribers (state machine, transcripts, etc.)
       for (const handler of _voiceSubscribers) {
         try { handler(msg) } catch (e) { logger.warn('voice subscriber error:', e) }

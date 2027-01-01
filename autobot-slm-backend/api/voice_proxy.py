@@ -39,7 +39,7 @@ async def voice_list_voices(
     return await forward_to_main_backend(request, "voice/voices", "Voice")
 
 
-# The calls of the SLM's speech recognition page (#24187). The choice and the models live on the main backend;
+# The calls of the SLM's speech page (#24187, #23066). The choices and the models live on the main backend;
 # nothing about them is stored here. A change carries a single-use permission for exactly that request, given to a
 # usable administrator account only, and names who made it in this log.
 async def _send_change(request: Request, current_user: dict, action: str, api_path: str, what: str) -> Response:
@@ -50,7 +50,7 @@ async def _send_change(request: Request, current_user: dict, action: str, api_pa
 
 @router.get("/speech-setup")
 async def speech_setup(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
-    """The speech recognition choice and which providers have a key."""
+    """The speech choices, which providers have a key, and who can speak."""
     return await forward_to_main_backend(request, "voice/speech-setup", "Voice")
 
 
@@ -79,6 +79,20 @@ async def speech_setup_choice(request: Request, current_user: Annotated[dict, De
         slm_action.SPEECH_CHOOSE,
         "voice/speech-setup/choice",
         "Speech recognition choice changed",
+    )
+
+
+@router.put("/speech-setup/output-choice", openapi_extra=_CHOICE_BODY)
+async def speech_output_choice_change(
+    request: Request, current_user: Annotated[dict, Depends(get_current_user)]
+) -> Response:
+    """Choose who speaks (admin)."""
+    return await _send_change(
+        request,
+        current_user,
+        slm_action.SPEECH_OUTPUT_CHOOSE,
+        "voice/speech-setup/output-choice",
+        "Speech output choice changed",
     )
 
 

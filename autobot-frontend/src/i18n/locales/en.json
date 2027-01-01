@@ -1340,6 +1340,7 @@
     "speaking": "Speaking...",
     "speechUnavailable": "Speech is not available right now.",
     "voiceNotOffered": "That voice is not available to you, so the default voice is used.",
+    "speechNotConfigured": "Speech output is not set up yet. An administrator chooses it in the SLM admin pages.",
     "textTooLong": "Part of the text is longer than the server speaks in one request, so it was not spoken.",
     "languageNotSpoken": "Speech output is not available in {language}, so the reply is shown as text only.",
     "replyShortened": "The reply is long, so only its beginning is spoken.",
@@ -1369,7 +1370,8 @@
     "tapToEnableAudio": "Tap anywhere to enable audio playback",
     "errors": {
       "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment.",
-      "consentRequired": "Cloning a voice needs the speaker's consent. Confirm it is your own voice, or name the speaker who agreed."
+      "consentRequired": "Cloning a voice needs the speaker's consent. Confirm it is your own voice, or name the speaker who agreed.",
+      "providerCannot": "The chosen speech provider has one built-in voice and cannot keep or clone voices."
     },
     "micProcessing": {
       "label": "Clean up microphone audio",

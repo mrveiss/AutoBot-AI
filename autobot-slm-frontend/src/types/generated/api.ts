@@ -5781,6 +5781,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-setup/output-choice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["speech_output_choice_change_api_voice_speech_setup_output_choice_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/voices": {
         parameters: {
             query?: never;
@@ -26055,6 +26071,33 @@ export interface operations {
         };
     };
     speech_setup_choice_api_voice_speech_setup_choice_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    choice?: string | null;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    speech_output_choice_change_api_voice_speech_setup_output_choice_put: {
         parameters: {
             query?: never;
             header?: never;

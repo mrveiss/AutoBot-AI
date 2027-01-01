@@ -18,13 +18,14 @@ import en from '@/locales/en.json'
 
 const getSetup = vi.fn()
 const saveChoice = vi.fn()
+const saveOutputChoice = vi.fn()
 const listModels = vi.fn()
 const downloadModel = vi.fn()
 const stopDownload = vi.fn()
 const removeModel = vi.fn()
 
 vi.mock('@/composables/useSpeechSetupApi', () => ({
-  useSpeechSetupApi: () => ({ getSetup, saveChoice, listModels, downloadModel, stopDownload, removeModel }),
+  useSpeechSetupApi: () => ({ getSetup, saveChoice, saveOutputChoice, listModels, downloadModel, stopDownload, removeModel }),
 }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -148,5 +149,47 @@ describe('SpeechRecognitionSettings on a server without the model list', () => {
     expect(wrapper.find('[data-test="models-unread"]').exists()).toBe(false)
     expect(listModels).toHaveBeenCalledTimes(1)
     vi.useRealTimers()
+  })
+})
+
+describe('SpeechRecognitionSettings, speech output', () => {
+  const OUTPUT = { output_choice: null, output_providers: [{ id: 'local', external: false, languages: ['en'] }] }
+
+  beforeEach(() => {
+    getSetup.mockReset().mockResolvedValue({ choice: null, providers: PROVIDERS, ...OUTPUT })
+    saveOutputChoice.mockReset().mockResolvedValue({ choice: null, providers: PROVIDERS, ...OUTPUT, output_choice: 'local' })
+    saveChoice.mockReset()
+    listModels.mockReset().mockResolvedValue({ supported: true, cache_writable: true, free_bytes: 5000, models: [] })
+  })
+
+  it('preselects nothing, and stores who speaks only on Save', async () => {
+    const wrapper = await mountView()
+
+    expect((wrapper.find('[data-test="output-none"]').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.find('[data-test="output-local"]').setValue(true)
+    expect(saveOutputChoice).not.toHaveBeenCalled()
+    await wrapper.find('[data-test="output-save"]').trigger('click')
+    await flushPromises()
+
+    expect(saveOutputChoice).toHaveBeenCalledWith('local')
+    expect(saveChoice).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Speech output saved.')
+  })
+
+  it('says when what the offline engine needs is not on the server', async () => {
+    const providers = [...OUTPUT.output_providers, { id: 'offline', external: false, languages: ['en'], installed: false }]
+    getSetup.mockResolvedValue({ choice: null, providers: PROVIDERS, output_choice: null, output_providers: providers })
+
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="output-missing-offline"]').exists()).toBe(true)
+    expect(wrapper.find('[data-test="output-missing-local"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Offline engine on AutoBot')
+  })
+
+  it('shows no output choice for a backend that offers none', async () => {
+    getSetup.mockResolvedValue({ choice: null, providers: PROVIDERS })
+
+    expect((await mountView()).find('[data-test="output-none"]').exists()).toBe(false)
   })
 })

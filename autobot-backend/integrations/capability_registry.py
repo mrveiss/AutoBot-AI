@@ -145,6 +145,7 @@ def _populate_default_providers(registry: CapabilityRegistry) -> None:
         logger.debug("ssot_config unavailable — skipping default capability registrations: %s", exc)
         return
 
+    _register_speech_output(registry)  # first: it has no stand-in, and needs no integration below
     from integrations.communication_integration import DiscordIntegration, SlackIntegration
     from integrations.messaging_adapters import DiscordMessagingAdapter, SlackMessagingAdapter
     from services.provider_key_vault import registration_refusal, resolve_provider_key
@@ -157,15 +158,25 @@ def _populate_default_providers(registry: CapabilityRegistry) -> None:
         discord_token = resolve_provider_key("DISCORD_BOT_TOKEN", getattr(_cfg, "discord_bot_token", "") or "")
         _register_messaging_if_token(registry, "discord", discord_token, DiscordIntegration, DiscordMessagingAdapter)
 
-    try:
-        from services.tts_client import get_tts_client
+    _register_stt_if_available(registry)
 
-        registry.register(TTS, get_tts_client())
-        logger.debug("Registered TTSClient for capability=%s", TTS)
+
+def _register_speech_output(registry: CapabilityRegistry) -> None:
+    """Register the speech-output providers; which one speaks is the administrator's choice (#23066)."""
+    try:
+        from voice_processing.synthesis.local_worker import LocalWorkerSynthesis
+
+        registry.register(TTS, LocalWorkerSynthesis())
+        logger.debug("Registered LocalWorkerSynthesis for capability=%s", TTS)
     except Exception as exc:
         logger.warning("Failed to register TTS capability: %s", exc)
+    try:
+        from voice_processing.synthesis.offline import OfflineSpeechSynthesis
 
-    _register_stt_if_available(registry)
+        registry.register(TTS, OfflineSpeechSynthesis())
+        logger.debug("Registered OfflineSpeechSynthesis for capability=%s", TTS)
+    except Exception as exc:
+        logger.warning("Failed to register the offline TTS capability: %s", exc)
 
 
 def _register_stt_if_available(registry: CapabilityRegistry) -> None:

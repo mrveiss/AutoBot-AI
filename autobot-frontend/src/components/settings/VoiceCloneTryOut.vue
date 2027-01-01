@@ -25,6 +25,7 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { appendConsent } from '@/composables/voiceConsentForm'
 import { TEXT_TOO_LONG_CODE } from '@/composables/voiceSocketSentences'
+import { PROVIDER_CANNOT_CODE, PROVIDER_CANNOT_KEY, SPEECH_NOT_CONFIGURED_CODE } from '@/composables/voiceSpeechSetup'
 import { textRefused } from '@/composables/voiceTextLimit'
 import { VOICE_CONSENT_REQUIRED_CODE, type ConsentAttestation } from '@/composables/useVoiceProfiles'
 
@@ -79,6 +80,8 @@ async function refusalKey(response: Response): Promise<string> {
     textRefused()
     return ''
   }
+  if (code === SPEECH_NOT_CONFIGURED_CODE) return 'voice.speechNotConfigured'
+  if (code === PROVIDER_CANNOT_CODE) return PROVIDER_CANNOT_KEY
   return code === VOICE_CONSENT_REQUIRED_CODE ? 'voice.errors.consentRequired' : 'voice.tryOut.failed'
 }
 

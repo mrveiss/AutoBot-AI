@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from services import speech_output
 from testkit.speech_routes import post, speech
+from voice_processing.synthesis.local_worker import WORKER_SPEECH_LANGUAGES
 
 _REPO = Path(__file__).resolve().parents[3]
 _WORKER = _REPO / "autobot-slm-backend/ansible/roles/tts-worker/templates/tts-worker.py.j2"
@@ -60,5 +60,5 @@ def test_the_connection_refuses_and_ends_the_sentence(kind, fixture_wav) -> None
 
 
 def test_the_spoken_set_holds_while_the_worker_loads_no_language() -> None:
-    assert speech_output.WORKER_SPEECH_LANGUAGES == ("en",)
+    assert WORKER_SPEECH_LANGUAGES == ("en",)
     assert "TTSModel.load_model()" in _WORKER.read_text(encoding="utf-8")

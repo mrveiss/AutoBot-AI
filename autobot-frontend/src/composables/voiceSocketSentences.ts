@@ -7,9 +7,15 @@
 // (#13299), and the socket audio still on its way to the timeline. Each sentence is known by the id sent with it,
 // which the server echoes: the same text can be asked for twice.
 
-import { notifyLanguageNotSpoken, notifySpeechUnavailable, notifyVoiceNotOffered } from '@/composables/voiceOutputNotices'
+import {
+  notifyLanguageNotSpoken,
+  notifySpeechNotConfigured,
+  notifySpeechUnavailable,
+  notifyVoiceNotOffered,
+} from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { SPEECH_NOT_CONFIGURED_CODE } from '@/composables/voiceSpeechSetup'
 import { textRefused } from '@/composables/voiceTextLimit'
 
 /** The backend's code for a sentence that could not be synthesised. */
@@ -21,6 +27,18 @@ export const VOICE_NOT_OFFERED_CODE = 'voice.not_offered'
 export const TEXT_TOO_LONG_CODE = 'voice.text_too_long'
 /** The backend's code for a voice turn in a language that cannot be spoken (#20113). */
 export const LANGUAGE_NOT_SPOKEN_CODE = 'voice.language_not_supported'
+
+/** The codes of error frames answered here or by the queue: no "server error" is shown beside them (#13299). */
+export function isSentenceRefusal(code: unknown): boolean {
+  return [
+    SPEECH_UNAVAILABLE_CODE,
+    SPEECH_NOT_CONFIGURED_CODE,
+    TEXT_TOO_LONG_CODE,
+    VOICE_NOT_OFFERED_CODE,
+    LANGUAGE_NOT_SPOKEN_CODE,
+    'sentence_queue_full',
+  ].includes(code as string)
+}
 
 /** Stop asking for a refused voice: the chosen one is let go, and the personality's is read again. */
 export function dropRefusedVoice(voiceId: string): void {
@@ -152,6 +170,11 @@ export function handleSentenceError(
   if (msg.code === TEXT_TOO_LONG_CODE) {
     _awaited.splice(at, 1) // refused, and it would be refused again: not waited for and not said again
     textRefused()
+    return
+  }
+  if (msg.code === SPEECH_NOT_CONFIGURED_CODE) {
+    _awaited.splice(at, 1) // not waited for and not said again: it would be refused again (#23066)
+    notifySpeechNotConfigured()
     return
   }
   if (msg.code === LANGUAGE_NOT_SPOKEN_CODE) {
