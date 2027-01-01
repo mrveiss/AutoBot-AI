@@ -16,6 +16,7 @@ Covers:
 - Exempt paths bypass all checks
 - Non-JSON body methods (GET) are not body-scanned
 - Nested injection in body dict → 400
+- A secret's value is not pattern-checked on the declared routes only (#24485)
 """
 
 from __future__ import annotations
@@ -24,7 +25,13 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from middleware.validation_middleware import ValidationMiddleware
+from middleware import validation_middleware
+from middleware.validation_middleware import (
+    _UNSCANNED_FIELDS,
+    ValidationMiddleware,
+    _scan_body_strings,
+    _unscanned_fields,
+)
 
 # ---------------------------------------------------------------------------
 # Test app fixture
@@ -349,3 +356,136 @@ def test_contrast_json_to_the_upload_route_keeps_the_cap() -> None:
 
 def test_contrast_multipart_to_any_other_route_keeps_the_cap() -> None:
     assert _upload_app().post("/api/other", files={"file": ("a.txt", b"x" * 100)}).status_code == 413
+
+
+# ---------------------------------------------------------------------------
+# #24485: the value of a secret is not pattern-checked; everything else is
+# ---------------------------------------------------------------------------
+
+_SECRET_ROUTES = (
+    ("POST", "/api/secrets/"),
+    ("PUT", "/api/secrets/abc-123"),
+    ("POST", "/api/v2/secrets"),
+    ("POST", "/api/v2/secrets/system"),
+    ("PUT", "/api/v2/secrets/abc-123"),
+    ("PUT", "/api/v2/secrets/system/abc-123"),
+)
+_PASSWORDS = ("pw;rm x", "pw../x")
+
+
+def _private_key_text() -> str:
+    """A key-shaped value with line breaks, built from words so that secret scanners pass over it."""
+    marker = " ".join(("OPENSSH", "PRIVATE", "KEY"))
+    dashes = "-" * 5
+    return "\n".join((f"{dashes}BEGIN {marker}{dashes}", "x" * 40, f"{dashes}END {marker}{dashes}", ""))
+
+
+def _echo_client(method: str, path: str) -> TestClient:
+    """A client whose one route at *path* answers with the body it received."""
+    app = FastAPI()
+    app.add_middleware(ValidationMiddleware)
+
+    async def echo(request: Request) -> dict:
+        return await request.json()
+
+    app.add_api_route(path, echo, methods=[method])
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.mark.parametrize(("method", "path"), _SECRET_ROUTES)
+@pytest.mark.parametrize("value", (_private_key_text(), *_PASSWORDS))
+def test_a_secret_value_arrives_unchanged(method: str, path: str, value: str) -> None:
+    body = {"name": "deploy-key", "description": "a key", "value": value}
+    response = _echo_client(method, path).request(method, path, json=body)
+    assert response.status_code == 200 and response.json() == body
+
+
+@pytest.mark.parametrize("value", (_private_key_text(), *_PASSWORDS))
+def test_contrast_the_same_value_on_another_route_is_refused(value: str) -> None:
+    response = _echo_client("POST", "/api/other").post("/api/other", json={"value": value})
+    assert response.status_code == 400 and value not in response.text
+
+
+@pytest.mark.parametrize(("method", "path"), _SECRET_ROUTES)
+@pytest.mark.parametrize(
+    "body",
+    (
+        {"name": "a;rm x", "value": "x"},
+        {"description": "../x", "value": "x"},
+        {"metadata": {"value": "../x"}},
+        {"credentials": {"value": "../x"}},
+        {"Value": "../x"},
+        {"value": ["../x"]},
+        {"value": {"value": "../x"}},
+        [{"value": "../x"}],
+    ),
+)
+def test_the_rest_of_the_same_body_is_still_checked(method: str, path: str, body: object) -> None:
+    assert _echo_client(method, path).request(method, path, json=body).status_code == 400
+
+
+def test_the_value_is_in_no_answer_and_no_log_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    logged: list[str] = []
+    monkeypatch.setattr(validation_middleware.logger, "warning", lambda text, *args: logged.append(text % args))
+    body = {"name": "../x", "value": "marker-value;rm x"}
+    response = _echo_client("POST", "/api/secrets/").post("/api/secrets/", json=body)
+    assert response.status_code == 400 and "marker-value" not in response.text
+    assert len(logged) == 1 and "marker-value" not in logged[0]
+
+
+def test_the_query_string_of_a_secrets_route_is_still_checked() -> None:
+    client = _echo_client("POST", "/api/secrets/")
+    assert client.post("/api/secrets/", params={"chat_id": "../x"}, json={"value": "x"}).status_code == 400
+
+
+def test_the_size_limit_applies_to_a_secret_value() -> None:
+    body = {"value": "x" * (1024 * 1024)}
+    assert _echo_client("POST", "/api/secrets/").post("/api/secrets/", json=body).status_code == 413
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    (
+        ("POST", "/api/secrets"),
+        ("POST", "/api/secrets//"),
+        ("POST", "//api/secrets/"),
+        ("POST", "/api//secrets/"),
+        ("POST", "/API/secrets/"),
+        ("POST", "/api/Secrets/"),
+        ("POST", "/api/secrets/\n"),
+        ("POST", "/api/secrets/transfer"),
+        ("PATCH", "/api/secrets/abc"),
+        ("PUT", "/api/secrets/"),
+        ("PUT", "/api/secrets/abc/"),
+        ("PUT", "/api/secrets/abc/more"),
+        ("PUT", "/api/secrets/.."),
+        ("PUT", "/api/secrets/abc%2Fmore"),
+        ("PUT", "/api/secrets/abc?x"),
+        ("PUT", "/api/secrets/abc\n"),
+        ("POST", "/api/v2/secrets/"),
+        ("POST", "/api/v2/secrets/abc/share"),
+        ("POST", "/prefix/api/secrets/"),
+    ),
+)
+def test_a_path_variant_gets_the_whole_check(method: str, path: str) -> None:
+    assert _unscanned_fields(method, path) == {}
+
+
+def test_every_declared_route_is_one_the_secrets_routers_serve() -> None:
+    from api import envelope_secrets, secrets
+
+    served = [
+        (method, prefix + route.path.replace("{secret_id}", "abc-123"))
+        for prefix, module in (("/api/secrets", secrets), ("/api/v2/secrets", envelope_secrets))
+        for route in module.router.routes
+        for method in route.methods
+    ]
+    for entry in _UNSCANNED_FIELDS:
+        assert any(method == entry.method and entry.path.fullmatch(path) for method, path in served)
+
+
+def test_a_declaration_can_leave_out_one_pattern_only() -> None:
+    free_text = {("description",): frozenset({"path_traversal"})}
+    assert _scan_body_strings({"description": "see ../x"}, free_text) is None
+    assert _scan_body_strings({"description": "see ../x; rm y"}, free_text) == "command_injection"
+    assert _scan_body_strings({"title": "see ../x"}, free_text) == "path_traversal"

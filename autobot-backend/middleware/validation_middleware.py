@@ -10,7 +10,8 @@ handlers.  Two complementary checks are applied:
 
 1. **Injection pattern detection** — query-string values and JSON body string
    fields are scanned for SQL injection, command injection, and path-traversal
-   patterns.  Any match causes an immediate 400 response.
+   patterns.  Any match causes an immediate 400 response.  The one exception is a body field declared in
+   ``_UNSCANNED_FIELDS`` (the value of a secret, #24485): the patterns declared for it are not applied.
 
 2. **Size guard** — request bodies larger than ``MAX_BODY_BYTES`` (default 1 MB), except uploads to a
    route with its own limit,
@@ -37,7 +38,8 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Final, Sequence
+from dataclasses import dataclass
+from typing import Final, Mapping, Sequence
 
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -118,6 +120,45 @@ _INJECTION_PATTERNS: Final[Sequence[tuple[str, re.Pattern[str]]]] = (
 
 
 # ---------------------------------------------------------------------------
+# Declared fields the pattern check leaves out
+# ---------------------------------------------------------------------------
+
+_ALL_PATTERNS: Final[frozenset[str]] = frozenset(label for label, _pattern in _INJECTION_PATTERNS)
+
+
+@dataclass(frozen=True)
+class UnscannedField:
+    """One string field of one route's JSON body that some patterns are not applied to.
+
+    ``path`` must match the whole request path. ``field`` is the key path from the top of the body, so a
+    field of the same name nested elsewhere, or inside a list, is not this field. ``skipped`` names the
+    patterns left out; the others still apply. Declare a field only when its route never runs the text, uses
+    it as a path or puts it in a command.
+    """
+
+    method: str
+    path: re.Pattern[str]
+    field: tuple[str, ...]
+    skipped: frozenset[str]
+
+
+_SECRET_ID: Final[str] = r"[A-Za-z0-9_-]+"
+
+
+def _secret_value(method: str, path: str) -> UnscannedField:
+    """The ``value`` of a secret is stored encrypted, so no pattern applies to it (#24485)."""
+    return UnscannedField(method, re.compile(path), ("value",), _ALL_PATTERNS)
+
+
+_UNSCANNED_FIELDS: Final[tuple[UnscannedField, ...]] = (
+    _secret_value("POST", r"/api/secrets/"),
+    _secret_value("PUT", rf"/api/secrets/{_SECRET_ID}"),
+    _secret_value("POST", r"/api/v2/secrets(?:/system)?"),
+    _secret_value("PUT", rf"/api/v2/secrets/(?:system/)?{_SECRET_ID}"),
+)
+
+
+# ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
 
@@ -140,12 +181,17 @@ def _is_own_limit_upload(request: Request) -> bool:
     return content_type.startswith("multipart/form-data") and bool(_OWN_LIMIT_MULTIPART_RE.match(request.url.path))
 
 
-def _scan_value(value: str) -> str | None:
-    """Return the label of the first injection pattern matched, or None."""
+def _scan_value(value: str, skipped: frozenset[str] = frozenset()) -> str | None:
+    """Return the label of the first injection pattern matched, leaving out *skipped*, or None."""
     for label, pattern in _INJECTION_PATTERNS:
-        if pattern.search(value):
+        if label not in skipped and pattern.search(value):
             return label
     return None
+
+
+def _unscanned_fields(method: str, path: str) -> dict[tuple[str, ...], frozenset[str]]:
+    """The declared fields of this method and exact path, each with the patterns it leaves out."""
+    return {f.field: f.skipped for f in _UNSCANNED_FIELDS if f.method == method and f.path.fullmatch(path)}
 
 
 def _scan_query_params(request: Request) -> str | None:
@@ -157,25 +203,44 @@ def _scan_query_params(request: Request) -> str | None:
     return None
 
 
-def _scan_body_strings(data: object) -> str | None:
+def _scan_body_strings(
+    data: object,
+    unscanned: Mapping[tuple[str, ...], frozenset[str]] | None = None,
+    position: tuple[str | None, ...] = (),
+) -> str | None:
     """
     Recursively scan string leaf-nodes in *data* (dict / list / str).
+
+    *unscanned* maps a key path to the patterns not applied to the string at exactly that path. A list
+    item's step is None, which no declared path holds.
 
     Returns the label of the first injection pattern matched, or None.
     """
     if isinstance(data, str):
-        return _scan_value(data)
+        return _scan_value(data, (unscanned or {}).get(position, frozenset()))
     if isinstance(data, dict):
-        for v in data.values():
-            result = _scan_body_strings(v)
-            if result:
-                return result
-    if isinstance(data, list):
-        for item in data:
-            result = _scan_body_strings(item)
-            if result:
-                return result
+        children = data.items()
+    elif isinstance(data, list):
+        children = ((None, item) for item in data)
+    else:
+        return None
+    for key, child in children:
+        result = _scan_body_strings(child, unscanned, (*position, key))
+        if result:
+            return result
     return None
+
+
+def _scan_json_body(request: Request, body_bytes: bytes) -> str | None:
+    """Scan a JSON body's strings; None when it is not JSON or nothing matches."""
+    if "application/json" not in request.headers.get("content-type", "") or not body_bytes:
+        return None
+    try:
+        payload = json.loads(body_bytes.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return None  # Malformed JSON — let FastAPI/Pydantic handle it.
+    # scope["path"] is the path the router matches on.
+    return _scan_body_strings(payload, _unscanned_fields(request.method, request.scope["path"]))
 
 
 def _rejection_response(error_type: str, detail: str) -> JSONResponse:
@@ -246,26 +311,17 @@ class ValidationMiddleware(BaseHTTPMiddleware):
                     },
                 )
 
-            if not scan_exempt:
-                content_type = request.headers.get("content-type", "")
-                if "application/json" in content_type and body_bytes:
-                    try:
-                        payload = json.loads(body_bytes.decode("utf-8"))
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        # Malformed JSON — let FastAPI/Pydantic handle it.
-                        pass
-                    else:
-                        label = _scan_body_strings(payload)
-                        if label:
-                            logger.warning(
-                                "validation_middleware: %s detected in body path=%s ip=%s",
-                                label,
-                                path,
-                                request.client.host if request.client else "unknown",
-                            )
-                            return _rejection_response(
-                                "VALIDATION_ERROR",
-                                f"Request rejected: {label} pattern detected in request body.",
-                            )
+            label = None if scan_exempt else _scan_json_body(request, body_bytes)
+            if label:
+                logger.warning(
+                    "validation_middleware: %s detected in body path=%s ip=%s",
+                    label,
+                    path,
+                    request.client.host if request.client else "unknown",
+                )
+                return _rejection_response(
+                    "VALIDATION_ERROR",
+                    f"Request rejected: {label} pattern detected in request body.",
+                )
 
         return await call_next(request)
