@@ -246,7 +246,7 @@ def _provided(tree: Tree, wanted: dict[str, str]) -> set[str]:
     return out
 
 
-def _deployed_beside_importer(tree: Tree, wanted: dict[str, str]) -> set[str]:
+def _sent_beside_a_script(tree: Tree, wanted: dict[str, str]) -> set[str]:
     """Candidate names in a ``files/`` folder that a task file sends along with a script that imports them."""
     out = set()
     for name, rel in wanted.items():
@@ -272,7 +272,7 @@ def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
     cands = candidates(tree) if cands is None else cands
     wanted = {candidate_import_name(rel): rel for rel in cands}
     importers = _importers(tree, wanted)
-    launched = _launched(tree, wanted) | _provided(tree, wanted) | _deployed_beside_importer(tree, wanted)
+    launched = _launched(tree, wanted) | _provided(tree, wanted) | _sent_beside_a_script(tree, wanted)
     dead = {name for name in wanted if name not in launched and not importers[name]}
     while True:
         dead_rels = {wanted[name] for name in dead}
