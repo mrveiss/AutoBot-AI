@@ -201,6 +201,21 @@ describe('HostSelectionDialog host without a username (E7, #22191)', () => {
   })
 })
 
+describe('HostSelectionDialog remembered host (#24472)', () => {
+  it('preselects by the id of an old entry that holds more, and keeps the id only', async () => {
+    const key = 'autobot_default_ssh_host'
+    localStorage.setItem(key, JSON.stringify({ id: 'h2', host: '10.0.0.9', username: 'old' }))
+    const wrapper = mountDialog()
+    await flushPromises()
+    await flushPromises()
+    expect(localStorage.getItem(key)).toBe('h2')
+    expect(wrapper.text()).toContain('Default')
+    expect(wrapper.text()).not.toContain('10.0.0.9')
+    wrapper.unmount()
+    localStorage.removeItem(key)
+  })
+})
+
 describe('HostSelectionDialog without hosts (#21909)', () => {
   it.each([true, false])('offers "Add host" to an administrator only (administrator: %s)', async (isAdmin) => {
     user.isAdmin = isAdmin
