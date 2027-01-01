@@ -23,7 +23,7 @@ import type {
 // Issue #5248: KB stats + category response types now also come from
 // backend Pydantic schemas via the same OpenAPI pipeline.
 import type {
-  CreateConnectorRequest,
+  AddFactResponse, CreateConnectorRequest,
   UpdateConnectorRequest,
   KnowledgeStatsBasic,
   KnowledgeCategoryEntry as ApiKnowledgeCategoryEntry,
@@ -95,6 +95,18 @@ export interface RagSearchResponse {
   }
   total_results?: number
   mode?: string
+  message?: string
+}
+
+/** How much of an added text, page or file is stored, and whether it was there before (#24012, #24026). */
+export type StoredParts = Partial<Pick<AddFactResponse, 'status' | 'chunks_stored' | 'chunks_total' | 'reused_parts'>>
+
+/** The answer to an added text, page or file. */
+export interface AddedEntry extends StoredParts {
+  success: boolean
+  document_id?: string
+  title?: string
+  content?: string
   message?: string
 }
 
@@ -281,21 +293,15 @@ export class KnowledgeRepository extends ApiRepository {
    * Add text content to knowledge base
    * Supports both 'text' and 'content' fields for backward compatibility
    */
-  async addTextToKnowledge(request: AddTextRequest): Promise<{
-    success: boolean
-    document_id?: string
-    title?: string
-    content?: string
-    message?: string
-  }> {
+  async addTextToKnowledge(request: AddTextRequest): Promise<AddedEntry> {
     // Support both 'text' and 'content' fields
     const textContent = request.text || request.content || ''
     const response = await this.post<{ success: boolean; document_id?: string; title?: string; content?: string; message?: string }>(`${getApiBase()}/knowledge_base/facts`, {
       content: textContent,
       title: request.title || '',
       source: request.source || 'Manual Entry',
-      category: request.category,
-      tags: request.tags
+      category: request.category, tags: request.tags,
+      access_level: request.access_level, visibility: request.visibility // #24012; the server picks a missing one
     })
     return response.data
   }
@@ -314,13 +320,7 @@ export class KnowledgeRepository extends ApiRepository {
    * Add URL content to knowledge base
    * Fetches and processes content from the URL
    */
-  async addUrlToKnowledge(request: AddUrlRequest): Promise<{
-    success: boolean
-    document_id?: string
-    title?: string
-    content?: string
-    message?: string
-  }> {
+  async addUrlToKnowledge(request: AddUrlRequest): Promise<AddedEntry> {
     const response = await this.post<{ success: boolean; document_id?: string; title?: string; content?: string; message?: string }>(`${getApiBase()}/knowledge_base/url`, {
       url: request.url,
       title: request.title,
@@ -335,14 +335,7 @@ export class KnowledgeRepository extends ApiRepository {
    * Add file to knowledge base
    * Uploads and processes file content
    */
-  async addFileToKnowledge(file: File, options?: AddFileOptions): Promise<{
-    success: boolean
-    document_id?: string
-    title?: string
-    content?: string
-    word_count?: number
-    message?: string
-  }> {
+  async addFileToKnowledge(file: File, options?: AddFileOptions): Promise<AddedEntry & { word_count?: number }> {
     const formData = new FormData()
     formData.append('file', file)
 

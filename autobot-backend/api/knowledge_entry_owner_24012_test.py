@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from api import knowledge as mod
 from api.schemas_knowledge import AddFactsRequest, AddUrlRequest
@@ -29,14 +30,14 @@ ROUTES = {
 }
 
 
-async def _add(route, body, user=ALICE) -> dict:
-    """The metadata *route* stores for *body*, sent by *user*, and the person whose write it is."""
+async def _add(route, body, user=ALICE, **result) -> dict:
+    """What *route* stores and answers for *body*, sent by *user*, and the person whose write it is."""
     stored = {}
 
-    async def add_document(_content, metadata):
+    async def add_document(_content, metadata, **_resume):  # a part-stored text is gone on with (#24013)
         caller = current_caller_write()
         stored.update(metadata=metadata, written_by=caller and caller.user_id)
-        return {"status": "success", "fact_id": "f1"}
+        return {"status": "success", "fact_id": "f1", **result}
 
     middleware = MagicMock()
     middleware.get_user_from_request.return_value = user
@@ -46,8 +47,8 @@ async def _add(route, body, user=ALICE) -> dict:
         patch.object(mod, "_fetch_and_extract_url", AsyncMock(return_value=("page text", "Page"))),
         patch.object(mod, "audit_record", MagicMock()),
     ):
-        await route(admin_check=True, request=body, req=SimpleNamespace(app=None, client=None))
-    return stored
+        answer = await route(admin_check=True, request=body, req=SimpleNamespace(app=None, client=None))
+    return {**stored, "answer": answer.model_dump()}
 
 
 @pytest.mark.asyncio
@@ -60,6 +61,37 @@ async def test_an_added_entry_is_given_to_its_author_and_to_nobody_else(name) ->
     assert (metadata["owner_id"], stored["written_by"]) == ("alice", "alice")
     assert await ownership.check_access("f1", "alice", metadata) is True
     assert await ownership.check_access("f1", "bob", metadata) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ROUTES)
+@pytest.mark.parametrize(
+    "result",
+    [{"status": "duplicate"}, {"duplicate_chunks": [(0, "f1"), (1, "f2")], "chunks_stored": 2, "chunks_total": 2}],
+)
+async def test_a_repeat_is_not_reported_as_added(name, result) -> None:
+    """The stored entry keeps its access, whatever the repeat chose, so its author has to be told."""
+
+    def said(answer) -> bool:
+        return answer["status"] == "duplicate"
+
+    repeat = (await _add(*ROUTES[name](), **result))["answer"]
+    assert said(repeat) and "already stored; the entry keeps the access it has" in repeat["message"]
+    part = (await _add(*ROUTES[name](), duplicate_chunks=[(0, "f1")], chunks_stored=2, chunks_total=2))["answer"]
+    assert not said(part) and part["reused_parts"] == 1
+    assert "1 of 2 parts were already stored" in part["message"]
+    first = (await _add(*ROUTES[name]()))["answer"]
+    assert not said(first) and "already" not in first["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ROUTES)
+async def test_an_entry_stored_in_part_says_how_much_of_it_is_stored(name) -> None:
+    """It was reported as added, so nobody learned that the rest is missing (#24026)."""
+    counts = {"chunks_stored": 2, "chunks_total": 5}
+    answer = (await _add(*ROUTES[name](), status="partial", fact_ids=["f1", "f2"], **counts))["answer"]
+    assert {key: answer[key] for key in ("status", *counts)} == {"status": "partial", **counts}
+    assert "At least 2 of 5 parts are stored; add the same content again" in answer["message"]
 
 
 @pytest.mark.asyncio
@@ -100,6 +132,27 @@ async def test_private_with_an_access_level_everyone_may_read_is_refused(access_
     for chosen in ({"visibility": "system"}, {}):
         stored = await _add(mod.add_text_to_knowledge, {**TEXT, "access_level": access_level, **chosen})
         assert (stored["metadata"]["access_level"], stored["metadata"]["visibility"]) == (access_level, "system")
+
+
+@pytest.mark.asyncio
+async def test_facts_stores_the_choices_of_the_upload_form() -> None:
+    async def stored(**chosen) -> tuple:
+        metadata = (await _add(mod.add_facts_to_knowledge, AddFactsRequest(content="x", **chosen)))["metadata"]
+        return metadata["access_level"], metadata["visibility"]
+
+    assert await stored() == ("user", "private")
+    assert await stored(access_level="user", visibility="system") == ("user", "system")
+    assert await stored(access_level="general") == ("general", "system")
+    with pytest.raises(HTTPException) as refused:
+        await stored(access_level="general", visibility="private")
+    assert refused.value.status_code == 400 and "can be read by everyone" in refused.value.detail
+
+
+@pytest.mark.parametrize("chosen", [{"access_level": "everyone"}, {"visibility": "shared"}, {"visibility": ""}])
+def test_facts_takes_no_choice_it_cannot_store(chosen) -> None:
+    """A shared entry needs the people it is shared with, and this request has no field for them."""
+    with pytest.raises(ValidationError):
+        AddFactsRequest(content="x", **chosen)
 
 
 @pytest.mark.asyncio

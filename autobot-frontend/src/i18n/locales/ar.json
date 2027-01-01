@@ -286,7 +286,6 @@
       "processing": "جارٍ المعالجة...",
       "analyzing": "جارٍ التحليل..."
     },
-    "lightweightModeTooltip": "lightweight Mode tooltip",
     "errors": {
       "deleteFailed": "تعذّر حذف المحادثة. يُرجى المحاولة مرة أخرى.",
       "createFailed": "تعذّر إنشاء المحادثة: {error}",
@@ -339,6 +338,14 @@
       "truncated_legacy": "\"{filename}\" طويل، لذلك استُخدمت بدايته فقط.",
       "over_budget": "بلغت الملفات المرفقة حدّ الحجم، لذلك لم يُستخدم \"{filename}\".",
       "over_window": "المحادثة أطول من نافذة النموذج، لذلك قد لا يصله بعض النص السابق."
+    },
+    "modelPicker": {
+      "label": "النموذج",
+      "auto": "تلقائي (النموذج الافتراضي)",
+      "title": "اختر النموذج والمزوّد لهذه المحادثة",
+      "unavailable": "غير متاح",
+      "error": "قائمة النماذج غير متاحة",
+      "notApplied": "لم يُطبَّق اختيارك للنموذج — تعذّر تحميل قائمة النماذج؛ ستستخدم الرسائل النموذج الافتراضي."
     }
   },
   "settings": {
@@ -776,16 +783,11 @@
     },
     "title": "قاعدة المعرفة",
     "upload": {
-      "accessHint": "Access hint",
-      "accessUser": "Access user",
-      "contentLabel": "Content label",
-      "contentPlaceholder": "Content placeholder",
-      "titleLabel": "Title label",
-      "titlePlaceholder": "Title placeholder",
       "noSpeechRanges": "لم يُتعرَّف على أي كلام في: {ranges}",
-      "urlLabel": "Url label",
-      "visPrivate": "Vis private",
-      "visibilityHint": "Visibility hint"
+      "accessSystem": "النظام",
+      "accessGeneral": "عام",
+      "accessAutobot": "أوتوبوت",
+      "visSystem": "النظام"
     },
     "categories": {
       "retryBtn": "إعادة المحاولة"
@@ -808,7 +810,10 @@
       "feedAll": "الكل",
       "feedCreated": "تم الإنشاء",
       "feedUpdated": "تم التحديث",
-      "dangerZone": "منطقة الخطر"
+      "dangerZone": "منطقة الخطر",
+      "tagDocCount": "{count} وثائق",
+      "activityCreated": "تم إنشاء {title}",
+      "activityUpdated": "تم تحديث {title}"
     },
     "bulkActions": {
       "clear": "مسح",
@@ -874,7 +879,7 @@
       "reasonUnknown": "لم يُبلَّغ عن سبب"
     },
     "connectors": {
-      "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
+      "syncNotStarted": "لم تبدأ مزامنة {name}. ربما تكون المزامنة جارية بالفعل؛ حاول مرة أخرى عند انتهائها.",
       "status": {
         "edit": "تعديل",
         "delete": "حذف",
@@ -916,7 +921,9 @@
       "vector": {
         "refresh": "تحديث",
         "loading": "جارٍ التحميل..."
-      }
+      },
+      "refresh": "تحديث",
+      "categories": "الفئات"
     },
     "summaries": {
       "search": {
@@ -933,14 +940,11 @@
       }
     },
     "persistence": {
-      "cancelAria": "إلغاء"
-    },
-    "treeNode": {
-      "itemsCount": "Items count",
-      "retryTitle": "Retry title",
-      "unvectorized": "Unvectorized",
-      "vectorizeFolderTitle": "Vectorize folder title",
-      "vectorizeTitle": "Vectorize title"
+      "cancelAria": "إلغاء",
+      "deleteLabel": "حذف",
+      "selectAll": "تحديد الكل",
+      "deselectAll": "إلغاء تحديد الكل",
+      "cancel": "إلغاء"
     },
     "watchFolders": {
       "description": "يتم استيعاب الملفات الجديدة من الدلائل المراقبة تلقائيًا في قاعدة المعرفة الخاصة بك.",
@@ -1008,6 +1012,62 @@
     },
     "chromaExplorer": {
       "subtitle": "تصفح مجموعات المتجهات والبحث فيها"
+    },
+    "webResearch": {
+      "banner": {
+        "disabled": "البحث في الويب معطّل. فعِّله في إعدادات البحث في الويب لتشغيل جلب الصفحات والزحف واستخراج البيانات.",
+        "dismiss": "إغلاق",
+        "unavailable": "البحث في الويب غير متاح: تعذّر تهيئة المتصفح (Playwright) عند بدء التشغيل. راجع سجلات الخادم وأعد تشغيل AutoBot."
+      }
+    },
+    "vectorization": {
+      "statusPending": "في الانتظار",
+      "statusFailed": "فشل",
+      "statusUnknown": "غير معروف",
+      "completed": "مكتمل",
+      "failed": "فشل",
+      "cancelButton": "إلغاء"
+    },
+    "mainCategories": {
+      "import": "استيراد"
+    },
+    "manager": {
+      "tabSearch": "بحث",
+      "tabCategories": "الفئات"
+    },
+    "sessionOrphan": {
+      "important": "مهم"
+    },
+    "promptEditor": {
+      "filterSystem": "النظام",
+      "categorySystem": "النظام",
+      "save": "حفظ",
+      "unknown": "غير معروف"
+    },
+    "search": {
+      "retry": "إعادة المحاولة",
+      "clear": "مسح",
+      "searchBtn": "بحث",
+      "close": "إغلاق",
+      "noResults": "لا توجد نتائج",
+      "accessSystem": "النظام"
+    },
+    "share": {
+      "cancel": "إلغاء",
+      "saving": "جارٍ الحفظ..."
+    },
+    "systemDocs": {
+      "copy": "نسخ",
+      "export": "تصدير"
+    },
+    "systemKnowledge": {
+      "success": "نجاح",
+      "error": "خطأ"
+    },
+    "verification": {
+      "pending": "في الانتظار",
+      "selectAll": "تحديد الكل",
+      "approve": "موافقة"
     },
     "research": {
       "accepting": "جارٍ الإضافة…",
@@ -1291,48 +1351,6 @@
     "scope": "Knowledge Root K-Z (20 components)",
     "generated": "2026-03-04"
   },
-  "knowledge.webResearch.banner.disabled": "البحث في الويب معطّل. فعِّله في إعدادات البحث في الويب لتشغيل جلب الصفحات والزحف واستخراج البيانات.",
-  "knowledge.webResearch.banner.dismiss": "إغلاق",
-  "knowledge.webResearch.banner.unavailable": "البحث في الويب غير متاح: تعذّر تهيئة المتصفح (Playwright) عند بدء التشغيل. راجع سجلات الخادم وأعد تشغيل AutoBot.",
-  "knowledge.vectorization.statusPending": "في الانتظار",
-  "knowledge.vectorization.statusFailed": "فشل",
-  "knowledge.vectorization.statusUnknown": "غير معروف",
-  "knowledge.vectorization.completed": "مكتمل",
-  "knowledge.vectorization.failed": "فشل",
-  "knowledge.vectorization.cancelButton": "إلغاء",
-  "knowledge.mainCategories.import": "استيراد",
-  "knowledge.manager.tabSearch": "بحث",
-  "knowledge.manager.tabCategories": "الفئات",
-  "knowledge.sessionOrphan.important": "مهم",
-  "knowledge.persistence.deleteLabel": "حذف",
-  "knowledge.persistence.selectAll": "تحديد الكل",
-  "knowledge.persistence.deselectAll": "إلغاء تحديد الكل",
-  "knowledge.persistence.cancel": "إلغاء",
-  "knowledge.promptEditor.filterSystem": "النظام",
-  "knowledge.promptEditor.categorySystem": "النظام",
-  "knowledge.promptEditor.save": "حفظ",
-  "knowledge.promptEditor.unknown": "غير معروف",
-  "knowledge.search.retry": "إعادة المحاولة",
-  "knowledge.search.clear": "مسح",
-  "knowledge.search.searchBtn": "بحث",
-  "knowledge.search.close": "إغلاق",
-  "knowledge.search.noResults": "لا توجد نتائج",
-  "knowledge.search.accessSystem": "النظام",
-  "knowledge.share.cancel": "إلغاء",
-  "knowledge.share.saving": "جارٍ الحفظ...",
-  "knowledge.stats.refresh": "تحديث",
-  "knowledge.stats.categories": "الفئات",
-  "knowledge.systemDocs.copy": "نسخ",
-  "knowledge.systemDocs.export": "تصدير",
-  "knowledge.systemKnowledge.success": "نجاح",
-  "knowledge.systemKnowledge.error": "خطأ",
-  "knowledge.upload.accessSystem": "النظام",
-  "knowledge.upload.accessGeneral": "عام",
-  "knowledge.upload.accessAutobot": "أوتوبوت",
-  "knowledge.upload.visSystem": "النظام",
-  "knowledge.verification.pending": "في الانتظار",
-  "knowledge.verification.selectAll": "تحديد الكل",
-  "knowledge.verification.approve": "موافقة",
   "ui": {
     "modal": {
       "closeDialog": "إغلاق مربع الحوار"
@@ -2673,15 +2691,6 @@
       "invalidJson": "JSON غير صالح — يُرجى التصحيح قبل الحفظ."
     }
   },
-  "knowledge.health.tagDocCount": "{count} وثائق",
-  "knowledge.health.activityCreated": "تم إنشاء {title}",
-  "knowledge.health.activityUpdated": "تم تحديث {title}",
-  "chat.modelPicker.label": "النموذج",
-  "chat.modelPicker.auto": "تلقائي (النموذج الافتراضي)",
-  "chat.modelPicker.title": "اختر النموذج والمزوّد لهذه المحادثة",
-  "chat.modelPicker.unavailable": "غير متاح",
-  "chat.modelPicker.error": "قائمة النماذج غير متاحة",
-  "chat.modelPicker.notApplied": "لم يُطبَّق اختيارك للنموذج — تعذّر تحميل قائمة النماذج؛ ستستخدم الرسائل النموذج الافتراضي.",
   "advancedControl": {
     "title": "التحكم المتقدم",
     "subtitle": "الموافقة على طلبات الاستحواذ وإدارة جلسات التحكم البشري النشطة",

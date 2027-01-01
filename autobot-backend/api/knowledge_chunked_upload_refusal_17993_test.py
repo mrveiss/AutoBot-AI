@@ -37,7 +37,8 @@ def client(tmp_path, monkeypatch):
     app.include_router(route.router, prefix="/api/knowledge_base")
     app.dependency_overrides[check_admin_permission] = lambda: True
     auth = MagicMock(get_user_from_request=lambda request: {"user_id": "alice"})
-    ingest = AsyncMock(return_value=SimpleNamespace(document_id="d", word_count=1, no_speech=None))
+    stored = {"status": "success", "chunks_total": 1, "chunks_stored": 1, "reused_parts": 0}
+    ingest = AsyncMock(return_value=SimpleNamespace(document_id="d", word_count=1, no_speech=None, **stored))
     with (
         patch.object(route, "get_auth_middleware", return_value=auth),
         patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=object())),

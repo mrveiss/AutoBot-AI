@@ -404,9 +404,17 @@ Add text content to the knowledge base.
   "title": "NPU Acceleration",
   "source": "Technical Documentation",
   "category": "general",
-  "tags": ["npu", "acceleration", "hardware"]
+  "tags": ["npu", "acceleration", "hardware"],
+  "access_level": "user",
+  "visibility": "private"
 }
 ```
+
+The entry belongs to the person who adds it. `access_level` is `user` (the default), `system`, `general` or `autobot`; everyone may read `general` and `autobot` entries. `visibility` is `private` (only the owner) or `system` (everyone). Without it an entry is private, unless its access level lets everyone read it. A `general` or `autobot` entry with the visibility `private` is refused with 400 and the reason.
+
+When an entry already has this text, or nearly the same, nothing is stored: `status` is `duplicate` in the answer and the existing entry keeps its access.
+
+A long text is stored in parts. When only some of them are stored, `status` is `partial`; sending the same text again stores the rest. `chunks_stored` of `chunks_total` parts are stored, and `reused_parts` of them were there before this request.
 
 **Response (201):**
 
@@ -475,7 +483,8 @@ redirect ended at.
 }
 ```
 
-`status` is `duplicate` when the same page with the same title was already stored. Refusals: `400` (address
+`status` is `duplicate` when the same page with the same title was already stored, and `partial` when only some
+of its parts are stored (`chunks_stored` of `chunks_total`); sending the address again stores the rest. Refusals: `400` (address
 refused, too many redirects, page not reachable, or content check), `413` (too large), `415` (not a page, text or JSON).
 
 ### POST /knowledge_base/query

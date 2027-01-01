@@ -31,6 +31,7 @@ import { useKnowledgeController } from '@/models/controllers'
 import { parseTags } from '@/utils/tagHelpers'
 import { resetFormFields } from '@/utils/formHelpers'
 import { isValidUrl } from '@/composables/useNotificationConfig'
+import { reportStored } from '@/composables/knowledge/storedNote'
 import type { UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
 
 const props = defineProps<{ feedback: UploadFeedback }>()
@@ -54,10 +55,12 @@ async function submit(): Promise<void> {
   feedback.startProgress(t('knowledge.upload.importingFromUrl'), t('knowledge.upload.fetchingContent'))
   const ticker = feedback.simulateProgress(PROGRESS_CEILING, PROGRESS_STEP, PROGRESS_TICK_MS)
   try {
-    await controller.addUrlDocument(entry.url, entry.category || 'Web Content', parseTags(entry.tagsInput))
+    const added = await controller.addUrlDocument(entry.url, entry.category || 'Web Content', parseTags(entry.tagsInput))
     clearInterval(ticker)
+    if (!reportStored(added, feedback, t, t('knowledge.upload.successUrlImported'), feedback.hideProgress)) {
+      return feedback.hideProgress()
+    }
     feedback.completeProgress(t('knowledge.upload.importComplete'))
-    feedback.showSuccess(t('knowledge.upload.successUrlImported'), feedback.hideProgress)
     resetFormFields(entry)
   } catch (error: unknown) {
     clearInterval(ticker)

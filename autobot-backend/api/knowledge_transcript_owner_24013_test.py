@@ -126,7 +126,7 @@ async def test_a_transcript_stored_in_part_is_not_reported_as_stored() -> None:
     session = SimpleNamespace(id="u1", params={"target": "transcript"})
 
     async def hand_to_transcript(kb, request, _session, user):
-        return {"document_id": await mod._store_entry_of_caller(request, kb, "long talk", {}, user)}
+        return {"document_id": (await mod._store_entry_of_caller(request, kb, "long talk", {}, user))["fact_id"]}
 
     with (
         patch.object(chunked.uploads, "verify_checksum", MagicMock()),

@@ -125,5 +125,5 @@ async def test_add_fact_and_url_content_are_chunked_through_the_same_helper():
 
     for metadata in ({"source": "s"}, {"type": "url", "source": "https://example.invalid"}):
         kb = _KB()
-        doc_id = await mod._store_fact_in_kb(kb, LONG_TEXT, dict(metadata))
+        doc_id = (await mod._store_fact_in_kb(kb, LONG_TEXT, dict(metadata)))["fact_id"]
         _assert_chunked_under_one_document(kb, doc_id)

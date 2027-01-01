@@ -18,6 +18,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from knowledge.ownership import VisibilityLevel
+
 
 def _collab_kb(stored_metadata: dict, write_status: str = "success"):
     kb = MagicMock()
@@ -114,6 +116,23 @@ async def test_the_admin_visibility_route_writes_through_update_fact():
 
     assert response["visibility"] == "private"
     assert kb.update_fact.await_args.kwargs["metadata"]["visibility"] == "private"
+
+
+@pytest.mark.asyncio
+async def test_neither_route_makes_an_entry_private_that_everyone_may_read():
+    """The access level is read first, so "private" would promise what the entry does not do (#24012)."""
+    general = {"owner_id": "u1", "visibility": "system", "access_level": "general"}
+    admins, owners = _ownership_kb(), _collab_kb(general)
+    admins.get_fact.return_value = {"metadata": dict(general)}
+
+    for kb, change in (
+        (admins, _admin_sets_visibility(admins, "private")),
+        (owners, _set_permissions(owners, "admin", VisibilityLevel.PRIVATE)),
+    ):
+        with pytest.raises(HTTPException) as err:
+            await change
+        assert err.value.status_code == 400 and "visibility 'private'" in err.value.detail
+        kb.update_fact.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -425,7 +425,10 @@ When a PDF is uploaded through `POST /api/knowledge_base/upload`:
    - Stores content + metadata as JSON in Redis hash `knowledge_base:facts`
    - Triggers embedding generation via NPU worker (with Ollama fallback)
    - Indexes the embedding vector in ChromaDB
-4. **Response** -- Returns `document_id`, `title`, `word_count`, and a content preview.
+4. **Response** -- Returns `document_id`, `title`, `word_count`, a content preview, and how many
+   parts are stored (`chunks_stored` of `chunks_total`; `reused_parts` of them were there before).
+   A long file that is stored only in part answers with `status: "partial"`; uploading it again
+   stores the rest.
 
 ---
 

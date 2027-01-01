@@ -293,12 +293,12 @@ async def push_transcript_to_kb(
     try:
         kb = await get_knowledge_base()
         with server_source_type("transcript"):
-            doc_id = await _store_entry_of_caller(
+            ingested = await _store_entry_of_caller(
                 raw_request, kb, request.segment_text, _build_kb_metadata(request, transcript_id), user
             )
         return TranscriptKBPushResponse(
             success=True,
-            doc_id=doc_id,
+            doc_id=ingested["fact_id"],
             message="Transcript segment added to Knowledge Base",
         )
 

@@ -14,6 +14,7 @@ import { useAppStore } from '@/stores/useAppStore'
 import { knowledgeRepository } from '@/models/repositories/KnowledgeRepository'
 import { DEFAULT_FACT_CATEGORY } from '@/models/repositories/knowledgeFactMapping'
 import type {
+  AddedEntry,
   SearchKnowledgeRequest,
   AddTextRequest,
   AddUrlRequest,
@@ -106,7 +107,7 @@ export class KnowledgeController {
     category?: string,
     tags?: string[],
     accessOptions?: { access_level?: string; visibility?: string }
-  ): Promise<string> {
+  ): Promise<AddedEntry> {
     try {
       // Build request with proper typing (Issue #685: hierarchical access)
       const request: AddTextRequest = {
@@ -115,14 +116,14 @@ export class KnowledgeController {
         category: category || DEFAULT_FACT_CATEGORY,
         tags: tags || [],
         access_level: accessOptions?.access_level || 'user',
-        visibility: accessOptions?.visibility || 'private'
+        visibility: accessOptions?.visibility
       }
 
       const result = await knowledgeRepository.addTextToKnowledge(request)
 
       // The list is a server read: rebuild it, never append a local copy (#17530)
       await this.loadAllDocuments()
-      return result.document_id ?? ''
+      return result
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -132,7 +133,7 @@ export class KnowledgeController {
     }
   }
 
-  async addUrlDocument(url: string, category?: string, tags?: string[]): Promise<string> {
+  async addUrlDocument(url: string, category?: string, tags?: string[]): Promise<AddedEntry> {
     try {
 
       // Build request with proper typing
@@ -145,7 +146,7 @@ export class KnowledgeController {
       const result = await knowledgeRepository.addUrlToKnowledge(request)
 
       await this.loadAllDocuments()
-      return result.document_id ?? ''
+      return result
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'
@@ -156,7 +157,7 @@ export class KnowledgeController {
   }
 
   /** `reload: false` lets a batch upload re-read the list once at the end instead of once per file. */
-  async addFileDocument(file: File, category?: string, tags?: string[], reload = true): Promise<string> {
+  async addFileDocument(file: File, category?: string, tags?: string[], reload = true): Promise<AddedEntry> {
     try {
 
       // Build options with proper typing
@@ -168,7 +169,7 @@ export class KnowledgeController {
       const result = await knowledgeRepository.addFileToKnowledge(file, options)
 
       if (reload) await this.loadAllDocuments()
-      return result.document_id ?? ''
+      return result
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error'

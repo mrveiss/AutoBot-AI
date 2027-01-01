@@ -15,6 +15,8 @@ import { useExpansion } from '@/composables/useExpansion'
 import { KNOWLEDGE_UPLOAD_EXTENSIONS } from '@/constants/knowledgeUpload'
 import { useKnowledgeUploadLimit } from '@/composables/knowledge/useKnowledgeUploadLimit'
 import { useChunkedUpload } from '@/composables/knowledge/useChunkedUpload'
+import { storedNote } from '@/composables/knowledge/storedNote'
+import type { StoredParts } from '@/models/repositories/KnowledgeRepository'
 import type { UploadFeedback } from '@/composables/knowledge/useKnowledgeUploadFeedback'
 import {
   detectCategory, generateFileId, getFileExtension, isPreviewableFile, isValidFileType, readFileAsText,
@@ -32,11 +34,14 @@ export interface UploadFileItem {
   previewAvailable: boolean
   previewTruncated: boolean
   fullContentLength: number | null
-  status: 'pending' | 'uploading' | 'completed' | 'failed'
+  /** `partial`: only some of its parts are stored; it is sent again with the next upload (#24026). */
+  status: 'pending' | 'uploading' | 'completed' | 'partial' | 'failed'
   progress: number
   errorMessage: string | null
   /** Time ranges of a recording in which no speech was recognised, e.g. "12:30-13:00". */
   noSpeech: string | null
+  /** Why the file isn't simply "uploaded": it was stored already, or only a part of it is. */
+  storedNote: string | null
 }
 
 /** `accept` is the shared allow-list (`@/constants/knowledgeUpload`) the file input and the resumable route use. */
@@ -53,8 +58,9 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   const isDragging = ref(false)
   const dragValid = ref(true)
   const dragCounter = ref(0)
+  let notice = '' // what the last upload of files said, as the forms share one notice
 
-  /** A completed file stays listed only to show its missing ranges; it is not sent again. */
+  /** A completed file stays listed only for what it has to say about itself; it is not sent again. */
   const waitingFiles = () => selectedFiles.value.filter((f) => f.status !== 'completed')
   const waitingCount = computed(() => waitingFiles().length)
 
@@ -121,7 +127,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     return {
       id: generateFileId(), file, suggestedCategory: detectCategory(file.name), preview: null,
       previewAvailable: isPreviewableFile(file.name), previewTruncated: false, fullContentLength: null,
-      status: 'pending', progress: 0, errorMessage: null, noSpeech: null,
+      status: 'pending', progress: 0, errorMessage: null, noSpeech: null, storedNote: null,
     }
   }
 
@@ -150,15 +156,22 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     }
   }
 
+  /** A notice about these files goes with the last of them that it is about. */
+  function dropNotice(): void {
+    if (feedback.noticeMessage.value === notice && !selectedFiles.value.some((f) => f.storedNote)) feedback.noticeMessage.value = ''
+  }
+
   function removeFile(index: number): void {
     const item = selectedFiles.value[index]
     if (item && isExpanded(item.id)) collapseAll()
     if (item) void chunked.cancelUpload(item.file)
     selectedFiles.value.splice(index, 1)
+    dropNotice()
   }
 
   function clearAllFiles(): void {
     selectedFiles.value = []
+    dropNotice()
     collapseAll()
     if (fileInput.value) fileInput.value.value = ''
   }
@@ -170,60 +183,79 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   }
 
   // ---- upload ----
-  async function uploadOne(item: UploadFileItem, tags: string[]): Promise<boolean> {
+  async function uploadOne(item: UploadFileItem, tags: string[]): Promise<void> {
     item.status = 'uploading'
     item.progress = 0
     try {
+      let answer: StoredParts | undefined
       const category = fileEntry.category || item.suggestedCategory || 'Uploads'
       const target = chunked.isMedia(item.file.name) ? 'transcript' : 'document' // #19713
       if (target === 'transcript' || exceedsLimit(item.file.size)) {
         const done = await chunked.uploadInChunks(item.file, { target, category, tags }, (percent) => { item.progress = percent })
         item.noSpeech = done.result.no_speech ?? null
+        answer = done.result
       } else {
-        await controller.addFileDocument(item.file, category, tags, false)
+        answer = await controller.addFileDocument(item.file, category, tags, false)
       }
       item.progress = 100
-      item.status = 'completed'
-      return true
+      item.storedNote = storedNote(answer, t, 'uploadAgain')
+      item.status = answer?.status === 'partial' ? 'partial' : 'completed'
     } catch (error: unknown) {
       item.status = 'failed'
       item.errorMessage = (error as Error).message || t('knowledge.upload.uploadFailed')
-      return false
     }
   }
 
-  async function runUploads(total: number, tags: string[]): Promise<number> {
+  async function runUploads(batch: UploadFileItem[], tags: string[]): Promise<void> {
+    const total = batch.length
     let done = 0
-    let uploaded = 0
     await Promise.allSettled(
-      waitingFiles().map(async (item) => {
-        if (await uploadOne(item, tags)) uploaded++
+      batch.map(async (item) => {
+        await uploadOne(item, tags)
         done++
         feedback.progress.percentage = Math.round((done / total) * 100)
         feedback.progress.status = t('knowledge.upload.progressUploaded', { done, total })
       }),
     )
-    return uploaded
+  }
+
+  /** One sentence for each thing that happened to the files of this upload; only a new, whole file was "uploaded". */
+  function summaryOf(batch: UploadFileItem[]): string {
+    const count = (matches: (item: UploadFileItem) => boolean) => batch.filter(matches).length
+    const failed = count((f) => f.status === 'failed')
+    const inPart = count((f) => f.status === 'partial')
+    const known = count((f) => f.status === 'completed' && f.storedNote !== null)
+    const uploaded = batch.length - failed - inPart - known
+    const sentences: string[] = []
+    if (failed) sentences.push(t('knowledge.upload.uploadSummaryPartial', { uploaded, failed }))
+    else if (uploaded) sentences.push(t('knowledge.upload.uploadSummaryAll', { count: uploaded }, uploaded))
+    if (inPart) sentences.push(t('knowledge.upload.uploadSummaryInPart', { count: inPart }, inPart))
+    if (known) sentences.push(t('knowledge.upload.uploadSummaryKnown', { count: known }, known))
+    return sentences.join(' · ')
+  }
+
+  /** Once the result could be read: only files that still say something stay, and their fields with them. */
+  function settle(): void {
+    selectedFiles.value = selectedFiles.value.filter((f) => f.status !== 'completed' || f.noSpeech || f.storedNote)
+    if (waitingFiles().length === 0) resetFormFields(fileEntry)
+    feedback.hideProgress()
   }
 
   async function uploadFiles(): Promise<void> {
-    const total = waitingFiles().length
+    const batch = waitingFiles()
+    const total = batch.length
     if (total === 0) return
     feedback.begin()
     feedback.startProgress(t('knowledge.upload.uploadingFiles'), t('knowledge.upload.progressUploaded', { done: 0, total }))
     try {
-      const uploaded = await runUploads(total, parseTags(fileEntry.tagsInput))
+      await runUploads(batch, parseTags(fileEntry.tagsInput))
       await controller.loadAllDocuments() // one re-read for the batch (#17530)
-      feedback.completeProgress(t('knowledge.upload.uploadComplete'))
-      const failed = total - uploaded
-      const summary = failed > 0
-        ? t('knowledge.upload.uploadSummaryPartial', { uploaded, failed })
-        : t('knowledge.upload.uploadSummaryAll', { count: uploaded }, uploaded)
-      feedback.showSuccess(summary, () => {
-        selectedFiles.value = selectedFiles.value.filter((f) => f.status !== 'completed' || f.noSpeech)
-        resetFormFields(fileEntry)
-        feedback.hideProgress()
-      })
+      const summary = summaryOf(batch)
+      const noted = batch.some((f) => f.storedNote !== null)
+      feedback.completeProgress(noted ? summary : t('knowledge.upload.uploadComplete'))
+      notice = noted ? summary : ''
+      if (noted) feedback.showNotice(summary, settle)
+      else feedback.showSuccess(summary, settle)
     } catch (error: unknown) {
       feedback.showError((error as Error).message || t('knowledge.upload.errorUploadFiles'))
       feedback.hideProgress()

@@ -9,6 +9,7 @@ import { isHttpError } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import type { SourceCard } from '@/components/knowledge/knowledgeResearchTypes'
 import { getApiBase } from '@/config/ssot-config'
+import type { StoredParts } from '@/models/repositories/KnowledgeRepository'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -19,13 +20,6 @@ const TITLE_MAX_CHARS = 500
 const GLOBAL_BOARD = '__global__'
 
 type Translate = ReturnType<typeof useI18n>['t']
-
-/** How the route says what became of the page. */
-interface AcceptAnswer {
-  status?: 'success' | 'duplicate' | 'partial'
-  chunks_stored?: number
-  chunks_total?: number
-}
 
 /** What the person reads for a refusal. The server's own text is English, so it is only logged. */
 function refusalText(error: unknown, t: Translate): string {
@@ -51,7 +45,7 @@ export function useAcceptResearchSource(boardId: () => string) {
     card.acceptError = null
     const board = boardId()
     try {
-      const answer = await ApiClient.post<AcceptAnswer>(`${getApiBase()}/knowledge_base/url`, {
+      const answer = await ApiClient.post<StoredParts>(`${getApiBase()}/knowledge_base/url`, {
         url: card.url,
         title: card.title.slice(0, TITLE_MAX_CHARS),
         tags: ['web-research'],

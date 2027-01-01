@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The fetch behind ``POST /knowledge_base/url``, and what its ingest says of a page that was there (#12419, #18745).
+"""The fetch behind ``POST /knowledge_base/url`` (#12419, #18745).
 
 The address is fetched through the SSRF guard: public hosts only (#6533). Redirects are followed, each hop checked and
 pinned by itself, up to the guard's hop limit. The whole chain has the time limit of one request, the page it ends at
@@ -18,7 +18,6 @@ from fastapi import HTTPException
 
 from autobot_shared.http_body import read_limited
 from autobot_shared.ssot_config import config
-from knowledge.kb_ingest_result import reused_parts, stored_fact_ids
 from knowledge.upload_rejections import UploadRejection, UploadRejectionCode
 from web_fetch.cache import WEB_FETCH_MAX_BYTES
 from web_fetch.content_types import BodyKind, classify_body, decode_body
@@ -75,9 +74,3 @@ async def fetch_page(url: str) -> "tuple[str, str, BodyKind]":
             allowed=_TAKEN_TYPES,
         )
     return body, content_type, kind
-
-
-def already_stored(result: dict) -> bool:
-    """Whether every part of an ingest was answered with a fact that was already there."""
-    parts = stored_fact_ids(result)
-    return bool(parts) and len(reused_parts(result)) >= len(parts)

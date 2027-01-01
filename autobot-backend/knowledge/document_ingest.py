@@ -309,7 +309,8 @@ async def _ingest_chunks(
         await record(status, chunks_before=0)
     else:
         await record(status)
-    return _outcome(status, doc_id, total, first_id, fact_ids, reused)
+    # Not recorded: the document was whole before this call, which a later round can no longer tell.
+    return {**_outcome(status, doc_id, total, first_id, fact_ids, reused), "already_whole": not start.recorded}
 
 
 def _extra(digest: str, first_id: str | None, fact_ids: List[str], named: bool) -> Dict[str, Any]:

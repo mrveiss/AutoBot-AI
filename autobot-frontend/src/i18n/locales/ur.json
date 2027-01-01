@@ -340,7 +340,7 @@
       "reasonUnknown": "کوئی وجہ رپورٹ نہیں ہوئی"
     },
     "connectors": {
-      "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes."
+      "syncNotStarted": "{name} کی ہم وقت سازی شروع نہیں ہوئی۔ ممکن ہے یہ پہلے سے جاری ہو؛ مکمل ہونے پر دوبارہ کوشش کریں۔"
     },
     "entries": {
       "watchFoldersTab": "نگرانی والے فولڈرز",
@@ -368,65 +368,19 @@
       "feedAll": "سب",
       "feedCreated": "تخلیق شدہ",
       "feedUpdated": "تازہ کاری شدہ",
-      "dangerZone": "خطرناک علاقہ"
+      "dangerZone": "خطرناک علاقہ",
+      "tagDocCount": "{count} دستاویزات",
+      "activityCreated": "{title} بنایا گیا",
+      "activityUpdated": "{title} کو اپ ڈیٹ کیا گیا"
     },
     "upload": {
-      "visPrivate": "Vis private",
-      "contentPlaceholder": "Content placeholder",
-      "contentLabel": "Content label",
-      "titleLabel": "Title label",
-      "accessUser": "Access user",
-      "noSpeechRanges": "ان اوقات میں کوئی گفتگو شناخت نہیں ہوئی: {ranges}",
-      "urlLabel": "Url label",
-      "accessHint": "Access hint",
-      "visibilityHint": "Visibility hint",
-      "titlePlaceholder": "Title placeholder"
+      "noSpeechRanges": "ان اوقات میں کوئی گفتگو شناخت نہیں ہوئی: {ranges}"
     },
     "persistence": {
-      "compiledSuccess": "Conversation compiled successfully",
       "failedToLoad": "Failed to load persistence data"
     },
     "browserHeader": {
       "searchPlaceholder": "Search files and folders..."
-    },
-    "sessionOrphan": {
-      "cleanupError": "Failed to clean up session orphans",
-      "scanError": "Failed to scan session orphans"
-    },
-    "treeNode": {
-      "itemsCount": "Items count",
-      "retryTitle": "Retry title",
-      "unvectorized": "Unvectorized",
-      "vectorizeFolderTitle": "Vectorize folder title",
-      "vectorizeTitle": "Vectorize title"
-    },
-    "memoryOrphan": {
-      "cleanupError": "Failed to clean up orphaned entities",
-      "scanError": "Failed to scan memory entities"
-    },
-    "research": {
-      "errorConnect": "Failed to connect to research engine",
-      "errorWebSocket": "WebSocket connection error",
-      "liveBrowserView": "Live browser view",
-      "statusConnecting": "Connecting to research engine...",
-      "statusDisconnected": "Disconnected from research engine",
-      "statusDone": "Done! Found {found} sources, stored {stored}",
-      "statusError": "Error occurred",
-      "statusFound": "Found: {title}",
-      "statusReady": "Ready to research",
-      "statusSearching": "Searching with {engine}...",
-      "statusStarting": "Starting research...",
-      "statusStopped": "Research stopped",
-      "accepting": "شامل کیا جا رہا ہے…",
-      "alreadyStored": "پہلے سے علمی ذخیرے میں موجود ہے",
-      "acceptFailed": "ماخذ شامل نہیں کیا گیا۔ ممکن ہے صفحہ دستیاب نہ ہو، مسترد ہو گیا ہو یا مواد کی جانچ نے اسے روک دیا ہو۔ دوبارہ کوشش کریں۔",
-      "acceptForbidden": "آپ کو علمی ذخیرے میں شامل کرنے کی اجازت نہیں ہے۔",
-      "acceptTooLarge": "ماخذ شامل نہیں کیا گیا: صفحہ {max} ایم بی سے بڑا ہے۔",
-      "acceptUnsupported": "ماخذ شامل نہیں کیا گیا: اس پتے پر نہ ویب صفحہ ہے نہ متن۔",
-      "acceptPartial": "{total} میں سے صرف {stored} حصے محفوظ ہوئے ہیں۔ باقی محفوظ کرنے کے لیے دوبارہ قبول کریں۔",
-      "accept": "قبول کریں",
-      "acceptTitle": "اس ماخذ کو علمی ذخیرے میں شامل کریں",
-      "accepted": "قبول شدہ"
     },
     "watchFolders": {
       "description": "نگرانی والے فولڈرز سے نئی فائلیں خودکار طور پر آپ کے نالج بیس میں شامل ہو جاتی ہیں۔",
@@ -494,6 +448,25 @@
     },
     "chromaExplorer": {
       "subtitle": "ویکٹر مجموعوں کو براؤز اور تلاش کریں"
+    },
+    "webResearch": {
+      "banner": {
+        "disabled": "ویب ریسرچ بند ہے۔ صفحات حاصل کرنے، کرال اور ڈیٹا نکالنے کے لیے اسے ویب ریسرچ کی ترتیبات میں فعال کریں۔",
+        "dismiss": "بند کریں",
+        "unavailable": "ویب ریسرچ دستیاب نہیں: براؤزر (Playwright) اسٹارٹ اپ پر شروع نہیں ہو سکا۔ بیک اینڈ لاگز دیکھیں اور AutoBot دوبارہ شروع کریں۔"
+      }
+    },
+    "research": {
+      "accepting": "شامل کیا جا رہا ہے…",
+      "alreadyStored": "پہلے سے علمی ذخیرے میں موجود ہے",
+      "acceptFailed": "ماخذ شامل نہیں کیا گیا۔ ممکن ہے صفحہ دستیاب نہ ہو، مسترد ہو گیا ہو یا مواد کی جانچ نے اسے روک دیا ہو۔ دوبارہ کوشش کریں۔",
+      "acceptForbidden": "آپ کو علمی ذخیرے میں شامل کرنے کی اجازت نہیں ہے۔",
+      "acceptTooLarge": "ماخذ شامل نہیں کیا گیا: صفحہ {max} ایم بی سے بڑا ہے۔",
+      "acceptUnsupported": "ماخذ شامل نہیں کیا گیا: اس پتے پر نہ ویب صفحہ ہے نہ متن۔",
+      "acceptPartial": "{total} میں سے صرف {stored} حصے محفوظ ہوئے ہیں۔ باقی محفوظ کرنے کے لیے دوبارہ قبول کریں۔",
+      "accept": "قبول کریں",
+      "acceptTitle": "اس ماخذ کو علمی ذخیرے میں شامل کریں",
+      "accepted": "قبول شدہ"
     }
   },
   "workflow": {
@@ -804,7 +777,6 @@
         "tooltip": "بنیادی فراہم کنندہ دستیاب نہیں — متبادل فراہم کنندہ کے ذریعے جواب دیا گیا ({primary} → {fallback})."
       }
     },
-    "lightweightModeTooltip": "lightweight Mode tooltip",
     "errors": {
       "deleteFailed": "چیٹ حذف نہیں ہو سکی۔ براہ کرم دوبارہ کوشش کریں۔",
       "createFailed": "چیٹ بنائی نہیں جا سکی: {error}",
@@ -857,6 +829,14 @@
       "truncated_legacy": "\"{filename}\" لمبی ہے، اس لیے صرف اس کا آغاز استعمال کیا گیا۔",
       "over_budget": "منسلک فائلیں سائز کی حد تک پہنچ گئیں، اس لیے \"{filename}\" استعمال نہیں کی گئی۔",
       "over_window": "گفتگو ماڈل کی ونڈو سے لمبی ہے، اس لیے پچھلی تحریر کا کچھ حصہ اس تک نہ پہنچے۔"
+    },
+    "modelPicker": {
+      "label": "ماڈل",
+      "auto": "خودکار (طے شدہ ماڈل)",
+      "title": "اس گفتگو کے لیے ماڈل اور فراہم کنندہ منتخب کریں",
+      "unavailable": "دستیاب نہیں",
+      "error": "ماڈلز کی فہرست دستیاب نہیں",
+      "notApplied": "آپ کا ماڈل انتخاب لاگو نہیں ہوا — ماڈلز کی فہرست لوڈ نہیں ہو سکی؛ پیغامات ڈیفالٹ ماڈل استعمال کریں گے۔"
     }
   },
   "security": {
@@ -1138,9 +1118,6 @@
       "notRecorded": "رضامندی درج نہیں"
     }
   },
-  "knowledge.webResearch.banner.disabled": "ویب ریسرچ بند ہے۔ صفحات حاصل کرنے، کرال اور ڈیٹا نکالنے کے لیے اسے ویب ریسرچ کی ترتیبات میں فعال کریں۔",
-  "knowledge.webResearch.banner.dismiss": "بند کریں",
-  "knowledge.webResearch.banner.unavailable": "ویب ریسرچ دستیاب نہیں: براؤزر (Playwright) اسٹارٹ اپ پر شروع نہیں ہو سکا۔ بیک اینڈ لاگز دیکھیں اور AutoBot دوبارہ شروع کریں۔",
   "commands": {
     "openPage": "{page} کھولیں",
     "types": {
@@ -1905,15 +1882,6 @@
       "invalidJson": "JSON غلط ہے — براہ کرم محفوظ کرنے سے پہلے درست کریں۔"
     }
   },
-  "knowledge.health.tagDocCount": "{count} دستاویزات",
-  "knowledge.health.activityCreated": "{title} بنایا گیا",
-  "knowledge.health.activityUpdated": "{title} کو اپ ڈیٹ کیا گیا",
-  "chat.modelPicker.label": "ماڈل",
-  "chat.modelPicker.auto": "خودکار (طے شدہ ماڈل)",
-  "chat.modelPicker.title": "اس گفتگو کے لیے ماڈل اور فراہم کنندہ منتخب کریں",
-  "chat.modelPicker.unavailable": "دستیاب نہیں",
-  "chat.modelPicker.error": "ماڈلز کی فہرست دستیاب نہیں",
-  "chat.modelPicker.notApplied": "آپ کا ماڈل انتخاب لاگو نہیں ہوا — ماڈلز کی فہرست لوڈ نہیں ہو سکی؛ پیغامات ڈیفالٹ ماڈل استعمال کریں گے۔",
   "advancedControl": {
     "title": "ایڈوانسڈ کنٹرول",
     "subtitle": "قبضے کی درخواستوں کی منظوری دیں اور فعال انسانی کنٹرول سیشنز کا نظم کریں",

@@ -47,6 +47,7 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.knowledge_add_text import _build_ownership_metadata, _extract_add_text_fields
 from api.knowledge_audio import (
     AudioIngestRequest,
     audio_ingest_result,
@@ -59,7 +60,7 @@ from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
 from api.knowledge_upload_limit import router as upload_limit_router
-from api.knowledge_url_page import already_stored, fetch_page
+from api.knowledge_url_page import fetch_page
 from api.queued_transcription import QUEUED_RESPONSES, queued_knowledge_link, queued_knowledge_upload
 from api.schemas_knowledge import (
     AddFactsRequest,
@@ -84,11 +85,11 @@ from autobot_shared.secret_redaction import redact_content
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
-from knowledge.entry_access import contradictory_access, default_visibility, entry_write_scope, with_owner
+from knowledge.entry_access import default_visibility, entry_write_scope, refuse_contradictory_access, with_owner
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
+from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, stored_fields, stored_or_refused
 from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_ownership
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
@@ -514,98 +515,6 @@ async def get_knowledge_categories(
     )
 
 
-def _extract_add_text_fields(request: dict) -> tuple:
-    """Helper for add_text_to_knowledge. Ref: #1088.
-
-    Extracts and validates all request fields for the add_text endpoint.
-    Raises ValueError when the text field is empty, and a 400 when access level and visibility contradict (#24012).
-
-    Returns:
-        Tuple of (text, title, source, category, access_level,
-                  visibility, owner_id, organization_id, group_ids, shared_with,
-                  board_id)
-    """
-    text = request.get("text", "")
-    title = request.get("title", "")
-    source = request.get("source", "manual")
-    category = request.get("category", CategoryDefaults.GENERAL)
-    # Issue #685: hierarchical access fields
-    access_level = request.get("access_level", "user")
-    visibility = request.get("visibility") or default_visibility(access_level)
-    owner_id = request.get("owner_id")
-    organization_id = request.get("organization_id")
-    group_ids = request.get("group_ids", [])
-    shared_with = request.get("shared_with", [])
-    # Issue #3242: board scoping
-    board_id = request.get("board_id")
-    if not text:
-        raise ValueError("Text content is required")
-    if refusal := contradictory_access(access_level, visibility):
-        raise HTTPException(status_code=400, detail=refusal)
-    logger.info(
-        "Adding text to knowledge: title='%s', source='%s', " "access_level='%s', visibility='%s', length=%d",
-        title,
-        source,
-        access_level,
-        visibility,
-        len(text),
-    )
-    return (
-        text,
-        title,
-        source,
-        category,
-        access_level,
-        visibility,
-        owner_id,
-        organization_id,
-        group_ids,
-        shared_with,
-        board_id,
-    )
-
-
-def _build_ownership_metadata(
-    title: str,
-    source: str,
-    category: str,
-    access_level: str,
-    visibility: str,
-    owner_id,
-    organization_id,
-    group_ids: list,
-    shared_with: list,
-    board_id: str | None = None,
-) -> dict:
-    """Helper for add_text_to_knowledge. Ref: #1088.
-
-    Builds the metadata dict including optional ownership fields.
-    Only non-empty/non-falsy ownership fields are included.
-
-    Returns:
-        Metadata dictionary ready to pass to store_fact.
-    """
-    metadata = {
-        "title": title,
-        "source": source,
-        "category": category,
-        "access_level": access_level,
-        "visibility": visibility,
-    }
-    if owner_id:
-        metadata["owner_id"] = owner_id
-    if organization_id:
-        metadata["organization_id"] = organization_id
-    if group_ids:
-        metadata["group_ids"] = group_ids
-    if shared_with:
-        metadata["shared_with"] = shared_with
-    # Issue #3242: board scoping — only store when non-global
-    if board_id and board_id != "__global__":
-        metadata["board_id"] = board_id
-    return metadata
-
-
 @router.post("/add_text", response_model=AddTextResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -661,12 +570,10 @@ async def add_text_to_knowledge(
         board_id=board_id,
     )
 
-    fact_id = await _store_entry_of_caller(req, kb_to_use, text, metadata)
-
+    ingested = await _store_entry_of_caller(req, kb_to_use, text, metadata, whole=False)
     return AddTextResponse(
-        status="success",
-        message="Fact stored successfully",
-        fact_id=fact_id,
+        **stored_fields(ingested, "Fact stored successfully"),
+        fact_id=ingested["fact_id"],
         text_length=len(text),
         title=title,
         source=source,
@@ -681,33 +588,35 @@ async def add_text_to_knowledge(
 # =============================================================================
 
 
-async def _store_fact_in_kb(kb, content: str, metadata: dict, ingested: dict | None = None) -> str:
-    """Store all of *content* under *metadata* and return the fact id (#549); see :func:`ingest_whole_in_kb`."""
-    result = await ingest_whole_in_kb(kb, content, metadata)
-    if ingested is not None:
-        ingested.update(result)
-    return result["fact_id"]
+async def _store_fact_in_kb(kb, content: str, metadata: dict) -> dict:
+    """Store all of *content* under *metadata* and return what was stored (#549); see :func:`ingest_whole_in_kb`."""
+    return await ingest_whole_in_kb(kb, content, metadata)
 
 
 async def _store_entry_of_caller(
-    req: Request, kb, content: str, metadata: dict, user: dict | None = None, ingested: dict | None = None
-) -> str:
-    """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
+    req: Request, kb, content: str, metadata: dict, user: dict | None = None, whole: bool = True
+) -> dict:
+    """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012).
+
+    A part of a long text that could not go on is refused (#24013); a caller that says how much is stored passes
+    ``whole=False`` and gets the ``partial`` result instead (#24026).
+    """
     user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned, ingested))
+        stored, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned))
+    ingested = refused.partial if refused else stored
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
-        resource_id=fact_id,
+        resource_id=refused.stored_as if refused else ingested["fact_id"],
         ip_address=req.client.host if req and req.client else "unknown",
         outcome="partial" if refused else "success",
     )
-    if refused:
+    if refused and whole:
         raise refused
-    return fact_id
+    return ingested
 
 
 def _fallback_html_strip(html_content: str) -> tuple:
@@ -905,6 +814,8 @@ async def add_facts_to_knowledge(
         autobot_kb_degradation_total.labels(endpoint="facts_add", reason="kb_uninit").inc()
         raise InternalError("Knowledge base not initialized - please check logs for errors")
 
+    visibility = request.visibility or default_visibility(request.access_level)
+    refuse_contradictory_access(request.access_level, visibility)
     logger.info(f"Adding fact: title='{request.title}', source='{request.source}', len={len(request.content)}")
 
     metadata: dict = {
@@ -912,19 +823,20 @@ async def add_facts_to_knowledge(
         "source": request.source,
         "category": request.category,
         "tags": request.tags,
+        "access_level": request.access_level,
+        "visibility": visibility,
     }
     # Issue #3242: attach board_id when provided
     if request.board_id and request.board_id != "__global__":
         metadata["board_id"] = request.board_id
 
-    fact_id = await _store_entry_of_caller(req, kb_to_use, request.content, metadata)
-
+    ingested = await _store_entry_of_caller(req, kb_to_use, request.content, metadata, whole=False)
     return AddFactResponse(
         success=True,
-        document_id=fact_id,
+        document_id=ingested["fact_id"],
         title=request.title,
         content=(request.content[:100] + "..." if len(request.content) > 100 else request.content),
-        message="Document added successfully",
+        **stored_fields(ingested, "Document added successfully"),
     )
 
 
@@ -972,7 +884,7 @@ async def add_url_to_knowledge(
 
     logger.info("Fetching content from URL: %s", request.url)
 
-    # SSRF validation + fetch handled in _fetch_and_extract_url in fetch_page (#6533)
+    # SSRF validation + fetch are fetch_page's, through _fetch_and_extract_url (#6533)
     content, title = await _fetch_and_extract_url(request.url, request.title or "")
 
     url_metadata: dict = {
@@ -987,17 +899,13 @@ async def add_url_to_knowledge(
     if request.board_id and request.board_id != "__global__":
         url_metadata["board_id"] = request.board_id
 
-    ingested: dict = {}
-    fact_id = await _store_entry_of_caller(req, kb_to_use, content, url_metadata, ingested=ingested)
-    duplicate = already_stored(ingested)
-
+    ingested = await _store_entry_of_caller(req, kb_to_use, content, url_metadata, whole=False)
     return AddUrlResponse(
         success=True,
-        status="duplicate" if duplicate else "success",
-        document_id=fact_id,
+        document_id=ingested["fact_id"],
         title=title,
         content=content[:100] + "..." if len(content) > 100 else content,
-        message="This page is already stored" if duplicate else f"URL content added ({len(content)} chars)",
+        **stored_fields(ingested, f"URL content added ({len(content)} chars)"),
     )
 
 
@@ -1249,7 +1157,7 @@ async def ingest_uploaded_document(
         title=title,
         content=content[:100] + "..." if len(content) > 100 else content,
         word_count=word_count,
-        **{"message": f"File uploaded ({word_count} words)", **partial_note(ingested)},
+        **stored_fields(ingested, f"File uploaded ({word_count} words)"),
     )
 
 
@@ -1315,14 +1223,15 @@ async def _ingest_audio_source(
         "audio_source": source,
         **{k: v for k, v in content_result.metadata.items() if k not in {"title", "source", "category", "type"}},
     }
-    fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata, user)
+    ingested = await _store_entry_of_caller(req, kb_to_use, transcript, metadata, user)
     word_count = len(transcript.split())
+    told = audio_ingest_result(whisper_model, word_count, content_result.metadata)
     return AudioIngestResponse(
         success=True,
-        document_id=fact_id,
+        document_id=ingested["fact_id"],
         title=effective_title,
         word_count=word_count,
-        **audio_ingest_result(whisper_model, word_count, content_result.metadata),
+        **{**told, **stored_fields(ingested, told["message"])},
     )
 
 

@@ -340,7 +340,7 @@
       "reasonUnknown": "לא דווחה סיבה"
     },
     "connectors": {
-      "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes."
+      "syncNotStarted": "הסנכרון של {name} לא התחיל. ייתכן שהוא כבר מתבצע; נסו שוב כשיסתיים."
     },
     "entries": {
       "watchFoldersTab": "תיקיות במעקב",
@@ -368,65 +368,19 @@
       "feedAll": "הכל",
       "feedCreated": "נוצר",
       "feedUpdated": "עודכן",
-      "dangerZone": "אזור סכנה"
+      "dangerZone": "אזור סכנה",
+      "tagDocCount": "{count} מסמכים",
+      "activityCreated": "{title} נוצר",
+      "activityUpdated": "{title} עודכן"
     },
     "upload": {
-      "visPrivate": "Vis private",
-      "contentPlaceholder": "Content placeholder",
-      "contentLabel": "Content label",
-      "titleLabel": "Title label",
-      "accessUser": "Access user",
-      "noSpeechRanges": "לא זוהה דיבור בטווחים: {ranges}",
-      "urlLabel": "Url label",
-      "accessHint": "Access hint",
-      "visibilityHint": "Visibility hint",
-      "titlePlaceholder": "Title placeholder"
+      "noSpeechRanges": "לא זוהה דיבור בטווחים: {ranges}"
     },
     "persistence": {
-      "compiledSuccess": "Conversation compiled successfully",
       "failedToLoad": "Failed to load persistence data"
     },
     "browserHeader": {
       "searchPlaceholder": "Search files and folders..."
-    },
-    "sessionOrphan": {
-      "cleanupError": "Failed to clean up session orphans",
-      "scanError": "Failed to scan session orphans"
-    },
-    "treeNode": {
-      "itemsCount": "Items count",
-      "retryTitle": "Retry title",
-      "unvectorized": "Unvectorized",
-      "vectorizeFolderTitle": "Vectorize folder title",
-      "vectorizeTitle": "Vectorize title"
-    },
-    "memoryOrphan": {
-      "cleanupError": "Failed to clean up orphaned entities",
-      "scanError": "Failed to scan memory entities"
-    },
-    "research": {
-      "errorConnect": "Failed to connect to research engine",
-      "errorWebSocket": "WebSocket connection error",
-      "liveBrowserView": "Live browser view",
-      "statusConnecting": "Connecting to research engine...",
-      "statusDisconnected": "Disconnected from research engine",
-      "statusDone": "Done! Found {found} sources, stored {stored}",
-      "statusError": "Error occurred",
-      "statusFound": "Found: {title}",
-      "statusReady": "Ready to research",
-      "statusSearching": "Searching with {engine}...",
-      "statusStarting": "Starting research...",
-      "statusStopped": "Research stopped",
-      "accepting": "מוסיף…",
-      "alreadyStored": "כבר קיים במאגר הידע",
-      "acceptFailed": "המקור לא נוסף. ייתכן שהדף אינו נגיש, נדחה או נעצר בבדיקת התוכן. נסו שוב.",
-      "acceptForbidden": "אין לכם הרשאה להוסיף למאגר הידע.",
-      "acceptTooLarge": "המקור לא נוסף: הדף גדול מ-{max} מגה-בייט.",
-      "acceptUnsupported": "המקור לא נוסף: בכתובת הזו אין דף אינטרנט או טקסט.",
-      "acceptPartial": "רק {stored} מתוך {total} חלקים נשמרו. אשרו שוב כדי לשמור את השאר.",
-      "accept": "אישור",
-      "acceptTitle": "הוספת המקור הזה למאגר הידע",
-      "accepted": "אושר"
     },
     "watchFolders": {
       "description": "קבצים חדשים מתיקיות במעקב נקלטים אוטומטית למאגר הידע שלך.",
@@ -494,6 +448,25 @@
     },
     "chromaExplorer": {
       "subtitle": "עיון וחיפוש באוספי וקטורים"
+    },
+    "webResearch": {
+      "banner": {
+        "disabled": "מחקר אינטרנט כבוי. הפעילו אותו בהגדרות מחקר האינטרנט כדי להריץ אחזור דפים, סריקות וחילוץ נתונים.",
+        "dismiss": "סגירה",
+        "unavailable": "מחקר אינטרנט אינו זמין: הדפדפן (Playwright) נכשל באתחול בעת ההפעלה. בדקו את יומני הצד-שרת והפעילו מחדש את AutoBot."
+      }
+    },
+    "research": {
+      "accepting": "מוסיף…",
+      "alreadyStored": "כבר קיים במאגר הידע",
+      "acceptFailed": "המקור לא נוסף. ייתכן שהדף אינו נגיש, נדחה או נעצר בבדיקת התוכן. נסו שוב.",
+      "acceptForbidden": "אין לכם הרשאה להוסיף למאגר הידע.",
+      "acceptTooLarge": "המקור לא נוסף: הדף גדול מ-{max} מגה-בייט.",
+      "acceptUnsupported": "המקור לא נוסף: בכתובת הזו אין דף אינטרנט או טקסט.",
+      "acceptPartial": "רק {stored} מתוך {total} חלקים נשמרו. אשרו שוב כדי לשמור את השאר.",
+      "accept": "אישור",
+      "acceptTitle": "הוספת המקור הזה למאגר הידע",
+      "accepted": "אושר"
     }
   },
   "workflow": {
@@ -804,7 +777,6 @@
         "tooltip": "הספק הראשי אינו זמין — נענה על ידי ספק גיבוי ({primary} → {fallback})."
       }
     },
-    "lightweightModeTooltip": "lightweight Mode tooltip",
     "errors": {
       "deleteFailed": "לא ניתן היה למחוק את הצ'אט. אנא נסה שוב.",
       "createFailed": "לא ניתן היה ליצור את הצ'אט: {error}",
@@ -857,6 +829,14 @@
       "truncated_legacy": "\"{filename}\" ארוך, ולכן נעשה שימוש רק בתחילתו.",
       "over_budget": "הקבצים המצורפים הגיעו למגבלת הגודל, ולכן לא נעשה שימוש ב-\"{filename}\".",
       "over_window": "השיחה ארוכה מחלון המודל, ולכן ייתכן שחלק מהטקסט הקודם לא יגיע אליו."
+    },
+    "modelPicker": {
+      "label": "מודל",
+      "auto": "אוטומטי (מודל ברירת מחדל)",
+      "title": "בחרו מודל וספק לשיחה זו",
+      "unavailable": "לא זמין",
+      "error": "רשימת הדגמים אינה זמינה",
+      "notApplied": "בחירת הדגם שלך לא הופעלה — לא ניתן היה לטעון את רשימת הדגמים; ההודעות ישתמשו בדגם ברירת המחדל."
     }
   },
   "security": {
@@ -1138,9 +1118,6 @@
       "notRecorded": "הסכמה לא תועדה"
     }
   },
-  "knowledge.webResearch.banner.disabled": "מחקר אינטרנט כבוי. הפעילו אותו בהגדרות מחקר האינטרנט כדי להריץ אחזור דפים, סריקות וחילוץ נתונים.",
-  "knowledge.webResearch.banner.dismiss": "סגירה",
-  "knowledge.webResearch.banner.unavailable": "מחקר אינטרנט אינו זמין: הדפדפן (Playwright) נכשל באתחול בעת ההפעלה. בדקו את יומני הצד-שרת והפעילו מחדש את AutoBot.",
   "commands": {
     "openPage": "פתח את {page}",
     "types": {
@@ -1905,15 +1882,6 @@
       "invalidJson": "JSON לא תקין — נא לתקן לפני השמירה."
     }
   },
-  "knowledge.health.tagDocCount": "{count} מסמכים",
-  "knowledge.health.activityCreated": "{title} נוצר",
-  "knowledge.health.activityUpdated": "{title} עודכן",
-  "chat.modelPicker.label": "מודל",
-  "chat.modelPicker.auto": "אוטומטי (מודל ברירת מחדל)",
-  "chat.modelPicker.title": "בחרו מודל וספק לשיחה זו",
-  "chat.modelPicker.unavailable": "לא זמין",
-  "chat.modelPicker.error": "רשימת הדגמים אינה זמינה",
-  "chat.modelPicker.notApplied": "בחירת הדגם שלך לא הופעלה — לא ניתן היה לטעון את רשימת הדגמים; ההודעות ישתמשו בדגם ברירת המחדל.",
   "advancedControl": {
     "title": "בקרה מתקדמת",
     "subtitle": "אשר בקשות השתלטות ונהל הפעלות בקרה אנושית פעילות",

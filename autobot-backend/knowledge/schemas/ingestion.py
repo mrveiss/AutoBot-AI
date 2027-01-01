@@ -18,7 +18,20 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 
-class AddTextResponse(BaseModel):
+class StoredParts(BaseModel):
+    """How much of an entry is stored (#24012, #24026). A long one is stored in parts within a time limit."""
+
+    status: str = Field(
+        "success",
+        description="'success', 'duplicate' when an entry already had this content and was left as it is, "
+        "or 'partial' when only some of the parts are stored",
+    )
+    chunks_total: int = Field(0, description="The parts this content consists of")
+    chunks_stored: int = Field(0, description="The parts that are stored; adding the content again stores the rest")
+    reused_parts: int = Field(0, description="Stored parts that were there before this request and keep their access")
+
+
+class AddTextResponse(StoredParts):
     """Shape of ``POST /api/knowledge_base/add_text``.
 
     Legacy text-ingestion endpoint (newer frontend uses /facts — see
@@ -28,7 +41,6 @@ class AddTextResponse(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    status: str = Field(..., description="'success' on insert")
     message: str = ""
     fact_id: str | None = None
     text_length: int = 0
@@ -38,7 +50,7 @@ class AddTextResponse(BaseModel):
     visibility: str | None = None
 
 
-class AddFactResponse(BaseModel):
+class AddFactResponse(StoredParts):
     """Shape of ``POST /api/knowledge_base/facts`` (frontend-compatible).
 
     Returns a truncated content echo (first 100 chars) — callers that
@@ -54,7 +66,7 @@ class AddFactResponse(BaseModel):
     message: str = ""
 
 
-class AddUrlResponse(BaseModel):
+class AddUrlResponse(StoredParts):
     """Shape of ``POST /api/knowledge_base/url``.
 
     Same envelope as :class:`AddFactResponse`; the content field carries
@@ -70,7 +82,7 @@ class AddUrlResponse(BaseModel):
     message: str = ""
 
 
-class UploadFileResponse(BaseModel):
+class UploadFileResponse(StoredParts):
     """Shape of ``POST /api/knowledge_base/upload``.
 
     Adds ``word_count`` over the base upload envelope.
@@ -86,7 +98,7 @@ class UploadFileResponse(BaseModel):
     message: str = ""
 
 
-class AudioIngestResponse(BaseModel):
+class AudioIngestResponse(StoredParts):
     """Shape of ``POST /api/knowledge_base/audio`` and ``/audio/upload``.
 
     Returned by the shared ``_ingest_audio_source`` helper after Whisper

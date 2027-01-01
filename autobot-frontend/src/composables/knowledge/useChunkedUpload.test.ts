@@ -97,9 +97,9 @@ describe('uploadInChunks', () => {
     expect(sessionStorage.getItem(resumeKey(file))).toBeNull()
   })
 
-  it('asks again for a complete session whose handoff failed, sending nothing', async () => {
+  it.each(['upload.handoff_failed', 'upload.ingest_incomplete'])('asks again for a complete session after %s, sending nothing', async (error) => {
     keep('u1')
-    get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error: 'upload.handoff_failed' })
+    get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error })
     const seen: number[] = []
     await useChunkedUpload().uploadInChunks(file, { target: 'transcript' }, (p) => seen.push(p))
     expect(rawRequest).not.toHaveBeenCalled()
@@ -159,6 +159,15 @@ describe('uploadInChunks', () => {
   it('reports a refusal rather than retrying it for ever', async () => {
     chunkReply.mockResolvedValueOnce({ ok: false, status: 422, json: async () => ({ detail: { code: 'upload.refused' } }) })
     await expect(useChunkedUpload().uploadInChunks(file, { target: 'transcript' })).rejects.toThrow('knowledge.upload.chunked.failed')
+  })
+
+  it('says that only a part was stored when the server refuses for that (#24026)', async () => {
+    keep('u1')
+    get.mockResolvedValueOnce({ ...created, received: 10, state: 'failed', error: 'upload.handoff_failed' })
+    get.mockResolvedValueOnce({ ...done, state: 'failed', error: 'upload.ingest_incomplete' })
+    await expect(useChunkedUpload().uploadInChunks(file, { target: 'transcript' })).rejects.toThrow(
+      'knowledge.upload.chunked.ingestIncomplete',
+    )
   })
 
   it('reports a failed handoff with its reason', async () => {

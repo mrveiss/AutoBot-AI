@@ -16,6 +16,7 @@ import apiClient from '@/utils/ApiClient'
 import { getApiBase } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
+import type { StoredParts } from '@/models/repositories/KnowledgeRepository'
 
 const logger = createLogger('useChunkedUpload')
 
@@ -34,7 +35,7 @@ interface UploadState {
   expired: boolean
   error: string
   chunk_bytes: number
-  result: { document_id?: string; word_count?: number; no_speech?: string }
+  result: StoredParts & { document_id?: string; word_count?: number; no_speech?: string }
 }
 
 export interface ChunkedUploadFields {
@@ -63,7 +64,11 @@ const REASON_KEYS: Record<string, string> = {
   'upload.still_processing': 'stillProcessing',
   'upload.content_mismatch': 'contentMismatch',
   'upload.content_unknown': 'contentUnknown',
+  'upload.ingest_incomplete': 'ingestIncomplete',
 }
+
+/** Failed handovers after which the server still holds the file and accepts it again (#17993, #24013). */
+const KEPT_AFTER = new Set(['upload.handoff_failed', 'upload.ingest_incomplete'])
 
 const CHUNK_TIMEOUT_MS = 120_000
 const HANDOFF_WATCH_MS = 6 * 60 * 60 * 1000
@@ -129,7 +134,7 @@ async function sessionFor(file: File, fields: ChunkedUploadFields, signal: Abort
     try {
       const state: UploadState = await apiClient.get(`${uploadsUrl()}/${known}`)
       // whole on the server but not handed over (#17993): ask for that again, sending nothing
-      const kept = state.state === 'failed' && state.error === 'upload.handoff_failed' && state.received === file.size
+      const kept = state.state === 'failed' && KEPT_AFTER.has(state.error ?? '') && state.received === file.size
       if (!state.expired && (state.state === 'receiving' || kept)) return state
     } catch {
       // gone: start again

@@ -15,6 +15,7 @@ from autobot_shared.doc_chunking import estimate_tokens
 from autobot_shared.status_enums import OperationOutcome
 from knowledge.document_ingest import chunk_fact_id, read_ingest_record
 from knowledge.documents import DocumentsMixin
+from knowledge.kb_ingest_result import ingest_whole_in_kb, stored_fields
 from utils.knowledge_base_timeouts import kb_timeouts
 
 CHUNK_TOKENS = 100
@@ -270,3 +271,49 @@ async def test_a_record_without_fact_ids_is_resumed_under_the_ids_the_chunks_rea
     result = await kb.add_document(text, doc_id="doc-9")
     assert result["fact_ids"][:2] == ["earlier", chunk_fact_id("doc-9", 1)]
     assert result["fact_id"] == "earlier" and len(result["fact_ids"]) == result["chunks_total"]
+
+
+class _RepeatKB(_FakeKB):
+    """Answers ``duplicate`` for a chunk it holds, and runs out of budget at one chosen call."""
+
+    def __init__(self):
+        super().__init__()
+        self.found, self.calls, self.stall_at = None, 0, 0
+
+    async def identical_document(self, chunks, metadata, digest):
+        return self.found
+
+    async def serve_what_is_stored(self, fact_id):
+        return None
+
+    async def _add_document_internal(self, content, metadata=None, doc_id=None):
+        self.calls += 1
+        if self.calls == self.stall_at:
+            await asyncio.sleep(60)  # cancelled by the budget
+        if doc_id in self.stored:
+            return {"status": "duplicate", "fact_id": doc_id}
+        return await super()._add_document_internal(content, metadata, doc_id)
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_of_a_whole_document_that_needs_two_rounds_is_a_duplicate():
+    kb, text = _RepeatKB(), _transcript()
+    first = await ingest_whole_in_kb(kb, text, {})
+    kb.found, kb.calls, kb.stall_at = (first["document_id"], False), 0, 3
+    with _budget(0.5):
+        again = stored_fields(await ingest_whole_in_kb(kb, text, {}), "Added")
+    total = first["chunks_total"]
+    assert (again["status"], again["reused_parts"], again["chunks_stored"]) == ("duplicate", total, total)
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_that_finishes_a_part_stored_document_is_not_a_duplicate():
+    kb, text = _RepeatKB(), _transcript()
+    kb.stall_at = 3
+    with _budget(0.5):
+        first = await kb.add_document(text, {})
+    kb.found, kb.calls, kb.stall_at = (first["document_id"], True), 0, 2
+    with _budget(0.5):
+        again = stored_fields(await ingest_whole_in_kb(kb, text, {}), "Added")
+    assert again["status"] == "success" and again["chunks_stored"] == first["chunks_total"]
+    assert 0 < again["reused_parts"] < again["chunks_total"]

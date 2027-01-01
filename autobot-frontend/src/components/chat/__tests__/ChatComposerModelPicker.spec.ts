@@ -45,7 +45,7 @@ describe('ChatComposerModelPicker', () => {
   describe('visible not-applied indicator (#23175)', () => {
     const mountWith = (props: Record<string, unknown>) =>
       mount(ChatComposerModelPicker, { props: { models: [], ...props } as never, global: { plugins: [i18n] } })
-    const cue = en['chat.modelPicker.notApplied']
+    const cue = en.chat.modelPicker.notApplied
 
     it('shows a visible localized cue with error and a chosen model', () => {
       const w = mountWith({ modelValue: 'llama3.2:3b', error: 'Network Error' })

@@ -340,7 +340,7 @@
       "reasonUnknown": "دلیلی گزارش نشد"
     },
     "connectors": {
-      "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes."
+      "syncNotStarted": "همگام‌سازی {name} شروع نشد. ممکن است از قبل در حال انجام باشد؛ پس از پایان آن دوباره تلاش کنید."
     },
     "entries": {
       "watchFoldersTab": "پوشه‌های تحت نظارت",
@@ -368,65 +368,19 @@
       "feedAll": "همه",
       "feedCreated": "ایجادشده",
       "feedUpdated": "به‌روزشده",
-      "dangerZone": "منطقه خطر"
+      "dangerZone": "منطقه خطر",
+      "tagDocCount": "{count} اسناد",
+      "activityCreated": "{title} ایجاد شد",
+      "activityUpdated": "{title} به‌روز شد"
     },
     "upload": {
-      "visPrivate": "Vis private",
-      "contentPlaceholder": "Content placeholder",
-      "contentLabel": "Content label",
-      "titleLabel": "Title label",
-      "accessUser": "Access user",
-      "noSpeechRanges": "در این بازه‌ها گفتاری تشخیص داده نشد: {ranges}",
-      "urlLabel": "Url label",
-      "accessHint": "Access hint",
-      "visibilityHint": "Visibility hint",
-      "titlePlaceholder": "Title placeholder"
+      "noSpeechRanges": "در این بازه‌ها گفتاری تشخیص داده نشد: {ranges}"
     },
     "persistence": {
-      "compiledSuccess": "Conversation compiled successfully",
       "failedToLoad": "Failed to load persistence data"
     },
     "browserHeader": {
       "searchPlaceholder": "Search files and folders..."
-    },
-    "sessionOrphan": {
-      "cleanupError": "Failed to clean up session orphans",
-      "scanError": "Failed to scan session orphans"
-    },
-    "treeNode": {
-      "itemsCount": "Items count",
-      "retryTitle": "Retry title",
-      "unvectorized": "Unvectorized",
-      "vectorizeFolderTitle": "Vectorize folder title",
-      "vectorizeTitle": "Vectorize title"
-    },
-    "memoryOrphan": {
-      "cleanupError": "Failed to clean up orphaned entities",
-      "scanError": "Failed to scan memory entities"
-    },
-    "research": {
-      "errorConnect": "Failed to connect to research engine",
-      "errorWebSocket": "WebSocket connection error",
-      "liveBrowserView": "Live browser view",
-      "statusConnecting": "Connecting to research engine...",
-      "statusDisconnected": "Disconnected from research engine",
-      "statusDone": "Done! Found {found} sources, stored {stored}",
-      "statusError": "Error occurred",
-      "statusFound": "Found: {title}",
-      "statusReady": "Ready to research",
-      "statusSearching": "Searching with {engine}...",
-      "statusStarting": "Starting research...",
-      "statusStopped": "Research stopped",
-      "accepting": "در حال افزودن…",
-      "alreadyStored": "از قبل در پایگاه دانش موجود است",
-      "acceptFailed": "منبع افزوده نشد. ممکن است صفحه در دسترس نباشد، رد شده باشد یا بررسی محتوا آن را متوقف کرده باشد. دوباره تلاش کنید.",
-      "acceptForbidden": "اجازه افزودن به پایگاه دانش را ندارید.",
-      "acceptTooLarge": "منبع افزوده نشد: صفحه بزرگ‌تر از {max} مگابایت است.",
-      "acceptUnsupported": "منبع افزوده نشد: در این نشانی نه صفحه وب هست و نه متن.",
-      "acceptPartial": "فقط {stored} از {total} بخش ذخیره شده است. برای ذخیره بقیه دوباره بپذیرید.",
-      "accept": "پذیرفتن",
-      "acceptTitle": "افزودن این منبع به پایگاه دانش",
-      "accepted": "پذیرفته شد"
     },
     "watchFolders": {
       "description": "فایل‌های جدید از پوشه‌های تحت نظارت به‌طور خودکار وارد پایگاه دانش شما می‌شوند.",
@@ -494,6 +448,25 @@
     },
     "chromaExplorer": {
       "subtitle": "مرور و جستجو در مجموعه‌های بردار"
+    },
+    "webResearch": {
+      "banner": {
+        "disabled": "پژوهش وب خاموش است. آن را در تنظیمات پژوهش وب فعال کنید تا واکشی صفحه، خزش و استخراج داده اجرا شود.",
+        "dismiss": "بستن",
+        "unavailable": "پژوهش وب در دسترس نیست: مرورگر (Playwright) هنگام راه‌اندازی مقداردهی نشد. گزارش‌های بک‌اند را بررسی و AutoBot را دوباره راه‌اندازی کنید."
+      }
+    },
+    "research": {
+      "accepting": "در حال افزودن…",
+      "alreadyStored": "از قبل در پایگاه دانش موجود است",
+      "acceptFailed": "منبع افزوده نشد. ممکن است صفحه در دسترس نباشد، رد شده باشد یا بررسی محتوا آن را متوقف کرده باشد. دوباره تلاش کنید.",
+      "acceptForbidden": "اجازه افزودن به پایگاه دانش را ندارید.",
+      "acceptTooLarge": "منبع افزوده نشد: صفحه بزرگ‌تر از {max} مگابایت است.",
+      "acceptUnsupported": "منبع افزوده نشد: در این نشانی نه صفحه وب هست و نه متن.",
+      "acceptPartial": "فقط {stored} از {total} بخش ذخیره شده است. برای ذخیره بقیه دوباره بپذیرید.",
+      "accept": "پذیرفتن",
+      "acceptTitle": "افزودن این منبع به پایگاه دانش",
+      "accepted": "پذیرفته شد"
     }
   },
   "workflow": {
@@ -804,7 +777,6 @@
         "tooltip": "ارائه‌دهنده اصلی در دسترس نیست — پاسخ از طریق ارائه‌دهنده جایگزین ({primary} → {fallback})."
       }
     },
-    "lightweightModeTooltip": "lightweight Mode tooltip",
     "errors": {
       "deleteFailed": "حذف گفتگو ممکن نشد. لطفاً دوباره تلاش کنید.",
       "createFailed": "ایجاد گفتگو ممکن نشد: {error}",
@@ -857,6 +829,14 @@
       "truncated_legacy": "«{filename}» طولانی است، بنابراین فقط ابتدای آن استفاده شد.",
       "over_budget": "فایل‌های پیوست به حد مجاز اندازه رسیدند، بنابراین «{filename}» استفاده نشد.",
       "over_window": "گفت‌وگو از پنجره مدل طولانی‌تر است، پس ممکن است بخشی از متن قبلی به مدل نرسد."
+    },
+    "modelPicker": {
+      "label": "مدل",
+      "auto": "خودکار (مدل پیش‌فرض)",
+      "title": "مدل و ارائه‌دهنده را برای این گفتگو انتخاب کنید",
+      "unavailable": "در دسترس نیست",
+      "error": "فهرست مدل‌ها در دسترس نیست",
+      "notApplied": "انتخاب مدل شما اعمال نمی‌شود — فهرست مدل‌ها بارگذاری نشد؛ پیام‌ها از مدل پیش‌فرض استفاده می‌کنند."
     }
   },
   "security": {
@@ -1139,9 +1119,6 @@
       "notRecorded": "رضایت ثبت نشده"
     }
   },
-  "knowledge.webResearch.banner.disabled": "پژوهش وب خاموش است. آن را در تنظیمات پژوهش وب فعال کنید تا واکشی صفحه، خزش و استخراج داده اجرا شود.",
-  "knowledge.webResearch.banner.dismiss": "بستن",
-  "knowledge.webResearch.banner.unavailable": "پژوهش وب در دسترس نیست: مرورگر (Playwright) هنگام راه‌اندازی مقداردهی نشد. گزارش‌های بک‌اند را بررسی و AutoBot را دوباره راه‌اندازی کنید.",
   "commands": {
     "openPage": "باز کردن {page}",
     "types": {
@@ -1906,15 +1883,6 @@
       "invalidJson": "JSON نامعتبر است — لطفاً قبل از ذخیره اصلاح کنید."
     }
   },
-  "knowledge.health.tagDocCount": "{count} اسناد",
-  "knowledge.health.activityCreated": "{title} ایجاد شد",
-  "knowledge.health.activityUpdated": "{title} به‌روز شد",
-  "chat.modelPicker.label": "مدل",
-  "chat.modelPicker.auto": "خودکار (مدل پیش‌فرض)",
-  "chat.modelPicker.title": "مدل و ارائه‌دهنده را برای این گفتگو انتخاب کنید",
-  "chat.modelPicker.unavailable": "در دسترس نیست",
-  "chat.modelPicker.error": "فهرست مدل‌ها در دسترس نیست",
-  "chat.modelPicker.notApplied": "انتخاب مدل شما اعمال نمی‌شود — فهرست مدل‌ها بارگذاری نشد؛ پیام‌ها از مدل پیش‌فرض استفاده می‌کنند.",
   "advancedControl": {
     "title": "کنترل پیشرفته",
     "subtitle": "درخواست‌های تصاحب را تأیید کنید و نشست‌های فعال کنترل انسانی را مدیریت کنید",

@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Literal
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 from api.schemas_knowledge_audio import AudioIngestRequest  # noqa: F401 -- re-export (#23678)
+from api.schemas_knowledge_entry import AddFactsRequest  # noqa: F401 -- re-export (#24012)
 from api.schemas_knowledge_graph import GraphRequest, GraphStats  # noqa: F401  (GraphRequest re-export)
 from api.schemas_knowledge_share import MAX_SHARE_IDS, ShareKnowledgeRequest, TeamId  # noqa: F401 -- re-export (#18795)
 from autobot_memory_graph.core import (
@@ -4174,26 +4175,6 @@ class QuerySuggestionResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # knowledge.py schemas
 # ---------------------------------------------------------------------------
-
-
-class AddFactsRequest(BaseModel):
-    """Request model for adding text content to knowledge base."""
-
-    content: str = Field(..., min_length=1, max_length=100000, description="Text content")
-    title: str = Field(default="", max_length=500, description="Document title")
-    source: str = Field(default="Manual Entry", max_length=500, description="Content source")
-    category: str = Field(default=CategoryDefaults.GENERAL, max_length=100, description="Category")
-    tags: List[str] = Field(default_factory=list, description="Tags for the content")
-    board_id: str | None = Field(
-        default=None, max_length=100, description="Board ID to scope this fact. None means global board."
-    )
-
-    @field_validator("tags")
-    @classmethod
-    def validate_tags(cls, v):
-        if len(v) > 20:
-            raise ValueError("Maximum 20 tags allowed")
-        return [tag[:50] for tag in v]
 
 
 class AddUrlRequest(BaseModel):

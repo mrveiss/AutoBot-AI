@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -50,16 +51,35 @@ def is_meaningful(value: str) -> bool:
     return len(value) > MIN_MEANINGFUL_LENGTH and any(character.isalpha() for character in value)
 
 
+def is_name_of_key(key: str, value: str) -> bool:
+    """A filler: the last part of *key* written as words ("Access hint" for ``upload.accessHint``, #24010)."""
+    return value.lower() == re.sub(r"(?<!^)([A-Z])", r" \1", key.rsplit(".", 1)[-1]).lower()
+
+
+def _in_own_words(key: str, source: str, shown: str) -> bool:
+    """*shown* differs from the English *source*, and is no filler.
+
+    The name of the key is a filler only where the English text does not hold those words: German "Hotspots" for
+    "Performance Hotspots" is a translation.
+    """
+    return shown != source and (shown.lower() in source.lower() or not is_name_of_key(key, shown))
+
+
 def untranslated_keys(english: dict[str, str], locale: dict[str, str]) -> list[str]:
     """English keys the locale does not render in its own words.
 
     `locale.get(key, source)` is what folds the two states into one count: a
     missing key falls back to the English source here exactly as it does at
     runtime (``fallbackLocale``), so absent and present-but-identical are both
-    equal to `source`. Keys the locale carries that English does not are excluded
-    by construction; `locale-parity.test.ts` is what fails on those.
+    equal to `source`. A filler that is only the name of its key is no translation
+    either. Keys the locale carries that English does not are excluded by
+    construction; `locale-parity.test.ts` is what fails on those.
     """
-    return [key for key, source in english.items() if is_meaningful(source) and locale.get(key, source) == source]
+    return [
+        key
+        for key, source in english.items()
+        if is_meaningful(source) and not _in_own_words(key, source, locale.get(key, source))
+    ]
 
 
 def _print_sections(keys: list[str]) -> None:

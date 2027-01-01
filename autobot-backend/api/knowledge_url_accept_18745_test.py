@@ -121,15 +121,24 @@ async def test_a_source_that_is_already_there_is_a_duplicate_not_an_error() -> N
 
 
 @pytest.mark.asyncio
-async def test_a_page_stored_only_in_part_is_refused_with_its_counts() -> None:
+async def test_a_page_stored_only_in_part_says_how_much_is_stored() -> None:
     part = {"status": "partial", "fact_id": "f1", "document_id": "f1", "chunks_stored": 1, "chunks_total": 3}
     with _world(_response(200, PAGE)) as kb:
         kb.add_document = AsyncMock(return_value=part)
-        with pytest.raises(UploadRejection) as refused:
-            await _accept()
+        answer = await _accept()
 
-    assert refused.value.detail_code == "upload.ingest_incomplete"
-    assert refused.value.detail_params == {"stored": 1, "total": 3}
+    assert (answer.status, answer.chunks_stored, answer.chunks_total) == ("partial", 1, 3)
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_of_a_long_page_is_a_duplicate() -> None:
+    """A long page is stored in parts and answers ``success`` also when every part of it was there."""
+    first = {"status": "success", "fact_id": "f1", "fact_ids": ["f1", "f2"], "chunks_stored": 2, "chunks_total": 2}
+    again = {**first, "duplicate_chunks": [(0, "f1"), (1, "f2")], "already_whole": True}
+    with _world(_response(200, PAGE)) as kb:
+        kb.add_document = AsyncMock(side_effect=[first, again])
+        assert (await _accept()).status == "success"
+        assert (await _accept()).status == "duplicate"
 
 
 @pytest.mark.asyncio

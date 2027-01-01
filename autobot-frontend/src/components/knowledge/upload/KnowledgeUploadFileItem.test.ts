@@ -10,11 +10,11 @@ import KnowledgeUploadFileItem from './KnowledgeUploadFileItem.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 
-function render(noSpeech: string | null) {
+function render(noSpeech: string | null, stored: Partial<UploadFileItem> = {}) {
   const item: UploadFileItem = {
     id: 'f1', file: new File(['x'], 'talk.mp3'), suggestedCategory: null, preview: null,
     previewAvailable: false, previewTruncated: false, fullContentLength: null,
-    status: 'completed', progress: 100, errorMessage: null, noSpeech,
+    status: 'completed', progress: 100, errorMessage: null, noSpeech, storedNote: null, ...stored,
   }
   return mount(KnowledgeUploadFileItem, {
     props: { item, expanded: false },
@@ -29,5 +29,17 @@ describe('KnowledgeUploadFileItem', () => {
 
   it('shows no notice when nothing is missing', () => {
     expect(render(null).find('.file-no-speech').exists()).toBe(false)
+  })
+
+  it('still says that a part is stored when the next try fails (#24026)', () => {
+    const row = render(null, { status: 'failed', errorMessage: 'Timed out', storedNote: 'Only a part of it is stored.' })
+    expect(row.find('.file-stored-note').text()).toBe('Only a part of it is stored.')
+    expect(row.find('.file-status.error').text()).toBe('Timed out')
+  })
+
+  it.each(['partial', 'completed'] as const)('says why a %s file is not simply uploaded (#24026)', (status) => {
+    const row = render(null, { status, storedNote: 'Only a part of it is stored.' })
+    expect(row.find('.file-stored-note').text()).toBe('Only a part of it is stored.')
+    expect(row.find('.file-status.success').exists()).toBe(false)
   })
 })
