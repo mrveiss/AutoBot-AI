@@ -62,6 +62,10 @@ _NOT_LOG_ONCE = {
     ("autobot-backend/orchestrator.py", "_classification_fallback_logged"): (
         "per-object by design: shutdown_orchestrator() replaces the instance and the new one must re-announce"
     ),
+    ("autobot-backend/transcriber/run_progress.py", "_logged"): (
+        "per-object by design: one RunProgress per run, so each run says once that its progress is not written; "
+        "a key per run would fill the shared seen-set"
+    ),
 }
 
 #: Named like log-once state but a different concept (counter, time-based re-warn); reviewed, not copies.
