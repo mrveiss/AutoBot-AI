@@ -15,6 +15,7 @@ cannot be stopped.
 
 import asyncio
 import contextlib
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -38,6 +39,8 @@ RAN, SKIPPED, UNAVAILABLE = "ran", "skipped", "unavailable"
 #: One thread: the model keeps state between frames, so one recording is scanned at a time.
 _scanner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="speech-detection")
 _model = None
+#: Held while a model loads: two loads at once would each restore the other's torch thread count.
+_load_lock = threading.Lock()
 
 #: Set while the caller times the speech itself, so that the same audio is not scanned a second time.
 _TIMED_BY_CALLER: ContextVar[bool] = ContextVar("speech_timed_by_caller", default=False)
@@ -55,10 +58,9 @@ class SpeechDetectionUnavailable(RuntimeError):
     """The speech detection package is not installed on this host."""
 
 
-def _load_model():
-    """The Silero model, loaded once. Only the scanner thread calls it."""
-    global _model
-    if _model is None:
+def new_speech_model():
+    """A Silero model of its own: it keeps state between frames, so each live stream takes one (#22986). BLOCKING."""
+    with _load_lock:
         try:
             import torch
 
@@ -66,12 +68,19 @@ def _load_model():
             try:
                 from silero_vad import load_silero_vad
 
-                _model = load_silero_vad(onnx=True)
+                return load_silero_vad(onnx=True)
             finally:
                 # Importing silero_vad sets torch to one thread for the whole process; the other models keep theirs.
                 torch.set_num_threads(threads)
         except ImportError as exc:
             raise SpeechDetectionUnavailable("Speech detection is not available: install silero-vad") from exc
+
+
+def _load_model():
+    """The scans' Silero model, loaded once. Only the scanner thread calls it."""
+    global _model
+    if _model is None:
+        _model = new_speech_model()
     return _model
 
 

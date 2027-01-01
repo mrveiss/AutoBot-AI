@@ -380,3 +380,55 @@ register_env_var(
         range=(0.0, 1.0),
     )
 )
+
+#: Limits of the live audio channel (#22986). Audio is 16 kHz mono 16-bit PCM.
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_MIN_SPEECH_MS",
+        type=int,
+        default=150,
+        description=(
+            "Speech, in ms, an utterance of the live audio channel needs; one with less is called off (#22986)."
+        ),
+        component="voice",
+        range=(0, 5000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_PRE_ROLL_MS",
+        type=int,
+        default=300,
+        description="Audio, in ms, kept from before speech starts, so that its first sound is heard (#22986).",
+        component="voice",
+        range=(0, 2000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_MAX_UTTERANCE_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "Longest utterance of the live audio channel; longer speech is cut here and goes on as the next one "
+            "(#22986)."
+        ),
+        component="voice",
+        range=(5, 600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VOICE_INGEST_DETECT_THREADS",
+        type=int,
+        default=2,
+        description=(
+            "Threads per worker process that find speech in live audio, apart from the scan of recordings " "(#22986)."
+        ),
+        component="voice",
+        range=(1, 32),
+    )
+)
