@@ -22,7 +22,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 
@@ -89,6 +89,7 @@ function mountWith(ids: string[]) {
 
 describe('WorkflowLiveDashboard subscriptions', () => {
   beforeEach(() => {
+    resyncs.clear()
     subscribed.clear()
     subscribe.mockClear()
   })
@@ -212,6 +213,19 @@ describe('WorkflowLiveDashboard subscriptions', () => {
 
     expect(dashboard.emitted('refresh')).toHaveLength(1)
     expect(dashboard.emitted('workflow-update')).toEqual([[{ workflow_id: 'wf-b', event_type: 'resync' }]])
+  })
+
+  it('reads the lists once more, not once per channel, while they are loading', async () => {
+    const dashboard = mountWith(['wf-a', 'wf-b', 'wf-c'])
+    await dashboard.setProps({ loading: true })
+
+    for (const resync of resyncs.values()) resync()
+    await flushPromises()
+    expect(dashboard.emitted('refresh')).toHaveLength(1)
+
+    await dashboard.setProps({ loading: false })
+    await flushPromises()
+    expect(dashboard.emitted('refresh')).toHaveLength(2)
   })
 
   it('unsubscribes everything on unmount', () => {

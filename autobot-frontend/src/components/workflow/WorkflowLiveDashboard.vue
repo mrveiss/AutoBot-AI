@@ -153,10 +153,11 @@
 <script setup lang="ts">
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
-import { computed, ref, onUnmounted, watch } from 'vue';
+import { computed, nextTick, ref, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress';
 import { createLogger } from '@/utils/debugUtils';
+import { coalescedRead, whenIdle } from '@/utils/coalescedRead';
 import { useEventBus } from '@/composables/useEventBus'
 import type { LiveEvent } from '@/services/LiveEventService'
 import AgentObservabilityPanel from './AgentObservabilityPanel.vue';
@@ -186,7 +187,6 @@ const emit = defineEmits<{
 
 const maxVisibleSteps = 10;
 
-// Live event connection
 const { subscribe, isConnected: liveConnected, connectionState, connect } = useEventBus()
 const isReconnecting = ref(false);
 
@@ -344,17 +344,17 @@ function onWorkflowEvent(event: LiveEvent): void {
   }
   if (PROGRESS_EVENT_TYPES.has(event.event_type)) {
     logger.info('Received workflow progress event:', event.event_type);
-    // The event type rides along in the payload: a started step and a
-    // completed one carry the same fields and are told apart only by which
-    // event delivered them.
+    // The event type rides along in the payload: only it tells a started step from a completed one.
     emit('workflow-update', { ...event.payload, event_type: event.event_type });
   }
 }
 
+// Channels resync one by one: the lists are read once, and once more for a call made meanwhile.
+const rereadLists = coalescedRead(() => (emit('refresh'), nextTick(() => whenIdle(() => props.loading))));
 /** Events may be missing (#24508): read the open workflow and the lists again. */
 function onWorkflowResync(id: string): void {
   emit('workflow-update', { workflow_id: id, event_type: 'resync' });
-  emit('refresh');
+  rereadLists();
 }
 
 function syncSubscriptions(ids: string[]): void {

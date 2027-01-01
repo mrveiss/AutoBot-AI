@@ -58,6 +58,7 @@ from knowledge.write_scope import add_document_as, caller_write_scope_for
 from knowledge_factory import get_knowledge_base_async, peek_knowledge_base
 from services.kb_wipe_request import request_vector_flush
 from services.mcp_bridge_manifest import MCPBridgeManifest
+from services.mcp_resource_channels import mcp_resource_channel, subscriber_key
 from type_defs.common import Metadata
 from user_management.database import get_async_session_factory
 
@@ -1153,16 +1154,12 @@ async def subscribe_kb_resource(
         return {"success": False, "error": f"Unknown resource type: {resource_type}"}
 
     # Subscribe via subscription manager
-    success = await get_mcp_subscription_manager().subscribe(request.session_id, request.uri)
+    success = await get_mcp_subscription_manager().subscribe(subscriber_key(current_user, request), request.uri)
 
     if not success:
         return {"success": False, "error": "Failed to create subscription"}
 
-    # Generate channel name for WebSocket subscription
-    import hashlib
-
-    uri_hash = hashlib.sha256(request.uri.encode()).hexdigest()[:16]
-    channel = f"mcp:resource:{uri_hash}"
+    channel = mcp_resource_channel(request.uri)
 
     logger.info(
         "Created KB subscription: session=%s, uri=%s, channel=%s",
@@ -1214,7 +1211,7 @@ async def unsubscribe_kb_resource(
         return {"success": False, "error": "Only kb:// URIs are supported for knowledge base subscriptions"}
 
     # Unsubscribe via subscription manager
-    success = await get_mcp_subscription_manager().unsubscribe(request.session_id, request.uri)
+    success = await get_mcp_subscription_manager().unsubscribe(subscriber_key(current_user, request), request.uri)
 
     if not success:
         return {"success": False, "error": "Failed to remove subscription"}

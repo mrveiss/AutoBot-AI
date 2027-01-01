@@ -11,6 +11,7 @@ import type { LiveEvent } from '@/services/LiveEventService'
 
 const mockGet = vi.fn()
 const mockSubscribe = vi.fn()
+const mockOnResync = vi.fn()
 
 vi.mock('@/plugins/api', () => ({
   useApiClient: () => ({ get: mockGet, post: vi.fn(), put: vi.fn(), delete: vi.fn(), patch: vi.fn() }),
@@ -25,7 +26,10 @@ vi.mock('@/utils/debugUtils', () => ({
 }))
 
 vi.mock('@/services/LiveEventService', () => ({
-  default: { subscribe: (...args: unknown[]) => mockSubscribe(...args) },
+  default: {
+    subscribe: (...args: unknown[]) => mockSubscribe(...args),
+    onResync: (...args: unknown[]) => mockOnResync(...args),
+  },
 }))
 
 const FAKE_STATUS = {
@@ -125,5 +129,23 @@ describe('useProviderFallbackApi.subscribeToFallbackEvents', () => {
     const { subscribeToFallbackEvents } = useProviderFallbackApi()
     const returned = subscribeToFallbackEvents(() => {})
     expect(returned).toBe(unsub)
+  })
+})
+
+describe('useProviderFallbackApi after lost events (#24556)', () => {
+  it('registers the resync listener on the global channel and removes it with the subscription', () => {
+    vi.clearAllMocks()
+    const stopEvents = vi.fn()
+    const stopResync = vi.fn()
+    mockSubscribe.mockReturnValue(stopEvents)
+    mockOnResync.mockReturnValue(stopResync)
+    const onResync = vi.fn()
+
+    const unsubscribe = useProviderFallbackApi().subscribeToFallbackEvents(() => {}, onResync)
+    unsubscribe()
+
+    expect(mockOnResync).toHaveBeenCalledWith('global', onResync)
+    expect(stopEvents).toHaveBeenCalledTimes(1)
+    expect(stopResync).toHaveBeenCalledTimes(1)
   })
 })

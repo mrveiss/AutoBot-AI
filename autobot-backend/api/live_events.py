@@ -329,6 +329,10 @@ async def _authorize_channel(channel: str, user_payload: dict | None) -> bool:
     paths from drifting — a second copy of the rules is how one of them ends up
     weaker than the other.
     """
+    if channel.startswith("mcp:"):  # before the next line: an unknown channel is refused for every caller
+        from api.mcp_channel_access import may_follow_mcp_channel
+
+        return await may_follow_mcp_channel(channel, user_payload)
     if not user_payload:
         return True
     if channel.startswith("agent:"):

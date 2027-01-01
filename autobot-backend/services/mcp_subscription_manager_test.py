@@ -17,10 +17,8 @@ from pathlib import Path
 # introduced it — the repository root is in neither of ci.yml's pytest
 # collection lists, so nothing ever tried to import it. Moved here to sit
 # beside its subject, inside a directory CI actually collects.
-from services.mcp_subscription_manager import (
-    MCPSubscriptionManager,
-    _uri_to_channel,
-)
+from services.mcp_resource_channels import mcp_resource_channel
+from services.mcp_subscription_manager import MCPSubscriptionManager
 
 
 async def test_subscription_manager():
@@ -43,7 +41,7 @@ async def test_subscription_manager():
     assert stats["active_sessions"] == 1
 
     # Test channel generation
-    channel = _uri_to_channel(uri1)
+    channel = mcp_resource_channel(uri1)
     print(f"   Channel: {channel}")
     assert channel.startswith("mcp:resource:")
 
@@ -106,7 +104,7 @@ async def test_file_watcher():
         await asyncio.sleep(2)
 
         print("\n3. Modifying file")
-        Path(temp_path).write_text("Modified content\n")
+        await asyncio.to_thread(Path(temp_path).write_text, "Modified content\n", encoding="utf-8")
 
         print("   Waiting 2 seconds (watcher should detect modification)")
         await asyncio.sleep(2)

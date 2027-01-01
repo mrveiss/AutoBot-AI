@@ -27,10 +27,12 @@ vi.mock('vue-router', () => ({
 }))
 
 const liveHandlers: Array<(ev: { payload: Record<string, unknown> }) => void> = []
-vi.mock('@/composables/useLiveEvents', () => ({
-  useLiveEvents: () => ({
-    subscribe: vi.fn((_channel: string, handler: (ev: { payload: Record<string, unknown> }) => void) => {
+const resyncListeners: Array<() => void> = []
+vi.mock('@/composables/useEventBus', () => ({
+  useEventBus: () => ({
+    subscribe: vi.fn((_channel: string, handler: (ev: { payload: Record<string, unknown> }) => void, onResync: () => void) => {
       liveHandlers.push(handler)
+      resyncListeners.push(onResync)
       return vi.fn()
     }),
   }),
@@ -344,5 +346,21 @@ describe('KanbanBoardView drop into In Review (#21645)', () => {
     expect(card.column_id).toBe('col-progress')
     const dialog = wrapper.findComponent({ name: 'HandoffModal' })
     expect(dialog.props()).toMatchObject({ workItemId: 'wi-2', direction: 'to_human' })
+  })
+})
+
+describe('KanbanBoardView after lost events (#24556)', () => {
+  it('reads the board again on a resync', async () => {
+    get.mockReset()
+    resyncListeners.length = 0
+    await mountView()
+    get.mockClear()
+
+    resyncListeners[0]()
+    await flushPromises()
+
+    const urls = get.mock.calls.map((call: unknown[]) => String(call[0]))
+    expect(urls).toContain('/api/llc/boards/b1')
+    expect(urls).toContain('/api/llc/boards/b1/items')
   })
 })

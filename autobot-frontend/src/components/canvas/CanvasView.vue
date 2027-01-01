@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useCanvasStore } from '@/stores/useCanvasStore'
 import { useCanvasAutoSave } from '@/composables/useCanvasAutoSave'
 import { useCanvasWebSocket } from '@/composables/useCanvasWebSocket'
@@ -41,8 +41,9 @@ import { useApiClient } from '@/plugins/api'
 import CanvasSplitLayout from './CanvasSplitLayout.vue'
 import CanvasPanel from './CanvasPanel.vue'
 import type { CanvasLayoutVariant } from '@/constants/canvas'
-import type { CanvasDocument } from '@/types/canvas'
+import { toDocument, type ServerCanvas, type ServerCell } from '@/utils/canvasWire'
 import { createLogger } from '@/utils/debugUtils'
+import { coalescedRead } from '@/utils/coalescedRead'
 
 const logger = createLogger('CanvasView')
 
@@ -58,26 +59,72 @@ const layoutVariant = ref<CanvasLayoutVariant>('split')
 const loadError = ref(false)
 const api = useApiClient()
 
-async function saveCanvas(canvasId: string, cells: unknown[]) {
-  await api.put(`/api/canvas/${canvasId}`, { cells })
+// The canvas whose document this view read successfully: the only one it may write. None while a
+// load runs, after one failed, and once the view is gone.
+let loadedId: string | null = null
+let generation = 0
+onUnmounted(() => {
+  generation++
+  loadedId = null
+})
+
+async function saveCanvas(canvasId: string): Promise<boolean> {
+  if (canvasId !== loadedId) return false
+  const mine = generation
+  for (const { localId, request } of store.pendingWrites().created) {
+    const cell = await api.post<ServerCell>(`/api/canvas/${canvasId}/cells`, request)
+    if (mine !== generation) return false
+    store.adopt(localId, cell, request)
+  }
+  const { changed } = store.pendingWrites()
+  if (!changed.length) return true
+  await api.put(`/api/canvas/${canvasId}`, { cells: changed })
+  if (mine !== generation) return false
+  store.written(changed)
+  return true
 }
 
 const autoSave = useCanvasAutoSave(saveCanvas)
-useCanvasWebSocket(props.canvasId)
+const reread = coalescedRead(rereadCells)
+let rereadOwed = false // a resync arrived while the document was not loaded
+useCanvasWebSocket(props.canvasId, reread) // resync: read again (#24556)
+
+// The store is shared by every canvas: an answer that arrives after this one was left is dropped.
+const openedCanvasId = props.canvasId
+
+async function rereadCells() {
+  if (loadedId !== openedCanvasId) {
+    rereadOwed = true
+    return
+  }
+  const reply = await api.get<ServerCanvas>(`/api/canvas/${openedCanvasId}`)
+  if (loadedId !== openedCanvasId || props.canvasId !== openedCanvasId) return
+  store.applyAgentCells(reply.cells)
+}
 
 async function loadCanvas() {
+  const mine = ++generation
+  const id = props.canvasId
+  loadedId = null
   loadError.value = false
   try {
-    const doc = await api.get<CanvasDocument>(`/api/canvas/${props.canvasId}`)
-    store.setCanvas(doc)
+    const reply = await api.get<ServerCanvas>(`/api/canvas/${id}`)
+    if (mine !== generation) return
+    store.setCanvas(toDocument(reply, id))
+    loadedId = id
+    if (rereadOwed) {
+      rereadOwed = false
+      reread()
+    }
   } catch (err) {
+    if (mine !== generation) return
     logger.error('Failed to load canvas', err)
     loadError.value = true
   }
 }
 
 function triggerRetrySave() {
-  if (store.canvasId) store.isDirty = true
+  autoSave.retry()
 }
 
 onMounted(loadCanvas)

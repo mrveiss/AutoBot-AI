@@ -14,7 +14,8 @@ const llc = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('@/utils/ApiClient', () => ({ default: http }))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => llc }))
 vi.mock('@/composables/llc/useLlcCompanyContext', () => ({ useLlcCompanyContext: () => ({ resolveCompanyId: async () => 'c1' }) }))
-vi.mock('@/composables/useLiveEvents', () => ({ useLiveEvents: () => ({ subscribe: vi.fn() }) }))
+const subscribe = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useEventBus', () => ({ useEventBus: () => ({ subscribe }) }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: vi.fn() }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: async () => true }) }))
@@ -89,5 +90,20 @@ describe('CompanyDashboard quick approve (#23882)', () => {
     await approve()
     expect(wrapper.get('[data-testid="approval-reload"]').text()).toContain(en.approvals.version.reload)
     expect(llc.post).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('CompanyDashboard after lost events (#24556)', () => {
+  it('reads the dashboard again on a resync', async () => {
+    subscribe.mockReset()
+    await show()
+    llc.get.mockClear()
+
+    const [channel, , onResync] = subscribe.mock.calls[0] as [string, unknown, () => void]
+    onResync()
+    await flushPromises()
+
+    expect(channel).toBe('company:c1')
+    expect(llc.get).toHaveBeenCalledWith('/api/llc/approvals?company_id=c1')
   })
 })

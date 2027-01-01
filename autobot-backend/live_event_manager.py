@@ -8,7 +8,7 @@ Live Event Manager - Scoped Real-Time Events (#1408)
 In-memory channel router for WebSocket-based entity-scoped event streaming.
 Subscribers are this process's own; events reach the other processes' subscribers through
 ``events/live_relay.py`` (#24508).
-Supports channels: agent:{id}, task:{id}, workflow:{id}, heartbeat:{id}, canvas:{id}, global
+Supports channels: agent:{id}, task:{id}, workflow:{id}, heartbeat:{id}, canvas:{id}, mcp:resource:{hash}, global
 """
 
 import asyncio
@@ -80,6 +80,8 @@ _VALID_PREFIXES = {
     # `/api/canvas/{id}/ws` that the backend never served, and serving it would
     # have made a third parallel delivery system of the kind principle 1 names.
     "canvas",
+    # #24551: ``mcp:resource:{hash}``, a followed MCP resource (services/mcp_resource_channels.py).
+    "mcp",
 }
 
 
@@ -129,6 +131,10 @@ class LiveEventManager:
             self._resume.forget_seen(key, channel)  # a resume sets it anew when it releases (#24508)
         logger.debug("Client subscribed to channel: %s", channel)
         return True
+
+    def followed_channels(self, prefix: str) -> list[str]:
+        """The channels starting with *prefix* that a client of this process follows."""
+        return [name for name in self._subscriptions if name.startswith(prefix)]
 
     async def unsubscribe(self, ws: WebSocket, channel: str) -> None:
         """Remove a WebSocket from a channel."""

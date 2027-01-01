@@ -886,7 +886,7 @@ sent_count = await publish_live_event(
 # sent_count = number of WebSocket clients that received the event
 ```
 
-**Valid channels:** `global`, `agent:{id}`, `task:{id}`, `workflow:{id}`
+**Valid channels:** `global`, `agent:{id}`, `task:{id}`, `workflow:{id}`, `mcp:resource:{hash}`
 
 **Automation workflow progress.** The workflow automation service publishes on `workflow:{id}`:
 `workflow_approval_required`, `workflow_step_started`, `workflow_step_completed`,
@@ -903,8 +903,10 @@ that holds a workflow records its owner under `autobot:workflow:owner:{workflow_
 record while it holds the workflow, so the owner can subscribe on any process. Without Redis each
 process serves only its own clients.
 
-A `resync` tells a client that events may be missing. The workflow dashboard and the agent heartbeat
-panel answer it by reading their state again; not every view does yet (#24556). A process that loses
+A `resync` tells a client that events may be missing. A view answers it by reading its state again,
+one read at a time (`autobot-frontend/src/utils/coalescedRead.ts`, #24556). Where nothing is stored to
+read again (notices, the reasoning trace, a waiting tool prompt) the code says so at the subscription.
+A process that loses
 Redis, or whose subscription stops answering the ping
 (`AUTOBOT_LIVE_RELAY_PING_SECONDS`, `AUTOBOT_LIVE_RELAY_PING_WAIT_SECONDS`), retries with a growing
 wait (`AUTOBOT_LIVE_RELAY_RETRY_SECONDS` up to `AUTOBOT_LIVE_RELAY_RETRY_MAX_SECONDS`) and then sends
@@ -917,6 +919,17 @@ again until Redis takes it, and is lost if the publishing process stops first. A
 while more events arrive than can be handed over at once is sent `resync` with reason
 `resume_overflow`. Workflow reads and controls still answer only on the process that holds the workflow
 (#19806).
+
+**Followed MCP resources (#24551).** The subscribe route of a filesystem, git or knowledge resource
+answers with its channel, `mcp:resource:{hash}` (`services/mcp_resource_channels.py`). Who may
+subscribe to the channel is who may read the resource; a channel nobody subscribed to through those
+routes is refused (`api/mcp_channel_access.py`). The subscription is recorded under
+`autobot:mcp:resource:{hash}`, so every process can apply that rule; a subscription is ended by its
+owner, through any process. The record runs out 5 minutes after the last socket that follows it has
+gone. One process watches a file at a time (lease `autobot:mcp:resource:watch:{hash}`), another takes
+over when it stops, and the read rule is asked again at each look. A change is published as `mcp_resource_changed` and the resource viewer
+offers to load the resource again. Files are watched; git and knowledge resources have no change
+source yet.
 
 ### 5.2 Redis Pub/Sub (Cross-Service Alerting)
 

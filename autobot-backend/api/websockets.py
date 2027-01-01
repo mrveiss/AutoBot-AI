@@ -325,13 +325,13 @@ async def unregister_canvas_streaming_task(canvas_id: str, cell_id: str) -> None
             logger.debug(f"Unregistered streaming task for canvas {canvas_id}, cell {cell_id}")
 
 
-def get_canvas_cell_event(cell_id: str, seq: int, delta: str, state: str, canvas_id: Optional[str] = None) -> dict:
+def get_canvas_cell_event(cell_id: str, seq: int, content: str, state: str, canvas_id: Optional[str] = None) -> dict:
     """Create a canvas_cell WebSocket event (MVA-370).
 
     Args:
         cell_id: The cell ID
-        seq: The sequence number for this delta
-        delta: The content delta/chunk
+        seq: The cell's version
+        content: The whole content of the cell
         state: The current cell state (queued, skeleton, streaming, complete, etc.)
         canvas_id: Optional canvas ID for context
 
@@ -344,7 +344,7 @@ def get_canvas_cell_event(cell_id: str, seq: int, delta: str, state: str, canvas
             "cellId": cell_id,
             "canvasId": canvas_id,
             "seq": seq,
-            "delta": delta,
+            "content": content,
             "state": state,
         },
     }
