@@ -18,6 +18,7 @@ here may import ``autobot_shared`` — it is not on the worker's disk.
 import asyncio
 import hashlib
 import logging
+import math
 import time
 from datetime import datetime
 from typing import Any, Dict, List
@@ -26,6 +27,7 @@ import numpy as np
 from inference_threads import InferenceThreads
 from worker_settings import (
     DEFAULT_NPU_BATCH_SIZE,
+    DEFAULT_SEMANTIC_SEARCH_TOP_K,
     EMBEDDING_DIM_DEFAULT,
     EMBEDDING_DIM_NOMIC,
     get_max_concurrent_tasks,
@@ -64,21 +66,50 @@ class WorkerInferenceMixin:
 
     async def process_task(self, task_id: str, task_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process task"""
+        handlers = {"embedding_generation": self.process_embedding_task, "semantic_search": self.process_search_task}
         task_type = task_data.get("task_type")
         model_name = task_data.get("model_name")
         input_data = task_data.get("input_data", {})
+
+        if task_type not in handlers:  # before a load: a refused task leaves no model behind
+            raise ValueError(f"Unsupported task type: {task_type}")
 
         if model_name not in self.loaded_models:
             await self.load_and_optimize_model(model_name)
 
         self.loaded_models[model_name]["last_used"] = datetime.now().isoformat()
 
-        if task_type == "embedding_generation":
-            return await self.process_embedding_task(input_data, model_name)
-        elif task_type == "semantic_search":
-            return await self.process_search_task(input_data, model_name)
-        else:
-            raise ValueError(f"Unsupported task type: {task_type}")
+        return await handlers[task_type](input_data, model_name)
+
+    async def process_search_task(self, input_data: Dict[str, Any], model_name: str) -> Dict[str, Any]:
+        """Rank the sent documents against the query, both embedded with *model_name* (#24342).
+
+        At most as many documents as the embedding cache holds; the tokenizer cuts each at the model's length.
+        """
+        query, documents = input_data.get("query"), input_data.get("documents")
+        if not (isinstance(query, str) and query):
+            raise ValueError("A search needs a query")
+        if not (isinstance(documents, list) and all(isinstance(text, str) for text in documents)):
+            raise ValueError("A search needs a list of document texts")
+        if len(documents) > self.embedding_cache.max_size:
+            raise ValueError(f"A search takes at most {self.embedding_cache.max_size} documents")
+        if not documents:
+            simulated = self._is_simulated(model_name)
+            return {"search_results": [], "mock": simulated, "model_used": model_name, "device": None}
+
+        vectors, mock_documents, _ = await self._generate_npu_embeddings_with_origin(
+            documents, model_name, True, "speed"
+        )
+        results, mock_query, device = await self.perform_semantic_search(
+            query,
+            vectors,
+            [{"text": text} for text in documents],
+            max(0, int(input_data.get("top_k", DEFAULT_SEMANTIC_SEARCH_TOP_K))),
+            float(input_data.get("similarity_threshold", -math.inf)),
+            model_name,
+        )
+        mock = mock_documents or mock_query
+        return {"search_results": results, "mock": mock, "model_used": model_name, "device": device}
 
     async def process_embedding_task(self, input_data: Dict[str, Any], model_name: str) -> Dict[str, Any]:
         """Process embedding task with thread-safe cache and stats (Issue #68)"""
@@ -178,10 +209,11 @@ class WorkerInferenceMixin:
         document_metadata: List[Dict[str, Any]],
         top_k: int,
         similarity_threshold: float,
+        model_name: str = "nomic-embed-text",
     ) -> tuple[List[Dict[str, Any]], bool, str | None]:
         """Perform semantic search; the results, and whether and where the query's vector was made (#24280)."""
         query_embedding, mock, device = await self._generate_npu_embeddings_with_origin(
-            [query_text], "nomic-embed-text", True, "speed"
+            [query_text], model_name, True, "speed"
         )
         query_vector = np.array(query_embedding[0])
 

@@ -177,7 +177,7 @@ Utilization, temperature and power are not in the answer, because the worker can
 device could only be assumed. `npu_available` is true for a GPU too; `npu_present` says whether an NPU was listed.
 An answer about embeddings names the device that made the vectors, cached ones included, and `null` when they do not
 share one. `optimized_for_npu` is true only for a model whose session is on the NPU. A semantic search answers
-`mock: true` when the query's vector was made up. In `/device-info`, `default_openvino_device` is the default of the
+`mock: true` when the query's or a document's vector was made up. In `/device-info`, `default_openvino_device` is the default of the
 device selection; a session can be on another one, which `selected_device` and the model entries name.
 
 Tokenizing and inference run in threads, so `/health` answers while a model works. One call runs per model at a time,
@@ -387,7 +387,7 @@ service. `POST /model/optimize` accepts only requests signed by the main host.
 
 ### Pairing and the service key
 
-The worker accepts `/pair`, `/unpair` and `/model/optimize` only when they are signed with the worker's
+The worker accepts `/pair`, `/unpair`, `/model/optimize` and `/models/load` only when they are signed with the worker's
 service key, which its main host has. The main host signs the pairing for you. Install the key once, before pairing:
 
 1. On the main host, export the service keys with `export_service_keys.py`; it prints the folder it
@@ -415,12 +415,16 @@ that it has to be updated.
 - **GET** `/health` - Service health and metrics
 
 ### Inference
-- **POST** `/inference` - Run inference task
+- **POST** `/inference` - Run inference task: `embedding_generation` (`input_data.text`) or `semantic_search`
+  (`input_data.query`, `documents`, `top_k`). A search takes at most as many documents as the embedding cache holds,
+  and each is cut at the model's sequence length. The worker generates no text.
 - **POST** `/embedding/generate` - Generate embeddings
 - **POST** `/search/semantic` - Semantic search
 
 ### Management
 - **GET** `/stats` - Detailed statistics
+- **GET** `/models` - Loaded and supported models
+- **POST** `/models/load` - Load a model (main host only)
 - **POST** `/model/optimize` - Optimize model (main host only)
 - **GET** `/performance/benchmark` - Performance benchmark
 

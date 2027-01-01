@@ -52,6 +52,7 @@ def _make_manager(redis_client=None) -> NPUWorkerManager:
     mgr._worker_failure_counts = {}
     mgr._worker_next_check = {}
     mgr._pulse_failure_counts = {}
+    mgr._unprobed = {}
     mgr._pulse_canaries = {
         "default": {
             "match_prefixes": [],
@@ -113,7 +114,7 @@ async def test_pulse_failure_leads_to_degraded(mgr, online_status):
     degrade_k = int(mgr._pulse_defaults["degrade_after_failures"])
 
     client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
+    client_mock.check_health = AsyncMock(return_value={"status": "healthy", "loaded_models": ["gemma-3-4b"]})
     client_mock.run_inference = AsyncMock(return_value={"error": "model load failed"})
     mgr._worker_clients[worker_id] = client_mock
 
@@ -146,7 +147,7 @@ async def test_pulse_failure_leads_to_unhealthy(mgr, online_status):
     unhealthy_m = int(mgr._pulse_defaults["unhealthy_after_failures"])
 
     client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
+    client_mock.check_health = AsyncMock(return_value={"status": "healthy", "loaded_models": ["gemma-3-4b"]})
     client_mock.run_inference = AsyncMock(return_value={"error": "inference failed"})
     mgr._worker_clients[worker_id] = client_mock
 
@@ -177,7 +178,7 @@ async def test_pulse_recovery_from_degraded(mgr, degraded_status):
     worker_id = "test-worker-1"
 
     client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
+    client_mock.check_health = AsyncMock(return_value={"status": "healthy", "loaded_models": ["gemma-3-4b"]})
     client_mock.run_inference = AsyncMock(return_value={"output": "PULSE_OK"})
     mgr._worker_clients[worker_id] = client_mock
 
@@ -233,7 +234,7 @@ async def test_pulse_skips_offline_worker(mgr):
 
     # No inference should be attempted
     client_mock.run_inference.assert_not_called()
-    client_mock.get_available_models.assert_not_called()
+    client_mock.check_health.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -345,7 +346,7 @@ async def test_stale_heartbeat_accumulates_failures_toward_degraded(mgr, online_
 
 @pytest.mark.asyncio
 async def test_stale_heartbeat_does_not_invoke_inference(mgr):
-    """A stale-heartbeat short-circuit must not call get_available_models or run_inference."""
+    """A stale-heartbeat short-circuit must not ask the worker or run inference."""
     worker_id = "test-worker-1"
     mgr._pulse_defaults["heartbeat_max_silence_seconds"] = 600
 
@@ -364,7 +365,7 @@ async def test_stale_heartbeat_does_not_invoke_inference(mgr):
 
     await mgr._pulse_check_worker(worker_id)
 
-    client_mock.get_available_models.assert_not_called()
+    client_mock.check_health.assert_not_called()
     client_mock.run_inference.assert_not_called()
 
 
@@ -376,7 +377,7 @@ async def test_fresh_heartbeat_proceeds_to_inference(mgr, online_status):
 
     fresh_status = _status_with_heartbeat(age_seconds=60)
     client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
+    client_mock.check_health = AsyncMock(return_value={"status": "healthy", "loaded_models": ["gemma-3-4b"]})
     client_mock.run_inference = AsyncMock(return_value={"output": "PULSE_OK"})
     mgr._worker_clients[worker_id] = client_mock
 
@@ -403,7 +404,7 @@ async def test_fresh_heartbeat_proceeds_to_inference(mgr, online_status):
 
     await mgr._pulse_check_worker(worker_id)
 
-    client_mock.get_available_models.assert_called_once()
+    client_mock.check_health.assert_called_once()
     client_mock.run_inference.assert_called_once()
 
 

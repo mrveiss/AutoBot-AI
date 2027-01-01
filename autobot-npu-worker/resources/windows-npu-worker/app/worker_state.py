@@ -47,6 +47,11 @@ class LRUCache:
         self._ttl = ttl
         self._lock = asyncio.Lock()
 
+    @property
+    def max_size(self) -> int:
+        """How many entries the cache holds."""
+        return self._max_size
+
     async def get(self, key: str) -> Any | None:
         """Get item from cache, returns None if not found or expired."""
         async with self._lock:

@@ -65,8 +65,8 @@ class _StopsAfterTheTake:
         return _take
 
 
-class _CannotRemove:
-    """The connection fails wherever the processing entry is removed."""
+class _CannotPublish:
+    """The connection fails at the publishing script, before it ran."""
 
     def __init__(self, redis):
         self.redis = redis
@@ -74,17 +74,23 @@ class _CannotRemove:
     def __getattr__(self, name):
         return getattr(self.redis, name)
 
-    async def lrem(self, *_args):
+    async def eval(self, *_args):
         raise ConnectionError("lost")
 
-    def pipeline(self, **kwargs):
-        pipe = self.redis.pipeline(**kwargs)
 
-        async def _lost():
-            raise ConnectionError("lost")
+class _RepeatsThePublish:
+    """The reply of the publishing script is lost once, and the client sends it again."""
 
-        pipe.execute = _lost
-        return pipe
+    def __init__(self, redis):
+        self.redis, self.replies = redis, []
+
+    def __getattr__(self, name):
+        return getattr(self.redis, name)
+
+    async def eval(self, *args):
+        self.replies.append(await self.redis.eval(*args))
+        self.replies.append(await self.redis.eval(*args))
+        return self.replies[-1]
 
 
 async def test_a_stop_right_after_the_take_loses_no_task():
@@ -126,19 +132,33 @@ async def test_a_task_that_cannot_be_parsed_is_published_as_failed_and_counted(u
     assert (queues[_PENDING], queues[_PROCESSING], queues[_COMPLETED], worker.failed_count) == ([], [], [], 1)
 
 
-async def test_a_removal_that_fails_publishes_no_second_outcome(caplog):
+async def test_a_publish_that_fails_publishes_nothing_and_keeps_the_task(caplog):
     redis = _redis()
     await redis.rpush(_PENDING, _TASK)
-    worker = _worker(_CannotRemove(redis))
+    worker = _worker(_CannotPublish(redis))
 
     with pytest.raises(ConnectionError):
         await worker.take_next_task()
 
     queues = await _queues(redis)
-    assert len(queues[_COMPLETED]) + len(queues[_FAILED]) <= 1
-    assert (queues[_FAILED], worker.failed_count) == ([], 0)
+    assert (queues[_COMPLETED], queues[_FAILED], worker.failed_count) == ([], [], 0)
     assert queues[_PROCESSING] == [_TASK]
     assert "Task t1: outcome not published" in caplog.text
+
+
+@pytest.mark.parametrize(("entry", "queue"), [(_TASK, _COMPLETED), (b"not json", _FAILED)])
+async def test_a_publish_the_client_repeats_gives_one_outcome(entry, queue):
+    redis = _redis()
+    await redis.rpush(_PENDING, entry)
+    client = _RepeatsThePublish(redis)
+
+    await _worker(client).take_next_task()
+
+    queues = await _queues(redis)
+    assert client.replies == [1, 0]
+    assert len(queues[queue]) == 1
+    assert len(queues[_COMPLETED]) + len(queues[_FAILED]) == 1
+    assert queues[_PROCESSING] == []
 
 
 async def test_the_client_is_asked_for_bytes(monkeypatch):

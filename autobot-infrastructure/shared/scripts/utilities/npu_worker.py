@@ -41,6 +41,19 @@ FAILED_QUEUE = "npu_tasks_failed"
 # Well below the shared client's socket timeout (5 s): a block as long as that can time out on the client after the
 # server has already moved a task
 TAKE_BLOCK_S = 1
+# Publishes a task's outcome only while its processing entry is there, and removes the entry in the same step, so a
+# call the client repeats publishes nothing. KEYS: processing, completed, failed. ARGV: the entry, the outcome, "1"
+# for a failed one. The push comes before the removal: a push that errors ends the script, and the entry stays.
+_PUBLISH_LUA = """
+if not redis.call('LPOS', KEYS[1], ARGV[1]) then return 0 end
+if ARGV[3] == '1' then
+    redis.call('LPUSH', KEYS[3], ARGV[2])
+else
+    redis.call('LPUSH', KEYS[2], ARGV[2])
+end
+redis.call('LREM', KEYS[1], 1, ARGV[1])
+return 1
+"""
 
 
 class NPUTaskRequest(BaseModel):
@@ -418,26 +431,23 @@ class NPUWorker:
         return FAILED_QUEUE, json.dumps(response)
 
     async def _publish_outcome(self, raw, queue: str, outcome: str):
-        """Publish and remove the processing entry in one transaction.
+        """Publish the outcome and remove the processing entry in one script, at most once for an entry.
 
-        When it fails, no other outcome is made up and the entry stays in the processing queue. The shared client
-        repeats a transaction whose reply was lost, so one outcome can be published twice (same ``task_id``).
+        When it fails, no other outcome is made up and the entry stays in the processing queue.
         """
         task_id = json.loads(outcome)["task_id"]
+        failed = "1" if queue == FAILED_QUEUE else "0"
         try:
-            async with self.redis_client.pipeline(transaction=True) as pipe:
-                if queue == COMPLETED_QUEUE:  # each queue named in its own push: the store guard reads these names
-                    pipe.lpush(COMPLETED_QUEUE, outcome)
-                else:
-                    pipe.lpush(FAILED_QUEUE, outcome)
-                pipe.lrem(PROCESSING_QUEUE, 1, raw)
-                _, removed = await pipe.execute()
+            published = await self.redis_client.eval(
+                _PUBLISH_LUA, 3, PROCESSING_QUEUE, COMPLETED_QUEUE, FAILED_QUEUE, raw, outcome, failed
+            )
         except Exception:
             logger.error("Task %s: outcome not published to %s; see %s", task_id, queue, PROCESSING_QUEUE)
             raise
-        logger.info("Task %s: outcome published to %s", task_id, queue)
-        if not removed:
-            logger.warning("Task %s: no processing entry was left; %s may hold it twice", task_id, queue)
+        if published:
+            logger.info("Task %s: outcome published to %s", task_id, queue)
+        else:
+            logger.warning("Task %s: its processing entry was already gone; this call published nothing", task_id)
 
     async def process_task(self, task_id: str, task_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process a specific task."""

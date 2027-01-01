@@ -110,8 +110,11 @@ async def post_inference_with_failover(
     for url, left in worker_attempts(await npu_worker_urls(configured_url), timeout_seconds):
         try:
             result = await _post_inference(url, request_data, left)
-            if request_data.get("task_type") == "embedding_generation" and result.get("mock") is not False:
-                raise RuntimeError("NPU worker returned a mock embedding or did not confirm its origin")
+            if (
+                request_data.get("task_type") in ("embedding_generation", "semantic_search")
+                and result.get("mock") is not False
+            ):
+                raise RuntimeError("NPU worker returned made-up vectors or did not confirm their origin")
             return result
         except Exception as exc:
             logger.warning("NPU worker %s failed: %s", url, exc)

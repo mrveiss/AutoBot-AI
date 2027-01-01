@@ -21,11 +21,11 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List
 
-from api_schemas import NPUTaskRequest, NPUTaskResponse
+from api_schemas import NPUTaskRequest, NPUTaskResponse, WorkerModelLoadRequest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 from worker_caller_auth import INSTANCE, MAIN_HOST_ONLY
-from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, config
+from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, SUPPORTED_MODELS, config
 
 logger = logging.getLogger(__name__)
 
@@ -317,8 +317,29 @@ class WorkerRoutesMixin:
             logger.error(f"Semantic search failed: {e}")
             raise HTTPException(status_code=500, detail="Semantic search failed")
 
+    def _register_model_listing_routes(self):
+        """``GET /models`` and ``POST /models/load``, the names the main host's client uses (#24342)."""
+
+        @self.app.get("/models")
+        async def models():
+            loaded = {
+                name: {"real_inference": not self._is_simulated(name), "device": record.get("device")}
+                for name, record in self.loaded_models.items()
+            }
+            return {"loaded_models": loaded, "supported_models": list(SUPPORTED_MODELS)}
+
+        @self.app.post("/models/load", dependencies=MAIN_HOST_ONLY)
+        async def load(request: WorkerModelLoadRequest):
+            try:
+                await self.load_and_optimize_model(request.model_id)
+            except Exception as e:
+                logger.error("Model load failed for %s: %s", request.model_id, e)
+                raise HTTPException(status_code=500, detail="Model load failed") from e
+            return {"status": "success", "model_id": request.model_id, "mock": self._is_simulated(request.model_id)}
+
     def _register_model_routes(self):
-        """Register /model/optimize and /performance/benchmark routes."""
+        """Register the model routes and /performance/benchmark."""
+        self._register_model_listing_routes()
 
         @self.app.post("/model/optimize", dependencies=MAIN_HOST_ONLY)
         async def optimize_model(model_name: str, optimization_level: str = "balanced"):
