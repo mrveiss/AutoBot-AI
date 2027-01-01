@@ -11767,6 +11767,16 @@
       "empty": "No recordings yet.",
       "emptyHint": "Upload an audio or video file to start transcribing.",
       "viewTranscript": "View transcript",
+      "progress": {
+        "label": "Processing progress",
+        "percent": "{percent}%",
+        "stage": {
+          "reading": "Reading the audio",
+          "separating": "Separating speakers",
+          "transcribing": "Transcribing",
+          "saving": "Saving"
+        }
+      },
       "status": {
         "pending": "Pending",
         "processing": "Processing",
