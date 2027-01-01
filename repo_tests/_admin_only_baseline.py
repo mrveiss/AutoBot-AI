@@ -19,7 +19,6 @@ from __future__ import annotations
 _MIXED = "#17811: a platform-wide section of the mixed SettingsView"
 _MOVE = "#17811: a platform-wide screen"
 _ADMIN_ROUTE = "its route requires an administrator"
-_REFUSED = "everybody may open it, and the backend refuses an ordinary user every call with a known route"
 
 #: ``{surface: why it is here}``. A panel reads ``<screen>#<component>``.
 RECORDED = {
@@ -47,23 +46,22 @@ RECORDED = {
     "views/SystemHealthView.vue": _ADMIN_ROUTE,
     "views/secrets/AuditLogView.vue": _ADMIN_ROUTE,
     "views/secrets/LlmApiKeysView.vue": _ADMIN_ROUTE,
-    # Nobody has judged these server-wide: the router and the backend disagree about who they are for.
-    "components/analytics/CodeGenerationDashboard.vue": _REFUSED,
-    "components/analytics/CodeQualityDashboard.vue": _REFUSED,
-    "components/analytics/CodebaseAnalyticsLanding.vue": _REFUSED,
-    "components/analytics/ConversationFlowDashboard.vue": _REFUSED,
-    "components/analytics/LogPatternDashboard.vue": _REFUSED,
-    "components/analytics/PerformanceAnalysisDashboard.vue": _REFUSED,
-    "components/analytics/PrecommitHookDashboard.vue": _REFUSED,
-    "components/analytics/TechnicalDebtDashboard.vue": _REFUSED,
-    "components/security/ThreatIntelligenceDashboard.vue": _REFUSED,
-    "components/security/ThreatIntelligenceSettings.vue": _REFUSED,
-    "views/AuditLogsView.vue": _REFUSED,
-    "views/BrowserAutomationView.vue": _REFUSED,
-    "views/BusinessIntelligenceView.vue": _REFUSED,
-    "views/ErrorMonitoringView.vue": _REFUSED,
-    "views/EvolutionView.vue": _REFUSED,
-    "views/ExperimentDashboard.vue": _REFUSED,
+    "components/analytics/CodeGenerationDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/CodeQualityDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/CodebaseAnalyticsLanding.vue": _ADMIN_ROUTE,
+    "components/analytics/ConversationFlowDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/LogPatternDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/PerformanceAnalysisDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/PrecommitHookDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/TechnicalDebtDashboard.vue": _ADMIN_ROUTE,
+    "components/security/ThreatIntelligenceDashboard.vue": _ADMIN_ROUTE,
+    "components/security/ThreatIntelligenceSettings.vue": _ADMIN_ROUTE,
+    "views/AuditLogsView.vue": _ADMIN_ROUTE,
+    "views/BrowserAutomationView.vue": _ADMIN_ROUTE,
+    "views/BusinessIntelligenceView.vue": _ADMIN_ROUTE,
+    "views/ErrorMonitoringView.vue": _ADMIN_ROUTE,
+    "views/EvolutionView.vue": _ADMIN_ROUTE,
+    "views/ExperimentDashboard.vue": _ADMIN_ROUTE,
 }
 
 _REGISTERED_BY_A_CALL = "registered by a call, not by a decorator"

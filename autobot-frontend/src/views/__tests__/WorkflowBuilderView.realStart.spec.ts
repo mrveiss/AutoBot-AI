@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createI18n } from 'vue-i18n'
+import { setActivePinia, createPinia } from 'pinia'
 import en from '@/i18n/locales/en.json'
 import StepApprovalCard from '@/components/workflow/StepApprovalCard.vue'
 
@@ -32,6 +33,9 @@ vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => (
 vi.mock('@/composables/useWebSocket', () => ({ useWebSocket: () => ({ connect: vi.fn(), disconnect: vi.fn(), isConnected: { value: false } }) }))
 
 import WorkflowBuilderView from '../WorkflowBuilderView.vue'
+
+// #24383: the view asks the user store who may be offered Browser Automation.
+setActivePinia(createPinia())
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const stubs = Object.fromEntries(['WorkflowTemplateGallery', 'WorkflowNotificationConfig', 'WorkflowHistory',

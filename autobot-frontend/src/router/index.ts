@@ -38,6 +38,7 @@ import { getBackendUrl } from '@/config/ssot-config'
 import { llcCompanyParamGuard } from './llcGuards'
 import { approvalsRoutes, llcCompanyChildren } from './llcRoutes'
 import { preferencesRoutes } from './preferencesRoutes'
+import { analyticsDefaultRoute } from './analyticsDefaultRoute'
 import { slmRedirectRoutes } from './slmRedirectRoutes'
 import { adminRoutes, resolveAdminPermissionRedirect } from './adminRoutes'
 import { userToolRoutes } from './userToolRoutes'
@@ -371,18 +372,14 @@ export const routes: RouteRecordRaw[] = [
       requiresAuth: true
     },
     children: [
-      {
-        path: '',
-        name: 'analytics-default',
-        redirect: '/analytics/codebase'
-      },
+      analyticsDefaultRoute,
       {
         path: 'codebase',
         name: 'analytics-codebase',
         component: () => import('@/components/analytics/CodebaseAnalyticsLanding.vue'),
         meta: {
           title: 'Codebase Analytics',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       {
@@ -400,7 +397,7 @@ export const routes: RouteRecordRaw[] = [
             component: () => import('@/components/analytics/CodeQualityDashboard.vue'),
             meta: {
               title: 'Code Quality',
-              parent: 'analytics'
+              parent: 'analytics', admin: true
             }
           },
           {
@@ -418,7 +415,7 @@ export const routes: RouteRecordRaw[] = [
             component: () => import('@/views/EvolutionView.vue'),
             meta: {
               title: 'Code Evolution',
-              parent: 'analytics'
+              parent: 'analytics', admin: true
             }
           },
           {
@@ -427,7 +424,7 @@ export const routes: RouteRecordRaw[] = [
             component: () => import('@/components/analytics/TechnicalDebtDashboard.vue'),
             meta: {
               title: 'Technical Debt',
-              parent: 'analytics'
+              parent: 'analytics', admin: true
             }
           },
           {
@@ -436,7 +433,7 @@ export const routes: RouteRecordRaw[] = [
             component: () => import('@/components/analytics/CodeGenerationDashboard.vue'),
             meta: {
               title: 'Code Generation',
-              parent: 'analytics'
+              parent: 'analytics', admin: true
             }
           }
         ]
@@ -447,7 +444,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/BusinessIntelligenceView.vue'),
         meta: {
           title: 'Business Intelligence',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       {
@@ -456,7 +453,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/security/ThreatIntelligenceDashboard.vue'),
         meta: {
           title: 'Security Analytics',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       {
@@ -465,7 +462,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/security/ThreatIntelligenceSettings.vue'),
         meta: {
           title: 'Threat Intelligence Settings',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       {
@@ -474,7 +471,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/AuditLogsView.vue'),
         meta: {
           title: 'Audit Logs',
-          parent: 'analytics',
+          parent: 'analytics', admin: true,
           icon: 'fas fa-shield-halved',
           description: 'Security audit logging and monitoring (Issue #578)',
           requiresAuth: true
@@ -499,7 +496,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/analytics/ConversationFlowDashboard.vue'),
         meta: {
           title: 'Conversation Flow',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       {
@@ -527,7 +524,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/analytics/LogPatternDashboard.vue'),
         meta: {
           title: 'Log Patterns',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       {
@@ -536,7 +533,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/analytics/PerformanceAnalysisDashboard.vue'),
         meta: {
           title: 'Performance Analysis',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       {
@@ -545,7 +542,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/analytics/PrecommitHookDashboard.vue'),
         meta: {
           title: 'Pre-commit Hooks',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       // Issue #4465: Usage & Costs moved under analytics
@@ -575,7 +572,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/ErrorMonitoringView.vue'),
         meta: {
           title: 'Error Monitoring',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         }
       },
       // Issue #9892: Failure Analysis — causal inference engine diagnostics UI
@@ -727,7 +724,7 @@ export const routes: RouteRecordRaw[] = [
       icon: 'BeakerIcon',
       description: 'AutoResearch experiment dashboard',
       requiresAuth: true,
-      hideInNav: true,
+      hideInNav: true, admin: true,
     },
   },
   // #19833: the 9 /admin/* routes are children of the /admin parent (adminRoutes.ts)

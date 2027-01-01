@@ -65,8 +65,26 @@ instead.
 The same file lists, as `UNKNOWN_ROUTES`, the routes the guard cannot answer for, such as those registered by a call.
 The list is exact both ways and shrinks the same way.
 
-The last group of surfaces is not judged to be server-wide. Those screens are open in the router while the backend
-refuses an ordinary user every call, so who each is for needs a decision.
+No screen is left open to everybody while the backend refuses an ordinary user every call with a known route; the
+guard fails on one.
+
+## Screens for administrators that await a home (#24383)
+
+The server's rule decides: these are for administrators (`admin` or `superadmin`, the same two roles on both sides),
+because every route they call asks for one. Their route records say `meta.admin`, and no menu, tab or link offers them
+to anybody else. Whether any of them should answer ordinary users is a separate decision, made route by route.
+
+| Screens | Routes they call |
+|---|---|
+| codebase analytics: project list, code quality, code generation, technical debt, evolution | `/analytics/codebase/*`, `/quality/*`, `/code-generation/*`, `/debt/*`, `/evolution/*` |
+| business intelligence, conversation flow, log patterns, performance, pre-commit hooks | `/advanced/*`, `/analytics/cost`, `/analytics/agents`, `/analytics/behavior`, `/analytics/export`, `/conversation-flow`, `/log-patterns`, `/performance`, `/precommit` |
+| threat intelligence and its settings, audit logs, error monitoring | `/security/*`, `/admin/event-logs`, `/errors/*` |
+| browser automation, experiments | `/browser/*`, `/research-browser/*`, `/autoresearch/*` |
+| preferences: Telegram section, connection settings, API key wizard | `/telegram/config`, `/vnc/connection/*`, `/secrets/` |
+
+The Connection section itself stays for everybody: its backend reachability test needs no role. The three preference
+panels stay in the list above although they are hidden, because the guard does not read `v-if`; they leave when they
+move.
 
 ## What the guard does not see
 

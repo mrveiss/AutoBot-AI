@@ -94,6 +94,12 @@ def test_no_recorded_surface_is_already_gone():
     assert not stale, f"no longer admin-only, so take them off the list in _admin_only_baseline.py: {stale}"
 
 
+def test_no_screen_is_offered_to_everybody_and_refused_to_them():
+    """#24383: a screen whose every call needs an administrator says so in its route record."""
+    offered = sorted(surface for surface, rule in _live().found.items() if rule == "backend")
+    assert not offered, f"give these routes meta.admin, or an answer for ordinary users: {offered}"
+
+
 def _unexplained(added: list[str], frozen: dict[str, str]) -> list[str]:
     """The added keys that no ``FREEZE_ONCE`` line with an issue number explains."""
     return [key for key in added if not re.search(r"#\d+", frozen.get(key, ""))]

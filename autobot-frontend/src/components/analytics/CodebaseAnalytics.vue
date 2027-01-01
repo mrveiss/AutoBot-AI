@@ -2,7 +2,7 @@
   <div class="codebase-analytics">
     <!-- Issue #1579: Header controls extracted to AnalyticsHeaderControls -->
     <AnalyticsHeaderControls
-      :analyzing="analyzing"
+      :analyzing="analyzing" :can-list-projects="userStore.isAdmin"
       :root-path="rootPath"
       :selected-source="selectedSource"
       :scan-runner-running="scanRunner.running.value"
@@ -363,8 +363,7 @@
           </svg>
           <span>{{ $t('analytics.codebase.tabs.overview', 'Overview') }}</span>
         </router-link>
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}/code-quality`"
+        <router-link v-if="userStore.isAdmin" :to="`/analytics/codebase/${route.params.sourceId}/code-quality`"
           class="project-sub-tab"
           :class="{ 'project-sub-tab-active': isCodeQualityTabActive }"
           :aria-current="isCodeQualityTabActive ? 'page' : undefined"
@@ -386,8 +385,7 @@
           </svg>
           <span>{{ $t('analytics.codebase.tabs.codeReview', 'Code Review') }}</span>
         </router-link>
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}/evolution`"
+        <router-link v-if="userStore.isAdmin" :to="`/analytics/codebase/${route.params.sourceId}/evolution`"
           class="project-sub-tab"
           :class="{ 'project-sub-tab-active': isEvolutionTabActive }"
           :aria-current="isEvolutionTabActive ? 'page' : undefined"
@@ -397,8 +395,7 @@
           </svg>
           <span>{{ $t('analytics.codebase.tabs.evolution', 'Evolution') }}</span>
         </router-link>
-        <router-link
-          :to="`/analytics/codebase/${route.params.sourceId}/code-generation`"
+        <router-link v-if="userStore.isAdmin" :to="`/analytics/codebase/${route.params.sourceId}/code-generation`"
           class="project-sub-tab"
           :class="{ 'project-sub-tab-active': isCodeGenerationTabActive }"
           :aria-current="isCodeGenerationTabActive ? 'page' : undefined"
@@ -471,6 +468,7 @@ import ShareSourceModal from '@/components/analytics/ShareSourceModal.vue'
 import ProblemsReportSection from '@/components/analytics/ProblemsReportSection.vue'
 import AnalyticsProgressSection from '@/components/analytics/AnalyticsProgressSection.vue'
 import AnalyticsHeaderControls from '@/components/analytics/AnalyticsHeaderControls.vue'
+import { useUserStore } from '@/stores/useUserStore'
 // Issue #1469: Extracted panel sub-components
 import CodebaseApiEndpointsPanel from '@/components/analytics/panels/CodebaseApiEndpointsPanel.vue'
 import CodebaseCrossLanguagePanel from '@/components/analytics/panels/CodebaseCrossLanguagePanel.vue'
@@ -487,6 +485,7 @@ const logger = createLogger('CodebaseAnalytics')
 const { t } = useI18n()
 const route = useRoute()
 const analyticsRouter = useRouter()
+const userStore = useUserStore()
 
 // Issue #3436: Sub-tab active-state computed properties
 const { isOverviewTabActive, isCodeQualityTabActive, isCodeReviewTabActive, isEvolutionTabActive, isCodeGenerationTabActive } = useProjectSubTabs(route)
