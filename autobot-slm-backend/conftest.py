@@ -214,6 +214,11 @@ _REAL_SERVICE_MODULES = (
     "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it
     "role_shared_sync",  # #16562: sync_orchestrator takes its source list from it; its co-located test imports it
     "background_tasks",  # #23200: lifespan cancel-all-then-await; its co-located test awaits the real coroutines
+    "backup_checksum",  # #24267: services/backup.py awaits it, a MagicMock stub cannot be awaited
+    "backup_file",  # #24375: api/stateful.py and services/backup.py await it; imports backup_checksum, so after it
+    "redis_save",  # #24395: services/backup.py awaits it; imports backup_file, so after it
+    "redis_restore_files",  # #24367: names and shell lines only; the tests of services/redis_restore.py run the lines
+    "backup_jobs",  # #24267: api/stateful.py and services/backup.py share its set; a mock would refuse every delete
     # #16025: code_sync and service_orchestrator read their unit names from the manifests at import; a MagicMock here
     # would restart nothing and look healthy. Dependency order, manifest_units last.
     "role_manifest_errors",

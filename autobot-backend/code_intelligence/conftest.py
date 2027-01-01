@@ -168,8 +168,6 @@ for _leaf in [
     "code_review_engine",
     "llm_pattern_analyzer",
     "log_pattern_miner",
-    "precommit_analyzer",
-    "redis_optimizer",
     # #19566: vue_analyzer has a colocated test; base_analyzer (stdlib + logging +
     # status_enums only) must precede it so VueAnalyzer subclasses the real base.
     "base_analyzer",
@@ -177,13 +175,14 @@ for _leaf in [
 ]:
     _load_real_submodule(_leaf)
 
-# merge_conflict_resolver is NOT in the list above: it is real-loaded by the TOP-LEVEL
-# conftest instead, because api/merge_conflict_resolution.py binds its symbols at import
-# time and api/ is collected before code_intelligence/ (#13111). Bind it onto the
-# namespace here anyway so patch("code_intelligence.merge_conflict_resolver.X") resolves.
-_real_mcr = sys.modules.get("code_intelligence.merge_conflict_resolver")
-if _real_mcr is not None:
-    setattr(sys.modules["code_intelligence"], "merge_conflict_resolver", _real_mcr)
+# These are NOT in the list above: the TOP-LEVEL conftest real-loads them, because api/ modules bind
+# their symbols at import time and api/ is collected before code_intelligence/ (#13111, #13181).
+# Loading them again would build a second set of classes. Bind them onto the namespace here so
+# patch("code_intelligence.<name>.X") resolves.
+for _leaf in ("merge_conflict_resolver", "precommit_analyzer", "redis_optimizer"):
+    _real = sys.modules.get(f"code_intelligence.{_leaf}")
+    if _real is not None:
+        setattr(sys.modules["code_intelligence"], _leaf, _real)
 
 
 def pytest_unconfigure(config) -> None:  # noqa: ARG001

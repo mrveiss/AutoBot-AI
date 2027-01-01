@@ -4,6 +4,8 @@
 # Author: mrveiss
 """The desktop VM is read from the SLM's registered VNC endpoints (#22145, owner 2026-11-24)."""
 
+import asyncio
+
 import pytest
 
 from services import slm_vnc_registry as reg
@@ -300,3 +302,63 @@ async def test_redis_down_falls_back_to_this_workers_pin(monkeypatch):
     monkeypatch.setattr(reg, "_pin_client", broken)
     await reg._store_pin("n-a")
     assert await reg._load_pin() == "n-a"
+
+
+def _held_fetch(monkeypatch):
+    """``_fetch_endpoint`` held open per read: the reads so far, one gate each, and an error for a read."""
+    gates: list = []
+    errors: dict = {}
+
+    async def fetch():
+        number = len(gates)
+        gates.append(asyncio.Event())
+        await gates[number].wait()
+        if number in errors:
+            raise errors[number]
+        return reg.DesktopVmEndpoint(f"n{number}", "c", "203.0.113.5", 6090, 5901)
+
+    monkeypatch.setattr(reg, "_fetch_endpoint", fetch)
+    return gates, errors
+
+
+async def _started(*calls):
+    tasks = [asyncio.ensure_future(call) for call in calls]
+    for _ in range(3):
+        await asyncio.sleep(0)
+    return tasks
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_caller_leaves_the_registry_read_to_the_others(monkeypatch):
+    gates, _ = _held_fetch(monkeypatch)
+    first, second = await _started(reg.desktop_vnc_endpoint(), reg.desktop_vnc_endpoint())
+    first.cancel()
+    gates[0].set()
+    assert (await asyncio.wait_for(second, 5)).node_id == "n0"
+    assert first.cancelled() and len(gates) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_reaches_every_caller_and_is_not_cached(monkeypatch):
+    gates, errors = _held_fetch(monkeypatch)
+    callers = await _started(reg.desktop_vnc_endpoint(), reg.desktop_vnc_endpoint())
+    errors[0] = reg.SlmRegistryUnavailable("down")
+    gates[0].set()
+    assert await asyncio.wait_for(asyncio.gather(*callers, return_exceptions=True), 5) == [errors[0], errors[0]]
+    (again,) = await _started(reg.desktop_vnc_endpoint())
+    gates[1].set()
+    assert (await asyncio.wait_for(again, 5)).node_id == "n1"
+
+
+@pytest.mark.asyncio
+async def test_a_forced_caller_reads_after_the_read_in_flight(monkeypatch):
+    gates, _ = _held_fetch(monkeypatch)
+    plain, forced = await _started(reg.desktop_vnc_endpoint(), reg.desktop_vnc_endpoint(force_refresh=True))
+    assert len(gates) == 1  # the forced read waits for the one in flight
+    gates[0].set()
+    assert (await asyncio.wait_for(plain, 5)).node_id == "n0"
+    (late,) = await _started(reg.desktop_vnc_endpoint(force_refresh=False))
+    gates[1].set()
+    assert (await asyncio.wait_for(forced, 5)).node_id == "n1"
+    assert (await asyncio.wait_for(late, 5)).node_id in ("n0", "n1")  # the cached answer, or the forced read it joined
+    assert (await asyncio.wait_for(reg.desktop_vnc_endpoint(), 5)).node_id == "n1" and len(gates) == 2

@@ -134,6 +134,7 @@ _EXEMPT_REDERIVES_EXISTING_CONTENT = frozenset(
         "_adopt_one_fact",  # re-persists a Redis-only fact's existing content into the durable store
         "rebuild_fact_projections",  # rebuilds Redis from the durable store's own content
         "serve_what_is_stored",  # projects the durable row's own content to Redis again after a failed write
+        "_project_stored_row",  # in project_again_if_stored: the row's own content, read under its lock (#24249)
         "vectorize_existing_fact",  # re-embeds a fact's already-stored content in ChromaDB
         # knowledge/index.py: copies documents/embeddings/metadatas verbatim from an
         # OLD ChromaDB collection's own .get() into a NEW one during a collection
@@ -171,6 +172,9 @@ _EXEMPT_INFRASTRUCTURE = frozenset(
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "add"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "upsert"),
         ("autobot-backend/knowledge/backends/async_memory_adapter.py", "update"),
+        # #24434: RunRecords forwards a code analysis's run record (how a run ended) to its collection.
+        # The caller composes that text from the run's own state; no ingested content passes here.
+        ("autobot-backend/knowledge/code_generations.py", "upsert"),
     }
 )
 

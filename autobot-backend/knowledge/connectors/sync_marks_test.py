@@ -133,13 +133,13 @@ async def test_a_source_stored_while_another_one_fails_is_not_read_again(store) 
 @pytest.mark.parametrize("a_now, read", [("2026-02-01", ["b"]), ("2026-02-02", ["a", "b"])], ids=["same", "changed"])
 async def test_after_a_run_that_stopped_before_its_end_the_changed_source_is_read(store, a_now, read) -> None:
     first = _Files({"a": "2026-02-01", "b": "2026-02-01"})
-    read = first.fetch_content
+    fetch = first.fetch_content
 
     async def _stopped_at_b(source_id: str) -> ContentResult:
         if source_id.endswith(":b"):
             asyncio.current_task().cancel()  # the run itself is stopped
             await asyncio.sleep(0)
-        return await read(source_id)
+        return await fetch(source_id)
 
     first.fetch_content = _stopped_at_b
     with pytest.raises(asyncio.CancelledError):
@@ -252,7 +252,7 @@ def _answers(connector: AbstractConnector, name: str, body: dict) -> AsyncMock:
 async def test_a_page_whose_text_was_read_is_not_found_again_and_one_without_it_is() -> None:
     connector = _notion()
     page = {"status_code": 200, "body": {"last_edited_time": "v1", "properties": {}}}
-    connector._notion_request = AsyncMock(side_effect=[page, {"status_code": 429}])
+    connector._notion_request = AsyncMock(side_effect=[page, {"status_code": 403}])  # 429 would be tried again
     assert await connector.fetch_content("p1") is None
     assert len(await connector.detect_changes(SINCE)) == 1
 

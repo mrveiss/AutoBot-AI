@@ -25,6 +25,7 @@ from autobot_shared.logging_manager import get_logger
 from knowledge.category_quarantine import read_fact_hash_stamp, take_fact_hash_as_read, unindex_deleted_fact
 from knowledge.fact_aggregate import invalidate_fact_rows
 from knowledge.fact_content_hash import drop_fact_mapping
+from knowledge.fact_projection import project_again_if_stored
 from knowledge.quarantine import not_quarantined
 from knowledge.serving import not_superseded
 
@@ -170,14 +171,7 @@ class FactDeleteMixin:
         The reconciler looks whether the vector is there, and embeds the text when it is not. Never raises.
         """
         try:
-            from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
-            from knowledge import fact_store  # lazy, as in fact_projection.py
-
-            async def _project(content: str, metadata: Dict[str, Any]) -> None:
-                await self._project_fact_to_redis(fact_id, content, metadata)
-                await asyncio.to_thread(self.redis_client.sadd, PENDING_SET_KEY, fact_id)
-
-            if await fact_store.while_stored(fact_id, _project):
+            if await project_again_if_stored(self, fact_id):
                 logger.info("Fact %s was stored again during its delete; its projections are written again", fact_id)
         except Exception as exc:
             logger.error("Fact %s: could not look for a newer row after its delete: %s", fact_id, type(exc).__name__)

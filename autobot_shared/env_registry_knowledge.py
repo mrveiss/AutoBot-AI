@@ -15,12 +15,6 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 #: The ONE default for ``AUTOBOT_DOC_SYNC_LEASE_S`` and what the queue accepts of it (#24148).
 DOC_SYNC_LEASE_DEFAULT_S = 300
 DOC_SYNC_LEASE_BOUNDS_S = (30, 86400)
-#: The ONE default for ``AUTOBOT_SLACK_LOOKBACK_DAYS`` and what the Slack connector accepts of it (#24246).
-SLACK_LOOKBACK_DEFAULT_DAYS = 7
-SLACK_LOOKBACK_BOUNDS_DAYS = (0, 365)
-#: The ONE default for ``AUTOBOT_NOTION_BLOCK_DEPTH`` and what the Notion connector accepts of it (#24390).
-NOTION_BLOCK_DEPTH_DEFAULT = 5
-NOTION_BLOCK_DEPTH_BOUNDS = (1, 20)
 
 register_env_var(
     EnvVarSpec(
@@ -367,6 +361,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CONVERSATION_FILE_GONE_CHAT_MIN_AGE_SECONDS",
+        type=int,
+        default=86400,
+        range=(0, None),
+        description=(
+            "Seconds a file must be stored before it can count as left behind by a deleted chat, so that a chat "
+            "that is not written yet is not taken for a deleted one (conversation_file_gone_chat.py, #24033)."
+        ),
+        component="conversation_files",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_CONVERSATION_FILE_CLEANUP_COOLDOWN_SECONDS",
         type=int,
         default=86400,
@@ -518,6 +526,28 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_FAILURE_SECONDS",
+        type=int,
+        default=5,
+        description="Seconds a failed team-membership lookup is remembered before the team service is asked again.",
+        component="knowledge",
+        range=(0, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_TENANT_GROUPS_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description="Seconds one team-membership lookup may take before it counts as failed.",
+        component="knowledge",
+        range=(0.1, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_DOC_SYNC_LEASE_S",
         type=int,
         default=DOC_SYNC_LEASE_DEFAULT_S,
@@ -540,33 +570,5 @@ register_env_var(
             "is being changed. At most 5 (#23093)."
         ),
         component="knowledge",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_SLACK_LOOKBACK_DAYS",
-        type=int,
-        default=SLACK_LOOKBACK_DEFAULT_DAYS,
-        description=(
-            "Days before the last sync from which an incremental Slack connector run lists messages, so that an "
-            "older message that was edited or newly answered is read again (knowledge/connectors/slack.py, #24246)."
-        ),
-        component="knowledge",
-        range=SLACK_LOOKBACK_BOUNDS_DAYS,
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_NOTION_BLOCK_DEPTH",
-        type=int,
-        default=NOTION_BLOCK_DEPTH_DEFAULT,
-        description=(
-            "Levels of blocks the Notion connector reads under a page; 1 is only the blocks directly under it "
-            "(knowledge/connectors/notion.py, #24390)."
-        ),
-        component="knowledge",
-        range=NOTION_BLOCK_DEPTH_BOUNDS,
     )
 )

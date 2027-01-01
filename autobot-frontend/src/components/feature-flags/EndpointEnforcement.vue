@@ -159,7 +159,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { EnforcementMode } from '@/utils/FeatureFlagsApiClient';
-import { BaseModal, BaseButton } from '@autobot/ui'
+import { BaseModal, BaseButton, ownValue } from '@autobot/ui'
 
 const { t } = useI18n();
 
@@ -223,7 +223,7 @@ const getModeLabel = (mode: EnforcementMode) => {
     log_only: t('featureFlags.enforcement.modeLogOnly'),
     enforced: t('featureFlags.enforcement.modeEnforced'),
   };
-  return labels[mode] || mode;
+  return ownValue(labels, mode, mode);
 };
 
 const getModeIcon = (mode: EnforcementMode): IconName => {
@@ -232,7 +232,7 @@ const getModeIcon = (mode: EnforcementMode): IconName => {
     log_only: 'clipboard-list',
     enforced: 'shield-alt',
   };
-  return icons[mode] || 'question';
+  return ownValue(icons, mode, 'question');
 };
 
 const editOverride = (endpoint: string, mode: EnforcementMode) => {

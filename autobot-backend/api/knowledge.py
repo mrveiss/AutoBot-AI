@@ -88,7 +88,7 @@ from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
-from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_organization
+from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_ownership
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -642,8 +642,8 @@ async def add_text_to_knowledge(
         board_id,
     ) = _extract_add_text_fields(request)
 
-    if organization_id:  # GH#8598, #24050
-        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
+    user = get_auth_middleware().get_user_from_request(req) if organization_id or group_ids else None
+    await require_writable_ownership(user, {"organization_id": organization_id, "group_ids": group_ids})  # #24137
 
     metadata = _build_ownership_metadata(
         title,
@@ -936,7 +936,7 @@ async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, s
         status, body_bytes, _ = await fetch_safe_url(url, timeout=config.timeout.default_request)
     except SSRFError:
         raise HTTPException(status_code=400, detail="Request failed")
-    except aiohttp.ClientError:
+    except (aiohttp.ClientError, TimeoutError):  # the total timeout can end the body read
         raise HTTPException(status_code=400, detail="Failed to fetch URL")
 
     if status != 200:

@@ -64,7 +64,7 @@
 
 ## How to Regenerate
 
-Run from the repository root:
+Run from the repository root, with the Python version named in `.python-version`:
 
 ```bash
 python3 .claude/skills/claims-audit/extract_claims.py
@@ -75,6 +75,6 @@ python3 .claude/skills/claims-audit/file_issues.py --repo OWNER/NAME --dry-run
 
 The scripts under [`.claude/skills/claims-audit/`](../.claude/skills/claims-audit/):
 1. `extract_claims.py` walks `README.md`, `docs/` for capability claims
-2. `verify_claims.py` greps each claim for endpoint declarations, test files, and Docker service definitions, and writes `docs/verification-inventory.json`
+2. `verify_claims.py` checks each claim in `docs/verification-inventory.json`, corrects its source line, and lists what a person has to decide in `claims-review.json` beside the scripts. It never changes a status: update the inventory by hand from that list before the next step
 3. `generate_report.py` writes `docs/verification.md` from that inventory
 4. `file_issues.py` files `discovery:` issues for any `❌ broken` rows (drop `--dry-run` to file)

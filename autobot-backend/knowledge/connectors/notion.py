@@ -27,7 +27,7 @@ import aiohttp
 
 from autobot_shared.auth import BearerAuth
 from autobot_shared.content_digest import content_digest
-from autobot_shared.env_registry_knowledge import NOTION_BLOCK_DEPTH_BOUNDS, NOTION_BLOCK_DEPTH_DEFAULT
+from autobot_shared.env_registry_connectors import NOTION_BLOCK_DEPTH_BOUNDS, NOTION_BLOCK_DEPTH_DEFAULT
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger

@@ -59,7 +59,7 @@ const canProceedStep2 = computed(() => {
 })
 
 const playbooksByCategory = computed(() => {
-  const groups: Record<string, PlaybookInfo[]> = {}
+  const groups: Record<string, PlaybookInfo[]> = Object.create(null)
   for (const playbook of playbooks.value) {
     if (!groups[playbook.category]) {
       groups[playbook.category] = []

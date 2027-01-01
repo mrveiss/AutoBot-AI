@@ -20,6 +20,7 @@ which a fresh CI runner is not guaranteed to have cached.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -27,7 +28,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
-from autobot_shared.isolated_git import git, make_repo
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 
 _REPO_ROOT = repo_root()
 _INSTALLER = _REPO_ROOT / "scripts" / "install-git-hooks.sh"
@@ -51,9 +52,23 @@ repos:
     hooks:
       - id: fake-formatter
         name: fake formatter (test fixture)
-        entry: python3 -c "import sys,pathlib; p=pathlib.Path(sys.argv[1]); p.write_text(p.read_text().replace('BADFORMAT', 'GOODFORMAT'))"
+        entry: python3 -c "import sys,pathlib; [p.write_text(p.read_text().replace('BADFORMAT', 'GOODFORMAT')) \
+for p in map(pathlib.Path, sys.argv[1:])]"
         language: system
         files: \\.py$
+        stages: [pre-commit]
+      - id: file-recorder
+        name: records the files it is given (test fixture)
+        entry: python3 -c "import sys; open('seen-files', 'a').write(chr(10).join(sys.argv[1:]) + chr(10))"
+        language: system
+        files: \\.py$
+        stages: [pre-commit]
+      - id: always
+        name: an always_run guard (test fixture)
+        entry: python3 -c "import pathlib; pathlib.Path('always-ran').touch()"
+        language: system
+        pass_filenames: false
+        always_run: true
         stages: [pre-commit]
 """
 
@@ -263,6 +278,147 @@ def test_the_bot_commit_workflow_never_installs_local_hooks() -> None:
         "this workflow now installs local hooks -- if a commit is ever reinstated it would no "
         "longer be hook-less by construction, and the #16923 exemption claim would be stale"
     )
+
+
+# ---------------------------------------------------------------------------
+# #24335: finishing a merge checks only what differs from every parent.
+# ---------------------------------------------------------------------------
+
+_INCOMING = "incoming file.py"  # the space proves names survive the narrowing
+
+
+def _commit_file(repo: Path, name: str, text: str) -> None:
+    (repo / name).write_text(text, encoding="utf-8")
+    _git(repo, "add", name)
+    _git(repo, "commit", "--quiet", "-m", f"add {name}")
+
+
+def _conflicted_merge(repo: Path, resolution: str | None) -> None:
+    """Merge a branch that adds a badly formatted file and conflicts on shared.py,
+    then stage *resolution* (None deletes it). The hook is installed after the history is built."""
+    _git(repo, "branch", "theirs")
+    _commit_file(repo, "shared.py", "ours = 1\n")
+    _git(repo, "checkout", "--quiet", "theirs")
+    _commit_file(repo, _INCOMING, "BADFORMAT = 1\n")
+    _commit_file(repo, "shared.py", "theirs = 1\n")
+    _git(repo, "checkout", "--quiet", "-")
+    assert _git(repo, "merge", "theirs", check=False).returncode != 0, "the fixture merge did not conflict"
+    _install_from(repo)
+    if resolution is None:
+        _git(repo, "rm", "--quiet", "-f", "shared.py")
+        return
+    (repo / "shared.py").write_text(resolution, encoding="utf-8")
+    _git(repo, "add", "shared.py")
+
+
+def _read(repo: Path, name: str) -> str:
+    return (repo / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["main-checkout", "linked-worktree"])
+def test_a_file_taken_unchanged_from_the_other_side_does_not_block_a_merge(
+    seeded: Path, tmp_path: Path, linked: bool
+) -> None:
+    repo = seeded
+    if linked:
+        repo = tmp_path / "merge-wt"
+        _git(seeded, "worktree", "add", "--quiet", "-b", "issue-3", str(repo))
+    _conflicted_merge(repo, "GOODFORMAT = 3\n")
+
+    result = _git(repo, "commit", "-m", "test", check=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _read(repo, _INCOMING) == "BADFORMAT = 1\n"
+    assert len(_git(repo, "rev-list", "--parents", "-1", "HEAD").stdout.split()) == 3
+
+
+def test_a_badly_formatted_resolution_blocks_the_merge(seeded: Path) -> None:
+    _conflicted_merge(seeded, "BADFORMAT = 3\n")
+
+    result = _git(seeded, "commit", "-m", "test", check=False)
+
+    assert result.returncode != 0
+    assert _read(seeded, "shared.py") == "GOODFORMAT = 3\n"
+    assert _read(seeded, _INCOMING) == "BADFORMAT = 1\n", "only the resolution is new work"
+
+
+def test_an_octopus_merge_compares_against_every_merge_head(seeded: Path) -> None:
+    for branch in ("side-a", "side-b"):
+        _git(seeded, "checkout", "--quiet", "-b", branch, "issue-1")
+        _commit_file(seeded, f"{branch}.py", "BADFORMAT = 1\n")
+    _git(seeded, "checkout", "--quiet", "issue-1")
+    _commit_file(seeded, "ours.py", "ours = 1\n")
+    _git(seeded, "merge", "--no-commit", "side-a", "side-b")
+    _install_from(seeded)
+
+    result = _git(seeded, "commit", "-m", "test", check=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _read(seeded, "side-a.py") == _read(seeded, "side-b.py") == "BADFORMAT = 1\n"
+
+
+def test_an_ordinary_commit_still_checks_every_staged_file(seeded: Path) -> None:
+    _install_from(seeded)
+    for name in ("first.py", "second file.py"):
+        (seeded / name).write_text("BADFORMAT = 1\n", encoding="utf-8")
+    _git(seeded, "add", "--", "first.py", "second file.py")
+
+    result = _git(seeded, "commit", "-m", "test", check=False)
+
+    assert result.returncode != 0
+    assert _read(seeded, "first.py") == _read(seeded, "second file.py") == "GOODFORMAT = 1\n"
+
+
+@pytest.mark.parametrize("resolution", ["ours = 1\n", None], ids=["one-side-taken", "only-a-deletion"])
+def test_a_merge_with_no_file_to_pass_still_runs_the_always_run_hooks(seeded: Path, resolution: str | None) -> None:
+    _conflicted_merge(seeded, resolution)
+
+    result = _git(seeded, "commit", "-m", "test", check=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (seeded / "always-ran").is_file()
+    assert not (seeded / "seen-files").exists(), "a file-filtered hook was given a file"
+
+
+def test_a_commit_that_only_deletes_runs_the_always_run_hooks(seeded: Path) -> None:
+    _commit_file(seeded, "doomed.py", "x = 1\n")
+    _install_from(seeded)
+    _git(seeded, "rm", "--quiet", "doomed.py")
+
+    result = _git(seeded, "commit", "-m", "test", check=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (seeded / "always-ran").is_file()
+    assert not (seeded / "seen-files").exists()
+
+
+def test_a_commit_with_nothing_staged_runs_no_hook(seeded: Path) -> None:
+    _install_from(seeded)
+
+    result = _git(seeded, "commit", "--allow-empty", "-m", "test", check=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (seeded / "always-ran").exists()
+
+
+def test_a_failing_parent_diff_falls_back_to_every_staged_file(seeded: Path, tmp_path: Path) -> None:
+    """The hook is run directly: git puts its own directory first on a hook's PATH,
+    so a stand-in ``git`` is only picked up this way."""
+    _conflicted_merge(seeded, "GOODFORMAT = 3\n")
+    shim = tmp_path / "shim" / "git"
+    shim.parent.mkdir()
+    shim.write_text(
+        '#!/bin/sh\ncase "$*" in *"--diff-filter=ACMRT "*) exit 128 ;; esac\n' f'exec "{shutil.which("git")}" "$@"\n',
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    env = isolated_git_env()
+    env["PATH"] = f"{shim.parent}{os.pathsep}{env['PATH']}"
+
+    result = subprocess.run(["bash", str(_TEMPLATE)], cwd=seeded, env=env, capture_output=True, text=True)
+
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert _read(seeded, _INCOMING) == "GOODFORMAT = 1\n"
 
 
 # ---------------------------------------------------------------------------
