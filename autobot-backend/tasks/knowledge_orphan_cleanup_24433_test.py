@@ -8,16 +8,20 @@ The real indexer writes the entries (real discovery, real ``file_path``), the re
 reads them from another working directory. Only the embedding model and the store are doubles.
 """
 
+import asyncio
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.leader_lease import LeaderLease
 from knowledge.backends import InMemoryClient
-from knowledge.source_file import NOT_A_FILE, source_file_state
+from knowledge.source_file import FILE_MISSING, FILE_UNKNOWN, NOT_A_FILE, source_file_state
 from knowledge.stale_filter import indexed_path
 from services.knowledge import doc_indexer
+from services.knowledge.doc_index_lease import index_alone
 from services.knowledge.doc_indexer import DocIndexerService
+from tasks import knowledge_tasks
 from tasks.knowledge_tasks import _cleanup_orphan_documents_async
 
 FEATURES = "docs/features"
@@ -136,3 +140,73 @@ async def test_a_file_without_entries_is_indexed_again_despite_its_hash(tmp_path
 
     assert (result.success, result.skipped) == (1, 1)
     assert _files(service) == {f"{FEATURES}/f0.md", f"{FEATURES}/f1.md"}
+
+
+def test_outside_the_root_a_missing_folder_is_not_a_missing_file(tmp_path) -> None:
+    root, outside = tmp_path / "repo", tmp_path / "drive"
+    root.mkdir()
+    outside.mkdir()
+    (root / "a.md").write_text("x", encoding="utf-8")
+
+    assert source_file_state(str(outside / "gone.md"), root, outside_root=True) == FILE_MISSING
+    assert source_file_state(str(outside / "unmounted" / "a.md"), root, outside_root=True) == FILE_UNKNOWN
+    assert source_file_state("deleted-folder/a.md", root) == FILE_MISSING
+
+
+@pytest.mark.parametrize(("outcomes", "status"), [([RuntimeError], "failed"), ([None, RuntimeError], "partial")])
+@pytest.mark.asyncio
+async def test_a_failed_delete_is_not_reported_as_success(tmp_path, monkeypatch, outcomes, status) -> None:
+    service = await _indexed(tmp_path, monkeypatch, 3)
+    for number in (0, 1):
+        (service._root_dir / FEATURES / f"f{number}.md").unlink()
+    if len(outcomes) > 1:  # one entry per batch, so one batch can succeed and the next fail
+        monkeypatch.setattr(knowledge_tasks._delete_orphans, "__defaults__", (1,))
+    answers = iter(outcomes)
+
+    def delete(**_kwargs) -> None:
+        if next(answers, RuntimeError) is not None:
+            raise RuntimeError("store down")
+
+    monkeypatch.setattr(service._collection, "delete", delete)
+
+    result = await _clean(service)
+
+    assert (result["status"], result["reason"]) == (status, "delete_failed")
+
+
+@pytest.mark.asyncio
+async def test_a_file_restored_before_its_batch_keeps_its_entries(tmp_path, monkeypatch) -> None:
+    service = await _indexed(tmp_path, monkeypatch, 2)
+    restored = service._root_dir / FEATURES / "f0.md"
+    text = await asyncio.to_thread(restored.read_text, encoding="utf-8")
+    restored.unlink()
+    scan = knowledge_tasks.scan_orphans(service._collection, service._root_dir)
+    await asyncio.to_thread(restored.write_text, text, encoding="utf-8")
+
+    assert scan.ids
+    assert knowledge_tasks._delete_orphans(service._collection, scan, service._root_dir) == (0, False)
+    assert f"{FEATURES}/f0.md" in _files(service)
+
+
+class _Redis:
+    """The one call a contested lease makes: SET NX answers None when another owner holds the key."""
+
+    def __init__(self, taken: bool) -> None:
+        self.taken = taken
+
+    async def set(self, *_args, **_kwargs):
+        return None if self.taken else True
+
+
+@pytest.mark.parametrize(("client", "runs"), [(_Redis(taken=True), 0), (_Redis(taken=False), 1), (None, 1)])
+@pytest.mark.asyncio
+async def test_only_the_lease_holder_indexes_at_start(client, runs) -> None:
+    async def factory(**_kwargs):
+        return client
+
+    indexer = MagicMock()
+    indexer.index_all = AsyncMock(return_value=doc_indexer.IndexResult(success=1))
+
+    result = await index_alone(indexer, LeaderLease("test:24433", client_factory=factory))
+
+    assert (indexer.index_all.await_count, result.success) == (runs, runs)

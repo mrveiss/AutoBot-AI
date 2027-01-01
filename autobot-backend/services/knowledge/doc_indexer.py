@@ -911,7 +911,7 @@ class DocIndexerService:
         force, refused = self._begin_run(force, len(files))
         if refused:
             return refused
-        planned = self._plan_run(force, files, total_result, start_time)
+        planned = await asyncio.to_thread(self._plan_run, force, files, total_result, start_time)  # disk and store
         if planned is None:
             return total_result
         files, new_hashes = planned

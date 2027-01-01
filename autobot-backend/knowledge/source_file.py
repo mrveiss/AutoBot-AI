@@ -49,22 +49,25 @@ def root_problem(root: Path) -> str:
 def source_file_state(path: object, root: Path, *, outside_root: bool = False) -> str:
     """What is established about the file *path* names; a relative *path* is read below *root*.
 
-    An absolute path outside *root* is only looked at with *outside_root*.
+    An absolute path outside *root* is only looked at with *outside_root*, and is missing only
+    when its folder is there: an unmounted drive answers like a deleted file.
     """
-    from knowledge.source_liveness import PROBE_RESOLVED, PROBE_UNREADABLE, probe_path  # lazy: pulls the ORM
+    from knowledge import source_liveness as probe  # lazy: pulls the ORM
 
     if not is_file_entry(path):
         return NOT_A_FILE
     candidate = Path(root) / str(path)  # an absolute *path* replaces the root
-    if candidate.is_relative_to(root):
-        if root_problem(root):
-            return FILE_UNKNOWN
-    elif not outside_root:
+    below_root = candidate.is_relative_to(root)
+    if not (below_root or outside_root):
         return NOT_A_FILE
+    if below_root and root_problem(root):
+        return FILE_UNKNOWN
     try:
-        outcome = probe_path(str(candidate))
+        outcome = probe.probe_path(str(candidate))
     except ValueError:  # an embedded NUL byte
         return FILE_UNKNOWN
-    if outcome == PROBE_RESOLVED:
+    if outcome == probe.PROBE_RESOLVED:
         return FILE_PRESENT
-    return FILE_UNKNOWN if outcome == PROBE_UNREADABLE else FILE_MISSING
+    # Below a readable root a missing folder is a deleted folder.
+    gone = outcome == probe.PROBE_ABSENT or (below_root and outcome == probe.PROBE_PARENT_UNRESOLVABLE)
+    return FILE_MISSING if gone else FILE_UNKNOWN

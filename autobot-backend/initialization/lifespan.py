@@ -816,10 +816,10 @@ async def _run_background_doc_indexing():
     PersistentClient instances can load the index correctly.
     """
     try:
+        from services.knowledge.doc_index_lease import index_alone
         from services.knowledge.doc_indexer import get_doc_indexer_service
 
-        indexer = get_doc_indexer_service()
-        result = await indexer.index_all(force=False)
+        result = await index_alone(get_doc_indexer_service())  # one worker, not all of them
         logger.info(
             "Doc Index: done — %d indexed, %d skipped in %.1fs",
             result.success,
@@ -855,7 +855,7 @@ async def _auto_index_documentation():
             logger.warning("⚠️ [ 85%] Doc Index: Failed to initialize (non-critical)")
             return
 
-        if not indexer.needs_indexing():
+        if not await asyncio.to_thread(indexer.needs_indexing):  # it lists files and reads the store
             stats = await indexer.get_stats()
             logger.info(
                 "✅ [ 85%%] Doc Index: Collection has %d vectors, skipping",

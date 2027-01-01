@@ -11,7 +11,7 @@ import pytest
 from api import knowledge_maintenance as mod
 
 GOOD = json.dumps(
-    {"fact_id": "g", "category": "c", "title": "t", "file_path": "/nonexistent/x", "source_session_id": "s"}
+    {"fact_id": "g", "category": "c", "title": "t", "file_path": "/nonexistent-18220", "source_session_id": "s"}
 )
 BAD = ["[1, 2]", '"owner"', "42", "null", "{not json"]
 

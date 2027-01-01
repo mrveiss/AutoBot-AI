@@ -53,3 +53,9 @@ def scan_orphans(collection: Any, root: Path) -> OrphanScan:
             scan.ids.append(doc_id)
             scan.paths.append(path)
     return scan
+
+
+def still_missing(ids: list[str], paths: list[str], root: Path) -> list[str]:
+    """The *ids* whose file is still missing on a second look, taken right before they are deleted."""
+    states = {path: source_file_state(path, root) for path in set(paths)}
+    return [doc_id for doc_id, path in zip(ids, paths) if states[path] == FILE_MISSING]

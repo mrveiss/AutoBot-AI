@@ -647,6 +647,8 @@ class TestIndexAllEmpty4350Fix:
         await write_text_async(f, "# API\n\nContent.\n")
 
         svc = _make_service(initialized=True, collection_count=10, root_dir=tmp_path)
+        held = {"ids": ["c1"], "metadatas": [{"file_path": "docs/features/api.md"}]}
+        svc._collection.get = MagicMock(return_value=held)  # the file has entries
         assert svc.needs_indexing() is False  # Non-empty collection
 
         current_hash = _compute_file_hash(str(f))
@@ -666,7 +668,6 @@ class TestIndexAllEmpty4350Fix:
         ):
             await svc.index_all(force=False)
 
-        # Non-empty + matching hash → nothing indexed (incremental skipped)
         assert len(indexed_files) == 0
 
 

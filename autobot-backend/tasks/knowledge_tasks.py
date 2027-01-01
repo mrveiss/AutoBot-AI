@@ -18,7 +18,7 @@ from pathlib import Path
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
-from knowledge.doc_orphans import ROOT_UNREADABLE_REASON, scan_orphans
+from knowledge.doc_orphans import ROOT_UNREADABLE_REASON, OrphanScan, scan_orphans, still_missing
 from knowledge.source_file import root_problem
 from tasks.man_page_indexing import run_man_page_indexing
 from type_defs.common import Metadata
@@ -470,17 +470,21 @@ def _cleanup_result(scanned: int, removed: int, dry_run: bool, paths: list, reas
     return {**result, "dry_run": dry_run, "sample_removed_paths": paths[:10]}
 
 
-def _delete_orphans(collection, orphan_ids: list[str], batch_size: int = 500) -> int:
-    """Delete in batches; a failed batch is logged and the rest still go."""
-    removed = 0
-    for i in range(0, len(orphan_ids), batch_size):
-        batch = orphan_ids[i : i + batch_size]
+def _delete_orphans(collection, scan: OrphanScan, root: Path, batch_size: int = 500) -> tuple[int, bool]:
+    """Delete in batches; (entries removed, whether a batch failed). A failed batch does not stop the rest."""
+    removed, failed = 0, False
+    for i in range(0, len(scan.ids), batch_size):
+        # A file restored since the scan keeps its entries.
+        batch = still_missing(scan.ids[i : i + batch_size], scan.paths[i : i + batch_size], root)
+        if not batch:
+            continue
         try:
             collection.delete(ids=batch)
             removed += len(batch)
         except Exception as e:
             logger.error("Failed to delete orphan batch (size=%d): %s", len(batch), e)
-    return removed
+            failed = True
+    return removed, failed
 
 
 def _remove_orphans(collection, root: Path, dry_run: bool) -> dict:
@@ -496,9 +500,12 @@ def _remove_orphans(collection, root: Path, dry_run: bool) -> dict:
         for path in scan.paths:
             logger.info("[dry_run] Would remove orphan document: %s", path)
         return _cleanup_result(scan.scanned, 0, True, scan.paths)
-    removed = _delete_orphans(collection, scan.ids)
+    removed, failed = _delete_orphans(collection, scan, root)
     logger.info("cleanup_orphan_documents: scanned=%d removed=%d", scan.scanned, removed)
-    return _cleanup_result(scan.scanned, removed, False, scan.paths)
+    result = _cleanup_result(scan.scanned, removed, False, scan.paths)
+    if failed:
+        result.update(status="partial" if removed else "failed", reason="delete_failed")
+    return result
 
 
 async def _cleanup_orphan_documents_async(dry_run: bool) -> dict:
@@ -535,7 +542,7 @@ def cleanup_orphan_documents(self, dry_run: bool = False) -> Metadata:
 
     Returns:
         Dict with cleanup statistics:
-            - status: 'success' | 'skipped' | 'failed'
+            - status: 'success' | 'partial' | 'skipped' | 'failed'
             - scanned: Number of documents inspected
             - removed: Number of documents deleted
             - dry_run: Whether this was a preview run
