@@ -5,6 +5,8 @@
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from agents.knowledge_extraction_agent import KnowledgeExtractionAgent
 from models.atomic_fact import AtomicFact, FactType, TemporalType
 from tests.fixtures.mocks import MockLLMService
@@ -159,3 +161,31 @@ class TestAtomicFactsExtraction:
         assert old.is_contradictory_to(new)
         assert old.should_invalidate(new)
         assert not old.is_contradictory_to(_manual_fact("Python", "3", now))
+
+
+_NOTHING_KEPT = ("_convert_raw_facts", ([], 0))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "broken_step,answer,test_name",
+    [
+        (*_NOTHING_KEPT, "test_basic_fact_extraction"),
+        (*_NOTHING_KEPT, "test_temporal_classification"),
+        (*_NOTHING_KEPT, "test_fact_type_classification"),
+        (*_NOTHING_KEPT, "test_entity_extraction"),
+        (*_NOTHING_KEPT, "test_confidence_scoring"),
+        (*_NOTHING_KEPT, "test_chunk_based_extraction"),
+        (*_NOTHING_KEPT, "test_fact_filtering"),
+        ("_classify_temporal_type", TemporalType.STATIC, "test_temporal_classification"),
+        ("_extract_entities", [], "test_entity_extraction"),
+    ],
+)
+async def test_a_broken_extraction_turns_the_test_red(monkeypatch, broken_step, answer, test_name) -> None:
+    """The mutation proof of #15043: each test above notices when the step it names stops working."""
+    monkeypatch.setattr(KnowledgeExtractionAgent, broken_step, lambda self, *args, **kwargs: answer)
+    suite = TestAtomicFactsExtraction()
+    suite.setup_method()
+
+    with pytest.raises(AssertionError):
+        await getattr(suite, test_name)()

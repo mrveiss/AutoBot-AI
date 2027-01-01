@@ -338,3 +338,16 @@ def test_the_parse_caches_are_bounded_and_the_scan_summary_holds_no_tree() -> No
     summary = _scan_module(_test_modules()[0])
     assert not any(isinstance(item, ast.AST) for item in summary)
     assert all(isinstance(site, str) for part in summary[2:] for site in part)
+
+
+def test_a_constructor_put_back_into_a_converted_class_is_found() -> None:
+    """#14978: with ``__init__`` in place of ``setup_method`` every test of that class is reported again."""
+    module = _REPO_ROOT / "autobot-backend/agents/atomic_facts_extraction_test.py"
+    source = module.read_text(encoding="utf-8")
+    assert source.count("def setup_method(self):") == 1
+    assert not uncollected_test_methods(source, module)
+
+    found = uncollected_test_methods(source.replace("def setup_method(self):", "def __init__(self):"), module)
+
+    assert {name for name, _, _ in found} == {"TestAtomicFactsExtraction"}
+    assert len(found) == 8
