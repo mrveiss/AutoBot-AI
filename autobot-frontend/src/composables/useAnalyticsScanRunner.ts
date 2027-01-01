@@ -22,6 +22,7 @@
 
 import { ref, computed, getCurrentScope, onScopeDispose, type Ref, type ComputedRef } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
+import type { ApiResourceOutcome } from '@/composables/useApiResource'
 
 const logger = createLogger('useAnalyticsScanRunner')
 
@@ -32,6 +33,11 @@ export interface ScanDefinition {
   label: string
   run: () => Promise<void>
   skip?: () => boolean
+}
+
+/** What the runner takes: a scan may also resolve how its load ended, and is then failed or skipped by it. */
+export type RunnableScan = Omit<ScanDefinition, 'run'> & {
+  run: () => Promise<ApiResourceOutcome | void>
 }
 
 export interface ScanResult {
@@ -52,14 +58,31 @@ export interface ScanRunnerReturn {
   skippedCount: ComputedRef<number>
   totalCount: ComputedRef<number>
   progress: ComputedRef<number>
-  runAll: (scans: ScanDefinition[]) => Promise<void>
+  runAll: (scans: RunnableScan[]) => Promise<void>
   reset: () => void
   cancel: () => void
 }
 
+/** Record how a started scan ended; a load that was aborted did not complete (#23180). */
+function settleScan(entry: ScanResult, start: number, outcome: ApiResourceOutcome | void): void {
+  const elapsed = Math.round(performance.now() - start)
+  entry.durationMs = elapsed
+  if (!outcome || outcome.ok) {
+    entry.status = 'completed'
+    logger.info(`[${entry.id}] completed in ${elapsed}ms`)
+  } else if (outcome.aborted) {
+    entry.status = 'skipped'
+    logger.info(`[${entry.id}] aborted after ${elapsed}ms`)
+  } else {
+    entry.status = 'failed'
+    entry.error = outcome.error.message
+    logger.error(`[${entry.id}] failed after ${elapsed}ms: ${entry.error}`)
+  }
+}
+
 /** Execute a single scan, updating the result entry in-place. */
 async function executeScan(
-  scan: ScanDefinition,
+  scan: RunnableScan,
   results: Ref<ScanResult[]>,
   currentScanId: Ref<string | null>,
   index: number,
@@ -79,18 +102,10 @@ async function executeScan(
   logger.info(`[${scan.id}] started: ${scan.label}`)
 
   try {
-    await scan.run()
-    const elapsed = Math.round(performance.now() - start)
-    entry.status = 'completed'
-    entry.durationMs = elapsed
-    logger.info(`[${scan.id}] completed in ${elapsed}ms`)
+    settleScan(entry, start, await scan.run())
   } catch (e: unknown) {
-    const elapsed = Math.round(performance.now() - start)
-    const msg = e instanceof Error ? e.message : String(e)
-    entry.status = 'failed'
-    entry.error = msg
-    entry.durationMs = elapsed
-    logger.error(`[${scan.id}] failed after ${elapsed}ms: ${msg}`)
+    const error = e instanceof Error ? e : new Error(String(e))
+    settleScan(entry, start, { ok: false, aborted: false, error })
   }
 }
 
@@ -127,7 +142,7 @@ export function useAnalyticsScanRunner(): ScanRunnerReturn {
    *
    * @param scans  Array of scan definitions to execute in order.
    */
-  const runAll = async (scans: ScanDefinition[]): Promise<void> => {
+  const runAll = async (scans: RunnableScan[]): Promise<void> => {
     if (disposed) {
       logger.info('runAll refused: the owning scope is disposed')
       return
