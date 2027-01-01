@@ -8,6 +8,7 @@ Unit tests for MetaAgent (issue #3224).
 
 from __future__ import annotations
 
+import asyncio
 import textwrap
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -52,8 +53,8 @@ def test_metapatch_has_changes_false_whitespace() -> None:
 def test_metapatch_to_dict_keys() -> None:
     patch = MetaPatch(
         patch_id="abc",
-        target_path="/tmp/foo.py",
-        generation=3,  # nosec B108  # test/controlled code uses tmpdir intentionally
+        target_path="/tmp/foo.py",  # nosec B108  # test/controlled code uses tmpdir intentionally
+        generation=3,
     )
     d = patch.to_dict()
     assert d["patch_id"] == "abc"
@@ -259,7 +260,7 @@ async def test_generate_patch_no_llm_raises(tmp_path) -> None:
     agent = MetaAgent()  # no llm_service
 
     target = tmp_path / "module.py"
-    target.write_text("x = 1\n", encoding="utf-8")
+    await asyncio.to_thread(target.write_text, "x = 1\n", encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="no LLM service"):
         await agent.generate_patch(

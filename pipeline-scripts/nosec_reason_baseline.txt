@@ -45,8 +45,6 @@ autobot-backend/control_panel_test.py: response = requests.get(f"{base_url}/take
 autobot-backend/conversation_file_quota.py: "INSERT INTO conversation_files (file_id, session_id, original_filename, stored_filename, "  # nosec B608
 autobot-backend/conversation_file_quota.py: "SELECT COALESCE(SUM(CASE WHEN is_deleted = 0 THEN file_size END), 0), "  # nosec B608
 autobot-backend/conversation_file_quota.py: "UPDATE conversation_files SET file_size = ?, file_hash = ? WHERE file_id = ? AND "  # nosec B608
-autobot-backend/database/migrations/001_create_conversation_files.py: cursor.execute(stmt)  # nosec B608
-autobot-backend/database/migrations/001_create_conversation_files.py: cursor.execute(stmt)  # nosec B608
 autobot-backend/desktop_streaming_session_urls_test.py: ("0.0.0.0", "viewer.example"),  # nosec B104
 autobot-backend/desktop_streaming_session_urls_test.py: assert not any(str(a).startswith("0.0.0.0") for a in args)  # nosec B104
 autobot-backend/desktop_streaming_session_urls_test.py: monkeypatch.setattr(config.misc, "novnc_bind_host", "0.0.0.0")  # nosec B104

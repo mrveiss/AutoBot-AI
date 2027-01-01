@@ -458,11 +458,10 @@ class ConversationFilesMigration:
                 for view in views:
                     # Identifier can't be a bind param; quote it (SQLite rules)
                     # so any metacharacter is treated as a name, not SQL. (#12284)
-                    # The identifier is safely quoted, so B608 does not apply here.
-                    # Prose after "nosec" is parsed by bandit as further test ids
-                    # and warns on every word, so the id stands alone. (#13162)
+                    # No suppression: bandit's B608 matches SELECT, DELETE, INSERT and
+                    # UPDATE text only, so it never reports a DROP. (#13554)
                     stmt = f"DROP VIEW IF EXISTS {_quote_sqlite_identifier(view)}"
-                    cursor.execute(stmt)  # nosec B608
+                    cursor.execute(stmt)
                     logger.info(f"Dropped view: {view}")
 
                 # Drop tables (in reverse dependency order)
@@ -478,9 +477,8 @@ class ConversationFilesMigration:
                 for table in tables_to_drop:
                     # Names come from the hardcoded allowlist above; quote them
                     # (SQLite rules) as defence-in-depth against injection. (#12284)
-                    # Bare B608 for the same reason as the view drop above. (#13162)
                     stmt = f"DROP TABLE IF EXISTS {_quote_sqlite_identifier(table)}"
-                    cursor.execute(stmt)  # nosec B608
+                    cursor.execute(stmt)
                     logger.info(f"Dropped table: {table}")
 
                 self.connection.commit()

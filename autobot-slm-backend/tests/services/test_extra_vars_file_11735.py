@@ -73,7 +73,7 @@ def _load_playbook_executor():
 
 def test_written_file_is_0600_and_round_trips(tmp_path):
     ib = _load_inventory_builder()
-    vars_in = {"tts_hf_token": "hf_dummy_value", "plain": "x"}  # nosec B106  # test fixture, not a credential
+    vars_in = {"tts_hf_token": "hf_dummy_value", "plain": "x"}  # nosec B105  # test fixture, not a credential
     path = ib.write_temp_extra_vars(vars_in, uid_tmp_dir=str(tmp_path))
     try:
         mode = stat.S_IMODE(path.stat().st_mode)

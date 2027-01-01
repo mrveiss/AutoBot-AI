@@ -26,8 +26,8 @@ logger = get_logger(__name__)
 
 
 # #13846: ``SecretRequirement`` used to be declared here — six members copied
-# verbatim from ``SecretType``, down to the identical ``# nosec B105`` and
-# ``# nosemgrep`` comments, plus ``ANY``. It had no ``OAUTH_REFRESH_TOKEN``, so
+# verbatim from ``SecretType``, down to the identical B105 suppression and
+# ``nosemgrep`` comments, plus ``ANY``. It had no ``OAUTH_REFRESH_TOKEN``, so
 # an agent that authenticates by OAuth could only be described as ``ANY``: the
 # blanket "every available secret" grant standing in for the most specific
 # requirement there is. The requirement vocabulary is now the canonical

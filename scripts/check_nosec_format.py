@@ -61,6 +61,27 @@ The fix keeps both halves where they cannot drift apart::
 A comment already on its own line is not reflowed, and the bare annotation is
 short enough that it no longer pushes the statement past the line limit.
 
+A suppression sits where bandit looks (#13554)
+-----------------------------------------------
+
+Punctuation is only one way to strand an annotation. A comprehension's ``for``
+clause carries an expression and still holds nothing the named test reports on.
+So the source is parsed, and each annotation must lie within the lines bandit
+1.9.4 (the pinned pre-commit version) honours for a node its tests run on:
+
+* ``core/manager.py`` reads the comment token and remembers it by line number;
+* ``core/tester.py`` skips a finding when an annotation sits on the reported line
+  or on any line of the visited node (``core/utils.linerange``);
+* for a string test that node is the string's **parent** (``node_visitor.visit_Str``),
+  and a docstring is not visited;
+* each test runs on fixed node types (``@test.checks``, the two blacklists).
+
+This judges placement, not liveness. It does not decide whether the node under the
+annotation is one the test would flag (except B108's path prefixes), so an
+annotation on the wrong call of the right kind passes. Nor does it see that bandit
+reads only the first annotation inside one node's range, or that ``.bandit`` skips
+some tests and excludes test files.
+
 A suppression states its reason (#15334)
 ----------------------------------------
 
@@ -78,12 +99,14 @@ tell whether a comment line above really speaks about the suppression.
 
 Exit code:
   0 — every annotation is well-formed and gives a reason, or is listed as an old one without
-  1 — at least one carries prose where IDs belong, sits on a closing bracket, gives no reason, or an entry is stale
+  1 — at least one carries prose where IDs belong, sits on a closing bracket or where bandit cannot honour it,
+      gives no reason, sits in a file that does not parse, or an entry is stale
   2 — git could not enumerate the tracked files; nothing was checked (#14896)
 """
 
 from __future__ import annotations
 
+import ast
 import io
 import logging
 import re
@@ -125,6 +148,44 @@ _ORPHANED_HINT = (
     "annotation sits on closing punctuation, not on the flagged expression. Put the prose on its own "
     "line above the statement and a bare '# nosec <IDS>' on the line bandit reports."
 )
+
+_UNREACHED_HINT = (
+    "annotation suppresses nothing: no node its tests run on covers this line. Move it to a line of the "
+    "expression bandit reports (for a string test, the string or the expression that holds it)."
+)
+_UNPARSED_HINT = "the file does not parse, so where its suppressions reach cannot be checked"
+_KNOWN_GONE_HINT = "no longer found. Delete this entry from _KNOWN_UNREACHED in scripts/check_nosec_format.py."
+
+# Three annotations that suppress nothing, in files other open branches were changing when the check landed
+# (#13554). Fix each line and delete its entry; the list only shrinks, and an entry that matches nothing fails.
+_KNOWN_UNREACHED = (
+    "autobot-backend/api/analytics_evolution.py: def _create_demo_data_point("
+    "current: datetime, start: datetime, base_score: float) -> dict:  # nosec B311",
+    "autobot-backend/api/codebase_analytics/analyzers.py: "
+    "# nosec B108  # These are string patterns for detection, not actual temp directory usage",
+    "autobot_shared/network_constants.py: "
+    "# nosec B104  # These contain intentional bind-all-interfaces for loopback checking",
+)
+
+# bandit 1.9.4's own comment pattern (core/manager.py NOSEC_COMMENT).
+_NOSEC_COMMENT = re.compile(r"#\s*nosec:?\s*(?P<tests>[^#]+)?#?")
+_TEST_ID = re.compile(r"\bB\d{3}\b")
+_TMP_PREFIXES = ("/tmp", "/var/tmp", "/dev/shm")  # nosec B108  # B108's own default list, matched against sources
+_CALL_NODES = (ast.Call, ast.Import, ast.ImportFrom, ast.Assert, ast.ExceptHandler)
+# The node kinds each test runs on; an ID not named here is a call test. "TmpStr" is a string B108 would report.
+_KINDS_BY_ID = {
+    "B101": {"Assert"},
+    "B104": {"Str"},
+    "B105": {"Str"},
+    "B107": {"FunctionDef"},
+    "B108": {"TmpStr"},
+    "B110": {"ExceptHandler"},
+    "B112": {"ExceptHandler"},
+    "B503": {"FunctionDef"},
+    "B608": {"Str"},
+}
+_ANY_KIND = {"Str", "FunctionDef", *(node.__name__ for node in _CALL_NODES)}
+_WHOLE_FILE_ID = "B613"  # trojan-source reads the file itself, so any line can carry it
 
 REASON_BASELINE = REPO_ROOT / "pipeline-scripts" / "nosec_reason_baseline.txt"
 _SUPPRESSION = re.compile(r"#\s*nosec\b")
@@ -178,6 +239,106 @@ def find_malformed() -> list[str]:
 def find_orphaned() -> list[str]:
     """Return one message per annotation stranded on closing punctuation."""
     return _scan(_is_orphaned, _ORPHANED_HINT)
+
+
+def _extent(node: ast.AST) -> tuple[int, int]:
+    """First and last line of *node*; one without a position (``comprehension``) spans its children."""
+    if hasattr(node, "lineno"):
+        return node.lineno, node.end_lineno
+    body = getattr(node, "body", [])
+    inner = [n for c in ast.iter_child_nodes(node) if c not in body for n in ast.walk(c) if hasattr(n, "lineno")]
+    return min((n.lineno for n in inner), default=0), max((n.end_lineno for n in inner), default=0)
+
+
+def _string_kinds(node: ast.AST, parent: ast.AST) -> tuple[str, ...]:
+    """The kinds a string constant is tested as; a docstring or a non-string is not tested."""
+    if isinstance(parent, ast.Expr) or not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+        return ()
+    return ("Str", "TmpStr") if node.value.startswith(_TMP_PREFIXES) else ("Str",)
+
+
+def _visited(tree: ast.AST) -> Iterator[tuple[str, tuple[int, int]]]:
+    """``(kind, lines)`` for every node a bandit test runs on, with the lines an annotation is honoured on."""
+    for parent in ast.walk(tree):
+        for node in ast.iter_child_nodes(parent):
+            for kind in _string_kinds(node, parent):
+                yield kind, _extent(parent)
+            if isinstance(node, _CALL_NODES):
+                yield type(node).__name__, _extent(node)
+            # B107 and B503 report on defaults only, so a function without one cannot be suppressed.
+            if type(node) is ast.FunctionDef and (node.args.defaults or any(node.args.kw_defaults)):
+                yield "FunctionDef", _extent(node)
+
+
+def _wanted_kinds(tests: str) -> set[str] | None:
+    """The node kinds the annotation's tests run on; ``None`` when any line will do."""
+    ids = _TEST_ID.findall(tests)
+    if _WHOLE_FILE_ID in ids:
+        return None
+    if not ids:
+        return _ANY_KIND  # a bare annotation, or test names: every test is suppressed
+    wanted: set[str] = set()
+    for test_id in ids:
+        wanted |= _KINDS_BY_ID.get(test_id, {"Call"})
+        if test_id.startswith("B4"):  # the import blacklist runs on imports as well as calls
+            wanted |= {"Import", "ImportFrom"}
+    return wanted
+
+
+def _annotations(source: str) -> Iterator[tuple[int, set[str]]]:
+    """``(line, wanted kinds)`` for each suppression comment that only some lines can carry."""
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        match = _NOSEC_COMMENT.search(token.string) if token.type == tokenize.COMMENT else None
+        wanted = _wanted_kinds(match.group("tests") or "") if match else None
+        if wanted:
+            yield token.start[0], wanted
+
+
+def unreached_suppressions(source: str) -> list[int]:
+    """Line numbers of *source*'s suppressions that no node bandit tests can be reached from.
+
+    Raises ``SyntaxError`` or ``tokenize.TokenError`` for a source that does not parse.
+    """
+    visited = list(_visited(ast.parse(source)))
+    return [
+        line
+        for line, wanted in _annotations(source)
+        if not any(kind in wanted and first <= line <= last for kind, (first, last) in visited)
+    ]
+
+
+def _unreached_in(path: Path) -> list[tuple[str, str]]:
+    """``(list entry, message)`` for each annotation in *path* that bandit cannot honour."""
+    name = path.relative_to(REPO_ROOT).as_posix()
+    try:
+        source = path.read_text(encoding="utf-8")
+        if "nosec" not in source:
+            return []  # parsing is the slow part, and there is nothing to place
+        lines = source.splitlines()
+        return [
+            (f"{name}: {lines[line - 1].strip()}", f"{name}:{line}: {_UNREACHED_HINT}")
+            for line in unreached_suppressions(source)
+        ]
+    except (SyntaxError, tokenize.TokenError, UnicodeDecodeError) as exc:
+        return [(name, f"{name}: {_UNPARSED_HINT}: {exc}")]
+
+
+def beyond_known(found: list[tuple[str, str]], known: Counter[str]) -> list[str]:
+    """The messages of *found* that *known* does not cover, and one per entry of *known* that covers nothing."""
+    left = Counter(known)
+    problems = []
+    for entry, message in found:
+        if left[entry]:
+            left[entry] -= 1
+        else:
+            problems.append(message)
+    return problems + [f"{entry}\n    {_KNOWN_GONE_HINT}" for entry in sorted(left.elements())]
+
+
+def find_unreached() -> list[str]:
+    """Return one message per annotation bandit cannot honour where it stands."""
+    found = [pair for path in _tracked_python_files() if path.is_file() for pair in _unreached_in(path)]
+    return beyond_known(found, Counter(_KNOWN_UNREACHED))
 
 
 def _is_reason(comment: str) -> bool:
@@ -247,7 +408,7 @@ def find_without_reason() -> list[str]:
 
 def main() -> int:
     try:
-        problems = find_malformed() + find_orphaned() + find_without_reason()
+        problems = find_malformed() + find_orphaned() + find_unreached() + find_without_reason()
     except (EmptyEnumeration, GitEnumerationFailed) as exc:
         # git failing used to read as "no files" and pass (#14896).
         configure_logging(logger)
@@ -258,7 +419,7 @@ def main() -> int:
     if len(problems) > _MAX_REPORTED:
         print(f"... and {len(problems) - _MAX_REPORTED} more")
     if problems:
-        print(f"\n{len(problems)} problem(s) with '# nosec' annotations (#13521, #13528, #15334)")
+        print(f"\n{len(problems)} problem(s) with '# nosec' annotations (#13521, #13528, #13554, #15334)")
         return 1
     return 0
 
