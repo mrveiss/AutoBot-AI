@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """No playbook, role or script logs in to the SLM as a person (#20248).
 
-Playbooks authenticate with a service token: ``_shared/tasks/slm_api_auth.yml``. A login with a
-user name and password is a line that names the login route. Every file that holds one is listed
-in :data:`_KNOWN` with how many it holds and why, so a new one fails, in a new file or an old one.
+Playbooks authenticate with a service token: ``_shared/tasks/slm_api_auth.yml``. The guard sees one
+thing only: a line holding the literal ``auth/login``. A login whose route is built from variables,
+or that goes to another login route, passes unseen. Every file that holds such a line is listed in
+:data:`_KNOWN` with how many it holds and why, so a new one fails, in a new file or an old one.
 
 Swept: the ansible tree, ``scripts/``, ``autobot-infrastructure/``, the SLM's own scripts and
 ``install.sh``; ``.yml``, ``.yaml``, ``.j2``, ``.sh`` and ``.py``, test files excluded. Comment
@@ -27,11 +28,10 @@ _LOGIN_ROUTE = re.compile(r"auth/login\b")
 
 #: file -> (lines naming the login route, why each may stay)
 _KNOWN = {
-    _SHARED: (1, "the transition login, refused after its end date; remove with the date"),
+    _SHARED: (1, "the login for an SLM from before service tokens; goes when no supported version is one"),
     "install.sh": (1, "first install: registers the node with the admin password it has just set"),
     "scripts/ci/clean_install_check.sh": (1, "proves the administrator's own login works"),
     "autobot-infrastructure/shared/scripts/post_install_self_check.py": (1, "proves the login works after install"),
-    "autobot-slm-backend/ansible/playbooks/sync-user-backend.yml": (1, "prints a hint for the main app's login"),
 }
 
 

@@ -66,3 +66,33 @@ def write_private_file(path: Path, content: str) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+#: The file in the SLM's data directory that holds the keys the SLM generated for itself (#1726).
+SLM_KEYS_FILE = ".slm_keys"
+
+
+def read_persisted_keys(path: Path) -> dict:
+    """``NAME=value`` pairs of the SLM's persisted-keys file; ``{}`` only when the file is MISSING.
+
+    Only reads: it creates nothing. A file that exists but cannot be read or parsed raises
+    ``SecretFileError`` naming the path, never the contents: taking it for empty would let generated
+    keys replace it and destroy the persisted encryption key (#19368).
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        reason = getattr(exc, "strerror", None) or type(exc).__name__
+        raise SecretFileError(f"SLM keys file {path} exists but cannot be read: {reason}") from None
+    pairs: dict = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        if not sep:
+            raise SecretFileError(f"SLM keys file {path} is corrupt: a line is not NAME=value")
+        pairs[key.strip()] = value.strip()
+    return pairs

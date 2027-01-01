@@ -101,5 +101,5 @@
           - "✅ Backend service started"
           - "Backend health: {{ health_check.status | default('Unknown - check logs') }}"
           - ""
-          - "Test login:"
-          - "curl -k -X POST https://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }}/api/auth/login -H 'Content-Type: application/json' -d '{\"username\":\"admin\",\"password\":\"admin\"}'"
+          - "Test login: sign in at https://{{ hostvars[groups['frontend'][0]]['ansible_host'] | default('127.0.0.1') }} as the administrator."
+          - "Its first password is AUTOBOT_ADMIN_PASSWORD (else SLM_ADMIN_PASSWORD) in the SLM's secrets file, unless changed since."

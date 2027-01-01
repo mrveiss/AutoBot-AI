@@ -8,16 +8,20 @@
 here first, so on any other route the token meets the ordinary session check and is refused by it.
 The websocket endpoints do not ask, so they refuse it too. Adding a route is a change to this table.
 
-Every accepted request writes one audit row naming the service. A request that cannot be recorded
-does not proceed, as for API keys (#16294).
+A presented token writes one audit row naming the service and the client's address, before any
+permission gate has run, so it is not yet a success. The response's status is added to that row when
+it is known (``middleware/playbook_audit_result.py``). A genuine token presented on a route outside
+the table is recorded too. A request that cannot be recorded does not proceed, as for API keys (#16294).
 """
 
 import re
 from typing import Any
 
 from fastapi import HTTPException, status
+from sqlalchemy import update
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.slm_playbook_token import SERVICE_NAME, SUBJECT, verified_claims
 
@@ -46,27 +50,54 @@ def route_accepts(method: str, path: str) -> bool:
     return any(method == allowed and pattern.fullmatch(path) for allowed, pattern in _PATTERNS)
 
 
-async def _audit(request: Any, claims: dict) -> None:
+async def _audit(request: Any, claims: dict, action: str, description: str) -> str:
+    """Write one row for a presented token, not marked a success; return its ``log_id``."""
     from api.security import create_audit_log  # noqa: PLC0415 -- api imports services.auth
+    from config import settings  # noqa: PLC0415
     from services.database import db_service  # noqa: PLC0415
 
     try:
         async with db_service.session() as db:
-            await create_audit_log(
+            row = await create_audit_log(
                 db,
                 category="authorization",
-                action="playbook_token_request",
+                action=action,
                 username=SUBJECT,
+                ip_address=get_client_ip(request, trusted_proxies=settings.trusted_proxies),
                 resource_type="service",
                 resource_id=SERVICE_NAME,
-                description="Request by the SLM's playbooks (a service, not a person)",
+                description=description,
                 request_method=request.method,
                 request_path=request.scope["path"],
+                success=False,
                 extra_data={"auth_method": "playbook_token", "jti": claims.get("jti")},
             )
+            return row.log_id
     except Exception as exc:
         logger.error("playbook token: audit write failed (%s)", describe_failure(exc))
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, AUDIT_UNAVAILABLE_DETAIL) from exc
+
+
+async def record_result(log_id: str, response_status: int) -> None:
+    """Add the response's status to the row of an accepted token; the row stays as it was if this fails."""
+    from models.database import SlmNodeAuditLog  # noqa: PLC0415
+    from services.database import db_service  # noqa: PLC0415
+
+    outcome = {"response_status": response_status, "success": response_status < status.HTTP_400_BAD_REQUEST}
+    try:
+        async with db_service.session() as db:
+            await db.execute(update(SlmNodeAuditLog).where(SlmNodeAuditLog.log_id == log_id).values(**outcome))
+    except Exception as exc:
+        logger.error("playbook token: audit result not recorded (%s)", describe_failure(exc))
+
+
+async def _refused(request: Any, claims: dict) -> None:
+    """A genuine token on a route outside the table: say so, once per request."""
+    logger.warning("playbook token refused: %s is not a playbook route", request.scope.get("path"))
+    if getattr(request.state, "playbook_refused", None):
+        return
+    request.state.playbook_refused = True
+    await _audit(request, claims, "playbook_token_refused_off_allow_list", "Not a playbook route: token not accepted")
 
 
 async def playbook_principal(request: Any, token: str, slm_secret: str) -> dict | None:
@@ -81,11 +112,13 @@ async def playbook_principal(request: Any, token: str, slm_secret: str) -> dict 
     if claims is None:
         return None
     if not route_accepts(request.method, request.scope.get("path", "")):
-        logger.warning("playbook token refused: %s is not a playbook route", request.scope.get("path"))
+        await _refused(request, claims)
         return None
     known = getattr(request.state, "playbook_principal", None)
     if known is None:
-        await _audit(request, claims)
+        request.state.playbook_audit_id = await _audit(
+            request, claims, "playbook_token_presented", "Service token of the SLM's playbooks (not a person)"
+        )
         known = {"sub": SUBJECT, "username": SUBJECT, "service": True, "admin": False, "role": "operator"}
         request.state.playbook_principal = known
     return known

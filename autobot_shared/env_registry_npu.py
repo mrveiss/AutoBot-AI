@@ -122,6 +122,14 @@ _register(
     "slm",
 )
 _register(
+    "SLM_DATA_DIR",
+    str,
+    "",
+    "The SLM's data directory, which holds the keys it generated for itself. Empty means ``data`` beside the "
+    "SLM's code; the playbook-token command reads the same setting (#20248).",
+    "slm",
+)
+_register(
     "SLM_PLAYBOOK_TOKEN_TTL_SECONDS",
     int,
     300,

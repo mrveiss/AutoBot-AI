@@ -24,7 +24,12 @@ from pydantic_settings import BaseSettings, NoDecode
 from autobot_shared import postgres_identity as pg
 from autobot_shared.env_utils import env_flag
 from autobot_shared.fleet_constants import DEFAULT_HEARTBEAT_INTERVAL
-from autobot_shared.secret_file import SecretFileError, read_secret_file, write_private_file
+from autobot_shared.secret_file import (
+    SLM_KEYS_FILE,
+    read_persisted_keys,
+    read_secret_file,
+    write_private_file,
+)
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.service_registry_core import DeploymentMode, resolve_deployment_mode
 from autobot_shared.ssot_config import config as _ssot_config
@@ -37,7 +42,6 @@ _BOOL_WORDS = frozenset({"1", "0", "true", "false", "yes", "no", "on", "off", "t
 
 # Filename for the auto-generated persistent keys file inside data_dir.
 # Issue #1726 — keeps keys stable across restarts when env vars are absent.
-_SLM_KEYS_FILE = ".slm_keys"
 _PERSISTED_KEY_NAMES = ("SLM_SECRET_KEY", "SLM_ENCRYPTION_KEY")
 
 # Candidate env files, most general first. /etc/autobot/db-credentials.env is
@@ -366,33 +370,11 @@ class Settings(RedactedReprMixin, BaseSettings):
         Issue #1726 — keys are stored in the SLM data directory so they
         survive service restarts and code deployments.
         """
-        return self.data_dir / _SLM_KEYS_FILE
+        return self.data_dir / SLM_KEYS_FILE
 
     def _load_persisted_keys(self) -> dict:
-        """Read key=value pairs from the persisted-keys file; ``{}`` only when the file is MISSING.
-
-        An existing file that cannot be read or parsed raises ``SecretFileError`` naming the path, never the
-        contents: resolving generated keys would otherwise replace it and destroy the persisted encryption key
-        (#19368). Issue #1726.
-        """
-        path = self._keys_file_path()
-        try:
-            text = path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return {}
-        except (OSError, UnicodeDecodeError) as exc:
-            reason = getattr(exc, "strerror", None) or type(exc).__name__
-            raise SecretFileError(f"SLM keys file {path} exists but cannot be read: {reason}") from None
-        pairs: dict = {}
-        for raw_line in text.splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#"):
-                continue
-            key, sep, value = line.partition("=")
-            if not sep:
-                raise SecretFileError(f"SLM keys file {path} is corrupt: a line is not NAME=value")
-            pairs[key.strip()] = value.strip()
-        return pairs
+        """The persisted keys file's pairs; the one reader the playbook-token command also uses (#1726, #20248)."""
+        return read_persisted_keys(self._keys_file_path())
 
     def _write_persisted_keys(self, keys: dict) -> None:
         """Write the keys this process GENERATED to the persisted-keys file (mode 0600).

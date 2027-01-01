@@ -12,22 +12,25 @@ import re
 import secrets
 import sys
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import fastapi
-import jinja2
 import pytest
 import yaml
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _real_auth_import import load_real_auth  # noqa: E402
+from repo_tests._ansible_tasks import eval_when, load_tasks, named, when_of  # noqa: E402
 
 from autobot_shared import slm_playbook_token as tokens  # noqa: E402
+from middleware.playbook_audit_result import PlaybookAuditResultMiddleware  # noqa: E402
 
 _SECRET = secrets.token_hex(32)
 _auth = load_real_auth(_SECRET)
 _ACCESS = _auth.playbook_principal.__globals__
+_REAL_AUDIT = _ACCESS["_audit"]
 _ROUTES = _ACCESS["PLAYBOOK_ROUTES"]
 _ANSIBLE = Path(__file__).resolve().parents[2] / "ansible"
 
@@ -91,14 +94,57 @@ def test_a_playbook_route_accepts_the_token_and_records_it_once(method, path, au
 def test_every_other_route_refuses_it(method, path, audit) -> None:
     response = _client().request(method, path, headers=_bearer(tokens.mint_token(_SECRET)))
     assert response.status_code == 401, response.text
-    assert audit.await_count == 0
 
 
-def test_expired_and_tampered_tokens_are_refused(monkeypatch) -> None:
+def test_expired_and_tampered_tokens_are_refused() -> None:
     good = tokens.mint_token(_SECRET)
-    monkeypatch.setattr(tokens, "token_ttl_seconds", lambda: -60)
-    for bad in (tokens.mint_token(_SECRET), good[:-4] + "AAAA", tokens.mint_token(secrets.token_hex(32))):
+    for bad in (
+        tokens.mint_token(_SECRET, ttl_seconds=-60),
+        good[:-4] + "AAAA",
+        tokens.mint_token(secrets.token_hex(32)),
+    ):
         assert _client().post("/api/nodes", headers=_bearer(bad)).status_code == 401
+
+
+def test_a_genuine_token_on_another_route_is_refused_and_recorded_once(audit) -> None:
+    response = _client().get("/api/secrets", headers=_bearer(tokens.mint_token(_SECRET)))
+    assert response.status_code == 401
+    assert audit.await_count == 1
+    assert audit.await_args.args[2] == "playbook_token_refused_off_allow_list"
+
+
+def test_the_row_carries_the_address_and_is_not_a_success() -> None:
+    written = AsyncMock(return_value=SimpleNamespace(log_id="row1"))
+    modules = {
+        "api.security": SimpleNamespace(create_audit_log=written),
+        "config": SimpleNamespace(settings=SimpleNamespace(trusted_proxies=[])),
+        "services.database": SimpleNamespace(db_service=SimpleNamespace(session=MagicMock())),
+    }
+    request = MagicMock(method="POST", scope={"path": "/api/nodes"}, headers={}, client=SimpleNamespace(host="peer"))
+    with patch.dict(sys.modules, modules):
+        assert asyncio.run(_REAL_AUDIT(request, {"jti": "j"}, "playbook_token_presented", "d")) == "row1"
+    assert written.await_args.kwargs["ip_address"] == "peer"
+    assert written.await_args.kwargs["success"] is False
+
+
+@pytest.mark.parametrize(("answer", "success"), ((200, True), (403, False), (500, False)))
+def test_the_answer_is_added_to_the_row(answer, success) -> None:
+    app = fastapi.FastAPI()
+    app.add_middleware(PlaybookAuditResultMiddleware)
+
+    @app.get("/x")
+    def handler(request: fastapi.Request) -> fastapi.Response:
+        request.state.playbook_audit_id = "row1"
+        return fastapi.Response(status_code=answer)
+
+    session = MagicMock()
+    session.__aenter__.return_value.execute = AsyncMock()
+    database = SimpleNamespace(db_service=SimpleNamespace(session=MagicMock(return_value=session)))
+    with patch.dict(sys.modules, {"services.database": database, "models.database": MagicMock()}):
+        with patch.dict(_ACCESS, {"update": MagicMock()}):
+            TestClient(app).get("/x")
+            values = _ACCESS["update"].return_value.where.return_value.values
+    assert values.call_args.kwargs == {"response_status": answer, "success": success}
 
 
 def test_the_session_decoder_the_websockets_use_refuses_it() -> None:
@@ -110,10 +156,9 @@ def test_a_request_that_cannot_be_recorded_does_not_proceed(audit) -> None:
     assert _client().post("/api/nodes", headers=_bearer(tokens.mint_token(_SECRET))).status_code == 503
 
 
-def test_neither_the_token_nor_the_secret_is_logged(caplog, monkeypatch) -> None:
+def test_neither_the_token_nor_the_secret_is_logged(caplog) -> None:
     good = tokens.mint_token(_SECRET)
-    monkeypatch.setattr(tokens, "token_ttl_seconds", lambda: -60)
-    expired = tokens.mint_token(_SECRET)
+    expired = tokens.mint_token(_SECRET, ttl_seconds=-60)
     with caplog.at_level(logging.DEBUG):
         _client().post("/api/nodes", headers=_bearer(good))
         _client().get("/api/secrets", headers=_bearer(good))
@@ -155,16 +200,18 @@ def test_every_request_a_playbook_sends_the_token_on_is_in_the_grant() -> None:
             assert _ACCESS["route_accepts"](method, served), f"{name}: {method} {served} is not a playbook route"
 
 
-def _login_runs(today: str, token: str) -> bool:
-    """Whether the shared task file's password login runs on *today* with *token* already held."""
-    tasks = yaml.safe_load((_ANSIBLE / "_shared" / "tasks" / "slm_api_auth.yml").read_text(encoding="utf-8"))
-    login = next(t for t in tasks if "Log in with the admin password" in t["name"])
-    env = jinja2.Environment(autoescape=False)  # noqa: S701 - a condition, not markup
-    env.filters["strftime"] = lambda _format: today
-    return all(env.compile_expression(expr)(slm_api_token=token) for expr in login["when"])
+def _login_runs(probe: dict) -> bool:
+    """Whether the shared task file's password login runs after *probe*, the answer to the token check."""
+    tasks = load_tasks(_ANSIBLE / "_shared" / "tasks" / "slm_api_auth.yml")
+    return eval_when(when_of(named(tasks, "Log in with the admin password")), _slm_api_probe=probe)
 
 
-def test_the_password_login_is_only_a_transition_with_an_end_date() -> None:
-    assert _login_runs("2027-01-02", token="")
-    assert not _login_runs("2027-01-02", token="accepted")
-    assert not _login_runs("2027-04-01", token="")
+def test_the_password_login_follows_only_the_old_processes_answer() -> None:
+    assert _login_runs({"status": 404})
+    for other in ({"status": 200}, {"status": 401}, {"status": 403}, {"status": 503}, {"status": -1}, {}):
+        assert not _login_runs(other), other
+
+
+def test_the_token_check_is_asked_even_when_no_token_was_made() -> None:
+    probe = named(load_tasks(_ANSIBLE / "_shared" / "tasks" / "slm_api_auth.yml"), "Ask whether the SLM accepts")
+    assert "when" not in probe

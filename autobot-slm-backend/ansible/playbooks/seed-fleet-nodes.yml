@@ -27,7 +27,7 @@
 #   cd autobot-slm-backend/ansible
 #   ansible-playbook -i inventory/slm-nodes.yml playbooks/seed-fleet-nodes.yml
 #
-# Override the transition login's credentials (only when the SLM does not accept the token):
+# Override the transition login's credentials (used only against an SLM from before service tokens):
 #   -e "slm_admin_user=myuser" -e "slm_admin_password=mypass"
 #
 # Override API URL:

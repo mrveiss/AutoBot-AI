@@ -28,8 +28,8 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 
 from autobot_shared.auth.jwt_core import decode_jwt_claims_unverified, decode_jwt_or_none, encode_jwt
 from autobot_shared.env_file import EnvFileUnreadable, parse_env_file
-from autobot_shared.env_utils import env_int_clamped, env_str
-from autobot_shared.secret_file import SecretFileError, read_secret_file
+from autobot_shared.env_utils import env_str, parse_int_or_default
+from autobot_shared.secret_file import SLM_KEYS_FILE, SecretFileError, read_persisted_keys, read_secret_file
 from autobot_shared.ssot_constants import TTL_1_MINUTE, TTL_5_MINUTES, TTL_10_MINUTES
 
 #: The ``token_type`` claim, which makes it purpose-bound for ``is_purpose_bound`` too.
@@ -41,19 +41,21 @@ SERVICE_NAME = "slm-playbook"
 _KEY_LABEL = b"autobot/slm-playbook-token/v1"
 
 
-def token_ttl_seconds() -> int:
-    """How long a token lives. A playbook mints one right before the requests that use it."""
-    return env_int_clamped("SLM_PLAYBOOK_TOKEN_TTL_SECONDS", TTL_5_MINUTES, TTL_1_MINUTE, TTL_10_MINUTES)
+def token_ttl_seconds(values: Mapping[str, str]) -> int:
+    """How long a token lives, by the SLM's settings in *values*, kept between one and ten minutes."""
+    name = "SLM_PLAYBOOK_TOKEN_TTL_SECONDS"
+    ttl = parse_int_or_default(name, values.get(name), TTL_5_MINUTES)
+    return min(max(ttl, TTL_1_MINUTE), TTL_10_MINUTES)
 
 
 def _signing_key(slm_secret: str) -> str:
     return hmac.new(slm_secret.encode("utf-8"), _KEY_LABEL, hashlib.sha256).hexdigest()
 
 
-def mint_token(slm_secret: str) -> str:
+def mint_token(slm_secret: str, ttl_seconds: int = TTL_5_MINUTES) -> str:
     """One new token signed for *slm_secret*, the SLM's signing secret."""
     claims = {"sub": SUBJECT, "service": SERVICE_NAME, "token_type": TOKEN_TYPE, "jti": secrets.token_urlsafe(16)}
-    return encode_jwt(claims, secret=_signing_key(slm_secret), expires_delta=timedelta(seconds=token_ttl_seconds()))
+    return encode_jwt(claims, secret=_signing_key(slm_secret), expires_delta=timedelta(seconds=ttl_seconds))
 
 
 def verified_claims(token: str, slm_secret: str) -> Optional[Dict[str, Any]]:
@@ -74,20 +76,33 @@ def verified_claims(token: str, slm_secret: str) -> Optional[Dict[str, Any]]:
     return claims
 
 
-def _secret_in(values: Mapping[str, str]) -> str:
-    """The signing secret as the SLM's own settings pick it: the secret FILE wins over the variable."""
+def load_slm_settings(secrets_file: Path) -> Dict[str, str]:
+    """What the SLM's unit gives it: the environment, with *secrets_file* on top."""
+    values = {
+        "SLM_JWT_SECRET_FILE": env_str("SLM_JWT_SECRET_FILE", ""),
+        "SLM_SECRET_KEY": env_str("SLM_SECRET_KEY", ""),
+        "SLM_DATA_DIR": env_str("SLM_DATA_DIR", ""),
+        "SLM_PLAYBOOK_TOKEN_TTL_SECONDS": env_str("SLM_PLAYBOOK_TOKEN_TTL_SECONDS", ""),
+    }
+    if os.access(secrets_file, os.R_OK):
+        values.update(parse_env_file(secrets_file))
+    return values
+
+
+def resolve_slm_secret(values: Mapping[str, str]) -> str:
+    """The signing secret in the SLM's own order: the secret FILE, the variable, the persisted key.
+
+    ``""`` when there is none. Nothing is ever generated here: only the SLM creates its key.
+    """
     path = (values.get("SLM_JWT_SECRET_FILE") or "").strip()
     if path:
         return read_secret_file("SLM_JWT_SECRET_FILE", path)
-    return (values.get("SLM_SECRET_KEY") or "").strip()
-
-
-def load_slm_secret(secrets_file: Path) -> str:
-    """The SLM's signing secret: what its unit loads from *secrets_file*, on top of the environment."""
-    values = {name: env_str(name, "") for name in ("SLM_JWT_SECRET_FILE", "SLM_SECRET_KEY")}
-    if os.access(secrets_file, os.R_OK):
-        values.update(parse_env_file(secrets_file))
-    return _secret_in(values)
+    configured = (values.get("SLM_SECRET_KEY") or "").strip()
+    if configured:
+        return configured
+    # the SLM's own default: ``data`` beside its config.py, which is installed beside this package
+    data_dir = values.get("SLM_DATA_DIR") or Path(__file__).parents[1] / "autobot-slm-backend" / "data"
+    return read_persisted_keys(Path(data_dir) / SLM_KEYS_FILE).get("SLM_SECRET_KEY", "")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -98,8 +113,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     token = None
     # shared loggers print to stdout, which the caller reads
     with contextlib.suppress(EnvFileUnreadable, SecretFileError), contextlib.redirect_stdout(sys.stderr):
-        slm_secret = load_slm_secret(args.secrets_file)
-        token = mint_token(slm_secret) if slm_secret else None
+        values = load_slm_settings(args.secrets_file)
+        slm_secret = resolve_slm_secret(values)
+        token = mint_token(slm_secret, token_ttl_seconds(values)) if slm_secret else None
     if token is None:
         sys.stderr.write("no SLM signing secret is readable here, so no playbook token was made (#20248)\n")
         return 1

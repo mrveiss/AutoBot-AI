@@ -7,18 +7,20 @@
 # service token from its own secrets file, and the token is accepted only on the routes playbooks
 # call (services/playbook_access.py). No person's user name or password is involved.
 #
-# Run as the SLM's service user or root: the secrets file is readable by nobody else.
+# It runs on the SLM host, as the SLM's service user or root (`sudo ansible-playbook`; `--become`
+# does not change who the token command runs as): the signing secret is readable by nobody else.
 #
 # Import it (import_tasks) right before the requests: the token lives minutes.
 # Caller sets `slm_api_auth_url` (the SLM's base URL, including /slm). Sets:
 #   slm_api_token        the bearer token, '' when none could be had
-#   slm_api_auth_status  HTTP status of the last answer, 0 when there was none
+#   slm_api_auth_status  HTTP status of the last answer, 0 or -1 when there was none
 #   slm_api_auth_msg     that request's error text
 #   slm_api_auth_shape   keys and module error fields of a failed answer (#18663), never its body
 #
-# TRANSITION (#20248), until `slm_password_login_until`: an SLM process still running the code from
-# before this file refuses the token (a code-only update restarts nothing). Only then does the run
-# log in with the admin password, and it says so.
+# TRANSITION (#20248): an SLM process still running the code from before this file has no token
+# check and answers it with 404 (a code-only update restarts nothing; so does the first update that
+# brings this file, before its restart). On that answer, and on no other, the run logs in with the
+# admin password and says so. Removed in a later release, once no supported version predates this.
 ---
 
 - name: "SLM auth | Start with no token"
@@ -52,7 +54,8 @@
     url: "{{ slm_api_auth_url }}/api/health/playbook-token"
     method: GET
     headers:
-      Authorization: "Bearer {{ _slm_api_mint.stdout_lines | last }}"
+      # With no token it is still asked: only its 404 says the process is from before the tokens.
+      Authorization: "Bearer {{ _slm_api_mint.stdout_lines | last if (_slm_api_mint.rc | default(1)) == 0 else 'none' }}"
     validate_certs: false
     status_code: [200, 401, 403, 404]
     timeout: 10
@@ -65,7 +68,6 @@
   delegate_to: localhost
   become: false
   no_log: true
-  when: (_slm_api_mint.rc | default(1)) == 0
 
 - name: "SLM auth | Use the accepted token"
   ansible.builtin.set_fact:
@@ -74,13 +76,18 @@
   no_log: true
   when: (_slm_api_probe.status | default(0)) == 200
 
+- name: "SLM auth | Keep the answer to the token"
+  ansible.builtin.set_fact:
+    slm_api_auth_status: "{{ _slm_api_probe.status | default(0) }}"
+    slm_api_auth_msg: "{{ _slm_api_probe.msg | default('') }}"
+  no_log: true
+  when: slm_api_token | length == 0
+
 - name: "SLM auth | Resolve the SLM admin password for the transition login (#19318)"
   ansible.builtin.import_tasks: read_slm_admin_password.yml
   vars:
     require_slm_admin_password: false
-  when:
-    - slm_api_token | length == 0
-    - "'%Y-%m-%d' | strftime < (slm_password_login_until | default('2027-04-01'))"
+  when: (_slm_api_probe.status | default(0)) == 404
 
 - name: "SLM auth | Log in with the admin password (transition only, #20248)"
   ansible.builtin.uri:
@@ -98,9 +105,7 @@
   delegate_to: localhost
   become: false
   no_log: true
-  when:
-    - slm_api_token | length == 0
-    - "'%Y-%m-%d' | strftime < (slm_password_login_until | default('2027-04-01'))"
+  when: (_slm_api_probe.status | default(0)) == 404
 
 - name: "SLM auth | Keep the transition login's answer"
   ansible.builtin.set_fact:
@@ -126,16 +131,28 @@
       censored={{ _slm_api_login.censored | default('') }}
       token_made={{ (_slm_api_mint.rc | default(1)) == 0 }}
       token_answer={{ _slm_api_probe.status | default('none') }}
+      token_answer_msg={{ (_slm_api_probe.msg | default('')) | string | truncate(300, True, '') }}
+      token_answer_module_stderr={{ (_slm_api_probe.module_stderr | default('')) | string | truncate(300, True, '') }}
       ansible_python_interpreter={{ ansible_python_interpreter | default('') }}
       discovered_interpreter_python={{ ansible_facts.discovered_interpreter_python | default('') }}
+  when: slm_api_token | length == 0
+
+- name: "SLM auth | Say why there is no token (#20248)"
+  ansible.builtin.debug:
+    msg: >-
+      SLM auth failed (#20248): {{ 'a service token was made' if (_slm_api_mint.rc | default(1)) == 0 else
+      'no service token could be made (run on the SLM host, as the SLM service user or with sudo)' }};
+      the SLM answered the token check with {{ _slm_api_probe.status | default('nothing') }}.
+      {{ 'That is an SLM from before service tokens, and the admin password login did not succeed.'
+      if (_slm_api_probe.status | default(0)) == 404 else
+      'The admin password is only for an SLM from before service tokens (404), so it was not sent.' }}
   when: slm_api_token | length == 0
 
 - name: "SLM auth | Warn that the admin password was used (transition, #20248)"
   ansible.builtin.debug:
     msg: >-
-      NOTE (#20248): the SLM did not accept a service token (token made:
-      {{ (_slm_api_mint.rc | default(1)) == 0 }}, answer: {{ _slm_api_probe.status | default('none') }}), so this run
-      logged in with the admin password. That stops on {{ slm_password_login_until | default('2027-04-01') }}.
+      NOTE (#20248): this SLM process is from before service tokens (404 to the token check), so the run
+      logged in with the admin password. That ends once the SLM runs the current code.
   when:
     - slm_api_token | length > 0
-    - (_slm_api_probe.status | default(0)) != 200
+    - (_slm_api_probe.status | default(0)) == 404

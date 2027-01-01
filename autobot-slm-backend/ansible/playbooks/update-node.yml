@@ -308,6 +308,13 @@
       vars:
         slm_api_auth_url: "{{ slm_admin_url }}"
 
+    - name: "Warn that the SLM's records are not updated (no service token)"
+      ansible.builtin.debug:
+        msg: >-
+          WARNING: SLM login failed (status {{ slm_api_auth_status }}): the node is updated, but the SLM
+          was not told. Its version state stays as it was until the next sync.
+      when: slm_api_token | length == 0
+
     - name: "Mark node as UP_TO_DATE in SLM DB"
       ansible.builtin.uri:
         url: "{{ slm_admin_url }}/api/code-sync/nodes/{{ node_id }}/mark-synced"
@@ -321,6 +328,7 @@
         status_code: [200, 404]
       register: mark_result
       ignore_errors: true
+      when: slm_api_token | length > 0
       no_log: true  # #19764: credentials in the request or response
 
     - name: "Update NodeCodeVersion rows to UP_TO_DATE"
@@ -334,6 +342,7 @@
         status_code: 200
       register: version_check
       ignore_errors: true
+      when: slm_api_token | length > 0
       no_log: true  # #19764: credentials in the request or response
 
     - name: "Display update summary"

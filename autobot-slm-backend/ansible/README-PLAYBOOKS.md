@@ -151,9 +151,14 @@ service token on the SLM from `/etc/autobot/slm-secrets.env`, valid for
 `autobot-slm-backend/services/playbook_access.py`. No person's password is used.
 
 - **Runs started by the SLM** need nothing.
-- **A run by hand** runs on the SLM, as its service user or with `sudo`: nobody else can read the secrets file.
-- **Until 2027-04-01**, when the SLM does not accept the token (a code-only update leaves the old process
-  running), the run logs in with the admin password and prints a note. Restart the SLM to end that.
+- **A run by hand** runs on the SLM host, as the SLM's service user or as `sudo ansible-playbook ...`, because
+  only they can read the signing secret. `--become` does not help: the token command never escalates.
+- **A run from another machine** cannot make a token: it stops and says so.
+- **A containerised SLM** has no `venv` under the install directory; set `slm_service_key_python` and
+  `slm_service_key_pythonpath` to run these playbooks there.
+- **An SLM process from before service tokens** answers the token check with 404 (a code-only update leaves the
+  old process running). On that answer only, the run logs in with the admin password and prints a note. Restart
+  the SLM to end that. The login is removed in a later release, once no supported version predates the tokens.
 
 ## Playbook Architecture
 

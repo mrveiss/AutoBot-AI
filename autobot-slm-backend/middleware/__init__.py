@@ -16,12 +16,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from autobot_shared.settings_version import ETAG_HEADER
 from middleware.api_key_allow_list import ApiKeyAllowListMiddleware
 from middleware.api_request_counter import ApiRequestCounterMiddleware
+from middleware.playbook_audit_result import PlaybookAuditResultMiddleware
 from middleware.security_headers import SecurityHeadersMiddleware
 
 __all__ = [
     "SecurityHeadersMiddleware",
     "ApiRequestCounterMiddleware",
     "ApiKeyAllowListMiddleware",
+    "PlaybookAuditResultMiddleware",
     "install_middleware",
 ]
 
@@ -36,6 +38,7 @@ def install_middleware(app: Any, *, cors_origins: Sequence[str]) -> None:
     # not declare a key permission (services/api_key_routes.py; the allow-list ships
     # empty). Inside CORS and the security headers, so the refusal carries both.
     app.add_middleware(ApiKeyAllowListMiddleware)
+    app.add_middleware(PlaybookAuditResultMiddleware)  # #20248: the result of a playbook token's request
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
