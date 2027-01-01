@@ -57,6 +57,7 @@ from autobot_shared.cli_tool_flags import sanitize_tool_names
 from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_claude_models import CLAUDE_SONNET
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
@@ -280,7 +281,7 @@ class ClaudeCodeBackend(ExecutionBackend):
             "sdk_available": _SDK_AVAILABLE,
             "cli_available": self._cli_available(),
             "feature_flag": self._feature_flag_enabled(),
-            "mcp_url": f"http://{self._mcp_host}:{self._mcp_port}",
+            "mcp_url": service_url(self._mcp_host, self._mcp_port),
             "last_health_check": self._last_health_check.isoformat(),
         }
 
@@ -324,7 +325,7 @@ class ClaudeCodeBackend(ExecutionBackend):
         if cli is None:
             return "", "claude CLI not found on PATH", False
 
-        mcp_url = f"http://{self._mcp_host}:{self._mcp_port}"
+        mcp_url = service_url(self._mcp_host, self._mcp_port)
         mcp_cfg = _build_mcp_config(mcp_url, self._mcp_token)
 
         with tempfile.NamedTemporaryFile(
@@ -499,7 +500,7 @@ class ClaudeCodeBackend(ExecutionBackend):
             logger.warning("ClaudeCodeBackend: SDK path requested but not installed; falling back to CLI")
             return await self._run_cli(task)
 
-        mcp_url = f"http://{self._mcp_host}:{self._mcp_port}"
+        mcp_url = service_url(self._mcp_host, self._mcp_port)
         mcp_cfg = _build_mcp_config(mcp_url, self._mcp_token)
 
         chunks: list[str] = []

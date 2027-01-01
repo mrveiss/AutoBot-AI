@@ -123,6 +123,15 @@ export function getConfig(): SLMConfig {
 }
 
 /**
+ * The URL of a service on a fleet node (#22153): https only when the caller's TLS flag says so.
+ * An IPv6 literal is bracketed. The Python twin is `autobot_shared/service_url.py`.
+ */
+export function getServiceUrl(host: string, port: number | string, tls = false): string {
+  const authority = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  return `${tls ? 'https' : 'http'}://${authority}:${port}`
+}
+
+/**
  * Get the SLM API base path (#2829).
  *
  * Standalone SLM (separate host): VITE_API_URL is empty -> returns '/api'

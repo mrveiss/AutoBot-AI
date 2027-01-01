@@ -13,6 +13,7 @@ import os
 
 from autobot_shared import env_utils
 from autobot_shared.fleet_constants import DEFAULT_HEARTBEAT_INTERVAL
+from autobot_shared.service_url import service_url
 
 # Local notification server port (for git hooks)
 DEFAULT_NOTIFY_PORT = env_utils.env_int("SLM_NOTIFY_PORT", 8000)
@@ -38,7 +39,7 @@ def _get_default_admin_url() -> str:
         # clearly on a misconfigured node instead of routing to the wrong host
         # (#2747).  Set SLM_ADMIN_URL or SLM_HOST env vars to override.
         slm_host = os.getenv("SLM_HOST", "127.0.0.1")  # noqa: ssot-fallback
-        return f"http://{slm_host}:8000"
+        return service_url(slm_host, 8000)
 
 
 DEFAULT_ADMIN_URL = _get_default_admin_url()

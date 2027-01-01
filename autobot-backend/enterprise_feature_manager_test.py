@@ -76,3 +76,17 @@ def test_get_fallback_endpoints_builds_without_attribute_error() -> None:
     assert eps["backend_api"] == f"http://{config.vm.main}:{config.port.backend}/health"
     assert eps["web_interface"] == (f"http://{config.vm.frontend}:{config.port.frontend}/health")
     assert eps["ai_processing"] == (f"http://{config.vm.aistack}:{config.port.aistack}/health")
+
+
+def test_the_backend_fallback_endpoint_follows_backend_tls(monkeypatch) -> None:
+    """#22153: TLS on gives https on the TLS port, not plain http on the HTTP port."""
+    monkeypatch.setattr(config.tls, "backend_tls_enabled", True)
+    eps = _instance()._get_fallback_endpoints()
+    assert eps["backend_api"] == f"https://{config.vm.main}:{config.tls.backend_tls_port}/health"
+
+
+def test_the_topology_endpoints_are_built_by_the_one_builder() -> None:
+    """#22153: an IPv6 node address is bracketed, which the hand-written string did not do."""
+    manager = _instance()
+    manager.vm_topology = {"node": {"ip": "::1", "ports": [8001], "services": ["api"]}}
+    assert manager._get_all_service_endpoints() == {"api": "http://[::1]:8001"}

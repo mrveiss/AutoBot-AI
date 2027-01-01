@@ -13,7 +13,7 @@ import { BaseButton, createLogger } from '@autobot/ui'
 
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import config from '@/config/ssot-config'
+import config, { getServiceUrl } from '@/config/ssot-config'
 import { slmApiClient } from '@/utils/ApiClient'
 import { useFleetStore } from '@/stores/fleet'
 import type { SLMNode } from '@/types/slm'
@@ -78,7 +78,7 @@ const providers = ['ollama', 'openai', 'anthropic']
 // ── helpers ────────────────────────────────────────────────────────────────
 
 function endpointForNode(node: FleetNode): string {
-  return `http://${node.ip_address}:${OLLAMA_PORT}`
+  return getServiceUrl(node.ip_address, OLLAMA_PORT)
 }
 
 /** Return the node whose Ollama URL matches the stored endpoint, or null. */

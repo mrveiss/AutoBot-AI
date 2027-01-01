@@ -27,6 +27,7 @@ import psutil
 from autobot_shared.chromadb_endpoints import CHROMADB_HEARTBEAT_PATH
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_tags_url
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
@@ -168,7 +169,7 @@ async def run_doctor() -> dict[str, Any]:
     chromadb_port = config.port.chromadb
 
     ollama_reachable, ollama_detail = await _probe_http(ollama_tags_url(ollama_base))
-    chromadb_url = f"http://{chromadb_host}:{chromadb_port}{CHROMADB_HEARTBEAT_PATH}"  # #19423
+    chromadb_url = service_url(chromadb_host, chromadb_port, path=CHROMADB_HEARTBEAT_PATH)  # #19423
     chromadb_reachable, chromadb_detail = await _probe_http(chromadb_url)
     redis_reachable, redis_detail = await _probe_redis()
 
@@ -178,7 +179,7 @@ async def run_doctor() -> dict[str, Any]:
         "chromadb": {
             "reachable": chromadb_reachable,
             "detail": chromadb_detail,
-            "url": f"http://{chromadb_host}:{chromadb_port}",
+            "url": service_url(chromadb_host, chromadb_port),
         },
     }
 

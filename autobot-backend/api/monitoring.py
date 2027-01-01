@@ -65,6 +65,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_version_url
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_ollama_host import dial_address
 from autobot_shared.time_utils import to_rfc3339
@@ -89,7 +90,7 @@ logger = get_logger(__name__)
 
 # Prometheus server URL — loaded once at import time via SSOT config (Issue #1283)
 _ssot = get_config()
-_PROMETHEUS_URL = f"http://{_ssot.vm.main}:{_ssot.port.prometheus}"
+_PROMETHEUS_URL = service_url(_ssot.vm.main, _ssot.port.prometheus)
 
 
 # External API status (extracted from monitoring_compat.py, Issue #1283)
@@ -419,21 +420,20 @@ def _resolve_service_urls() -> tuple:
     from the config manager, falling back to known static addresses on any error.
     """
     try:
-        npu_url = f"http://{_ssot.vm.npu}:{_ssot.port.npu}/health"
-        browser_url = f"http://{_ssot.vm.browser}:{_ssot.port.browser}/health"
+        npu_url = f"{_ssot.npu_worker_url}/health"
+        browser_url = f"{_ssot.browser_service_url}/health"
         ollama_url = ollama_version_url(_ssot.ollama_url)
-        chromadb_url = f"http://{_ssot.vm.chromadb}:{_ssot.port.chromadb}{CHROMADB_HEARTBEAT_PATH}"  # #19321, #19423
+        chromadb_url = service_url(
+            _ssot.vm.chromadb, _ssot.port.chromadb, path=CHROMADB_HEARTBEAT_PATH
+        )  # #19321, #19423
     except Exception:
         # Issue #1229: Use ConfigRegistry (defaults from SSOT via registry_defaults)
-        npu_host = ConfigRegistry.get("vm.npu")
-        npu_port = ConfigRegistry.get("port.npu")
-        browser_host = ConfigRegistry.get("vm.browser")
-        browser_port = ConfigRegistry.get("port.browser")
-        chromadb_host = ConfigRegistry.get("vm.chromadb")  # #19321: was the AI-stack host/port
-        npu_url = f"http://{npu_host}:{npu_port}/health"
-        browser_url = f"http://{browser_host}:{browser_port}/health"
+        get = ConfigRegistry.get
+        npu_url = service_url(get("vm.npu"), get("port.npu"), path="/health")
+        browser_url = service_url(get("vm.browser"), get("port.browser"), path="/health")
         ollama_url = ollama_version_url(_ssot.ollama_url)
-        chromadb_url = f"http://{chromadb_host}:{ConfigRegistry.get('port.chromadb')}{CHROMADB_HEARTBEAT_PATH}"
+        # #19321: ChromaDB's own host, not the AI stack's
+        chromadb_url = service_url(get("vm.chromadb"), get("port.chromadb"), path=CHROMADB_HEARTBEAT_PATH)
     return npu_url, browser_url, ollama_url, chromadb_url
 
 

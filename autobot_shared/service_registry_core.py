@@ -35,6 +35,7 @@ from enum import Enum
 from typing import Any, Dict, Optional
 
 from autobot_shared import deployment_profile
+from autobot_shared.service_url import url_host
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_constants import PATH_API_HEALTH, PATH_HEALTH, PATH_OLLAMA_TAGS
 
@@ -185,7 +186,7 @@ def shared_endpoint(name: str, *, health_path: bool = True, tls: bool = False) -
 
 def build_base_url(scheme: str, host: str, port: int) -> str:
     """Build `scheme://host:port`."""
-    return f"{scheme}://{host}:{port}"
+    return f"{scheme}://{url_host(host)}:{port}"
 
 
 def join_service_path(base_url: str, service_path: str = "", path: str = "") -> str:

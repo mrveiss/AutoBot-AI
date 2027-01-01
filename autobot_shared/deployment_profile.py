@@ -25,6 +25,7 @@ import os
 from typing import Any, Mapping, Optional
 
 from autobot_shared.logging_once import log_once
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_role_mirrors import FEATURE_ROUTERS_STRICT_DEFAULT, FEATURE_ROUTERS_STRICT_PRODUCTION
 
 logger = logging.getLogger(__name__)
@@ -195,10 +196,10 @@ def frontend_url(config: Any, host: Optional[str] = None) -> str:
     """
     target = host or config.vm.frontend
     if frontend_served_by(config.frontend_served_by, config.environment) == FRONTEND_VITE:
-        return f"http://{target}:{config.port.frontend}"
+        return service_url(target, config.port.frontend)
     if config.tls.frontend_tls_enabled:
-        return f"https://{target}:{config.tls.frontend_tls_port}"
-    return f"http://{target}:{config.port.frontend_http}"
+        return service_url(target, config.tls.frontend_tls_port, tls=True)
+    return service_url(target, config.port.frontend_http)
 
 
 def served_frontend_url(host: Optional[str] = None) -> str:

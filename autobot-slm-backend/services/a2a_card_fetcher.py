@@ -23,6 +23,7 @@ from typing import Any, Dict
 from autobot_shared.env_utils import env_flag
 from autobot_shared.http_client import get_http_client
 from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.service_url import service_url
 from autobot_shared.time_utils import utc_timestamp
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ async def _fetch_one(ip_address: str) -> Dict[str, Any] | None:
 
     import aiohttp
 
-    url = f"https://{ip_address}:{_A2A_PORT}{_WELL_KNOWN_PATH}"
+    url = service_url(ip_address, _A2A_PORT, tls=True, path=_WELL_KNOWN_PATH)
     ssl_ctx = ssl.create_default_context()
     if not _VERIFY_TLS:
         ssl_ctx.check_hostname = False

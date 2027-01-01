@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.security.failure_description import describe_failure
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import utc_timestamp
 from models.database import Node, Setting
@@ -68,7 +69,7 @@ async def _ask_worker(ip_address: str) -> tuple[dict | None, str]:
     port = _ssot_config.port.npu
     try:
         async with httpx.AsyncClient(timeout=_ssot_config.timeout.health_check) as client:
-            resp = await client.get(f"http://{ip_address}:{port}/health")
+            resp = await client.get(service_url(ip_address, port, path="/health"))
         answer = resp.json() if resp.status_code == status.HTTP_200_OK else None
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         logger.debug("NPU worker at %s:%s gave no answer: %s", ip_address, port, describe_failure(exc))

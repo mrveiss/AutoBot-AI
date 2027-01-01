@@ -17,13 +17,13 @@ from datetime import datetime
 # Add project root to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from autobot_shared.paths import project_root  # noqa: E402
-from constants.network_constants import NetworkConstants
+from autobot_shared.ssot_config import config  # noqa: E402
 from utils.terminal_input_handler import safe_input
 
 logger = logging.getLogger(__name__)
 
 # Build URLs from centralized configuration
-BASE_URL = f"http://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.BACKEND_PORT}"
+BASE_URL = config.backend_url
 
 
 class OutputCapture:

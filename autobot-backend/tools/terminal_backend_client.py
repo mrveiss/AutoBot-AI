@@ -7,12 +7,9 @@
 Four of ``TerminalTool``'s methods were not terminal logic at all: they built a
 backend URL, issued one ``GET`` and shaped the response. None of them touched
 ``self``. They were the file's only users of ``aiohttp``, ``get_http_client``
-and ``NetworkConstants``, and each rebuilt the same base URL by hand --
-
-    f"http://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.BACKEND_PORT}"
-
--- three times verbatim, so a port or host change had three places to reach and
-no test that would notice if it reached only two.
+and ``NetworkConstants``, and each rebuilt the same base URL by hand, three times
+verbatim, so a port or host change had three places to reach and no test that would
+notice if it reached only two.
 
 Splitting here was a precondition for #15110's real fix, not a tidy-up:
 ``tools/terminal_tool.py`` sat at 608 lines against a recorded ceiling of 608,
@@ -41,15 +38,14 @@ _TRANSCRIPT_TIMEOUT_SECONDS = 10.0
 
 
 def _backend_url() -> str:
-    """The backend's base URL, built in one place.
+    """The backend's URL from the SSOT, HTTPS when backend TLS is on (#22153).
 
-    Imported inside the function because ``constants.network_constants`` reads
-    the SSOT config at import time, which the callers of this module must not
-    trigger merely by importing it.
+    Imported inside the function because the SSOT config is read at import time, which
+    the callers of this module must not trigger merely by importing it.
     """
-    from constants.network_constants import NetworkConstants
+    from autobot_shared.ssot_config import config
 
-    return f"http://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.BACKEND_PORT}"
+    return config.backend_url
 
 
 def _timeout(seconds: float):

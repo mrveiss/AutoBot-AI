@@ -11,6 +11,7 @@ SLM take less than an admin. So this only finds the candidates; a person pairs e
 
 from typing import Dict, List
 
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_config import config
 
 NPU_WORKER_ROLE = "npu-worker"
@@ -23,7 +24,7 @@ def unpaired_worker_nodes(nodes: List[dict], paired_urls: List[str], port: int) 
     for node in nodes:
         if NPU_WORKER_ROLE not in (node.get("roles") or []) or node.get("status") != "online":
             continue
-        url = f"http://{node['ip_address']}:{port}"
+        url = service_url(node["ip_address"], port)
         if url not in paired:
             found[url] = node.get("hostname") or node["ip_address"]
     return found

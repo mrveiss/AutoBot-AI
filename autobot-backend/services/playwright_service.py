@@ -15,6 +15,7 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.service_url import service_url
 from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.url_safety import is_public_url_async
@@ -35,12 +36,12 @@ class PlaywrightService:
 
     def __init__(
         self,
-        container_host: str = "localhost",
+        container_host: str | None = None,
         container_port: int = NetworkConstants.BROWSER_SERVICE_PORT,
         timeout: int = 30,
     ) -> None:
         """Initialize Playwright service with container connection settings."""
-        self.base_url = f"http://{container_host}:{container_port}"
+        self.base_url = service_url(container_host or config.vm.browser, container_port)
         self.timeout = timeout
         self.http_client = get_http_client()
         self._healthy = False

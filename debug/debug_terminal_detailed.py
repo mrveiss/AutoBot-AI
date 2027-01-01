@@ -19,6 +19,7 @@ import httpx
 import websockets
 
 from autobot_shared.paths import project_root
+from autobot_shared.ssot_config import config
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ sys.path.insert(0, str(project_root()))
 from constants.network_constants import NetworkConstants
 
 # Build URLs from centralized configuration
-BASE_URL = f"http://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.BACKEND_PORT}"
+BASE_URL = config.backend_url
 WS_BASE_URL = f"ws://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.BACKEND_PORT}"
 
 

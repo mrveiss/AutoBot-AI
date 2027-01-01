@@ -17,6 +17,7 @@ import requests
 
 from autobot_shared.chromadb_endpoints import CHROMADB_HEARTBEAT_PATH
 from autobot_shared.redis_client import require_redis_client
+from autobot_shared.service_url import service_url
 from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config as ssot_config
 
@@ -36,9 +37,7 @@ class HealthCheck:
         self.results = {}
         self.issues = []
         self.backend_url = os.getenv("AUTOBOT_BACKEND_URL") or ssot_config.backend_url
-        self.chromadb_url = os.getenv("CHROMADB_URL") or (
-            f"http://{ssot_config.vm.chromadb}:{ssot_config.port.chromadb}"
-        )
+        self.chromadb_url = os.getenv("CHROMADB_URL") or service_url(ssot_config.vm.chromadb, ssot_config.port.chromadb)
         # ssot_config.slm_url already honours an explicit SLM_URL (#9768).
         self.slm_url = ssot_config.slm_url
 

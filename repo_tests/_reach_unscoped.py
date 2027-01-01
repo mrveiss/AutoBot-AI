@@ -115,6 +115,8 @@ UNSCOPED = frozenset(
         # #21071: every tracked non-test .py, wherever a hand-rolled log-once flag could be written; no prefix
         # describes it.
         "log-once-hand-rolled-sweep-21071",
+        # #22153: every tracked .py, .ts, .js and .vue, wherever a URL scheme could be written; no prefix.
+        "service-url-one-home-22153",
         "chromadb-bind-host-override-candidates",
         "chromadb-bind-launch-sites",
         "chromadb-compose-port-sites",

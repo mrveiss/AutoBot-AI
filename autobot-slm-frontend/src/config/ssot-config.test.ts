@@ -16,7 +16,7 @@
  */
 
 import { describe, it, expect, afterEach } from 'vitest'
-import config, { getSlmApiBase } from './ssot-config'
+import config, { getServiceUrl, getSlmApiBase } from './ssot-config'
 
 describe('getSlmApiBase (#15761)', () => {
   const originalApiBaseUrl = config.apiBaseUrl
@@ -67,5 +67,17 @@ describe('the fleet is not written down in this app (#15231)', () => {
     expect(HOST_LIST.test(`return [\n    ${entry('main')},\n    ${entry('redis')},\n  ]`)).toBe(true)
     expect(HOST_LIST.test(`[{ host: 'node-a' }, { host: 'node-b' }]`)).toBe(true)
     expect(HOST_LIST.test(`const target = ${entry('main')}`)).toBe(false)
+  })
+})
+
+describe('getServiceUrl (#22153)', () => {
+  it('takes https from the TLS flag, not from the port', () => {
+    expect(getServiceUrl('node-a', 443)).toBe('http://node-a:443')
+    expect(getServiceUrl('node-a', 11434, true)).toBe('https://node-a:11434')
+  })
+
+  it('brackets an IPv6 literal once', () => {
+    expect(getServiceUrl('::1', 11434)).toBe('http://[::1]:11434')
+    expect(getServiceUrl('[::1]', 11434)).toBe('http://[::1]:11434')
   })
 })

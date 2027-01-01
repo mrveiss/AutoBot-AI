@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_config import config as _ssot_config
 
 # Re-export async utilities for convenient imports
@@ -172,7 +173,7 @@ def get_chromadb_client(
 
 def chromadb_endpoint(db_path: str | None = None) -> str:
     """The store ``get_chromadb_client`` opens: the server URL when a host is set, else the local path (#20886)."""
-    return f"http://{_CHROMADB_HOST}:{_CHROMADB_PORT}" if _CHROMADB_HOST else (db_path or "data/chromadb")
+    return service_url(_CHROMADB_HOST, _CHROMADB_PORT) if _CHROMADB_HOST else (db_path or "data/chromadb")
 
 
 def get_all_paginated(

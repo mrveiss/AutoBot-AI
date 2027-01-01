@@ -28,12 +28,13 @@ import aiohttp
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_config import get_config
 
 logger = get_logger(__name__)
 
 _ssot = get_config()
-_PROMETHEUS_BASE = f"http://{_ssot.vm.main}:{_ssot.port.prometheus}"
+_PROMETHEUS_BASE = service_url(_ssot.vm.main, _ssot.port.prometheus)
 
 _INSTANT_TIMEOUT = aiohttp.ClientTimeout(total=10)
 _RANGE_TIMEOUT = aiohttp.ClientTimeout(total=30)

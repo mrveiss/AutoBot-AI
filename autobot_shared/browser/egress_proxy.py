@@ -27,6 +27,7 @@ from typing import Awaitable, Callable
 from urllib.parse import urlsplit
 
 from autobot_shared.logging_manager import get_logger, setup_logging
+from autobot_shared.service_url import service_url
 from autobot_shared.url_safety import resolve_egress_addresses
 
 logger = get_logger(__name__)
@@ -208,7 +209,7 @@ class EgressProxy:
 
     @property
     def url(self) -> str:
-        return f"http://{LISTEN_HOST}:{self.port}"
+        return service_url(LISTEN_HOST, self.port)
 
     async def start(self, port: int = 0) -> int:
         self._server = await asyncio.start_server(self._handle, LISTEN_HOST, port, limit=_HEAD_LIMIT)

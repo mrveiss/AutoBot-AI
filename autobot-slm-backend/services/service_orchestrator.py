@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.paths import project_root
 from autobot_shared.service_registry_core import shared_endpoint as _shared_endpoint
+from autobot_shared.service_url import service_url
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_user
 from autobot_shared.subprocess_reap import wait_or_kill
@@ -846,20 +847,16 @@ class ServiceOrchestrator:
 
     async def _check_https_health(self, host: str, port: int, path: str) -> bool:
         """Check HTTPS health endpoint (skips cert verification for self-signed certs)."""
-        cmd = ["curl", "-skf", "--max-time", "5", f"https://{host}:{port}{path}"]
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await process.wait()
-        return process.returncode == 0
+        return await self._curl_succeeds("-skf", service_url(host, port, tls=True, path=path))
 
     async def _check_http_health(self, host: str, port: int, path: str) -> bool:
         """Check HTTP health endpoint."""
-        cmd = ["curl", "-sf", "--max-time", "5", f"http://{host}:{port}{path}"]
+        return await self._curl_succeeds("-sf", service_url(host, port, path=path))
+
+    async def _curl_succeeds(self, flags: str, url: str) -> bool:
+        """True when curl gets a successful answer from *url*."""
         process = await asyncio.create_subprocess_exec(
-            *cmd,
+            *["curl", flags, "--max-time", "5", url],
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )

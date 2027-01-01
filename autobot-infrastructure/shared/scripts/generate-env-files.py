@@ -16,6 +16,7 @@ from pathlib import Path
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.network_constants import NetworkConstants  # noqa: E402
+from autobot_shared.service_url import service_url  # noqa: E402
 from autobot_shared.ssot_config import PortConfig, TimeoutConfig  # noqa: E402
 
 # Sibling helper module: the importing script may have been loaded by file path.
@@ -332,6 +333,7 @@ def generate_native_vm_env(config):
 
 def generate_frontend_env(config):
     """Generate autobot-vue/.env for frontend"""
+    hosts, ports = config["infrastructure"]["hosts"], config["infrastructure"]["ports"]
     content = [
         "# AutoBot Frontend Environment Configuration",
         "# Generated from config/complete.yaml - DO NOT EDIT MANUALLY",
@@ -342,9 +344,7 @@ def generate_frontend_env(config):
         "",
         "# API Configuration - Use proxy in development",
         "# Direct URLs for production deployment",
-        f"VITE_API_BASE_URL=http://"
-        f"{config['infrastructure']['hosts']['backend']}:"
-        f"{config['infrastructure']['ports']['backend']}",
+        f"VITE_API_BASE_URL={service_url(hosts['backend'], ports['backend'])}",
         f"VITE_WS_BASE_URL=ws://"
         f"{config['infrastructure']['hosts']['backend']}:"
         f"{config['infrastructure']['ports']['backend']}/ws",
@@ -360,20 +360,12 @@ def generate_frontend_env(config):
         "VITE_WS_PROTOCOL=ws",
         "",
         "# External Service URLs",
-        f"VITE_PLAYWRIGHT_VNC_URL=http://"
-        f"{config['infrastructure']['hosts']['browser_service']}:"
-        f"{config['infrastructure']['ports']['vnc']}{VNC_CLIENT_PATH}",
+        f"VITE_PLAYWRIGHT_VNC_URL={service_url(hosts['browser_service'], ports['vnc'], path=VNC_CLIENT_PATH)}",
         f"VITE_VNC_CLIENT_PATH={VNC_CLIENT_PATH}",
-        f"VITE_PLAYWRIGHT_API_URL=http://"
-        f"{config['infrastructure']['hosts']['browser_service']}:"
-        f"{config['infrastructure']['ports']['browser_service']}",
-        f"VITE_OLLAMA_URL=http://"
-        f"{config['infrastructure']['hosts']['ollama']}:"
-        f"{config['infrastructure']['ports']['ollama']}",
+        f"VITE_PLAYWRIGHT_API_URL={service_url(hosts['browser_service'], ports['browser_service'])}",
+        f"VITE_OLLAMA_URL={service_url(hosts['ollama'], ports['ollama'])}",
         "",
-        f"VITE_NPU_WORKER_URL=http://"
-        f"{config['infrastructure']['hosts']['npu_worker']}:"
-        f"{config['infrastructure']['ports']['npu_worker']}",
+        f"VITE_NPU_WORKER_URL={service_url(hosts['npu_worker'], ports['npu_worker'])}",
         "",
         "# Upload and Pagination Configuration",
         "VITE_UPLOAD_TIMEOUT=300000",

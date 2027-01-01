@@ -215,9 +215,11 @@ def check_npu_worker_registry() -> DoctorCheckResult:
     try:
         import urllib.request
 
+        from autobot_shared.service_url import service_url
+
         npu_host = _npu_worker_host()
         npu_port = _npu_worker_port()
-        url = f"http://{npu_host}:{npu_port}/health"
+        url = service_url(npu_host, npu_port, path="/health")
         with urllib.request.urlopen(url, timeout=2) as resp:  # nosec B310
             if resp.status == 200:
                 return DoctorCheckResult(

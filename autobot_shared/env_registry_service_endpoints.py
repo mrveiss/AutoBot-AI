@@ -11,6 +11,7 @@ Registration contract (import side effect, ordering): see ``env_registry`` (#164
 from __future__ import annotations
 
 from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
+from autobot_shared.service_url import service_url
 
 register_env_var(
     EnvVarSpec(
@@ -144,7 +145,7 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_OLLAMA_ENDPOINT",
         type=str,
-        default=f"http://{REGISTRY['AUTOBOT_OLLAMA_HOST'].default}:{REGISTRY['AUTOBOT_OLLAMA_PORT'].default}",
+        default=service_url(REGISTRY["AUTOBOT_OLLAMA_HOST"].default, REGISTRY["AUTOBOT_OLLAMA_PORT"].default),
         description="URL of the Ollama server.",
         component="backend",
     )

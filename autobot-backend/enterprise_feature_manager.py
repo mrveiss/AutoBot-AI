@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.service_url import service_url
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import AgentThresholds, CircuitBreakerDefaults
@@ -858,11 +859,8 @@ class EnterpriseFeatureManager:
 
     def _get_all_service_endpoints(self) -> Dict[str, str]:
         """Get all service endpoints"""
-        endpoints = {}
-        for vm_name, vm_data in self.vm_topology.items():
-            for service in vm_data["services"]:
-                endpoints[service] = f"http://{vm_data['ip']}:{vm_data['ports'][0]}"
-        return endpoints
+        nodes = self.vm_topology.values()
+        return {name: service_url(node["ip"], node["ports"][0]) for node in nodes for name in node["services"]}
 
     def _get_fallback_endpoints(self) -> Dict[str, str]:
         """Get fallback service endpoints"""
@@ -890,9 +888,9 @@ class EnterpriseFeatureManager:
             )
 
         return {
-            "backend_api": f"http://{backend_host}:{backend_port}/health",
-            "web_interface": f"http://{frontend_host}:{frontend_port}/health",
-            "ai_processing": f"http://{ai_stack_host}:{ai_stack_port}/health",
+            "backend_api": f"{config.backend_url}/health",
+            "web_interface": service_url(frontend_host, frontend_port, path="/health"),
+            "ai_processing": f"{config.aistack_url}/health",
         }
 
     def _check_research_capabilities(self) -> bool:
