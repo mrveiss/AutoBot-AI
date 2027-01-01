@@ -16,6 +16,7 @@ import {
   notifySpeechUnavailable,
   notifyTapToEnableAudio,
 } from '@/composables/voiceOutputNotices'
+import { closeReplyOnAudio, preparingReply, reportIfUnheard } from '@/composables/voiceReplyEnd'
 import { SPEECH_NOT_PERMITTED_CLOSE, refuseSpeech, requestSpeech, speechRefused } from '@/composables/voiceSpeechRequest'
 import {
   SPEECH_UNAVAILABLE_CODE,
@@ -56,6 +57,7 @@ const voiceOutputEnabled = ref<boolean>(
   localStorage.getItem(STORAGE_KEY) === 'true'
 )
 const isSpeaking = ref<boolean>(false)
+closeReplyOnAudio(isSpeaking)
 
 // AudioContext survives expired user gestures — once resumed, it stays unlocked.
 // new Audio().play() requires a fresh gesture each time and fails after delay.
@@ -379,6 +381,7 @@ function _stopCurrentAudio(): void {
   _nextStartTime = 0
   _activeChunkCount = 0
   isSpeaking.value = false
+  _drainWhenFree() // speech switched off before anything sounded ends the reply too (#24406)
 }
 
 async function _playAudioBuffer(arrayBuffer: ArrayBuffer): Promise<void> {
@@ -917,13 +920,21 @@ async function _drainSpeakQueue(): Promise<void> {
     }
   } finally {
     if (stopSeq === _stopSeq) _speakDraining = false
+    if (_speakQueue.length === 0) _drainWhenFree() // the retry's outcome is known only now
   }
 }
 
-/** The queue plays only when nothing more is coming over the socket: two streams never share the timeline. */
+const _toCome = (): boolean =>
+  isSpeaking.value || _speakDraining || _speakQueue.length > 0 || sentencesAwaited() || _preroll.pendingBuffers.length > 0
+
+/**
+ * The queue plays only when nothing more is coming over the socket: two streams never share the timeline.
+ * With nothing to play either, a reply that never sounded is over (#24406).
+ */
 function _drainWhenFree(): void {
-  if (_speakDraining || _speakQueue.length === 0 || sentencesAwaited()) return
-  void _drainSpeakQueue()
+  if (_speakDraining || sentencesAwaited()) return
+  if (_speakQueue.length > 0) void _drainSpeakQueue()
+  else void reportIfUnheard(_toCome)
 }
 
 /**
@@ -982,7 +993,11 @@ export function useVoiceOutput() {
     _stopCurrentAudio()
   }
 
-  async function speakStreaming(text: string): Promise<void> {
+  function speakStreaming(text: string): Promise<void> {
+    return preparingReply(_sendSentence(text), _drainWhenFree)
+  }
+
+  async function _sendSentence(text: string): Promise<void> {
     if (!text.trim() || speechRefused()) return
     const stopSeq = _stopSeq
     // #9999: surface a clear message instead of failing silently when the
@@ -1032,12 +1047,17 @@ export function useVoiceOutput() {
     return () => { _voiceSubscribers.delete(handler) }
   }
 
-  /** Send a frame on the shared voice WS, lazy-connecting if needed (#6788). */
-  async function sendVoiceFrame(payload: VoiceMessage): Promise<void> {
+  /** Send a frame on the shared voice WS, lazy-connecting if needed (#6788). A "speak" is a reply (#24406). */
+  function sendVoiceFrame(payload: VoiceMessage): Promise<void> {
+    const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text.trim() : ''
+    const sending = _sendFrame(payload, reply)
+    return reply ? preparingReply(sending, _drainWhenFree) : sending
+  }
+
+  async function _sendFrame(payload: VoiceMessage, reply: string): Promise<void> {
     const stopSeq = _stopSeq
     try {
       const ws = await _connectTtsWs()
-      const reply = payload.type === 'speak' && typeof payload.text === 'string' ? payload.text.trim() : ''
       if (reply && stopSeq !== _stopSeq) return // a stopped reply; other frames still go
       if (reply && (_speakDraining || _speakQueue.length > 0)) _stopCurrentAudio() // a new reply replaces the retry
       const id = nextSentenceId()
@@ -1046,6 +1066,8 @@ export function useVoiceOutput() {
       if (reply) sentenceSent(id, { text: reply, voiceId, language }, true)
     } catch {
       logger.warn('sendVoiceFrame: WS unavailable')
+      // #24406: a reply goes once over HTTP, as a failed sentence does, with its notice when that fails too.
+      if (reply && stopSeq === _stopSeq && !speechRefused()) _enqueueFallbackSpeak(asChosen(reply))
     }
   }
 
