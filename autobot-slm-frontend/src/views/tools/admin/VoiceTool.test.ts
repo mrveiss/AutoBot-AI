@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import VoiceTool from './VoiceTool.vue'
+import { BROWSER_RECOGNITION_STORAGE_KEY } from '@/composables/useSlmSpeechInput'
 import { backendClient } from '@/testing/mockAutobotBackendClient'
 import en from '@/locales/en.json'
 
@@ -11,6 +12,8 @@ import en from '@/locales/en.json'
  * `POST /voice/speak` answers `audio/wav` (#17779). The tool used to parse that as JSON and read two
  * fields it never had, so every success showed "No response received" (#17784). These drive the
  * success path through a stubbed recogniser and assert the audio is fetched and played, with no role sent (#22143).
+ * The recogniser is the browser's, so each of them first chooses it (#24114); AutoBot's own recognition, the
+ * default, is driven in `VoiceTool.speechInput.test.ts`.
  */
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ token: 'test-token' }) }))
@@ -68,6 +71,7 @@ async function dictate(text: string) {
 
 describe('VoiceTool speaks the transcript through the audio route', () => {
   beforeEach(() => {
+    localStorage.setItem(BROWSER_RECOGNITION_STORAGE_KEY, 'on')
     vi.stubGlobal('webkitSpeechRecognition', FakeRecognition)
     vi.stubGlobal('Audio', FakeAudio)
     URL.createObjectURL = vi.fn(() => 'blob:test')
@@ -75,7 +79,10 @@ describe('VoiceTool speaks the transcript through the audio route', () => {
     backendClient.rawRequest.mockReset()
     play.mockClear()
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    localStorage.removeItem(BROWSER_RECOGNITION_STORAGE_KEY)
+    vi.unstubAllGlobals()
+  })
 
   it('plays the returned audio and never shows the old fallback', async () => {
     backendClient.rawRequest.mockResolvedValue(wavResponse())
@@ -115,7 +122,8 @@ describe('VoiceTool speaks the transcript through the audio route', () => {
   })
 
   it('ignores a late recognition result after unmount', async () => {
-    const wrapper = await dictate('first')
+    const wrapper = mount(VoiceTool, { global: { plugins: [i18n] } })
+    await wrapper.get('button').trigger('click')
     const recognition = FakeRecognition.last
     wrapper.unmount()
     expect(recognition?.onend).toBeNull()

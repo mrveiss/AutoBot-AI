@@ -4,19 +4,21 @@
 
 <script setup lang="ts">
 import { formatFleetTime } from '@/composables/useTimezone'
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, BaseCheckbox } from '@autobot/ui'
 /**
  * VoiceTool - Voice Interface
  *
- * Dictation with spoken read-back. What you say is recognised by the browser, then spoken by the
+ * Dictation with spoken read-back. What you say is recognised by AutoBot's own transcription, or by
+ * the browser only when the person chose that (#24114), then spoken by the
  * canonical text-to-speech route (`POST /voice/speak`), which answers `audio/wav`; the tool plays
  * that audio, in the chosen language and voice. It does not produce an AI reply, and never read one from that route (#17784).
  * Migrated from main AutoBot frontend - Issue #729.
  */
 
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { autobotApiErrorMessage, useAutobotApi } from '@/composables/useAutobotApi'
+import { useSlmSpeechInput } from '@/composables/useSlmSpeechInput'
 
 const api = useAutobotApi()
 const { t } = useI18n()
@@ -24,9 +26,8 @@ const { t } = useI18n()
 // State
 const loading = ref(false)
 const error = ref<string | null>(null)
-const isListening = ref(false)
+const notice = ref<string | null>(null)
 const isSpeaking = ref(false)
-const transcript = ref('')
 const spokenText = ref('')
 
 interface VoiceSettings {
@@ -45,104 +46,21 @@ const settings = ref<VoiceSettings>({
 
 const conversationHistory = ref<{ text: string; timestamp: Date }[]>([])
 
-// Speech Recognition browser API types
-interface SpeechRecognitionResult {
-  readonly isFinal: boolean
-  readonly [index: number]: { readonly transcript: string }
-}
-
-interface SpeechRecognitionResultList {
-  readonly length: number
-  readonly [index: number]: SpeechRecognitionResult
-}
-
-interface SpeechRecognitionEvent {
-  readonly resultIndex: number
-  readonly results: SpeechRecognitionResultList
-}
-
-interface SpeechRecognitionErrorEvent {
-  readonly error: string
-}
-
-interface SpeechRecognitionInstance {
-  continuous: boolean
-  interimResults: boolean
-  lang: string
-  onstart: (() => void) | null
-  onresult: ((event: SpeechRecognitionEvent) => void) | null
-  onend: (() => void) | null
-  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null
-  start(): void
-  stop(): void
-  abort(): void
-}
-
-let recognition: SpeechRecognitionInstance | null = null
-
-function initSpeechRecognition(): void {
-  if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-    error.value = t('tools.admin.voiceTool.recognitionUnsupported')
-    return
-  }
-
-  const SpeechRecognitionCtor = (window as unknown as Record<string, new () => SpeechRecognitionInstance>).SpeechRecognition
-    || (window as unknown as Record<string, new () => SpeechRecognitionInstance>).webkitSpeechRecognition
-  recognition = new SpeechRecognitionCtor()
-
-  recognition.continuous = false
-  recognition.interimResults = true
-  recognition.lang = settings.value.language
-
-  recognition.onstart = () => {
-    isListening.value = true
-    transcript.value = ''
-    error.value = null
-  }
-
-  recognition.onresult = (event: SpeechRecognitionEvent) => {
-    let interimTranscript = ''
-    let finalTranscript = ''
-
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const transcriptPart = event.results[i][0].transcript
-      if (event.results[i].isFinal) {
-        finalTranscript += transcriptPart
-      } else {
-        interimTranscript += transcriptPart
-      }
-    }
-
-    transcript.value = finalTranscript || interimTranscript
-  }
-
-  recognition.onend = () => {
-    isListening.value = false
-    if (transcript.value) {
-      processVoiceInput()
-    }
-  }
-
-  recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-    isListening.value = false
-    error.value = t('tools.admin.voiceTool.recognitionError', { error: event.error })
-  }
-}
-
-function startListening(): void {
-  if (!recognition) {
-    initSpeechRecognition()
-  }
-  if (recognition) {
-    recognition.start()
-  }
-}
-
-function stopListening(): void {
-  if (recognition) {
-    recognition.stop()
-  }
-}
+const {
+  isListening,
+  isTranscribing,
+  transcript,
+  browserChosen,
+  chooseBrowser,
+  start: startListening,
+  stop: stopListening,
+  dispose: disposeSpeechInput,
+} = useSlmSpeechInput({
+  language: () => settings.value.language,
+  heard: (text) => void processVoiceInput(text),
+  error,
+  notice,
+})
 
 function toggleListening(): void {
   if (isListening.value) {
@@ -152,8 +70,8 @@ function toggleListening(): void {
   }
 }
 
-async function processVoiceInput(): Promise<void> {
-  const text = transcript.value.trim()
+async function processVoiceInput(heard: string): Promise<void> {
+  const text = heard.trim()
   if (!text) return
 
   conversationHistory.value.push({ text, timestamp: new Date() })
@@ -222,16 +140,9 @@ function clearHistory(): void {
   spokenText.value = ''
 }
 
-onMounted(() => {
-  initSpeechRecognition()
-})
-
 onUnmounted(() => {
   speakGeneration++
-  if (recognition) {
-    recognition.onstart = recognition.onresult = recognition.onend = recognition.onerror = null
-    recognition.abort()
-  }
+  disposeSpeechInput()
   releasePlayer()
 })
 </script>
@@ -280,13 +191,14 @@ onUnmounted(() => {
 
         <!-- Error Message -->
         <BaseAlert v-if="error" variant="error" class="mx-6 mt-4" :message="error" />
+        <BaseAlert v-if="notice" variant="info" class="mx-6 mt-4" :message="notice" />
 
         <!-- Voice Control Center -->
         <div class="flex-1 flex flex-col items-center justify-center p-6">
           <!-- Main Listen Button -->
           <button
             @click="toggleListening"
-            :disabled="loading || isSpeaking"
+            :disabled="loading || isSpeaking || isTranscribing"
             :class="[
               'w-32 h-32 rounded-full flex items-center justify-center transition-all transform hover:scale-105',
               isListening
@@ -328,7 +240,7 @@ onUnmounted(() => {
           </div>
 
           <!-- Loading -->
-          <div v-if="loading" class="mt-6 flex items-center gap-2 text-autobot-text-secondary">
+          <div v-if="loading || isTranscribing" class="mt-6 flex items-center gap-2 text-autobot-text-secondary">
             <svg class="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
               <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
               <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
@@ -428,6 +340,21 @@ onUnmounted(() => {
               />
             </button>
           </div>
+        </div>
+
+        <!-- Who recognises the speech. Off: AutoBot itself. -->
+        <div class="mt-4" data-testid="browser-recognition">
+          <BaseCheckbox
+            :model-value="browserChosen"
+            :disabled="isListening || isTranscribing"
+            aria-describedby="browser-recognition-warning"
+            @update:model-value="chooseBrowser"
+          >
+            {{ $t('tools.admin.voiceSpeech.useBrowser') }}
+          </BaseCheckbox>
+          <p id="browser-recognition-warning" class="text-xs text-autobot-text-tertiary">
+            {{ $t('tools.admin.voiceSpeech.useBrowserWarning') }}
+          </p>
         </div>
 
         <!-- Tips -->

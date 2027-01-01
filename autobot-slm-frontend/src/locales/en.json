@@ -4463,6 +4463,25 @@
         "voiceSettings": "Voice Settings",
         "you": "You",
         "youSaid": "You said:"
+      },
+      "voiceSpeech": {
+        "useBrowser": "Use the browser's speech recognition",
+        "useBrowserWarning": "Speech may then leave AutoBot: the browser may send the recording to its maker. When this is off, AutoBot recognises the speech itself.",
+        "queued": "This recording is long, so AutoBot is transcribing it in the background as recording {id}. Read it in the transcriber of the user app.",
+        "queueUnavailable": "The recording was saved as recording {id}, but it could not be queued for transcription.",
+        "nothingHeard": "No speech was heard.",
+        "badRecording": "AutoBot refused the recording: it is empty or not an allowed recording.",
+        "forbidden": "You do not have permission to use speech recognition.",
+        "tooLarge": "The recording is too large. Record a shorter one.",
+        "unsupportedType": "AutoBot does not accept this browser's kind of recording.",
+        "tooMany": "Too many requests. Wait a moment and try again.",
+        "notConfigured": "Speech recognition is not configured or not available in AutoBot.",
+        "transcribeFailed": "AutoBot could not transcribe the recording",
+        "transcribeFailedStatus": "AutoBot could not transcribe the recording (status {status}).",
+        "micRefused": "The microphone was refused, or there is none. Allow it in the browser's settings.",
+        "micUnavailable": "This browser cannot record here. Recording needs a secure (HTTPS) connection.",
+        "micFailed": "The microphone could not be opened.",
+        "limitReached": "The recording reached the limit of {minutes} min and ended there."
       }
     },
     "toolsLayout": {

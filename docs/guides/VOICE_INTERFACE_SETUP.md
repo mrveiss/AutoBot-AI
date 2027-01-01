@@ -96,6 +96,10 @@ If the browser's recognition has no network, AutoBot's own takes over; the other
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.
 One recording is ended after `VITE_VOICE_MAX_UTTERANCE_MS` (300000, five minutes), a build setting of the frontend.
 
+The admin console's Voice Interface tool follows the same rule: AutoBot recognises the speech unless the person turns on
+**Use the browser's speech recognition** in the tool (off by default, kept per browser). The console's build reads the
+same `VITE_VOICE_MAX_UTTERANCE_MS`, and waits `VITE_SLM_TRANSCRIBE_TIMEOUT_MS` (300000) for a transcript.
+
 ## API routes
 
 - `POST /api/voice/transcribe` - speech to text for an uploaded clip
