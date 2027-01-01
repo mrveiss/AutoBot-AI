@@ -58,21 +58,22 @@ class WorkerInferenceMixin:
         cached_embedding = await self.embedding_cache.get(cache_key)
         if cached_embedding is not None:
             await self.task_stats.increment("cache_hits")
-            embedding, mock = cached_embedding
+            embedding, mock, device = cached_embedding
             return {
                 "embedding": embedding,
                 "mock": mock,
                 "model_used": model_name,
-                "device": "NPU_CACHED",
+                "device": device,
                 "cache_hit": True,
             }
 
+        await self.task_stats.increment("cache_misses")
         start_time = time.time()
-        embedding, mock = self._generate_embedding_with_origin(text, model_name)
+        embedding, mock, device = self._generate_embedding_with_origin(text, model_name)
         processing_time = (time.time() - start_time) * 1000
 
         # Store in cache (LRU cache handles eviction automatically)
-        await self.embedding_cache.set(cache_key, (embedding, mock))
+        await self.embedding_cache.set(cache_key, (embedding, mock, device))
 
         await self.task_stats.increment("embedding_generations")
 
@@ -80,7 +81,7 @@ class WorkerInferenceMixin:
             "embedding": embedding,
             "mock": mock,
             "model_used": model_name,
-            "device": "NPU" if self.npu_available else "CPU",
+            "device": device,
             "processing_time_ms": processing_time,
             "cache_hit": False,
         }
@@ -93,17 +94,18 @@ class WorkerInferenceMixin:
         optimization_level: str,
     ) -> List[List[float]]:
         """Generate embeddings for multiple texts with thread-safe cache (Issue #68)"""
-        embeddings, _ = await self._generate_npu_embeddings_with_origin(
+        embeddings, _, _ = await self._generate_npu_embeddings_with_origin(
             texts, model_name, use_cache, optimization_level
         )
         return embeddings
 
     async def _generate_npu_embeddings_with_origin(
         self, texts: List[str], model_name: str, use_cache: bool, optimization_level: str
-    ) -> tuple[List[List[float]], bool]:
-        """Generate embeddings and report whether any result is a mock."""
+    ) -> tuple[List[List[float]], bool, str | None]:
+        """Generate embeddings; report whether any is a mock, and the one device that made them all, if one did."""
         embeddings = []
         any_mock = False
+        devices: set[str | None] = set()
         batch_size = self.npu_optimization.get("batch_size", DEFAULT_NPU_BATCH_SIZE)
 
         for i in range(0, len(texts), batch_size):
@@ -116,23 +118,26 @@ class WorkerInferenceMixin:
                 if use_cache:
                     cached = await self.embedding_cache.get(cache_key)
                     if cached is not None:
-                        embedding, mock = cached
+                        embedding, mock, device = cached
                         batch_embeddings.append(embedding)
                         any_mock = any_mock or mock
+                        devices.add(device)
                         await self.task_stats.increment("cache_hits")
                         continue
+                    await self.task_stats.increment("cache_misses")
 
-                embedding, mock = self._generate_embedding_with_origin(text, model_name)
+                embedding, mock, device = self._generate_embedding_with_origin(text, model_name)
                 batch_embeddings.append(embedding)
                 any_mock = any_mock or mock
+                devices.add(device)
 
                 if use_cache:
-                    await self.embedding_cache.set(cache_key, (embedding, mock))
+                    await self.embedding_cache.set(cache_key, (embedding, mock, device))
 
             embeddings.extend(batch_embeddings)
             await asyncio.sleep(0.001)
 
-        return embeddings, any_mock
+        return embeddings, any_mock, devices.pop() if len(devices) == 1 else None
 
     async def perform_semantic_search(
         self,
@@ -141,9 +146,11 @@ class WorkerInferenceMixin:
         document_metadata: List[Dict[str, Any]],
         top_k: int,
         similarity_threshold: float,
-    ) -> List[Dict[str, Any]]:
-        """Perform semantic search with thread-safe stats (Issue #68)"""
-        query_embedding = await self.generate_npu_embeddings([query_text], "nomic-embed-text", True, "speed")
+    ) -> tuple[List[Dict[str, Any]], bool, str | None]:
+        """Perform semantic search; the results, and whether and where the query's vector was made (#24280)."""
+        query_embedding, mock, device = await self._generate_npu_embeddings_with_origin(
+            [query_text], "nomic-embed-text", True, "speed"
+        )
         query_vector = np.array(query_embedding[0])
 
         document_vectors = np.array(document_embeddings)
@@ -172,7 +179,7 @@ class WorkerInferenceMixin:
         results.sort(key=lambda x: x["similarity"], reverse=True)
         await self.task_stats.increment("semantic_searches")
 
-        return results[:top_k]
+        return results[:top_k], mock, device
 
     def _generate_embedding(self, text: str, model_name: str) -> List[float]:
         """
@@ -183,22 +190,22 @@ class WorkerInferenceMixin:
         or tests. Production requests fail loudly instead of returning data
         that can be cached and indexed as real.
         """
-        embedding, _ = self._generate_embedding_with_origin(text, model_name)
+        embedding, _, _ = self._generate_embedding_with_origin(text, model_name)
         return embedding
 
-    def _generate_embedding_with_origin(self, text: str, model_name: str) -> tuple[List[float], bool]:
-        """Return the vector and whether it was generated by the mock backend."""
+    def _generate_embedding_with_origin(self, text: str, model_name: str) -> tuple[List[float], bool, str | None]:
+        """Return the vector, whether the mock backend made it, and the device that ran (None for a mock)."""
         if self._use_real_inference and self._model_manager is not None:
             try:
                 embedding = self._model_manager.generate_embedding(text, model_name)
-                return embedding, False
+                return embedding, False, self.device_in_use(model_name)
             except Exception as e:
                 logger.error("Real inference failed for %s: %s", model_name, e)
                 raise RuntimeError(f"Embedding inference failed for {model_name}: {e}") from e
 
         if self._allow_mock_inference:
             logger.warning("Using explicit mock inference for %s", model_name)
-            return self._generate_mock_embedding(text, model_name), True
+            return self._generate_mock_embedding(text, model_name), True, None
 
         raise RuntimeError(f"Embedding inference is unavailable for {model_name}")
 
@@ -225,7 +232,7 @@ class WorkerInferenceMixin:
         return hashlib.md5(f"{text}:{model_name}".encode(), usedforsecurity=False).hexdigest()
 
     async def _calculate_cache_hit_rate(self) -> float:
-        """Calculate cache hit rate (async for thread-safe stats access)"""
-        total = await self.task_stats.get("embedding_generations")
+        """The share of cache lookups that found an entry, in percent."""
         hits = await self.task_stats.get("cache_hits")
+        total = hits + await self.task_stats.get("cache_misses")
         return (hits / total * 100) if total > 0 else 0.0

@@ -18,7 +18,7 @@ from llc.exceptions import AdapterAuthFailed, SubscriptionQuotaExhausted
 from llc.models import ActivityEventType
 from llc.scheduler.auth_failure import pause_after_auth_failure
 from llc.scheduler.heartbeat_scheduler import LLCHeartbeatScheduler
-from llc.services.controls_service import AgentNotPausableError, ControlsService
+from llc.services.controls_service import AgentNotPausableError, AgentNotResumableError, ControlsService
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 _CS = "llc.services.controls_service"
@@ -58,8 +58,11 @@ class _AgentSession(FakeAsyncSession):
 
     def _apply(self, sql, p):
         if "pause_reason = :reason" not in sql:
+            assert "status <> :terminated" in sql, "the resume must be conditional in the statement"
+            if self.agent["status"] in (None, p["terminated"]):
+                return None
             self.agent.update(status=p["status"], pause_reason=None, pre_pause_status=None)
-            return None
+            return (self.agent["id"],)
         assert "pre_pause_status = status" in sql, "the previous status must come from the row, not a prior read"
         assert "status NOT IN (:paused, :terminated)" in sql, "the pause must be conditional in the statement"
         if self.agent["status"] in (None, p["paused"], p["terminated"]):
@@ -186,6 +189,32 @@ async def test_terminated_agent_is_refused_and_nothing_is_written(redis):
     assert session.agent == before
     log.record.assert_not_awaited()
     redis.set.assert_not_awaited()
+
+
+async def test_terminated_agent_is_not_resumed_and_nothing_is_written(redis):
+    """A termination has no way back: the agent stays terminated, stays paused in Redis, and no resume is logged."""
+    session, log = _AgentSession("terminated"), _log()
+    before = dict(session.agent)
+
+    with pytest.raises(AgentNotResumableError) as refused:
+        await ControlsService(activity_log=log).resume_agent(session, "co", "ag", "user-1")
+
+    assert refused.value.status == "terminated"
+    assert session.agent == before
+    log.record.assert_not_awaited()
+    redis.delete.assert_not_awaited()
+
+
+async def test_sprint_resume_passes_over_an_agent_terminated_meanwhile(redis):
+    """One agent terminated after the list was read does not stop the others, and is not counted."""
+    log = _log()
+    svc = ControlsService(activity_log=log)
+    svc._get_sprint = AsyncMock(return_value={"id": "s"})
+    svc._paused_agents_in_sprint = AsyncMock(return_value=["gone", "works"])
+    svc.resume_agent = AsyncMock(side_effect=[AgentNotResumableError("gone", "terminated"), {}])
+
+    assert await svc.resume_sprint(AsyncMock(), "co", "s", "user-1") == {"sprint_id": "s", "agents_resumed": 1}
+    assert log.record.await_args.kwargs["after"] == {"agents_resumed": 1}
 
 
 async def test_missing_agent_is_not_found_and_sets_no_flag(redis):

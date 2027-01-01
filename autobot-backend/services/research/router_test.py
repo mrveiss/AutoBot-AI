@@ -12,6 +12,7 @@ registry's credential-gating + graceful fallback") rather than assuming it.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import List, Optional
 from unittest.mock import AsyncMock, patch
@@ -20,11 +21,14 @@ import agent_loop.search.registry  # noqa: F401 — force full (non-partial) mod
 from agent_loop.search.base import CATEGORY_GENERAL, SearchResult, WebSearchProvider
 from agent_loop.search.config_declared_provider import ConfigDeclaredSearchProvider, load_source_definitions
 from agent_loop.search.registry import SearchProviderRegistry
+from autobot_shared.testkit.http_responses import streamed_content
 from services.research.router import infer_topic, route_search
 
 
 class _FakeProvider(WebSearchProvider):
     """A minimal, in-test WebSearchProvider — no network, fully controllable."""
+
+    filters_adult_content = True
 
     def __init__(
         self,
@@ -146,7 +150,8 @@ class TestConfigDeclaredSourceEndToEndRouting:
 
     async def test_yaml_declared_source_is_routed_to_by_topic(self, tmp_path):
         config = tmp_path / "research_sources.yaml"
-        config.write_text(
+        await asyncio.to_thread(
+            config.write_text,
             "sources:\n"
             "  - name: docs_source\n"
             "    category: code\n"
@@ -164,6 +169,7 @@ class TestConfigDeclaredSourceEndToEndRouting:
 
         with (
             patch("agent_loop.search.registry.get_search_registry", return_value=_registry(general, config_source)),
+            patch("agent_loop.search.registry.saved_flag", return_value=False),  # a declared source cannot filter
             patch("autobot_shared.url_safety.is_public_url_async", AsyncMock(return_value=True)),
             patch("autobot_shared.security.ssrf_guard.pinned_connector", AsyncMock(return_value=object())),
             patch("aiohttp.ClientSession") as fake_session_cls,
@@ -175,18 +181,10 @@ class TestConfigDeclaredSourceEndToEndRouting:
         assert general.search_calls == []  # config-declared specialist satisfied it; no general-web fallback needed
 
 
-class _FakeAiohttpContent:
-    def __init__(self, body: bytes) -> None:
-        self._body = body
-
-    async def read(self, _n: int) -> bytes:
-        return self._body
-
-
 class _FakeAiohttpResponse:
     def __init__(self, status: int, body: bytes) -> None:
         self.status = status
-        self.content = _FakeAiohttpContent(body)
+        self.content = streamed_content(body)
 
     async def __aenter__(self) -> "_FakeAiohttpResponse":
         return self

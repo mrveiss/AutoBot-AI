@@ -27,6 +27,7 @@ from fastapi import FastAPI
 from api.user_management.dependencies import get_current_user
 from autobot_shared.datetime_utils import datetime_now
 from llc.api import companies
+from llc.kb.collections import KbCollectionManager
 
 _ORG_ID = uuid.uuid4()
 _USER_ID = uuid.uuid4()
@@ -103,7 +104,7 @@ def _membership() -> MagicMock:
 async def test_create_commits_once_and_makes_no_kb_collection(monkeypatch):
     """Happy path: response serialized, one commit, and no empty collections (#19725)."""
     ensure = AsyncMock(side_effect=RuntimeError("chroma down"))  # creating a company doesn't depend on it
-    monkeypatch.setattr(companies.KbCollectionManager, "ensure_collection", ensure)
+    monkeypatch.setattr(KbCollectionManager, "ensure_collection", ensure)
     svc = _create_svc()
     membership = _membership()
     async with _client(_app(svc, membership)) as client:
@@ -117,7 +118,7 @@ async def test_create_commits_once_and_makes_no_kb_collection(monkeypatch):
 @pytest.mark.asyncio
 async def test_create_serialize_failure_rolls_back_no_commit(monkeypatch):
     """A serialization failure before commit also rolls back (#12323)."""
-    monkeypatch.setattr(companies.KbCollectionManager, "ensure_collection", AsyncMock())
+    monkeypatch.setattr(KbCollectionManager, "ensure_collection", AsyncMock())
     monkeypatch.setattr(
         companies,
         "_to_read",

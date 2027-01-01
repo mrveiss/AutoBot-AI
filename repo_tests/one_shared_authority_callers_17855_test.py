@@ -24,6 +24,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -168,7 +169,7 @@ _CONSUMERS: tuple[tuple[str, str | None, frozenset[str], frozenset[str]], ...] =
     ("autobot-backend/security/enterprise/compliance_manager.py", "_get_encryption_key", frozenset({"ensure_and_read_shared_key"}), frozenset({"generate_key"})),
     ("autobot-backend/api/push.py", "_check_ssrf", frozenset({"is_public_url_async"}), frozenset({"ip_address", "getaddrinfo"})),
     ("autobot-slm-backend/api/nodes_execution.py", None, frozenset(), frozenset({"gethostbyname", "gethostname"})),
-    ("autobot-backend/knowledge/pipeline/extractors/semantic_chunker.py", "_estimate_tokens", frozenset({"estimate"}), frozenset({"split"})),
+    ("autobot-backend/utils/token_budget_chunking.py", "_word_count", frozenset({"estimate"}), frozenset({"split"})),
     ("autobot-backend/llm_shared/optimization/prompt_compressor.py", "_count_tokens", frozenset({"estimate_fast"}), frozenset()),
     ("autobot-backend/security/domain_security.py", "_load_config", frozenset({"load_config_file"}), frozenset({"safe_load"})),
     ("autobot-backend/context_window_manager.py", "_load_config", frozenset({"load_config_file"}), frozenset({"safe_load"})),
@@ -190,6 +191,8 @@ _CONSUMERS: tuple[tuple[str, str | None, frozenset[str], frozenset[str]], ...] =
     ("autobot-backend/security/content_firewall.py", None, frozenset({"env_flag"}), frozenset()),
     ("autobot-backend/api/ws_security.py", "authenticate_ws_admin", frozenset({"env_flag"}), frozenset(_ENV_READS)),
     ("autobot-backend/agent_loop/guard_profile.py", "resolve_guard_config_overrides", frozenset({"env_flag"}), frozenset({"truthy"})),
+    ("autobot-backend/services/npu_client.py", "generate_embedding_with_fallback", frozenset({"retry_rounds"}), frozenset({"sleep"})),
+    ("autobot-backend/llm_shared/optimization/rate_limiter.py", "_calculate_delay", frozenset({"calculate_delay"}), frozenset()),
 )  # fmt: skip
 
 
@@ -290,3 +293,134 @@ def test_the_auto_approve_flag_reads_a_typo_as_false() -> None:
     """Default True but its SAFE value is False: a typo must not widen what is auto-approved."""
     modes = _env_flag_modes(_read("autobot-backend/chat_workflow/compose_tool_handler.py"))
     assert modes.get("AUTOBOT_CODEEXEC_AUTOAPPROVE_READONLY") == "false"
+
+
+# row 2: a boolean flag is read by env_utils (``env_flag`` / ``truthy`` / ``parse_flag_or_default``), never by
+# comparing an environment or SSOT string with flag words in place.
+_FLAG_WORDS = frozenset({"true", "false", "1", "0", "yes", "no", "on", "off"})
+_ENV_SOURCES = _ENV_READS | frozenset({"env_raw", "env_str", "_first_env"})
+_CONFIG_ROOTS = ("config.", "ssot_config.")
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+#: file -> comparisons left in place. Shrink-only: convert one, then lower its number. The first four stay
+#: (docs/developer/ARCHITECTURE_EXCEPTIONS.md); the last three wait for the open branches that change them.
+_INLINE_FLAG_PARSERS: dict[str, int] = {
+    "autobot-slm-backend/ansible/roles/tts-worker/files/tts_device.py": 1,
+    "autobot-slm-backend/venv_provenance.py": 1,
+    "autobot_shared/chat_model_context.py": 1,
+    "autobot_shared/paths.py": 1,
+    "autobot-backend/content_reach/_url_guard.py": 1,
+    "autobot-backend/services/mcp_bridge_workers/worker_entrypoint.py": 1,
+    "autobot-backend/services/run_jwt.py": 2,
+}
+
+
+def _own_nodes(scope: ast.AST) -> list[ast.AST]:
+    """Every node of *scope*, with class bodies and lambdas, not descending into the functions nested in it."""
+    return list(scope_nodes(scope, enter=(ast.ClassDef, ast.Lambda)))
+
+
+def _flag_words(node: ast.AST) -> bool:
+    """A flag word, or a literal collection made only of flag words (and blank)."""
+    items = node.elts if isinstance(node, (ast.Tuple, ast.List, ast.Set)) else [node]
+    values = [i.value.lower() for i in items if isinstance(i, ast.Constant) and isinstance(i.value, str)]
+    return len(values) == len(items) and set(values) <= _FLAG_WORDS | {""} and bool(set(values) & _FLAG_WORDS)
+
+
+def _word_set_names(tree: ast.AST) -> set[str]:
+    """Names bound to a literal set of flag words, ``frozenset({...})`` included."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            value = node.value.args[0] if isinstance(node.value, ast.Call) and node.value.args else node.value
+            if isinstance(value, (ast.Tuple, ast.List, ast.Set)) and _flag_words(value):
+                names.update(_dotted(t) for t in node.targets)
+    return names
+
+
+def _from_settings(node: ast.AST, bound: set[str]) -> bool:
+    """Whether *node* reads the environment or an SSOT string, directly or through a name in *bound*."""
+    for part in ast.walk(node):
+        if isinstance(part, ast.Call) and _dotted(part.func) in _ENV_SOURCES:
+            return True
+        if isinstance(part, ast.Subscript) and _dotted(part.value).endswith("environ"):
+            return True
+        if isinstance(part, ast.Attribute) and _dotted(part).startswith(_CONFIG_ROOTS):
+            return True
+        if isinstance(part, ast.Name) and part.id in bound:
+            return True
+    return False
+
+
+def _settings_names(nodes: list[ast.AST]) -> set[str]:
+    return {
+        t.id
+        for n in nodes
+        if isinstance(n, ast.Assign) and _from_settings(n.value, set())
+        for t in n.targets
+        if isinstance(t, ast.Name)
+    }
+
+
+def _inline_flag_parsers(source: str) -> list[int]:
+    """Line numbers of comparisons that read a boolean flag in place."""
+    tree = parse_cache.parse(source)
+    word_sets = _word_set_names(tree)
+    module_bound = _settings_names(_own_nodes(tree))
+    hits: list[int] = []
+    for scope in [tree, *(n for n in ast.walk(tree) if isinstance(n, _SCOPES))]:
+        nodes = _own_nodes(scope)
+        bound = module_bound | _settings_names(nodes)
+        for node in nodes:
+            if not (isinstance(node, ast.Compare) and isinstance(node.ops[0], (ast.Eq, ast.NotEq, ast.In, ast.NotIn))):
+                continue
+            right = node.comparators[0]
+            if (_flag_words(right) or _dotted(right) in word_sets) and _from_settings(node.left, bound):
+                hits.append(node.lineno)
+    return sorted(hits)
+
+
+@pytest.mark.parametrize(
+    ("label", "source", "expected"),
+    [
+        ("an equality", 'A = os.getenv("A", "false").lower() == "true"\n', [1]),
+        ("a word set", 'A = os.environ.get("A", "").lower() in ("1", "yes")\n', [1]),
+        ("a named set", '_ON = {"1", "on"}\nA = os.environ.get("A") in _ON\n', [2]),
+        ("an SSOT string", 'A = config.smtp_tls.lower() != "false"\n', [1]),
+        ("through a local name", 'def f():\n    raw = env_raw("A")\n    return raw.lower() == "off"\n', [3]),
+        ("the shared helper", 'A = env_flag("A")\nB = truthy(config.smtp_tls)\n', []),
+        ("stored data", 'def f(row):\n    return row.value.lower() == "true"\n', []),
+        ("a mode word", 'A = os.environ.get("A") == "nginx"\n', []),
+    ],
+)
+def test_the_flag_parser_matcher_tells_a_copy_from_a_use(label: str, source: str, expected: list[int]) -> None:
+    assert _inline_flag_parsers(source) == expected, label
+
+
+@functools.lru_cache(maxsize=1)
+def _flag_parser_counts() -> tuple[tuple[tuple[str, int], ...], int]:
+    found: list[tuple[str, int]] = []
+    parsed = 0
+    for rel in REACH.examined(repo_root()):
+        source = _read(rel)
+        if rel == "autobot_shared/env_utils.py" or not any(
+            m in source for m in ("environ", "getenv", "config.", "env_")
+        ):
+            continue
+        parsed += 1
+        if hits := _inline_flag_parsers(source):
+            found.append((rel, len(hits)))
+    return tuple(found), parsed
+
+
+def test_the_flag_parser_scan_is_not_vacuous() -> None:
+    _, parsed = _flag_parser_counts()
+    assert parsed >= 100, f"parsed {parsed} files that read the environment or the SSOT config"
+
+
+def test_no_new_inline_flag_parser() -> None:
+    found = dict(_flag_parser_counts()[0])
+    grown = {rel: n for rel, n in found.items() if n > _INLINE_FLAG_PARSERS.get(rel, 0)}
+    assert not grown, f"#17855: {grown} compare a setting with flag words; use autobot_shared.env_utils"
+    stale = {rel: n for rel, n in _INLINE_FLAG_PARSERS.items() if found.get(rel, 0) < n}
+    assert not stale, f"#17855: {stale} have fewer than listed; lower _INLINE_FLAG_PARSERS"

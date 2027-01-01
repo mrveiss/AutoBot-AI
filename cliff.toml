@@ -6,6 +6,7 @@ repo = "AutoBot-AI"
 header = """
 # Changelog\n
 All notable changes to this project will be documented in this file.\n
+Generated from the commit history at each release: do not edit it. Release notes are written as fragments in `changelog/unreleased/`.\n
 """
 body = """
 {%- macro remote_url() -%}
@@ -21,7 +22,7 @@ body = """
 {% for group, commits in commits | group_by(attribute="group") %}
     ### {{ group | striptags | trim | upper_first }}
     {% for commit in commits %}
-        - {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
+        - {% if commit.breaking %}**BREAKING** {% endif %}{% if commit.scope %}*({{ commit.scope }})* {% endif %}\
           {{ commit.message | split(pat="\n") | first | upper_first | trim }}\
           {% if commit.remote.pr_number %} \
             ([#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }}))\

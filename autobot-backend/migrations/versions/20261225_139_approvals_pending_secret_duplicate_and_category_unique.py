@@ -22,16 +22,13 @@ duplicated or not, sits outside the index. The proposers' read still refuses tho
 inserts are still stopped by the index.
 """
 
-from datetime import datetime, timezone
 from typing import Sequence, Union
 
 import sqlalchemy as sa
 from alembic import op
 
-from autobot_shared.logging_manager import get_logger
 from migrations.guards import has_index, has_table
-
-logger = get_logger(__name__)
+from migrations.pending_unique import create_over_duplicates
 
 revision: str = "20261225_139"
 down_revision: Union[str, None] = "20261222_138"
@@ -54,45 +51,6 @@ _INDEXES = (
 )
 
 
-def _where(action: str) -> str:
-    return f"status = 'pending' AND context ->> 'action' = '{action}'"
-
-
-def _surplus(bind, where: str, keys: tuple[str, ...]) -> tuple[int, datetime | None]:
-    """How many pending rows follow the oldest of their key, and the newest ``created_at`` among them."""
-    partition = ", ".join(keys)
-    query = (
-        f"SELECT count(*), max(created_at) FROM (SELECT created_at, row_number() "  # nosec B608
-        f"OVER (PARTITION BY {partition} ORDER BY created_at, id) AS position "
-        f"FROM {_TABLE} WHERE {where}) AS ranked WHERE position > 1"
-    )
-    count, newest = bind.execute(sa.text(query)).one()
-    return count, newest
-
-
-def _timestamp_literal(value: datetime) -> str:
-    """A constant of the column's own type: comparing across the two types is only STABLE, so no index takes it.
-
-    ``created_at`` is ``TIMESTAMP`` where revision 006 made the table and ``TIMESTAMPTZ`` where the model did; the
-    driver returns a naive or an aware value to match. An aware one is written in UTC with its offset, so it does
-    not depend on the session time zone; a naive one has no zone to depend on.
-    """
-    kind = "TIMESTAMP"
-    if value.tzinfo is not None:
-        kind, value = "TIMESTAMPTZ", value.astimezone(timezone.utc)
-    return f"{kind} '{value.isoformat(sep=' ', timespec='microseconds')}'"
-
-
-def _create(bind, index: str, action: str, keys: tuple[str, ...]) -> None:
-    where = _where(action)
-    count, newest = _surplus(bind, where, keys)
-    if count:
-        logger.warning("%s: %d already-duplicated pending proposal(s); older rows stay outside it", index, count)
-        where = f"{where} AND created_at > {_timestamp_literal(newest)}"
-    columns = [sa.text(key) for key in keys]
-    op.create_index(index, _TABLE, columns, unique=True, postgresql_where=sa.text(where))
-
-
 def upgrade() -> None:
     bind = op.get_bind()
     if bind.dialect.name != "postgresql" or not has_table(_TABLE):
@@ -101,7 +59,7 @@ def upgrade() -> None:
     bind.execute(sa.text(f"LOCK TABLE {_TABLE} IN SHARE MODE"))
     for index, action, keys in _INDEXES:
         if not has_index(_TABLE, index):
-            _create(bind, index, action, keys)
+            create_over_duplicates(bind, index, action, keys)
 
 
 def downgrade() -> None:

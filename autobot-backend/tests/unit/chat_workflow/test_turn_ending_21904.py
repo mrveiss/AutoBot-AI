@@ -216,7 +216,7 @@ def test_a_non_mapping_metadata_does_not_stop_the_dedupe():
         {
             "id": "b",
             "sender": "assistant",
-            "text": "yy",
+            "text": "xy",
             "messageType": "response",
             "metadata": ["l"],
             "timestamp": "2026-11-20T19:00:02+00:00",

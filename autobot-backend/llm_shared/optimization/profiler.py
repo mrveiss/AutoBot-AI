@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List
 
+from autobot_shared.env_utils import truthy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 
@@ -47,11 +48,7 @@ INFERENCE_STAGES: List[str] = [
 
 def _is_profiling_enabled() -> bool:
     """Check if inference profiling is enabled via environment variable."""
-    return config.inference_profiling.lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    return truthy(config.inference_profiling)
 
 
 def _get_history_dir() -> Path:

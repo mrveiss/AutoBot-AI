@@ -86,9 +86,9 @@ from utils.file_categorization import (
     ALL_CODE_EXTENSIONS,
     JS_EXTENSIONS,
     PYTHON_EXTENSIONS,
-    SKIP_DIRS,
     TS_EXTENSIONS,
     VUE_EXTENSIONS,
+    is_skipped_path,
 )
 
 logger = get_logger(__name__)
@@ -808,7 +808,7 @@ class CodeIndexer:
                 # under `.worktrees/`, a home directory, a `.cache` — matched the
                 # hidden-directory rule and the walk silently collected nothing.
                 relative_parts = path.relative_to(root).parts
-                if path.is_dir() or any(part.startswith(".") or part in SKIP_DIRS for part in relative_parts):
+                if path.is_dir() or is_skipped_path(path, root) or any(p.startswith(".") for p in relative_parts):
                     continue
                 suffix = path.suffix.lower()
                 if suffix in _EXTRACTORS:

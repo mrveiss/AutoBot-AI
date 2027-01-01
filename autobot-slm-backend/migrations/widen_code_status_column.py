@@ -12,7 +12,7 @@ Related to Issue #1622.
 
 import logging
 
-from migrations.utils import get_connection, table_exists
+from migrations.utils import defer, get_connection, table_exists
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +23,7 @@ def migrate(db_url: str) -> None:
     cursor = conn.cursor()
 
     if not table_exists(cursor, "nodes"):
+        defer("nodes")  # not done: the runner tries it again (#14654)
         logger.error("nodes table does not exist.")
         conn.close()
         return

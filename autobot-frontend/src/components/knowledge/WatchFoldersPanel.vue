@@ -370,7 +370,7 @@ onMounted(async () => {
 /* .stat-card / .stat-label / .stat-value are the shared classes from
    assets/css/components.css — no local override needed. */
 .stat-error {
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .action-bar {
@@ -504,7 +504,7 @@ onMounted(async () => {
 
 .status-active {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-inactive {

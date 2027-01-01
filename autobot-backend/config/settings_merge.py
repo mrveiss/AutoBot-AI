@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, Set, Tuple
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_file import write_private_file
 from config.config_masks import restore_masks
+from config.config_removal import refuse_credential_loss
 from config.loader import deep_merge, require_loadable
 
 logger = logging.getLogger(__name__)
@@ -121,9 +122,50 @@ def file_with_changes(
     return saved
 
 
-def save_changes(path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_paths: Set[Tuple[str, ...]]) -> None:
-    """Write this process's changes into the settings file. Call under the file lock."""
-    _write_settings(path, file_with_changes(path, loaded, ours, set_paths))
+def refuse_yaml_credential_loss(path: Path, content: Dict[str, Any]) -> None:
+    """Refuse a config.yaml write that drops or empties a credential the file holds (#17038).
+
+    ``prompts`` live in ``prompts/``, so a save that strips them loses nothing. A file that cannot be loaded is
+    refused by :func:`require_loadable`: what it holds cannot be told.
+    """
+    held = require_loadable(path)
+    refuse_credential_loss(
+        {key: value for key, value in held.items() if key != "prompts"},
+        {key: value for key, value in content.items() if key != "prompts"},
+    )
+
+
+def refuse_settings_credential_loss(base_file: Path, held: Dict[str, Any], after: Dict[str, Any]) -> None:
+    """Refuse a settings.json change that drops or empties a credential, in the file or in effect over *base_file*.
+
+    The second catches ``""`` written over a credential only config.yaml stores (#17038). A missing config.yaml
+    stores nothing; one that cannot be loaded raises ``ConfigFileUnloadableError``, since nothing can be told.
+    """
+    refuse_credential_loss(held, after)
+    base = require_loadable(base_file)
+    refuse_credential_loss(deep_merge(base, held), deep_merge(base, after))
+
+
+def save_changes(
+    path: Path,
+    loaded: Dict[str, Any],
+    ours: Dict[str, Any],
+    set_paths: Set[Tuple[str, ...]],
+    base_file: Path | None = None,
+    *,
+    approved_removal: bool = False,
+) -> None:
+    """Write this process's changes into the settings file. Call under the file lock.
+
+    A change that loses a credential, in the file or in effect over *base_file* (config.yaml beside it by
+    default), is refused and nothing is written. Only the approved removal of stored copies passes
+    ``approved_removal``.
+    """
+    content = file_with_changes(path, loaded, ours, set_paths)
+    if not approved_removal:
+        base_file = base_file or path.with_name("config.yaml")
+        refuse_settings_credential_loss(base_file, require_loadable(path), content)
+    _write_settings(path, content)
 
 
 def leaf_paths(changes: Dict[str, Any], prefix: Tuple[str, ...] = ()) -> Set[Tuple[str, ...]]:
@@ -149,7 +191,13 @@ def edited_only(
     return edits
 
 
-def merge_into_settings_file(path: Path, changes: Dict[str, Any]) -> None:
-    """Deep-merge *changes* into the settings file under its lock. BLOCKING."""
+def merge_into_settings_file(path: Path, changes: Dict[str, Any], base_file: Path | None = None) -> None:
+    """Deep-merge *changes* into the settings file under its lock. BLOCKING.
+
+    Refused when it would lose a credential, as :func:`save_changes` is.
+    """
     with exclusive_file_lock(path):
-        _write_settings(path, deep_merge(require_loadable(path), changes))
+        held = require_loadable(path)
+        content = deep_merge(held, changes)
+        refuse_settings_credential_loss(base_file or path.with_name("config.yaml"), held, content)
+        _write_settings(path, content)

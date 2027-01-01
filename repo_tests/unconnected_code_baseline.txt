@@ -93,7 +93,6 @@ module:autobot-backend/utils/monitoring_alerts.py	#10603
 module:autobot-backend/utils/ollama_connection_pool.py	#10603
 module:autobot-backend/utils/pipeline_profiler.py	#10603
 module:autobot-backend/utils/security_patterns.py	#10603
-module:autobot-backend/utils/token_budget_chunking.py	#10603
 module:autobot-backend/utils/traced_http_client.py	#10603
 module:autobot-slm-backend/_slm_stub_lifetime.py	#10603
 module:autobot-slm-backend/monitoring/benchmark_types.py	#10603
@@ -138,7 +137,6 @@ route:autobot-backend/api/a2a_trust.py:POST /trust/grant	#10603
 route:autobot-backend/api/adapters.py:GET /{adapter_type}/models	#10603
 route:autobot-backend/api/adapters.py:GET /{adapter_type}/test	#10603
 route:autobot-backend/api/adapters.py:POST /ollama/pull	#10603
-route:autobot-backend/api/admin_oauth_bundle_strip.py:POST /oauth-bundle-strip/requests	#10603
 route:autobot-backend/api/admin_orphan_storage.py:POST /orphan-storage/deletion-requests	#10603
 route:autobot-backend/api/admin_retention_policies.py:DELETE /retention-policies/{policy_type}	#10603
 route:autobot-backend/api/admin_retention_policies.py:GET /retention-policies/{policy_type}	#10603
@@ -242,7 +240,6 @@ route:autobot-backend/api/branch_health.py:GET /branch-health/all	#10603
 route:autobot-backend/api/branch_health.py:GET /branch-health/diverged	#10603
 route:autobot-backend/api/branch_health.py:GET /branch-health/stale	#10603
 route:autobot-backend/api/branch_health.py:GET /branch-health/unhealthy	#10603
-route:autobot-backend/api/browser_mcp.py:POST /mcp/state	#10603
 route:autobot-backend/api/cache_management.py:DELETE /invalidate/{data_type}	#10603
 route:autobot-backend/api/cache_management.py:DELETE /semantic-cache/clear	#10603
 route:autobot-backend/api/cache_management.py:GET /context-sufficiency/stats	#10603
@@ -347,19 +344,12 @@ route:autobot-backend/api/execution_snapshots.py:POST /execution/snapshots	#1060
 route:autobot-backend/api/execution_snapshots.py:POST /execution/snapshots/{snapshot_id}/restore	#10603
 route:autobot-backend/api/files.py:GET /download/{path:path}	#10603
 route:autobot-backend/api/files.py:GET /view/{path:path}	#10603
-route:autobot-backend/api/filesystem_mcp.py:GET /mcp/list_allowed_directories	#10603
 route:autobot-backend/api/filesystem_mcp.py:POST /mcp/resources/subscribe	#10603
 route:autobot-backend/api/filesystem_mcp.py:POST /mcp/resources/unsubscribe	#10603
 route:autobot-backend/api/git_mcp.py:GET /mcp/info	#10603
 route:autobot-backend/api/git_mcp.py:GET /mcp/service_status	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/blame	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/branch	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/diff	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/log	#10603
 route:autobot-backend/api/git_mcp.py:POST /mcp/resources/subscribe	#10603
 route:autobot-backend/api/git_mcp.py:POST /mcp/resources/unsubscribe	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/show	#10603
-route:autobot-backend/api/git_mcp.py:POST /mcp/status	#10603
 route:autobot-backend/api/graph_rag.py:GET /collections/{collection_id}/graph	#10603
 route:autobot-backend/api/heartbeat.py:GET /{agent_id}/runs/{run_id}	#10603
 route:autobot-backend/api/heartbeat.py:PATCH /{agent_id}/session	#10603
@@ -367,12 +357,6 @@ route:autobot-backend/api/heartbeat.py:POST /{agent_id}/error	#10603
 route:autobot-backend/api/heartbeat.py:POST /{agent_id}/recover	#10603
 route:autobot-backend/api/heartbeat.py:POST /{agent_id}/terminate	#10603
 route:autobot-backend/api/http_client_mcp.py:GET /mcp/status	#10603
-route:autobot-backend/api/http_client_mcp.py:POST /mcp/delete	#10603
-route:autobot-backend/api/http_client_mcp.py:POST /mcp/get	#10603
-route:autobot-backend/api/http_client_mcp.py:POST /mcp/head	#10603
-route:autobot-backend/api/http_client_mcp.py:POST /mcp/patch	#10603
-route:autobot-backend/api/http_client_mcp.py:POST /mcp/post	#10603
-route:autobot-backend/api/http_client_mcp.py:POST /mcp/put	#10603
 route:autobot-backend/api/integration_cicd.py:GET /{provider}/pipelines	#10603
 route:autobot-backend/api/integration_cicd.py:GET /{provider}/pipelines/{pipeline_id}/logs	#10603
 route:autobot-backend/api/integration_cicd.py:GET /{provider}/pipelines/{pipeline_id}/status	#10603
@@ -1078,7 +1062,6 @@ route:autobot-backend/api/memory.py:DELETE /relations	#20975
 route:autobot-backend/api/memory.py:GET /graph	#20975
 route:autobot-backend/api/memory.py:GET /search	#20975
 route:autobot-backend/api/memory.py:POST /relations	#20975
-route:autobot-backend/api/memory_lifecycle.py:GET /lifecycle	#20975
 route:autobot-backend/api/merge_conflict_resolution.py:GET /check	#20973
 route:autobot-backend/api/merge_conflict_resolution.py:GET /strategies	#20973
 route:autobot-backend/api/merge_conflict_resolution.py:POST /analyze	#20973
@@ -1350,7 +1333,6 @@ route:autobot-slm-backend/api/agent_ledger.py:GET /waitlists	#21651
 route:autobot-slm-backend/api/auth.py:POST /users	#21651
 route:autobot-slm-backend/api/code_source.py:POST /upload-package	#21651
 route:autobot-slm-backend/api/code_sync.py:GET /nodes/{node_id}/package	#21651
-route:autobot-slm-backend/api/memory_lifecycle_proxy.py:GET /lifecycle	#21651
 route:autobot-slm-backend/api/performance.py:GET /metrics/node/{node_id}	#21651
 route:autobot-slm-backend/api/redis_service.py:GET /status	#21651
 # The one-time re-measure of #21629 (frozen in unconnected_code_remeasure_21583.txt): frontend source files nothing imports.

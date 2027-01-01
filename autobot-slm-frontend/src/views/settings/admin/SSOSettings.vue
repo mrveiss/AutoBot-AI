@@ -23,7 +23,7 @@ import {
   type SSOProviderHealthResponse,
 } from '@/composables/useSsoApi'
 import { getStatusBadgeClass, getStatusLabel } from '@/utils/node-status'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 const api = useSsoApi()
@@ -42,7 +42,7 @@ const editingProvider = ref<SSOProviderResponse | null>(null)
 const healthMap = ref<Record<string, SSOProviderHealthResponse>>({})
 
 function providerHealth(providerId: string): SSOProviderHealthResponse | null {
-  return healthMap.value[providerId] ?? null
+  return ownValue(healthMap.value, providerId, null)
 }
 
 // Provider types with their endpoint templates
@@ -428,7 +428,7 @@ onMounted(fetchProviders)
                 class="px-2 py-1 text-xs font-medium rounded-full"
                 :class="provider.is_active
                   ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-                  : 'bg-autobot-bg-tertiary text-autobot-text-secondary'"
+                  : 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'"
               >
                 {{ provider.is_active ? $t('settings.admin.sSOSettings.enabled') : $t('settings.admin.sSOSettings.disabled') }}
               </span>

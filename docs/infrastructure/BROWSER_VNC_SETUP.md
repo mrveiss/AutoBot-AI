@@ -150,11 +150,10 @@ File: `autobot-frontend/src/config/ServiceDiscovery.js`
 ```javascript
 vnc_playwright: {
   envVar: 'VITE_PLAYWRIGHT_VNC_URL',
-  hostVar: 'VITE_PLAYWRIGHT_VNC_HOST',
   portVar: 'VITE_PLAYWRIGHT_VNC_PORT',
-  port: '6080',
-  protocol: 'http',
-  fallbackHosts: [NetworkConstants.BROWSER_VM_IP, ...] // Browser VM first
+  port: String(cfg.vnc.playwright.port),
+  protocol: cfg.httpProtocol,
+  fallbackHosts: [cfg.vnc.playwright.host, 'localhost', '127.0.0.1']
 },
 ```
 

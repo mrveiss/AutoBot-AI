@@ -230,7 +230,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseCard } from '@autobot/ui'
+import { BaseCard, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
@@ -325,7 +325,7 @@ function getCategoryIcon(categoryId: string): IconName {
     unused_imports: 'unlink',
     default: 'tag',
   }
-  return iconMap[categoryId] || iconMap.default
+  return ownValue(iconMap, categoryId, iconMap.default)
 }
 </script>
 

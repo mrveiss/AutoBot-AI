@@ -39,6 +39,7 @@ from constants.threshold_constants import CategoryDefaults
 from knowledge.chunk_identity import carry_store_id, stamp_chunk_id
 from knowledge.platform_docs import PLATFORM_DOCS_GRANT, PLATFORM_DOCS_GRANT_VERSION
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
+from knowledge.source_file import entry_name
 from services.knowledge import doc_index_store_guard as store_guard
 from services.knowledge.doc_index_orphans import chunk_base_id, drop_collection, reindex_file, resolve_collection
 from services.knowledge.doc_markdown_chunks import (
@@ -47,6 +48,7 @@ from services.knowledge.doc_markdown_chunks import (
     _parse_frontmatter,
 )
 from services.knowledge.doc_taxonomy import category_of
+from services.knowledge.sync_queue_in_work import writing_under_claim
 from services.knowledge.synthesis_schema_loader import SynthesisSchema, load_synthesis_schema
 
 logger = get_logger(__name__)
@@ -128,7 +130,7 @@ EXCLUDE_PATTERNS = [
     r".*\.log$",
     r".*/archives/.*",
     r".*/reports/finished/.*",
-    r".*/changelog/.*",
+    r".*/(changelog|feature-records)/.*",
     r".*/_index\.md$",
 ]
 
@@ -358,8 +360,6 @@ class DocIndexerService:
             return True
 
         try:
-            import asyncio
-
             from llama_index.embeddings.ollama import OllamaEmbedding
 
             from autobot_shared.runtime_data_paths import chromadb_data_dir
@@ -528,14 +528,14 @@ class DocIndexerService:
         return self._create_collection(self.COLLECTION_NAME, model_name, embed_dim)
 
     def needs_indexing(self) -> bool:
-        """Check if collection is empty and needs initial indexing."""
+        """Whether the collection is empty or lacks a documentation file (#24433)."""
         if not self._initialized or not self._collection:
             return True
-        # Issue #10420: a dim-mismatch recreate wiped the index — force re-embed.
-        # getattr guard keeps __new__-built fixtures (which skip __init__) safe.
+        # #10420: a dim-mismatch recreate wiped the index (getattr: __new__-built fixtures skip __init__).
         if getattr(self, "_needs_reindex", False):
             return True
-        return store_guard.read_count(self._collection) == 0
+        indexable = (self._collection, _select_files(self._root_dir), [], self._root_dir)
+        return store_guard.read_count(self._collection) == 0 or bool(store_guard.with_unindexed(*indexable))
 
     def _full_reindex_reason(self) -> str | None:
         """Why this run must re-embed everything (None: it need not); refuses on an unknown or moved store (#20886)."""
@@ -606,12 +606,13 @@ class DocIndexerService:
     def _embed_and_upsert(self, content: str, chunk_id: str, metadata: Dict[str, Any]) -> None:
         """Embed *content* and upsert into ChromaDB. Raises on failure."""
         embedding = self._embed_model.get_text_embedding(content)
-        self._collection.upsert(
-            ids=[chunk_id],
-            embeddings=[embedding],
-            documents=[content],
-            metadatas=[stamp_chunk_id(metadata, chunk_id)],  # #18142: the Chroma id is also the stored chunk_id
-        )
+        with writing_under_claim():  # this runs in a thread, which the cancel of a lost claim does not end (#24247)
+            self._collection.upsert(
+                ids=[chunk_id],
+                embeddings=[embedding],
+                documents=[content],
+                metadatas=[stamp_chunk_id(metadata, chunk_id)],  # #18142: the Chroma id is also the stored chunk_id
+            )
         self._embed_progress.tick()
 
     def _split_and_embed(
@@ -637,13 +638,7 @@ class DocIndexerService:
             return True
         except Exception as e:
             if not self._is_oversized_error(e) or depth >= max_depth:
-                logger.warning(
-                    "Dropping chunk %s (depth=%d, chars=%d): %s",
-                    chunk_id,
-                    depth,
-                    len(content),
-                    e,
-                )
+                logger.warning("Dropping chunk %s (depth=%d, chars=%d): %s", chunk_id, depth, len(content), e)
                 return False
 
         logger.warning(
@@ -789,7 +784,7 @@ class DocIndexerService:
             content = await asyncio.to_thread(file_path.read_text, encoding="utf-8")
             if not content.strip():
                 return IndexResult(total_files=1, skipped=1)
-            rel_path = os.path.relpath(file_str, self._root_dir)
+            rel_path = entry_name(file_str, self._root_dir)
             indexed, total_chunks = await self._index_file_chunks(file_str, content, rel_path, tier)
             if total_chunks == 0:
                 return IndexResult(total_files=1, skipped=1)
@@ -800,7 +795,7 @@ class DocIndexerService:
 
     async def _index_single_file_content(self, file_path: str, tier: int, result: IndexResult) -> None:
         """Read, chunk, and index a single file. Helper for index_all (#1385)."""
-        rel_path = os.path.relpath(file_path, self._root_dir)
+        rel_path = entry_name(file_path, self._root_dir)
         try:
             # #7467: was sync `Path(file_path).read_text` blocking the event loop.
             content = await asyncio.to_thread(Path(file_path).read_text, encoding="utf-8")
@@ -835,7 +830,8 @@ class DocIndexerService:
         """
         hash_cache = _load_hash_cache()
         original_count = len(files)
-        files, new_hashes = _filter_changed_files(files, hash_cache, self._root_dir)
+        changed, new_hashes = _filter_changed_files(files, hash_cache, self._root_dir)
+        files = store_guard.with_unindexed(self._collection, files, changed, self._root_dir)
         skipped = original_count - len(files)
         total_result.skipped = skipped
         total_result.total_files = original_count
@@ -911,7 +907,7 @@ class DocIndexerService:
         force, refused = self._begin_run(force, len(files))
         if refused:
             return refused
-        planned = self._plan_run(force, files, total_result, start_time)
+        planned = await asyncio.to_thread(self._plan_run, force, files, total_result, start_time)  # disk and store
         if planned is None:
             return total_result
         files, new_hashes = planned

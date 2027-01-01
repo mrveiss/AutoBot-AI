@@ -30,7 +30,7 @@ import asyncio
 import os
 import socket
 import uuid
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional, TypeVar
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
@@ -45,6 +45,11 @@ DEFAULT_REFRESH_S = 10
 DEFAULT_POLL_S = 15
 
 Hook = Callable[[], Awaitable[None] | None]
+T = TypeVar("T")
+
+
+class LeaderLeaseLost(RuntimeError):
+    """The work of :meth:`LeaderLease.run_while_held` was cancelled: this worker no longer holds the lease."""
 
 
 def worker_identity(*, unique: bool = False) -> str:
@@ -179,23 +184,66 @@ class LeaderLease:
                 logger.error("Leader loop error for %s: %s", self.label, exc)
                 await asyncio.sleep(self.poll_s)
 
+    async def run_while_held(self, work: Callable[[], Awaitable[T]]) -> T:
+        """Run *work* under this lease, which the caller holds, renewing it meanwhile; then release it.
+
+        For one long job, where :meth:`run` would let the lease lapse during the tick. Raises
+        :class:`LeaderLeaseLost`, with *work* cancelled and ended, once another worker may hold the lease.
+        """
+        working = asyncio.ensure_future(work())
+        renewing = asyncio.create_task(self._renew_until_lost())
+        try:
+            await asyncio.wait({working, renewing}, return_when=asyncio.FIRST_COMPLETED)
+            if working.done():
+                return working.result()
+            raise LeaderLeaseLost(self.label)
+        finally:
+            for task in (working, renewing):
+                task.cancel()
+            await asyncio.gather(working, renewing, return_exceptions=True)
+            await self.release()
+
+    async def _renew_until_lost(self) -> None:
+        """Renew until another worker may hold the key: at once when one does, else a TTL after the last answer.
+
+        An answer is waited for until then at the latest: a store that stays silent does not raise (#24142).
+        """
+        clock = asyncio.get_running_loop().time
+        lifetime = self.ttl_ms / 1000
+        renewed_at = clock()
+        while True:
+            await asyncio.sleep(self.refresh_s)
+            asked_at = clock()
+            try:
+                state = await asyncio.wait_for(self.hold_or_refresh(), timeout=renewed_at + lifetime - asked_at)
+            except asyncio.TimeoutError:
+                state = None
+            if state:
+                renewed_at = asked_at
+            elif state is False or clock() - renewed_at + self.refresh_s >= lifetime:
+                logger.error("%s: lost the lease in the middle of its work (%s)", self.label, self.worker_id)
+                return
+
     async def release(self) -> None:
         """Drop the lease if held, so another worker can take over immediately.
 
         Best-effort: deletes only when the key still carries this worker's id, in
         one atomic compare-and-delete, so a lease that expired and was retaken --
-        even between a read and a delete -- is never deleted.
+        even between a read and a delete -- is never deleted. After a TTL without an answer the lease has
+        ended by itself, so nothing is waited for any longer.
         """
         if not self._is_leader:
             return
         self._is_leader = False
         try:
-            redis = await self._client()
-            if redis is None:
-                return
-            await delete_if_value(redis, self.key, self.worker_id)
+            await asyncio.wait_for(self._delete_own_key(), timeout=self.ttl_ms / 1000)
         except Exception as exc:
-            logger.warning("Failed to release leader lease %s: %s", self.label, exc)
+            logger.warning("Failed to release leader lease %s: %s", self.label, str(exc) or type(exc).__name__)
+
+    async def _delete_own_key(self) -> None:
+        redis = await self._client()
+        if redis is not None:
+            await delete_if_value(redis, self.key, self.worker_id)
 
 
 async def _call(hook: Hook | None) -> None:
@@ -207,4 +255,4 @@ async def _call(hook: Hook | None) -> None:
         await result
 
 
-__all__ = ["LeaderLease", "worker_identity", "DEFAULT_TTL_MS", "DEFAULT_REFRESH_S", "DEFAULT_POLL_S"]
+__all__ = ["LeaderLease", "LeaderLeaseLost", "worker_identity", "DEFAULT_TTL_MS", "DEFAULT_REFRESH_S", "DEFAULT_POLL_S"]

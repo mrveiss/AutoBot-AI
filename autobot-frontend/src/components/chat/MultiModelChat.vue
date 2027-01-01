@@ -111,7 +111,7 @@ const promptText = ref('')
 
 // Map model name → formatted context window label (GH#8990)
 const contextWindowLabel = computed(() => {
-  const map: Record<string, string> = {}
+  const map: Record<string, string> = Object.create(null)
   for (const m of llmModels.value) {
     if (!m.context_window) continue
     const cw = m.context_window
@@ -302,8 +302,8 @@ defineExpose({ reset })
 }
 
 .multi-model-chat__response-badge--error {
-  background: var(--color-error-900, var(--mmchat-badge-error-bg));
-  color: var(--color-error-300, var(--mmchat-badge-error-text));
+  background: var(--mmchat-badge-error-bg);
+  color: var(--mmchat-badge-error-text);
 }
 
 .multi-model-chat__response-body {

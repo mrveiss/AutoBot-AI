@@ -92,7 +92,7 @@ def test_session_identity_and_a_platform_admin_tenant_flag_are_not_superadmin():
 @pytest.mark.asyncio
 async def test_the_tenant_path_takes_superadmin_only_from_the_verified_argument_not_the_platform_flag():
     tenant = TenantContext(org_id=uuid.uuid4(), user_id=uuid.uuid4(), is_platform_admin=True)
-    with patch("knowledge.tenant_groups.tenant_group_ids", new=AsyncMock(return_value=[])):
+    with patch("knowledge.tenant_groups.tenant_team_ids", new=AsyncMock(return_value=[])):
         assert (await kb_principal_from_tenant(tenant, MagicMock())).is_superadmin is False
         assert (await kb_principal_from_tenant(tenant, MagicMock(), is_superadmin=True)).is_superadmin is True
 

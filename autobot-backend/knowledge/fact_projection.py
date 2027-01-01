@@ -19,9 +19,10 @@ could not distinguish from an empty one:
   makes the Redis copy disposable rather than a second original.
 
 ``knowledge.fact_store`` is imported inside each method, never at module
-scope: it pulls SQLAlchemy, which the startup-import smoke environment does
-not install, so a module-level import would break every importer of this
-file rather than only the paths that actually touch the durable store.
+scope: it brings the database models and the session factory with it, and
+importing this file must not load the database layer for the many callers that
+only use the Redis copy. No environment lacks SQLAlchemy; that was the reason
+once (#15723).
 
 Split out of ``facts.py`` rather than added to it: that module is a
 grandfathered large file whose exemption freezes the size it was granted for
@@ -34,7 +35,8 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import Counter, defaultdict
-from typing import Any, Dict
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict
 
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.content_digest import fact_dedup_key
@@ -43,8 +45,11 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import take_fact_hash
 from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
-from knowledge.ingestion_visibility import is_unowned
+from knowledge.ingestion_visibility import BACKFILL_OUTCOMES, is_unowned, provenance_label
+from knowledge.ownership import VisibilityLevel
+from knowledge.ownership_index import ownership_changed
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
+from knowledge.source_copies import is_own_copy
 from knowledge.write_scope import current_caller_write
 
 logger = get_logger(__name__)
@@ -80,6 +85,65 @@ class FactProjectionMixin:
         logger.info("Fact %s served from the durable row; its Redis projection is missing", fact_id)
         return {"content": row["content"], "timestamp": ""}, row["metadata"]
 
+    async def _fact_to_replace(self, fact_id: str) -> tuple[Dict[str, Any], Dict[str, Any]] | None:
+        """What a write under *fact_id* replaces; ``None`` when the id is new."""
+        return await self._read_fact_for_write(fact_id)
+
+    @asynccontextmanager
+    async def _replacing(self, fact_id: str, replaced: tuple | None, new_metadata: Dict[str, Any]) -> AsyncIterator:
+        """Withdraw what the write inside replaces; when that write fails or is cut off, the earlier text comes back.
+
+        What is stored is then projected again, and the fact is queued for the reconciler, which embeds it (#24057).
+        It is queued only then: queued beforehand, the reconciler could write the earlier vector again just before
+        the new one, which ChromaDB would then leave out.
+        """
+        if replaced is None:
+            yield
+            return
+        try:
+            await self._withdraw_replaced(fact_id, replaced, new_metadata)
+            yield
+        except BaseException:  # a time limit cancels the write
+            await self.serve_what_is_stored(fact_id)
+            raise
+
+    async def serve_what_is_stored(self, fact_id: str) -> None:
+        """Bring search back in line with the row, whichever text it holds. Never raises."""
+        from background_vectorization import PENDING_SET_KEY
+        from knowledge import fact_store
+
+        try:
+            if (row := await fact_store.load_fact(fact_id)) is not None:
+                await self._project_fact_to_redis(fact_id, row["content"], row["metadata"])
+        except Exception as exc:
+            logger.warning("Could not project fact %s again: %s", fact_id, type(exc).__name__)
+        try:
+            await asyncio.to_thread(self.redis_client.sadd, PENDING_SET_KEY, fact_id)
+        except Exception as exc:  # the reconciler's full scan still finds it
+            logger.warning("Could not queue fact %s to be embedded again: %s", fact_id, type(exc).__name__)
+
+    async def _withdraw_replaced(self, fact_id: str, replaced: tuple, new_metadata: Dict[str, Any]) -> None:
+        """Take the text a new one replaces out of search and the duplicate check (#23881).
+
+        The row and the hash are overwritten by the write that follows. The vector is not: ChromaDB's ``add`` leaves
+        an id it has as it is, so search would go on finding the old words. And the old text's hash entry would
+        answer a later write of those words with this fact, which no longer holds them. The vector goes first: when
+        that fails nothing has changed yet, and the write is reported as failed.
+        """
+        decoded, metadata = replaced
+        await self._delete_fact_from_vector_store(fact_id)
+        if old_content := decoded.get("content"):
+            key = "content_hash:%s" % fact_dedup_key(old_content)
+            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
+                await asyncio.to_thread(self.redis_client.delete, key)
+        if (old_key := metadata.get("unique_key")) and old_key != new_metadata.get("unique_key"):
+            key = "unique_key:man_page:%s" % old_key
+            if decode_redis_value(await asyncio.to_thread(self.redis_client.get, key)) == fact_id:
+                await asyncio.to_thread(self.redis_client.delete, key)
+        manager = getattr(self, "ownership_manager", None)
+        if manager and ownership_changed(metadata, new_metadata):  # the write files it under its new owner
+            await manager.cleanup_ownership_indexes(fact_id, {**metadata, "visibility": VisibilityLevel.SYSTEM})
+
     async def _serve_again_if_superseded(self, fact_id: str) -> None:
         """Clear the withheld-pending-removal mark of a fact an exact duplicate just re-used (#22617).
 
@@ -97,10 +161,10 @@ class FactProjectionMixin:
             logger.warning("Could not serve fact %s again after an exact duplicate: %s", fact_id, exc)
 
     async def _check_for_duplicates(
-        self, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+        self, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None, near_match: bool = False
     ) -> Dict[str, Any] | None:
         """
-        Check for duplicate facts by unique_key, content hash, or semantic similarity.
+        Check for duplicate facts by unique_key, content hash, or, when asked, semantic similarity.
 
         Issue #281: Extracted helper for duplicate detection.
         Issue #3788: Added semantic similarity check via ChromaDB.
@@ -116,12 +180,13 @@ class FactProjectionMixin:
                 `content` (#13708 round 4) -- the caller's raw, pre-redaction submission,
                 so two different secrets that both redact to the same placeholder don't
                 collide into a false "duplicate". Defaults to `content` when not given.
+            near_match: Whether a similar fact answers as well; see ``store_fact`` (#23881).
 
         Returns:
             Duplicate result dict if found, None otherwise
         """
-        # Check for duplicates using unique_key if provided
-        if "unique_key" in metadata:
+        # Check for duplicates using unique_key if provided; the chunks of a document would all share it (#24057)
+        if "unique_key" in metadata and not is_own_copy(metadata):
             existing = await self._find_fact_by_unique_key(metadata["unique_key"], metadata)
             if existing:
                 logger.info("Duplicate detected via unique_key: %s", metadata["unique_key"])
@@ -131,8 +196,9 @@ class FactProjectionMixin:
                     "message": "Fact already exists with this unique key",
                 }
 
-        # Check for content duplicates (exact hash match)
-        existing_id = await self._find_existing_fact(hash_content if hash_content is not None else content, metadata)
+        # Check for content duplicates (exact hash match); a source's own copy only against itself (#24057)
+        lookup = self._find_own_text if is_own_copy(metadata) else self._find_existing_fact
+        existing_id = await lookup(hash_content if hash_content is not None else content, metadata)
         if existing_id:
             logger.info("Duplicate content detected: %s", existing_id)
             await self._serve_again_if_superseded(existing_id)  # #22617: the sync re-uses it
@@ -142,6 +208,8 @@ class FactProjectionMixin:
                 "message": "Fact with identical content already exists",
             }
 
+        if not near_match or is_own_copy(metadata):
+            return None
         # Issue #3788: Semantic similarity check against ChromaDB
         from autobot_shared.ssot_config import config as _cfg
 
@@ -228,6 +296,37 @@ class FactProjectionMixin:
             logger.debug("Error finding fact by unique key: %s", e)
         return None
 
+    async def _still_holds(self, fact_id: str, digest: str) -> bool:
+        """Whether the text the index names *fact_id* for is still the fact's (#23881).
+
+        The index is keyed by the text as it was sent, which is kept nowhere when it held a credential, so the entry
+        of a replaced text can't always be removed (#17030). Answering from it would lose the text being stored.
+        A fact without a row, or from before the hash was recorded, has nothing to compare with.
+        """
+        # Lazy: see the module docstring on why fact_store is not imported at module scope.
+        from knowledge import fact_store
+
+        row = await fact_store.load_fact(fact_id)
+        return row is None or row["content_hash"] in (None, digest)
+
+    async def _find_own_text(self, content: str, metadata: Dict[str, Any]) -> str | None:
+        """The fact's own id when it already holds *content* as a source's own copy (#24057).
+
+        One stored before copies were marked is written again in place, which marks it. So is the first chunk of a
+        document that grew: it says how many chunks there are, which a later, shorter version has to know.
+        """
+        # Lazy: see the module docstring on why fact_store is not imported at module scope.
+        from knowledge import fact_store
+
+        fact_id = metadata["fact_id"]
+        row = await fact_store.load_fact(fact_id)
+        if row is None or row["content_hash"] != fact_dedup_key(content) or not is_own_copy(row["metadata"]):
+            return None
+        said, chunks = row["metadata"].get("chunk_count") or 0, metadata.get("chunk_count") or 0
+        if metadata.get("chunk_index") == 0 and said < chunks:
+            return None
+        return fact_id if await self._answers_write(fact_id, row["metadata"], metadata) else None
+
     async def _find_existing_fact(self, content: str, metadata: Dict[str, Any]) -> str | None:
         """The id of a fact with identical content that may answer the write of *metadata* (#18122).
 
@@ -246,13 +345,14 @@ class FactProjectionMixin:
             indexed = decode_redis_value(
                 await asyncio.to_thread(self.redis_client.get, "content_hash:%s" % content_hash)
             )
-            found = await self._first_answering([indexed] if indexed else [], metadata)
-            if found is not None:
+            current = indexed and await self._still_holds(indexed, content_hash)
+            found = await self._first_answering([indexed] if current else [], metadata)
+            if found is not None and not is_own_copy(found[2]):
                 return found[0]
             # #15663: the dedup index is a projection holding one id per hash. Ask the durable rows before
             # answering "no", which would store the content twice.
             for fact_id, row_metadata in await fact_store.facts_for_content_hash(content_hash):
-                if await self._answers_write(fact_id, row_metadata, metadata):
+                if not is_own_copy(row_metadata) and await self._answers_write(fact_id, row_metadata, metadata):
                     return fact_id
         except Exception as e:
             logger.debug("Error checking for existing fact: %s", e)
@@ -457,32 +557,28 @@ class FactProjectionMixin:
                 if outcome != "failed":
                     decided.append(fact["fact_id"])
             await fact_store.clear_backfill_candidates(decided)
-        report = {"status": "success", "found": found, **{o: dict(tally[o]) for o in _BACKFILL_OUTCOMES}}
+        report = {"status": "success", "found": found, **{o: dict(tally[o]) for o in BACKFILL_OUTCOMES}}
         (logger.warning if tally["updated"] or tally["failed"] else logger.info)(
             "Visibility backfill (#16693): %s", report
         )
         return report
 
     async def _backfill_one_document(self, fact_id: str, row_metadata: Dict[str, Any]) -> tuple[str, str]:
-        """Backfill one candidate. Returns ``(outcome, label)``; see :data:`_BACKFILL_OUTCOMES`."""
+        """Backfill one candidate. Returns ``(outcome, label)``; see :data:`BACKFILL_OUTCOMES`."""
         from knowledge.ingestion_visibility import BACKFILL_MARK, system_backfill_class
 
         kind = system_backfill_class(row_metadata)
         if kind is None:
-            return "kept_private", _provenance_label(row_metadata)
+            return "kept_private", provenance_label(row_metadata)
         # update_fact merges onto the copy it reads, not onto this row, so the copy is
         # checked too: drift between them must never make an owned or scoped fact SYSTEM.
         current = await self._read_fact_for_write(fact_id)
         if current is None or system_backfill_class(current[1]) != kind:
             return "skipped", kind
         result = await self.update_fact(fact_id, metadata=dict(BACKFILL_MARK))
+        if result.get("search_stale"):
+            logger.warning("Fact %s needs a metadata resync: backfill saved, vector rows not written", fact_id)
         return ("updated" if result.get("status") == "success" else "failed"), kind
-
-
-#: What the backfill did with a candidate. ``updated`` and ``failed`` count by ingestion
-#: class. ``kept_private`` counts by ``source_type/category``, as the owner asked on #16693.
-#: ``skipped`` is a fact that vanished, or whose Redis copy no longer qualifies.
-_BACKFILL_OUTCOMES = ("updated", "failed", "skipped", "kept_private")
 
 
 def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
@@ -492,6 +588,13 @@ def _same_reach(existing: Dict[str, Any], new: Dict[str, Any]) -> bool:
     return all(existing.get(key) == new.get(key) for key in ("owner_id", "visibility", "organization_id"))
 
 
-def _provenance_label(metadata: Dict[str, Any]) -> str:
-    """``source_type/category`` for the backfill report."""
-    return f"{metadata.get('source_type') or '-'}/{metadata.get('category') or '-'}"
+async def project_again_if_stored(kb: Any, fact_id: str) -> bool:
+    """Project the row of *fact_id* again, under its lock, and queue it to be embedded; ``False`` without a row."""
+    from background_vectorization import PENDING_SET_KEY
+    from knowledge import fact_store
+
+    async def _project_stored_row(content: str, metadata: Dict[str, Any]) -> None:
+        await kb._project_fact_to_redis(fact_id, content, metadata)
+        await asyncio.to_thread(kb.redis_client.sadd, PENDING_SET_KEY, fact_id)
+
+    return await fact_store.while_stored(fact_id, _project_stored_row)

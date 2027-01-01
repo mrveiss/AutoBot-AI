@@ -508,22 +508,22 @@ th span {
 
 .badge-success {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
 }
 
 .badge-denied {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
 }
 
 .badge-failed {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .badge-error {
   background: var(--color-warning-bg);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
 }
 
 .col-user, .col-session {
@@ -533,7 +533,7 @@ th span {
 .link-btn {
   background: none;
   border: none;
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: inherit;
   cursor: pointer;
   padding: var(--spacing-0);
@@ -542,7 +542,7 @@ th span {
 }
 
 .link-btn:hover {
-  color: var(--color-info-dark);
+  color: var(--info-fg);
 }
 
 /* Issue #901: Monospace font for IDs */

@@ -7,9 +7,10 @@ const rawRequest = vi.fn()
 const get = vi.fn()
 const del = vi.fn()
 const put = vi.fn()
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ rawRequest, get, delete: del, put }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ rawRequest, get, delete: del, put }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '../useConversationFiles'
 
 const entry = (id: string, mime: string, size = 5) => ({
@@ -37,7 +38,7 @@ describe('useConversationFiles preview pane (#20906)', () => {
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
     window.URL.createObjectURL = vi.fn(() => 'blob:x')
     window.URL.revokeObjectURL = vi.fn()
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
   })
 
   it('fills the pane for a text file', async () => {

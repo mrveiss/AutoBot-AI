@@ -25,7 +25,7 @@ const playbooks = ref<PlaybookInfo[]>([])
 const isLoading = ref(false)
 
 const playbooksByCategory = computed(() => {
-  const groups: Record<string, PlaybookInfo[]> = {}
+  const groups: Record<string, PlaybookInfo[]> = Object.create(null)
   for (const playbook of playbooks.value) {
     if (!groups[playbook.category]) {
       groups[playbook.category] = []
@@ -89,11 +89,11 @@ function getCategoryColor(category: string): string {
     case 'security':
       return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
     case 'networking':
-      return 'bg-autobot-info-bg text-autobot-pill-info-fg'
+      return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'storage':
       return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     default:
-      return 'bg-autobot-bg-tertiary text-autobot-text-primary'
+      return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 </script>
@@ -157,13 +157,13 @@ function getCategoryColor(category: string): string {
                 <span
                   v-for="host in playbook.target_hosts.slice(0, 2)"
                   :key="host"
-                  class="px-2 py-0.5 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm"
+                  class="px-2 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
                 >
                   {{ host }}
                 </span>
                 <span
                   v-if="playbook.target_hosts.length > 2"
-                  class="px-2 py-0.5 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm"
+                  class="px-2 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
                 >
                   +{{ playbook.target_hosts.length - 2 }}
                 </span>

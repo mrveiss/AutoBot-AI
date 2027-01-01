@@ -143,7 +143,7 @@ const progressBarClasses = computed(() => {
 
 .step-icon {
   font-size: 0.625rem;
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .step-text {
@@ -154,16 +154,16 @@ const progressBarClasses = computed(() => {
 
 /* Status-specific styles */
 .status-running .progress-percentage {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .status-completed .progress-percentage {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .status-failed .progress-percentage,
 .status-timeout .progress-percentage {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 /* Tailwind-like utility classes */

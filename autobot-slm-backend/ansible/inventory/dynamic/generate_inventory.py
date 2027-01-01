@@ -75,6 +75,20 @@ def _backend_nginx_port() -> int:
 
 
 BACKEND_NGINX_PORT = _backend_nginx_port()
+# This inventory reads Redis before any group_vars exist, so it states the default itself.
+_DEFAULT_REDIS_PORT = 6379
+
+
+def _redis_port() -> int:
+    """REDIS_PORT, else AUTOBOT_REDIS_PORT, when it is a valid port, else the default, with the refusal on stderr."""
+    name = "REDIS_PORT" if os.environ.get("REDIS_PORT") else "AUTOBOT_REDIS_PORT"
+    raw = (os.environ.get(name) or str(_DEFAULT_REDIS_PORT)).strip()
+    if raw.isascii() and raw.isdigit() and 0 < int(raw) < 65536:
+        return int(raw)
+    print(f"{name}={raw!r} is not a port; using {_DEFAULT_REDIS_PORT}", file=sys.stderr)
+    return _DEFAULT_REDIS_PORT
+
+
 _LEGACY_ENV_NAMES = {"AUTOBOT_REDIS_DB_TASKS": "workflows"}
 
 
@@ -91,7 +105,10 @@ def _declared_databases() -> Dict[str, int]:
     try:
         with open(_DATABASES_YAML, encoding="utf-8") as f:
             declared = yaml.safe_load(f)["redis_databases"]
-        return {name: int(cfg["db"]) for name, cfg in declared.items() if "db" in cfg}
+        numbers = {name: _declared_number(name, cfg["db"]) for name, cfg in declared.items() if "db" in cfg}
+        if "main" not in numbers:
+            raise ValueError("'main' declares no db, the database this inventory reads")
+        return numbers
     except (OSError, KeyError, TypeError, ValueError, AttributeError, yaml.YAMLError) as exc:
         raise DatabasesUnreadable(f"cannot read Redis databases from {_DATABASES_YAML}: {exc}") from exc
 
@@ -102,6 +119,14 @@ def _override_number(raw: str) -> Optional[int]:
     if not text.isascii() or not text.isdigit() or int(text) > _MAX_DATABASE_INDEX:
         return None
     return int(text)
+
+
+def _declared_number(database: str, value: object) -> int:
+    """database_overrides.declared_number: an integer within the same range, else ``ValueError`` naming it."""
+    number = _override_number(str(value)) if isinstance(value, int) and not isinstance(value, bool) else None
+    if number is None:
+        raise ValueError(f"{database!r} declares db {value!r}, not a Redis database number (0-{_MAX_DATABASE_INDEX})")
+    return number
 
 
 def _accepted_overrides(declared: Dict[str, int]) -> Dict[str, int]:
@@ -141,7 +166,7 @@ class AutoBotInventory:
 
     def __init__(self):
         self.redis_host = os.getenv("REDIS_HOST", os.getenv("AUTOBOT_REDIS_HOST", "localhost"))
-        self.redis_port = int(os.getenv("REDIS_PORT") or os.getenv("AUTOBOT_REDIS_PORT") or "6379")
+        self.redis_port = _redis_port()
         self.redis_db: Optional[int] = None  # resolved by connect_redis, from the YAML
         self.inventory = {"_meta": {"hostvars": {}}}
 

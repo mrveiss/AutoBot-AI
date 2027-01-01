@@ -12,13 +12,12 @@
 import { LOG_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, createLogger, createDateFormatter } from '@autobot/ui'
+import { PollingPausedAlert, createLogger, createDateFormatter, ownValue } from '@autobot/ui'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useSlmApi } from '@/composables/useSlmApi'
-import { useFleetStore } from '@/stores/fleet'
+import ApplicationLogs from '@/components/monitoring/ApplicationLogs.vue'
 import { getTimezoneOption } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
-import type { AppLogEntry } from '@/types/api-responses'
 
 const logger = createLogger('LogViewer')
 const { t, locale } = useI18n()
@@ -41,8 +40,7 @@ interface LogRow {
   node_id?: string
 }
 
-const { getMonitoringLogs, getAppLogs } = useSlmApi()
-const fleetStore = useFleetStore()
+const { getMonitoringLogs } = useSlmApi()
 
 // Sub-tab: fleet events (existing NodeEvent-backed view) vs application logs (#11302)
 type LogSubTab = 'fleetEvents' | 'appLogs'
@@ -90,12 +88,12 @@ const filteredLogs = computed(() => {
 // Log level styling
 function getLevelClass(level: string): string {
   switch (level) {
-    case 'debug': return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    case 'debug': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     case 'info': return 'bg-autobot-pill-info-bg text-autobot-pill-info-fg'
     case 'warning': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     case 'critical': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg font-semibold'
-    default: return 'bg-autobot-bg-tertiary text-autobot-text-secondary'
+    default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
   }
 }
 
@@ -120,7 +118,7 @@ async function fetchLogs(): Promise<boolean> {
     const data = await getMonitoringLogs({ per_page: 200 })
     logs.value = (data.logs ?? []).map(entry => ({
       timestamp: entry.timestamp,
-      level: severityToLevel[entry.severity] ?? 'info',
+      level: ownValue(severityToLevel, entry.severity, 'info'),
       source: entry.hostname || entry.event_type,
       message: entry.message,
       event_id: entry.event_id,
@@ -159,88 +157,8 @@ function toggleAutoRefresh() {
   else logsPoller.stop()
 }
 
-// =============================================================================
-// Application logs (Issue #11302) — tails allowlisted on-node log files via
-// GET /monitoring/app-logs, separate from the NodeEvent-backed fleet view above.
-// =============================================================================
-
-const appLogServices = ['backend', 'celery', 'celery-beat', 'mcp-bridge', 'chromadb'] as const
-const appLogSeverities = ['error', 'warning', 'info', 'debug'] as const
-
-const appLogNodeId = ref('')
-const appLogService = ref<(typeof appLogServices)[number]>('backend')
-const appLogSeverity = ref('')
-const appLogHours = ref(1)
-const appLogQuery = ref('')
-const appLogMcpInstance = ref('')
-const appLogPage = ref(1)
-const appLogPerPage = 100
-
-const appLogEntries = ref<AppLogEntry[]>([])
-const appLogTotal = ref(0)
-const isAppLogLoading = ref(false)
-const appLogError = ref<string | null>(null)
-
-const appLogTotalPages = computed(() => Math.max(1, Math.ceil(appLogTotal.value / appLogPerPage)))
-
-function severityLabel(severity: string): string {
-  const key = `monitoring.logViewer.appLogs.severity${severity.charAt(0).toUpperCase()}${severity.slice(1)}`
-  return t(key)
-}
-
-async function fetchAppLogs() {
-  if (!appLogNodeId.value) {
-    appLogEntries.value = []
-    appLogTotal.value = 0
-    return
-  }
-  isAppLogLoading.value = true
-  appLogError.value = null
-  try {
-    const data = await getAppLogs({
-      node_id: appLogNodeId.value,
-      service: appLogService.value,
-      severity: appLogSeverity.value || undefined,
-      hours: appLogHours.value,
-      q: appLogQuery.value || undefined,
-      page: appLogPage.value,
-      per_page: appLogPerPage,
-      mcp_instance: appLogService.value === 'mcp-bridge' ? appLogMcpInstance.value || undefined : undefined,
-    })
-    appLogEntries.value = data.entries
-    appLogTotal.value = data.total
-  } catch (err) {
-    logger.error('Failed to fetch application logs:', err)
-    appLogEntries.value = []
-    appLogTotal.value = 0
-    appLogError.value = errorText(err)
-  } finally {
-    isAppLogLoading.value = false
-  }
-}
-
-function applyAppLogFilters() {
-  appLogPage.value = 1
-  fetchAppLogs()
-}
-
-function goToAppLogPage(delta: number) {
-  const next = appLogPage.value + delta
-  if (next < 1 || next > appLogTotalPages.value) return
-  appLogPage.value = next
-  fetchAppLogs()
-}
-
-function switchSubTab(tab: LogSubTab) {
-  activeSubTab.value = tab
-  if (tab === 'appLogs' && appLogNodeId.value && appLogEntries.value.length === 0) {
-    fetchAppLogs()
-  }
-}
-
 onMounted(() => {
   refreshLogs()
-  fleetStore.fetchNodes()
 })
 </script>
 
@@ -256,7 +174,7 @@ onMounted(() => {
           :class="[
             'px-3 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2',
             isAutoRefresh
-              ? 'bg-autobot-success-bg text-autobot-success-hover'
+              ? 'bg-autobot-success-bg text-autobot-success'
               : 'bg-autobot-bg-tertiary text-autobot-text-secondary hover:bg-autobot-bg-active'
           ]"
         >
@@ -277,14 +195,6 @@ onMounted(() => {
           {{ $t('monitoring.logViewer.clear') }}
         </button>
       </div>
-      <button
-        v-else
-        @click="fetchAppLogs"
-        :disabled="isAppLogLoading || !appLogNodeId"
-        class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
-      >
-        {{ $t('monitoring.logViewer.appLogs.refresh') }}
-      </button>
     </div>
 
     <!-- Sub-tabs: fleet events (NodeEvent-backed) vs application logs (#11302) -->
@@ -292,7 +202,7 @@ onMounted(() => {
       <button
         role="tab"
         :aria-selected="activeSubTab === 'fleetEvents'"
-        @click="switchSubTab('fleetEvents')"
+        @click="activeSubTab = 'fleetEvents'"
         :class="[
           'px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
           activeSubTab === 'fleetEvents'
@@ -305,7 +215,7 @@ onMounted(() => {
       <button
         role="tab"
         :aria-selected="activeSubTab === 'appLogs'"
-        @click="switchSubTab('appLogs')"
+        @click="activeSubTab = 'appLogs'"
         :class="[
           'px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors',
           activeSubTab === 'appLogs'
@@ -423,169 +333,7 @@ onMounted(() => {
     </div>
     </template>
 
-    <!-- Application logs (Issue #11302) -->
-    <template v-else>
-      <!-- Filters -->
-      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border p-4 mb-4">
-        <div class="flex flex-wrap items-end gap-4">
-          <div class="flex flex-col gap-1">
-            <label class="text-sm text-autobot-text-secondary">{{ $t('monitoring.logViewer.appLogs.node') }}</label>
-            <select
-              v-model="appLogNodeId"
-              @change="applyAppLogFilters"
-              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary min-w-[180px]"
-            >
-              <option value="">{{ $t('monitoring.logViewer.appLogs.selectNode') }}</option>
-              <option v-for="node in fleetStore.nodeList" :key="node.node_id" :value="node.node_id">
-                {{ node.hostname }}
-              </option>
-            </select>
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label class="text-sm text-autobot-text-secondary">{{ $t('monitoring.logViewer.appLogs.service') }}</label>
-            <select
-              v-model="appLogService"
-              @change="applyAppLogFilters"
-              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
-            >
-              <option v-for="svc in appLogServices" :key="svc" :value="svc">{{ svc }}</option>
-            </select>
-          </div>
-
-          <div v-if="appLogService === 'mcp-bridge'" class="flex flex-col gap-1">
-            <label class="text-sm text-autobot-text-secondary">{{ $t('monitoring.logViewer.appLogs.mcpInstance') }}</label>
-            <input
-              v-model="appLogMcpInstance"
-              type="text"
-              :placeholder="$t('monitoring.logViewer.appLogs.mcpInstancePlaceholder')"
-              @change="applyAppLogFilters"
-              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary w-32"
-            />
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label class="text-sm text-autobot-text-secondary">{{ $t('monitoring.logViewer.appLogs.severity') }}</label>
-            <select
-              v-model="appLogSeverity"
-              @change="applyAppLogFilters"
-              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary"
-            >
-              <option value="">{{ $t('monitoring.logViewer.appLogs.allSeverities') }}</option>
-              <option v-for="sev in appLogSeverities" :key="sev" :value="sev">{{ severityLabel(sev) }}</option>
-            </select>
-          </div>
-
-          <div class="flex flex-col gap-1">
-            <label class="text-sm text-autobot-text-secondary">{{ $t('monitoring.logViewer.appLogs.hours') }}</label>
-            <input
-              v-model.number="appLogHours"
-              type="number"
-              min="1"
-              max="168"
-              @change="applyAppLogFilters"
-              class="px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary w-24"
-            />
-          </div>
-
-          <div class="flex-1 min-w-[200px] flex flex-col gap-1">
-            <label class="text-sm text-autobot-text-secondary">{{ $t('monitoring.logViewer.appLogs.search') }}</label>
-            <input
-              v-model="appLogQuery"
-              type="text"
-              :placeholder="$t('monitoring.logViewer.appLogs.search')"
-              @keyup.enter="applyAppLogFilters"
-              @blur="applyAppLogFilters"
-              class="w-full px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary focus:border-autobot-primary"
-            />
-          </div>
-        </div>
-      </div>
-
-      <!-- Error banner -->
-      <div
-        v-if="appLogError"
-        role="alert"
-        class="bg-autobot-error-bg text-autobot-error border border-autobot-error-light rounded-lg px-4 py-2 mb-4 text-sm"
-      >
-        {{ $t('monitoring.logViewer.appLogs.fetchError', { error: appLogError }) }}
-      </div>
-
-      <!-- Log Count + Pagination -->
-      <div class="flex items-center justify-between mb-2">
-        <div class="text-sm text-autobot-text-tertiary">
-          {{ $t('monitoring.logViewer.appLogs.showingCountOfTotalEntries', { count: appLogEntries.length, total: appLogTotal }) }}
-        </div>
-        <div v-if="appLogNodeId" class="flex items-center gap-2">
-          <button
-            @click="goToAppLogPage(-1)"
-            :disabled="appLogPage <= 1"
-            class="px-3 py-1 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
-          >
-            {{ $t('monitoring.logViewer.appLogs.previous') }}
-          </button>
-          <span class="text-sm text-autobot-text-tertiary">
-            {{ $t('monitoring.logViewer.appLogs.pageOfTotal', { page: appLogPage, totalPages: appLogTotalPages }) }}
-          </span>
-          <button
-            @click="goToAppLogPage(1)"
-            :disabled="appLogPage >= appLogTotalPages"
-            class="px-3 py-1 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover disabled:opacity-50"
-          >
-            {{ $t('monitoring.logViewer.appLogs.next') }}
-          </button>
-        </div>
-      </div>
-
-      <!-- Application Log Table -->
-      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
-        <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
-          <table class="min-w-full divide-y divide-autobot-border">
-            <thead class="bg-autobot-bg-secondary sticky top-0">
-              <tr>
-                <th class="px-4 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase tracking-wider w-24">
-                  {{ $t('monitoring.logViewer.appLogs.time') }}
-                </th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase tracking-wider w-20">
-                  {{ $t('monitoring.logViewer.appLogs.severity') }}
-                </th>
-                <th class="px-4 py-3 text-left text-xs font-medium text-autobot-text-tertiary uppercase tracking-wider">
-                  {{ $t('monitoring.logViewer.appLogs.message') }}
-                </th>
-              </tr>
-            </thead>
-            <tbody class="bg-autobot-bg-secondary divide-y divide-autobot-border">
-              <tr v-for="entry in appLogEntries" :key="entry.line_number" class="hover:bg-autobot-bg-hover">
-                <td class="px-4 py-2 whitespace-nowrap text-xs text-autobot-text-tertiary">
-                  {{ entry.timestamp ? formatTimestamp(entry.timestamp) : '—' }}
-                </td>
-                <td class="px-4 py-2 whitespace-nowrap">
-                  <span
-                    v-if="entry.severity"
-                    :class="['px-2 py-0.5 text-xs rounded-sm', getLevelClass((entry.severity || '').toLowerCase())]"
-                  >
-                    {{ entry.severity }}
-                  </span>
-                </td>
-                <td class="px-4 py-2 text-sm text-autobot-text-primary font-mono">
-                  {{ entry.message }}
-                </td>
-              </tr>
-              <tr v-if="appLogEntries.length === 0">
-                <td colspan="3" class="px-4 py-8 text-center text-autobot-text-tertiary">
-                  {{
-                    isAppLogLoading
-                      ? $t('monitoring.logViewer.appLogs.loadingLogs')
-                      : !appLogNodeId
-                        ? $t('monitoring.logViewer.appLogs.selectNode')
-                        : $t('monitoring.logViewer.appLogs.noLogsFound')
-                  }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </template>
+    <!-- Kept while the other tab shows, so its node and filters are not lost -->
+    <ApplicationLogs v-show="activeSubTab === 'appLogs'" />
   </div>
 </template>

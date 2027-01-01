@@ -15,7 +15,7 @@
  */
 
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { BaseButton, PollingPausedAlert, formatDuration, createLogger, createDateFormatter } from '@autobot/ui'
+import { BaseButton, PollingPausedAlert, formatDuration, createLogger, createDateFormatter, ownValue } from '@autobot/ui'
 import { getTimezoneOption } from '@/composables/useTimezone'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useSlmApi } from '@/composables/useSlmApi'
@@ -40,7 +40,7 @@ type EventType =
   | 'connection_test'
   | 'role_change'
 
-type SeverityLevel = 'info' | 'warning' | 'error' | 'critical'
+type SeverityLevel = import('@/types/slm').NodeEvent['severity']
 
 interface LifecycleEvent {
   id: string
@@ -199,7 +199,7 @@ function getSeverityIcon(severity: SeverityLevel): string {
     critical:
       'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z',
   }
-  return icons[severity] || icons.info
+  return ownValue(icons, severity, icons.info)
 }
 
 function getSeverityClasses(severity: SeverityLevel): {
@@ -229,7 +229,7 @@ function getSeverityClasses(severity: SeverityLevel): {
       icon: 'text-autobot-pill-bad-fg',
     },
   }
-  return classes[severity] || classes.info
+  return ownValue(classes, severity, classes.info)
 }
 
 function getEventIcon(eventType: string): string {
@@ -256,10 +256,7 @@ function getEventIcon(eventType: string): string {
     role_change:
       'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4',
   }
-  return (
-    icons[eventType] ||
-    'M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z'
-  )
+  return ownValue(icons, eventType, 'M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z')
 }
 
 function formatEventType(eventType: string): string {
@@ -294,12 +291,12 @@ function formatDetailKey(key: string): string {
 
 function getUpdateSeverityClass(severity: string): string {
   const classes: Record<string, string> = {
-    low: 'bg-autobot-bg-tertiary text-autobot-text-secondary',
+    low: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
     medium: 'bg-autobot-pill-info-bg text-autobot-pill-info-fg',
     high: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
     critical: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
   }
-  return classes[severity] || classes.low
+  return ownValue(classes, severity, classes.low)
 }
 
 // API Methods - wired to real backend endpoints
@@ -315,7 +312,7 @@ async function fetchEvents(): Promise<boolean> {
     }
 
     const nodeEvents = await api.getNodeEvents(props.nodeId, {
-      severity: filters.severity as import('@/types/slm').EventSeverity | undefined,
+      severity: filters.severity as import('@/types/slm').NodeEvent['severity'] | undefined,
       limit: filters.limit,
       offset: filters.offset,
     })
@@ -364,7 +361,7 @@ async function loadMoreEvents(): Promise<void> {
     }
 
     const nodeEvents = await api.getNodeEvents(props.nodeId, {
-      severity: filters.severity as import('@/types/slm').EventSeverity | undefined,
+      severity: filters.severity as import('@/types/slm').NodeEvent['severity'] | undefined,
       limit: filters.limit,
       offset: filters.offset,
     })
@@ -861,7 +858,7 @@ onUnmounted(() => {
 
             <!-- Event Type -->
             <td class="px-4 py-3">
-              <div class="inline-flex items-center gap-2 px-2 py-1 bg-autobot-bg-tertiary rounded-sm text-sm font-medium text-autobot-text-secondary">
+              <div class="inline-flex items-center gap-2 px-2 py-1 bg-autobot-pill-idle-bg rounded-sm text-sm font-medium text-autobot-pill-idle-fg">
                 <svg class="w-4 h-4 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="getEventIcon(event.event_type)" />
                 </svg>
@@ -879,7 +876,7 @@ onUnmounted(() => {
                 <span
                   v-for="(value, key) in event.details"
                   :key="key"
-                  class="inline-flex px-1.5 py-0.5 text-xs bg-autobot-bg-tertiary text-autobot-text-secondary rounded-sm"
+                  class="inline-flex px-1.5 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-sm"
                 >
                   {{ formatDetailKey(String(key)) }}: {{ value }}
                 </span>

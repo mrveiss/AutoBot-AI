@@ -13,6 +13,7 @@ intelligent content analysis using the AI Stack VM.
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from api.embedding_refusal import reraise_http_or_refusal
 from api.schemas_common import DataResponse
 from api.schemas_knowledge import (
     AIStackDocumentAnalysisData,
@@ -119,9 +120,8 @@ async def rag_search(
                 kb_results = kb_results if isinstance(kb_results, list) else []
                 documents = await filter_for_user_id(kb_results, knowledge_base, scoped_reader(current_user))  # #19860
                 logger.info(f"Retrieved {len(documents)} documents from local KB for RAG")
-            except HTTPException:  # 401 / 503 (audit unavailable) are answers, not a failed search (#19860)
-                raise
             except Exception as e:
+                reraise_http_or_refusal(e)  # 401, audit 503 (#19860) and a failed search (#22373) are answers
                 logger.warning("Local KB document retrieval failed: %s", e)
                 documents = []
 

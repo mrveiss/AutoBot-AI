@@ -367,6 +367,7 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     ("knowledge/backends/async_memory_adapter.py", "upsert"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "delete_collection"): _BACKEND_ADAPTER,
     ("knowledge/backends/chromadb_adapter.py", "upsert"): _BACKEND_ADAPTER,
+    ("knowledge/code_generations.py", "upsert"): _NOT_RAG,  # RunRecords: how a code analysis run ended
     (
         "knowledge/fact_delete.py",
         "delete_fact_vector",
@@ -375,7 +376,6 @@ _VECTOR_WRITES: dict[tuple[str, str], str] = {
     ("knowledge/index.py", "_prepare_target_collection"): "HNSW rebuild copies the same vectors: content is unchanged",
     ("knowledge/pipeline/loaders/chromadb_loader.py", "_upsert_chunk_batch"): _NOT_RAG,
     ("knowledge/pipeline/loaders/chromadb_loader.py", "_upsert_summary_batch"): _NOT_RAG,
-    ("knowledge/rag_benchmarks.py", "chroma_collection"): "benchmark scratch collection",
     ("knowledge/write_buffer.py", "_flush"): _ENTRY,
     ("services/knowledge/analyzer_service.py", "store_lessons"): _NOT_RAG,
     ("services/knowledge/code_indexer.py", "_upsert_edges"): _NOT_RAG,

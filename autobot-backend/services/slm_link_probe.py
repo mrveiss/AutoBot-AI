@@ -72,6 +72,6 @@ async def probe_slm_link(request: Request | None = None) -> ComponentHealth:
         return ComponentHealth(
             name=_PROBE_NAME,
             status="down",
-            detail=f"probe error: {type(exc).__name__}: {exc}",
+            detail=f"probe error: {type(exc).__name__}",
             latency_ms=round((time.monotonic() - start) * 1000, 1),
         )

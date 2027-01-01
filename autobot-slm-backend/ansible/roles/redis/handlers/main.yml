@@ -3,25 +3,26 @@
 ---
 # Redis role handlers
 
+# #24049: handlers run in the order of this file, so systemd reads a changed unit before a restart below uses it.
+- name: reload systemd
+  systemd:
+    daemon_reload: true
+  become: true
+
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true
+
 - name: restart redis-stack
   when: autobot_restart_services | default(true) | bool  # #20743: false on a sync without restarts
   ansible.builtin.include_tasks: ../../../_shared/tasks/restart_unit.yml  # #20772: reset-failed, then restart
   vars:
     restart_unit_name: "{{ redis_service_name | default('redis-stack-server') }}"
 
-- name: reload systemd
-  systemd:
-    daemon_reload: true
-  become: true
-
 - name: reload firewall
   ufw:
     state: reloaded
-  become: true
-
-- name: Reload systemd
-  ansible.builtin.systemd:
-    daemon_reload: true
   become: true
 
 - name: Restart redis_exporter

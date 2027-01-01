@@ -1,10 +1,6 @@
 {
   "_contract": "Triage of the clusters #18559 added when FORK_ROOTS widened. Each is real (issue), variant (intentional per-deploy-target or per-platform copy) or homonym (same name, different concept). Entries leave with their cluster.",
   "clusters": {
-    "AgentType": {
-      "verdict": "real",
-      "issue": 12771
-    },
     "Alert": {
       "verdict": "homonym",
       "why": "configuration of an alert rule (infra metrics script) vs an active alert instance (backend)"
@@ -228,10 +224,6 @@
     "get_local_ip": {
       "verdict": "variant",
       "why": "Windows NPU worker bootstrap copy; same packaging constraint as the documented exception (#5438, ARCHITECTURE_EXCEPTIONS). The backend one takes no argument and reports 'unknown'; the worker one resolves the route to a given backend host"
-    },
-    "get_npu_client": {
-      "verdict": "homonym",
-      "why": "backend sync NPUClient accessor vs worker-side async NPUWorkerClient accessor"
     },
     "get_redis_client": {
       "verdict": "variant",

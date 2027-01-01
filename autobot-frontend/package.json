@@ -88,7 +88,7 @@
     "wavesurfer.js": "^8.0.2"
   },
   "overrides": {
-    "js-yaml": "~4.3.2",
+    "js-yaml": "~4.3.3",
     "axios": ">=1.23.0",
     "domutils": ">=4.1.0",
     "glob": "^14.0.6",

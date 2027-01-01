@@ -32,7 +32,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.search_filters import authorize_fact_write, caller_reader
-from knowledge.summary_visibility import document_is_visible, visible_events, visible_summaries
+from knowledge.summary_visibility import document_is_visible, visible_entities, visible_events, visible_summaries
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -131,11 +131,13 @@ async def list_entities(
     current_user: dict = Depends(get_current_user),
 ):
     """List extracted entities with optional filters."""
+    reader = caller_reader(current_user)  # 401 before the try below swallows it
     try:
         from autobot_shared.redis_client import get_async_redis_client
 
         redis_client = await get_async_redis_client(database="knowledge")
-        entities = await _list_entities_from_redis(redis_client, entity_type, query, limit)
+        found = await _list_entities_from_redis(redis_client, entity_type, query, _fetch_limit(limit))
+        entities = await _visible_entity_page(found, reader, limit)
         return {"entities": entities, "total": len(entities)}
 
     except Exception as e:
@@ -156,11 +158,13 @@ async def get_entity_relationships(
     current_user: dict = Depends(get_current_user),
 ):
     """Get relationships for a specific entity."""
+    reader = caller_reader(current_user)  # 401 before the try below swallows it
     try:
         from autobot_shared.redis_client import get_async_redis_client
 
         redis_client = await get_async_redis_client(database="knowledge")
-        relationships = await _get_relationships_from_redis(redis_client, entity_id, relationship_type, limit)
+        found = await _get_relationships_from_redis(redis_client, entity_id, relationship_type, _fetch_limit(limit))
+        relationships = (await _readable_relationships(redis_client, found, reader))[:limit]
         return {
             "entity_id": entity_id,
             "relationships": relationships,
@@ -185,6 +189,26 @@ async def _visible_page(events: list, reader, limit: int) -> list:
     from knowledge import get_knowledge_base
 
     return (await visible_events(events, await get_knowledge_base(), reader))[:limit]
+
+
+async def _visible_entity_page(entities: list, reader, limit: int) -> list:
+    """The first *limit* of *entities* the reader may read (#16654)."""
+    from knowledge import get_knowledge_base
+
+    return (await visible_entities(entities, await get_knowledge_base(), reader))[:limit]
+
+
+async def _readable_relationships(redis_client, relationships: list, reader) -> list:
+    """*relationships* whose two end entities the reader may read (#16654)."""
+    names = ("source_entity_id", "target_entity_id")
+    ends = sorted({str(rel[name]) for rel in relationships for name in names if rel.get(name)})
+    async with redis_client.pipeline(transaction=False) as pipe:  # one round trip for every end entity
+        for end in ends:
+            pipe.json().get(f"entity:{end}")
+        entities = await pipe.execute()
+    shown = await _visible_entity_page([e for e in entities if e], reader, len(ends))
+    seen = {str(entity.get("id")) for entity in shown}
+    return [rel for rel in relationships if all(str(rel.get(name)) in seen for name in names)]
 
 
 def _fetch_limit(limit: int) -> int:

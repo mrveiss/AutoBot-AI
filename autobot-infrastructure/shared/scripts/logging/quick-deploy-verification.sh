@@ -98,24 +98,39 @@ declare -A VMS=(
     ["vm5-browser"]="${AUTOBOT_BROWSER_SERVICE_HOST}"
 )
 
-reachable_vms=0
+# Several roles can share one machine, so machines are counted by their address.
+declare -A answers=()
 for vm_name in "${!VMS[@]}"; do
-    vm_ip="${VMS[$vm_name]}"
-    if ping -c 1 -W 1 "$vm_ip" &>/dev/null; then
+    vm_ip="${VMS[$vm_name]:-}"
+    if [[ -z "$vm_ip" ]]; then
+        log_warning "$vm_name has no address configured"
+        answers["none for $vm_name"]=no
+        continue
+    fi
+    if [[ -z "${answers[$vm_ip]:-}" ]]; then
+        if ping -c 1 -W 1 "$vm_ip" &>/dev/null; then answers[$vm_ip]=yes; else answers[$vm_ip]=no; fi
+    fi
+    if [[ "${answers[$vm_ip]}" == yes ]]; then
         log_success "$vm_name ($vm_ip) is reachable"
-        ((reachable_vms++))
     else
         log_warning "$vm_name ($vm_ip) is not responding to ping"
     fi
 done
 
-if [[ $reachable_vms -eq 5 ]]; then
-    log_success "All VMs are network reachable"
-elif [[ $reachable_vms -ge 3 ]]; then
-    log_warning "$reachable_vms/5 VMs are reachable - partial deployment possible"
+machines=${#answers[@]}
+reachable=0
+for answer in "${answers[@]}"; do
+    if [[ "$answer" == yes ]]; then reachable=$((reachable + 1)); fi
+done
+
+if [[ $reachable -eq $machines ]]; then
+    log_success "All machines are network reachable"
+elif [[ $((reachable * 2)) -gt $machines ]]; then
+    log_warning "$reachable/$machines machines are reachable - only a partial deployment is possible"
 else
-    log_error "Only $reachable_vms/5 VMs are reachable - check VM status"
+    log_error "Only $reachable/$machines machines are reachable - check their status"
     log_info "Run: ./scripts/vm-management/status-all-vms.sh"
+    exit 1
 fi
 
 # Check disk space
@@ -161,9 +176,14 @@ echo -e "${BLUE}║                     Deployment Summary                      
 echo -e "${BLUE}╚════════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
-echo -e "${CYAN}Ready to Deploy:${NC}"
-echo "  Enhanced Logging System: ✅ Ready"
-echo "  VM Count: $reachable_vms/5 VMs reachable"
+if [[ $reachable -eq $machines ]]; then
+    echo -e "${CYAN}Ready to Deploy:${NC}"
+    echo "  Enhanced Logging System: ✅ Ready"
+else
+    echo -e "${YELLOW}Partial Deployment Only:${NC}"
+    echo "  Enhanced Logging System: ⚠️  Not on the machines that did not answer"
+fi
+echo "  Machines: $reachable/$machines reachable"
 echo "  Disk Space: ${available_space}GB available"
 echo "  SSH Authentication: ✅ Configured"
 echo "  Docker: ✅ Available"
@@ -198,4 +218,8 @@ echo "  Loki API:        http://${AUTOBOT_BACKEND_HOST}:3100"
 echo "  Grafana Logs:    http://${AUTOBOT_BACKEND_HOST}:3001 (user admin, password GRAFANA_ADMIN_PASSWORD from docker/.env.secrets)"
 echo ""
 
-echo -e "${GREEN}✅ System is ready for enhanced centralized logging deployment!${NC}"
+if [[ $reachable -eq $machines ]]; then
+    echo -e "${GREEN}✅ System is ready for enhanced centralized logging deployment!${NC}"
+else
+    echo -e "${YELLOW}⚠️  A partial deployment is possible: $((machines - reachable)) of $machines machines did not answer.${NC}"
+fi

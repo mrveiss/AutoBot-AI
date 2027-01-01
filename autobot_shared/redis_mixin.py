@@ -19,12 +19,15 @@ Usage::
         _redis_database = "analytics"  # override per class; default is "main"
 
     # The mixin provides _get_redis(); no inline method needed.
+
+``AsyncRedisOverrideMixin`` is for a class that may be handed its client, and
+``AsyncRedisAttributeMixin`` for one that keeps it in an attribute filled by ``_ensure_redis()``.
 """
 
-import asyncio
 from typing import Any
 
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.single_flight import SingleFlight
 
 
 class AsyncRedisClientMixin:
@@ -45,19 +48,50 @@ class AsyncRedisClientMixin:
 
 
 class AsyncRedisClientLockedMixin(AsyncRedisClientMixin):
-    """Thread-safe variant with asyncio.Lock for concurrent initialization.
+    """Variant whose concurrent first calls share one client setup.
 
     Use when multiple concurrent callers could race to initialize the same
     Redis connection — avoids creating duplicate clients under load.
     """
 
-    _redis_lock: asyncio.Lock | None = None
+    _redis_flight: SingleFlight[None, Any] | None = None
 
     async def _get_redis(self) -> Any | None:
         if self._redis is None:
-            if self._redis_lock is None:
-                self._redis_lock = asyncio.Lock()
-            async with self._redis_lock:
-                if self._redis is None:
-                    self._redis = await get_async_redis_client(database=self._redis_database)
+            if self._redis_flight is None:
+                self._redis_flight = SingleFlight()
+            return await self._redis_flight.run(None, super()._get_redis)
         return self._redis
+
+
+class AsyncRedisOverrideMixin:
+    """``_get_redis()`` for a class with an injectable ``_redis``: the injected one, else the shared client.
+
+    The shared client is not stored on the instance, and ``None`` is returned
+    while Redis is unavailable.
+    """
+
+    _redis: Any | None = None
+
+    async def _get_redis(self) -> Any | None:
+        if self._redis is not None:
+            return self._redis
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            return await get_async_redis_client()
+        except Exception:
+            return None
+
+
+class AsyncRedisAttributeMixin:
+    """``_ensure_redis()`` for a class that keeps its client in ``self.redis_client`` (#2725)."""
+
+    redis_client: Any | None
+
+    async def _ensure_redis(self) -> None:
+        """Lazy-init async Redis client on first use."""
+        if self.redis_client is None:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            self.redis_client = await get_async_redis_client()

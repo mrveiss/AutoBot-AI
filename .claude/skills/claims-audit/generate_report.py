@@ -11,9 +11,18 @@ Usage:
 import argparse
 import json
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
+
+STATUSES = ("wired", "partial", "broken")
+
+
+def summarize(claims: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Counts per status, in the shape of the inventory's summary."""
+    counts = Counter(claim["status"] for claim in claims)
+    return {"total": len(claims), **{status: counts[status] for status in STATUSES}}
 
 
 def load_inventory(path: Path) -> Dict[str, Any]:
@@ -226,17 +235,18 @@ def generate_report(inventory: Dict[str, Any]) -> str:
     lines.extend(
         [
             "\n## How to Regenerate\n",
-            "Run from the repository root:\n",
+            "Run from the repository root, with the Python version named in `.python-version`:\n",
             "```bash",
             "python3 .claude/skills/claims-audit/extract_claims.py",
             "python3 .claude/skills/claims-audit/verify_claims.py .claude/skills/claims-audit/extracted-claims.json",
             "python3 .claude/skills/claims-audit/generate_report.py",
-            "python3 .claude/skills/claims-audit/file_issues.py --dry-run",
+            "python3 .claude/skills/claims-audit/file_issues.py --repo OWNER/NAME --dry-run",
             "```\n",
             "The scripts under [`.claude/skills/claims-audit/`](../.claude/skills/claims-audit/):",
             "1. `extract_claims.py` walks `README.md`, `docs/` for capability claims",
-            "2. `verify_claims.py` greps each claim for endpoint declarations, test files, and Docker service "
-            "definitions, and writes `docs/verification-inventory.json`",
+            "2. `verify_claims.py` checks each claim in `docs/verification-inventory.json`, corrects its source line, "
+            "and lists what a person has to decide in `claims-review.json` beside the scripts. It never changes a "
+            "status: update the inventory by hand from that list before the next step",
             "3. `generate_report.py` writes `docs/verification.md` from that inventory",
             "4. `file_issues.py` files `discovery:` issues for any `❌ broken` rows (drop `--dry-run` to file)",
         ]
@@ -258,6 +268,9 @@ def main():
 
     # Load inventory
     inventory = load_inventory(args.inventory)
+
+    # A person may have edited statuses since verify_claims.py counted them.
+    inventory["summary"] = summarize(inventory["claims"])
 
     # Generate report
     report = generate_report(inventory)

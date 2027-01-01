@@ -94,7 +94,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/http_client_mcp.py": 910,
     "autobot-backend/api/ide_integration.py": 923,
     "autobot-backend/api/knowledge.py": 3190,
-    "autobot-backend/api/knowledge_api_integration_test.py": 623,
     "autobot-backend/api/knowledge_categories.py": 656,
     "autobot-backend/api/knowledge_collections.py": 608,
     "autobot-backend/api/knowledge_connectors.py": 894,
@@ -425,7 +424,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/monitoring/performance_benchmark.py": 1071,
     "autobot-slm-backend/monitoring/performance_monitor.py": 717,
     "autobot-slm-backend/monitoring/performance_optimizer.py": 771,
-    "autobot-slm-backend/services/backup.py": 769,
+    "autobot-slm-backend/services/backup.py": 653,  # #24367: the restore is services/redis_restore.py (was 762)
     "autobot-slm-backend/services/blue_green.py": 1236,
     "autobot-slm-backend/services/deployment.py": 697,
     "autobot-slm-backend/services/drift_checker.py": 838,
@@ -467,8 +466,6 @@ KNOWN_LARGE: dict[str, int] = {
     "pipeline-scripts/ci_dispatch_watchdog.py": 1225,  # #13439: supersession split to ci_run_supersession.py
     "pipeline-scripts/detect-hardcoded-values_test.py": 653,
     "repo_tests/ci_dispatch_watchdog_test.py": 1273,
-    "repo_tests/enum_union_guard_test.py": 797,
-    "repo_tests/sync_deletions_ansible_wiring_16310_test.py": 674,  # #16310
     "repo_tests/sys_modules_leak_guard.py": 1145,
     "scripts/audit_api_wiring.py": 842,  # #16816 moved reporting out; #12363 -40 (arg parser split)
 }

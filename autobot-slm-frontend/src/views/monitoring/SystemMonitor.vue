@@ -229,7 +229,7 @@ function getMetricColor(value: number): string {
               <span
                 v-for="service in node.services"
                 :key="service.name"
-                class="inline-flex items-center gap-1 px-2 py-0.5 text-xs bg-autobot-bg-tertiary rounded-full"
+                class="inline-flex items-center gap-1 px-2 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-full"
               >
                 <span :class="['w-1.5 h-1.5 rounded-full', getStatusColor(service.status)]"></span>
                 {{ service.name }}

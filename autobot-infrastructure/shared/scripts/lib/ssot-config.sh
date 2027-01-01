@@ -63,18 +63,23 @@ fi
 export PROJECT_ROOT
 
 # What autobot_ollama_url (section 5) asks about: the address variables in this shell's ENVIRONMENT,
-# quoted as the .env reader reads them. Noted here, before .env overwrites what the caller set.
+# quoted as the .env reader reads them. Noted here, before .env overwrites what the caller set, and put
+# back after it: a process this shell starts must dial the address the script checked (#23916).
 _AUTOBOT_OLLAMA_ENV_FILE="${PROJECT_ROOT}/.env"
 _autobot_note_ollama_environment() {
     local _ssot_name _ssot_value
     _AUTOBOT_OLLAMA_CALLER=""
+    _AUTOBOT_OLLAMA_RESTORE=()
     for _ssot_name in AUTOBOT_OLLAMA_ENDPOINT AUTOBOT_OLLAMA_URL AUTOBOT_OLLAMA_HOST AUTOBOT_OLLAMA_PORT OLLAMA_URL OLLAMA_HOST; do
         [ -n "${!_ssot_name+x}" ] && [[ "${!_ssot_name@a}" == *x* ]] || continue
+        # A caller's blank is not set: .env answers. A loaded file's blank (ssot_load_env_files) reaches a child.
+        [ -n "${!_ssot_name}" ] || [ "${1:-}" != caller ] || continue
+        _AUTOBOT_OLLAMA_RESTORE+=("${_ssot_name}=${!_ssot_name}")
         _ssot_value=${!_ssot_name//\\/\\\\}
         _AUTOBOT_OLLAMA_CALLER+="${_ssot_name}='${_ssot_value//\'/\\\'}'"$'\n'
     done
 }
-_autobot_note_ollama_environment
+_autobot_note_ollama_environment caller
 
 # ---------------------------------------------------------------------------
 # 2. Load the master .env -- the exact file autobot_shared/ssot_config.py reads
@@ -100,6 +105,8 @@ if [ -f "${PROJECT_ROOT}/.env" ]; then
     fi
     set +a
 fi
+# As in the backend, a variable the caller set outranks .env.
+[ "${#_AUTOBOT_OLLAMA_RESTORE[@]}" -eq 0 ] || export "${_AUTOBOT_OLLAMA_RESTORE[@]}"
 
 # ---------------------------------------------------------------------------
 # 3. Defaults -- one per variable the #14041 enumeration proved is consumed by
@@ -109,6 +116,27 @@ fi
 #    `:=` only assigns when the variable is unset or empty, so a value already
 #    exported by .env above (or by the calling script/environment) always wins.
 # ---------------------------------------------------------------------------
+
+# A value no port can be is dropped with a message, so the default below applies, as in
+# PortNumberSettings (#15576). The browser guard's two ports also take 0, "no external proxy".
+_autobot_drop_impossible_ports() {
+    local _ssot_name _ssot_lowest
+    for _ssot_name in "${!AUTOBOT_@}"; do
+        case "${_ssot_name}" in
+            AUTOBOT_BROWSER_GUARD_PUBLIC_PORT | AUTOBOT_BROWSER_GUARD_INTERNAL_PORT) _ssot_lowest=0 ;;
+            *_PORT) _ssot_lowest=1 ;;
+            *) continue ;;
+        esac
+        [ -n "${!_ssot_name}" ] || continue
+        if [[ "${!_ssot_name}" =~ ^[[:space:]]*0*([0-9]{1,5})[[:space:]]*$ ]] &&
+            (( 10#${BASH_REMATCH[1]} >= _ssot_lowest && 10#${BASH_REMATCH[1]} <= 65535 )); then
+            continue
+        fi
+        echo "ssot-config.sh: ${_ssot_name} is not a port (${_ssot_lowest}-65535); using the default" >&2
+        unset "${_ssot_name}"
+    done
+}
+_autobot_drop_impossible_ports
 
 # The Ollama pair is exported only when the caller or .env set it (#18357): a child process would
 # read an exported default as a chosen host, above OLLAMA_URL and OLLAMA_HOST. A blank is not set.
@@ -160,13 +188,26 @@ if [ ! -f "${_AUTOBOT_REDIS_DATABASES_YAML}" ]; then
     _AUTOBOT_REDIS_DATABASES_YAML="${PROJECT_ROOT}/autobot-infrastructure/shared/config/redis-databases.yaml"
 fi
 
-# _autobot_redis_yaml_table -- "name number" for every database redis-databases.yaml declares.
+# _autobot_redis_yaml_table -- "name number" for every database redis-databases.yaml declares; the whole
+# value, not its first word: "0 invalid" must be refused, 0 is the main data (#19751). An entry this
+# reader cannot read is printed too, as "inline" (written on one line) or "missing" (no db line) (#24268).
 _autobot_redis_yaml_table() {
     awk '
+        function unread() { if (name != "") print name, "missing"; name = "" }
         /^redis_databases:/ { inside = 1; next }
         inside && /^[^ #]/ { exit }
-        inside && /^  [a-z_]+:/ { name = $1; sub(":", "", name); next }
-        inside && name != "" && /^    db:/ { print name, $2; name = "" }
+        inside && /^  [^ #][^:]*:/ {
+            unread()
+            name = $0; sub(/^  /, "", name); sub(/:.*$/, "", name)
+            rest = $0; sub(/^[^:]*:[ \t]*/, "", rest)
+            if (rest != "" && rest !~ /^#/) { print name, "inline"; name = "" }
+            next
+        }
+        inside && name != "" && /^    db:/ {
+            value = $0; sub(/^    db:[ \t]*/, "", value); sub(/[ \t]+#.*$/, "", value)
+            print name, value; name = ""
+        }
+        END { unread() }
     ' "${_AUTOBOT_REDIS_DATABASES_YAML}" 2>/dev/null
 }
 
@@ -174,6 +215,7 @@ _autobot_redis_yaml_table() {
 # answers to the legacy AUTOBOT_REDIS_DB_TASKS (database_overrides.LEGACY_ENV_NAMES).
 # A blank or whitespace-only value is no request, as in database_overrides._requested.
 _autobot_redis_override() {
+    [[ "$1" =~ ^[A-Za-z0-9_]+$ ]] || return 0 # no variable can be named after any other key
     local var="AUTOBOT_REDIS_DB_${1^^}"
     if [[ "${!var:-}" =~ [^[:space:]] ]]; then
         echo "${var}=${!var}"
@@ -196,18 +238,45 @@ _autobot_redis_number() {
     (( ${#d} <= 2 )) && (( 10#${d:-0} <= _AUTOBOT_REDIS_MAX_DB )) && echo $((10#${d:-0}))
 }
 
+# _autobot_redis_no_override NAME... -- non-zero and a message when an override is set for any NAME.
+_autobot_redis_no_override() {
+    local name entry
+    for name in "$@"; do
+        entry="$(_autobot_redis_override "$name")"
+        [ -z "${entry}" ] && continue
+        echo "ssot-config.sh: refused ${entry}: redis-databases.yaml declares a database number this shell cannot read, so no override can be checked. Write every db as a plain number (0-${_AUTOBOT_REDIS_MAX_DB})" >&2
+        return 1
+    done
+}
+
 # autobot_redis_db NAME -- print NAME's database number; non-zero and a message if unknown.
 # Same rules as autobot_shared/redis_management/database_overrides.py: an override that is
 # not a non-negative integer, or that lands two databases on one number, is refused -- said
-# on stderr -- and that database keeps its YAML number.
+# on stderr -- and that database keeps its YAML number. With any override set and a declared number
+# this shell cannot read, no number is given (#24268).
 autobot_redis_db() {
     local -A yaml=() accepted=() source=() final=()
     local name number entry other parsed changed=1
-    while read -r name number; do yaml[$name]=$number; done < <(_autobot_redis_yaml_table)
+    local -a unreadable=()
+    # A declared number obeys the override rule too (database_overrides.declared_number, #19751).
+    # 010 is refused: YAML reads it as 8, this shell as 10, and each would open another database.
+    while read -r name number; do
+        if [[ ! "${name}" =~ ^[A-Za-z0-9_]+$ ]]; then
+            unreadable+=("$name") # a key no override can name: the whole entry is unreadable (#24268)
+        elif [[ "${number}" != 0[0-9]* ]] && parsed="$(_autobot_redis_number "${number}")"; then
+            yaml[$name]=$parsed
+        elif [ "$name" = "$1" ]; then
+            echo "ssot-config.sh: redis-databases.yaml: '$1' declares db '${number}', which is not a Redis database number (0-${_AUTOBOT_REDIS_MAX_DB})" >&2
+            return 1
+        else
+            unreadable+=("$name")
+        fi
+    done < <(_autobot_redis_yaml_table)
     if [ -z "${yaml[$1]:-}" ]; then
         echo "ssot-config.sh: no Redis database '$1' in ${_AUTOBOT_REDIS_DATABASES_YAML}" >&2
         return 1
     fi
+    [ "${#unreadable[@]}" -eq 0 ] || _autobot_redis_no_override "${!yaml[@]}" "${unreadable[@]}" || return 1
     for name in "${!yaml[@]}"; do
         entry="$(_autobot_redis_override "$name")"
         [ -z "${entry}" ] && continue
@@ -283,6 +352,26 @@ fi
 : "${AUTOBOT_VNC_WEB_PORT:=${AUTOBOT_VNC_PORT}}"
 : "${AUTOBOT_VNC_SERVER_HOST:=${AUTOBOT_BACKEND_HOST}}"
 : "${AUTOBOT_VNC_SERVER_PORT:=5901}"
+# Login methods of a VNC server (TigerVNC -SecurityTypes); home: autobot_shared/ssot_vnc.py (#13148).
+# Spaces around the list are dropped, and only spaces count as unset, as they do there.
+# Read to the end, not to the first line: a list over two lines is refused below, not cut. `read` then ends with 1.
+IFS=$' \t\n' read -r -d '' AUTOBOT_VNC_SECURITY_TYPES <<<"${AUTOBOT_VNC_SECURITY_TYPES:-}" || true
+: "${AUTOBOT_VNC_SECURITY_TYPES:=VncAuth,TLSVnc}"
+
+# ssot_vnc_security_types -- print the list for the script that is about to start a VNC server, or fail. The same rule
+# as config.misc.vnc_login_methods: VncAuth is named, and no method that asks for no password (None, TLSNone,
+# X509None). A function, so that a wrong value stops the scripts that start a server and none of the others.
+ssot_vnc_security_types() {
+    case ",${AUTOBOT_VNC_SECURITY_TYPES}," in
+        *[Nn][Oo][Nn][Ee],* | *[!A-Za-z0-9,]* | *,,*) ;;
+        *,VncAuth,*)
+            printf '%s\n' "${AUTOBOT_VNC_SECURITY_TYPES}"
+            return 0
+            ;;
+    esac
+    echo "FATAL: AUTOBOT_VNC_SECURITY_TYPES must name VncAuth and no type without a password, got '${AUTOBOT_VNC_SECURITY_TYPES}'" >&2
+    return 1
+}
 
 # NodeSource: the base URL and the Node major each have one home (#19662). The major is
 # the repo-root .nvmrc; a checkout that does not ship it leaves NODE_MAJOR unset and the
@@ -303,7 +392,8 @@ export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
     AUTOBOT_API_TIMEOUT \
     AUTOBOT_NOVNC_PATH NETWORK_SUBNET \
     AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
-    AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT
+    AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT \
+    AUTOBOT_VNC_SECURITY_TYPES
 
 # ssot_load_env_files FILE... -- load more env files after this library. .env.base ships its
 # hosts blank, to be filled per deployment: a blank AUTOBOT_*_HOST keeps the address already

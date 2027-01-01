@@ -16,6 +16,7 @@ import dataclasses
 from typing import TYPE_CHECKING, List, Tuple
 
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import SEARCH_FAILED_MESSAGE, was_degraded, with_partial_note
 from knowledge.search_filters import KbPrincipal, require_kb_principal
 
 if TYPE_CHECKING:  # runtime import would be circular: advanced_rag_optimizer imports this module
@@ -97,11 +98,11 @@ class OptimizedContextMixin:
         before filtering, so passing them on would tell the caller how many facts others hold. The
         metrics object is copied first, because ``query_cache`` hands every reader the same instance.
         """
-        from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked  # lazy: it imports this module
+        from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, one_place_ranked  # lazy: cycle
 
         results, metrics = await self.advanced_search(query, max_results=max_results * VISIBILITY_OVERFETCH)
         kept = await filter_ranked(results, principal, getattr(self.kb, "ownership_manager", None))
-        kept = kept[:max_results]
+        kept = one_place_ranked(kept, max_results)  # #24060
         visible = dataclasses.replace(metrics, documents_considered=len(kept), final_results_count=len(kept))
         return kept, visible
 
@@ -119,7 +120,7 @@ class OptimizedContextMixin:
         fw_verdict = await inspect_rag_context(final_context, mode=TextMode.READ, context_label=query[:80])
         if fw_verdict.blocked or fw_verdict.escalated or fw_verdict.unclean:
             return WITHHELD_STATUS  # #17820: the status alone, so this does not read as nothing found
-        safe_context = apply_verdict(fw_verdict, final_context)
+        safe_context = with_partial_note(apply_verdict(fw_verdict, final_context), was_degraded(results))
         logger.info("Optimized context generated: %s characters from %s sources", len(safe_context), len(context_parts))
         return safe_context
 
@@ -134,8 +135,8 @@ class OptimizedContextMixin:
         principal = require_kb_principal(principal)  # before any read
         try:
             results, metrics = await self.search_visible(query, CONTEXT_MAX_RESULTS, principal)
-            if not results:
-                return "No relevant information found.", metrics
+            if not results:  # a partly failed search can't say there is nothing (#22373)
+                return SEARCH_FAILED_MESSAGE if metrics.degraded else "No relevant information found.", metrics
             return await self._render_context(query, results, max_context_length), metrics
         except Exception as e:
             logger.error("Context optimization failed: %s", e)

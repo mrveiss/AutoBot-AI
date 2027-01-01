@@ -23,15 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared import async_compat, time_utils
-from models.database import (
-    CodeStatus,
-    EventSeverity,
-    Node,
-    NodeEventType,
-    UpdateInfo,
-    UpdateJob,
-    UpdateJobStatus,
-)
+from autobot_shared.status_enums import Severity
+from models.database import CodeStatus, Node, NodeEventType, UpdateInfo, UpdateJob, UpdateJobStatus
 from models.schemas import (
     FleetUpdateSummaryResponse,
     NodeUpdateSummary,
@@ -177,7 +170,7 @@ async def _handle_successful_update(
         db,
         node_id,
         NodeEventType.DEPLOYMENT_COMPLETED,
-        EventSeverity.INFO,
+        Severity.INFO,
         f"Update job {job.job_id} completed: {len(updates)} applied",
         {"job_id": job.job_id, "applied": len(updates)},
     )
@@ -200,7 +193,7 @@ async def _handle_failed_update(db: AsyncSession, job: UpdateJob, node_id: str, 
         db,
         node_id,
         NodeEventType.DEPLOYMENT_FAILED,
-        EventSeverity.WARNING,
+        Severity.WARNING,
         f"Update job {job.job_id} failed",
         {"job_id": job.job_id, "error": job.error},
     )
@@ -869,7 +862,7 @@ async def _create_and_dispatch_update_job(
         db,
         request.node_id,
         NodeEventType.DEPLOYMENT_STARTED,
-        EventSeverity.INFO,
+        Severity.INFO,
         f"Update job started: {len(updates)} package(s)",
         {"job_id": job_id, "update_ids": request.update_ids},
     )

@@ -35,13 +35,13 @@ from knowledge.schemas.rag import (
     UpdateRagConfigResponse,
 )
 from knowledge.search_filters import (
-    extract_user_context_from_request,
     filter_search_results_by_permission,
     kb_principal,
 )
 from knowledge_factory import get_or_create_knowledge_base
 from services.rag_config import get_rag_config, update_rag_config
 from services.rag_service import RAGService
+from services.rag_visibility import resolve_reader
 
 logger = get_logger(__name__)
 
@@ -128,6 +128,7 @@ def _build_search_metrics(metrics) -> dict:
         "documents_considered": metrics.documents_considered,
         "final_results_count": metrics.final_results_count,
         "hybrid_search_enabled": metrics.hybrid_search_enabled,
+        "degraded": getattr(metrics, "degraded", False) is True,  # #22373: part of the search failed
         # Issue #9018: retrieval strategy + CAG observability (defaults for non-CAG).
         "strategy": getattr(metrics, "strategy", "rag"),
         "documents_loaded": getattr(metrics, "documents_loaded", 0),
@@ -177,7 +178,7 @@ async def advanced_search(
     )
 
     # Perform advanced search; the service filters every leg for the caller (#16664)
-    principal = kb_principal(current_user)
+    principal = await resolve_reader(kb_principal(current_user))  # one team lookup for the whole request
     results, metrics = await rag_service.advanced_search(
         query=request.query,
         max_results=request.max_results,
@@ -188,13 +189,12 @@ async def advanced_search(
 
     # Build response (Issue #620: uses helpers)
     results_dicts = _convert_results_to_dicts(results)
-    user_id, user_org_id, user_group_ids = extract_user_context_from_request(current_user)
     if not principal.is_superadmin:  # a root read was filtered AND audited by the service's root view (#19860)
         results_dicts = await filter_search_results_by_permission(
             results_dicts,
-            user_id,
-            user_org_id,
-            user_group_ids,
+            principal.user_id,
+            principal.company_id,
+            list(principal.group_ids),
             ownership_manager=getattr(rag_service.kb_adapter.kb, "ownership_manager", None),
         )
     response = {

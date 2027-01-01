@@ -9,7 +9,8 @@ Where AutoBot's settings live and how to change them. Reference for every enviro
 | Infrastructure and admin settings (LLM providers, nodes, security, users, secrets) | **SLM Admin > Settings** |
 | Appearance, language, voice | **Preferences**, the cog icon in the main app header ([guide](05-preferences.md)) |
 | Environment variables (ports, hosts, feature switches) | Env files, see [Environment files](#environment-files) |
-| Backend defaults shipped with the code | `autobot-backend/config.yaml` in the source tree |
+| Backend defaults shipped with the code | `autobot-backend/config/defaults.py` in the source tree |
+| Backend settings saved on a host | `config/config.yaml` under the install root (`/app/config` in Docker) |
 
 The main app's `/settings` address does not open a page in the main app: it sends you to **SLM Admin > Settings**. SLM Admin is at `https://<server>/slm/` on a bare-metal install and `http://localhost/slm/` on Docker (see [Installation](01-installation.md)).
 

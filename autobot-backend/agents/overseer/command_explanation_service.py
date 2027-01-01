@@ -29,6 +29,18 @@ from .types import CommandBreakdownPart, CommandExplanation, OutputExplanation
 logger = get_logger(__name__)
 
 
+def resolve_ollama_endpoint(config_manager_provider) -> str:
+    """The overseer agents' Ollama generate URL; the SSOT value when the config manager fails."""
+    try:
+        endpoint = config_manager_provider().get_ollama_url()
+        return ollama_generate_url(endpoint)
+    except Exception as e:
+        logger.error("Failed to get Ollama endpoint: %s", e)
+        from autobot_shared.ssot_config import config as _ssot
+
+        return ollama_generate_url(_ssot.ollama_url)
+
+
 class CommandExplanationService:
     """
     LLM-powered command and output explanation service.
@@ -55,14 +67,7 @@ class CommandExplanationService:
 
     def _get_ollama_endpoint(self) -> str:
         """Get Ollama endpoint from config."""
-        try:
-            endpoint = provide_config_manager().get_ollama_url()
-            return ollama_generate_url(endpoint)
-        except Exception as e:
-            logger.error("Failed to get Ollama endpoint: %s", e)
-            from autobot_shared.ssot_config import config as _ssot
-
-            return ollama_generate_url(_ssot.ollama_url)
+        return resolve_ollama_endpoint(provide_config_manager)
 
     def _get_model(self) -> str:
         """Get LLM model from config."""

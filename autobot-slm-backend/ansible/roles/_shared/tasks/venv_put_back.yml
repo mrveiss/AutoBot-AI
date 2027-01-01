@@ -1,0 +1,30 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Puts <venv_path>.previous back as <venv_path>. Takes venv_path. Two renames, and the removal last: cut off at any
+# point there is either a whole venv or a whole copy to take, never a half-deleted venv in the venv's place.
+
+- name: "Venv | Remove what an earlier put-back set aside"
+  ansible.builtin.file:
+    path: "{{ venv_path }}.discard"
+    state: absent
+  become: true
+
+- name: "Venv | Set the changed venv aside"
+  ansible.builtin.command:
+    argv: [mv, "{{ venv_path }}", "{{ venv_path }}.discard"]
+    removes: "{{ venv_path }}"
+  become: true
+
+- name: "Venv | Put the copy in its place"
+  ansible.builtin.command:
+    argv: [mv, "{{ venv_path }}.previous", "{{ venv_path }}"]
+  become: true
+
+- name: "Venv | Remove the venv set aside"
+  ansible.builtin.file:
+    path: "{{ venv_path }}.discard"
+    state: absent
+  become: true
