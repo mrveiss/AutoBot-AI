@@ -4,10 +4,13 @@
 # Author: mrveiss
 """A close or shutdown that meets a set-up under way leaves nothing running behind it (#24257, #22597).
 
-Also pinned here: a worker registry that was not read in full is never written over.
+It waits only so long for one that hangs. Also pinned here: a worker registry that was not read in full is never
+written over, and a change it refuses changes nothing.
 """
 
 import asyncio
+import functools
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -190,8 +193,11 @@ async def test_a_service_requested_by_a_shutdown_hook_is_shut_down_too():
         "workers: [unclosed",
         "workers:\n- id: only-an-id\n",
         "load_balancing:\n  strategy: no-such-strategy\n",
+        "workers:\n"
+        "- {id: w1, name: one, url: 'http://one.example.test'}\n"
+        "- {id: w1, name: two, url: 'http://two.example.test'}\n",
     ],
-    ids=["malformed", "invalid-worker", "invalid-settings"],
+    ids=["malformed", "invalid-worker", "invalid-settings", "duplicate-id"],
 )
 @pytest.mark.asyncio
 async def test_a_registry_that_was_not_read_in_full_is_never_written_over(tmp_path, content):
@@ -219,3 +225,141 @@ async def test_a_registry_that_was_read_is_saved(tmp_path):
     await manager.update_load_balancing_config(module.LoadBalancingConfig())
 
     assert "load_balancing" in await asyncio.to_thread(config_file.read_text, encoding="utf-8")
+
+
+_PARTLY_READ = "workers:\n- {id: w1, name: one, url: 'http://one.example.test'}\n- {id: only-an-id}\n"
+
+
+async def _partly_read_manager(tmp_path, redis_client=None):
+    from services import npu_worker_manager as module
+
+    config_file = tmp_path / "npu_workers.yaml"
+    await asyncio.to_thread(config_file.write_text, _PARTLY_READ, encoding="utf-8")
+    manager = module.NPUWorkerManager(config_file=config_file, redis_client=redis_client)
+    await manager._load_workers_from_config()
+    return manager, module
+
+
+@pytest.mark.parametrize("change", ["add", "update", "remove", "load-balancing"])
+@pytest.mark.asyncio
+async def test_a_refused_worker_change_changes_nothing(tmp_path, change):
+    redis, client = AsyncMock(), AsyncMock()
+    manager, module = await _partly_read_manager(tmp_path, redis)
+    manager._worker_clients["w1"] = client
+    manager.test_worker_connection = AsyncMock()
+    workers, settings = dict(manager._workers), manager.get_load_balancing_config()
+
+    def _worker(worker_id):
+        return module.NPUWorkerDefinition(id=worker_id, name="new", url="http://new.example.test")
+
+    changes = {
+        "add": lambda: manager.add_worker(_worker("w2")),
+        "update": lambda: manager.update_worker("w1", _worker("w1")),
+        "remove": lambda: manager.remove_worker("w1"),
+        "load-balancing": lambda: manager.update_load_balancing_config(module.LoadBalancingConfig()),
+    }
+    with pytest.raises(RuntimeError, match="not read in full"):
+        await changes[change]()
+
+    assert manager._workers == workers and manager.get_load_balancing_config() is settings
+    assert manager._worker_clients == {"w1": client}
+    for untouched in (client.close, redis.delete, manager.test_worker_connection):
+        untouched.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_route_says_why_a_worker_change_was_refused(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    from api import npu_workers
+
+    manager, module = await _partly_read_manager(tmp_path)
+    monkeypatch.setattr(npu_workers, "get_worker_manager", AsyncMock(return_value=manager))
+
+    with pytest.raises(HTTPException) as refused:
+        await npu_workers.update_load_balancing_config(admin_check=True, config=module.LoadBalancingConfig())
+
+    assert "not read in full" in str(refused.value.detail)
+
+
+class _Hook:
+    """An object with ``async __call__``: no coroutine function to ``inspect``."""
+
+    def __init__(self, events, name, result=None) -> None:
+        self.events, self.name, self.result = events, name, result
+
+    async def __call__(self, *_args):
+        self.events.append(self.name)
+        return self.result
+
+
+@pytest.mark.asyncio
+async def test_a_callable_object_or_a_partial_of_one_is_awaited():
+    from dependency_container import AsyncServiceContainer
+
+    events, made = [], object()
+    container = AsyncServiceContainer()
+    container.register_service("probe", object, factory=_Hook(events, "factory", made))
+    container._services["probe"].lifecycle_hooks["on_init"] = _Hook(events, "init")
+    container._services["probe"].lifecycle_hooks["on_shutdown"] = functools.partial(_Hook(events, "shutdown"))
+    container.add_shutdown_hook(functools.partial(_Hook(events, "hook")))
+
+    assert await container.get_service("probe") is made
+    await container.shutdown_all_services()
+
+    assert events == ["factory", "init", "hook", "shutdown"]
+
+
+@pytest.mark.asyncio
+async def test_a_pool_being_created_at_shutdown_is_not_left_behind(tmp_path):
+    from utils import async_database_pool as module
+
+    await module.close_all_async_pools()
+    lookup = asyncio.create_task(module.get_async_connection_pool(str(tmp_path / "pool.db"), 1))
+    await asyncio.sleep(0)  # the lookup has scheduled its builder, which has not run yet
+
+    await module.close_all_async_pools()
+    await asyncio.wait_for(lookup, timeout=10)
+    await _ticks()
+
+    assert not module._async_connection_pools
+
+
+@pytest.mark.asyncio
+async def test_a_client_set_up_that_hangs_does_not_hold_the_close(monkeypatch, caplog):
+    from services import ai_stack_client as module
+
+    step, events = _Step(), []
+    monkeypatch.setattr(module.AIStackClient, "connect", step)
+    monkeypatch.setattr(module.AIStackClient, "close", _recorder(events, "close"))
+    monkeypatch.setattr(module, "SHUTDOWN_SETUP_WAIT_SECONDS", 0.05)
+    module.get_ai_stack_client.set_for_test(None)
+    caller = asyncio.create_task(module.get_ai_stack_client())
+    try:
+        await asyncio.wait_for(step.started.wait(), timeout=10)
+        await asyncio.wait_for(module.close_ai_stack_client(), timeout=10)
+
+        assert not events and "_connect_ai_stack_client" in caplog.text
+    finally:
+        step.release.set()
+        await asyncio.gather(caller, return_exceptions=True)
+        module.get_ai_stack_client.set_for_test(None)
+
+
+@pytest.mark.asyncio
+async def test_a_service_set_up_that_hangs_does_not_hold_the_container_shutdown(monkeypatch, caplog):
+    import dependency_container
+
+    monkeypatch.setattr(dependency_container, "SHUTDOWN_SETUP_WAIT_SECONDS", 0.05)
+    hung, events = _Step(), []
+    container = _container(events, {"first": hung})
+    await container.get_service("second")
+    build = asyncio.create_task(container.get_service("first"))
+    try:
+        await asyncio.wait_for(hung.started.wait(), timeout=10)
+        await asyncio.wait_for(container.shutdown_all_services(), timeout=10)
+
+        assert events == ["second"] and "first" in caplog.text
+    finally:
+        hung.release.set()
+        await asyncio.gather(build, return_exceptions=True)

@@ -23,7 +23,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY, EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_tags_url
-from autobot_shared.singleton_factory import async_lazy_singleton
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.status_enums import ConnectionStatus
 from autobot_shared.time_utils import utc_timestamp
@@ -745,7 +745,7 @@ get_ai_stack_client = async_lazy_singleton(_connect_ai_stack_client)
 
 async def close_ai_stack_client() -> None:
     """Close global AI Stack client."""
-    await get_ai_stack_client.drain()  # a client still connecting is closed too
+    await get_ai_stack_client.drain(SHUTDOWN_SETUP_WAIT_SECONDS)  # a client still connecting is closed too
     client = get_ai_stack_client.peek()
     if client:
         await client.close()

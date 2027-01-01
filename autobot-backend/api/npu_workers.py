@@ -144,7 +144,7 @@ async def add_worker(
         raise_invalid_input("worker", str(e))
     except Exception as e:
         logger.error("Failed to add worker: %s", e)
-        raise_internal_error("Failed to register worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to register worker"))
 
 
 @router.get("/npu/workers/{worker_id}", response_model=NPUWorkerDetails)
@@ -236,7 +236,7 @@ async def update_worker(
         raise
     except Exception as e:
         logger.error("Failed to update worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to update worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to update worker"))
 
 
 @router.delete("/npu/workers/{worker_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -273,7 +273,7 @@ async def remove_worker(
         raise_not_found("Worker", worker_id)
     except Exception as e:
         logger.error("Failed to remove worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to remove worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to remove worker"))
 
 
 @router.post("/npu/workers/{worker_id}/test", response_model=WorkerTestResult)
@@ -551,7 +551,7 @@ async def update_load_balancing_config(
         raise_invalid_input("load_balancing_config", str(e))
     except Exception as e:
         logger.error("Failed to update load balancing config: %s", e)
-        raise_internal_error("Failed to update load balancing configuration")
+        raise_internal_error(getattr(e, "public_reason", "Failed to update load balancing configuration"))
 
 
 # ==============================================
@@ -692,7 +692,7 @@ async def unpair_worker(
         raise
     except Exception as e:
         logger.error("Failed to unpair worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to unpair worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to unpair worker"))
 
 
 def _generate_repair_bootstrap_config() -> dict:
@@ -831,7 +831,7 @@ async def repair_worker(
         raise
     except Exception as e:
         logger.error("Failed to re-pair worker %s: %s", worker_id, e)
-        raise_internal_error("Failed to re-pair worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to re-pair worker"))
 
 
 # ==============================================
@@ -1072,7 +1072,7 @@ async def pair_worker(
         raise
     except Exception as e:
         logger.error("Failed to pair with worker: %s", e)
-        raise_internal_error("Failed to pair with worker")
+        raise_internal_error(getattr(e, "public_reason", "Failed to pair with worker"))
 
 
 # ==============================================

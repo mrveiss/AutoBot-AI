@@ -365,17 +365,30 @@ async def test_an_orchestrator_the_sync_accessor_built_is_initialised_before_it_
 
 
 @pytest.mark.asyncio
-async def test_a_new_sqlite_pool_serves_its_first_callers(tmp_path):
-    """One pool for concurrent first callers, and two connections from it without waiting on the pool lock."""
+async def test_a_pool_build_goes_on_when_its_first_caller_is_cancelled(tmp_path, monkeypatch):
+    """The second caller shares the build under way, and two connections come from the one pool."""
     from utils import async_database_pool as module
 
+    real, release, builds = module._create_pool, asyncio.Event(), []
+
+    async def _held(db_path, pool_size):
+        builds.append(db_path)
+        await release.wait()
+        return await real(db_path, pool_size)
+
+    monkeypatch.setattr(module, "_create_pool", _held)
     path = str(tmp_path / "pool.db")
     try:
         async with asyncio.timeout(10):
-            pool, same = await asyncio.gather(
-                module.get_async_connection_pool(path, 2), module.get_async_connection_pool(path, 2)
-            )
-            assert pool is same
+            first = asyncio.create_task(module.get_async_connection_pool(path, 2))
+            await asyncio.sleep(0)
+            second = asyncio.create_task(module.get_async_connection_pool(path, 2))
+            await asyncio.sleep(0)
+            first.cancel()
+            await asyncio.wait((first,))
+            release.set()
+            pool = await second
+            assert len(builds) == 1 and await module.get_async_connection_pool(path) is pool
             async with pool.get_connection() as one, pool.get_connection() as two:
                 assert one is not two
     finally:
@@ -441,3 +454,38 @@ async def test_shutdown_does_not_leave_a_build_that_stores_its_instance_afterwar
     await asyncio.wait_for(asyncio.gather(build, shutdown), timeout=10)
 
     assert not container._instances and not container._initialized_services
+
+
+@pytest.mark.asyncio
+async def test_a_sync_service_is_not_kept_when_the_incremental_sync_cannot_be_set_up(monkeypatch):
+    from services import knowledge_sync_service as module
+
+    class _Sync:
+        async def initialize(self):
+            return False
+
+    async def _no_optimizer(_service):
+        return None
+
+    monkeypatch.setattr(module, "IncrementalKnowledgeSync", _Sync)
+    monkeypatch.setattr(module.KnowledgeSyncService, "_attach_rag_optimizer", _no_optimizer)
+    module.get_sync_service.set_for_test(None)
+    try:
+        with pytest.raises(RuntimeError, match="setup failed"):
+            await module.get_sync_service()
+        assert module.get_sync_service.peek() is None
+    finally:
+        module.get_sync_service.set_for_test(None)
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_external_provider_name_is_not_healthy(monkeypatch):
+    from services.memory import external_provider_factory as module
+
+    class _Config:
+        external_memory_provider = "milvusx"
+
+    monkeypatch.setattr(module, "config", _Config())
+    monkeypatch.setattr(module.ExternalProviderFactory, "_name_unknown", False)
+
+    assert await module.ExternalProviderFactory.health_check() is False

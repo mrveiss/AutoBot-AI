@@ -16,7 +16,8 @@ is the caller's job.
 * Every unfinished task is strongly held, also after :meth:`SingleFlight.forget`, so it cannot be collected
   mid-run.
 * :meth:`SingleFlight.forget` makes later callers start fresh (after a write); current waiters are not touched.
-* :meth:`SingleFlight.drain` waits until nothing runs (before a close), the forgotten tasks too.
+* :meth:`SingleFlight.drain` waits until nothing runs (before a close), the forgotten tasks too. A shutdown gives
+  it :data:`SHUTDOWN_SETUP_WAIT_SECONDS`, so a set-up that hangs does not keep the process from stopping.
 * A task that is finished, or belongs to another event loop (tests, Celery), is replaced, never awaited.
 * Threads: an instance is meant for one event loop at a time. Loops on several threads never share a task and
   never raise from the bookkeeping, but they take the slot from each other, which costs extra rebuilds.
@@ -33,7 +34,12 @@ import logging
 from collections.abc import Callable, Coroutine, Hashable
 from typing import Any, Generic, TypeVar
 
+from autobot_shared.env_utils import env_float_clamped
+
 logger = logging.getLogger(__name__)
+
+# How long one shutdown step waits for a set-up still under way. The unit's stop timeout is shared by every step.
+SHUTDOWN_SETUP_WAIT_SECONDS = env_float_clamped("AUTOBOT_SHUTDOWN_SETUP_WAIT_SECONDS", 3.0, positive_finite=True)
 
 K = TypeVar("K", bound=Hashable)
 T = TypeVar("T")
@@ -89,13 +95,29 @@ class SingleFlight(Generic[K, T]):
         loop = asyncio.get_running_loop()
         return [task for task in self._waiters if not task.done() and task.get_loop() is loop]
 
-    async def drain(self) -> None:
-        """Return once nothing runs, what started meanwhile included. Cancels nothing and counts as no waiter.
+    async def drain(self, timeout: float | None = None, what: str | None = None) -> bool:
+        """Wait until nothing runs, what started meanwhile included. Cancels nothing and counts as no waiter.
 
-        With nothing running it returns without yielding, so the caller may close or clear right after it.
+        True when nothing runs: with nothing running it returns without yielding, so the caller may close or clear
+        right after it. False when *timeout* seconds passed first, after a warning naming *what* (or the tasks).
         """
+        loop = asyncio.get_running_loop()
+        deadline = None if timeout is None else loop.time() + timeout
         while tasks := self.unfinished():
-            await asyncio.wait(tasks)
+            left = None if deadline is None else deadline - loop.time()
+            if left is not None and left <= 0:
+                names = what or self._names(tasks)
+                logger.warning("Stopped waiting after %ss for a set-up still under way: %s", timeout, names)
+                return False
+            await asyncio.wait(tasks, timeout=left)
+        return True
+
+    def _names(self, tasks: list[asyncio.Task[T]]) -> str:
+        """The key of each task, or the name of its coroutine once it was forgotten."""
+        keys = {task: str(key) for key, task in self._tasks.items()}
+        return ", ".join(
+            sorted(keys.get(t) or str(getattr(t.get_coro(), "__qualname__", "shared task")) for t in tasks)
+        )
 
     def forget(self, key: K) -> None:
         """Empty *key*'s slot: later callers start a new task. The old one still finishes for its waiters."""
@@ -122,4 +144,4 @@ class SingleFlight(Generic[K, T]):
             logger.warning("%s failed with no caller waiting: %s", name, type(error).__name__)
 
 
-__all__ = ["SingleFlight"]
+__all__ = ["SHUTDOWN_SETUP_WAIT_SECONDS", "SingleFlight"]

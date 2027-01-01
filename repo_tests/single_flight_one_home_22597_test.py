@@ -283,15 +283,20 @@ def copies_in(source: str) -> list[str]:
 
 
 def _shared_slot(node: ast.AST, global_names: set[str], module_names: set[str], own: bool) -> str | None:
-    """The slot *node* names when other callers can see it; *own* says whether ``self.x`` counts."""
+    """The slot *node* names when other callers can see it; *own* says whether ``self.x`` counts.
+
+    ``app.state.x`` (also through a request or a socket) always counts: every request sees it.
+    """
     if isinstance(node, ast.Name):
         return node.id if node.id in global_names else None
     if isinstance(node, ast.Subscript):
         name = getattr(node.value, "id", None)
         return name if name in module_names else None
-    if isinstance(node, ast.Attribute) and getattr(node.value, "id", None) in ({"cls", "self"} if own else {"cls"}):
+    if not isinstance(node, ast.Attribute):
+        return None
+    if getattr(node.value, "id", None) in ({"cls", "self"} if own else {"cls"}):
         return ast.unparse(node)
-    return None
+    return ast.unparse(node) if ast.unparse(node.value).endswith("app.state") else None
 
 
 def _publishes_early(fn: ast.FunctionDef | ast.AsyncFunctionDef, module_names: set[str]) -> bool:
@@ -411,10 +416,22 @@ _EARLY_AWAITED = (
     "class C:\n    async def get(self):\n        if self._client is None:\n            self._client = await make()\n"
     "            await self._client.initialize()\n        return self._client\n"
 )
+_EARLY_APP_STATE = (
+    "async def get(request):\n    if request.app.state.client is None:\n        request.app.state.client = Client()\n"
+    "        await request.app.state.client.connect()\n    return request.app.state.client\n"
+)
 
 
 def test_the_early_publish_detector_flags_each_planted_getter() -> None:
-    for source in (_EARLY_GLOBAL, _EARLY_ALIAS, _EARLY_DICT, _EARLY_CLASS, _EARLY_MEMBER, _EARLY_AWAITED):
+    for source in (
+        _EARLY_GLOBAL,
+        _EARLY_ALIAS,
+        _EARLY_DICT,
+        _EARLY_CLASS,
+        _EARLY_MEMBER,
+        _EARLY_AWAITED,
+        _EARLY_APP_STATE,
+    ):
         assert early_publishers_in(source) == ["get"], source
 
 

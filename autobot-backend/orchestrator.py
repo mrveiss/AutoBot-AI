@@ -39,7 +39,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.singleton_factory import async_lazy_singleton
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from autobot_shared.workflow import ExecutionStrategy
 from config.manager import get_config_manager as _get_config_manager
 from constants.threshold_constants import LLMDefaults, TimingConstants
@@ -1055,7 +1055,7 @@ get_orchestrator = async_lazy_singleton(_initialized_orchestrator)
 
 async def shutdown_orchestrator():
     global _orchestrator_instance
-    await get_orchestrator.drain()  # a set-up under way would subscribe after this
+    await get_orchestrator.drain(SHUTDOWN_SETUP_WAIT_SECONDS)  # a set-up under way would subscribe after this
     if _orchestrator_instance:
         await _orchestrator_instance.shutdown()
         _orchestrator_instance = None

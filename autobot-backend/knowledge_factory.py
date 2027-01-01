@@ -206,6 +206,8 @@ async def _create_under_lock(app: "FastAPI | None" = None, force_refresh: bool =
     global _kb_under_construction
     async with _knowledge_base_lock:
         if force_refresh:
+            if _kb_under_construction is not None:  # a cancelled caller's set-up may still run: it ends first
+                await _kb_under_construction._init_flight.drain()
             _kb_under_construction = None  # /reinit builds anew
         existing = peek_knowledge_base()
         if existing is not None and not force_refresh:

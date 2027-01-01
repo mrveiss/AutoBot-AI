@@ -25,7 +25,10 @@ import inspect
 from threading import Lock
 from typing import Any, Awaitable, Callable, Protocol, TypeVar, cast, overload
 
-from autobot_shared.single_flight import SingleFlight
+from autobot_shared.single_flight import (  # noqa: F401 - the closers import it here
+    SHUTDOWN_SETUP_WAIT_SECONDS,
+    SingleFlight,
+)
 
 T = TypeVar("T")
 T_co = TypeVar("T_co", covariant=True)
@@ -212,6 +215,7 @@ class _AsyncSlot:
         self.instance: Any = None
         self._flight: SingleFlight[None, Any] = SingleFlight()
         self._factory = factory
+        self._name = getattr(factory, "__qualname__", type(factory).__name__)
         self._errors = errors
 
     async def _build(self, args: tuple, kwargs: dict) -> Any:
@@ -234,9 +238,9 @@ class _AsyncSlot:
             return self.instance
         return await self._flight.run(None, functools.partial(self._build, args, kwargs))
 
-    async def drain(self) -> None:
-        """Return once no build is under way; what it published stays."""
-        await self._flight.drain()
+    async def drain(self, timeout: float | None = None) -> bool:
+        """Wait until no build is under way, at most *timeout* seconds; what a build published stays."""
+        return await self._flight.drain(timeout, self._name)
 
     async def reload(self) -> Any:
         """A fresh instance. The builds under way end first, so two never run at once."""
@@ -260,7 +264,7 @@ class AsyncSingleton(Protocol[T_co]):
 
     async def reset(self) -> None: ...
 
-    async def drain(self) -> None: ...
+    async def drain(self, timeout: float | None = None) -> bool: ...
 
     async def reload(self) -> T_co: ...
 
@@ -287,8 +291,8 @@ def async_lazy_singleton(factory: Callable[..., Any]) -> AsyncSingleton[Any]:
     Arguments of ``get()`` go to the factory of the build that call starts; once an instance exists they are
     ignored. A factory function's parameters are the getter's signature.
 
-    To close or shut down, ``await get.drain()`` first and then act on ``get.peek()``: a build under way would
-    otherwise publish after the close. To replace the instance in production, ``await get.reload()``.
+    To close or shut down, ``await get.drain(SHUTDOWN_SETUP_WAIT_SECONDS)``, then act on ``get.peek()``: a build
+    under way would otherwise publish after the close. In production, ``await get.reload()`` replaces the instance.
 
     Exposes ``peek()`` (cached instance or ``None``; never builds), ``await reset()`` (a coroutine: MUST be
     awaited; drops the instance and any in-flight build) and ``set_for_test(instance)``. Test seams only.

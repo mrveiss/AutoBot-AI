@@ -74,7 +74,9 @@ class KnowledgeSyncService:
         try:
             # Initialize incremental sync
             self.incremental_sync = IncrementalKnowledgeSync()
-            await self.incremental_sync.initialize()
+            if not await self.incremental_sync.initialize():
+                logger.error("Failed to initialize sync service: the incremental sync could not be set up")
+                return False
 
             await self._attach_rag_optimizer()
 

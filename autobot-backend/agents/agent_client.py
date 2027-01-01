@@ -17,7 +17,7 @@ import aiohttp
 from autobot_shared.agent_attributes import HEALTH_ATTR, get_agent_attribute_store
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.singleton_factory import async_lazy_singleton
+from autobot_shared.singleton_factory import SHUTDOWN_SETUP_WAIT_SECONDS, async_lazy_singleton
 from constants.threshold_constants import exponential_backoff_delay
 from utils.service_registry import get_service_url
 
@@ -439,7 +439,7 @@ get_agent_client = async_lazy_singleton(_build_agent_client)
 
 async def cleanup_agent_client():
     """Clean up the client if one was built; never builds one."""
-    await get_agent_client.drain()  # a client still being set up is cleaned up too
+    await get_agent_client.drain(SHUTDOWN_SETUP_WAIT_SECONDS)  # a client still being set up is cleaned up too
     client = get_agent_client.peek()
     if client:
         await client.cleanup()

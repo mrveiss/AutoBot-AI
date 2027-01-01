@@ -8,7 +8,7 @@ import threading
 from enum import Enum
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.single_flight import SingleFlight
+from autobot_shared.single_flight import SHUTDOWN_SETUP_WAIT_SECONDS, SingleFlight
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
@@ -28,6 +28,7 @@ class ExternalProviderFactory:
     _instance_lock = threading.Lock()
     _external_provider = None
     _provider_type: ProviderType | None = None
+    _name_unknown = False  # the configured name is none of ProviderType
     _setup: SingleFlight[str, None] = SingleFlight()
 
     def __new__(cls):
@@ -77,9 +78,16 @@ class ExternalProviderFactory:
         try:
             provider_name = getattr(config, "external_memory_provider", None)
             if provider_name:
-                return ProviderType(provider_name.lower())
+                configured = ProviderType(provider_name.lower())
+                cls._name_unknown = False
+                return configured
         except (ValueError, AttributeError):
-            logger.debug("No external memory provider configured")
+            if not cls._name_unknown:  # once; the configured value itself is not echoed
+                known = ", ".join(p.value for p in ProviderType)
+                logger.warning("Unknown external memory provider configured; expected one of: %s", known)
+            cls._name_unknown = True
+            return None
+        cls._name_unknown = False
         return None
 
     @classmethod
@@ -100,9 +108,8 @@ class ExternalProviderFactory:
 
     @classmethod
     async def close(cls) -> None:
-        pending = cls._setup.live("external")
-        if pending:  # a provider still being set up is closed too
-            await cls._setup.wait(pending)
+        # A provider still being set up is closed too.
+        await cls._setup.drain(SHUTDOWN_SETUP_WAIT_SECONDS, "external memory provider")
         if cls._external_provider:
             try:
                 await cls._external_provider.close()
@@ -116,7 +123,7 @@ class ExternalProviderFactory:
     async def health_check(cls) -> bool:
         try:
             provider = await cls.get_provider()
-            return True if provider is None else await provider.health_check()
+            return not cls._name_unknown if provider is None else await provider.health_check()
         except Exception as e:
             logger.error(f"External provider health check failed: {e}")
             return False

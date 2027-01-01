@@ -76,6 +76,15 @@ except Exception:
     _PULSE_METRICS_AVAILABLE = False
 
 
+class RegistryNotReadError(RuntimeError):
+    """A change was refused because the registry file holds more than was loaded from it."""
+
+    public_reason = "Worker configuration was not read in full; fix the file and restart first"
+
+    def __init__(self) -> None:
+        super().__init__(self.public_reason)
+
+
 class NPUWorkerManager(AsyncInitializable):
     """
     Manages NPU worker registry with persistent storage and runtime state tracking.
@@ -93,13 +102,7 @@ class NPUWorkerManager(AsyncInitializable):
     _MAX_BACKOFF_MULTIPLIER = 8  # Max 8x the health check interval (4 minutes at 30s)
 
     def __init__(self, config_file: Path = None, redis_client=None) -> None:
-        """
-        Initialize NPU Worker Manager.
-
-        Args:
-            config_file: Path to worker configuration YAML file
-            redis_client: Redis client for state storage
-        """
+        """*config_file* holds the registry as YAML; *redis_client* keeps the runtime state."""
         super().__init__(component_name="npu_worker_manager")
         # #12857: a CWD-relative default let a bootstrap write (the NPU-workers
         # websocket endpoint saves a default config during initialize) land wherever
@@ -130,14 +133,7 @@ class NPUWorkerManager(AsyncInitializable):
         return True
 
     def _parse_single_worker(self, worker_data: dict) -> bool:
-        """Parse and store a single worker configuration (Issue #315: extracted helper).
-
-        Args:
-            worker_data: Worker configuration dictionary
-
-        Returns:
-            True if successfully parsed, False otherwise
-        """
+        """Parse and store one worker entry; False when it could not be read (Issue #315: extracted helper)."""
         try:
             worker = NPUWorkerDefinition(**worker_data)
             self._workers[worker.id] = worker
@@ -153,12 +149,7 @@ class NPUWorkerManager(AsyncInitializable):
             return yaml.safe_load(f) or {}
 
     async def _load_workers_from_config(self) -> None:
-        """Load worker configurations from YAML file.
-
-        Issue #12526: made async so the config-missing branch can actually
-        `await self._save_workers_to_config()` instead of discarding the
-        coroutine. Blocking file I/O is offloaded via `asyncio.to_thread`.
-        """
+        """Load the registry from its YAML file; async, so that a missing file can be written (#12526)."""
         try:
             self._config_unread = True
             if not await asyncio.to_thread(self.config_file.exists):
@@ -177,7 +168,8 @@ class NPUWorkerManager(AsyncInitializable):
             if lb_config:
                 self._load_balancing_config = LoadBalancingConfig(**lb_config)
 
-            self._config_unread = not all(parsed)
+            # Fewer workers than entries: two share an id, and a save would keep only one of them.
+            self._config_unread = not all(parsed) or len(self._workers) < len(parsed)
             logger.info("Loaded %s worker configurations", len(self._workers))
 
         except Exception as e:
@@ -185,8 +177,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def _save_workers_to_config(self) -> None:
         """Save worker configurations to YAML file"""
-        if self._config_unread:
-            raise RuntimeError("Worker configuration was not read in full; fix the file and restart first")
+        self._require_config_read()
         try:
             # Ensure config directory exists
             # Issue #358 - avoid blocking
@@ -200,18 +191,19 @@ class NPUWorkerManager(AsyncInitializable):
             }
 
             # Write to file asynchronously
-            try:
-                async with aiofiles.open(self.config_file, "w", encoding="utf-8") as f:
-                    await f.write(yaml.dump(data, default_flow_style=False))
-            except OSError as e:
-                logger.error("Failed to write worker config file: %s", e)
-                raise
+            async with aiofiles.open(self.config_file, "w", encoding="utf-8") as f:
+                await f.write(yaml.dump(data, default_flow_style=False))
 
             logger.info("Saved %s worker configurations", len(self._workers))
 
         except Exception as e:
             logger.error("Failed to save worker configurations: %s", e)
             raise
+
+    def _require_config_read(self) -> None:
+        """Refuse a change, before anything is done for it, while the file was not read in full."""
+        if self._config_unread:
+            raise RegistryNotReadError
 
     async def start_health_monitoring(self) -> None:
         """Start background health monitoring and failover monitor tasks."""
@@ -955,6 +947,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def add_worker(self, worker_config: NPUWorkerDefinition) -> NPUWorkerDetails:
         """Add new worker to registry"""
+        self._require_config_read()
         if worker_config.id in self._workers:
             raise ValueError(f"Worker with ID '{worker_config.id}' already exists")
 
@@ -980,10 +973,10 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def update_worker(self, worker_id: str, worker_config: NPUWorkerDefinition) -> NPUWorkerDetails:
         """Update existing worker configuration"""
+        self._require_config_read()
         if worker_id not in self._workers:
             raise ValueError(f"Worker with ID '{worker_id}' not found")
 
-        # Ensure ID matches
         if worker_config.id != worker_id:
             raise ValueError("Worker ID cannot be changed")
 
@@ -1050,10 +1043,10 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def remove_worker(self, worker_id: str) -> None:
         """Remove worker from registry"""
+        self._require_config_read()
         if worker_id not in self._workers:
             raise ValueError(f"Worker with ID '{worker_id}' not found")
 
-        # Remove from registry
         del self._workers[worker_id]
 
         # Close and remove client
@@ -1382,6 +1375,7 @@ class NPUWorkerManager(AsyncInitializable):
 
     async def update_load_balancing_config(self, config: LoadBalancingConfig) -> None:
         """Update load balancing configuration"""
+        self._require_config_read()
         self._load_balancing_config = config
         await self._save_workers_to_config()
         logger.info("Updated load balancing config: %s", config.strategy)

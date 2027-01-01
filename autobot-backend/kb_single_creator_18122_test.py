@@ -207,3 +207,36 @@ async def test_a_call_after_a_cancelled_one_joins_the_instance_under_constructio
     release.set()
     kb = await asyncio.wait_for(second, timeout=10)
     assert kb.initialized and _SlowStub.constructed == 1 and _SlowStub.init_calls == 1
+
+
+async def test_a_reinit_waits_for_the_set_up_a_cancelled_caller_left_running(monkeypatch):
+    """/reinit builds anew, but never beside a set-up still under way (#24257)."""
+    started, release, built = asyncio.Event(), asyncio.Event(), []
+
+    class _FlightStub:
+        def __init__(self) -> None:
+            self.initialized = False
+            self._init_flight = SingleFlight()
+            built.append(self)
+
+        async def initialize(self) -> bool:
+            return await self._init_flight.run(None, self._once)
+
+        async def _once(self) -> bool:
+            started.set()
+            await release.wait()
+            self.initialized = True
+            return True
+
+    monkeypatch.setattr(sys.modules["knowledge_base"], "KnowledgeBase", _FlightStub)
+    first = asyncio.create_task(kf.get_knowledge_base_async())
+    await asyncio.wait_for(started.wait(), timeout=10)
+    first.cancel()
+    await asyncio.wait((first,))
+    reinit = asyncio.create_task(kf.get_or_create_knowledge_base(_app(), force_refresh=True))
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert len(built) == 1, "a second instance was built beside the set-up under way"
+    release.set()
+    assert await asyncio.wait_for(reinit, timeout=10) is built[-1]
+    assert len(built) == 2 and built[0].initialized
