@@ -28,7 +28,7 @@ from typing import Any, List, Optional
 from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from config.model_config import ModelConfigMixin
+from config.model_config import ModelConfigMixin, gpu_ollama_url
 from config.registry import ConfigRegistry
 from config.service_config import ServiceConfigMixin
 from dependencies import provide_config_manager
@@ -88,8 +88,8 @@ def _resolved_url(manager: Any) -> Optional[str]:
 
     None when a value carrying credentials decided it: the request path drops them, and that origin is not trusted.
     """
-    url = _LoadedConfig(manager)._resolve_default_ollama_endpoint()
-    return url if url == _LoadedConfig(manager, credentials=False)._resolve_default_ollama_endpoint() else None
+    url = _LoadedConfig(manager).resolve_default_ollama_endpoint()
+    return url if url == _LoadedConfig(manager, credentials=False).resolve_default_ollama_endpoint() else None
 
 
 def _config_origins() -> List[str]:
@@ -104,7 +104,7 @@ def _config_origins() -> List[str]:
     ollama_cfg = manager.get_nested_loaded("backend.llm.ollama", {}) or {}
     urls = [
         ollama_cfg.get("endpoint"),
-        ollama_cfg.get("gpu_endpoint"),
+        gpu_ollama_url(ollama_cfg),
         config.ollama_url,
         config.llm.ollama_gpu_endpoint,
     ]

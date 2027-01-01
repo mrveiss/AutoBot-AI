@@ -31,6 +31,7 @@ from autobot_shared.security.ssrf_guard import (
     resolve_safe_ip,
     safe_aiohttp_resolver,
 )
+from autobot_shared.testkit.http_responses import streamed_content
 
 # ---------------------------------------------------------------------------
 # resolve_safe_ip — delegates to resolve_safe_ip_async and normalises errors
@@ -222,10 +223,9 @@ async def test_fetch_safe_url_uses_pinned_resolver_not_redirect() -> None:
     NOT be followed — the caller gets the raw 3xx response back."""
     fake_infos = [(2, 1, 6, "", ("93.184.216.34", 0))]
 
-    mock_response = MagicMock()
+    mock_response = MagicMock(content=streamed_content(b"Moved"))
     mock_response.status = 301
     mock_response.headers = {"Content-Type": "text/html", "Location": "http://10.0.0.1/"}
-    mock_response.content.read = AsyncMock(return_value=b"Moved")
     mock_response.__aenter__ = AsyncMock(return_value=mock_response)
     mock_response.__aexit__ = AsyncMock(return_value=False)
 
@@ -250,11 +250,9 @@ async def test_fetch_safe_url_uses_pinned_resolver_not_redirect() -> None:
 async def test_fetch_safe_url_truncates_at_max_bytes() -> None:
     fake_infos = [(2, 1, 6, "", ("93.184.216.34", 0))]
 
-    mock_response = MagicMock()
+    mock_response = MagicMock(content=streamed_content(b"x" * 40, b"x" * 61))
     mock_response.status = 200
     mock_response.headers = {"Content-Type": "text/html"}
-    oversized_body = b"x" * 101
-    mock_response.content.read = AsyncMock(return_value=oversized_body)
     mock_response.__aenter__ = AsyncMock(return_value=mock_response)
     mock_response.__aexit__ = AsyncMock(return_value=False)
 
@@ -274,10 +272,9 @@ async def test_fetch_safe_url_truncates_at_max_bytes() -> None:
 async def test_fetch_safe_url_returns_status_body_content_type() -> None:
     fake_infos = [(2, 1, 6, "", ("93.184.216.34", 0))]
 
-    mock_response = MagicMock()
+    mock_response = MagicMock(content=streamed_content(b'{"ok":', b"true}"))
     mock_response.status = 200
     mock_response.headers = {"Content-Type": "application/json"}
-    mock_response.content.read = AsyncMock(return_value=b'{"ok":true}')
     mock_response.__aenter__ = AsyncMock(return_value=mock_response)
     mock_response.__aexit__ = AsyncMock(return_value=False)
 

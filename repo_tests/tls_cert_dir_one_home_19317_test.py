@@ -41,6 +41,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
@@ -315,3 +316,20 @@ def test_a_drifted_pinned_copy_and_a_stale_pin_are_flagged() -> None:
     lines = violations({"a.yml": [(_DIR, "/etc/autobot/certs")]}, pinned)
     assert any("a.yml" in line and "!= home" in line for line in lines)
     assert any("b.sh" in line and "delete the PINNED entry" in line for line in lines)
+
+
+def test_each_tls_play_refuses_a_certificate_folder_passed_as_tls_cert_dir() -> None:
+    """#24268: ``-e tls_cert_dir`` moved the folder for one play and for nothing that reads it later."""
+    every = yaml.safe_load(_live_texts()[f"{_ANSIBLE}/enable-tls.yml"])
+    plays = [play for play in every if "tls_cert_dir" in str(play)]  # the summary play reads no folder
+    assert [play["hosts"] for play in plays] == ["frontend", "backend", "redis"]
+    for play in plays:
+        refusals = [
+            task["ansible.builtin.assert"]
+            for task in play["pre_tasks"]
+            if "tls_cert_dir == node_tls_cert_dir" in task.get("ansible.builtin.assert", {}).get("that", [])
+        ]
+        assert len(refusals) == 1, f"{play['name']} takes -e tls_cert_dir"
+        assert "autobot_tls_remote_cert_dir" in refusals[0]["fail_msg"]
+        assert play["vars"]["tls_cert_dir"] == "{{ node_tls_cert_dir }}"
+        assert "autobot_tls_remote_cert_dir" in play["vars"]["node_tls_cert_dir"]
