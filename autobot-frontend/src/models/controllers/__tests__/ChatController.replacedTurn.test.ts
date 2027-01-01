@@ -55,6 +55,18 @@ describe('a new message while a reply streams (#16805)', () => {
   const messages = () => store.sessions.find((s) => s.id === chatId)!.messages
   const shown = () => messages().map((m) => [m.sender, m.content, m.status])
 
+  it("keeps a voice turn's language on the page's message, so a save does not lose it (#20113)", async () => {
+    const one = controlledStream()
+    vi.spyOn(chatRepository, 'sendMessage').mockResolvedValueOnce(streaming(one))
+
+    const sending = chat.sendMessage('one', { turn_language: 'lv', turn_language_source: 'spoken' })
+    one.push(reply('r1', 'viens'))
+    one.close()
+    await sending
+
+    expect(messages()[0].metadata).toEqual({ turn_language: 'lv', turn_language_source: 'spoken' })
+  })
+
   it('posts both without a cancel call, keeps them in order, and only the second gets a reply', async () => {
     const [one, two] = [controlledStream(), controlledStream()]
     const send = vi.spyOn(chatRepository, 'sendMessage')

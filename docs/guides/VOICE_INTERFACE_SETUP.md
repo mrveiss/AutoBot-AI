@@ -160,7 +160,9 @@ with your message (#20113). Typed chat, dictation into the message box and read-
   does otherwise, and the reply follows the value above.
 - The browser's own recognition cannot detect a language. It listens in the chat's last one, else the interface
   language; switching needs AutoBot's own recognition, or a change of the language preference.
-- A language the chosen speech provider does not take is refused with that reason; nothing else is tried.
+- An external provider is told a language only as named by you or decided by the audio. A kept or interface
+  language is a hint: a provider that detects gets none, another gets it only when it takes it. A decided language
+  the provider does not take is not sent, so the words are still transcribed.
 - The speech worker speaks English. A voice turn in another language is answered in text, with a notice.
 
 ## API routes

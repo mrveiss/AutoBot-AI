@@ -263,6 +263,7 @@ import { useBackoffPoller } from '@/composables/useBackoffPoller'
 import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, saveTextFile } from '@autobot/ui'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { useVoiceConversation } from '@/composables/useVoiceConversation'
+import { inTurnLanguage } from '@/composables/voiceTurnLanguage'
 import { useChatStore } from '@/stores/useChatStore'
 import type { ChatSession } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
@@ -1317,6 +1318,7 @@ watch(
       _speechShaper = createSpeechShaper()
       _ttsStream = createTtsStream(!store.isTyping)
     }
+    const say = inTurnLanguage(speakStreaming, current.id) // #20113
 
     if (store.isTyping && current.content) {
       // During streaming: extract and speak completed sentences. Advance the
@@ -1325,15 +1327,15 @@ watch(
       // and drop/duplicate slices (#12502).
       const newText = current.content.slice(_lastSpokenIdx)
       const { spans, consumed } = _ttsStream.next(newText)
-      for (const span of spans) speakStreaming(_speechShaper.push(span))
+      for (const span of spans) say(_speechShaper.push(span))
       _lastSpokenIdx += consumed
     } else if (!store.isTyping && current.content) {
       // Stream ended: ALWAYS flush the remaining tail (all text after the cursor).
       // Lists, code blocks and unpunctuated endings have no terminal ". "/"! "/"? "
       // so they only ever reach TTS via this remainder flush (#12502).
       const remainder = current.content.slice(_lastSpokenIdx)
-      if (remainder.trim()) speakStreaming(_speechShaper.push(remainder))
-      speakStreaming(_speechShaper.flush())
+      if (remainder.trim()) say(_speechShaper.push(remainder))
+      say(_speechShaper.flush())
       flushStreaming()
       // Mark all content as spoken — do NOT reset to 0/null here.
       // Resetting _lastStreamingMsgId to null would cause any subsequent reactive

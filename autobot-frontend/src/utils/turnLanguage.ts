@@ -40,3 +40,9 @@ export function answeredLanguage(data: Record<string, unknown>): TurnLanguage | 
   if (!code || !SOURCES.includes(source)) return null
   return { code, source: source as TurnLanguageSource, heard: baseCode(data.turn_language_heard) }
 }
+
+/** What the page's own message of a voice turn carries, as the server stores it: a save from the page keeps it. */
+export function turnMetadata(options?: Record<string, unknown>): { metadata?: Record<string, unknown> } {
+  const { turn_language, turn_language_source } = options ?? {}
+  return turn_language ? { metadata: { turn_language, turn_language_source } } : {}
+}

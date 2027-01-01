@@ -109,8 +109,9 @@ async def turn_language(audio: bytes, language: str, previous: str, hint: str) -
     """The language of the voice turn in *audio*.
 
     *language* is the one the person named (nothing is identified then), *previous* the one of the chat's last
-    voice turn, *hint* the page's. A carried or preferred language is given to the recogniser only where this
-    server could identify at all; where it could not, recognition runs as it does without this.
+    voice turn, *hint* the page's. A carried or preferred language is given to this server's recogniser only where it
+    could identify at all; where it could not, recognition runs as it does without this. An external provider gets
+    such a language as a hint only (``by_choice``).
     """
     if language:
         return VoiceTurnLanguage(hint_code(language), NAMED, "", language)

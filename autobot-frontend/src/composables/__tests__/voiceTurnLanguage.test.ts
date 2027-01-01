@@ -10,13 +10,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const chat = vi.hoisted(() => ({
   currentSessionId: 'c1',
-  sessions: [{ id: 'c1', messages: [] as { sender: string; metadata?: Record<string, unknown> }[] }],
+  sessions: [{ id: 'c1', messages: [] as { id?: string; sender: string; metadata?: Record<string, unknown> }[] }],
 }))
 vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => chat }))
 vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ language: { value: 'en' } }) }))
 
 import {
   heardTurn,
+  inTurnLanguage,
   listenIn,
   preferredLanguageChanged,
   previousLanguage,
@@ -24,7 +25,7 @@ import {
   resetTurnLanguage,
   turnOptions,
 } from '../voiceTurnLanguage'
-import { languageNotice } from '@/utils/turnLanguage'
+import { languageNotice, turnMetadata } from '@/utils/turnLanguage'
 
 describe('voiceTurnLanguage', () => {
   beforeEach(() => {
@@ -43,6 +44,25 @@ describe('voiceTurnLanguage', () => {
 
     expect(previousLanguage()).toBe('lv')
     expect(listenIn('en')).toBe('lv')
+  })
+
+  it.each([
+    [{ turn_language: 'lv' }, ['Labdien.', 'lv']],
+    [undefined, ['Labdien.']],
+  ])('auto-speaks a reply in the language of the voice turn it answers, else as before: %o', (metadata, asked) => {
+    chat.sessions[0].messages = [{ id: 'u1', sender: 'user', metadata }, { id: 'a1', sender: 'assistant' }]
+    const say = vi.fn()
+
+    inTurnLanguage(say, 'a1')('Labdien.')
+
+    expect(say.mock.calls).toEqual([asked])
+  })
+
+  it("puts a voice turn's language on the page's own message, and nothing on a typed one", () => {
+    expect(turnMetadata({ turn_language: 'lv', turn_language_source: 'spoken', language: 'en' })).toEqual({
+      metadata: { turn_language: 'lv', turn_language_source: 'spoken' },
+    })
+    expect(turnMetadata({ language: 'lv' })).toEqual({})
   })
 
   it('takes a preference changed during the conversation', () => {

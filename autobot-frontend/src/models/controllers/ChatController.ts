@@ -12,6 +12,7 @@ import { requestQueue } from '@/composables/useRequestQueue'
 import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showStreamNotice } from '@/utils/attachmentNotice'
 import { keepContextSummary, withoutContextSummary } from '@/utils/contextSummary'
+import { turnMetadata } from '@/utils/turnLanguage'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { clearForReload, importLoadedSessions } from './loadedSessions'
 import { adoptCreatedSession, companyMetadata } from './createdSession'
@@ -148,7 +149,8 @@ export class ChatController {
       const userMessageId = this.chatStore.addMessage({
         content,
         sender: 'user',
-        status: 'sending'
+        status: 'sending',
+        ...turnMetadata(options), // #20113
       }, originSessionId)
       if (!userMessageId) {
         throw new Error('Failed to add user message — no current session')

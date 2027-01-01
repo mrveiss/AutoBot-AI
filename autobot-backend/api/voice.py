@@ -287,12 +287,13 @@ async def _recognised(audio_bytes: bytes, mime: str, language: str, hint: str, p
     """The transcript by the chosen engine. *previous* is None except for a voice turn (#20113)."""
     from voice_processing import by_choice, conversation_language  # noqa: PLC0415 -- see _whisper_sync
 
-    turn = None
+    turn, local = None, language
     if previous is not None:
         turn = await conversation_language.turn_language(audio_bytes, language, previous, hint)
-        language = turn.recognise_as
-    result = await by_choice.clip_result(audio_bytes, language, hint)  # None: this server is chosen
-    result = result or await _transcribe_with_whisper(audio_bytes, mime, language, hint)
+        local = turn.recognise_as
+    # None: this server is chosen. A provider is given the turn, not ``local``: a language nobody said is only a hint.
+    result = await by_choice.clip_result(audio_bytes, language, hint, turn)
+    result = result or await _transcribe_with_whisper(audio_bytes, mime, local, hint)
     return {**result, **turn.fields()} if turn else result
 
 

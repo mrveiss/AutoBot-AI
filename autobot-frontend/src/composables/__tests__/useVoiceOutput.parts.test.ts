@@ -24,8 +24,9 @@ vi.mock('@/composables/voiceOutputNotices', () => ({
 
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { useVoiceOutput } from '../useVoiceOutput'
+import { requestSpeech } from '../voiceSpeechRequest'
 
-const sent: { type: string; text?: string }[] = []
+const sent: { type: string; text?: string; turn_language?: string }[] = []
 
 class FakeWebSocket {
   static OPEN = 1
@@ -64,6 +65,30 @@ describe('useVoiceOutput: a long text in parts', () => {
       ['speak_sentence', 'Five six.'],
     ])
     stopSpeaking()
+  })
+})
+
+describe("useVoiceOutput: a voice turn's language (#20113)", () => {
+  it('goes with the sentence on the socket, and only when there is one', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket)
+    const { speakStreaming, stopSpeaking } = useVoiceOutput()
+    sent.length = 0
+
+    await speakStreaming('Labdien.', 'lv')
+    await speakStreaming('Hello.')
+
+    expect(sent.map((frame) => frame.turn_language)).toEqual(['lv', undefined])
+    stopSpeaking()
+  })
+
+  it('goes with the HTTP form', async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValueOnce({ ok: true } as Response)
+    const sentence = { text: 'Labdien.', voiceId: '', language: 'lv', turnLanguage: 'lv' }
+
+    await requestSpeech(sentence, new AbortController().signal)
+
+    const form = vi.mocked(fetchWithAuth).mock.calls.at(-1)?.[1]?.body as FormData
+    expect(form.get('turn_language')).toBe('lv')
   })
 })
 

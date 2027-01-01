@@ -75,6 +75,20 @@ export function preferredLanguageChanged(preference: string): void {
   if (code && previousLanguage()) _byChat.set(openChat(), code)
 }
 
+/**
+ * *say* for the automatic speaking of the reply *replyId* in the open chat: in the language of the voice turn it
+ * answers, so a conversation closed mid-reply is still judged by it. A reply to a typed message is said as before.
+ */
+export function inTurnLanguage(
+  say: (text: string, turnLanguage?: string) => unknown,
+  replyId: string,
+): (text: string) => void {
+  const messages = useChatStore().sessions.find((s) => s.id === openChat())?.messages ?? []
+  const before = messages.slice(0, messages.findIndex((m) => m.id === replyId))
+  const code = baseCode(before.reverse().find((m) => m.sender === 'user')?.metadata?.turn_language)
+  return (text) => void (code ? say(text, code) : say(text))
+}
+
 export function resetTurnLanguage(): void {
   _byChat.clear()
   _current = null
