@@ -221,10 +221,9 @@ class VersioningMixin:
         result = await self.update_fact(
             fact_id, content=target_version["content"], metadata=without_ownership(target_version.get("metadata"))
         )
-        if result.get("status") != "success":
-            if not is_saved(result):
-                raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
-            target_version["search_stale"] = True
+        if not is_saved(result):
+            raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
+        target_version["search_stale"] = bool(result.get("search_stale"))
         return True
 
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:

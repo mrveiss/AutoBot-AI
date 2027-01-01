@@ -217,7 +217,7 @@ async def get_fact_tags(
 
     result = await kb.get_fact_tags(fact_id=fact_id)
 
-    if result.get("success"):
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,
@@ -242,14 +242,12 @@ async def search_facts_by_tags(
     Search for facts by tags.
 
     Issue #744: Requires admin authentication.
-
     Parameters:
     - tags: List of tags to search for
     - match_all: If True, facts must have ALL tags. If False, facts with ANY tag match.
     - limit: Maximum number of results (default: 50)
     - offset: Pagination offset (default: 0)
     - category: Optional category filter
-
     Returns:
     - facts: List of matching facts with their metadata
     - total_count: Total number of matching facts
@@ -272,6 +270,8 @@ async def search_facts_by_tags(
         offset=request.offset,
         category=request.category,
     )
+    if result.get("status") != "success":
+        _raise_kb_error(result.get("message", "Unknown error"))
 
     return {
         "status": "success",
@@ -300,11 +300,9 @@ async def list_all_tags(
     List all unique tags in the knowledge base.
 
     Issue #744: Requires admin authentication.
-
     Parameters:
     - limit: Maximum number of tags to return (default: 100)
     - prefix: Optional prefix filter (e.g., 'sec' returns 'security', 'secret', etc.)
-
     Returns:
     - tags: List of unique tags with usage counts
     - total_count: Total number of unique tags
@@ -327,6 +325,8 @@ async def list_all_tags(
             )
 
     result = await kb.list_all_tags(limit=limit, prefix=prefix)
+    if result.get("status") != "success":
+        _raise_kb_error(result.get("message", "Unknown error"))
 
     return {
         "status": "success",

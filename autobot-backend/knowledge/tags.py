@@ -36,11 +36,6 @@ class TagsMixin(TagStyleMixin):
     - Search facts by tags
     - List all tags
     - Bulk tag operations
-
-    Key Features:
-    - Redis SET-based tag indexing
-    - Fast tag lookups
-    - Tag normalization
     """
 
     # Type hints for attributes from base class
@@ -60,10 +55,19 @@ class TagsMixin(TagStyleMixin):
         metadata = json.loads(metadata_json) if metadata_json else {}
         return True, metadata
 
-    async def _save_fact_metadata(self, fact_id: str, metadata: dict, behind: list | None = None) -> None:
-        """Save a fact's tags, its row first (#398, #24338); *behind* takes the id when search is not updated."""
+    async def _save_fact_metadata(
+        self, fact_id: str, metadata: dict, behind: list | None = None, *, add: tuple = (), drop: tuple = ()
+    ) -> None:
+        """Save a fact's tags, its row first, then list it under *add* and not under *drop* (#398, #24338, #24336).
+
+        Fact by fact, so a later fact that fails leaves no earlier one listed under a tag it no longer has.
+        *behind* takes the id when search is not updated."""
         if await save_fact_change(self, fact_id, {"tags": metadata.get("tags", [])}) and behind is not None:
             behind.append(fact_id)
+        for tag in add:
+            await asyncio.to_thread(self.redis_client.sadd, f"tag:{tag}", fact_id)
+        for tag in drop:
+            await asyncio.to_thread(self.redis_client.srem, f"tag:{tag}", fact_id)
 
     async def add_tags_to_fact(self, fact_id: str, tags: List[str]) -> Dict[str, Any]:
         """Add tags to a fact (Issue #398: refactored)."""
@@ -80,11 +84,7 @@ class TagsMixin(TagStyleMixin):
             held = len(current_tags)
             current_tags.update(normalized_tags)
             metadata["tags"], behind = list(current_tags), []
-            await self._save_fact_metadata(fact_id, metadata, behind)
-
-            await asyncio.gather(
-                *[asyncio.to_thread(self.redis_client.sadd, f"tag:{tag}", fact_id) for tag in normalized_tags]
-            )
+            await self._save_fact_metadata(fact_id, metadata, behind, add=tuple(normalized_tags))
 
             logger.info("Added tags %s to fact %s", normalized_tags, fact_id)
             answer = {"status": "success", "tags_added": normalized_tags, "tags": metadata["tags"]}
@@ -109,11 +109,7 @@ class TagsMixin(TagStyleMixin):
             held = len(current_tags)
             current_tags.difference_update(normalized_tags)
             metadata["tags"], behind = list(current_tags), []
-            await self._save_fact_metadata(fact_id, metadata, behind)
-
-            await asyncio.gather(
-                *[asyncio.to_thread(self.redis_client.srem, f"tag:{tag}", fact_id) for tag in normalized_tags]
-            )
+            await self._save_fact_metadata(fact_id, metadata, behind, drop=tuple(normalized_tags))
 
             logger.info("Removed tags %s from fact %s", normalized_tags, fact_id)
             answer = {"status": "success", "tags_removed": normalized_tags, "tags": metadata["tags"]}
@@ -143,17 +139,29 @@ class TagsMixin(TagStyleMixin):
             logger.error("Failed to get tags for fact %s: %s", fact_id, e)
             return {"status": "error", "message": "Tag operation failed"}
 
-    async def search_facts_by_tags(self, tags: List[str], match_all: bool = True) -> Dict[str, Any]:
-        """
-        Search for facts by tags.
-        """
+    async def search_facts_by_tags(
+        self,
+        tags: List[str],
+        match_all: bool = True,
+        limit: int | None = None,
+        offset: int = 0,
+        category: str | None = None,
+    ) -> Dict[str, Any]:
+        """Facts with all of *tags*, or any of them; ``facts`` is one page, filtered by *category* before paging."""
         try:
             result = await self._get_fact_ids_by_tags(tags, match_all=match_all)
             if result["success"]:
+                fact_ids = sorted(result["fact_ids"])
+                end = None if limit is None else offset + limit
+                facts = await self._fetch_fact_details(fact_ids if category else fact_ids[offset:end], False)
+                if category:
+                    facts = [fact for fact in facts if fact.get("metadata", {}).get("category") == category]
                 return {
                     "status": "success",
-                    "fact_ids": list(result["fact_ids"]),
-                    "count": len(result["fact_ids"]),
+                    "fact_ids": fact_ids,
+                    "count": len(fact_ids),
+                    "facts": facts[offset:end] if category else facts,
+                    "total_count": len(facts) if category else len(fact_ids),
                 }
             else:
                 return {
@@ -165,13 +173,11 @@ class TagsMixin(TagStyleMixin):
             logger.error("Failed to search facts by tags: %s", e)
             return {"status": "error", "message": "Tag operation failed"}
 
-    async def list_all_tags(self) -> Dict[str, Any]:
-        """
-        List all tags in the knowledge base with fact counts.
-        """
+    async def list_all_tags(self, limit: int | None = None, prefix: str | None = None) -> Dict[str, Any]:
+        """The tags with their fact counts, most used first; ``total_count`` counts all that begin with *prefix*."""
         try:
             # Scan for all tag keys
-            tag_keys = await self._scan_redis_keys_async("tag:*")
+            tag_keys = await self._scan_redis_keys_async(f"tag:{prefix or ''}*")
 
             # Issue #370: Fetch all tag counts in parallel
             async def get_tag_info(tag_key):
@@ -192,7 +198,8 @@ class TagsMixin(TagStyleMixin):
             return {
                 "status": "success",
                 "total_tags": len(tags_info),
-                "tags": tags_info,
+                "total_count": len(tags_info),
+                "tags": tags_info[:limit],
             }
 
         except Exception as e:
@@ -284,7 +291,7 @@ class TagsMixin(TagStyleMixin):
         tags.discard(old_tag)
         tags.add(new_tag)
         metadata["tags"] = list(tags)
-        await self._save_fact_metadata(fact_id, metadata, behind)
+        await self._save_fact_metadata(fact_id, metadata, behind, add=(new_tag,), drop=(old_tag,))
         return True
 
     def _validate_rename_tags(self, old_tag: str, new_tag: str) -> tuple[str, str, Dict[str, Any] | None]:
@@ -381,7 +388,7 @@ class TagsMixin(TagStyleMixin):
 
         tags.discard(tag)
         metadata["tags"] = list(tags)
-        await self._save_fact_metadata(fact_id, metadata, behind)
+        await self._save_fact_metadata(fact_id, metadata, behind, drop=(tag,))
         return True
 
     async def delete_tag_globally(self, tag: str) -> Dict[str, Any]:
@@ -446,7 +453,7 @@ class TagsMixin(TagStyleMixin):
                     tags.discard(source_tag)
                 tags.add(target_tag)
                 metadata["tags"] = list(tags)
-                await self._save_fact_metadata(fact_id, metadata, behind)
+                await self._save_fact_metadata(fact_id, metadata, behind, add=(target_tag,), drop=tuple(source_tags))
                 updated_count += 1
         return updated_count
 

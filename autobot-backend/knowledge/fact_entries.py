@@ -98,4 +98,4 @@ async def save_fact_change(kb: Any, fact_id: str, metadata: Dict[str, Any]) -> b
     result = await kb.update_fact(fact_id, metadata=metadata, touch=False)
     if not is_saved(result):
         raise ValueError("Fact %s not found or not saved" % fact_id)
-    return result.get("status") != "success"
+    return bool(result.get("search_stale"))

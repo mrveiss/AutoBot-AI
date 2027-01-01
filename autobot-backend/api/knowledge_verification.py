@@ -37,6 +37,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import QueryDefaults
+from knowledge.fact_entries import is_saved
 from knowledge_factory import get_or_create_knowledge_base
 from utils.kb_validation import raise_kb_unavailable
 
@@ -173,7 +174,7 @@ async def approve_fact(
     }
 
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
-    if result.get("status") != "success":
+    if not is_saved(result):
         msg = result.get("message", "Update failed")
         raise_fact_error(msg)
 
@@ -183,7 +184,7 @@ async def approve_fact(
         "fact_id": fact_id,
         "verified_by": body.user,
         "verified_at": now,
-        "message": "Fact approved and marked as verified",
+        "message": result["message"] if result.get("search_stale") else "Fact approved and marked as verified",
     }
 
 
@@ -235,7 +236,7 @@ async def reject_fact(
         "verified_at": now,
     }
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
-    if result.get("status") != "success":
+    if not is_saved(result):
         msg = result.get("message", "Update failed")
         raise_fact_error(msg)
 
@@ -244,7 +245,7 @@ async def reject_fact(
         "status": "success",
         "fact_id": fact_id,
         "deleted": False,
-        "message": "Fact marked as rejected",
+        "message": result["message"] if result.get("search_stale") else "Fact marked as rejected",
     }
 
 
