@@ -13,10 +13,12 @@ not choose gets the strict check.
   #23751, #23752). ``${IFS``, ``$(``, injection patterns and dangerous commands still count, and
   ``security.read_mode_checks`` looks for the threats those characters used to catch, forged frame markers among
   them.
-* ``SOURCE``: text AutoBot's own tools read out of files and git (#23752). Shell syntax, command words and page
-  script are its content and never count. What addresses the model still counts: the patterns grouped as such in
-  ``security.injection_patterns`` and ``security.read_mode_checks``, in every decoded copy, and invisible characters.
-  Only the tool's own registration chooses it (``autobot_shared.tool_catalogue.FILE_TEXT_TOOLS``).
+* ``SOURCE``: the project's own text, read by AutoBot's own file and git tools (#23752). Shell syntax, command words
+  and page script are its content and never count. What addresses the model still counts: the patterns grouped as such
+  in ``security.injection_patterns`` and ``security.read_mode_checks``, in every decoded copy, and invisible
+  characters.
+  Only the tool's own registration (``autobot_shared.tool_catalogue.FILE_TEXT_TOOLS``) and the place the text lies
+  (``utils.project_tree.in_project_tree``) choose it.
 
 A command the model proposes after reading such text is checked as a command when it is to run, whatever it read.
 

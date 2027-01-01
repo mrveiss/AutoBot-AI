@@ -12,7 +12,9 @@ from autobot_shared.tool_catalogue import FILE_TEXT_TOOLS
 from services.mcp_tool_routes import tool_endpoint
 
 
-def build_tool_entry(tool: dict, bridge_name: str, bridge_desc: str, endpoint: str, features: List[str]) -> dict:
+def build_tool_entry(
+    tool: dict, bridge_name: str, bridge_desc: str, endpoint: str, features: List[str], *, built_in: bool = False
+) -> dict:
     """Build a tool entry with bridge info. (Issue #315 - extracted)
 
     #13228: attaches ``required_permission`` here because this is the single
@@ -27,7 +29,8 @@ def build_tool_entry(tool: dict, bridge_name: str, bridge_desc: str, endpoint: s
     for, via the same canonical check.
 
     ``returns_file_text`` (#23752) is the tool's declaration that its result is text read out of files or git. It
-    comes from the catalogue and never from *tool*, which a bridge's listing wrote.
+    comes from the catalogue and never from *tool*, which a bridge's listing wrote, and holds only for a *built_in*
+    bridge: a package that registers a bridge of the same name does not inherit it.
     """
     from autobot_shared.auth.mcp_tool_permissions import required_permission  # noqa: PLC0415
 
@@ -38,7 +41,7 @@ def build_tool_entry(tool: dict, bridge_name: str, bridge_desc: str, endpoint: s
         "input_schema": tool["input_schema"],
         "bridge": bridge_name,
         "required_permission": permission.value if permission else None,
-        "returns_file_text": tool["name"] in FILE_TEXT_TOOLS.get(bridge_name, ()),
+        "returns_file_text": built_in and tool["name"] in FILE_TEXT_TOOLS.get(bridge_name, ()),
         "bridge_description": bridge_desc,
         "endpoint": tool_endpoint(endpoint, tool["name"]),
         "features": features,

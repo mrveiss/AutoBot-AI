@@ -22,13 +22,13 @@ import aiofiles
 from fastapi import Request
 
 from autobot_shared.generated_file_output import write_atomically
-from autobot_shared.log_dir import temp_base
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 from services.mcp_admin_access import run_token_principal
 from utils.io_executor import run_in_file_executor
+from utils.project_tree import BRIDGE_TEMP_DIR
 from utils.workspaces_root import (
     CHAT_WORKSPACE,
     bind_workspace_claim,
@@ -41,8 +41,7 @@ from utils.workspaces_root import (
 logger = get_logger(__name__)
 
 #: The bridge's temporary folder: writable, as is a chat's own workspace. A worker gets the same ``TMPDIR``.
-#: By name only: an import touches nothing on disk.
-TEMP_WRITE_DIR = os.path.join(temp_base(), "autobot", "")
+TEMP_WRITE_DIR = BRIDGE_TEMP_DIR
 
 
 def workspaces_write_root() -> Path | None:

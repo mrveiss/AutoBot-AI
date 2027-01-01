@@ -466,8 +466,8 @@ async def _fetch_bridge_tools(
                 logger.warning("MCP bridge %s returned status %s", bridge_name, response.status)
                 return [], False
             tools = await response.json()
-            entries = [_build_tool_entry(t, bridge_name, bridge_desc, endpoint, features) for t in tools]
-            return entries, True
+            own = {"built_in": bool(_MANIFEST_REGISTRY.get(bridge_name, ("", ""))[1])}  # a package names no module here
+            return [_build_tool_entry(t, bridge_name, bridge_desc, endpoint, features, **own) for t in tools], True
     except aiohttp.ClientError as e:
         logger.error("HTTP error fetching tools from %s: %s", bridge_name, e)
     except Exception as e:
