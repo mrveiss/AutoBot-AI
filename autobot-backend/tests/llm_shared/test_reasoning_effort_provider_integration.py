@@ -14,14 +14,15 @@ Proves that:
 
 import importlib.util
 import pathlib
-from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
-from autobot_shared.ssot_config import config
+from llm_shared.models import LLMRequest
+from llm_shared.providers.anthropic import AnthropicProvider
+from llm_shared.providers.openai import OpenAIProvider
 
 # ---------------------------------------------------------------------------
 # Load real reasoning_effort module directly (bypasses conftest MagicMock stub)
@@ -33,23 +34,6 @@ _re_spec.loader.exec_module(_re_mod)
 map_effort_to_provider_params = _re_mod.map_effort_to_provider_params
 _map_effort_to_provider_params = _re_mod._map_effort_to_provider_params
 _VALID_EFFORT_LEVELS = _re_mod._VALID_EFFORT_LEVELS
-
-
-# ---------------------------------------------------------------------------
-# Minimal LLMRequest stub (avoids importing the full llm_shared package)
-# ---------------------------------------------------------------------------
-@dataclass
-class _StubLLMRequest:
-    messages: List[Dict[str, str]] = field(default_factory=list)
-    model_name: str | None = None
-    temperature: float = field(default_factory=lambda: config.llm_temperature)  # mirrors LLMRequest (#23428)
-    max_tokens: int | None = None
-    top_p: float | None = None  # mirrors LLMRequest: None = not supplied (#23428)
-    metadata: Dict[str, Any] = field(default_factory=dict)
-    request_id: str = "test-req-id"
-    tools: Any = None
-    tool_choice: Any = None
-    stop: Any = None
 
 
 # ---------------------------------------------------------------------------
@@ -138,76 +122,30 @@ class TestAnthropicProviderThinkingTokensExpansion:
     """Verify _build_request_kwargs expands thinking_tokens into the
     Anthropic-native thinking dict when api_kwargs carries thinking_tokens."""
 
-    def _build_kwargs_under_test(self, api_kwargs: Dict[str, Any]):
-        """Import AnthropicProvider at call time to avoid conftest stub."""
-        import importlib
-        import sys
-
-        # Ensure the real anthropic provider module can be loaded
-        spec = importlib.util.spec_from_file_location(
-            "_test_anthropic_provider",
-            str(pathlib.Path(__file__).parent.parent.parent / "llm_shared" / "providers" / "anthropic.py"),
-        )
-        mod = importlib.util.module_from_spec(spec)
-
-        # Stub out heavy dependencies before exec
-        for dep in (
-            "anthropic",
-            "autobot_shared.logging_manager",
-            "autobot_shared.ssot_config",
-            "constants.model_constants",
-            "llm_shared.models",
-            "llm_shared.types",
-            "llm_shared.base_provider",
-            "llm_shared.providers.cache_utils",
-        ):
-            if dep not in sys.modules:
-                sys.modules[dep] = MagicMock()
-
-        # Provide minimal fakes for names the module references at class body level
-        from unittest.mock import MagicMock as MM
-
-        sys.modules["llm_shared.types"].ProviderType = MM()
-        sys.modules["llm_shared.types"].ProviderType.ANTHROPIC = MM(value="anthropic")
-        sys.modules["autobot_shared.logging_manager"].get_logger = lambda *a, **kw: MagicMock()
-        sys.modules["autobot_shared.ssot_config"].config = MM()
-        sys.modules["llm_shared.base_provider"].BaseProvider = object
-        sys.modules["llm_shared.providers.cache_utils"].sorted_for_cache = lambda x: x
-
-        spec.loader.exec_module(mod)
-        return mod._build_api_kwargs, mod._extract_text_content, mod._build_request_kwargs_standalone(api_kwargs)
+    @staticmethod
+    def _sdk_kwargs(api_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        request = LLMRequest(messages=[{"role": "user", "content": "hi"}], metadata={"api_kwargs": api_kwargs})
+        provider = AnthropicProvider(settings={"api_key": "k"})
+        # A pre-4.6 model takes a token budget; a newer one gets the adaptive form (#20884).
+        kwargs, _headers, _ = provider._build_request_kwargs("claude-sonnet-4-20250514", request)
+        return kwargs
 
     def test_thinking_tokens_expands_to_thinking_dict(self):
-        """thinking_tokens in api_kwargs → thinking dict + betas set."""
-        # Directly test the logic in _build_request_kwargs by simulating what it does.
-        # We test the expansion logic via the public interface rather than mocking
-        # the full AnthropicProvider (which requires the anthropic SDK).
-        api_kwargs_in: Dict[str, Any] = {"thinking_tokens": 5000}
-        thinking_tokens = api_kwargs_in.pop("thinking_tokens", None)
-        result_api_kwargs: Dict[str, Any] = dict(api_kwargs_in)
-        if thinking_tokens and "thinking" not in result_api_kwargs:
-            result_api_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_tokens}
-            result_api_kwargs.setdefault("max_tokens", max(thinking_tokens + 1000, 8192))
-            result_api_kwargs.setdefault("betas", ["interleaved-thinking-2025-05-14"])
+        """thinking_tokens in api_kwargs → thinking dict, and room for the answer."""
+        kwargs = self._sdk_kwargs({"thinking_tokens": 5000})
 
-        assert result_api_kwargs["thinking"] == {"type": "enabled", "budget_tokens": 5000}
-        # max(5000 + 1000, 8192) = 8192 — the 8192 floor applies here
-        assert result_api_kwargs["max_tokens"] == max(5000 + 1000, 8192)
-        assert "interleaved-thinking-2025-05-14" in result_api_kwargs["betas"]
+        assert kwargs["thinking"] == {"type": "enabled", "budget_tokens": 5000}
+        # max(5000 + 1000, 8192) = 8192 — the 8192 floor applies when the caller names no max_tokens
+        assert kwargs["max_tokens"] == 8192
+        assert "thinking_tokens" not in kwargs
 
     def test_existing_thinking_dict_not_overwritten(self):
         """If 'thinking' already set, thinking_tokens expansion is skipped."""
-        api_kwargs_in: Dict[str, Any] = {
-            "thinking_tokens": 2000,
-            "thinking": {"type": "enabled", "budget_tokens": 9999},
-        }
-        thinking_tokens = api_kwargs_in.pop("thinking_tokens", None)
-        result_api_kwargs: Dict[str, Any] = dict(api_kwargs_in)
-        if thinking_tokens and "thinking" not in result_api_kwargs:
-            result_api_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_tokens}
+        given = {"type": "enabled", "budget_tokens": 9999}
 
-        # thinking was already set — must not be overwritten
-        assert result_api_kwargs["thinking"]["budget_tokens"] == 9999
+        kwargs = self._sdk_kwargs({"thinking_tokens": 2000, "thinking": dict(given)})
+
+        assert kwargs["thinking"] == given
 
     def test_auto_effort_yields_no_thinking_tokens(self):
         """auto effort → empty api_kwargs → no thinking expansion."""
@@ -234,35 +172,28 @@ class TestAnthropicProviderThinkingTokensExpansion:
 class TestOpenAIProviderReasoningEffortMerge:
     """Verify that api_kwargs["reasoning_effort"] is merged into OpenAI params."""
 
-    def _simulate_openai_effort_merge(self, api_kwargs: Dict[str, Any], provider_name: str) -> Dict[str, Any]:
-        """Replicate the #9017 merge logic added to OpenAIProvider._chat_completion_impl."""
-        params: Dict[str, Any] = {"model": "gpt-4o", "messages": [], "temperature": 0.7}
-        effort_params = map_effort_to_provider_params(api_kwargs.get("reasoning_effort"), provider_name)
-        if effort_params:
-            params.update(effort_params)
-        return params
+    @staticmethod
+    def _effort_params(api_kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        request = LLMRequest(messages=[], metadata={"api_kwargs": api_kwargs})
+        return OpenAIProvider(settings={"api_key": "k"})._extra_params(request)
 
     @pytest.mark.parametrize("effort", ["low", "medium", "high"])
     def test_reasoning_effort_merged_into_params(self, effort):
         api_kwargs = {"reasoning_effort": effort}
-        params = self._simulate_openai_effort_merge(api_kwargs, "openai")
-        assert params.get("reasoning_effort") == effort
+        assert self._effort_params(api_kwargs) == {"reasoning_effort": effort}
 
     def test_auto_effort_not_merged(self):
         api_kwargs = {"reasoning_effort": "auto"}
-        params = self._simulate_openai_effort_merge(api_kwargs, "openai")
-        assert "reasoning_effort" not in params
+        assert self._effort_params(api_kwargs) == {}
 
     def test_missing_effort_not_merged(self):
         api_kwargs: Dict[str, Any] = {}
-        params = self._simulate_openai_effort_merge(api_kwargs, "openai")
-        assert "reasoning_effort" not in params
+        assert self._effort_params(api_kwargs) == {}
 
     def test_invalid_effort_not_merged(self):
         """Invalid effort clamps to auto → no merge."""
         api_kwargs = {"reasoning_effort": "godlike"}
-        params = self._simulate_openai_effort_merge(api_kwargs, "openai")
-        assert "reasoning_effort" not in params
+        assert self._effort_params(api_kwargs) == {}
 
 
 # ---------------------------------------------------------------------------

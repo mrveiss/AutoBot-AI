@@ -14,18 +14,13 @@ Verifies:
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-_BACKEND_DIR = Path(__file__).resolve().parents[2]
-if str(_BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(_BACKEND_DIR))
-if str(_BACKEND_DIR.parent) not in sys.path:
-    sys.path.insert(0, str(_BACKEND_DIR.parent))
-
+from autobot_shared import ssot_config
+from orchestrator import Orchestrator
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -33,180 +28,105 @@ if str(_BACKEND_DIR.parent) not in sys.path:
 
 
 def _make_plan(plan_id: str, execution_strategy: str = "sequential"):
-    p = MagicMock()
-    p.plan_id = plan_id
-    p.tasks = []
-    p.execution_strategy = execution_strategy
-    return p
+    return SimpleNamespace(plan_id=plan_id, tasks=[], execution_strategy=execution_strategy, metadata={})
 
 
-def _make_judgment_result(score: float):
-    jr = MagicMock()
-    jr.overall_score = score
-    return jr
+def _planner(plans: list, scores: dict) -> SimpleNamespace:
+    """What ``_select_best_plan`` reads from its orchestrator: generation, scoring, the fallback plan."""
+    return SimpleNamespace(
+        _generate_single_plan=AsyncMock(side_effect=plans),
+        _score_plan=AsyncMock(side_effect=lambda plan, goal: scores[plan.plan_id]),
+        _strategy_planner=MagicMock(),
+    )
 
 
 # ---------------------------------------------------------------------------
-# Tests for _score_plan and _select_best_plan (isolated)
+# Tests for _score_plan and _select_best_plan
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_score_plan_returns_judge_score():
-    """_score_plan delegates to TaskOutcomeJudge and returns overall_score."""
-
-    # We test the helper in isolation by building a minimal orchestrator-like object.
-    class _FakeOrch:
-        async def _score_plan(self, plan, goal):
-            from judges.task_outcome_judge import TaskOutcomeJudge
-
-            judge = TaskOutcomeJudge()
-            result = await judge.evaluate_task_outcome(
-                task_type="planning",
-                goal=goal,
-                output=str(plan.tasks),
-                strategy_used=str(plan.execution_strategy),
-            )
-            return result.overall_score
-
-    fake_jr = _make_judgment_result(0.82)
+    """_score_plan delegates to TaskOutcomeJudge, scoped to the plan's tenant."""
     plan = _make_plan("plan-abc")
+    plan.metadata["tenant_id"] = "t-1"
 
-    with patch("judges.task_outcome_judge.TaskOutcomeJudge") as MockJudge:
-        instance = MockJudge.return_value
-        instance.evaluate_task_outcome = AsyncMock(return_value=fake_jr)
-        orch = _FakeOrch()
-        score = await orch._score_plan(plan, "deploy service")
+    with patch("judges.task_outcome_judge.TaskOutcomeJudge") as judge:
+        judge.return_value.evaluate_task_outcome = AsyncMock(return_value=SimpleNamespace(overall_score=0.82))
+        score = await Orchestrator._score_plan(object(), plan, "deploy service")
 
-    assert abs(score - 0.82) < 1e-6
+    assert score == 0.82
+    judge.return_value.evaluate_task_outcome.assert_awaited_once_with(
+        task_type="planning", goal="deploy service", output="[]", strategy_used="sequential", tenant_id="t-1"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scoring_counts_as_zero():
+    with patch("judges.task_outcome_judge.TaskOutcomeJudge", side_effect=RuntimeError("judge down")):
+        assert await Orchestrator._score_plan(object(), _make_plan("p"), "goal") == 0.0
 
 
 @pytest.mark.asyncio
 async def test_select_best_plan_picks_highest_score():
     """_select_best_plan returns the plan with the highest judge score."""
-    # Build minimal orchestrator sufficient to test _select_best_plan.
     plans = [_make_plan(f"plan-{i}") for i in range(3)]
-    scores = [0.5, 0.9, 0.7]  # plan-1 is best
+    orchestrator = _planner(plans, {"plan-0": 0.5, "plan-1": 0.9, "plan-2": 0.7})
+    context: dict = {}
 
-    call_count = 0
+    best = await Orchestrator._select_best_plan(orchestrator, "deploy service", context, {}, 3)
 
-    async def _generate_plan(goal, context, planning_ctx):
-        nonlocal call_count
-        p = plans[call_count]
-        call_count += 1
-        return p
+    assert best is plans[1]
+    assert context["plan_selection"] == {
+        "best_score": 0.9,
+        "rejected_candidates": [{"plan_id": "plan-2", "score": 0.7}, {"plan_id": "plan-0", "score": 0.5}],
+    }
 
-    async def _score_plan(plan, goal):
-        idx = int(plan.plan_id.split("-")[1])
-        return scores[idx]
 
-    async def _select_best_plan(goal, context, planning_ctx, n):
-        candidates = []
-        for _ in range(n):
-            try:
-                p = await _generate_plan(goal, context, planning_ctx)
-                candidates.append(p)
-            except Exception:
-                pass
-        scored = [(await _score_plan(p, goal), p) for p in candidates]
-        scored.sort(key=lambda t: t[0], reverse=True)
-        best_score, best = scored[0]
-        rejected = [{"plan_id": p.plan_id, "score": s} for s, p in scored[1:]]
-        if context is not None:
-            context.setdefault("plan_selection", {}).update({"best_score": best_score, "rejected_candidates": rejected})
-        return best
+@pytest.mark.asyncio
+async def test_a_failed_candidate_is_skipped():
+    survivor = _make_plan("plan-1")
+    orchestrator = _planner([RuntimeError("llm down"), survivor], {"plan-1": 0.4})
 
-    ctx = {}
-    best = await _select_best_plan("deploy service", ctx, {}, 3)
+    assert await Orchestrator._select_best_plan(orchestrator, "goal", {}, {}, 2) is survivor
 
-    assert best.plan_id == "plan-1", "Highest-scoring plan must be selected"
-    assert "plan_selection" in ctx
-    ps = ctx["plan_selection"]
-    assert abs(ps["best_score"] - 0.9) < 1e-6
-    assert len(ps["rejected_candidates"]) == 2
+
+@pytest.mark.asyncio
+async def test_no_candidate_gives_the_simple_plan():
+    orchestrator = _planner([RuntimeError("llm down")] * 2, {})
+
+    best = await Orchestrator._select_best_plan(orchestrator, "goal", {}, {}, 2)
+
+    assert best is orchestrator._strategy_planner.create_simple_workflow_plan.return_value
+    orchestrator._strategy_planner.create_simple_workflow_plan.assert_called_once_with("goal")
 
 
 # ---------------------------------------------------------------------------
-# Integration: config flag gates the best-of-N path
+# The config flag gates the best-of-N path
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_flag_off_generates_exactly_one_plan_no_judge_calls():
-    """When AUTOBOT_PLAN_BEST_OF_N_ENABLED=false (default), exactly one plan, zero judge calls."""
-    import os
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_the_flag_chooses_single_or_best_of_n(monkeypatch, enabled):
+    """Flag off (the default): one plan and no judge. Flag on: the configured number of candidates."""
+    monkeypatch.setattr(ssot_config, "PLAN_BEST_OF_N_ENABLED", enabled)
+    monkeypatch.setattr(ssot_config, "PLAN_BEST_OF_N_COUNT", 3)
+    plan = _make_plan("plan-1")
+    orchestrator = SimpleNamespace(
+        _fetch_planning_context=AsyncMock(return_value={}),
+        _generate_single_plan=AsyncMock(return_value=plan),
+        _select_best_plan=AsyncMock(return_value=plan),
+        _strategy_planner=MagicMock(),
+        active_workflows={},
+    )
 
-    os.environ.pop("AUTOBOT_PLAN_BEST_OF_N_ENABLED", None)
+    assert await Orchestrator.create_workflow_plan(orchestrator, "goal") is plan
 
-    # Use orchestrator_prompts in isolation (no heavy deps needed).
-    generate_count = 0
-    score_count = 0
-
-    async def _fake_generate(goal, context, planning_ctx):
-        nonlocal generate_count
-        generate_count += 1
-        return _make_plan("plan-single")
-
-    async def _fake_score(plan, goal):
-        nonlocal score_count
-        score_count += 1
-        return 0.8
-
-    # Simulate the flag-gated dispatch.
-    from autobot_shared.ssot_config import PLAN_BEST_OF_N_ENABLED
-
-    ctx: dict = {}
-    if PLAN_BEST_OF_N_ENABLED:
-        plan = await _fake_generate("goal", ctx, {})
-        await _fake_score(plan, "goal")
-    else:
-        plan = await _fake_generate("goal", ctx, {})
-
-    assert generate_count == 1
-    assert score_count == 0
-    assert plan.plan_id == "plan-single"
-
-
-@pytest.mark.asyncio
-async def test_flag_on_generates_n_plans_and_scores_each():
-    """When flag is ON, N plans are generated and each is scored."""
-
-    plans_generated = []
-    scores_returned = []
-    fixed_scores = [0.6, 0.85, 0.7]
-
-    async def _fake_generate(goal, context, planning_ctx):
-        p = _make_plan(f"plan-{len(plans_generated)}")
-        plans_generated.append(p)
-        return p
-
-    async def _fake_score(plan, goal):
-        idx = int(plan.plan_id.split("-")[1])
-        s = fixed_scores[idx]
-        scores_returned.append(s)
-        return s
-
-    async def _select_best_plan_impl(goal, context, planning_ctx, n):
-        candidates = []
-        for _ in range(n):
-            p = await _fake_generate(goal, context, planning_ctx)
-            candidates.append(p)
-        scored = [(await _fake_score(p, goal), p) for p in candidates]
-        scored.sort(key=lambda t: t[0], reverse=True)
-        best_score, best = scored[0]
-        rejected = [{"plan_id": p.plan_id, "score": s} for s, p in scored[1:]]
-        if context is not None:
-            context.setdefault("plan_selection", {}).update({"best_score": best_score, "rejected_candidates": rejected})
-        return best
-
-    ctx: dict = {}
-    best = await _select_best_plan_impl("deploy service", ctx, {}, 3)
-
-    assert len(plans_generated) == 3
-    assert len(scores_returned) == 3
-    assert best.plan_id == "plan-1"  # score 0.85 is highest
-    assert "plan_selection" in ctx
-    assert len(ctx["plan_selection"]["rejected_candidates"]) == 2
+    assert orchestrator._generate_single_plan.await_count == (0 if enabled else 1)
+    assert orchestrator._select_best_plan.await_count == (1 if enabled else 0)
+    if enabled:
+        assert orchestrator._select_best_plan.await_args.args[-1] == 3
 
 
 def test_ssot_config_constants_exist():

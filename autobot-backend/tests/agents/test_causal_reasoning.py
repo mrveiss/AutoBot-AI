@@ -7,9 +7,8 @@ Tests for Causal Reasoning Functionality
 
 Verifies that:
 1. The Think Tool CAUSAL_ANALYSIS category exists and generates causal prompts
-2. LLM outputs using causal reasoning include mechanism explanations
-3. Error analysis produces causal chains, not just symptoms
-4. Causal patterns are correctly integrated into agent prompts
+2. Error analysis produces causal chains, not just symptoms
+3. Causal patterns are correctly integrated into agent prompts
 """
 
 import sys
@@ -328,7 +327,7 @@ class TestCausalReasoningIntegration:
         """Verify intelligent agent prompts include causal reasoning.
 
         intelligence.intelligent_agent has a deep dependency chain that requires
-        autobot_shared, llm_interface, knowledge_base, and worker_node.  These
+        autobot_shared, knowledge_base, and worker_node.  These
         are stubbed inline here (using sys.modules.setdefault so any already-
         imported real modules are kept) to avoid xfail — see issue #4749.
         """
@@ -355,7 +354,6 @@ class TestCausalReasoningIntegration:
             )
             _make_module_stub("intelligence.tool_selector", OSAwareToolSelector=MagicMock)
             _make_module_stub("knowledge_base", KnowledgeBase=MagicMock)
-            _make_module_stub("llm_interface", LLMInterface=MagicMock)
             _make_module_stub("worker_node", WorkerNode=MagicMock)
 
             from intelligence.intelligent_agent import IntelligentAgent
@@ -383,90 +381,3 @@ class TestCausalReasoningIntegration:
         finally:
             for _added in set(sys.modules) - _keys_before:
                 sys.modules.pop(_added, None)
-
-
-# =============================================================================
-# LLM Output Validation Tests
-# =============================================================================
-
-
-class TestCausalOutputValidation:
-    """Tests that verify causal reasoning patterns in LLM outputs."""
-
-    def test_causal_vs_correlational_pattern(self):
-        """Test the pattern for distinguishing causal vs correlational claims."""
-
-        # Correlational (bad): "X and Y increase together"
-        correlational = "Cache size and response time increase together"
-        assert "together" in correlational or "correlate" in correlational.lower()
-
-        # Causal (good): "X causes Y by [mechanism]"
-        causal = "Increasing cache size REDUCES response time by eliminating " "database queries that take 200ms"
-        assert "REDUCES" in causal or "CAUSES" in causal
-        assert "database queries" in causal
-
-    def test_causal_chain_pattern(self):
-        """Test causal chain A → B → C pattern."""
-
-        causal_chain = "Missing index → Full table scan → CPU bottleneck → " "Query timeout"
-
-        parts = causal_chain.split("→")
-        assert len(parts) == 4
-
-        # Each part should be a concrete effect
-        assert "index" in parts[0].lower()
-        assert "scan" in parts[1].lower()
-        assert "CPU" in parts[2]
-
-    def test_confounder_identification(self):
-        """Test identifying confounders in causal analysis."""
-
-        analysis = (
-            "Response time improved after caching was enabled. "
-            "However, traffic decreased by 50% at the same time. "
-            "To isolate the cache effect, we should: "
-            "(1) Measure cache hit rate independently, "
-            "(2) Compare latency per-request before/after, "
-            "(3) Rule out traffic as the confounder."
-        )
-
-        assert "confounder" in analysis or "traffic" in analysis
-        assert "isolate" in analysis or "independently" in analysis
-
-
-# =============================================================================
-# Fixtures and Helpers
-# =============================================================================
-
-
-@pytest.fixture
-def sample_error_context():
-    """Sample error context for testing."""
-    return {
-        "step_id": "deploy_service",
-        "workflow_id": "wf_12345",
-        "execution_time_ms": 5000,
-        "timestamp": "2024-01-01T10:00:00Z",
-    }
-
-
-@pytest.fixture
-def sample_execution_history():
-    """Sample execution history for tracing causal chains."""
-    return [
-        {
-            "timestamp": "2024-01-01T10:00:00Z",
-            "event_type": "deployment_start",
-            "description": "Deploying new service version",
-        },
-        {
-            "timestamp": "2024-01-01T10:00:02Z",
-            "event_type": "database_query",
-            "description": "SELECT * FROM users - took 1200ms",
-        },
-        {
-            "timestamp": "2024-01-01T10:00:03Z",
-            "event_type": "timeout",
-            "description": "Request exceeded 30s timeout",
-        },
-    ]

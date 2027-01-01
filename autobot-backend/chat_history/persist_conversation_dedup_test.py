@@ -3,221 +3,73 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """
-Unit tests for conversation persistence deduplication logic (Issue #177).
-
-Tests the _persist_conversation method's ability to handle duplicate entries
-when both terminal service and chat flow persist the same user message.
+What ``ConversationHandlerMixin._persist_conversation`` does with a second reply to the same
+user message (Issue #177): the terminal service and the chat flow both persist it.
 """
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, List
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
+from chat_workflow.conversation import ConversationHandlerMixin
+from chat_workflow.models import WorkflowSession
 
-# Mock WorkflowSession for testing
-@dataclass
-class MockWorkflowSession:
-    """Mock session for testing."""
-
-    conversation_history: List[Dict[str, Any]] = field(default_factory=list)
-
-
-class TestPersistConversationDedup:
-    """Tests for _persist_conversation deduplication logic."""
-
-    @pytest.fixture
-    def mock_workflow_manager(self):
-        """Create a mock workflow manager with necessary methods."""
-        manager = MagicMock()
-        manager._save_conversation_history = AsyncMock()
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_empty_history_creates_new_entry(self, mock_workflow_manager):
-        """Test that empty history creates a new entry."""
-        session = MockWorkflowSession(conversation_history=[])
-
-        # Simulate the deduplication logic
-        message = "run ls command"
-        llm_response = "I'll run the ls command for you."
-
-        if session.conversation_history:
-            last_entry = session.conversation_history[-1]
-            if last_entry.get("user") == message:
-                existing_response = last_entry.get("assistant", "")
-                if llm_response not in existing_response:
-                    last_entry["assistant"] = f"{existing_response}\n\n{llm_response}"
-            else:
-                session.conversation_history.append({"user": message, "assistant": llm_response})
-        else:
-            session.conversation_history.append({"user": message, "assistant": llm_response})
-
-        assert len(session.conversation_history) == 1
-        assert session.conversation_history[0]["user"] == message
-        assert session.conversation_history[0]["assistant"] == llm_response
-
-    @pytest.mark.asyncio
-    async def test_different_user_message_creates_new_entry(self, mock_workflow_manager):
-        """Test that a different user message creates a new entry."""
-        session = MockWorkflowSession(
-            conversation_history=[{"user": "previous question", "assistant": "previous answer"}]
-        )
-
-        message = "run ls command"
-        llm_response = "I'll run the ls command for you."
-
-        if session.conversation_history:
-            last_entry = session.conversation_history[-1]
-            if last_entry.get("user") == message:
-                existing_response = last_entry.get("assistant", "")
-                if llm_response not in existing_response:
-                    last_entry["assistant"] = f"{existing_response}\n\n{llm_response}"
-            else:
-                session.conversation_history.append({"user": message, "assistant": llm_response})
-        else:
-            session.conversation_history.append({"user": message, "assistant": llm_response})
-
-        assert len(session.conversation_history) == 2
-        assert session.conversation_history[0]["user"] == "previous question"
-        assert session.conversation_history[1]["user"] == message
-        assert session.conversation_history[1]["assistant"] == llm_response
-
-    @pytest.mark.asyncio
-    async def test_same_user_message_appends_response(self, mock_workflow_manager):
-        """Test that same user message appends new response to existing."""
-        message = "run ls command"
-        first_response = "I'll run the ls command for you."
-
-        session = MockWorkflowSession(conversation_history=[{"user": message, "assistant": first_response}])
-
-        # Second response (e.g., from terminal interpretation)
-        second_response = "The command completed. Here are the results:\nfile1.txt\nfile2.txt"
-
-        if session.conversation_history:
-            last_entry = session.conversation_history[-1]
-            if last_entry.get("user") == message:
-                existing_response = last_entry.get("assistant", "")
-                if second_response not in existing_response:
-                    last_entry["assistant"] = f"{existing_response}\n\n{second_response}"
-            else:
-                session.conversation_history.append({"user": message, "assistant": second_response})
-        else:
-            session.conversation_history.append({"user": message, "assistant": second_response})
-
-        assert len(session.conversation_history) == 1
-        assert session.conversation_history[0]["user"] == message
-        assert first_response in session.conversation_history[0]["assistant"]
-        assert second_response in session.conversation_history[0]["assistant"]
-        assert "\n\n" in session.conversation_history[0]["assistant"]
-
-    @pytest.mark.asyncio
-    async def test_duplicate_response_skipped(self, mock_workflow_manager):
-        """Test that duplicate response is skipped (not appended twice)."""
-        message = "run ls command"
-        response = "I'll run the ls command for you."
-
-        session = MockWorkflowSession(conversation_history=[{"user": message, "assistant": response}])
-
-        # Try to add the same response again
-        if session.conversation_history:
-            last_entry = session.conversation_history[-1]
-            if last_entry.get("user") == message:
-                existing_response = last_entry.get("assistant", "")
-                if response not in existing_response:
-                    last_entry["assistant"] = f"{existing_response}\n\n{response}"
-                # else: skipped (this is what we're testing)
-            else:
-                session.conversation_history.append({"user": message, "assistant": response})
-        else:
-            session.conversation_history.append({"user": message, "assistant": response})
-
-        assert len(session.conversation_history) == 1
-        assert session.conversation_history[0]["assistant"] == response
-        # Verify no duplication occurred
-        assert session.conversation_history[0]["assistant"].count(response) == 1
-
-    @pytest.mark.asyncio
-    async def test_partial_duplicate_response_still_skipped(self, mock_workflow_manager):
-        """Test that response already contained in existing is skipped."""
-        message = "run ls command"
-        first_response = "I'll run the ls command for you."
-        combined_response = f"{first_response}\n\nThe command completed successfully."
-
-        session = MockWorkflowSession(conversation_history=[{"user": message, "assistant": combined_response}])
-
-        # Try to add the first response again (it's already contained in combined)
-        if session.conversation_history:
-            last_entry = session.conversation_history[-1]
-            if last_entry.get("user") == message:
-                existing_response = last_entry.get("assistant", "")
-                if first_response not in existing_response:
-                    last_entry["assistant"] = f"{existing_response}\n\n{first_response}"
-                # else: skipped (first_response is already in combined_response)
-            else:
-                session.conversation_history.append({"user": message, "assistant": first_response})
-        else:
-            session.conversation_history.append({"user": message, "assistant": first_response})
-
-        assert len(session.conversation_history) == 1
-        # Verify the response wasn't duplicated
-        assert session.conversation_history[0]["assistant"] == combined_response
+MESSAGE = "run ls command"
+FIRST = "I'll run the ls command for you."
+SECOND = "The command completed. Here are the results:\nfile1.txt\nfile2.txt"
 
 
-class TestIssue177Scenario:
-    """Test the specific scenario from Issue #177."""
+@pytest.fixture
+def persist(monkeypatch):
+    """Persist replies into one session; the summary refresh and the cache write are stand-ins."""
+    monkeypatch.setattr("chat_workflow.conversation.schedule_refresh", lambda *_args: None)
+    handler = ConversationHandlerMixin()
+    handler._save_conversation_history = AsyncMock()
 
-    @pytest.mark.asyncio
-    async def test_terminal_interpretation_flow(self):
-        """
-        Test the exact scenario from Issue #177:
-        1. User sends message that triggers terminal command
-        2. Terminal service persists with interpretation
-        3. Chat flow tries to persist with LLM response
-        4. Should not create duplicate entry
-        """
-        session = MockWorkflowSession(conversation_history=[])
-        user_message = "run the whoami command"
+    async def run(history: list, *turns: tuple) -> list:
+        session = WorkflowSession(session_id="s-177", workflow=None, conversation_history=history)
+        for message, reply in turns:
+            await handler._persist_conversation("s-177", session, message, reply)
+        handler._save_conversation_history.assert_awaited_with("s-177", session.conversation_history)
+        return session.conversation_history
 
-        # Step 1: Terminal service persists with interpretation
-        interpretation = "The whoami command shows you're logged in as 'autobot'."
-
-        # First persistence (from terminal service interpret_terminal_command)
-        if session.conversation_history:
-            last_entry = session.conversation_history[-1]
-            if last_entry.get("user") == user_message:
-                existing_response = last_entry.get("assistant", "")
-                if interpretation not in existing_response:
-                    last_entry["assistant"] = f"{existing_response}\n\n{interpretation}"
-            else:
-                session.conversation_history.append({"user": user_message, "assistant": interpretation})
-        else:
-            session.conversation_history.append({"user": user_message, "assistant": interpretation})
-
-        assert len(session.conversation_history) == 1
-
-        # Step 2: Chat flow tries to persist with LLM response
-        llm_response = "I executed the whoami command for you."
-
-        # Second persistence (from process_message_stream)
-        if session.conversation_history:
-            last_entry = session.conversation_history[-1]
-            if last_entry.get("user") == user_message:
-                existing_response = last_entry.get("assistant", "")
-                if llm_response not in existing_response:
-                    last_entry["assistant"] = f"{existing_response}\n\n{llm_response}"
-            else:
-                session.conversation_history.append({"user": user_message, "assistant": llm_response})
-        else:
-            session.conversation_history.append({"user": user_message, "assistant": llm_response})
-
-        # Verify: should still be only 1 entry with both responses combined
-        assert len(session.conversation_history) == 1
-        assert session.conversation_history[0]["user"] == user_message
-        assert interpretation in session.conversation_history[0]["assistant"]
-        assert llm_response in session.conversation_history[0]["assistant"]
+    return run
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+def _turn(user: str, assistant: str) -> dict:
+    return {"user": user, "assistant": assistant}
+
+
+@pytest.mark.asyncio
+async def test_empty_history_creates_new_entry(persist):
+    assert await persist([], (MESSAGE, FIRST)) == [_turn(MESSAGE, FIRST)]
+
+
+@pytest.mark.asyncio
+async def test_different_user_message_creates_new_entry(persist):
+    earlier = _turn("previous question", "previous answer")
+    assert await persist([earlier], (MESSAGE, FIRST)) == [earlier, _turn(MESSAGE, FIRST)]
+
+
+@pytest.mark.asyncio
+async def test_same_user_message_appends_response(persist):
+    """The Issue #177 flow: the terminal interpretation first, then the chat reply."""
+    assert await persist([], (MESSAGE, FIRST), (MESSAGE, SECOND)) == [_turn(MESSAGE, f"{FIRST}\n\n{SECOND}")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored", [FIRST, f"{FIRST}\n\n{SECOND}"])
+async def test_response_already_in_the_entry_is_not_added_again(persist, stored):
+    assert await persist([_turn(MESSAGE, stored)], (MESSAGE, FIRST)) == [_turn(MESSAGE, stored)]
+
+
+@pytest.mark.asyncio
+async def test_the_placeholder_is_filled_without_a_separator(persist):
+    """Issue #715 registers the message with an empty reply before the model answers."""
+    assert await persist([_turn(MESSAGE, "")], (MESSAGE, FIRST)) == [_turn(MESSAGE, FIRST)]
+
+
+@pytest.mark.asyncio
+async def test_the_history_keeps_the_ten_newest_turns(persist):
+    older = [_turn(f"q{i}", f"a{i}") for i in range(10)]
+    assert await persist(list(older), (MESSAGE, FIRST)) == [*older[1:], _turn(MESSAGE, FIRST)]

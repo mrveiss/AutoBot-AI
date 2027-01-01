@@ -3,207 +3,206 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """
-Unit tests for system-pause resume approval workflow (GH#8734).
+Resume of a system-paused agent waits for an admin approval (GH#8734).
 
-Verifies:
-- _request_skill_approval_for_resume delegates to GovernanceEngine with the
-  correct skill_name, skill_id, requested_by, and reason fields.
-- The paused_by / admin-role branching logic gates system-pause resumes.
+The resume route, the approval request helper and ``GovernanceEngine`` are the
+real ones. The skills database, Redis, the audit store and the scheduler are
+stand-ins.
 """
 
 from __future__ import annotations
 
-import sys
-import types
-from typing import Any
+import importlib
+import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import HTTPException
+
+from api import heartbeat
+from api.heartbeat_scope import AgentScope
+from api.schemas_heartbeat import AgentResumeRequest
+from models.heartbeat import HeartbeatStatus
+from services.audit import audit as audit_store
+from skills import db as skills_db
+from skills import governance
+from tests.helpers._audit_double import AuditDouble
+
+SCOPE = AgentScope(company_id=None, platform_admin=True)
 
 
-def _make_governance_stub(approval_id: str) -> tuple[Any, Any]:
-    """Return (MockEngineClass, MockEngineInstance) that yield the given approval_id."""
-    fake_result = MagicMock()
-    fake_result.approval_id = approval_id
-
-    inst = MagicMock()
-    inst.request_activation = AsyncMock(return_value=fake_result)
-    cls = MagicMock(return_value=inst)
-    return cls, inst
+def _user(role: str | None = "user") -> dict:
+    claims = {"id": "principal-7", "username": "alice"}
+    return claims if role is None else {**claims, "role": role}
 
 
-async def _call_helper(agent_id: str, paused_by: str, requested_by: str, engine_cls) -> str:
-    """Mirrors the logic of _request_skill_approval_for_resume exactly."""
-    with _patch_governance(engine_cls):
-        from skills.governance import GovernanceEngine
+@pytest.fixture
+def harness(monkeypatch):
+    audit = AuditDouble()
+    monkeypatch.setattr(audit_store, "record_committed", audit.record)
+    monkeypatch.setattr(heartbeat, "_state_to_response", lambda state, *a: state)
+    monkeypatch.setattr(heartbeat, "_paused_by_name", AsyncMock(return_value=None))
+    get_state = AsyncMock()
+    monkeypatch.setattr(heartbeat, "_get_or_create_state", get_state)
 
-        engine = GovernanceEngine()
-        result = await engine.request_activation(
-            skill_name="agent.resume",
-            skill_id=f"agent:resume:{agent_id}",
-            requested_by=requested_by,
-            reason=f"resume agent {agent_id} (auto-paused by {paused_by})",
+    approval_db = MagicMock()
+
+    @asynccontextmanager
+    async def _skills_session():
+        yield approval_db
+
+    monkeypatch.setattr(skills_db, "skills_session_context", _skills_session)
+    redis = MagicMock(publish=AsyncMock())
+    redis_module = importlib.import_module("autobot_shared.redis_client")
+    monkeypatch.setattr(redis_module, "get_async_redis_client", AsyncMock(return_value=redis))
+
+    session = MagicMock(commit=AsyncMock(), refresh=AsyncMock(), rollback=AsyncMock())
+    scheduler = MagicMock(enable_agent=AsyncMock())
+
+    def paused(paused_by, agent_id="a1"):
+        get_state.return_value = SimpleNamespace(
+            agent_id=agent_id,
+            status=HeartbeatStatus.PAUSED.value,
+            paused_by=paused_by,
+            paused_reason="why",
+            paused_at="then",
+            control_id="earlier-control",
+            heartbeat_interval_seconds=60,
         )
-        return result.approval_id or ""
+        return get_state.return_value
+
+    async def resume(user, agent_id="a1"):
+        return await heartbeat.resume_agent(agent_id, AgentResumeRequest(), session, scheduler, SCOPE, user)
+
+    return SimpleNamespace(
+        audit=audit, approval_db=approval_db, redis=redis, scheduler=scheduler, paused=paused, resume=resume
+    )
 
 
-class _patch_governance:
-    """Context manager that injects a fake skills.governance module."""
-
-    def __init__(self, engine_cls):
-        self._cls = engine_cls
-        self._orig = sys.modules.get("skills.governance")
-
-    def __enter__(self):
-        sys.modules["skills.governance"] = types.SimpleNamespace(GovernanceEngine=self._cls)
-        return self
-
-    def __exit__(self, *_):
-        if self._orig is None:
-            sys.modules.pop("skills.governance", None)
-        else:
-            sys.modules["skills.governance"] = self._orig
+def _recorded(harness) -> list:
+    return [call.args[0] for call in harness.approval_db.add.call_args_list]
 
 
-# ---------------------------------------------------------------------------
-# _request_skill_approval_for_resume logic
-# ---------------------------------------------------------------------------
+def _assert_not_resumed(harness, state, before: dict) -> None:
+    assert vars(state) == before
+    harness.scheduler.enable_agent.assert_not_called()
+    assert harness.audit.events == []
 
 
-class TestRequestSkillApprovalForResume:
-    """Tests for the _request_skill_approval_for_resume helper logic."""
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["user", "viewer", "", None])
+async def test_a_non_admin_gets_202_and_the_agent_stays_paused(harness, role):
+    state = harness.paused("system:budget")
+    before = dict(vars(state))
 
-    @pytest.mark.asyncio
-    async def test_delegates_to_governance_engine(self):
-        """Calls GovernanceEngine.request_activation with correct args."""
-        engine_cls, engine_inst = _make_governance_stub("approval-abc-123")
+    response = await harness.resume(_user(role))
 
-        result = await _call_helper("agent-42", "system:budget", "alice", engine_cls)
-
-        assert result == "approval-abc-123"
-        engine_inst.request_activation.assert_awaited_once()
-        kw = engine_inst.request_activation.call_args.kwargs
-        assert kw["skill_name"] == "agent.resume"
-        assert "agent-42" in kw["skill_id"]
-        assert kw["requested_by"] == "alice"
-
-    @pytest.mark.asyncio
-    async def test_returns_empty_string_when_approval_id_is_none(self):
-        """Gracefully returns '' when GovernanceEngine yields approval_id=None."""
-        engine_cls, _ = _make_governance_stub(None)  # type: ignore[arg-type]
-
-        result = await _call_helper("agent-99", "system:error", "bob", engine_cls)
-
-        assert result == ""
-
-    @pytest.mark.asyncio
-    async def test_skill_id_keyed_on_specific_agent(self):
-        """skill_id must identify the specific agent, not be generic."""
-        captured: dict = {}
-
-        class _FakeEngine:
-            def __init__(self, **_):
-                pass
-
-            async def request_activation(self, skill_name, skill_id, requested_by, reason):
-                captured["skill_id"] = skill_id
-                r = MagicMock()
-                r.approval_id = "id-1"
-                return r
-
-        with _patch_governance(_FakeEngine):
-            await _call_helper("my-agent-123", "system:budget", "carol", _FakeEngine)
-
-        assert captured["skill_id"] == "agent:resume:my-agent-123"
-
-    @pytest.mark.asyncio
-    async def test_paused_by_included_in_reason(self):
-        """Reason string passed to GovernanceEngine names the pause source."""
-        captured: dict = {}
-
-        class _FakeEngine:
-            def __init__(self, **_):
-                pass
-
-            async def request_activation(self, skill_name, skill_id, requested_by, reason):
-                captured["reason"] = reason
-                r = MagicMock()
-                r.approval_id = "id-2"
-                return r
-
-        with _patch_governance(_FakeEngine):
-            await _call_helper("agentX", "system:error", "dave", _FakeEngine)
-
-        assert "system:error" in captured["reason"]
-
-    @pytest.mark.asyncio
-    async def test_different_agents_get_different_skill_ids(self):
-        """Each agent gets a unique skill_id so approvals don't cross-pollinate."""
-        ids_seen = []
-
-        class _FakeEngine:
-            def __init__(self, **_):
-                pass
-
-            async def request_activation(self, skill_name, skill_id, requested_by, reason):
-                ids_seen.append(skill_id)
-                r = MagicMock()
-                r.approval_id = "x"
-                return r
-
-        with _patch_governance(_FakeEngine):
-            await _call_helper("agent-A", "system:budget", "u", _FakeEngine)
-            await _call_helper("agent-B", "system:budget", "u", _FakeEngine)
-
-        assert ids_seen[0] != ids_seen[1]
-        assert "agent-A" in ids_seen[0]
-        assert "agent-B" in ids_seen[1]
+    assert response.status_code == 202
+    body = json.loads(response.body)
+    (approval,) = _recorded(harness)
+    assert body["approval_id"] == approval.id != ""
+    assert body["status"] == "pending"
+    _assert_not_resumed(harness, state, before)
 
 
-# ---------------------------------------------------------------------------
-# Branching logic (admin vs non-admin, system vs user pause)
-# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_the_approval_names_the_agent_the_requester_and_the_pause_source(harness):
+    harness.paused("system:error", agent_id="agent-42")
+
+    await harness.resume(_user(), agent_id="agent-42")
+
+    (approval,) = _recorded(harness)
+    assert approval.skill_id == "agent:resume:agent-42"
+    assert approval.requested_by == "alice"
+    assert approval.reason == "resume agent agent-42 (auto-paused by system:error)"
+    assert approval.status == "pending"
+    channel, message = harness.redis.publish.await_args.args
+    assert channel == governance.REDIS_APPROVAL_CHANNEL
+    assert json.loads(message)["approval_id"] == approval.id
 
 
-class TestResumeApprovalBranching:
-    """Verify the paused_by and role checks that control the approval gate."""
+@pytest.mark.asyncio
+async def test_each_agent_gets_its_own_approval(harness):
+    for agent_id in ("agent-A", "agent-B"):
+        harness.paused("system:budget", agent_id=agent_id)
+        await harness.resume(_user(), agent_id=agent_id)
 
-    def test_system_pause_prefix_triggers_gate(self):
-        """paused_by values starting with 'system:' must go through the approval gate."""
-        for value in ("system:budget", "system:error", "system:watchdog", "system:"):
-            assert value.startswith("system:"), f"{value!r} should trigger the gate"
+    first, second = _recorded(harness)
+    assert (first.skill_id, second.skill_id) == ("agent:resume:agent-A", "agent:resume:agent-B")
+    assert first.id != second.id
 
-    def test_user_pause_skips_gate(self):
-        """User-initiated pauses do not start with 'system:' and bypass the gate."""
-        for value in ("user", "user:alice", "", None):
-            paused_by = value or ""
-            assert not paused_by.startswith("system:"), f"{value!r} should skip the gate"
 
-    def test_admin_role_bypasses_approval(self):
-        """Admin users are identified by role=='admin' and bypass the 202 path."""
-        admin_user = {"role": "admin", "username": "superadmin"}
-        user_role = admin_user.get("role", "") if isinstance(admin_user, dict) else getattr(admin_user, "role", "")
-        assert user_role == "admin"
+@pytest.mark.asyncio
+async def test_a_user_object_without_a_dict_is_gated_the_same_way(harness):
+    state = harness.paused("system:budget")
+    before = dict(vars(state))
 
-    def test_non_admin_role_enters_approval(self):
-        """Non-admin users (any other role) enter the SkillApproval gate."""
-        for user in (
-            {"role": "user", "username": "alice"},
-            {"role": "viewer", "username": "bob"},
-            {"role": "", "username": "carol"},
-            {"username": "dave"},  # no 'role' key
-        ):
-            user_role = user.get("role", "") if isinstance(user, dict) else getattr(user, "role", "")
-            assert user_role != "admin", f"{user} should enter the approval gate"
+    response = await harness.resume(SimpleNamespace(role="user", username="eve"))
 
-    def test_getattr_fallback_for_non_dict_user(self):
-        """_user can also be an object with a .role attribute."""
+    assert response.status_code == 202
+    assert _recorded(harness)[0].requested_by == "eve"
+    _assert_not_resumed(harness, state, before)
 
-        class _User:
-            role = "user"
-            username = "eve"
 
-        u = _User()
-        user_role = u.get("role", "") if isinstance(u, dict) else getattr(u, "role", "")
-        assert user_role == "user"
-        assert user_role != "admin"
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["admin", "superadmin", "Admin"])
+async def test_an_admin_resumes_a_system_paused_agent_at_once(harness, role):
+    state = harness.paused("system:budget")
+
+    await harness.resume(_user(role))
+
+    assert state.status == HeartbeatStatus.ACTIVE.value
+    harness.scheduler.enable_agent.assert_awaited_once_with("a1", 60)
+    assert _recorded(harness) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paused_by", ["principal-1", "user", "user:alice", "", None])
+async def test_a_pause_that_is_not_the_systems_needs_no_approval(harness, paused_by):
+    state = harness.paused(paused_by)
+
+    await harness.resume(_user())
+
+    assert state.status == HeartbeatStatus.ACTIVE.value
+    harness.scheduler.enable_agent.assert_awaited_once_with("a1", 60)
+    assert _recorded(harness) == []
+
+
+@pytest.mark.asyncio
+async def test_nothing_resumes_when_the_approval_cannot_be_recorded(harness):
+    harness.approval_db.add.side_effect = ConnectionError("db down")
+    state = harness.paused("system:budget")
+    before = dict(vars(state))
+
+    await harness.resume(_user())
+
+    _assert_not_resumed(harness, state, before)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_notification_keeps_the_record_and_the_pause(harness):
+    harness.redis.publish.side_effect = ConnectionError("redis down")
+    state = harness.paused("system:budget")
+    before = dict(vars(state))
+
+    response = await harness.resume(_user())
+
+    assert response.status_code == 202
+    assert len(_recorded(harness)) == 1
+    _assert_not_resumed(harness, state, before)
+
+
+@pytest.mark.asyncio
+async def test_nothing_resumes_when_the_approval_request_raises(harness, monkeypatch):
+    refused = AsyncMock(side_effect=RuntimeError("governance down"))
+    monkeypatch.setattr(governance.GovernanceEngine, "request_activation", refused)
+    state = harness.paused("system:budget")
+    before = dict(vars(state))
+
+    with pytest.raises(HTTPException) as failed:
+        await harness.resume(_user())
+
+    assert failed.value.status_code == 500
+    _assert_not_resumed(harness, state, before)

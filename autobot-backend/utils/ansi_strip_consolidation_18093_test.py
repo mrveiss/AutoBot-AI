@@ -77,6 +77,11 @@ def test_terminal_policy_still_strips_esc_less_artifacts() -> None:
     assert strip_ansi_codes(f"{_ESC}[31mRed{_ESC}[0m Text") == "Red Text"
 
 
+def test_terminal_policy_keeps_the_lines_and_columns_of_command_output() -> None:
+    raw = f"{_ESC}[1meth0{_ESC}[0m: flags=4163<UP,RUNNING>  mtu 1500\n        inet {_ESC}[32maddr{_ESC}[0m"
+    assert strip_ansi_codes(raw) == "eth0: flags=4163<UP,RUNNING>  mtu 1500\n        inet addr"
+
+
 @pytest.mark.parametrize(
     "text,corrupted",
     [

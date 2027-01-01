@@ -113,7 +113,6 @@ UNIT_TEST_MAPPINGS = {
     "code_semantic_search": "autobot-backend/knowledge",
     "config_registry": "autobot-backend/config",
     "conversation_file_manager_init": "autobot-backend",
-    "escape_character_handling": "autobot-backend/utils",
     "file_locking": "autobot-backend/utils",
     "hallucination_prevention": "autobot-backend/knowledge",
     "helpers_reorganization": "autobot-backend/utils",

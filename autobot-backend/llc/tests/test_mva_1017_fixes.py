@@ -4,57 +4,69 @@
 # Author: mrveiss
 """Targeted tests for MVA-1017 gap fixes (GH#8479 #8478 #8476 #8474 #8462 #8461 #8493)."""
 
+import uuid
 from decimal import Decimal
-from typing import Any, Dict
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi import Response
+
+from llc.adapters.autobot_agent_adapter import AutoBotAgentAdapter
+from llc.api import budget as budget_api
+from llc.api import budget_limit_update
+from llc.models.budget import LLCAgentBudget
+from llc.tests.test_autobot_agent_adapter import _FAKE_AGENT_PATH
+
+PLATFORM_ADMIN = SimpleNamespace(is_platform_admin=True, org_id=None)
+
+
+def _budget_row(spent: str = "20.00", limit: str = "100.00") -> LLCAgentBudget:
+    return LLCAgentBudget(
+        company_id=str(uuid.uuid4()),
+        agent_id="agent-x",
+        budget_mode="dollars",
+        budget_limit=Decimal(limit),
+        budget_spent=Decimal(spent),
+        tokens_spent=0,
+        alert_threshold=0.8,
+    )
+
+
+def _session_returning(row: LLCAgentBudget) -> MagicMock:
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = row
+    return MagicMock(execute=AsyncMock(return_value=result), commit=AsyncMock(), refresh=AsyncMock())
+
 
 # ---------------------------------------------------------------------------
 # GH#8493 — falsy-zero token metadata lookup
 # ---------------------------------------------------------------------------
 
 
-def _make_metadata(**kwargs) -> Dict[str, Any]:
-    return kwargs
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "counts, charged",
+    [
+        ({"prompt_tokens": 0, "input_tokens": 500, "completion_tokens": 7}, (0, 7)),
+        ({"prompt_tokens": 100, "input_tokens": 999, "completion_tokens": 7}, (100, 7)),
+        ({"input_tokens": 42, "output_tokens": 5}, (42, 5)),
+        ({"prompt_tokens": 7, "completion_tokens": 0, "output_tokens": 300}, (7, 0)),
+    ],
+)
+async def test_forwarded_cost_reads_a_zero_count_as_zero(monkeypatch, counts, charged) -> None:
+    """GH#8493: a count of 0 must not fall through to the other provider's key."""
+    service = MagicMock(ingest_cost_event=AsyncMock())
+    monkeypatch.setattr("llc.services.accessors.get_budget_service", lambda: service)
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    adapter = AutoBotAgentAdapter({"agent_class": _FAKE_AGENT_PATH}, budget_session_factory=lambda: session)
+    response = SimpleNamespace(metadata={**counts, "model": "m"})
 
+    await adapter._forward_cost("run-1", response, {"agent_id": "a", "company_id": "c"})
 
-class FakeResponse:
-    def __init__(self, metadata: Dict[str, Any]) -> None:
-        self.metadata = metadata
-
-
-def _extract_tokens(metadata: Dict[str, Any]):
-    """Replicate the fixed extraction logic from autobot_agent_adapter._forward_cost."""
-    _raw_in = metadata.get("prompt_tokens")
-    tokens_in: int = _raw_in if _raw_in is not None else metadata.get("input_tokens", 0)
-    _raw_out = metadata.get("completion_tokens")
-    tokens_out: int = _raw_out if _raw_out is not None else metadata.get("output_tokens", 0)
-    return tokens_in, tokens_out
-
-
-def test_falsy_zero_prompt_tokens_not_shadowed_by_input_tokens():
-    """GH#8493: prompt_tokens=0 must not fall through to input_tokens."""
-    tokens_in, tokens_out = _extract_tokens({"prompt_tokens": 0, "input_tokens": 500})
-    assert tokens_in == 0, "prompt_tokens=0 was overridden by input_tokens"
-
-
-def test_explicit_prompt_tokens_used_when_present():
-    """GH#8493: prompt_tokens=100 overrides input_tokens."""
-    tokens_in, _ = _extract_tokens({"prompt_tokens": 100, "input_tokens": 999})
-    assert tokens_in == 100
-
-
-def test_falls_back_to_input_tokens_when_prompt_tokens_absent():
-    """GH#8493: when prompt_tokens key is missing, use input_tokens."""
-    tokens_in, _ = _extract_tokens({"input_tokens": 42})
-    assert tokens_in == 42
-
-
-def test_falsy_zero_completion_tokens_not_shadowed():
-    """GH#8493: completion_tokens=0 must not fall through to output_tokens."""
-    _, tokens_out = _extract_tokens({"completion_tokens": 0, "output_tokens": 300})
-    assert tokens_out == 0
+    assert service.ingest_cost_event.await_args.args[3:5] == charged
 
 
 # ---------------------------------------------------------------------------
@@ -63,43 +75,22 @@ def test_falsy_zero_completion_tokens_not_shadowed():
 
 
 @pytest.mark.asyncio
-async def test_update_limit_uses_decimal_not_str() -> None:
+async def test_update_limit_uses_decimal_not_str(monkeypatch) -> None:
     """GH#8462: budget_limit must be sent as Decimal, not str, to the DB update."""
+    session = _session_returning(_budget_row())
+    service = MagicMock(audit_limit_update=AsyncMock())
+    monkeypatch.setattr(budget_api, "_require_limit_admin", AsyncMock())
+    monkeypatch.setattr(budget_api, "company_requires_budget_approval", AsyncMock(return_value=False))
+    monkeypatch.setattr(budget_api.BudgetService, "invalidate_cache", AsyncMock())
+    monkeypatch.setattr(budget_limit_update, "get_budget_service", lambda: service)
+    body = budget_api.UpdateLimitRequest(budget_limit="150.50")
 
-    from llc.models.budget import LLCAgentBudget
+    await budget_api.update_limit("agent-x", body, Response(), session, {"id": str(uuid.uuid4())}, PLATFORM_ADMIN)
 
-    row = MagicMock(spec=LLCAgentBudget)
-    row.agent_id = "agent-x"
-    row.budget_spent = Decimal("1.00")
-    row.budget_limit = Decimal("100.00")
-    row.alert_threshold = 0.8
-
-    captured_values: Dict[str, Any] = {}
-
-    session = AsyncMock()
-    select_result = MagicMock()
-    select_result.scalar_one_or_none.return_value = row
-
-    async def _execute(stmt, *args, **kwargs):
-        if hasattr(stmt, "compile"):
-            # Extract values from UPDATE statement
-            stmt.compile(compile_kwargs={"literal_binds": True})
-            # Just check the values dict from the bound parameters
-            if hasattr(stmt, "_values"):
-                for col, val in stmt._values.items():
-                    captured_values[str(col)] = val
-        return select_result
-
-    session.execute = _execute
-    session.refresh = AsyncMock()
-
-    # Simulate the endpoint logic with Decimal input
-    limit_decimal = Decimal("150.50")
-    values: dict = {"budget_limit": limit_decimal}  # fixed: was str(limit_decimal)
-
-    # The value stored must be a Decimal, not a str
-    assert isinstance(values["budget_limit"], Decimal), "budget_limit must be Decimal"
-    assert not isinstance(values["budget_limit"], str), "budget_limit must not be str"
+    statement = session.execute.await_args_list[-1].args[0]
+    sent = statement.compile().params["budget_limit"]
+    assert isinstance(sent, Decimal)
+    assert sent == Decimal("150.50")
 
 
 # ---------------------------------------------------------------------------
@@ -108,33 +99,17 @@ async def test_update_limit_uses_decimal_not_str() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_budget_single_select() -> None:
+@pytest.mark.parametrize(
+    "spent, remaining, over, alert", [("20.00", "80.00", False, False), ("120", "-20", True, True)]
+)
+async def test_get_budget_single_select(spent, remaining, over, alert) -> None:
     """GH#8461: get_budget must compute derived values from one SELECT, not two."""
-    from llc.models.budget import LLCAgentBudget
+    session = _session_returning(_budget_row(spent=spent))
 
-    row = MagicMock(spec=LLCAgentBudget)
-    row.agent_id = "agent-y"
-    row.budget_spent = Decimal("20.00")
-    row.budget_limit = Decimal("100.00")
-    row.alert_threshold = 0.8
+    answer = await budget_api.get_budget("agent-x", session, {}, PLATFORM_ADMIN)
 
-    session = AsyncMock()
-    result = MagicMock()
-    result.scalar_one_or_none.return_value = row
-    session.execute.return_value = result
-
-    # Replicate the fixed get_budget logic (1 SELECT)
-    spent = Decimal(str(row.budget_spent))
-    limit = Decimal(str(row.budget_limit))
-    threshold = Decimal(str(row.alert_threshold))
-    remaining = limit - spent
-    is_over = spent > limit
-    alert = limit > Decimal("0") and spent / limit >= threshold
-
-    assert session.execute.call_count == 0  # not yet called — just testing logic
-    assert remaining == Decimal("80.00")
-    assert is_over is False
-    assert alert is False  # 20/100 = 0.2 < 0.8
+    assert session.execute.await_count == 1
+    assert (answer.remaining, answer.is_over_limit, answer.alert_triggered) == (Decimal(remaining), over, alert)
 
 
 # ---------------------------------------------------------------------------

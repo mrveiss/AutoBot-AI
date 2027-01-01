@@ -1,167 +1,98 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-# AutoBot - AI-Powered Automation Platform
-# Author: mrveiss
 """
-Tests for GemmaClassificationAgent dedup cache and batch classify — Issue #8164.
+The dedup cache key and batch classify of ``GemmaClassificationAgent`` — Issue #8164.
 
-Exercises the new _classify_cache_key / _cached_classify / classify_multiple
-logic directly, without importing through the full agents package (which has
-broken transitional deps in the dev venv).
+The methods are the real ones; the model call (``classify_request``) is the stand-in.
+The agent is made without ``__init__``, which needs the provider configuration and Redis.
 """
 
-import asyncio
 import hashlib
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
-# ---------------------------------------------------------------------------
-# Minimal stand-in that hosts only the new methods from Issue #8164.
-# We extract + exercise the actual code without triggering agents/__init__.py.
-# ---------------------------------------------------------------------------
-
-_CLASSIFICATION_REDIS_KEY_PREFIX = "gemma_classify:"
-
-import os as _os
-
-_CLASSIFICATION_CACHE_TTL = int(_os.environ.get("AUTOBOT_CLASSIFICATION_CACHE_TTL", "300"))
-
-import asyncio as _asyncio
-import hashlib as _hashlib
+from agents.gemma_classification_agent import GemmaClassificationAgent
+from autobot_types import TaskComplexity
 
 
-class _StubAgent:
-    """Minimal reproduction of the dedup methods from GemmaClassificationAgent."""
-
-    def _classify_cache_key(self, user_message: str) -> str:
-        digest = _hashlib.sha256(user_message.encode("utf-8")).hexdigest()[:24]
-        return f"{_CLASSIFICATION_REDIS_KEY_PREFIX}{digest}"
-
-    async def classify_multiple(self, messages, max_concurrent=10):
-        if not messages:
-            return []
-
-        hash_to_msg = {}
-        msg_hashes = []
-        for msg in messages:
-            h = _hashlib.sha256(msg.encode("utf-8")).hexdigest()[:24]
-            msg_hashes.append(h)
-            if h not in hash_to_msg:
-                hash_to_msg[h] = msg
-
-        sem = _asyncio.Semaphore(max_concurrent)
-
-        async def _one(msg):
-            async with sem:
-                return await self.classify_request(msg)
-
-        unique_results = dict(
-            zip(
-                hash_to_msg.keys(),
-                await _asyncio.gather(*[_one(m) for m in hash_to_msg.values()]),
-            )
-        )
-
-        return [unique_results[h] for h in msg_hashes]
-
-    async def classify_request(self, msg):
-        raise NotImplementedError("override in tests")
+def _agent(classify) -> GemmaClassificationAgent:
+    agent = object.__new__(GemmaClassificationAgent)
+    agent.classify_request = classify
+    return agent
 
 
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
+def _answering(complexity: dict | None = None) -> AsyncMock:
+    async def classify(message):
+        return SimpleNamespace(complexity=(complexity or {}).get(message, "simple"))
 
-
-def test_classify_cache_key_stable():
-    agent = _StubAgent()
-    msg = "What is Docker?"
-    key1 = agent._classify_cache_key(msg)
-    key2 = agent._classify_cache_key(msg)
-    assert key1 == key2
-    assert key1.startswith("gemma_classify:")
+    return AsyncMock(side_effect=classify)
 
 
 def test_classify_cache_key_includes_sha256():
-    agent = _StubAgent()
-    msg = "What is Docker?"
-    expected_hash = hashlib.sha256(msg.encode("utf-8")).hexdigest()[:24]
-    assert agent._classify_cache_key(msg) == f"gemma_classify:{expected_hash}"
+    message = "What is Docker?"
+    digest = hashlib.sha256(message.encode("utf-8")).hexdigest()[:24]
+    assert _agent(None)._classify_cache_key(message) == f"gemma_classify:{digest}"
 
 
 def test_classify_cache_key_unique_per_message():
-    agent = _StubAgent()
-    assert agent._classify_cache_key("A") != agent._classify_cache_key("B")
+    assert _agent(None)._classify_cache_key("A") != _agent(None)._classify_cache_key("B")
 
 
 @pytest.mark.asyncio
 async def test_classify_multiple_deduplicates():
     """5 identical messages should result in only 1 call to classify_request."""
-    agent = _StubAgent()
-    call_count = 0
+    classify = _answering()
 
-    async def fake_classify(msg):
-        nonlocal call_count
-        call_count += 1
-        return SimpleNamespace(complexity="simple", msg=msg)
+    results = await _agent(classify).classify_multiple(["What is Docker?"] * 5)
 
-    agent.classify_request = fake_classify  # type: ignore
-
-    results = await agent.classify_multiple(["What is Docker?"] * 5)
     assert len(results) == 5
-    assert call_count == 1, "Dedup must reduce 5 identical messages to 1 LLM call"
+    assert classify.await_count == 1, "Dedup must reduce 5 identical messages to 1 LLM call"
 
 
 @pytest.mark.asyncio
 async def test_classify_multiple_preserves_order():
     """Results must be in the same order as input messages."""
-    agent = _StubAgent()
+    classify = _answering({"Install nginx on Ubuntu": "complex"})
+    messages = ["Install nginx on Ubuntu", "What is Docker?", "Install nginx on Ubuntu", "Hello world"]
 
-    complexity_map = {
-        "What is Docker?": "simple",
-        "Install nginx on Ubuntu": "complex",
-        "Hello world": "simple",
-    }
+    results = await _agent(classify).classify_multiple(messages)
 
-    async def fake_classify(msg):
-        return SimpleNamespace(complexity=complexity_map.get(msg, "simple"))
-
-    agent.classify_request = fake_classify  # type: ignore
-
-    messages = [
-        "Install nginx on Ubuntu",
-        "What is Docker?",
-        "Install nginx on Ubuntu",  # duplicate of [0]
-        "Hello world",
-    ]
-    results = await agent.classify_multiple(messages)
-    assert results[0].complexity == "complex"
-    assert results[1].complexity == "simple"
-    assert results[2].complexity == "complex"  # same as [0]
-    assert results[3].complexity == "simple"
+    assert [result.complexity for result in results] == ["complex", "simple", "complex", "simple"]
 
 
 @pytest.mark.asyncio
 async def test_classify_multiple_empty():
-    agent = _StubAgent()
-    assert await agent.classify_multiple([]) == []
+    assert await _agent(None).classify_multiple([]) == []
 
 
 @pytest.mark.asyncio
 async def test_classify_multiple_unique_messages():
     """N distinct messages should each be classified once."""
-    agent = _StubAgent()
-    call_count = 0
+    classify = _answering()
 
-    async def fake_classify(msg):
-        nonlocal call_count
-        call_count += 1
-        return SimpleNamespace(complexity="simple")
+    results = await _agent(classify).classify_multiple([f"message {i}" for i in range(4)])
 
-    agent.classify_request = fake_classify  # type: ignore
-
-    messages = [f"message {i}" for i in range(4)]
-    results = await agent.classify_multiple(messages)
     assert len(results) == 4
-    assert call_count == 4
+    assert classify.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_classify_multiple_answers_a_failed_message_with_the_fallback():
+    """One failed model call does not fail the batch."""
+
+    async def classify(message):
+        if message == "broken":
+            raise RuntimeError("model down")
+        return SimpleNamespace(complexity="complex")
+
+    agent = _agent(classify)
+    fallback = SimpleNamespace(complexity="fallback")
+    agent._create_fallback_result = lambda message, complexity: (
+        fallback if complexity is TaskComplexity.SIMPLE else None
+    )
+
+    results = await agent.classify_multiple(["fine", "broken"])
+
+    assert [result.complexity for result in results] == ["complex", "fallback"]
