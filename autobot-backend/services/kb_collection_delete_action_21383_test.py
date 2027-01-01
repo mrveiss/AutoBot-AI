@@ -3,7 +3,7 @@
 """The collection and selected-facts routes only propose; approval deletes what is still as listed (#21383, #17038).
 
 The proposals are filed by the real request functions and run by the real action, over the knowledge base of
-``knowledge.selected_delete_support_test``: its deletes are the real ones, its stores are in memory.
+``knowledge.selected_delete_21886_test``: its deletes are the real ones, its stores are in memory.
 """
 
 import json
@@ -16,7 +16,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import knowledge_collections as routes
-from knowledge.selected_delete_support_test import KnowledgeBase
+from knowledge.selected_delete_21886_test import KnowledgeBase
 from services import kb_collection_delete_action as action
 from services import kb_collection_delete_request as request
 from services.approval_execution import (
