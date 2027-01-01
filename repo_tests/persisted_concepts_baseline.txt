@@ -6,8 +6,6 @@
 # scan cannot see; repo_tests/_persisted_baseline.py regenerates the file.
 process autobot-backend/a2a/capability_verifier.py:_cache
 process autobot-backend/agent_loop/search/registry.py:SearchProviderRegistry._fallback_chain
-process autobot-backend/agents/agent_client.py:AgentClient.container_agents
-process autobot-backend/agents/agent_client.py:AgentClient.request_stats
 process autobot-backend/agents/browser/captcha_solve_first.py:_escalations
 process autobot-backend/agents/browser/captcha_solver.py:_answer_cache
 process autobot-backend/agents/llm_failsafe_agent.py:LLMFailsafeAgent.tier_health
@@ -25,8 +23,6 @@ process autobot-backend/api/analytics_controller.py:AnalyticsController.api_freq
 process autobot-backend/api/analytics_controller.py:AnalyticsController.error_counts
 process autobot-backend/api/analytics_controller.py:AnalyticsController.response_times
 process autobot-backend/api/analytics_controller.py:analytics_state
-process autobot-backend/api/analytics_pattern_learning.py:PatternLearningEngine.pattern_stats
-process autobot-backend/api/analytics_pattern_learning.py:PatternLearningEngine.patterns
 process autobot-backend/api/analytics_performance.py:_analysis_history
 process autobot-backend/api/analytics_precommit.py:_check_history
 process autobot-backend/api/analytics_quality.py:QualityWebSocketHub.active_connections
@@ -245,7 +241,6 @@ process autobot-backend/services/kb_folder_watcher.py:KBFolderWatcherService._pr
 process autobot-backend/services/kb_folder_watcher.py:KBFolderWatcherService._stats
 process autobot-backend/services/knowledge/kb_synthesizer.py:KBSynthesizer._last_run_id
 process autobot-backend/services/knowledge/kb_synthesizer.py:KBSynthesizer._named_collections
-process autobot-backend/services/knowledge_sync_service.py:KnowledgeSyncService.sync_history
 process autobot-backend/services/load_balancer.py:NPULoadBalancer._workers
 process autobot-backend/services/mcp_dispatch.py:MCPDispatcher._rbac_shadow_seen
 process autobot-backend/services/mcp_external_bridge.py:MCPExternalBridge._registry
@@ -254,11 +249,6 @@ process autobot-backend/services/mcp_subscription_manager.py:MCPSubscriptionMana
 process autobot-backend/services/mcp_subscription_manager.py:MCPSubscriptionManager._session_subscriptions
 process autobot-backend/services/mcp_subscription_manager.py:MCPSubscriptionManager._subscriptions
 process autobot-backend/services/nl_database_service.py:NLDatabaseService._trained_schemas
-process autobot-backend/services/npu_worker_manager.py:NPUWorkerManager._pulse_failure_counts
-process autobot-backend/services/npu_worker_manager.py:NPUWorkerManager._worker_clients
-process autobot-backend/services/npu_worker_manager.py:NPUWorkerManager._worker_failure_counts
-process autobot-backend/services/npu_worker_manager.py:NPUWorkerManager._worker_next_check
-process autobot-backend/services/npu_worker_manager.py:NPUWorkerManager._workers
 process autobot-backend/services/orphan_storage.py:_REGISTRY
 process autobot-backend/services/permission_matcher.py:PermissionMatcher.allow_rules
 process autobot-backend/services/permission_matcher.py:PermissionMatcher.ask_rules
