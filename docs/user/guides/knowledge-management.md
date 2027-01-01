@@ -67,6 +67,12 @@ shows how your documents, topics, and entities relate to each other.
 - Click a node to see its details.
 - Zoom in and out to explore large graphs.
 
+An open graph follows changes: when knowledge you may read is added, changed or removed, the nodes and links are
+updated in place, and your selection, zoom and node positions stay as they were. A new fact appears even when it
+is not among the pages you have loaded. It reads at most every ten seconds, waits while the tab is hidden, and keeps
+what it shows when something cannot be read. After a lost connection, or more than 200 changes at once, a new fact
+outside the loaded pages shows after "Load more" or a refresh.
+
 Sub-sections within the Knowledge Graph:
 
 | Sub-section | Path | Purpose |

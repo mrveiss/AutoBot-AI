@@ -107,6 +107,18 @@ export interface UseKnowledgeGraphEntitiesReturn {
    */
   fetchGraphData: () => Promise<void>
   /**
+   * Read the shown graph again without the spinner, as many facts pages as are shown (#23560). A fact
+   * named in *namedFacts*, or shown now, that the pages no longer hold is read by its id, so the
+   * listing's order never adds or drops a node; one that may not be read is not returned.
+   *
+   * Does not reject. When a store, page or relation that was read before cannot be read now, what is
+   * shown is kept: unreadable data is not deleted data. Waits for a running next page.
+   *
+   * A shown link between two facts that are still shown stays although the answer lacks it (the route looks
+   * links up for only some facts), unless *linkChanges* names it as removed.
+   */
+  reloadGraph: (namedFacts?: readonly string[], linkChanges?: readonly LinkChange[]) => Promise<void>
+  /**
    * Create a new memory entity, push it into `entities`, and return the
    * created entity (or null if the response shape is unexpected).
    */
@@ -132,6 +144,30 @@ function _dedupeRelations(all: GraphRelation[]): GraphRelation[] {
   })
 }
 
+/** What an event says of a relation, by its `from|type|to` name; a type of `*` names every type. */
+export interface LinkChange {
+  id: string
+  removed: boolean
+}
+
+function _names(id: string, link: GraphRelation): boolean {
+  const [from, type, to] = id.split('|')
+  return link.from === from && link.to === to && (type === '*' || type === link.type)
+}
+
+/** The most facts one request names; the server accepts this many. */
+const NAMED_FACTS_PER_REQUEST = 200
+
+/** One read of the two stores, not yet shown. */
+interface GraphSnapshot {
+  sources: GraphSourceOutcome[]
+  entities: GraphEntity[]
+  relations: GraphRelation[]
+  cursor: string | null
+  factsFailed: boolean
+  relationsFailed: number
+}
+
 /** Whether the facts section of a response reports its source as unreadable (the server's `failed` flag). */
 function _factsFailedOf(payload: unknown): boolean {
   const stats = (payload as { stats?: { sections?: Array<{ key: string; failed?: boolean }> } } | undefined)?.stats
@@ -151,6 +187,10 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
   // The shared next-page read belongs to the epoch it started in: a refresh bumps `loadEpoch`, which orphans it.
   let moreInFlight: { epoch: number; promise: Promise<void> } | null = null
   let loadEpoch = 0 // a refresh bumps it, so a next page read for the old cursor is dropped
+  let morePages = 0 // next pages merged into the shown graph, which a reload has to read again
+  let fullLoad: Promise<void> = Promise.resolve()
+  const unshown = new Set<string>() // facts events named, kept until a reload has looked for them
+  const cut = new Set<string>() // links events named as removed, kept until a reload has dropped them
 
   // --------------------------------------------------------------------------
   // Internal helpers
@@ -160,8 +200,11 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
    * Fetch per-entity relations for a set of memory entities using parallel
    * requests. Deduplicates the merged result before storing.
    */
-  async function _fetchMemoryRelations(memoryEntities: GraphEntity[]): Promise<void> {
-    const allRelations: GraphRelation[] = [...relations.value]
+  async function _fetchMemoryRelations(
+    memoryEntities: GraphEntity[],
+    seed: GraphRelation[],
+  ): Promise<{ relations: GraphRelation[]; failed: number }> {
+    const allRelations: GraphRelation[] = [...seed]
 
     const results = await Promise.allSettled(
       memoryEntities.map(async (entity) => {
@@ -196,17 +239,14 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
       }
     }
 
-    relations.value = _dedupeRelations(allRelations)
+    const failed = results.filter((result) => result.status === 'rejected').length
+    return { relations: _dedupeRelations(allRelations), failed }
   }
 
   // --------------------------------------------------------------------------
   // Public actions
   // --------------------------------------------------------------------------
 
-  /**
-   * Fetch the unified KB graph and memory entities in parallel, merge them
-   * (deduplicating by entity ID), then resolve relations.
-   */
   /**
    * Why a store could not be read, or '' when the failure carried no message.
    *
@@ -250,14 +290,19 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
     const added = (body?.relations as GraphRelation[] | undefined) ?? []
     relations.value = _dedupeRelations([...relations.value, ...added])
     factsCursor.value = _factsCursorOf(page)
+    morePages += 1
+  }
+
+  function _requestPage(cursor: string | null): Promise<unknown> {
+    return apiClient.call('get', '/api/knowledge_base/multi-source/graph', {
+      query: { max_facts: 100, include_buckets: false, cursor },
+    })
   }
 
   async function _readNextFacts(epoch: number): Promise<void> {
     try {
       const requested = factsCursor.value
-      const page: unknown = await apiClient.call('get', '/api/knowledge_base/multi-source/graph', {
-        query: { max_facts: 100, include_buckets: false, cursor: requested },
-      })
+      const page: unknown = await _requestPage(requested)
       if (epoch !== loadEpoch) return
       const known = new Set(entities.value.map((entity) => entity.id))
       const fresh = _entitiesOf(page).filter((entity) => entity.id && !known.has(entity.id))
@@ -288,31 +333,47 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
     return promise
   }
 
-  async function fetchGraphData(): Promise<void> {
-    errorMessage.value = ''
-    loadEpoch += 1
-    moreInFlight = null // a next page read of the old epoch is orphaned; its state is not carried over
-    isLoadingMore.value = false
-    factsCursor.value = null // the old cursor belongs to the graph being replaced: no continuation until the refresh lands
-    await wrap(async () => {
-      // allSettled, not all: the graph is assembled from two independent
-      // stores, and `Promise.all` threw away a healthy store's entities
-      // whenever the other one failed -- then left the view showing "no
-      // entities found", which is a claim about the data rather than about
-      // the request (#17612). `_fetchMemoryRelations` below already settled
-      // its per-entity reads for the same reason; this call did not.
-      const [unified, memory] = await Promise.allSettled([
-        apiClient.get<Record<string, unknown>>(
-          `${getApiBase()}/knowledge_base/multi-source/graph?max_facts=100&include_categories=true`,
-        ),
-        apiClient.get<Record<string, unknown>>(`${getApiBase()}/memory/entities/all`),
-      ])
+  /**
+   * Read both stores. allSettled, not all: the graph is assembled from two independent stores, and
+   * `Promise.all` threw away a healthy store's entities whenever the other one failed -- then left the view
+   * showing "no entities found", which is a claim about the data rather than about the request (#17612).
+   * `_fetchMemoryRelations` settles its per-entity reads for the same reason.
+   */
+  async function _readSnapshot(): Promise<GraphSnapshot> {
+    const [unified, memory] = await Promise.allSettled([
+      apiClient.get<Record<string, unknown>>(
+        `${getApiBase()}/knowledge_base/multi-source/graph?max_facts=100&include_categories=true`,
+      ),
+      apiClient.get<Record<string, unknown>>(`${getApiBase()}/memory/entities/all`),
+    ])
 
-      factsCursor.value = unified.status === 'fulfilled' ? _factsCursorOf(unified.value) : null
-      const unifiedEntities = unified.status === 'fulfilled' ? _entitiesOf(unified.value) : []
-      const memoryEntities = memory.status === 'fulfilled' ? _entitiesOf(memory.value) : []
+    const unifiedEntities = unified.status === 'fulfilled' ? _entitiesOf(unified.value) : []
+    const memoryEntities = memory.status === 'fulfilled' ? _entitiesOf(memory.value) : []
 
-      sources.value = [
+    // Merge entities, avoiding duplicates by ID
+    const entityMap = new Map<string, GraphEntity>()
+    for (const entity of [...unifiedEntities, ...memoryEntities]) {
+      if (entity.id && !entityMap.has(entity.id)) {
+        entityMap.set(entity.id, entity)
+      }
+    }
+
+    // Seed relations from the unified endpoint
+    const unifiedBody = unified.status === 'fulfilled'
+      ? ((unified.value as Record<string, unknown>)?.data as Record<string, unknown> | undefined)
+      : undefined
+    let seed = (unifiedBody?.relations as GraphRelation[] | undefined) ?? []
+
+    // Augment with per-entity memory relations when memory has entries
+    let relationsFailed = 0
+    if (memoryEntities.length > 0) {
+      const read = await _fetchMemoryRelations(memoryEntities, seed)
+      seed = read.relations
+      relationsFailed = read.failed
+    }
+
+    return {
+      sources: [
         {
           key: 'unified',
           ok: unified.status === 'fulfilled',
@@ -325,27 +386,32 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
           count: memoryEntities.length,
           error: memory.status === 'rejected' ? _reason(memory.reason) : '',
         },
-      ]
+      ],
+      entities: Array.from(entityMap.values()),
+      relations: seed,
+      cursor: unified.status === 'fulfilled' ? _factsCursorOf(unified.value) : null,
+      factsFailed: unified.status === 'fulfilled' && _factsFailedOf(unified.value),
+      relationsFailed,
+    }
+  }
 
-      // Merge entities, avoiding duplicates by ID
-      const entityMap = new Map<string, GraphEntity>()
-      for (const entity of [...unifiedEntities, ...memoryEntities]) {
-        if (entity.id && !entityMap.has(entity.id)) {
-          entityMap.set(entity.id, entity)
-        }
-      }
-      entities.value = Array.from(entityMap.values())
+  function _show(snapshot: GraphSnapshot): void {
+    factsCursor.value = snapshot.cursor
+    sources.value = snapshot.sources
+    entities.value = snapshot.entities
+    relations.value = snapshot.relations
+  }
 
-      // Seed relations from the unified endpoint
-      const unifiedBody = unified.status === 'fulfilled'
-        ? ((unified.value as Record<string, unknown>)?.data as Record<string, unknown> | undefined)
-        : undefined
-      relations.value = (unifiedBody?.relations as GraphRelation[] | undefined) ?? []
-
-      // Augment with per-entity memory relations when memory has entries
-      if (memoryEntities.length > 0) {
-        await _fetchMemoryRelations(memoryEntities)
-      }
+  function fetchGraphData(): Promise<void> {
+    errorMessage.value = ''
+    loadEpoch += 1
+    morePages = 0
+    cut.clear() // this load's answer is taken as it is
+    moreInFlight = null // a next page read of the old epoch is orphaned; its state is not carried over
+    isLoadingMore.value = false
+    factsCursor.value = null // the old cursor belongs to the graph being replaced: no continuation until the refresh lands
+    fullLoad = wrap(async () => {
+      _show(await _readSnapshot())
 
       const failed = sources.value.filter((source) => !source.ok)
       if (failed.length > 0) {
@@ -363,6 +429,97 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
         + ` (${sources.value.filter((source) => source.ok).length}/${sources.value.length} stores read)`,
       )
     })
+    return fullLoad
+  }
+
+  /** Add what one more response holds to *snapshot*; what it already has is not repeated. */
+  function _addTo(snapshot: GraphSnapshot, response: unknown): void {
+    const known = new Set(snapshot.entities.map((entity) => entity.id))
+    const fresh = _entitiesOf(response).filter((entity) => entity.id && !known.has(entity.id))
+    const body = (response as Record<string, unknown>)?.data as Record<string, unknown> | undefined
+    const added = (body?.relations as GraphRelation[] | undefined) ?? []
+    snapshot.entities = [...snapshot.entities, ...fresh]
+    snapshot.relations = _dedupeRelations([...snapshot.relations, ...added])
+  }
+
+  /** Read the next pages into *snapshot*; false when one of them cannot be read. */
+  async function _addPages(snapshot: GraphSnapshot, pages: number): Promise<boolean> {
+    for (let page = 0; page < pages && snapshot.cursor; page += 1) {
+      const next: unknown = await _requestPage(snapshot.cursor)
+      if (_factsFailedOf(next)) return false
+      _addTo(snapshot, next)
+      snapshot.cursor = _factsCursorOf(next)
+    }
+    return true
+  }
+
+  /** Read by id the shown and named facts the pages did not hold; false when that cannot be read. */
+  async function _addNamed(snapshot: GraphSnapshot): Promise<boolean> {
+    const held = new Set(snapshot.entities.map((entity) => entity.id))
+    const shown = entities.value.filter((entity) => entity.type === 'fact').map((entity) => entity.id)
+    const missing = [...new Set([...shown, ...unshown])].filter((id) => !held.has(id))
+    for (let start = 0; start < missing.length; start += NAMED_FACTS_PER_REQUEST) {
+      const response: unknown = await apiClient.post<Record<string, unknown>>(
+        `${getApiBase()}/knowledge_base/multi-source/graph`,
+        { fact_ids: missing.slice(start, start + NAMED_FACTS_PER_REQUEST), include_buckets: false },
+      )
+      if (_factsFailedOf(response)) return false
+      _addTo(snapshot, response)
+    }
+    return true
+  }
+
+  /** One complete read of what is shown, or null when part of what could be read before cannot be now. */
+  async function _readShownAgain(pages: number): Promise<GraphSnapshot | null> {
+    const snapshot = await _readSnapshot()
+    const readBefore = new Set(sources.value.filter((source) => source.ok).map((source) => source.key))
+    if (snapshot.sources.some((source) => !source.ok && readBefore.has(source.key))) return null
+    if (snapshot.factsFailed || snapshot.relationsFailed > 0) return null
+    return (await _addPages(snapshot, pages)) && (await _addNamed(snapshot)) ? snapshot : null
+  }
+
+  /** A next page a person asked for is merged first, never thrown away. */
+  async function _settled(): Promise<void> {
+    await fullLoad
+    while (moreInFlight) await moreInFlight.promise
+  }
+
+  /** Add to *snapshot* the shown fact links its answer lacks and no event removed. */
+  function _keepFactLinks(snapshot: GraphSnapshot, removed: readonly string[]): void {
+    const facts = new Set(snapshot.entities.filter((entity) => entity.type === 'fact').map((entity) => entity.id))
+    const held = relations.value.filter(
+      (link) => facts.has(link.from) && facts.has(link.to) && !removed.some((id) => _names(id, link)),
+    )
+    snapshot.relations = _dedupeRelations([...snapshot.relations, ...held])
+  }
+
+  async function reloadGraph(
+    namedFacts: readonly string[] = [],
+    linkChanges: readonly LinkChange[] = [],
+  ): Promise<void> {
+    namedFacts.forEach((id) => unshown.add(id))
+    linkChanges.forEach(({ id, removed }) => (removed ? cut.add(id) : cut.delete(id)))
+    await _settled()
+    const epoch = loadEpoch
+    const pages = morePages
+    const named = [...unshown]
+    try {
+      const snapshot = await _readShownAgain(pages)
+      if (!snapshot) {
+        logger.warn('The changed graph could not be read; what is shown is kept')
+        return
+      }
+      await _settled()
+      if (epoch !== loadEpoch) return reloadGraph() // a full load replaced the graph meanwhile
+      if (pages !== morePages) return reloadGraph() // a page was added meanwhile
+      named.forEach((id) => unshown.delete(id))
+      const removed = [...cut]
+      _keepFactLinks(snapshot, removed)
+      removed.forEach((id) => cut.delete(id))
+      _show(snapshot)
+    } catch (error) {
+      logger.warn('Reading the changed graph failed', error)
+    }
   }
 
   /**
@@ -414,6 +571,7 @@ export function useKnowledgeGraphEntities(): UseKnowledgeGraphEntitiesReturn {
     errorMessage,
     sources: readonly(sources) as Readonly<Ref<GraphSourceOutcome[]>>,
     fetchGraphData,
+    reloadGraph,
     createGraphEntity,
     hasMoreFacts: computed(() => factsCursor.value !== null),
     loadMoreFacts,

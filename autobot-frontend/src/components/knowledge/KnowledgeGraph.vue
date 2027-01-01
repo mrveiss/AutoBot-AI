@@ -444,6 +444,8 @@ import { useCytoscapeLibrary } from '@/composables/charts/useCytoscapeLibrary'
 import { useI18n } from 'vue-i18n'
 import { useKnowledgeGraphEntities } from '@/composables/knowledge/useKnowledgeGraphEntities'
 import type { GraphEntity as Entity, GraphRelation as Relation } from '@/composables/knowledge/useKnowledgeGraphEntities'
+import { buildGraphElements, patchGraphElements } from '@/composables/knowledge/knowledgeGraphCanvas'
+import { useKnowledgeChanges } from '@/composables/knowledge/useKnowledgeChanges'
 import { createLogger } from '@/utils/debugUtils'
 import { useTransientError } from '@/composables/useTransientError'
 import { getCssVar } from '@/composables/useCssVars'
@@ -501,9 +503,15 @@ const {
   isLoading, isLoadingMore,
   errorMessage: graphError,
   sources: graphSources,
-  fetchGraphData,
+  fetchGraphData, reloadGraph,
   createGraphEntity, hasMoreFacts, loadMoreFacts,
 } = useKnowledgeGraphEntities()
+
+// #23560: a change to knowledge this user may read is drawn into the open graph.
+useKnowledgeChanges(async (namedFacts, linkChanges) => {
+  await reloadGraph(namedFacts, linkChanges)
+  await patchCanvas()
+})
 
 /**
  * #17612: an empty canvas had one explanation on screen -- "No Entities Found",
@@ -859,35 +867,7 @@ function getCytoscapeStyles(): cytoscape.StylesheetStyle[] {
 function updateCytoscapeElements(): void {
   if (viewMode.value !== '2d' || !cy.value) return
 
-  const elements: cytoscape.ElementDefinition[] = []
-
-  // Add nodes
-  for (const entity of filteredEntities.value) {
-    const obsCount = entity.observations?.length || 0
-    const size = 40 + Math.min(obsCount * 3, 20)
-
-    elements.push({
-      data: {
-        id: entity.id,
-        label: truncateText(entity.name, 15),
-        color: getNodeColor(entity.type),
-        size: size,
-        type: entity.type
-      }
-    })
-  }
-
-  // Add edges
-  for (const edge of graphEdges.value) {
-    elements.push({
-      data: {
-        id: JSON.stringify([edge.from, edge.to, edge.type]), // unambiguous: `-`-joined ids collide, and two types of one pair are two edges
-        source: edge.from,
-        target: edge.to,
-        label: edge.type
-      }
-    })
-  }
+  const elements = buildGraphElements(filteredEntities.value, graphEdges.value, getNodeColor)
 
   // Update graph
   cy.value.elements().remove()
@@ -895,6 +875,29 @@ function updateCytoscapeElements(): void {
 
   // Run layout
   runLayout()
+}
+
+/** A canvas drawn into a container that has since left the page is dropped, so the next draw makes a new one. */
+function dropDetachedCanvas(): void {
+  const host = cy.value?.container?.()
+  if (cy.value && host && host !== cytoscapeContainer.value) {
+    cy.value.destroy()
+    cy.value = null
+  }
+}
+
+/** Draws a reloaded graph into the open canvas: selection, zoom and node positions stay (#23560). */
+async function patchCanvas(): Promise<void> {
+  const selectedId = selectedEntity.value?.id
+  if (selectedId) {
+    selectedEntity.value = entities.value.find(e => e.id === selectedId) ?? null
+    if (!selectedEntity.value) emit('entity-selected', null)
+  }
+  await nextTick()
+  dropDetachedCanvas()
+  if (viewMode.value !== '2d' || !cytoscapeContainer.value) return
+  if (!cy.value) await ensureCytoscapeReady()
+  else patchGraphElements(cy.value, buildGraphElements(filteredEntities.value, graphEdges.value, getNodeColor))
 }
 
 /**
@@ -932,17 +935,6 @@ function runLayout(): void {
   cy.value.layout(layoutOptions as cytoscape.LayoutOptions).run()
 }
 
-/**
- * Truncates text to a maximum length, adding ellipsis if needed
- * @param text - The text to truncate
- * @param maxLength - Maximum allowed length
- * @returns Truncated text with ellipsis or original text if shorter
- */
-function truncateText(text: string, maxLength: number): string {
-  if (text.length <= maxLength) return text
-  return text.slice(0, maxLength - 1) + '…'
-}
-
 // ============================================================================
 // Data Fetching
 // ============================================================================
@@ -965,6 +957,7 @@ async function refreshGraph(): Promise<void> {
 
   // Wait for DOM to render the graph container (it's conditionally rendered)
   await nextTick()
+  dropDetachedCanvas() // the spinner replaced the container the canvas was drawn in
 
   // Initialize Cytoscape if not already done (2D mode only, container now exists).
   // #5234: delegates to useCytoscapeLibrary so the library is lazy-loaded

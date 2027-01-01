@@ -49,6 +49,7 @@ from chat_history.company_scope import ActiveCompany
 from events.bus import get_event_bus
 from events.channel_commands import CommandRefused, dispatch_command
 from events.channel_stream import get_channel_event_stream
+from knowledge.change_events import KNOWLEDGE_CHANGES_CHANNEL
 from security.session_company import ACTIVE_COMPANY_KEY, connection_company, session_in_company
 from services.workflow_permission_service import WorkflowPermissionService
 
@@ -327,6 +328,9 @@ async def _authorize_channel(channel: str, user_payload: dict | None) -> bool:
     # (owner-checked) or ``agent:``/``task:`` (self- or admin-checked) instead.
     if channel == "global":
         return True
+    # #23560: any signed-in socket may listen; each event is cut to what its user may read as it is sent.
+    if channel == KNOWLEDGE_CHANGES_CHANNEL:
+        return True
     # Everything else is DENIED.  This used to `return True`, which was
     # survivable while the socket was subscribe-only — every valid prefix above
     # has an explicit rule, so nothing reached data unchecked. It stopped being
@@ -485,6 +489,8 @@ async def live_events_endpoint(websocket: WebSocket):
         if company is None:
             return
         user_payload = {**user_payload, ACTIVE_COMPANY_KEY: company.active}
+    # #23560: who filtered channels deliver to; with auth off the anonymous socket reads as HTTP does there
+    websocket.state.live_principal = user_payload or (None if _auth_required() else {"role": "admin"})
     await accept_websocket(websocket)
     logger.info(
         "Live events WebSocket connected: %s (user=%s)",

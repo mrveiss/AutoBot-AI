@@ -28,6 +28,7 @@ from sqlalchemy import func, or_, select, tuple_, update
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.store_authority import Store, system_of_record
+from knowledge.change_events import ADDED, REMOVED, UPDATED, note_fact_change
 from models.knowledge_fact import KnowledgeFact
 from user_management.database import get_async_session_factory
 
@@ -37,6 +38,13 @@ logger = get_logger(__name__)
 #: from any write site rather than a document somebody has to know exists.
 SYSTEM_OF_RECORD = system_of_record("knowledge_facts")
 assert SYSTEM_OF_RECORD.system_of_record is Store.POSTGRES  # nosec B101
+
+
+def _metadata_for_event(row: KnowledgeFact | None) -> Dict[str, Any] | None:
+    """Who could read *row*, for the change event; ``None`` for no row. Damaged metadata reads as ``{}``."""
+    if row is None:
+        return None
+    return dict(row.metadata_json) if isinstance(row.metadata_json, dict) else {}
 
 
 def content_hash(content: str) -> str:
@@ -83,6 +91,7 @@ async def persist_fact(
         row = await session.get(KnowledgeFact, fact_id)
         row_values = _row_values(content, metadata, hash_content=hash_content)
         inserted = row is None
+        before = _metadata_for_event(row)
         if inserted:
             session.add(KnowledgeFact(id=fact_id, **row_values))
         elif only_if_new:
@@ -92,6 +101,7 @@ async def persist_fact(
                 setattr(row, column, value)
         await session.commit()
     await _note_for_embedding_switch(fact_id)
+    note_fact_change(fact_id, ADDED if inserted else UPDATED, before, metadata)
     return inserted
 
 
@@ -134,7 +144,8 @@ async def update_fact(
         row = await session.get(KnowledgeFact, fact_id)
         if row is None:
             return False
-        locator_before = (row.metadata_json or {}).get(_LOCATOR_KEY)
+        before = _metadata_for_event(row)
+        locator_before = before.get(_LOCATOR_KEY)
         values = _row_values(row.content if content is None else content, metadata, hash_content=hash_content)
         if content is None:
             del values["content"], values["content_hash"]
@@ -145,6 +156,7 @@ async def update_fact(
                 setattr(row, column, value)
         await session.commit()
     await _note_for_embedding_switch(fact_id)
+    note_fact_change(fact_id, UPDATED, before, metadata)
     return True
 
 
@@ -152,9 +164,13 @@ async def delete_fact(fact_id: str) -> bool:
     """Remove the durable row. ``False`` when there was nothing to remove."""
     factory = get_async_session_factory()
     async with factory() as session:
+        row = await session.get(KnowledgeFact, fact_id)  # who could read it, for the change event
+        before = _metadata_for_event(row)
         result = await session.execute(sql_delete(KnowledgeFact).where(KnowledgeFact.id == fact_id))
         await session.commit()
     await _note_for_embedding_switch(fact_id)
+    if result.rowcount:
+        note_fact_change(fact_id, REMOVED, before, None)
     return bool(result.rowcount)
 
 
@@ -185,10 +201,13 @@ async def delete_fact_as_checked(
             return "changed"
         if (failed := await before_delete()) is not None:
             return failed
+        before = _metadata_for_event(row)
         if row is not None:
             await session.delete(row)
             await session.commit()
     await _note_for_embedding_switch(fact_id)
+    if before is not None:
+        note_fact_change(fact_id, REMOVED, before, None)
     return "removed"
 
 

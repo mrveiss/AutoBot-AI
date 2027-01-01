@@ -58081,6 +58081,8 @@ export interface components {
             offset: number;
             /** Cursor */
             cursor?: string | null;
+            /** Fact Ids */
+            fact_ids?: string[] | null;
             /**
              * Include Buckets
              * @default true

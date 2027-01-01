@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.change_events import ADDED, REMOVED, UPDATED, note_graph_change
 
 from .core import (
     INCOMING_DIRECTIONS,
@@ -43,6 +44,11 @@ def _visible_of_type(
         if (readable is None or rel.get(end) in readable)
         and (wanted is None or canonical_relation_type(rel.get("type", "")) in wanted)
     ]
+
+
+def _relation_ident(from_id: str, relation_type: str, to_id: str) -> str:
+    """How the change event names a relation: its two entity ids and its type."""
+    return f"{from_id}|{relation_type}|{to_id}"
 
 
 class RelationOperationsMixin:
@@ -234,6 +240,7 @@ class RelationOperationsMixin:
         if not await self.redis_client.exists(out_key):
             await self.redis_client.json().set(out_key, "$", {"entity_id": from_id, "relations": []})
         await self.redis_client.json().arrappend(out_key, "$.relations", relation)
+        note_graph_change("relation", _relation_ident(from_id, relation["type"], relation["to"]), ADDED)
 
     async def _store_incoming_relation(
         self: AutoBotMemoryGraphCore,
@@ -369,6 +376,7 @@ class RelationOperationsMixin:
                 if not (rel["to"] == to_id and relation_type_matches(rel["type"], relation_type))
             ]
             await self.redis_client.json().set(out_key, "$.relations", filtered_relations)
+            note_graph_change("relation", _relation_ident(from_id, relation_type, to_id), REMOVED)
 
     async def _filter_incoming_relations(
         self: AutoBotMemoryGraphCore,
@@ -452,6 +460,7 @@ class RelationOperationsMixin:
             )
             updated = out_updated or in_updated
             if updated:
+                note_graph_change("relation", _relation_ident(from_id, relation_type, to_id), UPDATED)
                 logger.info(
                     "Invalidated relation %s -[%s]-> %s at %s",
                     from_id[:8],

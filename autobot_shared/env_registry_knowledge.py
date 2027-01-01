@@ -572,3 +572,16 @@ register_env_var(
         component="knowledge",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_CHANGE_COALESCE_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Seconds knowledge writes are gathered before one knowledge_changed live event tells of them "
+            "(knowledge/change_events.py, #23560). At most 60; 0 publishes on the next turn of the loop."
+        ),
+        component="knowledge",
+    )
+)
