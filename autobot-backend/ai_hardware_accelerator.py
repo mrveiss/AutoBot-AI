@@ -39,15 +39,15 @@ from constants.threshold_constants import (
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
 from knowledge.search_filters import SYSTEM_SCOPE, filter_for_principal
 from llm_shared.torch_loader import LazyAttr, build_or_none, cuda_available, lazy_torch, modules_available
+from media.audio.decode import decode_audio_bytes
+from media.core.pipeline import decode_base64_media
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
     import torch as _torch_type  # noqa: F401
     from PIL import Image as _pil_type  # noqa: F401
 
-# Multi-modal embedding models, resolved on first use: importing transformers here pulled torch in at
-# module import time (#22946), which is not hermetic and not lazy (#3016).
-librosa = LazyAttr("librosa")
+# Embedding models resolve on first use: importing transformers here pulled torch in (#22946, #3016).
 CLIPModel = LazyAttr("transformers", "CLIPModel")
 CLIPProcessor = LazyAttr("transformers", "CLIPProcessor")
 Wav2Vec2Model = LazyAttr("transformers", "Wav2Vec2Model")
@@ -695,10 +695,10 @@ class AIHardwareAccelerator:
         F = _get_torch_F()
         PILImage = _get_pil_image()
 
+        if isinstance(content, str):
+            content = decode_base64_media(content)
         if isinstance(content, bytes):
             image = PILImage.open(io.BytesIO(content)).convert("RGB")
-        elif isinstance(content, str):
-            image = PILImage.open(content).convert("RGB")
         else:
             image = content
 
@@ -723,10 +723,10 @@ class AIHardwareAccelerator:
         torch = _get_torch()
         F = _get_torch_F()
 
+        if isinstance(content, str):
+            content = decode_base64_media(content)
         if isinstance(content, bytes):
-            audio_array = np.frombuffer(content, dtype=np.float32)
-        elif isinstance(content, str):
-            audio_array, _ = librosa.load(content, sr=16000)
+            audio_array = decode_audio_bytes(content)  # an audio file, not raw samples
         else:
             audio_array = content
 
@@ -938,7 +938,7 @@ async def accelerated_embedding_generation(
     Generate embeddings using optimal hardware acceleration.
 
     Args:
-        content: Input content (text string, image bytes/path, audio array/path)
+        content: Input content (text; image bytes; audio file bytes or samples; image and audio text is base64)
         modality: Type of input ('text', 'image', 'audio')
         preferred_device: Preferred hardware device for processing
 

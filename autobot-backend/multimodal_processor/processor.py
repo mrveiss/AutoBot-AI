@@ -213,11 +213,7 @@ class MultiModalProcessor:
     def _build_combined_result(
         self, input_data: MultiModalInput, combined_result: Dict, processing_time: float
     ) -> MultimodalResult:
-        """
-        Build successful processing result for combined input.
-
-        Issue #620.
-        """
+        """Build successful processing result for combined input (#620)."""
         return MultimodalResult(
             result_id=f"combined_{input_data.input_id}",
             input_id=input_data.input_id,
@@ -232,11 +228,7 @@ class MultiModalProcessor:
     def _build_error_result(
         self, input_data: MultiModalInput, processing_time: float, error: Exception
     ) -> MultimodalResult:
-        """
-        Build error processing result for combined input.
-
-        Issue #620.
-        """
+        """Build error processing result for combined input (#620)."""
         return MultimodalResult(
             result_id=f"combined_{input_data.input_id}",
             input_id=input_data.input_id,
@@ -251,18 +243,17 @@ class MultiModalProcessor:
 
     async def _process_combined(self, input_data: MultiModalInput) -> MultimodalResult:
         """Process combined multi-modal input."""
+        tasks = self._create_modality_tasks(input_data)
+        return self.fuse_results(input_data, await asyncio.gather(*tasks, return_exceptions=True))
+
+    def fuse_results(self, input_data: MultiModalInput, results: List[MultimodalResult]) -> MultimodalResult:
+        """Fuse results already computed, so no model runs a second time (#24529)."""
         start_time = time.time()
-
         try:
-            tasks = self._create_modality_tasks(input_data)
-            results = await asyncio.gather(*tasks, return_exceptions=True)
             combined_result = self._combine_results(results)
-            processing_time = time.time() - start_time
-            return self._build_combined_result(input_data, combined_result, processing_time)
-
+            return self._build_combined_result(input_data, combined_result, time.time() - start_time)
         except Exception as e:
-            processing_time = time.time() - start_time
-            return self._build_error_result(input_data, processing_time, e)
+            return self._build_error_result(input_data, time.time() - start_time, e)
 
     def _initialize_fusion_components(self):
         """Initialize cross-modal attention fusion components."""

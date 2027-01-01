@@ -21,6 +21,7 @@ from api.multimodal_payloads import (
     fusion_payload,
     serialize_search_results,
     stats_payload,
+    uploaded_content,
 )
 from api.queued_transcription import QUEUED_RESPONSES, queued_if_long
 from api.schemas_ai_stack import (
@@ -271,7 +272,7 @@ async def generate_embedding(
     start_time = time.time()
     device_preference = _device_preference(request.preferred_device)
     embedding = await accelerated_embedding_generation(
-        content=request.content,
+        content=uploaded_content(request.content, request.modality),
         modality=request.modality,
         preferred_device=device_preference,
     )
@@ -293,7 +294,7 @@ async def cross_modal_search(
 
     search_engine = await get_npu_search_engine()
     results = await search_engine.cross_modal_search(
-        query=request.query,
+        query=uploaded_content(request.query, request.query_modality),
         query_modality=request.query_modality,
         target_modalities=request.target_modalities,
         limit=request.limit,
@@ -430,24 +431,14 @@ async def _collect_modal_inputs(
     return inputs
 
 
-def _create_combined_input(
-    text: str | None,
-    image_file: UploadFile | None,
-    audio_file: UploadFile | None,
-    intent: str,
-    user_id: str | None,
-) -> MultiModalInput:
+def _create_combined_input(text: str | None, intent: str, user_id: str | None) -> MultiModalInput:
     """Create combined MultiModalInput for fusion (Issue #398: extracted)."""
     return MultiModalInput(
         input_id=f"combined_{int(time.time() * 1000)}",
         modality_type=ModalityType.COMBINED,
         intent=_get_processing_intent(intent),
         data="",  # Not used for combined
-        metadata={
-            "image": image_file.filename if image_file else None,
-            "audio": audio_file.filename if audio_file else None,
-            "text_preview": text[:100] if text else None,
-        },
+        metadata={"text_preview": text[:100] if text else None},
         user_id=user_id,
     )
 
@@ -481,9 +472,9 @@ async def combine_multimodal_inputs(
 
     results = [await processor.process(modal_input) for modal_input in inputs]
 
-    # Create combined input and process fusion
-    combined_input = _create_combined_input(text, image_file, audio_file, intent, owner)
-    fusion_result = await processor._process_combined(combined_input)
+    # Fuse what was computed from the uploaded files; no model runs a second time (#24529)
+    media = [r for r in results if r.modality_type != ModalityType.TEXT]
+    fusion_result = processor.fuse_results(_create_combined_input(text, intent, owner), media)
 
     for outcome in (*results, fusion_result):
         raise_if_failed(outcome, "combine_multimodal_inputs")

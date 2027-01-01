@@ -7,7 +7,20 @@
 
 import time
 
+from fastapi import HTTPException
+
+from media.core.pipeline import decode_base64_media
 from multimodal_processor import MultimodalResult
+
+
+def uploaded_content(content: str | bytes, modality: str) -> str | bytes:
+    """Request content: image and audio given as text is base64, refused with a 400 when it is not (#24529)."""
+    if modality not in ("image", "audio") or not isinstance(content, str):
+        return content
+    try:
+        return decode_base64_media(content)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def serialize_search_results(results: dict) -> tuple[dict, int]:
