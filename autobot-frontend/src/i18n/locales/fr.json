@@ -4060,11 +4060,8 @@
     "operations": "Opérations",
     "about": "À propos",
     "llcMembers": "Membres",
-    "systemHealth": "Santé du système",
     "providerFallback": "Basculement de fournisseur",
     "advancedControl": "Contrôle avancé",
-    "adminPricing": "Tarification des modèles",
-    "adminMcpServers": "Serveurs MCP",
     "adminPermissionScopes": "Portées de permissions",
     "llcRoles": "Rôles",
     "keywords": {
@@ -4074,7 +4071,6 @@
       "analytics": "visiteurs métriques statistiques graphiques rapports",
       "preferences": "paramètres options langue thème",
       "budgetPolicies": "coût dépenses limites argent",
-      "systemHealth": "statut disponibilité diagnostic surveillance",
       "vault": "identifiants clés mots de passe jetons coffre"
     },
     "homeAria": "Accueil AutoBot",

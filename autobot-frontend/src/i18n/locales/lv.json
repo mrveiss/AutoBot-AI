@@ -3720,11 +3720,8 @@
     "operations": "Darbības",
     "about": "Par",
     "llcMembers": "Dalibnieki",
-    "systemHealth": "Sistēmas veselība",
     "providerFallback": "Nodrošinātāja rezerve",
     "advancedControl": "Papildu vadība",
-    "adminPricing": "Modeļu cenas",
-    "adminMcpServers": "MCP serveri",
     "adminPermissionScopes": "Atļauju tvērumi",
     "llcRoles": "Lomas",
     "keywords": {
@@ -3734,7 +3731,6 @@
       "analytics": "apmeklētāji metrikas statistika diagrammas atskaites",
       "preferences": "iestatījumi opcijas valoda tēma",
       "budgetPolicies": "izmaksas tēriņi limiti nauda",
-      "systemHealth": "statuss pieejamība diagnostika uzraudzība",
       "vault": "akreditācijas dati atslēgas paroles žetoni seifs"
     },
     "homeAria": "AutoBot sākums",

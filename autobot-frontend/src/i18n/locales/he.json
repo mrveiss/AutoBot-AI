@@ -100,11 +100,8 @@
     "operations": "פעולות",
     "about": "אודות",
     "llcMembers": "חברים",
-    "systemHealth": "בריאות המערכת",
     "providerFallback": "גיבוי ספק",
     "advancedControl": "בקרה מתקדמת",
-    "adminPricing": "תמחור דגמים",
-    "adminMcpServers": "שרתוני MCP",
     "adminPermissionScopes": "היקפי הרשאות",
     "llcRoles": "תפקידים",
     "keywords": {
@@ -114,7 +111,6 @@
       "analytics": "מבקרים מדדים סטטיסטיקה תרשימים דוחות",
       "preferences": "הגדרות אפשרויות שפה ערכת נושא",
       "budgetPolicies": "עלות הוצאות מגבלות כסף",
-      "systemHealth": "מצב זמינות אבחון ניטור",
       "vault": "אישורים מפתחות סיסמאות אסימונים כספת"
     },
     "homeAria": "דף הבית של AutoBot",

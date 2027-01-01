@@ -4573,11 +4573,8 @@
     "operations": "Operationen",
     "about": "Über",
     "llcMembers": "Mitglieder",
-    "systemHealth": "Systemzustand",
     "providerFallback": "Anbieter-Fallback",
     "advancedControl": "Erweiterte Steuerung",
-    "adminPricing": "Modellpreise",
-    "adminMcpServers": "MCP-Server",
     "adminPermissionScopes": "Berechtigungsbereiche",
     "llcRoles": "Rollen",
     "keywords": {
@@ -4587,7 +4584,6 @@
       "analytics": "Besucher Metriken Statistiken Diagramme Berichte",
       "preferences": "Einstellungen Optionen Sprache Design",
       "budgetPolicies": "Kosten Ausgaben Limits Geld",
-      "systemHealth": "Status Verfügbarkeit Diagnose Überwachung",
       "vault": "Zugangsdaten Schlüssel Passwörter Token Tresor"
     },
     "homeAria": "AutoBot Startseite",

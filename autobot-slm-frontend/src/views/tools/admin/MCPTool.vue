@@ -259,6 +259,7 @@ onUnmounted(() => {
 <template>
   <div class="p-6">
     <PollingPausedAlert :poller="refreshPoller" :message="t('common.polling.paused')" :retry-label="t('common.polling.retry')" class="mb-6" @retry="refreshPoller.start('')" />
+    <p class="mb-4 text-right"><router-link to="/settings/admin/mcp-servers" class="text-sm text-autobot-text-link" data-testid="mcp-external-link">{{ $t('tools.admin.mCPTool.externalServersLink') }}</router-link></p>
     <!-- Overview Cards -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
       <!-- Total Tools Card -->

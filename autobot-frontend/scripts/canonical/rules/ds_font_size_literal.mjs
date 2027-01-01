@@ -54,8 +54,6 @@ const WAIVED_FILES = new Map([
   ["autobot-frontend/src/components/feature-flags/AccessMetrics.vue", { count: 1, pr: "#19907" }],
   ["autobot-frontend/src/components/feature-flags/EndpointEnforcement.vue", { count: 1, pr: "#19907" }],
   ["autobot-frontend/src/components/feature-flags/EnforcementModeSelector.vue", { count: 1, pr: "#19907" }],
-  ["autobot-frontend/src/components/file-browser/SandboxFileBrowser.vue", { count: 5, pr: "#19907" }],
-  ["autobot-frontend/src/components/file-browser/SandboxTreeNode.vue", { count: 2, pr: "#19907" }],
   ["autobot-frontend/src/components/knowledge/BackupManager.vue", { count: 1, pr: "#19907" }],
   ["autobot-frontend/src/components/knowledge/BulkActionsToolbar.vue", { count: 1, pr: "#19907" }],
   ["autobot-frontend/src/components/knowledge/DocumentChangeFeed.vue", { count: 1, pr: "#19907" }],

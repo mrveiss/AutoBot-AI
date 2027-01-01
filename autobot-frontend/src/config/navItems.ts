@@ -169,27 +169,16 @@ export const navIconItems: NavIconItem[] = [
 export const adminMenuItems: NavItem[] = [
   // Issue #1440: AutoResearch experiment dashboard
   { to: '/experiments', labelKey: 'nav.experiments', icon: 'M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z', iconViewBox: '0 0 24 24' },
-  // Issue #6590/#10488: Virtual LLM API keys relocated under the Secrets section (/secrets/llm-keys)
-  // Issue #7773: Sandbox file inspector
-  { to: '/admin/sandbox', labelKey: 'nav.adminSandbox', icon: 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z', iconViewBox: '0 0 24 24', iconStroke: true },
   // Issue #7513: Host inventory management
   // GH#6470: Budget policy management
   { to: '/admin/budget-policies', labelKey: 'nav.budgetPolicies', keywords: ['nav.keywords.budgetPolicies'], icon: 'M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z', iconViewBox: '0 0 24 24', iconStroke: true },
   // Issue #10932: System Health panel — CONTENT_REACH probe
-  { to: '/admin/system-health', labelKey: 'nav.systemHealth', keywords: ['nav.keywords.systemHealth'], icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z', iconViewBox: '0 0 24 24', iconStroke: true },
   // Issue #11996 (#11994): Provider-fallback observability panel
   { to: '/admin/provider-fallback', labelKey: 'nav.providerFallback', icon: 'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4', iconViewBox: '0 0 24 24', iconStroke: true },
   // Issue #12162 (#12102/#11506 T1 Stage 1): Advanced Control — takeover approval queue
   { to: '/admin/advanced-control', labelKey: 'nav.advancedControl', icon: 'M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 0V11m0-5.5a1.5 1.5 0 013 0v3m0 0V11', iconStroke: true },
-  // Issue #16825, #16933: live model pricing admin panel -- shipped with
-  // hideInNav: true but no adminMenuItems entry, so it was unreachable
-  // except by typing the URL directly.
-  { to: '/admin/pricing', labelKey: 'nav.adminPricing', icon: 'M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z', iconViewBox: '0 0 24 24', iconStroke: true },
-  // Issue #16825, #16933: external MCP server admin panel -- same gap as
-  // the pricing panel above, same fix.
-  { to: '/admin/mcp-servers', labelKey: 'nav.adminMcpServers', icon: 'M21.75 17.25v-.228a4.5 4.5 0 00-.12-1.03l-2.268-9.64a3.375 3.375 0 00-3.285-2.602H7.923a3.375 3.375 0 00-3.285 2.602l-2.268 9.64a4.5 4.5 0 00-.12 1.03v.228m19.5 0a3 3 0 01-3 3H5.25a3 3 0 01-3-3m19.5 0a3 3 0 00-3-3H5.25a3 3 0 00-3 3', iconViewBox: '0 0 24 24', iconStroke: true },
   // Issue #16825: permission scopes -- a "coming in a later release" panel, not a working
-  // feature yet, unlike the two entries above.
+  // feature yet.
   // Issue #17832: org conversation review -- the server gates and audits; this entry is presentation only.
   { to: '/admin/conversations', labelKey: 'nav.adminConversations', icon: 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z', iconViewBox: '0 0 24 24', iconStroke: true },
   // Issue #20567: propose the decided install cleanups -- the server gates and audits; this entry is presentation only.

@@ -5,7 +5,7 @@
 /**
  * The main app's admin-gated /admin section (#19833).
  *
- * `/admin` is a parent record rendering AdminLayout; the 9 admin routes of this
+ * `/admin` is a parent record rendering AdminLayout; the 8 admin routes of this
  * app are its children with their paths unchanged, so every old URL still
  * resolves to the same component. The parent carries the one section
  * marker the router guard checks, which also covers a session restored
@@ -62,12 +62,6 @@ export const adminChildren: RouteRecordRaw[] = [
     }),
   },
   {
-    path: 'sandbox', // Issue #7773: Sandbox file inspector
-    name: 'admin-sandbox',
-    component: () => import('@/views/AdminSandboxView.vue'),
-    meta: adminMeta('admin.routes.sandbox', { description: 'Browse code-execution sandbox files' }),
-  },
-  {
     path: 'advanced-control', // Issue #12162: takeover approval queue
     name: 'admin-advanced-control',
     component: () => import('@/views/AdvancedControlView.vue'),
@@ -84,28 +78,10 @@ export const adminChildren: RouteRecordRaw[] = [
     }),
   },
   {
-    path: 'system-health', // Issue #10932: CONTENT_REACH probe
-    name: 'admin-system-health',
-    component: () => import('@/views/SystemHealthView.vue'),
-    meta: adminMeta('admin.routes.systemHealth'),
-  },
-  {
     path: 'provider-fallback', // Issue #11996: provider-fallback observability
     name: 'admin-provider-fallback',
     component: () => import('@/views/ProviderFallbackView.vue'),
     meta: adminMeta('admin.routes.providerFallback'),
-  },
-  {
-    path: 'pricing', // Issue #16825: live model-pricing status + override
-    name: 'admin-pricing',
-    component: () => import('@/views/AdminPricingView.vue'),
-    meta: adminMeta('admin.routes.pricing'),
-  },
-  {
-    path: 'mcp-servers', // Issue #16825: external MCP server admin CRUD
-    name: 'admin-mcp-servers',
-    component: () => import('@/views/AdminMcpServersView.vue'),
-    meta: adminMeta('admin.routes.mcpServers'),
   },
   {
     path: 'conversations', // Issue #17832: org-scoped conversation review (server-gated, audited)

@@ -354,17 +354,6 @@
   "f756bf93",
   "fc78e0b2"
  ],
- "autobot-frontend/src/components/file-browser/SandboxFileBrowser.vue": [
-  "0513a32a",
-  "22d061b9",
-  "24b6bc69",
-  "3b578dcb",
-  "54ad4a62",
-  "557e5473",
-  "65a9945d",
-  "81f7258d",
-  "ab154f71"
- ],
  "autobot-frontend/src/components/knowledge/ChromaDBExplorer.vue": [
   "01ae7c3d",
   "07421717",
@@ -563,13 +552,6 @@
  ],
  "autobot-frontend/src/components/workflow/WorkflowTemplateGallery.vue": [
   "03c4b3ae"
- ],
- "autobot-frontend/src/views/AdminMcpServersView.vue": [
-  "dde944a5"
- ],
- "autobot-frontend/src/views/AdminSandboxView.vue": [
-  "75a381eb",
-  "b63aeec7"
  ],
  "autobot-frontend/src/views/AgentActivity.vue": [
   "3e6953cc",

@@ -54,7 +54,6 @@ PINS: dict[str, dict[str, int]] = {
         "components/llc/ExecutorRollupPanel.vue": 1,
         "components/operations/OperationsList.vue": 1,
         "components/visualizations/ServiceMessageTimeline.vue": 1,
-        "views/AdminMcpServersView.vue": 1,
         "views/AdminUsersView.vue": 1,
         "views/AdvancedControlView.vue": 3,
         "views/BrowserAutomationView.vue": 1,

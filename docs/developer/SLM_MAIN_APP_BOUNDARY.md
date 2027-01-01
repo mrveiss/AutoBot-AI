@@ -88,6 +88,20 @@ The Connection section itself stays for everybody: its backend reachability test
 panels stay in the list above although they are hidden, because the guard does not read `v-if`; they leave when they
 move.
 
+## Screens that have moved to the SLM
+
+| Was in the main app | Now in the SLM | Moved by |
+|---|---|---|
+| `/admin/pricing` | Settings > Model Pricing | #17815 |
+| `/admin/sandbox` | Settings > Sandbox | #17815 |
+| `/admin/mcp-servers` | Settings > MCP Servers (external servers and client tokens); built-in bridges stay under Tools > MCP Registry | #17814 |
+| `/admin/system-health` | Monitoring > Backend Health, panel Sources | #12637 |
+
+The old address stays as a guarded route that sends an administrator to the SLM (`router/slmRedirectRoutes.ts`). The
+SLM's non-English locales are generated from the main app's by matching the English text
+(`scripts/lift_locale_translations.py`), so a moved screen's strings stay in the main app's locale files as the source
+for the SLM's (`admin.mcpServers`, `admin.pricing`, `sandboxFileTree`, `admin.systemHealth`). Deleting them there loses the translations.
+
 ## What the guard does not see
 
 - **A panel that mixes both.** `TelemetrySettingsPanel` in the `privacy` section has one call everybody may make. Its

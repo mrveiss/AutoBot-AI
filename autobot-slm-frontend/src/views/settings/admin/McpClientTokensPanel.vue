@@ -4,7 +4,7 @@
 <!-- Author: mrveiss -->
 <!--
   McpClientTokensPanel (#22217): the tokens with which outside MCP clients reach AutoBot's own tools. The full
-  token is shown once, in the dialog that made it, and is gone when that dialog closes.
+  token is shown once, in the dialog that made it, and is gone when that dialog closes. Moved from the main app with its screen (#17814).
 -->
 <template>
   <BaseCard flush :title="t(`${NS}.title`)" :subtitle="t(`${NS}.subtitle`)" data-testid="mcp-client-tokens">
@@ -87,17 +87,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseCheckbox, BaseInput, BaseModal, BaseTable, createDateFormatter } from '@autobot/ui'
-import { useClipboard } from '@/composables/useClipboard'
+import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseCheckbox, BaseInput, BaseModal, BaseTable, createDateFormatter, createLogger, useClipboard } from '@autobot/ui'
 import {
   MCP_TOKEN_SCOPES,
   useMcpClientTokens,
   type CreatedMcpClientToken,
   type McpTokenScope,
 } from '@/composables/useMcpClientTokens'
-import { createLogger } from '@/utils/debugUtils'
 
-const NS = 'admin.mcpServers.tokens'
+const NS = 'settings.mcpServers.tokens'
 const { t } = useI18n()
 const logger = createLogger('McpClientTokensPanel')
 const { tokens, loading, loadFailed, load, create } = useMcpClientTokens()

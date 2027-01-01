@@ -1811,11 +1811,8 @@
     "operations": "العمليات",
     "about": "حول",
     "llcMembers": "الأعضاء",
-    "systemHealth": "صحة النظام",
     "providerFallback": "احتياطي المزود",
     "advancedControl": "التحكم المتقدم",
-    "adminPricing": "تسعير النماذج",
-    "adminMcpServers": "خوادم MCP",
     "adminPermissionScopes": "نطاقات الصلاحيات",
     "llcRoles": "الأدوار",
     "keywords": {
@@ -1825,7 +1822,6 @@
       "analytics": "زوار مقاييس إحصائيات رسوم تقارير",
       "preferences": "إعدادات خيارات لغة سمة",
       "budgetPolicies": "تكلفة إنفاق حدود مال",
-      "systemHealth": "حالة توفر تشخيص مراقبة",
       "vault": "بيانات اعتماد مفاتيح كلمات مرور رموز خزنة"
     },
     "homeAria": "الصفحة الرئيسية لـ AutoBot",

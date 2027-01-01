@@ -54,3 +54,15 @@ describe('/slm/* routes of the main app (#20605)', () => {
     }
   })
 })
+
+describe('the screens that moved to the SLM (#17815, #17814, #12637)', () => {
+  it.each([
+    ['/admin/pricing', '/settings/admin/pricing'],
+    ['/admin/sandbox', '/settings/admin/sandbox'],
+    ['/admin/mcp-servers', '/settings/admin/mcp-servers'],
+    ['/admin/system-health', '/monitoring/admin'],
+  ])('%s leaves for %s, and only for an administrator', (path, slmPath) => {
+    expect(followRedirect(path)).toEqual({ href: `https://slm.example${slmPath}`, fallback: false })
+    expect(routes.find((r: RouteRecordRaw) => r.path === path)?.meta).toMatchObject({ requiresAuth: true, admin: true })
+  })
+})

@@ -827,7 +827,7 @@ export function useAutobotApi() {
 
   async function getMCPServers(): Promise<MCPServer[]> {
     const response = await client.get<{ servers: MCPServer[] }>('/mcp/external_servers')
-    return response.servers
+    return response.servers ?? []
   }
 
   async function getMCPServer(id: string): Promise<MCPServer> {

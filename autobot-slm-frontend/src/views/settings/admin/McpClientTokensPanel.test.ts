@@ -8,21 +8,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import en from '@/i18n/locales/en.json'
+import en from '@/locales/en.json'
+import { backendClient } from '@/testing/mockAutobotBackendClient'
 
-const { get, post, copy, resetCopied } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), copy: vi.fn(), resetCopied: vi.fn() }))
-vi.mock('@/utils/ApiClient', () => ({ default: { get, post } }))
-vi.mock('@/composables/useClipboard', () => ({
+const { copy, resetCopied } = vi.hoisted(() => ({ copy: vi.fn(), resetCopied: vi.fn() }))
+const { get, post } = backendClient
+vi.mock('@/utils/ApiClient', async (importOriginal) =>
+  (await import('@/testing/mockAutobotBackendClient')).withMockedBackendClient(importOriginal),
+)
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   useClipboard: () => ({ copy, copied: false, error: null, resetCopied }),
 }))
-vi.mock('@/utils/debugUtils', () => ({
-  createLogger: () => ({ debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }),
-}))
 
-import McpClientTokensPanel from '../McpClientTokensPanel.vue'
+import McpClientTokensPanel from './McpClientTokensPanel.vue'
 
-const L = en.admin.mcpServers.tokens
-const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
+const L = en.settings.mcpServers.tokens
+const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const TOKEN = {
   token_id: 'id-1', label: 'Editor', scopes: ['kb', 'later'], created_at: 1_766_880_000, last_used: null, masked_secret: 'x',
 }
@@ -58,7 +60,7 @@ describe('McpClientTokensPanel.vue', () => {
 
   it('lists the tokens, also with a scope that this page does not know', async () => {
     await open()
-    expect(get).toHaveBeenCalledWith('/api/mcp/tokens')
+    expect(get).toHaveBeenCalledWith('/mcp/tokens')
     for (const text of ['Editor', 'id-1', L.scope.kb, 'later', '2025', L.never]) expect(wrapper.text()).toContain(text)
   })
 
@@ -101,7 +103,7 @@ describe('McpClientTokensPanel.vue', () => {
     get.mockResolvedValue(listed(TOKEN, { ...TOKEN, token_id: 'id-2', label: 'New one' }))
     await makeOne()
 
-    expect(post).toHaveBeenCalledWith('/api/mcp/tokens', { label: 'New one', scopes: ['kb'] })
+    expect(post).toHaveBeenCalledWith('/mcp/tokens', { label: 'New one', scopes: ['kb'] })
     expect(at('mcp-token-created').get('input').element.value).toBe(MADE.token)
     expect(wrapper.text()).toContain('id-2')
     await at('mcp-token-copy').trigger('click')

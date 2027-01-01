@@ -100,11 +100,8 @@
     "operations": "عملیات",
     "about": "درباره",
     "llcMembers": "اعضا",
-    "systemHealth": "سلامت سیستم",
     "providerFallback": "جایگزینی ارائه‌دهنده",
     "advancedControl": "کنترل پیشرفته",
-    "adminPricing": "قیمت‌گذاری مدل‌ها",
-    "adminMcpServers": "سرورهای MCP",
     "adminPermissionScopes": "دامنه‌های مجوز",
     "llcRoles": "نقش‌ها",
     "keywords": {
@@ -114,7 +111,6 @@
       "analytics": "بازدیدکنندگان معیارها آمار نمودار گزارش",
       "preferences": "تنظیمات گزینه‌ها زبان پوسته",
       "budgetPolicies": "هزینه مخارج محدودیت پول",
-      "systemHealth": "وضعیت دسترس‌پذیری عیب‌یابی پایش",
       "vault": "اعتبارنامه کلید رمز عبور توکن گاوصندوق"
     },
     "homeAria": "صفحه اصلی AutoBot",

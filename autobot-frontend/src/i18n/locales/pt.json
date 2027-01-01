@@ -3732,11 +3732,8 @@
     "operations": "Operações",
     "about": "Sobre",
     "llcMembers": "Membros",
-    "systemHealth": "Saúde do sistema",
     "providerFallback": "Fallback de provedor",
     "advancedControl": "Controle avançado",
-    "adminPricing": "Preços de modelos",
-    "adminMcpServers": "Servidores MCP",
     "adminPermissionScopes": "Escopos de permissão",
     "llcRoles": "Funções",
     "keywords": {
@@ -3746,7 +3743,6 @@
       "analytics": "visitantes métricas estatísticas gráficos relatórios",
       "preferences": "configurações opções idioma tema",
       "budgetPolicies": "custo gastos limites dinheiro",
-      "systemHealth": "status disponibilidade diagnóstico monitoramento",
       "vault": "credenciais chaves senhas tokens cofre"
     },
     "homeAria": "Início do AutoBot",

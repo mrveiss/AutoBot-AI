@@ -33,6 +33,12 @@ export const SLM_REDIRECTS: ReadonlyArray<{ path: string; slmPath: string; deep:
   // #20605: remote desktop and the theme manager are SLM screens; old bookmarks follow them.
   { path: '/slm/tools/novnc', slmPath: '/tools/novnc', deep: false },
   { path: '/slm/themes', slmPath: '/settings/admin/themes', deep: false },
+  // #17815, #17814: model pricing, the sandbox inspector and the external MCP servers are SLM screens.
+  { path: '/admin/pricing', slmPath: '/settings/admin/pricing', deep: false },
+  { path: '/admin/sandbox', slmPath: '/settings/admin/sandbox', deep: false },
+  { path: '/admin/mcp-servers', slmPath: '/settings/admin/mcp-servers', deep: false },
+  // #12637: content source reachability is a panel of the SLM's backend health screen.
+  { path: '/admin/system-health', slmPath: '/monitoring/admin', deep: false },
 ]
 
 /** Leave the SPA for the SLM; the global guard has already confirmed an admin. */

@@ -169,6 +169,9 @@ export {
   TOAST_INJECT_KEY,
 } from './src/composables/useToast'
 export type { ToastType, Toast, UseToastReturn } from './src/composables/useToast'
+// Copy to clipboard, with the execCommand fallback (#17815: shared by both apps).
+export { useClipboard, useClipboardWithMessage, useClipboardElement } from './src/composables/useClipboard'
+export type { ClipboardOptions, UseClipboardReturn } from './src/composables/useClipboard'
 
 // Shared Prometheus/monitoring metric shapes (#14907) — the eight type names
 // both apps' metrics composables declared identically-named (#14907). Domain

@@ -4,28 +4,38 @@
 // Author: mrveiss
 
 import { ref } from 'vue'
-import { useApiClient } from '@/plugins/api'
-import { createLogger } from '@/utils/debugUtils'
-import { extractApiErrorMessage } from '@/utils/errorExtract'
-import { getApiBase } from '@/config/ssot-config'
-import { useLoadingState } from '@/composables/useLoadingState'
+import { createLogger } from '@autobot/ui'
+import { autobotApiErrorMessage, createAutobotBackendClient } from '@/composables/useAutobotApi'
 import i18n from '@/i18n'
 
 const logger = createLogger('useFileSandbox')
 
-export interface SandboxFileInfo {
-  name: string
-  path: string
-  size: number
-  modified: string
-  is_dir: boolean
-}
-
+/** One node of GET /sandbox/files/tree (`build_directory_tree`, api/files.py). */
 export interface SandboxTreeNode {
   name: string
   path: string
-  is_dir: boolean
+  type: 'file' | 'directory'
+  size?: number
+  extension?: string | null
   children?: SandboxTreeNode[]
+}
+
+/** `file_info` of GET /sandbox/files/view/{path} (api/schemas_system.py FileInfo). */
+export interface SandboxFileInfo {
+  name: string
+  path: string
+  is_directory: boolean
+  size: number | null
+  mime_type: string | null
+  last_modified: string
+  permissions: string
+  extension: string | null
+}
+
+export interface SandboxFileView {
+  file_info: SandboxFileInfo
+  content: string | null
+  is_text: boolean
 }
 
 export interface SandboxStats {
@@ -41,28 +51,42 @@ export interface SandboxStats {
 export interface SandboxPreview {
   type: string
   url: string
-  content?: string
-  mime_type?: string
+  content: string | null
+  mime_type: string | null
   size: number
   name: string
 }
 
+const API = '/sandbox/files'
+
 export function useFileSandbox() {
-  const api = useApiClient()
+  const api = createAutobotBackendClient()
 
-  const tree = ref<SandboxTreeNode[]>([])
+  // null until a read has succeeded, so "not read" is never shown as an empty sandbox.
+  const tree = ref<SandboxTreeNode[] | null>(null)
   const stats = ref<SandboxStats | null>(null)
-  const { isLoading: loading, wrap } = useLoadingState()
+  const loading = ref(false)
   const error = ref<string | null>(null)
+  let running = 0
 
-  const API = `${getApiBase()}/sandbox/files`
+  /** `loading` stays true until the last of the calls in flight ends. */
+  async function wrap<T>(work: () => Promise<T>): Promise<T> {
+    running += 1
+    loading.value = true
+    try {
+      return await work()
+    } finally {
+      running -= 1
+      loading.value = running > 0
+    }
+  }
 
-  const viewFile = async (path: string): Promise<SandboxFileInfo | null> => {
+  const viewFile = async (path: string): Promise<SandboxFileView | null> => {
     error.value = null
     try {
-      return await api.get<SandboxFileInfo>(`${API}/view/${encodeURIComponent(path)}`)
+      return (await api.get(`${API}/view/${encodeURIComponent(path)}`)) as SandboxFileView
     } catch (err: unknown) {
-      error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.viewFile'))
+      error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.viewFile'))
       logger.error('View file error:', err)
       return null
     }
@@ -71,9 +95,9 @@ export function useFileSandbox() {
   const previewFile = async (path: string): Promise<SandboxPreview | null> => {
     error.value = null
     try {
-      return await api.get<SandboxPreview>(`${API}/preview?path=${encodeURIComponent(path)}`)
+      return (await api.get(`${API}/preview?path=${encodeURIComponent(path)}`)) as SandboxPreview
     } catch (err: unknown) {
-      error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.previewFile'))
+      error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.previewFile'))
       logger.error('Preview file error:', err)
       return null
     }
@@ -84,10 +108,10 @@ export function useFileSandbox() {
     await wrap(async () => {
       try {
         const url = path ? `${API}/tree?path=${encodeURIComponent(path)}` : `${API}/tree`
-        const data = await api.get<SandboxTreeNode[]>(url)
-        tree.value = data ?? []
+        const data: { tree?: SandboxTreeNode[] } = await api.get(url)
+        tree.value = data.tree ?? []
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.loadTree'))
+        error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.loadTree'))
         logger.error('Get tree error:', err)
       }
     })
@@ -97,10 +121,10 @@ export function useFileSandbox() {
     error.value = null
     await wrap(async () => {
       try {
-        const data = await api.get<SandboxStats>(`${API}/stats`)
-        stats.value = data ?? null
+        const data: SandboxStats = await api.get(`${API}/stats`)
+        stats.value = data
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.loadStats'))
+        error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.loadStats'))
         logger.error('Get stats error:', err)
       }
     })
@@ -113,11 +137,11 @@ export function useFileSandbox() {
         const formData = new FormData()
         formData.append('path', path)
         formData.append('new_name', newName)
-        await api.post<void>(`${API}/rename`, formData)
+        await api.post(`${API}/rename`, formData)
         await getTree()
         return true
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.rename'))
+        error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.rename'))
         logger.error('Rename error:', err)
         return false
       }
@@ -128,11 +152,11 @@ export function useFileSandbox() {
     error.value = null
     return wrap(async () => {
       try {
-        await api.delete<void>(`${API}/delete?path=${encodeURIComponent(path)}`)
+        await api.delete(`${API}/delete?path=${encodeURIComponent(path)}`)
         await getTree()
         return true
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.delete'))
+        error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.delete'))
         logger.error('Delete error:', err)
         return false
       }
@@ -146,11 +170,11 @@ export function useFileSandbox() {
         const formData = new FormData()
         formData.append('path', path)
         formData.append('name', name)
-        await api.post<void>(`${API}/create_directory`, formData)
+        await api.post(`${API}/create_directory`, formData)
         await getTree()
         return true
       } catch (err: unknown) {
-        error.value = extractApiErrorMessage(err, i18n.global.t('sandboxFileTree.errors.createDirectory'))
+        error.value = autobotApiErrorMessage(err, i18n.global.t('settings.sandboxFiles.errors.createDirectory'))
         logger.error('Create directory error:', err)
         return false
       }

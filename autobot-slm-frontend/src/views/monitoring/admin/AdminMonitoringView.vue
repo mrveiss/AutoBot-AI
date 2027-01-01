@@ -19,6 +19,7 @@ import { useI18n } from 'vue-i18n'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useAutobotApi, type SystemHealthReport } from '@/composables/useAutobotApi'
 import { formatFleetDateTime } from '@/composables/useTimezone'
+import ContentSourcesPanel from './ContentSourcesPanel.vue'
 
 const api = useAutobotApi()
 const { t } = useI18n()
@@ -340,6 +341,8 @@ onMounted(() => restartRefresh())
         </div>
       </div>
     </div>
+
+    <ContentSourcesPanel class="mb-6" />
 
     <!-- Main Content Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">

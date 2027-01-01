@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import AdminMonitoringView from './AdminMonitoringView.vue'
+import ContentSourcesPanel from './ContentSourcesPanel.vue'
 import en from '@/locales/en.json'
 
 const api = vi.hoisted(() => ({
@@ -31,7 +32,7 @@ const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', mess
 let wrapper: VueWrapper | null = null
 
 async function mountView(): Promise<VueWrapper> {
-  wrapper = mount(AdminMonitoringView, { global: { plugins: [i18n] } })
+  wrapper = mount(AdminMonitoringView, { global: { plugins: [i18n], stubs: { ContentSourcesPanel: true } } })
   await flushPromises()
   return wrapper
 }
@@ -58,6 +59,12 @@ describe('AdminMonitoringView health vocabulary (#16245)', () => {
   afterEach(() => {
     wrapper?.unmount()
     wrapper = null
+  })
+
+  it('carries the content source panel (#12637)', async () => {
+    await mountView()
+
+    expect(wrapper!.findComponent(ContentSourcesPanel).exists()).toBe(true)
   })
 
   it('colours an ok backend green', async () => {

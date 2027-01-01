@@ -4525,11 +4525,8 @@
     "operations": "Operaciones",
     "about": "Acerca de",
     "llcMembers": "Miembros",
-    "systemHealth": "Salud del sistema",
     "providerFallback": "Respaldo de proveedor",
     "advancedControl": "Control avanzado",
-    "adminPricing": "Precios de modelos",
-    "adminMcpServers": "Servidores MCP",
     "adminPermissionScopes": "Ámbitos de permisos",
     "keywords": {
       "knowledge": "documentos archivos biblioteca transcripción notas",
@@ -4538,7 +4535,6 @@
       "analytics": "visitantes métricas estadísticas gráficos informes",
       "preferences": "ajustes opciones idioma tema",
       "budgetPolicies": "costo gasto límites dinero",
-      "systemHealth": "estado disponibilidad diagnóstico monitoreo",
       "vault": "credenciales claves contraseñas tokens bóveda"
     },
     "homeAria": "Inicio de AutoBot",

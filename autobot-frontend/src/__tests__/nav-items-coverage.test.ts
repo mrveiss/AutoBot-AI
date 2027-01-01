@@ -29,7 +29,7 @@
  * an LLC sub-tab, a dev-only page). For `/admin/*` routes specifically it is
  * supposed to mean "listed in `adminMenuItems` instead of the main nav" —
  * every sibling admin route already follows that pattern — but nothing
- * checked it, so `/admin/pricing` and `/admin/mcp-servers` (#16825) shipped
+ * checked it, so the pricing and MCP server pages (#16825, in the SLM since #17815) shipped
  * with the flag and no matching entry, reachable only by typing the URL.
  * The second describe block below is that missing check, scoped to
  * `/admin/*` rather than every hideInNav route, since the wider set has
@@ -39,6 +39,7 @@
 import { describe, it, expect } from 'vitest'
 import type { RouteRecordRaw } from 'vue-router'
 import { routes } from '@/router'
+import { SLM_REDIRECTS } from '@/router/slmRedirectRoutes'
 import { navItems, navIconItems, profileMenuItems, adminMenuItems, filterByFeatureFlag } from '@/config/navItems'
 
 /**
@@ -253,8 +254,11 @@ describe('adminMenuItems coverage (#16933)', () => {
         ? r.children.map((c) => ({ ...c, path: `/admin/${c.path}` }) as RouteRecordRaw)
         : [r],
     )
+    // A record that only sends an old address to the SLM is not a screen of this app, so no menu lists it.
+    const leavesForSlm = new Set(SLM_REDIRECTS.map((r) => r.path))
     return flat.filter(
       (r) =>
+        !leavesForSlm.has(r.path) &&
         !isRedirectOrCatchAll(r) &&
         typeof r.path === 'string' &&
         r.path.startsWith('/admin/') &&
@@ -295,17 +299,17 @@ describe('adminMenuItems coverage (#16933)', () => {
     // must be present, so a change that broke discovery of /admin/* routes
     // entirely (not just missed one entry) would also be caught here.
     const hidden = hiddenAdminRoutes().map((r) => r.path)
-    expect(hidden).toEqual(expect.arrayContaining(['/admin/sandbox', '/admin/pricing', '/admin/mcp-servers']))
+    expect(hidden).toEqual(expect.arrayContaining(['/admin/advanced-control', '/admin/budget-policies', '/admin/cleanup-proposals']))
 
     // The actual mutation proof: drop a real adminMenuItems entry and confirm
     // the coverage check above would have caught it -- reusing the same
     // matching logic the real test uses, not a hand-rolled re-implementation
     // that could drift from it.
-    const withoutPricing = adminMenuItems.filter((n) => n.to !== '/admin/pricing')
-    const adminPathsWithoutPricing = new Set(withoutPricing.map((n) => n.to))
-    const missingWithoutPricing = hidden.filter(
-      (p) => !(p in INTENTIONALLY_HIDDEN) && !adminPathsWithoutPricing.has(p),
+    const withoutBudgets = adminMenuItems.filter((n) => n.to !== '/admin/budget-policies')
+    const adminPathsWithoutBudgets = new Set(withoutBudgets.map((n) => n.to))
+    const missingWithoutBudgets = hidden.filter(
+      (p) => !(p in INTENTIONALLY_HIDDEN) && !adminPathsWithoutBudgets.has(p),
     )
-    expect(missingWithoutPricing).toEqual(['/admin/pricing'])
+    expect(missingWithoutBudgets).toEqual(['/admin/budget-policies'])
   })
 })

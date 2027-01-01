@@ -29,10 +29,7 @@ RECORDED = {
     "views/SettingsView.vue#components/settings/FeatureFlagsSettingsPanel.vue": _MIXED,
     "views/SettingsView.vue#components/settings/SharedTokenRevoke.vue": _MIXED,
     "views/SettingsView.vue#components/settings/TelegramSettingsPanel.vue": _MIXED,
-    "views/AdminMcpServersView.vue": _MOVE,
     "views/AdminPermissionScopesView.vue": _MOVE,
-    "views/AdminPricingView.vue": _MOVE,
-    "views/AdminSandboxView.vue": _MOVE,
     "views/AdminUsersView.vue": _MOVE,
     # Found by the same rule, not named in #17811.
     "components/knowledge/ChromaDBExplorer.vue": _ADMIN_ROUTE,
@@ -43,7 +40,6 @@ RECORDED = {
     "views/BudgetPolicies.vue": _ADMIN_ROUTE,
     "views/DevSpeedupView.vue": _ADMIN_ROUTE,
     "views/ProviderFallbackView.vue": _ADMIN_ROUTE,
-    "views/SystemHealthView.vue": _ADMIN_ROUTE,
     "views/secrets/AuditLogView.vue": _ADMIN_ROUTE,
     "views/secrets/LlmApiKeysView.vue": _ADMIN_ROUTE,
     "components/analytics/CodeGenerationDashboard.vue": _ADMIN_ROUTE,

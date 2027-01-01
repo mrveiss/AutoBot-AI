@@ -3725,11 +3725,8 @@
     "operations": "Operacje",
     "about": "O nas",
     "llcMembers": "Czlonkowie",
-    "systemHealth": "Kondycja systemu",
     "providerFallback": "Przełączanie dostawcy",
     "advancedControl": "Sterowanie zaawansowane",
-    "adminPricing": "Ceny modeli",
-    "adminMcpServers": "Serwery MCP",
     "adminPermissionScopes": "Zakresy uprawnień",
     "llcRoles": "Role",
     "keywords": {
@@ -3739,7 +3736,6 @@
       "analytics": "odwiedzający metryki statystyki wykresy raporty",
       "preferences": "ustawienia opcje język motyw",
       "budgetPolicies": "koszt wydatki limity pieniądze",
-      "systemHealth": "stan dostępność diagnostyka monitorowanie",
       "vault": "dane logowania klucze hasła tokeny sejf"
     },
     "homeAria": "Strona główna AutoBot",

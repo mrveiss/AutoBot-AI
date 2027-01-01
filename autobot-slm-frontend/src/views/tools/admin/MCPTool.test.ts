@@ -1,7 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, RouterLinkStub } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import MCPTool from './MCPTool.vue'
 import en from '@/locales/en.json'
@@ -116,6 +116,20 @@ describe('MCPTool bridge controls', () => {
     await flushPromises()
     expect(api.reloadMCPBridge).toHaveBeenCalledWith('alpha')
     expect(wrapper.text()).toContain('alpha was updated, but the bridge list could not be refreshed')
+    wrapper.unmount()
+  })
+})
+
+describe('MCPTool and the external servers (#17814)', () => {
+  it('links to the settings screen that manages external MCP servers', () => {
+    api.getMCPBridges.mockResolvedValue([])
+    api.getMCPTools.mockResolvedValue([])
+    api.getMCPHealth.mockResolvedValue({ status: 'healthy', checks: [], timestamp: '' })
+    api.getMCPStats.mockResolvedValue({ total_tools: 0, total_bridges: 0, healthy_bridges: 0 })
+    const wrapper = mount(MCPTool, { global: { plugins: [i18n], stubs: { RouterLink: RouterLinkStub } } })
+    const link = wrapper.findComponent(RouterLinkStub)
+    expect(link.props('to')).toBe('/settings/admin/mcp-servers')
+    expect(link.text()).toBe(en.tools.admin.mCPTool.externalServersLink)
     wrapper.unmount()
   })
 })

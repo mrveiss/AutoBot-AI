@@ -100,11 +100,8 @@
     "operations": "آپریشنز",
     "about": "کے بارے میں",
     "llcMembers": "اراکین",
-    "systemHealth": "سسٹم کی صحت",
     "providerFallback": "فراہم کنندہ فال بیک",
     "advancedControl": "ایڈوانسڈ کنٹرول",
-    "adminPricing": "ماڈل قیمت",
-    "adminMcpServers": "MCP سرورز",
     "adminPermissionScopes": "اجازت کے دائرے",
     "llcRoles": "کردار",
     "keywords": {
@@ -114,7 +111,6 @@
       "analytics": "وزیٹرز میٹرکس اعداد و شمار چارٹس رپورٹس",
       "preferences": "ترتیبات اختیارات زبان تھیم",
       "budgetPolicies": "لاگت اخراجات حدود رقم",
-      "systemHealth": "حالت دستیابی تشخیص نگرانی",
       "vault": "اسناد کلیدیں پاس ورڈز ٹوکن والٹ"
     },
     "homeAria": "AutoBot کا ہوم",

@@ -31,26 +31,18 @@ vi.mock('@/utils/debugUtils', () => ({
 
 const OLD_ADMIN_PATHS: Record<string, string> = {
   '/admin/users': 'admin-users',
-  '/admin/sandbox': 'admin-sandbox',
   '/admin/advanced-control': 'admin-advanced-control',
   '/admin/budget-policies': 'budget-policies',
-  '/admin/system-health': 'admin-system-health',
   '/admin/provider-fallback': 'admin-provider-fallback',
-  '/admin/pricing': 'admin-pricing',
-  '/admin/mcp-servers': 'admin-mcp-servers',
   '/admin/permission-scopes': 'admin-permission-scopes',
   '/admin/conversations': 'admin-conversations',
 }
 
 const OLD_COMPONENT_FILES: Record<string, string> = {
   'admin-users': 'AdminUsersView.vue',
-  'admin-sandbox': 'AdminSandboxView.vue',
   'admin-advanced-control': 'AdvancedControlView.vue',
   'budget-policies': 'BudgetPolicies.vue',
-  'admin-system-health': 'SystemHealthView.vue',
   'admin-provider-fallback': 'ProviderFallbackView.vue',
-  'admin-pricing': 'AdminPricingView.vue',
-  'admin-mcp-servers': 'AdminMcpServersView.vue',
   'admin-permission-scopes': 'AdminPermissionScopesView.vue',
   'admin-conversations': 'AdminConversationsView.vue',
 }
@@ -164,7 +156,7 @@ describe('admin route titles are i18n keys (#20567)', () => {
     appI18n.global.locale.value = 'en'
     const lookup = (key: string) =>
       key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], en)
-    expect(titled.length).toBeGreaterThanOrEqual(11)
+    expect(titled.length).toBeGreaterThanOrEqual(8)
     for (const route of titled) {
       const key = (route.meta as { titleKey?: string }).titleKey ?? 'admin.routes.section'
       expect(typeof lookup(key), `${String(route.name)} -> ${key}`).toBe('string')

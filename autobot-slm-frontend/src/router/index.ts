@@ -291,6 +291,27 @@ const router = createRouter({
           meta: { title: 'Config Defaults', parent: 'settings', admin: true }
         },
         {
+          // #17814: external MCP servers, moved from the main app
+          path: 'admin/mcp-servers',
+          name: 'settings-admin-mcp-servers',
+          component: () => import('@/views/settings/admin/McpServersSettings.vue'),
+          meta: { title: 'MCP Servers', parent: 'settings', admin: true }
+        },
+        {
+          // #17815: model price table, moved from the main app
+          path: 'admin/pricing',
+          name: 'settings-admin-pricing',
+          component: () => import('@/views/settings/admin/PricingSettings.vue'),
+          meta: { title: 'Model Pricing', parent: 'settings', admin: true }
+        },
+        {
+          // #17815: sandbox file inspector, moved from the main app
+          path: 'admin/sandbox',
+          name: 'settings-admin-sandbox',
+          component: () => import('@/views/settings/admin/SandboxFilesSettings.vue'),
+          meta: { title: 'Sandbox', parent: 'settings', admin: true }
+        },
+        {
           // Issue #2371: LLM configuration moved from main frontend to SLM admin
           path: 'admin/llm',
           name: 'settings-admin-llm',
