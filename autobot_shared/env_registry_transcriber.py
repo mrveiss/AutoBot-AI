@@ -367,6 +367,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_WHISPER_TURNS_BEFORE_PIECE",
+        type=int,
+        default=3,
+        description=(
+            "Most other calls (live voice turns) that go before a waiting piece of a longer recording; then the "
+            "piece gets the speech engine (#24558)."
+        ),
+        component="voice",
+        range=(1, 1000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_WHISPER_BUDGET_BASE_SECONDS",
         type=float,
         default=600.0,

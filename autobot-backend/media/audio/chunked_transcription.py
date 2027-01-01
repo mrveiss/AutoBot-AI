@@ -8,6 +8,8 @@ One inference over an hour of audio holds the shared Whisper lock (live voice wa
 in proportion to the length, and lets one click vouch for an hour of silence. So the decoded WAV is cut at
 quiet points into bounded pieces; each is checked against the silence floor, transcribed and filtered on its own,
 and the lock is released in between. Stretches that yield no text are reported, never dropped silently.
+
+Any audio longer than one piece takes the same cut, whoever asks (#24558): see :func:`by_the_piece`.
 """
 
 import asyncio
@@ -23,9 +25,9 @@ import numpy as np
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from media.audio import model_idle, pipeline
+from media.audio import engine_turns, model_idle, pipeline
 from media.audio.model_load import in_speech_thread, load_model_for_recording
-from media.audio.recording_energy import AudioEnergy, measure_wav_levels
+from media.audio.recording_energy import AudioEnergy, measure_sample_levels, measure_wav_levels
 from media.audio.speech_input import read_wav
 from media.audio.wav_reader import open_wav
 from media.audio.wav_slices import turn_slice
@@ -71,6 +73,12 @@ def _clock(seconds: float) -> str:
 def piece_seconds() -> float:
     """The longest piece really used: the piece length, never over what may be decoded whole (#24185)."""
     return min(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS")), float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS")))
+
+
+def longest_call_seconds() -> float:
+    """The most audio one call holds the engine for: a piece, and the short tail :func:`plan_pieces` may join."""
+    piece = piece_seconds()
+    return min(piece + min(_MIN_TAIL_SECONDS, piece / 2), float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS")))
 
 
 def _windows(seconds: float, window_seconds: float) -> int:
@@ -144,7 +152,7 @@ def _run_piece(
             raise _Abandoned
         started()
 
-    with turn_slice(wav_path, *span) as (path, rms):
+    with turn_slice(wav_path, *span) as (path, rms), engine_turns.as_piece():
         heard = pipeline.transcribe_path(pipe, path, language=language, timestamps=True, before=holding)
         return heard.text, rms
 
@@ -233,14 +241,37 @@ def in_pieces(wav_path: str, hear: Callable[[Any], Any]) -> Any:
 
     The answer is what *hear* returns, with the texts joined and the chunk times on the recording's clock.
     """
-    energy = measure_wav_levels(wav_path)
+
+    def piece(start: float, end: float) -> Any:
+        with turn_slice(wav_path, start, end) as (path, _rms):
+            return hear(read_wav(path))
+
+    return _joined(measure_wav_levels(wav_path), piece)
+
+
+def by_the_piece(inputs: Any, hear: Callable[[Any], Any]) -> Any:
+    """*hear* of a model's *inputs*: whole, or piece by piece when their samples are more than one call takes."""
+    if not isinstance(inputs, dict):
+        return hear(inputs)
+    samples, rate = inputs["raw"], inputs["sampling_rate"]
+    if len(samples) <= longest_call_seconds() * rate:
+        return hear(inputs)
+
+    def piece(start: float, end: float) -> Any:
+        return hear({"raw": samples[round(start * rate) : round(end * rate)], "sampling_rate": rate})
+
+    return _joined(measure_sample_levels(samples, rate), piece)
+
+
+def _joined(energy: AudioEnergy, hear_stretch: Callable[[float, float], Any]) -> Any:
+    """One transcription of the pieces of *energy* that hold speech, with the times on the recording's clock."""
     texts, chunks, language = [], [], "unknown"
     for first, last in plan_pieces(energy):
         if not holds_speech(energy.levels[first:last]):
             continue
         start, end = first * energy.window_seconds, last * energy.window_seconds
-        with turn_slice(wav_path, start, end) as (path, _rms):
-            heard = hear(read_wav(path))
+        with engine_turns.as_piece():
+            heard = hear_stretch(start, end)
         texts.append(heard.text)
         chunks.extend(_shifted(chunk, start, end) for chunk in heard.chunks)
         language = heard.language if language == "unknown" else language

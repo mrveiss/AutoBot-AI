@@ -17,6 +17,7 @@ from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from media.audio.chunked_transcription import long_recording_spans
 from media.audio.decode import decode_audio_bytes
+from media.audio.engine_turns import as_piece
 from media.audio.pipeline import (
     TranscriptionEngineHung,
     WhisperTranscription,
@@ -157,7 +158,7 @@ class WhisperProvider(SpeechProvider):
         """A long recording, one piece in memory at a time, on the recording's clock (#23731)."""
         segments: List[TranscriptSegment] = []
         for start, end in spans:
-            with turn_slice(audio_path, start, end) as (path, rms):
+            with turn_slice(audio_path, start, end) as (path, rms), as_piece():
                 if rms >= SILENCE_RMS_THRESHOLD:
                     segments.extend(_on_clock(self._segments_of(pipe, path, language), start, end))
         return segments

@@ -83,6 +83,18 @@ def measure_wav_levels(wav_path: str) -> AudioEnergy:
     return AudioEnergy(levels=np.concatenate(levels), window_seconds=window / rate, seconds=seconds)
 
 
+def measure_sample_levels(samples: np.ndarray, rate: int) -> AudioEnergy:
+    """:func:`measure_wav_levels` for mono samples already in memory."""
+    from voice_processing.hallucination_filter import PEAK_WINDOW_MS, window_rms
+
+    window = max(1, int(rate * PEAK_WINDOW_MS / 1000))
+    block = window * _WINDOWS_PER_BLOCK
+    levels = [np.zeros(0)]
+    for first in range(0, len(samples), block):
+        levels.append(window_rms(samples[first : first + block], rate, PEAK_WINDOW_MS))
+    return AudioEnergy(levels=np.concatenate(levels), window_seconds=window / rate, seconds=len(samples) / rate)
+
+
 async def decode_and_measure(path: str, work_dir: str) -> tuple[str, AudioEnergy]:
     """Decode *path* into a 16 kHz mono WAV inside *work_dir*; returns that path and its levels.
 

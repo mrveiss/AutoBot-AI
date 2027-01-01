@@ -29,7 +29,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
-from media.audio import cpu_fallback, model_idle, model_load, model_use
+from media.audio import cpu_fallback, engine_turns, model_idle, model_load, model_use
 from media.audio.container import identify_bytes
 from media.audio.decode import UNDECODABLE_MESSAGE, NotPcmWavError, UndecodableAudioError, decode_audio_bytes
 from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  (re-exported)
@@ -104,15 +104,15 @@ def inference_budget_seconds(audio_seconds: float | None) -> float:
 def _inference(audio_seconds: float | None = None) -> Iterator[None]:
     """Hold the engine for one call. Waits as long as the holder is within its budget, however long the audio."""
     global _holder_deadline  # noqa: PLW0603
-    while not _whisper_inference_lock.acquire(timeout=_POLL_SECONDS):
-        if _inference_overdue():  # a stalled load of some model does not hold the engine
-            raise TranscriptionEngineHung()
+    # a stalled load of some model does not hold the engine; who goes first: engine_turns (#24558)
+    if not engine_turns.take(_whisper_inference_lock, _POLL_SECONDS, _inference_overdue):
+        raise TranscriptionEngineHung()
     try:
         _holder_deadline = time.monotonic() + inference_budget_seconds(audio_seconds)
         yield
     finally:
         _holder_deadline = None
-        _whisper_inference_lock.release()
+        engine_turns.give_back(_whisper_inference_lock)
 
 
 async def _ended(work: asyncio.Future, needed: set) -> None:
@@ -335,30 +335,34 @@ def _attempt_load() -> None:
 SHORT_FORM_SECONDS = 30.0
 
 
-def _call_pipe(
-    pipe: Any,
-    inputs: Any,
-    *,
-    timestamps: bool | str,
-    generate_kwargs: dict | None,
-    before: Callable[[], None] | None = None,
-) -> WhisperTranscription:
-    """One pipeline call; *timestamps* selects ``return_timestamps`` (True for long-form).
-
-    ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
-    explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
-    *before* runs with the engine held, ahead of the call; what it raises stops it.
-    """
+def _hear(pipe: Any, part: Any, timestamps: bool | str, generate_kwargs: dict, before: Callable | None) -> Any:
+    """One call of the model over *part*, with the engine held."""
 
     def call(model_pipe: Any) -> Any:
         if before:
             before()
-        given = dict(inputs) if isinstance(inputs, dict) else inputs  # the pipeline empties the dict it is handed
-        return model_pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
+        given = dict(part) if isinstance(part, dict) else part  # the pipeline empties the dict it is handed
+        return model_pipe(given, return_timestamps=timestamps, generate_kwargs=generate_kwargs)
 
-    seconds = len(inputs["raw"]) / inputs["sampling_rate"] if isinstance(inputs, dict) else None  # for its budget
-    with model_use.transcribing(pipe):  # its files are not removed under a transcription (#24022)
-        return _as_transcription(_on_engine(pipe, seconds, call))
+    seconds = len(part["raw"]) / part["sampling_rate"] if isinstance(part, dict) else None  # for its budget
+    return _as_transcription(_on_engine(pipe, seconds, call))
+
+
+def _call_pipe(
+    pipe: Any, inputs: Any, *, timestamps: bool | str, generate_kwargs: dict | None, before: Callable | None = None
+) -> WhisperTranscription:
+    """*inputs* through the model; *timestamps* selects ``return_timestamps`` (True for long-form).
+
+    ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
+    explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
+    *before* runs with the engine held, ahead of each call; what it raises stops it. Samples longer than one
+    piece are heard piece by piece, with the engine free in between (#24558).
+    """
+    from media.audio.chunked_transcription import by_the_piece  # it imports this module
+
+    # neither removed (#24022) nor released (#20097) under a transcription, between its pieces too
+    with model_use.transcribing(pipe), model_idle.in_use(pipe):
+        return by_the_piece(inputs, lambda part: _hear(pipe, part, timestamps, generate_kwargs or {}, before))
 
 
 def transcribe_path(

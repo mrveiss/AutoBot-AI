@@ -57,8 +57,8 @@ register_env_var(
         type=float,
         default=30.0,
         description=(
-            "Longest piece of a recording transcribed in one inference; the speech model is "
-            "free for other callers between pieces (media/audio/chunked_transcription.py, #23678)."
+            "Longest piece of a recording transcribed in one inference, for an upload or an import alike; the "
+            "speech model is free for other callers between pieces (media/audio/chunked_transcription.py, #23678)."
         ),
         component="voice",
     )

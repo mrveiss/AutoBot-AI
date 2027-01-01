@@ -25,6 +25,12 @@ from voice_processing.providers.whisper_provider import WhisperProvider
 LONG_FORM_ERROR = "You have passed more than 3000 mel input features (> 30 seconds) ..."
 
 
+@pytest.fixture(autouse=True)
+def _one_call(monkeypatch):
+    """These are about the form of one call, so a piece may hold the long audio; the cut is #24558's own test."""
+    monkeypatch.setenv("AUTOBOT_KB_AUDIO_CHUNK_SECONDS", "60")
+
+
 class LongFormEnforcingPipe:
     """Raises the same ValueError transformers does for > 30 s without timestamps."""
 
