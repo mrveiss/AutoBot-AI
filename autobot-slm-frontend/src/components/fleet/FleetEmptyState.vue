@@ -21,7 +21,7 @@ const fleetStore = useFleetStore()
     {{ $t('fleetOverview.loadFailed', { message: fleetStore.nodesError }) }}
   </div>
   <div v-else class="card p-12">
-    <EmptyState>
+    <EmptyState :heading-level="3">
       <template #icon><Icon name="server" size="3xl" /></template>
       <template #title>{{ $t('fleetOverview.noNodesRegistered') }}</template>
       <template #description>{{ $t('fleetOverview.addANodeTo') }}</template>

@@ -177,6 +177,8 @@ attribute, and the primitive's stylesheet targets it (`[data-slot="card-body"] {
 
 Class names (`aui-*`) stay on the elements as a compatibility alias and for state modifiers (`aui-table__row--selected`, `aui-btn--primary`, ...). The kit stylesheet targets `data-slot`; modifiers remain classes because they are state, not parts.
 
+`EmptyState` draws its title as a `<p>`. Pass `heading-level` (2-6) where the title is a heading of the page.
+
 ## Token contract
 
 See [`src/tokens/contract.css`](./src/tokens/contract.css) for the authoritative list.

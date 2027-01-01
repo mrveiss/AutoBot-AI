@@ -78,7 +78,7 @@ function goToCodeSync(): void {
       <div class="flex items-center justify-between gap-4">
         <div class="flex items-center gap-3">
           <!-- Warning icon -->
-          <div class="shrink-0" aria-hidden="true">
+          <div class="flex shrink-0" aria-hidden="true">
             <Icon name="exclamation-triangle" class="text-autobot-warning" />
           </div>
           <!-- Message -->

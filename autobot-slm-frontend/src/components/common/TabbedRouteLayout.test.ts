@@ -13,11 +13,14 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (k: string) => k }) }))
-vi.mock('@autobot/ui', () => ({ PollingPausedAlert: { template: '<div class="alert" />' } }))
+vi.mock('@autobot/ui', () => ({
+  Icon: { props: ['name'], template: '<svg :data-icon="name" />' },
+  PollingPausedAlert: { template: '<div class="alert" />' },
+}))
 
 const tabs = [
-  { id: 'a', label: 'A', path: '/x/a', icon: 'M0 0' },
-  { id: 'b', label: 'B', path: '/x/b', icon: 'M0 0' },
+  { id: 'a', label: 'A', path: '/x/a', icon: 'bolt' as const },
+  { id: 'b', label: 'B', path: '/x/b', icon: 'bell' as const },
 ]
 
 function build() {
@@ -35,6 +38,7 @@ describe('TabbedRouteLayout', () => {
     expect(btns.map(b => b.attributes('aria-selected'))).toEqual(['false', 'true'])
     expect(w.find('[role="tablist"]').attributes('aria-label')).toBe('Sections')
     expect(w.findAll('.badge')).toHaveLength(2)
+    expect(btns.map(b => b.get('svg').attributes('data-icon'))).toEqual(['bolt', 'bell'])
   })
 
   it('navigates on tab click', async () => {

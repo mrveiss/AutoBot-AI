@@ -5,6 +5,9 @@
   EmptyState — canonical "nothing here yet" block. Both apps currently hand-roll
   this per view; this is the shared version. Token-only styling.
 
+  The title is a <p>; `headingLevel` makes it that heading where the block
+  titles a part of the page.
+
   Title/description accept props OR slots (apps pass translated strings via
   their own i18n — the kit hardcodes no user-facing text). Slots: icon, title,
   description, actions. `compact` tightens the spacing for in-panel use (#14776,
@@ -15,6 +18,7 @@ defineProps<{
   title?: string
   description?: string
   compact?: boolean
+  headingLevel?: 2 | 3 | 4 | 5 | 6
 }>()
 </script>
 
@@ -23,9 +27,14 @@ defineProps<{
     <div v-if="$slots.icon" data-slot="empty-icon" class="aui-empty__icon" aria-hidden="true">
       <slot name="icon" />
     </div>
-    <p v-if="$slots.title || title" data-slot="empty-title" class="aui-empty__title">
+    <component
+      :is="headingLevel ? `h${headingLevel}` : 'p'"
+      v-if="$slots.title || title"
+      data-slot="empty-title"
+      class="aui-empty__title"
+    >
       <slot name="title">{{ title }}</slot>
-    </p>
+    </component>
     <p v-if="$slots.description || description" data-slot="empty-description" class="aui-empty__description">
       <slot name="description">{{ description }}</slot>
     </p>

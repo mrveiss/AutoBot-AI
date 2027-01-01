@@ -336,7 +336,7 @@ onMounted(fetchConfig)
         </div>
       </div>
 
-      <EmptyState v-if="config.providers.length === 0" class="bg-autobot-bg-secondary rounded-lg border border-autobot-border">
+      <EmptyState v-if="config.providers.length === 0" :heading-level="3" class="bg-autobot-bg-secondary rounded-lg border border-autobot-border">
         <template #icon><Icon name="desktop" size="2xl" /></template>
         <template #title>
           {{ $t('settings.admin.lLMSettings.noProvidersConfigured') }}

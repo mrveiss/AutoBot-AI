@@ -18,7 +18,7 @@ describe('FleetEmptyState (#24451)', () => {
     const wrapper = empty()
     const state = wrapper.getComponent(EmptyState)
     expect(state.get('svg.icon path').attributes('d')).toBe(ICONS.server)
-    expect(state.text()).toContain('fleetOverview.noNodesRegistered')
+    expect(state.get('h3').text()).toBe('fleetOverview.noNodesRegistered')
 
     await state.get('button').trigger('click')
     expect(wrapper.emitted('add')).toHaveLength(1)

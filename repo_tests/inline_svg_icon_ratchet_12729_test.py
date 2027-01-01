@@ -104,7 +104,6 @@ PENDING: dict[str, int] = {
     "autobot-slm-frontend/src/components/DeploymentWizard.vue": 3,
     "autobot-slm-frontend/src/components/InfrastructureWizard.vue": 2,
     "autobot-slm-frontend/src/components/common/Sidebar.vue": 22,
-    "autobot-slm-frontend/src/components/common/TabbedRouteLayout.vue": 1,
     "autobot-slm-frontend/src/components/fleet/NPUDetailsPanel.vue": 3,
     "autobot-slm-frontend/src/components/fleet/NPUWorkerMonitor.vue": 5,
     "autobot-slm-frontend/src/components/fleet/NodeCard.vue": 16,

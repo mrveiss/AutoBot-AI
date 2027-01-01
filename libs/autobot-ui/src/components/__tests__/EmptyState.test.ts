@@ -82,6 +82,14 @@ describe('EmptyState', () => {
     expect(actions.text()).toBe('Retry')
   })
 
+  it('draws the title as a paragraph unless a heading level is given (#24451)', () => {
+    const title = (headingLevel?: 2 | 3) =>
+      mount(EmptyState, { props: { title: 'No results', headingLevel } }).get('[data-slot="empty-title"]')
+    expect(title().element.tagName).toBe('P')
+    expect(title(3).element.tagName).toBe('H3')
+    expect(title(3).text()).toBe('No results')
+  })
+
   it('adds the compact modifier only when compact is set', () => {
     // fails if the compact prop stops toggling aui-empty--compact (#14776)
     expect(mount(EmptyState).classes()).not.toContain('aui-empty--compact')

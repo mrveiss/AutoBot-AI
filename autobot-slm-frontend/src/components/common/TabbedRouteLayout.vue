@@ -18,7 +18,7 @@
 
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, type UsePollingJobReturn } from '@autobot/ui'
+import { Icon, PollingPausedAlert, type IconName, type UsePollingJobReturn } from '@autobot/ui'
 import { registerWithOuterNotice, useRoutePausedNotice } from '@/composables/monitoringPollContext'
 import { useRoute, useRouter } from 'vue-router'
 
@@ -26,8 +26,7 @@ export interface LayoutTab {
   id: string
   label: string
   path: string
-  /** SVG path data for the tab icon */
-  icon: string
+  icon: IconName
 }
 
 const props = defineProps<{
@@ -97,9 +96,7 @@ function navigateTo(path: string): void {
               : 'text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-hover'
           ]"
         >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="tab.icon" />
-          </svg>
+          <Icon :name="tab.icon" size="sm" />
           {{ tab.label }}
           <slot name="tab-badge" :tab="tab" />
         </button>

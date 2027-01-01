@@ -334,7 +334,7 @@ onMounted(() => {
           <p class="mt-4 text-autobot-text-tertiary">{{ $t('tools.admin.browserTool.loading') }}</p>
         </div>
 
-        <EmptyState v-else-if="!isConnected">
+        <EmptyState v-else-if="!isConnected" :heading-level="3">
           <template #icon><Icon name="globe" size="3xl" /></template>
           <template #title>
             {{ $t('tools.admin.browserTool.browserAutomation') }}
