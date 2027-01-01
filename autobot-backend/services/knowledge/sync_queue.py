@@ -60,6 +60,8 @@ logger = get_logger(__name__)
 _DONE_KEY = "doc_sync:queue:done"
 _PENDING_PATH_KEY_PREFIX = "doc_sync:pending_paths:"
 _AGAIN_KEY_PREFIX = "doc_sync:again:"
+#: The note under that prefix when a late write asks for the run, not an edit: that run keeps the count of attempts.
+_LATE_WRITE = "late-write"
 
 MAX_ATTEMPTS = 3
 DONE_TTL_SECONDS = 7 * 24 * 3600  # 7 days
@@ -107,8 +109,11 @@ class DocumentSyncQueue:
         :meth:`mark_failed` (permanent failure only).  A document that is
         being processed is queued once more when that ends (#21781).
         """
-        redis = await self._redis()
-        entry = SyncQueueEntry(id=str(uuid.uuid4()), document_path=document_path, reason=reason)
+        return await self._enqueue(SyncQueueEntry(str(uuid.uuid4()), document_path, reason))
+
+    async def _enqueue(self, entry: SyncQueueEntry, late_write: bool = False) -> SyncQueueEntry:
+        """:meth:`enqueue_sync` for a new *entry*. After a late write, the note of an edit that is there stays."""
+        redis, document_path, reason = await self._redis(), entry.document_path, entry.reason
         path_key = self._pending_path_key(document_path)
 
         async def _step(pipe: Any) -> SyncQueueEntry:
@@ -120,7 +125,7 @@ class DocumentSyncQueue:
                 return entry
             if held.status == SyncStatus.PROCESSING:  # its newest content may not have been read
                 pipe.multi()
-                pipe.set(_AGAIN_KEY_PREFIX + document_path, held.id)
+                pipe.set(_AGAIN_KEY_PREFIX + document_path, _LATE_WRITE if late_write else held.id, nx=late_write)
             return held
 
         queued = await redis.transaction(_step, path_key, value_from_callable=True)
@@ -147,22 +152,26 @@ class DocumentSyncQueue:
 
     async def _end(self, entry: SyncQueueEntry, collection: str, claim: str | None) -> bool:
         """Give an entry its final state. In the same step, free its path (#5080), or queue the document once more
-        if it was edited while it was in work (#21781). Under a *claim* that is no longer in force, nothing changes."""
+        if it was edited while it was in work (#21781), or a late write fell on it and it was not parked (#24247).
+        Under a *claim* that is no longer in force, nothing changes."""
         redis, note, path = await self._redis(), _AGAIN_KEY_PREFIX + entry.document_path, entry.document_path
         entry_id, entry.claim = entry.id, ""
 
         async def _step(pipe: Any) -> bool:
             if not await in_work.is_held(pipe, entry_id, claim):
                 return False
-            edited = await pipe.exists(note)
+            noted = await pipe.get(note)
+            late = noted is not None and decode_redis_value(noted) == _LATE_WRITE
             pipe.multi()
             pipe.hset(sync_entry_key(entry_id), mapping=entry.to_redis_mapping())
             pipe.zrem(_PENDING_KEY, entry_id)
             pipe.zrem(_IN_WORK_KEY, entry_id)
             pipe.zadd(collection, {entry_id: time.time()})
             pipe.delete(note, self._pending_path_key(path))
-            if edited:
-                self._put(pipe, SyncQueueEntry(str(uuid.uuid4()), path, SyncReason.CONTENT_CHANGED))
+            if noted is not None and not (late and entry.status == SyncStatus.FAILED):
+                again = SyncQueueEntry(str(uuid.uuid4()), path, SyncReason.CONTENT_CHANGED)
+                again.attempts = entry.attempts if late else 0
+                self._put(pipe, again)
             return True
 
         return _recorded(
@@ -389,11 +398,19 @@ class DocumentSyncQueue:
         if entry is None:
             return None
         try:
-            async with in_work.kept_in_work(await self._redis(), entry):
-                await processor(entry)
+            await in_work.run_while_held(await self._redis(), entry, lambda: processor(entry))
         except asyncio.CancelledError:
             await self._give_back(entry)
             raise
+        except in_work.ClaimLost as lost:  # the entry is the other worker's: nothing is recorded, no attempt counted
+            logger.warning("sync entry %s: the claim on it was lost, its work was stopped", entry.id)
+            if lost.overran:
+                await self._index_again(entry)
+            return entry
+        except in_work.WorkStopped:
+            logger.warning("sync entry %s: its claim was not confirmed in time, it goes back to the queue", entry.id)
+            await self._give_back(entry)
+            return entry
         except DocumentGone as gone:
             logger.warning("sync entry %s dropped, file gone: %s (%s)", entry.id, entry.document_path, gone)
             await self.mark_done(entry.id, SyncStatus.GONE, entry.claim)
@@ -404,6 +421,27 @@ class DocumentSyncQueue:
         await self.mark_done(entry.id, claim=entry.claim)
         entry.status = SyncStatus.DONE
         return entry
+
+    async def _index_again(self, entry: SyncQueueEntry) -> None:
+        """Queue the document once more: a late write of the lost work may lie on top of the other worker's (#24247).
+
+        The chunk store cannot refuse a write by the age of its claim, so it is put right by the next run. The other
+        worker's entry stays as it is: while it is in work, only a note is left that one more is due. The new entry
+        goes on with its count of attempts, and a document that is parked as failed stays so: else one that loses
+        its worker each time would come back without end.
+        """
+        try:
+            redis = await self._redis()
+            other = readable(await redis.hgetall(sync_entry_key(entry.id)), entry.id) or entry
+            if other.status == SyncStatus.FAILED:
+                logger.error("sync entry %s: a late write on a document that is parked as failed", entry.id)
+                return
+            again = SyncQueueEntry(str(uuid.uuid4()), entry.document_path, entry.reason, attempts=other.attempts)
+            await self._enqueue(again, late_write=True)
+        except Exception as exc:  # noqa: BLE001 - worker must survive any failure
+            logger.error(
+                "sync entry %s: a late write was not followed by a new run: %s", entry.id, describe_failure(exc)
+            )
 
     async def _give_back(self, entry: SyncQueueEntry) -> None:
         """A worker that is stopped returns its entry at once; no attempt is counted, the document did nothing."""

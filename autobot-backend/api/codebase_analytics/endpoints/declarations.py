@@ -89,7 +89,7 @@ async def get_code_declarations(
     declaration_type: str | None = None,
 ):
     """Get code declarations (#1710: per-source filtering)."""
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     if not code_collection:
         logger.error("declarations: the code index store could not be opened")
         raise store_unavailable()

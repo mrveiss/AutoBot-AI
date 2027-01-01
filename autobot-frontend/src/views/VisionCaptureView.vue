@@ -70,6 +70,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   BaseAlert, BaseButton, BaseCard, BaseInput, BaseSelectMenu, BaseTabs, EmptyState, PageHeader, formatDateTime,
+  ownValue,
 } from '@autobot/ui'
 import ImageAnalysisResult from '@/components/vision/ImageAnalysisResult.vue'
 import CaptureSourcePanel from '@/components/vision/CaptureSourcePanel.vue'
@@ -95,7 +96,8 @@ const sourceTabs = computed(() =>
 const intentOptions = computed(() => INTENTS.map((value) => ({ value, label: intentLabel(value) })))
 
 function intentLabel(intent: string): string {
-  return INTENT_KEYS[intent] ? t(INTENT_KEYS[intent]) : intent
+  const key = ownValue(INTENT_KEYS, intent, null)
+  return key ? t(key) : intent
 }
 
 function onFile(event: Event): void {

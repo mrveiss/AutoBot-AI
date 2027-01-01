@@ -314,7 +314,7 @@ import { ref, computed } from 'vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import { useShowMore } from '@autobot/ui'
+import { useShowMore, ownValue } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
@@ -455,7 +455,7 @@ function getRiskFactorIcon(factor: string): IconName {
     test_coverage: 'vial',
     dependency_count: 'sitemap',
   }
-  return icons[factor] || 'exclamation-circle'
+  return ownValue(icons, factor, 'exclamation-circle')
 }
 
 function getRiskFactorDescription(factor: string): string {
@@ -467,7 +467,7 @@ function getRiskFactorDescription(factor: string): string {
     test_coverage: t('analytics.codebase.bugPrediction.factors.testCoverage'),
     dependency_count: t('analytics.codebase.bugPrediction.factors.dependencyCount'),
   }
-  return descriptions[factor] || t('analytics.codebase.bugPrediction.factors.default')
+  return ownValue(descriptions, factor, t('analytics.codebase.bugPrediction.factors.default'))
 }
 
 function getRiskClass(riskScore: number): string {
