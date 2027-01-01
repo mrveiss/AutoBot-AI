@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from api.agent_events import BROADCAST_CHANNEL, owner_channel, publish_event_safe, publish_goal_events
 from api.agent_kb_context import _enhance_context_with_kb
 from api.agent_local_registry import merged_agent_roster
+from api.goal_permission import check_goal_permission as _check_goal_permission
 from api.schemas_agent import (
     AgentCommandApprovalResponse,
     AgentCommandExecuteResponse,
@@ -523,19 +524,6 @@ def _record_goal_metrics(task_start_time: float, status: str) -> None:
         status=status,
         duration=time.time() - task_start_time,
     )
-
-
-def _check_goal_permission(security_layer, user_role: str, goal: str) -> JSONResponse | None:
-    """A 403 response when *user_role* may not submit a goal, audit-logged with *goal* (#620); else None."""
-    if not security_layer.check_permission(user_role, "allow_goal_submission"):
-        security_layer.audit_log(
-            "submit_goal",
-            user_role,
-            "denied",
-            {"goal": goal, "reason": "permission_denied"},
-        )
-        return JSONResponse(status_code=403, content={"message": "Permission denied to submit goal"})
-    return None
 
 
 async def _handle_goal_result(

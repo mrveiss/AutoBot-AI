@@ -24,7 +24,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from api.chat_admission import admitted_content, require_own_chat
+from api.chat_admission import admitted_content, durable_owner_metadata, keep_owner, require_own_chat
 from api.chat_citations import retrieve_citations
 from api.chat_memory_cleanup import memory_cleanup_of
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
@@ -99,7 +99,7 @@ from llm_shared.run_credentials import llm_principal_scope_for
 
 # CRITICAL SECURITY FIX: Import session ownership validation
 from security.chat_message_safety import scan_chat_message
-from security.session_ownership import build_owner_metadata, validate_session_ownership
+from security.session_ownership import validate_session_ownership
 from services.ai_stack_client import AIStackError, get_ai_stack_client
 from services.chat_budget_gate import budget_refusal_reply
 from services.llm_default_route import PinnedProviderChat, user_error_text
@@ -1431,6 +1431,7 @@ async def send_chat_message_by_id(
     """
     request_id = generate_request_id()
     log_request_context(request, "send_chat_message_by_id", request_id)
+    await keep_owner(chat_id, request, ownership)  # #24482: a new chat's owner outlives the cache
 
     message = scanned_chat_message(_validate_chat_message(request_data), chat_id, scan_chat_message)  # #16529/#16530
 
@@ -1611,30 +1612,6 @@ async def _merge_chat_messages(
         return new_messages, frozenset()
 
 
-async def _durable_owner_metadata(chat_history_manager, session_id: str, ownership: "dict | None") -> dict | None:
-    """Owner metadata to write when the save path creates a session (#14020).
-
-    `save_session` writes a `metadata` key only when one is passed, so saving to a
-    session id with no existing file produced a session with **no durable owner**.
-    Since #14018 made the file record authoritative, such a session reads as
-    unowned every time its Redis key lapses and is claimed by whoever visits next.
-
-    The write **mirrors the validator's own decision** rather than making an
-    independent one. `validate_chat_ownership` returns ``legacy_migration`` exactly
-    when it found no owner and granted the caller ownership — that is the only case
-    where stamping the file is recording what already happened.
-
-    It deliberately does NOT write on ``enforcement_disabled`` or ``auth_disabled``:
-    those fast paths authorise **without checking any owner at all** (and disabled
-    is the default today, #14010), so claiming there would let any authenticated
-    caller permanently stamp themselves onto an ownerless session — a claim that
-    would outlive the switch to enforced.
-    """
-    if not isinstance(ownership, dict) or ownership.get("reason") != "legacy_migration":
-        return None
-    return build_owner_metadata(ownership.get("user_data")) or None
-
-
 @router.post("/chats/{chat_id}/save", response_model=DataResponse[ChatSaveData])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -1675,7 +1652,7 @@ async def save_chat_by_id(
         session_id=chat_id,
         messages=merged_messages,
         name=save_data.get("name", ""),
-        metadata=await _durable_owner_metadata(chat_history_manager, chat_id, ownership),
+        metadata=await durable_owner_metadata(chat_history_manager, chat_id, ownership),
         discard=discard,
     )
 
@@ -1760,7 +1737,7 @@ async def send_direct_chat_response(
     # for future turns in a chat they do not own. `Depends(validate_chat_ownership)` cannot be reused here: it
     # resolves `chat_id` as a path parameter and this endpoint takes it from the body, so it would validate a
     # different value than the one used. The explicit call is the pattern the session endpoints above use.
-    await validate_chat_ownership(chat_id, request)
+    await keep_owner(chat_id, request, await validate_chat_ownership(chat_id, request))
     message = scanned_chat_message(message, chat_id, scan_chat_message)  # #16529/#16530
 
     chat_workflow_manager = await get_chat_workflow_manager(request)

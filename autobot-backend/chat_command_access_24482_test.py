@@ -17,10 +17,11 @@ from fastapi import HTTPException, WebSocketDisconnect
 import slash_command_handler
 from api import a2a, agent
 from api import chat as chat_api
-from api import chat_admission, intelligent_agent
+from api import chat_admission, intelligent_agent, orchestration
 from api.schemas_agent import GoalRequest, TaskSendRequest
 from api.schemas_agent_requests import GoalPayload, MultiAgentTaskPayload
 from api.schemas_chat import ChatMessage
+from api.schemas_workflows import WorkflowRequest
 from chat_command_gate import COMMANDS_UNAVAILABLE, is_known_command, masked_saved_messages
 from chat_workflow.slash_turn import HTTP_REQUEST_SCOPE_KEY, command_caller
 from security.session_posture_equivalence_14016_test import _drive
@@ -263,3 +264,104 @@ async def test_an_admitted_callers_failure_is_a_fixed_sentence(monkeypatch, comm
     )
 
     assert await _run(command, MagicMock()) == ASSESSMENT_FAILED
+
+
+# --- a chat created through a body route keeps its owner
+
+
+class _Chats:
+    """Chat files as far as ownership reads them: where they are, and the owner each records."""
+
+    def __init__(self, directory: Path):
+        self.directory = directory
+
+    def chats_directory(self) -> str:
+        return str(self.directory)
+
+    def file(self, session_id: str) -> Path:
+        return self.directory / f"{session_id}_chat.json"
+
+    def write(self, session_id: str, content: dict) -> None:
+        self.file(session_id).write_text(json.dumps(content), encoding="utf-8")
+
+    def read(self, session_id: str) -> dict:
+        path = self.file(session_id)
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    async def save_session(self, session_id: str, metadata: dict, append: bool) -> None:
+        self.write(session_id, {"metadata": metadata})
+
+    async def get_session_owner(self, session_id: str) -> str | None:
+        return self.read(session_id).get("metadata", {}).get("owner")
+
+
+def _enforced_for(monkeypatch, user: str, chats: _Chats) -> None:
+    """The enforced check for *user*, over *chats*, with no owner in the cache."""
+    case = {"redis": None, "shared": False, "ctx_org": None, "user": user, "role": "user", "org": None}
+    _drive(monkeypatch, {**case, "auth": True, "file": None, "mode": "enforced"})
+    monkeypatch.setattr("utils.chat_utils.get_chat_history_manager", lambda _request: chats)
+    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
+    monkeypatch.setattr(
+        "chat_history.session_file.session_file_exists",
+        AsyncMock(side_effect=lambda _manager, session_id: chats.file(session_id).exists()),
+    )
+
+
+async def test_the_owner_of_a_new_chat_outlives_the_cache_entry(monkeypatch, tmp_path):
+    chats = _Chats(tmp_path)
+    reply = MagicMock(model_dump=MagicMock(return_value={}))
+    monkeypatch.setattr(chat_api, "process_chat_message", AsyncMock(return_value=reply))
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: chats)
+    monkeypatch.setattr(chat_api, "get_llm_service", MagicMock)
+    monkeypatch.setattr(chat_api, "get_memory_interface", lambda _request: None)
+    alice = {"username": "alice", "user_id": "alice", "role": "user"}
+
+    _enforced_for(monkeypatch, "alice", chats)
+    await chat_api.send_message(alice, _chat_message(), MagicMock(method="POST"), {}, None)
+    # the cache never answers with an owner here, as after its entry has expired
+    await chat_admission.require_own_chat(_chat_message(), MagicMock(method="POST"))
+    _enforced_for(monkeypatch, "bob", chats)
+    with pytest.raises(HTTPException) as raised:
+        await chat_admission.require_own_chat(_chat_message(), MagicMock(method="POST"))
+
+    assert await chats.get_session_owner("session-0001") == "alice"
+    assert raised.value.status_code == 403
+
+
+async def test_an_ownerless_chat_that_has_a_file_is_not_stamped(monkeypatch, tmp_path):
+    chats = _Chats(tmp_path)
+    chats.write("session-0001", {})
+    monkeypatch.setattr(chat_admission, "get_chat_history_manager", lambda _request: chats)
+    claimed = {"reason": "legacy_migration", "user_data": {"username": "alice"}}
+
+    await chat_admission.keep_owner("session-0001", MagicMock(), claimed)
+
+    assert await chats.get_session_owner("session-0001") is None
+
+
+async def test_a_body_route_with_an_empty_chat_id_is_a_client_error():
+    with pytest.raises(HTTPException) as raised:
+        await chat_admission.require_own_chat(_chat_message(session_id=""), MagicMock())
+
+    assert raised.value.status_code == 422
+
+
+# --- the orchestration routes
+
+
+@pytest.mark.parametrize("route", ["execute_workflow", "create_workflow_plan"])
+@pytest.mark.parametrize("goal, allows, status", [(_TYPED, True, 400), ("list files", False, 403)])
+async def test_an_orchestration_goal_follows_the_goal_rules(monkeypatch, route, goal, allows, status):
+    ran = _unreachable()
+    monkeypatch.setattr(orchestration, "_ORCHESTRATOR_AVAILABLE", True)
+    monkeypatch.setattr(orchestration, "create_and_execute_workflow", ran)
+    monkeypatch.setattr(orchestration, "orchestrator", SimpleNamespace(create_workflow_plan=ran))
+    call = getattr(orchestration, route)(WorkflowRequest(goal=goal), _app(security_layer=_layer(allows)), _ADMIN)
+
+    try:
+        answered = (await call).status_code
+    except HTTPException as exc:
+        answered = exc.status_code
+
+    assert answered == status
+    ran.assert_not_awaited()

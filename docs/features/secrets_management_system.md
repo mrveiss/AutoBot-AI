@@ -26,14 +26,14 @@
 
 Commands run on the chat's workflow routes only; the rules are in `autobot-backend/chat_command_gate.py`.
 
-- A command AutoBot has (`/secrets`, or a word `parse_command` knows) is answered with "Commands that start with `/` are not available here", and is not stored or sent to a model, on: the other chat routes (`/chat`, `/chat/message`, `/chat/stream`, `/chat/compare`, the AI Stack chat routes), the embed widget, Telegram and WhatsApp, the overseer, the event WebSocket, the resume route's free text, the goal and task routes (`/agent/goal` and its orchestrated and coordinated forms, the intelligent agent routes, A2A tasks) and workflow creation from chat. A line that only begins like one ("/tmp is full") is an ordinary message there.
+- A command AutoBot has (`/secrets`, or a word `parse_command` knows) is answered with "Commands that start with `/` are not available here", and is not stored or sent to a model, on: the other chat routes (`/chat`, `/chat/message`, `/chat/stream`, `/chat/compare`, the AI Stack chat routes), the embed widget, Telegram and WhatsApp, the overseer, the event WebSocket, the resume route's free text, the goal and task routes (`/agent/goal` and its orchestrated and coordinated forms, the intelligent agent routes, A2A tasks), the orchestration execute and plan routes, and workflow creation from chat. A line that only begins like one ("/tmp is full") is an ordinary message there.
 - The OpenAI and Anthropic compatible APIs refuse `/secrets` only, when it is the newest user turn; the client's other commands are its own. A `/secrets` line in an older turn is masked before the conversation reaches a model, so the client can go on. The AI Stack integration chat masks its `context` and `chat_history` the same way.
 - A saved copy of a chat and an imported conversation are stored with `/secrets` lines masked.
 - With the Overseer switched on, the chat sends a command AutoBot has the ordinary way, where it runs.
 - A command is read at the beginning of a message, unseen characters before it included; the server and the browser share the table of cases `chat_command_cases_24482.json`.
 - The browser offers no retry for a `/secrets` message, because the stored text is not what was typed.
 
-The chat's assessment commands (`/scan`, `/security`) follow the same rules as their page. The chat routes that take the chat's id in the request body apply the same check as `/chats/{id}/message`, and the intelligent agent routes ask the same permission as `/agent/goal`.
+The chat's assessment commands (`/scan`, `/security`) follow the same rules as their page. The chat routes that take the chat's id in the request body apply the same check as `/chats/{id}/message`, which follows the configured enforcement mode; a chat that check claims as new gets its owner written to its file. The intelligent agent and orchestration goal routes ask the same permission as `/agent/goal`.
 
 ## Overview
 

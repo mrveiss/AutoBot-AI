@@ -14,13 +14,13 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 
+from api.goal_permission import admit_goal, goal_denied
 from api.system_health import ComponentHealth, KnownProbes, register_health_probe
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket, check_admin_permission, get_current_user
-from autobot_shared.auth.permissions import role_value
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.websocket_subprotocol import accept_websocket
-from chat_command_gate import commands_refused, masked_model_input, refuse_command
+from chat_command_gate import commands_refused, masked_model_input
 
 if TYPE_CHECKING:
     from intelligence.intelligent_agent import IntelligentAgent
@@ -109,18 +109,11 @@ async def get_agent() -> "IntelligentAgent":
             )
 
 
-def _goal_denied(app, user: dict, goal: str):
-    """The answer of ``POST /agent/goal``'s permission check: a 403 response, or None when *user* may submit."""
-    from api.agent import _check_goal_permission  # the one check of a submitted goal
-
-    return _check_goal_permission(app.state.security_layer, role_value(user.get("role")), goal)
-
-
 def _socket_refusal(websocket: WebSocket, user: dict, goal: str) -> str | None:
     """Why the socket does not hand *goal* to the agent: a command, or no permission to submit goals."""
     if refused := commands_refused(goal):  # #24482
         return refused
-    return "Permission denied to submit goal" if _goal_denied(websocket.app, user, goal) else None
+    return "Permission denied to submit goal" if goal_denied(websocket.app, user, goal) else None
 
 
 # Router - no prefix needed as it's added when mounting
@@ -150,10 +143,8 @@ async def process_natural_language_goal(
     task_type = "natural_language_goal"
     agent_type = "intelligent_agent"
 
-    refuse_command(request.goal)  # #24482
-    if denied := _goal_denied(http_request.app, current_user, request.goal):
+    if denied := admit_goal(http_request.app, current_user, request):  # #24482
         return denied
-    request.context = masked_model_input(request.context)
     agent = await get_agent()
 
     start_time = time.time()
