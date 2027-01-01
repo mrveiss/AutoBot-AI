@@ -59,6 +59,7 @@ _NOT_LOG_ONCE = {
     ("autobot-slm-backend/services/git_tracker.py", "_missing_repo_warned"): "reset when the repo recovers",
     ("autobot-backend/services/telegram_polling.py", "_token_unreadable_reported"): "reset when the token reads again",
     ("autobot-slm-backend/services/self_update_log_reader.py", "_reported_runs"): "last run key per state, not a set",
+    ("autobot-backend/code_analysis/src/result_cache.py", "_cache_fault_logged"): "reset when an analysis run starts",
     ("autobot-backend/orchestrator.py", "_classification_fallback_logged"): (
         "per-object by design: shutdown_orchestrator() replaces the instance and the new one must re-announce"
     ),
