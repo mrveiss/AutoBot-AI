@@ -280,10 +280,10 @@ _ALLOWED_ROWS = (
     ),
     (
         "autobot_shared/process_group.py",
-        "stop_process_group",
-        "os.killpg(process.pid, sig)",
+        "_stop_group",
+        "os.killpg(pgid, sig)",
         1,
-        "the synchronous Popen group stop (#19496)",
+        "the synchronous group stop, by Popen or by id (#19496, #19898)",
     ),
     ("autobot_shared/subprocess_reap.py", "_signal", "os.killpg(process.pid, sig)", 1, _CANON),
     (

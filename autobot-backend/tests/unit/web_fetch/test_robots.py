@@ -4,10 +4,13 @@
 # Author: mrveiss
 """Tests for web_fetch.robots — parser, cache hit/miss, override behavior."""
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.testkit.http_responses import streamed_content
 from tests.fixtures import make_async_redis
 from web_fetch.robots import (
     RobotsCache,
@@ -191,3 +194,19 @@ class TestRobotsCacheFailOpen:
             allowed = await cache.is_allowed("https://example.com/page")
 
         assert allowed is True
+
+
+@pytest.mark.asyncio
+async def test_a_robots_file_in_several_pieces_is_parsed_whole() -> None:
+    """#24260: the rule in the second piece counts."""
+
+    content = streamed_content(b"User-agent: *\nDisal", b"low: /private/\n")
+
+    @asynccontextmanager
+    async def _answer(method, url, **kwargs):
+        yield SimpleNamespace(status=200, content=content)
+
+    with patch("autobot_shared.security.ssrf_guard.pinned_request_with_redirects", _answer):
+        allowed = await RobotsCache(redis_client=None).is_allowed("https://example.com/private/page")
+
+    assert allowed is False

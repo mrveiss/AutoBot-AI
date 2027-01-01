@@ -27,6 +27,9 @@ logger = logging.getLogger(__name__)
 class OpenVINODeviceSelectionMixin:
     """Device discovery and provider selection for :class:`ONNXModelManager`."""
 
+    #: OpenVINO gave no list of devices, so whatever it is asked to run on is a guess (#24280).
+    _devices_unlisted = False
+
     def _initialize_onnx_runtime(self):
         """Lazy initialize ONNX Runtime and detect available providers"""
         if self._initialized:
@@ -77,6 +80,8 @@ class OpenVINODeviceSelectionMixin:
             core = Core()
             available_devices = core.available_devices
             logger.info(f"OpenVINO available devices: {available_devices}")
+            if not available_devices:
+                raise RuntimeError("OpenVINO listed no device")  # handled below: no list, so nothing is known
 
             # Get full device names for each device
             for device in available_devices:
@@ -113,12 +118,31 @@ class OpenVINODeviceSelectionMixin:
         except ImportError:
             # OpenVINO not installed separately, use EP defaults
             logger.info("OpenVINO EP available, will auto-detect device")
-            self._selected_device = "OpenVINO"
+            self._selected_device = None  # asked for, never confirmed
             self._openvino_device = "NPU"  # Try NPU first
+            self._devices_unlisted = True
         except Exception as e:
             logger.warning(f"OpenVINO device detection failed: {e}")
-            self._selected_device = "OpenVINO"
+            self._selected_device = None
             self._openvino_device = "CPU"
+            self._devices_unlisted = True
+
+    def _record_session_device(self, model_name: str, providers: list, actual_providers: List[str]) -> None:
+        """Keep the device of the new session, from the provider it really uses, and make it the selection.
+
+        Runs in the loading thread, so the selection is written once: a reader never sees a guess half recorded.
+        """
+        if "OpenVINOExecutionProvider" in actual_providers:
+            # The device this session asked for; parallel mode asks for another one per workload (#24280).
+            device = None if self._devices_unlisted else providers[0][1]["device_type"]
+        elif "DmlExecutionProvider" in actual_providers:
+            device = "DirectML"
+        elif "CUDAExecutionProvider" in actual_providers:
+            device = "CUDA"
+        else:
+            device = "CPU"
+        self._session_devices[model_name] = device
+        self._selected_device = device
 
     def _get_device_for_model_type(self, model_type: str = "default") -> str:
         """

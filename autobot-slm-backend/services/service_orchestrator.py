@@ -148,7 +148,7 @@ _SERVICE_DEFINITIONS = {
         systemd_service=service_unit("npu-worker"),
         start_command=(
             f"cd {FLEET_INSTALL_ROOT}/autobot-npu-worker && "
-            "nohup python -m npu_worker.service --host 0.0.0.0 --port 8081 > logs/npu-worker.log 2>&1 &"
+            f"nohup python -m npu_worker.service --host 0.0.0.0 --port {config.port.npu} > logs/npu-worker.log 2>&1 &"
         ),
         stop_command="pkill -f 'npu.*worker'",
         health_check_type="http",
