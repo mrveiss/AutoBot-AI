@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
-// #24511: a backlog item is opened and moved without a pointer. jsdom does not turn Enter into a click, so
-// "the keyboard opens it" is: the control is a native button, it takes focus, and its click opens.
+// #24511: a backlog item is opened and moved without a pointer.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
+import userEvent from '@testing-library/user-event'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
 import { LIVE_REGION_ID } from '@autobot/ui'
@@ -44,7 +44,7 @@ async function mountView() {
 type View = Awaited<ReturnType<typeof mountView>>
 
 const control = (wrapper: View, key: string) => wrapper.get(`[data-row-control="${key}"]`)
-const el = (wrapper: View, key: string) => control(wrapper, key).element as HTMLButtonElement
+const el = (wrapper: View, key: string) => control(wrapper, key).element as HTMLElement
 const titles = (wrapper: View) => wrapper.findAll('[data-row-control^="open:"]').map(b => b.text())
 const detail = (wrapper: View) => wrapper.findComponent({ name: 'WorkItemDetail' })
 const itemReads = () => get.mock.calls.filter(([url]) => String(url).startsWith('/api/llc/work-items/'))
@@ -67,19 +67,56 @@ beforeEach(() => {
 })
 
 describe('BacklogView opening a row (#24511)', () => {
-  it('opens an item from a button named after it, once', async () => {
+  it('opens an item with Enter on a link named after it, once', async () => {
     const wrapper = await mountView()
     const open = el(wrapper, 'open:a')
 
-    expect(open.tagName).toBe('BUTTON')
+    expect(open.tagName).toBe('A')
+    expect(open.getAttribute('href')).toBe('?task=a')
+    expect(open.getAttribute('draggable')).toBe('false') // so a drag that starts on the title drags the row
     expect(open.textContent?.trim()).toBe('Alpha')
-    await press(wrapper, 'open:a')
+    open.focus()
+    await userEvent.setup().keyboard('{Enter}')
+    await flushPromises()
 
     expect(itemReads()).toEqual([['/api/llc/work-items/a']])
     expect(detail(wrapper).props('item')).toEqual({ id: 'a', title: 'a' })
   })
 
-  it('returns focus to that button when the panel closes, also after the list was re-read', async () => {
+  it('leaves a ctrl click on the title to the browser', async () => {
+    const wrapper = await mountView()
+    let prevented: boolean | null = null
+    el(wrapper, 'open:a').addEventListener('click', (event) => {
+      prevented = event.defaultPrevented
+      event.preventDefault() // jsdom cannot navigate
+    })
+    await control(wrapper, 'open:a').trigger('click', { ctrlKey: true })
+    await flushPromises()
+
+    expect(prevented).toBe(false)
+    expect(itemReads()).toEqual([])
+  })
+
+  it('opens from a click in the title cell beside the controls', async () => {
+    const wrapper = await mountView()
+    await wrapper.get('.backlog-row td.col-title > div').trigger('click')
+    await flushPromises()
+
+    expect(itemReads()).toEqual([['/api/llc/work-items/a']])
+  })
+
+  it('focuses the search field when the row that opened the panel is gone', async () => {
+    const wrapper = await mountView()
+    await press(wrapper, 'open:c')
+    await wrapper.get('.filter-search').setValue('hid')
+
+    detail(wrapper).vm.$emit('close')
+    await flushPromises()
+
+    expect(document.activeElement).toBe(wrapper.get('.filter-search').element)
+  })
+
+  it('returns focus to that link when the panel closes, also after the list was re-read', async () => {
     const wrapper = await mountView()
     await press(wrapper, 'open:c')
     el(wrapper, 'open:c').blur()
@@ -93,7 +130,7 @@ describe('BacklogView opening a row (#24511)', () => {
     expect(document.activeElement).toBe(el(wrapper, 'open:c'))
   })
 
-  it('returns focus to the row button after a pointer click on the row', async () => {
+  it('returns focus to the title link after a pointer click on the row', async () => {
     const wrapper = await mountView()
     await wrapper.get('.backlog-row').trigger('click')
     await flushPromises()
@@ -145,6 +182,7 @@ describe('BacklogView moving a row without a pointer (#24511)', () => {
 
     expect(post).toHaveBeenCalledWith(REORDER, { work_item_ids: ['c', 'a', 'b'] })
     expect(titles(wrapper)).toEqual(['Alpine', 'Alpha'])
+    expect(document.activeElement).toBe(el(wrapper, 'up:c')) // the focused row is the one Vue moves here
     await vi.waitFor(() => expect(announced()).toBe('Alpine moved to position 1 of 2.'))
   })
 
@@ -172,6 +210,24 @@ describe('BacklogView moving a row without a pointer (#24511)', () => {
     await flushPromises()
     await press(wrapper, 'down:a')
     expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('rolls back the order only, keeping changes made in place during the save', async () => {
+    const wrapper = await mountView()
+    let refuse: (reason: Error) => void = () => {}
+    post.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject }))
+    await press(wrapper, 'open:c')
+    await press(wrapper, 'down:a')
+    expect(wrapper.get('.backlog-row').attributes('draggable')).toBe('false')
+
+    detail(wrapper).vm.$emit('updated', { ...ROWS[2], title: 'Renamed' })
+    const vm = wrapper.vm as unknown as { items: ReturnType<typeof row>[] }
+    vm.items.push(row('d', 'Delta')) // unknown to the old order
+    refuse(new Error('HTTP 500'))
+    await flushPromises()
+
+    expect(titles(wrapper)).toEqual(['Alpha', 'Hidden', 'Renamed', 'Delta'])
+    expect(wrapper.get('.backlog-row').attributes('draggable')).toBe('true')
   })
 
   it('opens nothing when a move button is clicked', async () => {

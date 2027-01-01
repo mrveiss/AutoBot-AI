@@ -46,6 +46,7 @@
         <option v-for="p in PRIORITIES" :key="p.value" :value="p.value">{{ t(p.labelKey) }}</option>
       </select>
       <input
+        ref="searchField"
         v-model="filters.search"
         class="filter-search"
         :placeholder="t('llc.backlog.searchPlaceholder')"
@@ -99,7 +100,7 @@
             :key="item.id"
             class="backlog-row"
             :class="{ selected: selectedIds.has(item.id) }"
-            :draggable="true"
+            :draggable="!isReordering"
             @dragstart="onDragStart(item)"
             @dragover.prevent
             @drop="onDrop(item)"
@@ -284,9 +285,11 @@ async function openById(id: string): Promise<void> {
   }
 }
 
-// Focus goes back to the row's title button, found by id: the row may have been re-read or moved meanwhile.
+// Focus goes back to the row's title link, found by id: the row may have been re-read or moved meanwhile.
 // The drawer's own restore holds the old element, and a pointer click on the row focused nothing.
+// A row that is gone (filtered out, or not in the re-read list) leaves the search field.
 const tableRoot = ref<HTMLElement | null>(null)
+const searchField = ref<HTMLInputElement | null>(null)
 let openerId: string | null = null
 
 function rowControl(key: string): HTMLElement | null {
@@ -304,7 +307,8 @@ async function closeDetail() {
   detailItem.value = null
   if (!id) return
   await nextTick()
-  rowControl(`open:${id}`)?.focus()
+  const target = rowControl(`open:${id}`) ?? searchField.value
+  target?.focus()
 }
 
 useQueryTarget(TASK_QUERY_KEY, taskIdFromQuery, (id) => {

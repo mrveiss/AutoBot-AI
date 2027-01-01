@@ -13,6 +13,20 @@ import type { WorkItem } from '@/views/llc/workItemTypes'
 
 const logger = createLogger('useBacklogReorder')
 
+/**
+ * `current` in the order `previous` had: the objects are the current ones, so a change made in place during
+ * the save is kept. A row `previous` does not know stays at the index it has; a removed one stays removed.
+ */
+function restoreOrder(previous: WorkItem[], current: WorkItem[]): WorkItem[] {
+  const byId = new Map(current.map(i => [i.id, i]))
+  const known = new Set(previous.map(i => i.id))
+  const restored = previous.flatMap(i => byId.get(i.id) ?? [])
+  current.forEach((item, index) => {
+    if (!known.has(item.id)) restored.splice(index, 0, item)
+  })
+  return restored
+}
+
 export function useBacklogReorder(
   companyId: Readonly<Ref<string>>,
   items: Ref<WorkItem[]>,
@@ -51,7 +65,7 @@ export function useBacklogReorder(
       logger.error('Backlog reorder failed; reverting order', err)
       if (company === companyId.value) reorderFailed.value = true
       // A list re-read meanwhile is the server's answer: the old order must not overwrite it.
-      if (toRaw(items.value) === ordered) items.value = previous
+      if (toRaw(items.value) === ordered) items.value = restoreOrder(previous, ordered)
       return false
     } finally {
       isReordering.value = false
