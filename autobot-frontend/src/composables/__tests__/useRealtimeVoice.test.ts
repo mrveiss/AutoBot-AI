@@ -68,6 +68,23 @@ describe('useRealtimeVoice', () => {
     expect(rtv.connectionState.value).toBe('disconnected')
   })
 
+  it('connects once from the microphone button, on a double click too, and again after a failure', async () => {
+    const opening = vi.fn()
+    rtv.connectIfClosed(opening)
+    rtv.connectIfClosed(opening)
+    await vi.waitFor(() => expect(mockPC.setRemoteDescription).toHaveBeenCalled())
+    rtv.connectIfClosed(opening)
+    expect(postsTo('/voice/realtime/session')).toBe(1)
+    expect(opening).toHaveBeenCalledOnce()
+
+    mockPC.connectionState = 'failed'
+    mockPC.onconnectionstatechange?.()
+    mockPC.connectionState = 'connected'
+    rtv.connectIfClosed(opening)
+    await vi.waitFor(() => expect(postsTo('/voice/realtime/session')).toBe(2))
+    expect(opening).toHaveBeenCalledTimes(2)
+  })
+
   it('performs full SDP exchange on connect()', async () => {
     const connectPromise = rtv.connect()
     expect(rtv.connectionState.value).toBe('connecting')
