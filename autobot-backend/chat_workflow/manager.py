@@ -25,6 +25,7 @@ from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.prompt_rules import framed_tool_output
 from browser_tool_prompt import render_tool_name_reminder_lines
 from chat_history.conversation_tombstone import get_chat_async_redis
 from chat_workflow.generation_timing import log_generation_timing
@@ -58,7 +59,6 @@ from chat_workflow.tool_call_grammar import (
     normalize_tool_call_text,
     strip_unparsed_tool_tags,
 )
-from chat_workflow.tool_call_loop import framed_tool_output
 from chat_workflow.typed_values import mask_replies
 from constants.api_constants import PATH_OLLAMA_GENERATE
 from constants.ttl_constants import TTL_24_HOURS

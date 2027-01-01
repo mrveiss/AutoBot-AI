@@ -15,8 +15,9 @@ tts_app_log_dir: "{{ tts_install_dir }}/logs"
 tts_models_dir: /var/lib/autobot/models/tts
 tts_voices_dir: /var/lib/autobot/voices
 
+# The four pip time limits are left as text: tasks/pip_limits.yml refuses one that is not a positive whole number.
 # Longest the pip upgrade in the worker's venv may take, in seconds (#2835, #23921).
-tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | default(120, true) | int }}"
+tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | default(120, true) }}"
 
 # Server settings
 tts_host: "0.0.0.0"
@@ -36,6 +37,11 @@ tts_gpu_retry_seconds: 300
 tts_torch_cuda_free_mb: 10240
 tts_torch_cpu_free_mb: 2048
 
+# False once a failed install kept a torch of another version than the pin: a pip step that depends on torch would
+# then replace it from pip's default index, so it is left out.
+tts_torch_pin_held: >-
+  {{ _tts_torch_kept is not defined or _tts_torch_kept.stdout.split('+')[0] == _tts_torch_pin.split('==')[1] }}
+
 # What the worker imports, as one statement the venv's python can run: a venv is only called working when it does.
 tts_worker_import_check: >-
   import torch, pocket_tts, fastapi, uvicorn, numpy, multipart, soundfile, huggingface_hub{{
@@ -45,9 +51,11 @@ tts_pip_tmp_dir: "{{ tts_install_dir }}/pip-tmp"
 
 # The longest one pip run may take on the node, in seconds. A CUDA build of torch is several times larger than the
 # other packages; AudioSeal pulls omegaconf and einops.
-tts_pip_torch_cuda_timeout: 1800
-tts_pip_timeout: 600
-tts_pip_watermark_timeout: 900
+tts_pip_torch_cuda_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TORCH_CUDA_TIMEOUT') | default(1800, true) }}"
+tts_pip_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TIMEOUT') | default(600, true) }}"
+tts_pip_watermark_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_WATERMARK_TIMEOUT') | default(900, true) }}"
+# Longest a pip run, or the recovery of an interrupted update, waits for an earlier one's folder lock, in seconds.
+venv_lock_wait: 60
 
 # What the venv is filled with besides torch. These follow constraints/shared.txt:
 tts_constrained_python_packages:
