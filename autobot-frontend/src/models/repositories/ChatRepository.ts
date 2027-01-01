@@ -10,6 +10,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { silenceLimit } from '@/utils/silenceLimit'
 import { clearStoredAuth } from '@/utils/authToken'
+import { isSessionRedirectHeld } from '@/utils/rejectedSession'
 import { isNoticeType, storedMessageText } from '@/utils/attachmentNotice'
 import { withoutContextSummary } from '@/utils/contextSummary'
 import { readSseLines, sseData } from '@/utils/sseReader'
@@ -586,14 +587,13 @@ export class ChatRepository {
   private _redirectOnUnauthorized(error: unknown): void {
     const status = (error as { response?: { status?: number } })?.response?.status
     if (
-      status === 401 &&
+      status === 401 && !isSessionRedirectHeld() &&
       typeof window !== 'undefined' &&
       !window.location.pathname.includes('/login')
     ) {
       logger.warn('401 Unauthorized — clearing auth and redirecting to login')
       clearStoredAuth()
-      const redirect = encodeURIComponent(window.location.pathname)
-      window.location.href = `/login?redirect=${redirect}`
+      window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname)}`
     }
   }
 

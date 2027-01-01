@@ -3104,7 +3104,8 @@
       "notInGraphHint": "Existen, pero no tienen enlaces en el grafo, por lo que no se puede trazar ninguna conexión. Vuelva a ejecutar la extracción de entidades."
     },
     "chromaExplorer": {
-      "subtitle": "Explorar y buscar colecciones de vectores"
+      "subtitle": "Explorar y buscar colecciones de vectores",
+      "incomplete": "Este resultado está incompleto: el almacén propio de la base de conocimiento no está disponible, así que solo se muestra el almacén predeterminado."
     }
   },
   "workflow": {
@@ -3396,8 +3397,10 @@
     "pwFillAll": "Complete todos los campos de contraseña",
     "pwMismatch": "Las contraseñas no coinciden",
     "pwTooShort": "La contraseña debe tener al menos 8 caracteres",
-    "pwChanged": "¡Contraseña cambiada con éxito!",
-    "never": "Nunca"
+    "never": "Nunca",
+    "pwSignInAgain": "Contraseña cambiada. Inicia sesión con tu nueva contraseña.",
+    "pwChangeFailed": "No se pudo cambiar la contraseña.",
+    "pwNetworkError": "Error de red. Puede que la contraseña haya cambiado o no. Si tu contraseña actual ya no funciona, inicia sesión con la nueva."
   },
   "_meta": {
     "dir": "ltr",

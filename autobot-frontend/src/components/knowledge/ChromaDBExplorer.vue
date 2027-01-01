@@ -45,6 +45,8 @@
           </button>
         </div>
 
+        <BaseAlert v-if="partial.collections" variant="warning" :message="$t('knowledge.chromaExplorer.incomplete')" data-testid="incomplete-collections" />
+
         <div v-if="isLoading && collections.length === 0" class="loading-state">
           <div class="spinner"></div>
           <p>Loading collections...</p>
@@ -123,6 +125,8 @@
             </button>
           </div>
 
+          <BaseAlert v-if="partial.search" variant="warning" :message="$t('knowledge.chromaExplorer.incomplete')" data-testid="incomplete-search" />
+
           <!-- Search Results -->
           <div v-if="searchResults.length > 0" class="search-results">
             <div class="results-header">
@@ -179,6 +183,8 @@
             </div>
           </div>
 
+          <BaseAlert v-if="partial.documents && !isLoadingDocuments" variant="warning" :message="$t('knowledge.chromaExplorer.incomplete')" data-testid="incomplete-documents" />
+
           <div v-if="isLoadingDocuments" class="loading-state">
             <div class="spinner"></div>
             <p>Loading documents...</p>
@@ -229,7 +235,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
+import { BaseAlert } from '@autobot/ui'
+import type { CollectionMetadata, DocumentItem, DocumentsResponse, SearchResponse, SearchResultItem } from './chromaTypes'
 import ChromaCollectionList from './ChromaCollectionList.vue'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
@@ -240,24 +248,6 @@ const logger = createLogger('ChromaDBExplorer')
 const apiClient = useApiClient()
 
 // Data
-interface CollectionMetadata {
-  name: string
-  count: number
-  metadata: Record<string, unknown> | null
-}
-
-interface DocumentItem {
-  id: string
-  document: string | null
-  metadata: Record<string, unknown> | null
-  embedding_dim: number | null
-  quarantined: boolean
-}
-
-interface SearchResultItem extends Omit<DocumentItem, 'embedding_dim'> {
-  distance: number | null
-}
-
 const collections = ref<CollectionMetadata[]>([])
 const selectedCollection = ref<CollectionMetadata | null>(null)
 const documents = ref<DocumentItem[]>([])
@@ -272,9 +262,13 @@ const pageSize = ref(50)
 const searchQuery = ref('')
 const searchLimit = ref(10)
 const expandedDocs = ref(new Set<number>())
+// #23872: a note belongs to the data beside it, and only the newest request of a kind may set either.
+const partial = reactive({ collections: false, documents: false, search: false })
+const latest = { collections: 0, documents: 0, search: 0 }
 
 // Methods
 async function loadCollections() {
+  const request = ++latest.collections
   isLoading.value = true
   clearError()
 
@@ -282,17 +276,20 @@ async function loadCollections() {
     const response = await apiClient.get<{ success: boolean; data: CollectionMetadata[]; error?: string }>(
       '/api/knowledge/chroma/collections'
     )
+    if (request !== latest.collections) return
     if (response.success && response.data) {
       collections.value = response.data
+      partial.collections = Boolean(response.error)
       logger.info(`Loaded ${collections.value.length} collections`)
     } else {
       showError(response.error || 'Failed to load collections')
     }
   } catch (error) {
     logger.error('Failed to load collections:', error)
+    if (request !== latest.collections) return
     showError(error instanceof Error ? error.message : 'Failed to load collections')
   } finally {
-    isLoading.value = false
+    if (request === latest.collections) isLoading.value = false
   }
 }
 
@@ -300,14 +297,16 @@ async function selectCollection(collection: CollectionMetadata) {
   selectedCollection.value = collection
   currentPage.value = 0
   currentOffset.value = 0
-  searchResults.value = []
-  searchQuery.value = ''
+  documents.value = []
+  partial.documents = false
+  clearSearch()
   await loadDocuments()
 }
 
 async function loadDocuments() {
   if (!selectedCollection.value) return
 
+  const request = ++latest.documents
   isLoadingDocuments.value = true
   clearError()
 
@@ -316,22 +315,13 @@ async function loadDocuments() {
       limit: String(pageSize.value),
       offset: String(currentOffset.value)
     })
-    const response = await apiClient.get<{
-      success: boolean
-      data: {
-        ids: string[]
-        documents: (string | null)[]
-        metadatas: (Record<string, unknown> | null)[]
-        embedding_dim: number | null
-        quarantined_ids?: string[]
-      }
-      total: number
-      error?: string
-    }>(
+    const response = await apiClient.get<DocumentsResponse>(
       `/api/knowledge/chroma/collections/${selectedCollection.value.name}/documents?${params}`
     )
 
+    if (request !== latest.documents) return
     if (response.success && response.data) {
+      partial.documents = Boolean(response.error)
       const { ids, documents: docs, metadatas, embedding_dim, quarantined_ids = [] } = response.data
 
       documents.value = ids.map((id: string, idx: number) => ({
@@ -348,25 +338,22 @@ async function loadDocuments() {
     }
   } catch (error) {
     logger.error('Failed to load documents:', error)
+    if (request !== latest.documents) return
     showError(error instanceof Error ? error.message : 'Failed to load documents')
   } finally {
-    isLoadingDocuments.value = false
+    if (request === latest.documents) isLoadingDocuments.value = false
   }
 }
 
 async function performSearch() {
   if (!selectedCollection.value || !searchQuery.value) return
 
+  const request = ++latest.search
   isSearching.value = true
   clearError()
 
   try {
-    const response = await apiClient.post<{
-      success: boolean
-      data: SearchResultItem[]
-      query: string
-      error?: string
-    }>(
+    const response = await apiClient.post<SearchResponse>(
       `/api/knowledge/chroma/collections/${selectedCollection.value.name}/search`,
       {
         query: searchQuery.value,
@@ -374,21 +361,27 @@ async function performSearch() {
       }
     )
 
+    if (request !== latest.search) return
     if (response.success && response.data) {
       searchResults.value = response.data
+      partial.search = Boolean(response.error)
       logger.info(`Found ${searchResults.value.length} search results`)
     } else {
       showError(response.error || 'Search failed')
     }
   } catch (error) {
     logger.error('Search failed:', error)
+    if (request !== latest.search) return
     showError(error instanceof Error ? error.message : 'Search failed')
   } finally {
-    isSearching.value = false
+    if (request === latest.search) isSearching.value = false
   }
 }
 
 function clearSearch() {
+  latest.search++
+  isSearching.value = false
+  partial.search = false
   searchResults.value = []
   searchQuery.value = ''
 }

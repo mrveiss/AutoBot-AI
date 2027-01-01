@@ -7,7 +7,7 @@ import { createLogger } from '@/utils/debugUtils';
 import { getApiBase, getBackendUrl } from '@/config/ssot-config';
 import { getRequestCompanyId } from '@/utils/orgContext';
 import { readStoredAuthToken } from '@/utils/authToken';
-import { forgetRejectedSession } from '@/utils/rejectedSession';
+import { forgetRejectedSession, isSessionRedirectHeld } from '@/utils/rejectedSession';
 import { CircuitBreakerError, runWithCircuitBreaker } from '@/utils/apiCircuitBreaker';
 import { monitorApiCall } from '@/utils/apiCallMonitor';
 
@@ -240,6 +240,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
       );
       return;
     }
+    if (isSessionRedirectHeld()) return;
     logger.warn('401 Unauthorized, clearing auth:', endpoint);
     forgetRejectedSession();
     if (

@@ -2284,7 +2284,8 @@
       "notInGraphHint": "Tās pastāv, bet tām nav grafa saišu, tāpēc savienojumu nevar izsekot. Palaidiet entītiju izguvi vēlreiz."
     },
     "chromaExplorer": {
-      "subtitle": "Pārlūkot un meklēt vektoru kolekcijas"
+      "subtitle": "Pārlūkot un meklēt vektoru kolekcijas",
+      "incomplete": "Rezultāts ir nepilnīgs: zināšanu bāzes pašas krātuve nav pieejama, tāpēc redzama tikai noklusējuma krātuve."
     }
   },
   "workflow": {
@@ -2578,8 +2579,10 @@
     "pwFillAll": "Lūdzu, aizpildiet visus paroles laukus",
     "pwMismatch": "Paroles nesakrīt",
     "pwTooShort": "Parolei jābūt vismaz 8 rakstzīmēm",
-    "pwChanged": "Parole veiksmīgi nomainīta!",
-    "never": "Nekad"
+    "never": "Nekad",
+    "pwSignInAgain": "Parole nomainīta. Piesakieties ar jauno paroli.",
+    "pwChangeFailed": "Paroli neizdevās nomainīt.",
+    "pwNetworkError": "Tīkla kļūda. Iespējams, parole ir nomainīta, iespējams, nav. Ja pašreizējā parole vairs nedarbojas, piesakieties ar jauno."
   },
   "_meta": {
     "dir": "ltr",
