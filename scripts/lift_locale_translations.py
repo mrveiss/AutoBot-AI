@@ -148,6 +148,11 @@ KEY_MAPPINGS: dict[str, str] = {
     "monitoring.contentSources.degraded": "admin.systemHealth.degraded",
     "monitoring.contentSources.unavailable": "admin.systemHealth.unavailable",
     "monitoring.contentSources.refresh": "admin.systemHealth.refresh",
+    # #17813: feature flags, schedulers and Telegram moved; the main app's `featureFlags`, `schedulers` and
+    # `settings.telegramPanel` blocks stay as lift sources. These are the short strings the text match would lose.
+    "settings.schedulers.defaultLabel": "schedulers.defaultLabel",
+    "settings.schedulers.on": "schedulers.on",
+    "settings.schedulers.off": "schedulers.off",
 }
 
 #: How dominant one translation must be among disagreeing candidates.

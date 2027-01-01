@@ -53,8 +53,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/desktop/DesktopInterface.vue": 891,
     "autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue": 1229,
     "autobot-frontend/src/components/examples/ThemingPatternExample.vue": 603,
-    "autobot-frontend/src/components/feature-flags/AccessMetrics.vue": 719,
-    "autobot-frontend/src/components/feature-flags/EndpointEnforcement.vue": 639,
     "autobot-frontend/src/components/knowledge/ChromaDBExplorer.vue": 1146,
     "autobot-frontend/src/components/knowledge/EntityExtractor.vue": 776,
     "autobot-frontend/src/components/knowledge/EntityGraphManager.vue": 692,
@@ -125,7 +123,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/views/MarketplaceView.vue": 680,
     "autobot-frontend/src/views/OnboardingWizard.vue": 836,
     "autobot-frontend/src/views/PluginsView.vue": 1058,
-    "autobot-frontend/src/views/SettingsView.vue": 739,
+    "autobot-frontend/src/views/SettingsView.vue": 689,  # #17813: 739 -> 689, three sections left for the SLM
     "autobot-frontend/src/views/VisionAutomationView.vue": 848,
     "autobot-frontend/src/views/WorkflowBuilderView.vue": 2120,  # #21520: 2142 -> 2120; #21043; #17677; #13421
     "autobot-frontend/src/views/llc/CompanyCreationWizard.vue": 826,  # #22965: 909 -> 826

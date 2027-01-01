@@ -115,6 +115,9 @@ Component is imported at the top of KnowledgeBrowser.vue but never referenced in
 
 ### Category 3: Properly Integrated (Working As Expected)
 
+> Since #17813 the feature flag components named below live in the SLM (`views/settings/admin/`), under
+> `FeatureFlagsSettings.vue`; the table is the record of the audit.
+
 The following 16 components are properly wired with active imports and template usage:
 
 | Component | Imported In | Status |

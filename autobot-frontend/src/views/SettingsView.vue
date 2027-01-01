@@ -67,30 +67,12 @@ Issue #753: User preference management interface
           <Icon name="plug" />
           {{ $t('settings.connection.title') }}
         </button>
-        <!-- #16494: every route behind this panel depends on require_admin
-             (autobot-backend/api/feature_flags.py, 8 of 8 routes), so a
-             non-admin could open the tab and only ever collect 403s. -->
-        <button
-          v-if="userStore.isAdmin"
-          @click="activeTab = 'featureflags'"
-          :class="['settings-tab', { active: activeTab === 'featureflags' }]"
-        >
-          <Icon name="shield-alt" />
-          {{ $t('settings.featureFlags') }}
-        </button>
         <button
           @click="activeTab = 'presets'"
           :class="['settings-tab', { active: activeTab === 'presets' }]"
         >
           <Icon name="bookmark" />
           {{ $t('settings.presets.title') }}
-        </button>
-        <button v-if="userStore.isAdmin"
-          @click="activeTab = 'telegram'"
-          :class="['settings-tab', { active: activeTab === 'telegram' }]"
-        >
-          <Icon name="paper-plane" />
-          {{ $t('settings.telegram') }}
         </button>
         <button
           @click="activeTab = 'notifications'"
@@ -259,21 +241,6 @@ Issue #753: User preference management interface
           </div>
         </section>
 
-        <section v-if="activeTab === 'featureflags' && userStore.isAdmin" class="settings-section">
-          <div class="section-header">
-            <h2 class="section-title">
-              <Icon name="shield-alt" />
-              {{ $t('settings.featureFlags') }}
-            </h2>
-            <p class="section-description">Manage feature flags, enforcement modes, and access control</p>
-          </div>
-          <div class="section-content">
-            <FeatureFlagsSettingsPanel />
-            <!-- GH#12820: operator control over background schedulers -->
-            <SchedulerToggles />
-          </div>
-        </section>
-
         <!-- GH#4449: Slash command preset management in settings -->
         <section v-if="activeTab === 'presets'" class="settings-section">
           <div class="section-header">
@@ -285,20 +252,6 @@ Issue #753: User preference management interface
           </div>
           <div class="section-content">
             <PresetsSettingsPanel />
-          </div>
-        </section>
-
-        <!-- MVA-2074: Telegram bot configuration -->
-        <section v-if="activeTab === 'telegram' && userStore.isAdmin" class="settings-section">
-          <div class="section-header">
-            <h2 class="section-title">
-              <Icon name="paper-plane" />
-              Telegram Bot
-            </h2>
-            <p class="section-description">Configure the AutoBot Telegram bot to receive and respond to messages.</p>
-          </div>
-          <div class="section-content">
-            <TelegramSettingsPanel />
           </div>
         </section>
 
@@ -362,12 +315,9 @@ import UiModeSettingsCard from '@/components/settings/UiModeSettingsCard.vue'
 import LanguageSettingsPanel from '@/components/settings/LanguageSettingsPanel.vue'
 import VoiceSettingsPanel from '@/components/settings/VoiceSettingsPanel.vue'
 import WebResearchStatus from '@/components/knowledge/WebResearchStatus.vue'
-import TelegramSettingsPanel from '@/components/settings/TelegramSettingsPanel.vue'
 import ApiKeySetupWizard from '@/components/settings/ApiKeySetupWizard.vue'
 import ProviderAccountsSection from '@/components/settings/ProviderAccountsSection.vue'
 import ConnectionSettingsPanel from '@/components/desktop/ConnectionSettingsPanel.vue'
-import FeatureFlagsSettingsPanel from '@/components/settings/FeatureFlagsSettingsPanel.vue'
-import SchedulerToggles from '@/components/schedulers/SchedulerToggles.vue'
 import PresetsSettingsPanel from '@/components/settings/PresetsSettingsPanel.vue'
 import PushNotificationSettingsPanel from '@/components/settings/PushNotificationSettingsPanel.vue'
 import DeviceManagementPanel from '@/components/profile/DeviceManagementPanel.vue'
@@ -390,7 +340,7 @@ const { showToast } = useNotificationBus()
 
 logger.debug('Settings view initialized')
 
-type PreferenceTab = 'appearance' | 'language' | 'voice' | 'webresearch' | 'apikeys' | 'connection' | 'featureflags' | 'presets' | 'telegram' | 'notifications' | 'devices' | 'privacy'
+type PreferenceTab = 'appearance' | 'language' | 'voice' | 'webresearch' | 'apikeys' | 'connection' | 'presets' | 'notifications' | 'devices' | 'privacy'
 const activeTab = ref<PreferenceTab>('appearance')
 
 // #19241: the provider OAuth callback returns here as `?tab=apikeys&oauth=..`.

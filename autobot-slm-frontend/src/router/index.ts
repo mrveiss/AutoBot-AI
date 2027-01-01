@@ -13,6 +13,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import slmApiClient from '@/utils/ApiClient'
 import { monitoringChildren } from './monitoringRoutes'
+import { platformSwitchRoutes } from './platformSwitchRoutes'
 
 // One-time wizard completion check (Issue #1294)
 let wizardCheckDone = false
@@ -311,6 +312,7 @@ const router = createRouter({
           component: () => import('@/views/settings/admin/SandboxFilesSettings.vue'),
           meta: { title: 'Sandbox', parent: 'settings', admin: true }
         },
+        ...platformSwitchRoutes,
         {
           // Issue #2371: LLM configuration moved from main frontend to SLM admin
           path: 'admin/llm',

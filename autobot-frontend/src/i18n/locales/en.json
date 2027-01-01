@@ -1184,8 +1184,6 @@
       "updateFailed": "Failed to update telemetry settings"
     },
     "subtitle": "Customize your AutoBot experience with personalized preferences",
-    "featureFlags": "Feature Flags",
-    "telegram": "Telegram",
     "notifications": "Notifications",
     "mobileDevices": "Mobile Devices",
     "privacy": "Privacy",

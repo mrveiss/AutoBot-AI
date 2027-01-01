@@ -24,11 +24,8 @@ _ADMIN_ROUTE = "its route requires an administrator"
 RECORDED = {
     # The six surfaces named in #17811. SettingsView is one of them, by its platform-wide panels.
     "views/SettingsView.vue#components/desktop/ConnectionSettingsPanel.vue": _MIXED,
-    "views/SettingsView.vue#components/schedulers/SchedulerToggles.vue": _MIXED,
     "views/SettingsView.vue#components/settings/ApiKeySetupWizard.vue": _MIXED,
-    "views/SettingsView.vue#components/settings/FeatureFlagsSettingsPanel.vue": _MIXED,
     "views/SettingsView.vue#components/settings/SharedTokenRevoke.vue": _MIXED,
-    "views/SettingsView.vue#components/settings/TelegramSettingsPanel.vue": _MIXED,
     "views/AdminPermissionScopesView.vue": _MOVE,
     "views/AdminUsersView.vue": _MOVE,
     # Found by the same rule, not named in #17811.

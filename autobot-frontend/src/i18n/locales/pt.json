@@ -741,7 +741,6 @@
       "updateFailed": "Falha ao atualizar as configurações de telemetria"
     },
     "subtitle": "Personalize a sua experiência AutoBot com preferências próprias",
-    "featureFlags": "Sinalizadores de funcionalidades",
     "notifications": "Notificações",
     "mobileDevices": "Dispositivos móveis",
     "privacy": "Privacidade",

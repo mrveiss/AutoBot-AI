@@ -29,7 +29,7 @@ const res = await apiClient.callRaw('post', '/api/chat/stream', { body })
   `HttpError` for a refusal, which would otherwise be saved or shown as the file (#24278).
 - `onUploadProgress` (any verb with a body) sends over XHR, because `fetch` cannot report an upload; sign-in, 401
   policy and errors are unchanged, and without its own `timeout` the request has the upload time limit (#24279).
-- The domain clients are being dissolved into this call (#12363). Slice 4 retired `AdvancedControlApiClient`, `FeatureFlagsApiClient` and `VisionMultimodalApiClient`: their calls live in `composables/useAdvancedControl.ts`, `useFeatureFlagsApi.ts` and `useVisionApi.ts`. Do not add endpoints to the clients that remain.
+- The domain clients are being dissolved into this call (#12363). Slice 4 retired `AdvancedControlApiClient`, `FeatureFlagsApiClient` and `VisionMultimodalApiClient`: their calls live in `composables/useAdvancedControl.ts` and `useVisionApi.ts`; the feature flag screen has since moved to the SLM (#17813). Do not add endpoints to the clients that remain.
 
 ## Roles
 
@@ -38,7 +38,7 @@ const res = await apiClient.callRaw('post', '/api/chat/stream', { body })
 | Any authenticated backend call from a composable, store or repository | `apiClient.call(method, path, init)` (default export of `utils/ApiClient.ts`) | Owns base URL, bearer token, `X-Organization-Id`, timeout, retry on GET, 401 handling. `call` is typed from the generated contract and returns parsed JSON; `callRaw`/`rawRequest` return the `Response` (streaming, blobs). `get/post/put/delete` with a string path remain for code not yet moved. |
 | A call that must stay a `fetch` (needs the `Response`, custom `credentials`, runs where the client singleton is awkward) | `fetchWithAuth` (`utils/fetchWithAuth.ts`) | Same token and org header as `ApiClient`, nothing else: no timeout, no retry, no 401 redirect. Prefer `rawRequest` for new code. |
 | Fail-fast against a dependency that may be down | `apiClient.rawRequest/get/post(..., { circuitBreaker: '<dependency key>' })` | Opt-in circuit breaker (`utils/apiCircuitBreaker.ts`): 3 failures open the circuit for 30 s; 502/503/504 and thrown errors count, other responses do not. |
-| Domain-specific endpoints | A composable over `apiClient.call` (`useVisionApi`, `useFeatureFlagsApi`, `useAdvancedControl`); `SecretsApiClient` until it is dissolved | The domain wrappers are folded into the shared `apiClient` (#11682, #12363); never a second transport. |
+| Domain-specific endpoints | A composable over `apiClient.call` (`useVisionApi`, `useAdvancedControl`); `SecretsApiClient` until it is dissolved | The domain wrappers are folded into the shared `apiClient` (#11682, #12363); never a second transport. |
 | `/api/*` calls through a service object | `ApiService` (`services/api.ts`) | A wrapper that holds the `apiClient` singleton and adds typed convenience methods (session presence, invitations, collaboration events). It is not a second client. |
 | Several calls batched at chat start | `BatchApiService` (`services/BatchApiService.ts`) | Aggregates multiple `apiClient` calls with per-call error isolation; takes an injected client for tests. |
 | Workflow builder REST calls | `WorkflowBuilderApiClient` (`composables/useWorkflowBuilder.ts`) | Private to the composable; wraps `httpClient` with a 60 s timeout and a `{ success, data, error }` envelope. |

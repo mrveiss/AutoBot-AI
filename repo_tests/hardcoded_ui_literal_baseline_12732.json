@@ -516,9 +516,6 @@
   "e806316c",
   "e9d6d3d5"
  ],
- "autobot-frontend/src/components/settings/TelegramSettingsPanel.vue": [
-  "a9d9ae21"
- ],
  "autobot-frontend/src/components/theme/EmberThemeToggle.vue": [
   "447f10c7",
   "adcaad74",
@@ -621,13 +618,10 @@
   "f89c3349"
  ],
  "autobot-frontend/src/views/SettingsView.vue": [
-  "1ee0d243",
   "298ed4d9",
-  "72f85b02",
   "7707bc47",
   "940d8905",
   "c60cfb44",
-  "f2ded862",
   "f7a93e65"
  ],
  "autobot-frontend/src/views/UsageView.vue": [

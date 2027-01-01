@@ -72,10 +72,9 @@ describe('the analytics tabs (#24383)', () => {
 })
 
 describe('the preferences (#24383)', () => {
-  it('offer an ordinary user no Telegram section and no API key wizard', async () => {
+  it('offer an ordinary user no API key wizard', async () => {
     signIn('user')
     const wrapper = preferences()
-    expect(tabTexts(wrapper).join()).not.toContain(en.settings.telegram)
     await open(wrapper, en.settings.apiKeys.stepKeys)
     expect(wrapper.text()).not.toContain(en.settings.apiKeys.configureKeysDescription)
     expect(wrapper.find('.open-wizard-btn').exists()).toBe(false)
@@ -93,7 +92,6 @@ describe('the preferences (#24383)', () => {
   it('offer an administrator all of them', async () => {
     signIn('admin')
     const wrapper = preferences()
-    expect(tabTexts(wrapper).join()).toContain(en.settings.telegram)
     await open(wrapper, en.settings.apiKeys.stepKeys)
     expect(wrapper.find('.open-wizard-btn').exists()).toBe(true)
     expect(wrapper.text()).toContain(en.settings.apiKeys.configureKeysDescription)

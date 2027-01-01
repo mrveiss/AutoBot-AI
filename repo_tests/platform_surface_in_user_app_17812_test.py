@@ -28,7 +28,7 @@ from repo_tests._unconnected_routes import Audit
 _SETTINGS = "views/SettingsView.vue"
 #: The tabs of the preferences screen as #17811 sorts them, by the value ``activeTab`` has in the template.
 _PER_USER_TABS = ("appearance", "language", "notifications", "privacy", "devices", "presets")
-_PLATFORM_TABS = ("apikeys", "connection", "featureflags")
+_PLATFORM_TABS = ("apikeys", "connection")
 _TAB = re.compile(r"<section v-if=\"activeTab === '(\w+)'[^>]*>(.*?)</section>", re.DOTALL)
 _BASELINE = "repo_tests/_admin_only_baseline.py"
 

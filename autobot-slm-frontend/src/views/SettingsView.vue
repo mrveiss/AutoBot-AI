@@ -72,6 +72,10 @@ const tabs = [
   // #17815: model pricing and the sandbox inspector, moved from the main app
   { id: 'pricing', name: 'settings.nav.pricing', path: '/settings/admin/pricing', icon: 'M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
   { id: 'sandbox', name: 'settings.nav.sandbox', path: '/settings/admin/sandbox', icon: 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z' },
+  // #17813: installation-wide switches, moved from the main app's preferences
+  { id: 'feature-flags', name: 'settings.nav.featureFlags', path: '/settings/admin/feature-flags', icon: 'M3 3v1.5M3 21v-6m0 0l2.77-.693a9 9 0 016.208.682l.108.054a9 9 0 006.086.71l3.114-.732a48.524 48.524 0 01-.005-10.499l-3.11.732a9 9 0 01-6.085-.711l-.108-.054a9 9 0 00-6.208-.682L3 4.5M3 15V4.5' },
+  { id: 'schedulers', name: 'settings.nav.schedulers', path: '/settings/admin/schedulers', icon: 'M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z' },
+  { id: 'telegram', name: 'settings.nav.telegram', path: '/settings/admin/telegram', icon: 'M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5' },
   // Issue: NPU Workers consolidated to Fleet Overview /fleet/npu (Worker Registry sub-tab)
 ]
 

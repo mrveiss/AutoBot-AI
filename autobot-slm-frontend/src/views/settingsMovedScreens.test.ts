@@ -3,7 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// #17815, #17814: the screens that came from the main app are in the settings navigation and admin only.
+// #17815, #17814, #17813: the screens that came from the main app are in the settings navigation and admin only.
 
 import { describe, it, expect, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -25,6 +25,9 @@ const MOVED = [
   [en.settings.nav.mcpServers, '/settings/admin/mcp-servers'],
   [en.settings.nav.pricing, '/settings/admin/pricing'],
   [en.settings.nav.sandbox, '/settings/admin/sandbox'],
+  [en.settings.nav.featureFlags, '/settings/admin/feature-flags'],
+  [en.settings.nav.schedulers, '/settings/admin/schedulers'],
+  [en.settings.nav.telegram, '/settings/admin/telegram'],
 ]
 
 describe('the screens moved from the main app', () => {

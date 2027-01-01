@@ -51,7 +51,8 @@ PINS = {
     # #22349: -1 (chat panels lose utility spin lines); #22630: -1 (ApiKeySetupWizard save spinner moved to Icon)
     # #23714: -39 (294 -> 255), the empty `<i>` icons moved to Icon, which spins through its `spin` prop
     # #17815: -3 (255 -> 252), the sandbox, pricing and MCP server screens moved to the SLM, whose copies use Icon
-    "utility_spin_lines": 252,
+    # #17813: -3 (252 -> 249), the endpoint override and Telegram spinners left with their panels
+    "utility_spin_lines": 249,
 }  # #18244: -6, the Knowledge screen spinners moved to the kit; #20644: the SLM Batch/Vision views left (-4); #22179: the chat stream split (-3); #17566: two SLM spinners folded into one (-2)
 
 

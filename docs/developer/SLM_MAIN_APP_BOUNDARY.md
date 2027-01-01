@@ -44,8 +44,8 @@ Each simpler signal was measured over the 121 screens (every view and every comp
 | every route of the screen requires an administrator | misses `SettingsView` | kept, as the `route` rule |
 | a component whose every call with a known route requires an administrator, anywhere | misses `AdminPermissionScopesView` and `AdminSandboxView` | also flags 40 components that are not listed surfaces and are shown by a screen that is not listed, upkeep panels among them; kept for the preferences, as the `panel` rule, and for a whole screen, as the `backend` rule |
 
-Together the rules flag all six. Inside `SettingsView` they flag panels of `apikeys`, `connection`, `featureflags` and
-`telegram`, and the API key wizard, which stands outside the sections. They flag nothing in `appearance`, `language`,
+Together the rules flagged all six when measured. Inside `SettingsView` they flag panels of `apikeys` and `connection`,
+and the API key wizard, which stands outside the sections (the feature flag and Telegram sections have since moved). They flag nothing in `appearance`, `language`,
 `voice`, `webresearch`, `notifications`, `privacy`, `devices` and `presets`.
 
 ## The list of what exists today
@@ -82,9 +82,9 @@ them should answer ordinary users is a separate decision, made route by route.
 | business intelligence, conversation flow, log patterns, performance, pre-commit hooks | `/advanced/*`, `/analytics/cost`, `/analytics/agents`, `/analytics/behavior`, `/analytics/export`, `/conversation-flow`, `/log-patterns`, `/performance`, `/precommit` |
 | threat intelligence and its settings, audit logs, error monitoring | `/security/*`, `/admin/event-logs`, `/errors/*` |
 | browser automation, experiments | `/browser/*`, `/research-browser/*`, `/autoresearch/*` |
-| preferences: Telegram section, connection settings, API key wizard | `/telegram/config`, `/vnc/connection/*`, `/secrets/` |
+| preferences: connection settings, API key wizard | `/vnc/connection/*`, `/secrets/` |
 
-The Connection section itself stays for everybody: its backend reachability test needs no role. The three preference
+The Connection section itself stays for everybody: its backend reachability test needs no role. The two preference
 panels stay in the list above although they are hidden, because the guard does not read `v-if`; they leave when they
 move.
 
@@ -96,11 +96,15 @@ move.
 | `/admin/sandbox` | Settings > Sandbox | #17815 |
 | `/admin/mcp-servers` | Settings > MCP Servers (external servers and client tokens); built-in bridges stay under Tools > MCP Registry | #17814 |
 | `/admin/system-health` | Monitoring > Backend Health, panel Sources | #12637 |
+| preferences, Feature Flags section: enforcement mode, endpoint overrides, history, violation figures | Settings > Feature Flags | #17813 |
+| preferences, Feature Flags section: background scheduler switches | Settings > Schedulers | #17813 |
+| preferences, Telegram section | Settings > Telegram | #17813 |
 
-The old address stays as a guarded route that sends an administrator to the SLM (`router/slmRedirectRoutes.ts`). The
+A preference section had no address of its own, so the last three leave no redirect. An old address stays as a guarded route that sends an administrator to the SLM (`router/slmRedirectRoutes.ts`). The
 SLM's non-English locales are generated from the main app's by matching the English text
 (`scripts/lift_locale_translations.py`), so a moved screen's strings stay in the main app's locale files as the source
-for the SLM's (`admin.mcpServers`, `admin.pricing`, `sandboxFileTree`, `admin.systemHealth`). Deleting them there loses the translations.
+for the SLM's (`admin.mcpServers`, `admin.pricing`, `sandboxFileTree`, `admin.systemHealth`, `featureFlags`, `schedulers`,
+`settings.telegramPanel`). Deleting them there loses the translations.
 
 ## What the guard does not see
 

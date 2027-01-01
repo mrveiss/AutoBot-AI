@@ -61,7 +61,7 @@ The issue reported **1694** endpoints / **241** with `response_model=` (14%). Af
 | `api/files.py` | 12 | 10 | 9 | 7 | `components/file-browser/FileBrowser.vue` |
 | `api/chat_sessions.py` | 13 | 13 | 7 | 7 | `models/repositories/ChatRepository.ts` |
 | `api/analytics_code_review.py` | 11 | 11 | 7 | 7 | `components/analytics/CodeReviewDashboard.vue` |
-| `api/feature_flags.py` | 8 | 8 | 7 | 7 | `utils/FeatureFlagsApiClient.ts` |
+| `api/feature_flags.py` | 8 | 8 | 7 | 7 | SLM `composables/useFeatureFlagsApi.ts` (#17813) |
 | `api/analytics_precommit.py` | 13 | 13 | 7 | 7 | `components/analytics/PrecommitHookDashboard.vue` |
 | `api/analytics_llm_patterns.py` | 9 | 9 | 6 | 6 | `components/analytics/LLMPatternDashboard.vue` |
 | `api/terminal.py` | 21 | 21 | 6 | 6 | `utils/ApiClient.ts` |
