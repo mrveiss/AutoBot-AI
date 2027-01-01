@@ -168,6 +168,64 @@ async def test_a_publisher_that_hangs_does_not_hold_the_run(manager, monkeypatch
         await manager.executor.live.drain()
 
 
+async def test_a_step_that_fails_after_a_cancel_does_not_report_the_workflow_failed(manager, published):
+    async def _cancel_then_fail(*_args):
+        await manager.cancel_workflow("wf-1")
+        raise RuntimeError(OUTPUT)
+
+    manager.executor._execute_command.side_effect = _cancel_then_fail
+    workflow = _workflow()
+    await _park(manager, workflow)
+    await _control(manager, "approve_step", "s1")
+
+    names = await _names(manager, published)
+    assert workflow.steps[0].status == WorkflowStepStatus.FAILED
+    assert names[-1] == "workflow_cancelled" and "workflow_failed" not in names
+
+
+async def test_a_step_with_an_unmet_dependency_is_reported_as_not_approved(manager, published):
+    workflow = _workflow()
+    workflow.steps[0].dependencies = ["never-ran"]
+    await _park(manager, workflow)
+
+    assert await _names(manager, published) == ["workflow_approval", "workflow_completed"]
+    assert published[0][2]["approved"] is False and published[0][2]["status"] == "skipped"
+
+
+async def test_a_step_the_judge_rejects_reports_the_workflow_failed(manager, published):
+    manager.executor.step_evaluator.judges_enabled = True
+    manager.executor.step_evaluator.evaluate_step = AsyncMock(return_value={"should_proceed": False})
+    await _park(manager, _workflow())
+
+    assert await _names(manager, published) == ["workflow_failed"]
+    assert published[0][2]["step_id"] == "s1" and published[0][2]["status"] == "failed"
+
+
+async def test_an_error_past_a_finished_step_leaves_it_completed_and_is_raised(manager, published):
+    """The second step's approval filing fails while the first step's approve is still running."""
+    manager.executor.step_approvals.file.side_effect = [None, RuntimeError("inbox down")]
+    workflow = _workflow(steps=2)
+    await _park(manager, workflow)
+
+    with pytest.raises(RuntimeError, match="inbox down"):
+        await _control(manager, "approve_step", "s1")
+
+    assert workflow.steps[0].status == WorkflowStepStatus.COMPLETED
+    assert workflow.steps[0].execution_result["stdout"] == OUTPUT
+    assert workflow.is_paused is False
+    assert "workflow_failed" not in await _names(manager, published)
+
+
+async def test_output_over_budget_still_fails_the_step(manager, published):
+    manager.executor.cost_tracker.check_output_budget = MagicMock(return_value=False)
+    workflow = _workflow()
+    await _park(manager, workflow)
+    await _control(manager, "approve_step", "s1")
+
+    assert workflow.steps[0].status == WorkflowStepStatus.FAILED
+    assert (await _names(manager, published))[-1] == "workflow_failed"
+
+
 @pytest.fixture
 def every_grant(monkeypatch):
     """A permission store that grants everything: a held workflow must not be decided by it."""

@@ -545,18 +545,15 @@ class WorkflowExecutor:
             return
 
         try:
-            await self._resolve_and_run_step(workflow, current_step, step_id, workflows)
+            result = await self._resolve_and_run_step(workflow, current_step, step_id)
         except Exception as e:
             await self._handle_step_execution_failure(workflow, current_step, step_id, e)
+            return
+        # Outside the try: what fails from here on must not mark a step that ran as failed (#24500).
+        await self._finalize_step_result(workflow, current_step, step_id, result, workflows)
 
-    async def _resolve_and_run_step(
-        self,
-        workflow: ActiveWorkflow,
-        current_step,
-        step_id: str,
-        workflows: Dict[str, ActiveWorkflow],
-    ) -> None:
-        """Resolve secrets/step-refs, execute the step, redact output, and finalize. Issue #2735.
+    async def _resolve_and_run_step(self, workflow: ActiveWorkflow, current_step, step_id: str) -> Metadata:
+        """Resolve secrets/step-refs, execute the step, redact and budget its output. Issue #2735.
 
         Extracted from approve_and_execute_step to keep parent under 65 lines.
         Handles both vision and command step types (Issues #2153, #2321, #2397, #2632).
@@ -592,7 +589,13 @@ class WorkflowExecutor:
 
         # Issue #2153: Redact any secret values that may appear in output.
         result = _redact_result_secrets(result, step_secrets)
-        await self._finalize_step_result(workflow, current_step, step_id, result, workflows)
+
+        # Issue #2159: Record output size for budget tracking; over budget, the step fails.
+        output_size = len(str(result.get("stdout", "")).encode("utf-8"))
+        self.cost_tracker.record_output_bytes(workflow.workflow_id, output_size)
+        if not self.cost_tracker.check_output_budget(workflow.workflow_id, self.limits):
+            raise RuntimeError("Output size budget exhausted for this workflow execution")
+        return result
 
     async def _finalize_step_result(
         self,
@@ -602,20 +605,7 @@ class WorkflowExecutor:
         result: Metadata,
         workflows: Dict[str, ActiveWorkflow],
     ) -> None:
-        """Record execution result, check budgets, and advance to next step (#2397 extract)."""
-        # Issue #2159: Record output size for budget tracking
-        output_size = len(str(result.get("stdout", "")).encode("utf-8"))
-        self.cost_tracker.record_output_bytes(workflow.workflow_id, output_size)
-
-        if not self.cost_tracker.check_output_budget(workflow.workflow_id, self.limits):
-            await self._handle_step_execution_failure(
-                workflow,
-                current_step,
-                step_id,
-                RuntimeError("Output size budget exhausted for this workflow execution"),
-            )
-            return
-
+        """Record the step as completed and advance to the next one (#2397 extract)."""
         current_step.status = WorkflowStepStatus.COMPLETED
         current_step.execution_result = result
         current_step.completed_at = datetime.now(tz=timezone.utc)
@@ -630,8 +620,12 @@ class WorkflowExecutor:
         await self._sm_record_step(workflow, step_id)
 
         workflow.current_step_index += 1
-        await asyncio.sleep(TimingConstants.SERVICE_STARTUP_DELAY)
-        await self.process_next_step(workflow, workflows)
+        try:
+            await asyncio.sleep(TimingConstants.SERVICE_STARTUP_DELAY)
+            await self.process_next_step(workflow, workflows)
+        except Exception:
+            logger.exception("Workflow %s did not advance past finished step %s", workflow.workflow_id, step_id)
+            raise
 
     async def skip_step(
         self,
