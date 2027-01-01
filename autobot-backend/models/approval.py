@@ -11,7 +11,7 @@ SQLAlchemy models for human-in-the-loop approval gates.
 import uuid
 from enum import Enum
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Text, func, text
+from sqlalchemy import Column, DateTime, ForeignKey, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.types import Uuid
@@ -503,18 +503,6 @@ declare_pending_subjects(
         "action",
         "stamp_collection_embedding_space",
         (Approval.context["collection"].astext,),
-    ),
-    (
-        "uq_approvals_pending_ai_line_change",
-        "action",
-        "ai_line.set_line",
-        (
-            Approval.context["scope_id"].astext,
-            Approval.context["action_key"].astext,
-            Approval.context["line"].astext,
-            # a plan's request is the plan's, whoever retries it; without a plan it is the requester's
-            func.coalesce(Approval.context["plan_ref"].astext, Approval.requested_by_agent),
-        ),
     ),
     (
         "uq_approvals_pending_code_index_legacy_removal",

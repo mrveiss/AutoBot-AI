@@ -20,6 +20,18 @@ SUBJECTS = (
         (Approval.context["company_id"].astext,),
     ),
     (
+        "uq_approvals_pending_ai_line_change",
+        "action",
+        "ai_line.set_line",
+        (
+            Approval.context["scope_id"].astext,
+            Approval.context["action_key"].astext,
+            Approval.context["line"].astext,
+            # a plan's request is the plan's, whoever retries it; without a plan it is the requester's
+            func.coalesce(Approval.context["plan_ref"].astext, Approval.requested_by_agent),
+        ),
+    ),
+    (
         "uq_approvals_pending_code_source_removal_retry",
         "action",
         "llc.code_source_removal_retry",
