@@ -287,12 +287,13 @@ jobs:
 
   # #21745: text-on-primary contrast as a browser paints it, under every theme and accent. A body job like
   # Build Test: it runs whenever ci.yml calls this file (the frontend filter covers autobot-frontend/** and
-  # libs/autobot-ui/**), reports for itself, and a failure fails `run-frontend-test`. The browser comes from the
-  # official Playwright image pinned to the installed version, as in visual-regression.yml (#22910).
+  # libs/autobot-ui/**), reports for itself, and a failure fails `run-frontend-test`.
+  # Hosted on purpose: the browser needs system libraries, which `playwright install --with-deps` installs with
+  # sudo; the pool's runner user has none, and Docker is no requirement of its hosts (RUNNER_PROVISIONING.md).
   rendered-contrast:
     name: Rendered contrast check
     needs: [unit-tests]
-    runs-on: ${{ fromJSON(inputs.runner) }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30  # #11077: fail fast; not GitHub's 24h default
     steps:
       - name: Checkout code
@@ -308,18 +309,13 @@ jobs:
         working-directory: autobot-frontend
         run: npm run build-only
 
-      - name: Measure the rendered labels in the Playwright container
+      - name: Install the browser of the installed Playwright version
         working-directory: autobot-frontend
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(node -p "require('@playwright/test/package.json').version")"
-          # A free port from the kernel: two runners on one host must not both bind the same one (#22910).
-          port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-          # The whole checkout is mounted: @autobot/ui is a link from node_modules into ../libs.
-          docker run --rm --network host --ipc=host --user "$(id -u):$(id -g)" \
-            -v "${GITHUB_WORKSPACE}:/work" -w /work/autobot-frontend -e CI -e HOME=/tmp -e CONTRAST_PORT="${port}" \
-            "mcr.microsoft.com/playwright:v${version}-noble" npm run test:contrast
+        run: npx --no-install playwright install --with-deps chromium
+
+      - name: Measure the rendered labels
+        working-directory: autobot-frontend
+        run: npm run test:contrast
 
       - name: Upload the ratio tables
         if: always()
@@ -330,10 +326,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Cleanup
-        if: always()
-        run: |
-          rm -rf autobot-frontend/node_modules autobot-frontend/dist || true
+      - name: Upload the traces of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rendered-contrast-traces
+          path: autobot-frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Job 4: Test Summary and Reporting
   test-summary:

@@ -11,7 +11,7 @@
  */
 import { defineConfig, devices } from '@playwright/test';
 
-// CI picks a free port per run so two runners on one host never collide (#22910).
+// CONTRAST_PORT moves it when the preview server's usual port is taken.
 const PORT = Number(process.env.CONTRAST_PORT ?? 4173);
 const BASE_URL = `http://localhost:${PORT}`;
 
@@ -22,10 +22,14 @@ export default defineConfig({
   retries: 0,
   workers: 1,
   timeout: 120_000,
+  expect: { timeout: 15_000 },
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     ...devices['Desktop Chrome'],
     baseURL: BASE_URL,
+    // An unreachable label fails in seconds, not at the test's limit.
+    actionTimeout: 15_000,
+    navigationTimeout: 30_000,
     // A service worker would answer requests before the spec's stubs see them.
     serviceWorkers: 'block',
     contextOptions: { reducedMotion: 'reduce' },

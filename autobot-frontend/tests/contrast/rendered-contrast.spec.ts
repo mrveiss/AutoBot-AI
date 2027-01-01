@@ -29,36 +29,48 @@ const COMBINATIONS: Combination[] = [
   ...ACCENTED_THEMES.flatMap((theme) => ACCENTS.map((accent) => ({ theme, accent }))),
 ];
 
+/** One action on the way to a label; its failure names it. */
+async function step<T>(name: string, action: () => Promise<T>): Promise<T> {
+  try {
+    return await action();
+  } catch (error) {
+    throw new Error(`step "${name}" failed: ${String(error)}`);
+  }
+}
+
+const open = (page: Page, path: string): Promise<void> => step(`open ${path}`, () => openView(page, path));
+const click = (name: string, target: Locator): Promise<void> => step(`click ${name}`, () => target.click());
+
 /** Each named view, and how its one label on the primary fill is brought on screen. */
 const LABELS: Record<string, (page: Page) => Promise<Locator>> = {
   'about-brand-tile': async (page) => {
-    await openView(page, '/about');
+    await open(page, '/about');
     return page.locator('.about-view .bg-autobot-primary > span');
   },
   'marketplace-count-badge': async (page) => {
-    await openView(page, '/plugins/marketplace');
-    await page.locator('.btn-filter-toggle').click();
+    await open(page, '/plugins/marketplace');
+    await click('the "installed only" filter', page.locator('.btn-filter-toggle'));
     return page.locator('.btn-filter-toggle.active .count-badge');
   },
   'mobile-nav-active-row': async (page) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await openView(page, '/chat');
-    await page.locator('button[aria-controls="mobile-nav"]').click();
+    await open(page, '/chat');
+    await click('the mobile menu button', page.locator('button[aria-controls="mobile-nav"]'));
     return page.locator('#mobile-nav a.bg-autobot-primary > span');
   },
   'profile-menu-avatar': async (page) => {
-    await openView(page, '/about');
+    await open(page, '/about');
     return page.getByTestId('profile-menu-trigger');
   },
   'system-status-primary-button': async (page) => {
-    await openView(page, '/about');
-    await page.getByTestId('profile-menu-trigger').click();
-    await page.getByTestId('profile-menu-status').click();
+    await open(page, '/about');
+    await click('the profile avatar', page.getByTestId('profile-menu-trigger'));
+    await click('"System status" in the profile menu', page.getByTestId('profile-menu-status'));
     return page.getByRole('dialog').locator('button.bg-autobot-primary');
   },
   'chat-user-message': async (page) => {
-    await openView(page, '/chat');
-    await page.locator('.chat-session-row').filter({ hasText: CHAT_TITLE }).click();
+    await open(page, '/chat');
+    await click('the chat in the sidebar', page.locator('.chat-session-row').filter({ hasText: CHAT_TITLE }));
     return page.locator('.user-message .message-text').filter({ hasText: CHAT_MESSAGE });
   },
 };
@@ -117,7 +129,7 @@ test('the matrix is the five themes and the eight accents in light and dark', ()
 for (const [name, reach] of Object.entries(LABELS)) {
   test(`${name} is readable under every theme and accent`, async ({ page }) => {
     const label = await reach(page);
-    await expect(label).toBeVisible();
+    await step(`see the label ${name}`, () => expect(label).toBeVisible());
     await page.mouse.move(0, 0);
     const results: { line: string; fault?: string }[] = [];
     try {
@@ -131,13 +143,14 @@ for (const [name, reach] of Object.entries(LABELS)) {
 }
 
 test.describe('controls: the check reports a fault it is shown', () => {
-  test('white on a pale primary fails in the running app', async ({ page }) => {
-    await openView(page, '/about');
+  test('white on a pale primary is reported as a fault in the running app', async ({ page }) => {
+    await open(page, '/about');
     await page.addStyleTag({ content: ':root { --color-primary: #bfdbfe !important; --text-on-primary: #ffffff !important; }' });
-    const m = await measureLabel(page.locator('.about-view .bg-autobot-primary > span'), 'light');
-    expect(hex(m.background)).toBe('#bfdbfe');
-    expect(hex(m.text)).toBe('#ffffff');
-    expect(m.ratio).toBeLessThan(m.required);
+    const label = page.locator('.about-view .bg-autobot-primary > span');
+    const result = await check(page, label, { theme: 'light', accent: null });
+    expect(result.fault).toMatch(/^light\/theme: 1\.\d\d < 4\.5$/);
+    expect(result.line).toContain('| #ffffff | #bfdbfe |');
+    expect(result.line).toContain('| FAIL |');
   });
 
   test('a translucent label is composited before it is judged', async ({ page }) => {

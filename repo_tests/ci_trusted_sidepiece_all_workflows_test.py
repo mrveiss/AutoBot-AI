@@ -112,6 +112,10 @@ _HOSTED_JOBS = {
         "codeql-ceiling",
     ): "only polls the API for the serial CodeQL legs; on the pool it would idle one runner for hours",
     (
+        "_gate-frontend-test.yml",
+        "rendered-contrast",
+    ): "installs a browser's system libraries with sudo, which the pool's runner user does not have (#21745)",
+    (
         "scheduled-nightly-suite.yml",
         "report",
     ): "opens the issue the next stack is to wait on; queued on an offline pool it would never be written (#23643)",
