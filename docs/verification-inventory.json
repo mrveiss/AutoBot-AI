@@ -52,9 +52,9 @@
       "evidence": [
         {
           "kind": "endpoint",
-          "file": "autobot-backend/api/websockets.py",
+          "file": "autobot-backend/api/live_events.py",
           "line": 1,
-          "url": "ws://<host>/ws"
+          "url": "ws://<host>/api/ws/live"
         }
       ],
       "status": "wired",

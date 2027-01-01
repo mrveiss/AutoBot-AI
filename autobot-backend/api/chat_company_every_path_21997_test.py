@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Every path that reaches a chat by id applies the one company rule (#21997): other company refused, same passes.
 
-Covers the live-event channels, the ``/ws`` broadcast filter, the presence socket, the share-link, collaboration
+Covers the live-event channels, the presence socket, the share-link, collaboration
 and chat-knowledge routers, streaming attachments and the import of one's own existing chat. The HTTP dependency
 chain and the WebSocket owner check are in ``chat_company_scope_21997_test.py``.
 """
@@ -22,7 +22,6 @@ from api import (
     collaboration_events,
     live_events,
     presence_ws,
-    websockets,
 )
 from api.chat_streaming import attachments_allowed
 from chat_history.company_scope import ActiveCompany
@@ -73,36 +72,15 @@ class TestLiveEventChannels:
         assert await self._allowed({"username": "bob", "role": "user"}, CO_B, None) is False
 
     @pytest.mark.asyncio
+    async def test_the_owner_rule_applies_inside_the_active_company(self):
+        assert await self._allowed({"username": "bob", "role": "user"}, CO_A, CO_A) is False
+
+    @pytest.mark.asyncio
     async def test_an_unreadable_company_denies(self):
         payload = {"username": "alice", "role": "user", ACTIVE_COMPANY_KEY: CO_A}
         manager = MagicMock(get_session_company=AsyncMock(side_effect=SessionOwnerUnreadable("s1")))
         with patch("utils.resource_factory.ResourceFactory.get_initialized_chat_history_manager", return_value=manager):
             assert await live_events._authorize_conversation_channel("session:s1", payload) is False
-
-
-class TestBroadcastFilter:
-    """``/ws`` events: a chat in another company than the subscriber's active one is not delivered."""
-
-    async def _delivered(self, stored, company, owner="alice"):
-        event = {"type": "message", "payload": {"session_id": "s1", "text": "x"}}
-        with patch("utils.resource_factory.ResourceFactory.get_initialized_chat_history_manager") as factory:
-            factory.return_value = _manager(stored, owner)
-            return await websockets._event_is_for_user(event, "alice", {}, company)
-
-    @pytest.mark.asyncio
-    async def test_another_company_is_withheld_the_same_company_and_unassigned_delivered(self):
-        assert await self._delivered(CO_B, ActiveCompany(CO_A)) is False
-        assert await self._delivered(CO_A, ActiveCompany(CO_A)) is True
-        assert await self._delivered(None, ActiveCompany(CO_A)) is True
-
-    @pytest.mark.asyncio
-    async def test_no_active_company_changes_nothing(self):
-        assert await self._delivered(CO_B, ActiveCompany(None)) is True
-        assert await self._delivered(CO_B, None) is True
-
-    @pytest.mark.asyncio
-    async def test_the_owner_rule_still_applies_first(self):
-        assert await self._delivered(CO_A, ActiveCompany(CO_A), owner="bob") is False
 
 
 class TestConnectionScope:
