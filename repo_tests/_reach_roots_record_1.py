@@ -162,6 +162,7 @@ REACH_ROOTS = {
         "autobot_shared",
     ),
     "repo_tests/parse_cache_test.py": ("repo_tests",),
+    "repo_tests/platform_surface_in_user_app_17812_test.py": ("autobot-frontend/src/views",),
     "repo_tests/pr_comment_upsert_12984_test.py": (
         ".github/workflows",
         "autobot_shared",
