@@ -465,7 +465,7 @@ async def _get_last_indexed(source_id: str) -> str | None:
     try:
         from ..storage import get_code_collection_async
 
-        collection = await get_code_collection_async()
+        collection = await get_code_collection_async(source_id)
         if collection:
             stats_id = f"codebase_stats_{source_id}"
             results = await collection.get(

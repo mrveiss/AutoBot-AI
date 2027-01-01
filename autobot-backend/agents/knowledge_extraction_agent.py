@@ -66,11 +66,11 @@ class KnowledgeExtractionAgent(StandardizedAgent):
         """
         super().__init__("knowledge_extraction", AgentDeploymentMode.LOCAL)
 
-        # Use explicit SSOT config - raises AgentConfigurationError if not set
-        self.llm_provider = get_agent_provider_explicit(self.AGENT_ID)
-        self.llm_endpoint = get_agent_endpoint_explicit(self.AGENT_ID)
-        self.model_name = get_agent_model_explicit(self.AGENT_ID)
-
+        # Explicit SSOT config (raises if unset). An injected service brings its own.
+        own = llm_interface is None
+        self.llm_provider = get_agent_provider_explicit(self.AGENT_ID) if own else None
+        self.llm_endpoint = get_agent_endpoint_explicit(self.AGENT_ID) if own else None
+        self.model_name = get_agent_model_explicit(self.AGENT_ID) if own else None
         self.llm_interface = llm_interface or get_llm_service()
 
         # Configuration

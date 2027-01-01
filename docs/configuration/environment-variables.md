@@ -13,6 +13,7 @@ AutoBot supports comprehensive configuration through environment variables with 
 | `AUTOBOT_BACKEND_TIMEOUT` | `60` | Request timeout in seconds |
 | `AUTOBOT_BACKEND_MAX_RETRIES` | `3` | Maximum retry attempts |
 | `AUTOBOT_BACKEND_STREAMING` | `false` | Enable streaming responses |
+| `AUTOBOT_SHUTDOWN_SETUP_WAIT_SECONDS` | `3.0` | Seconds one shutdown step waits for a shared service still being set up, then closes what is there |
 
 ## LLM Configuration
 
