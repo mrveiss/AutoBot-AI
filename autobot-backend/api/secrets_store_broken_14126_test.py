@@ -145,6 +145,17 @@ def test_the_clone_url_carries_no_credential_when_there_is_no_token() -> None:
     assert "@" not in sources._build_clone_url("owner/repo", None)
 
 
+def test_a_token_stays_in_its_place_of_the_clone_url_whatever_it_holds() -> None:
+    from urllib.parse import unquote, urlsplit
+
+    from api.codebase_analytics.endpoints import sources
+
+    token = "a/b@c:d#e?f"  # nosec B105  # made up, holds every character that ends this part of a URL
+    url = urlsplit(sources._build_clone_url("owner/repo", token))
+    assert (url.hostname, url.path, url.query, url.fragment) == ("github.com", "/owner/repo", "", "")
+    assert unquote(url.username or "") == token
+
+
 # ---------------------------------------------------------------------------
 # The health surface
 # ---------------------------------------------------------------------------

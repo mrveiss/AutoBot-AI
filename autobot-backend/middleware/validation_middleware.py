@@ -11,8 +11,8 @@ handlers.  Two complementary checks are applied:
 1. **Injection pattern detection** — query-string values and JSON body string
    fields are scanned for SQL injection, command injection, and path-traversal
    patterns.  Any match causes an immediate 400 response.  The one exception is a body field declared in
-   ``_UNSCANNED_FIELDS`` (the value of a secret, and passwords that are only hashed or verified, #24485):
-   the patterns declared for it are not applied.
+   ``_UNSCANNED_FIELDS`` (secret values and connector credentials that a route stores, and passwords it only
+   hashes or verifies, #24485): the patterns declared for it are not applied.
 
 2. **Size guard** — request bodies larger than ``MAX_BODY_BYTES`` (default 1 MB), except uploads to a
    route with its own limit,
@@ -144,32 +144,46 @@ class UnscannedField:
 
 
 _PATH_ID: Final[str] = r"[A-Za-z0-9_-]+"
+# The sensitive fields of the connector auth types, each stored encrypted by the write that takes it.
+# ``connection_string`` is left checked: it names the host or file that is later opened.
+_CONNECTOR_SECRET_KEYS: Final[tuple[str, ...]] = ("token", "key", "password", "client_secret", "refresh_token")
 
 
-def _secret_value(method: str, path: str) -> UnscannedField:
-    """The ``value`` of a secret is stored encrypted, so no pattern applies to it (#24485)."""
-    return UnscannedField(method, re.compile(path), ("value",), _ALL_PATTERNS)
+def _declare(method: str, path: str, *field: str) -> UnscannedField:
+    """A field no pattern applies to: stored, hashed or verified, and never unquoted command or URL text (#24485)."""
+    return UnscannedField(method, re.compile(path), field, _ALL_PATTERNS)
 
 
-def _password(path: str, field: str) -> UnscannedField:
-    """A password its POST route only hashes or verifies, so no pattern applies to it (#24485)."""
-    return UnscannedField("POST", re.compile(path), (field,), _ALL_PATTERNS)
+def _connector_credentials(method: str, path: str) -> tuple[UnscannedField, ...]:
+    """The sensitive keys of a ``credentials`` object, one declaration each."""
+    return tuple(_declare(method, path, "credentials", key) for key in _CONNECTOR_SECRET_KEYS)
 
 
 _UNSCANNED_FIELDS: Final[tuple[UnscannedField, ...]] = (
-    _secret_value("POST", r"/api/secrets/"),
-    _secret_value("PUT", rf"/api/secrets/{_PATH_ID}"),
-    _secret_value("POST", r"/api/v2/secrets(?:/system)?"),
-    _secret_value("PUT", rf"/api/v2/secrets/(?:system/)?{_PATH_ID}"),
-    _password(r"/api/auth/login", "password"),
-    _password(r"/api/auth/signup", "password"),
-    _password(r"/api/auth/change-password", "current_password"),
-    _password(r"/api/auth/change-password", "new_password"),
-    _password(r"/api/user-management/users", "password"),
-    _password(rf"/api/user-management/users/{_PATH_ID}/change-password", "current_password"),
-    _password(rf"/api/user-management/users/{_PATH_ID}/change-password", "new_password"),
-    _password(rf"/api/chat/sessions/{_PATH_ID}/share-link", "password"),
-    _password(rf"/api/chat/shared/{_PATH_ID}/access", "password"),
+    # Secret values
+    _declare("POST", r"/api/secrets/", "value"),
+    _declare("PUT", rf"/api/secrets/{_PATH_ID}", "value"),
+    _declare("POST", r"/api/v2/secrets(?:/system)?", "value"),
+    _declare("PUT", rf"/api/v2/secrets/(?:system/)?{_PATH_ID}", "value"),
+    _declare("POST", rf"/api/llc/secrets/{_PATH_ID}", "value"),
+    _declare("POST", r"/api/user/provider-credentials", "api_key"),
+    _declare("POST", r"/api/whatsapp/config", "app_secret"),
+    _declare("POST", r"/api/whatsapp/config", "verify_token"),
+    # Connector credentials
+    *_connector_credentials("POST", r"/api/secrets/"),
+    *_connector_credentials("PUT", rf"/api/secrets/{_PATH_ID}"),
+    *_connector_credentials("POST", r"/api/mcp/external_servers"),
+    *_connector_credentials("PUT", rf"/api/mcp/external_servers/{_PATH_ID}"),
+    # Passwords that are only hashed or verified
+    _declare("POST", r"/api/auth/login", "password"),
+    _declare("POST", r"/api/auth/signup", "password"),
+    _declare("POST", r"/api/auth/change-password", "current_password"),
+    _declare("POST", r"/api/auth/change-password", "new_password"),
+    _declare("POST", r"/api/user-management/users", "password"),
+    _declare("POST", rf"/api/user-management/users/{_PATH_ID}/change-password", "current_password"),
+    _declare("POST", rf"/api/user-management/users/{_PATH_ID}/change-password", "new_password"),
+    _declare("POST", rf"/api/chat/sessions/{_PATH_ID}/share-link", "password"),
+    _declare("POST", rf"/api/chat/shared/{_PATH_ID}/access", "password"),
 )
 
 
