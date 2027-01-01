@@ -24,6 +24,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from api.chat_admission import admitted_content, durable_owner_metadata, keep_owner
 from api.chat_citations import retrieve_citations
 from api.chat_memory_cleanup import memory_cleanup_of
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
@@ -32,6 +33,7 @@ from api.chat_sessions import list_user_sessions, log_request_context, resolve_c
 from api.chat_sessions import router as sessions_router
 from api.chat_sessions_thinking import effective_thinking
 from api.chat_streaming import (
+    HTTP_REQUEST_SCOPE_KEY,
     SSE_HEADERS,
     _stream_chat_workflow_messages,
     _stream_direct_response,
@@ -97,11 +99,12 @@ from llm_shared.run_credentials import llm_principal_scope_for
 
 # CRITICAL SECURITY FIX: Import session ownership validation
 from security.chat_message_safety import scan_chat_message
-from security.session_ownership import build_owner_metadata, validate_session_ownership
+from security.session_ownership import validate_session_ownership
 from services.ai_stack_client import AIStackError, get_ai_stack_client
 from services.chat_budget_gate import budget_refusal_reply
 from services.llm_default_route import PinnedProviderChat, user_error_text
 from services.llm_service import get_llm_service  # process-wide singleton (#18689)
+from slash_secrets_command import scanned_chat_message
 from type_defs.common import STREAMING_MESSAGE_TYPES, Metadata
 
 # Import reusable chat utilities - Phase 1 Utility Extraction
@@ -808,9 +811,11 @@ async def process_chat_message(
     request_id: str,
     author_id: str | None = None,
 ) -> ChatMessageData:
-    """Process a chat message and generate response (Issue #398: refactored,
-    Issue #3282: author_id for multi-user attribution, Issue #6502: typed return,
-    Issue #9043: context overflow protection)."""
+    """Generate one chat reply (#398, author #3282, typed return #6502, overflow protection #9043)."""
+    from chat_command_gate import command_reply
+
+    if refused := command_reply(ChatMessageData, message):  # #24482: not run here, so neither stored nor asked
+        return refused
     session_id = message.session_id
     turn = await _prepare_turn(message, chat_history_manager, author_id)
     model_name, chat_context = turn.model_name, turn.chat_context
@@ -947,6 +952,8 @@ async def send_message(
         raise ValidationError("Message content cannot be empty", client_message="Message content cannot be empty")
 
     # Get dependencies from request state
+    _validate_session_id(message.session_id)
+    message.content = await admitted_content(message, request, scan_chat_message, _validate_and_pin_provider)
     chat_history_manager = get_chat_history_manager(request)
     llm_service = get_llm_service()
     memory_interface = get_memory_interface(request)
@@ -1031,7 +1038,8 @@ async def stream_message(
 
     # Get dependencies from request state
     chat_history_manager = get_chat_history_manager(request)
-    llm_service, message.content = get_llm_service(), scan_chat_message(message.content, message.session_id)
+    llm_service = get_llm_service()
+    message.content = await admitted_content(message, request, scan_chat_message, _validate_and_pin_provider)
 
     author_id = current_user.get("user_id") if current_user else None
     return await stream_chat_response(message, chat_history_manager, llm_service, request_id, author_id)
@@ -1426,7 +1434,7 @@ async def send_chat_message_by_id(
     request_id = generate_request_id()
     log_request_context(request, "send_chat_message_by_id", request_id)
 
-    message = scan_chat_message(_validate_chat_message(request_data), chat_id)  # #16529/#16530
+    message = scanned_chat_message(_validate_chat_message(request_data), chat_id, scan_chat_message)  # #16529/#16530
 
     chat_history_manager = get_chat_history_manager(request)
     chat_workflow_manager = await get_chat_workflow_manager(request)
@@ -1459,6 +1467,9 @@ async def send_chat_message_by_id(
     if model_override:
         context["model"] = model_override
 
+    stream_format = parse_stream_format(request_data)  # #23257: "delta" opts in; default is cumulative
+    auth_scope = await attach_scope(current_user, chat_id, request, context)  # #18430/#20195: verified
+    await keep_owner(chat_id, request, ownership)  # #24482: after every refusal, before the turn stores
     return _create_streaming_response(
         _stream_chat_workflow_messages(
             chat_workflow_manager,
@@ -1470,8 +1481,8 @@ async def send_chat_message_by_id(
             # request_data — `context` above is the caller's own bag and is
             # explicitly not trusted for this.
             auth_role=(current_user or {}).get("role"),
-            auth_scope=await attach_scope(current_user, chat_id, request, context),  # #18430/#20195: verified
-            stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
+            auth_scope=auth_scope,
+            stream_format=stream_format,
         )
     )
 
@@ -1568,12 +1579,7 @@ async def merge_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
 async def _merge_chat_messages(
     chat_history_manager, chat_id: str, new_messages: List[Dict], request_id: str
 ) -> tuple[List[Dict], frozenset]:
-    """Merge new messages with existing to preserve backend-added ones (Issue #398: extracted).
-
-    Returns the merged list and the keys of the stored messages it dropped (#20862).
-
-    Issue #1797: Granular exception mapping for session load failures.
-    """
+    """Merge new with stored messages (#398): the list and the keys it dropped (#20862); load errors mapped (#1797)."""
     try:
         existing_messages = await chat_history_manager.load_session(chat_id)
         merged_messages = await merge_messages(existing_messages, new_messages)
@@ -1610,30 +1616,6 @@ async def _merge_chat_messages(
         return new_messages, frozenset()
 
 
-async def _durable_owner_metadata(chat_history_manager, session_id: str, ownership: "dict | None") -> dict | None:
-    """Owner metadata to write when the save path creates a session (#14020).
-
-    `save_session` writes a `metadata` key only when one is passed, so saving to a
-    session id with no existing file produced a session with **no durable owner**.
-    Since #14018 made the file record authoritative, such a session reads as
-    unowned every time its Redis key lapses and is claimed by whoever visits next.
-
-    The write **mirrors the validator's own decision** rather than making an
-    independent one. `validate_chat_ownership` returns ``legacy_migration`` exactly
-    when it found no owner and granted the caller ownership — that is the only case
-    where stamping the file is recording what already happened.
-
-    It deliberately does NOT write on ``enforcement_disabled`` or ``auth_disabled``:
-    those fast paths authorise **without checking any owner at all** (and disabled
-    is the default today, #14010), so claiming there would let any authenticated
-    caller permanently stamp themselves onto an ownerless session — a claim that
-    would outlive the switch to enforced.
-    """
-    if not isinstance(ownership, dict) or ownership.get("reason") != "legacy_migration":
-        return None
-    return build_owner_metadata(ownership.get("user_data")) or None
-
-
 @router.post("/chats/{chat_id}/save", response_model=DataResponse[ChatSaveData])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -1665,15 +1647,16 @@ async def save_chat_by_id(
         )
 
     save_data = (request_data or {}).get("data", {})
-    merged_messages, discard = await _merge_chat_messages(
-        chat_history_manager, chat_id, save_data.get("messages", []), request_id
-    )
+    from chat_command_gate import masked_saved_messages
+
+    sent = await masked_saved_messages(chat_history_manager, chat_id, save_data.get("messages", []))  # #24482
+    merged_messages, discard = await _merge_chat_messages(chat_history_manager, chat_id, sent, request_id)
 
     result = await chat_history_manager.save_session(
         session_id=chat_id,
         messages=merged_messages,
         name=save_data.get("name", ""),
-        metadata=await _durable_owner_metadata(chat_history_manager, chat_id, ownership),
+        metadata=await durable_owner_metadata(chat_history_manager, chat_id, ownership),
         discard=discard,
     )
 
@@ -1753,19 +1736,17 @@ async def send_direct_chat_response(
     request_id = generate_request_id()
     log_request_context(request, "send_direct_response", request_id)
 
-    # #13982: this endpoint carries approval and denial decisions, so without an
-    # ownership check any authenticated user could resolve another user's pending
-    # command approval — and with remember_choice, persist that decision for
-    # future turns in a chat they do not own.
-    #
-    # `Depends(validate_chat_ownership)` cannot be reused here: it resolves
-    # `chat_id` as a path parameter and this endpoint takes it from the body, so
-    # the dependency would validate a different value than the one used. The
-    # explicit call is the same pattern the session endpoints above use.
-    _, message = await validate_chat_ownership(chat_id, request), scan_chat_message(message, chat_id)  # #16529/#16530
+    # #13982: this endpoint carries approval and denial decisions, so without an ownership check any authenticated
+    # user could resolve another user's pending command approval — and with remember_choice, persist that decision
+    # for future turns in a chat they do not own. `Depends(validate_chat_ownership)` cannot be reused here: it
+    # resolves `chat_id` as a path parameter and this endpoint takes it from the body, so it would validate a
+    # different value than the one used. The explicit call is the pattern the session endpoints above use.
+    ownership = await validate_chat_ownership(chat_id, request)
+    message = scanned_chat_message(message, chat_id, scan_chat_message)  # #16529/#16530
 
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_workflow_manager(chat_workflow_manager)
+    await keep_owner(chat_id, request, ownership)  # #24482
 
     return _create_streaming_response(
         _stream_direct_response(
@@ -1776,7 +1757,7 @@ async def send_direct_chat_response(
             request_id,
             # #13821: server-side identity, same as the message endpoint.
             auth_role=(current_user or {}).get("role"),
-            auth_scope=principal_scope(current_user),
+            auth_scope={**principal_scope(current_user), HTTP_REQUEST_SCOPE_KEY: request},  # #24470
         )
     )
 
@@ -2065,12 +2046,11 @@ async def process_ai_stack_chat_message(
     preferences: ChatPreferences | None = None,
     author_id: str | None = None,
 ) -> ChatData:
-    """
-    Process a chat message with AI Stack capabilities.
+    """Answer one AI Stack chat message: local knowledge search, then the AI Stack's chat agents."""
+    from chat_command_gate import command_reply
 
-    This function combines local knowledge base search with AI Stack's
-    intelligent chat agents for superior conversational experience.
-    """
+    if refused := command_reply(ChatData, message):  # #24482
+        return refused
     try:
         if not validate_chat_session_id(message.session_id):
             raise HTTPException(status_code=422, detail="Invalid session ID format")
@@ -2178,7 +2158,9 @@ async def _generate_ai_stack_stream(
 
         chat_history_manager = get_chat_history_manager(request)
 
-        if message.use_ai_stack:
+        from chat_command_gate import is_known_command
+
+        if message.use_ai_stack or is_known_command(message.content):  # #24482: the shared turn words the refusal
             async for event in _stream_ai_stack_response(
                 message, session_id, chat_history_manager, request_id, preferences
             ):
@@ -2229,7 +2211,7 @@ async def chat_ai_stack(
 
     Issue #744: Requires authenticated user.
     """
-    request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
+    request_id, message.content = generate_request_id(), await admitted_content(message, request, scan_chat_message)
 
     try:
         # Validate message content
@@ -2293,7 +2275,7 @@ async def stream_ai_stack_chat(
 
     Issue #744: Requires authenticated user.
     """
-    request_id, message.content = generate_request_id(), scan_chat_message(message.content, message.session_id)
+    request_id, message.content = generate_request_id(), await admitted_content(message, request, scan_chat_message)
 
     return StreamingResponse(
         _generate_ai_stack_stream(message, request, request_id, preferences),

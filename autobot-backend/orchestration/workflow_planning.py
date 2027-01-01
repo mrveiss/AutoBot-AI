@@ -37,6 +37,7 @@ from autobot_shared.workflow import ExecutionStrategy
 from exceptions import WorkflowValidationError
 
 from .dag_executor import WorkflowDAG
+from .plan_dependencies import UNREADABLE_DEPENDENCIES, map_plan_dependencies
 from .types import AgentCapability, AgentTask, WorkflowPlan
 
 logger = get_logger(__name__)
@@ -85,12 +86,15 @@ class StrategyPlanner:
         """
         plan_id = str(uuid.uuid4())
 
-        # Create tasks
+        # Create tasks; the model's dependencies name its own ids, not the generated ones (#17979)
         tasks = []
-        dependencies_graph = {}
+        specs = plan_data.get("tasks", [])
+        task_ids = [f"{plan_id}_task_{i}" for i in range(len(specs))]
+        dependencies_graph, unreadable = map_plan_dependencies(specs, task_ids)
+        if unreadable:
+            logger.warning("plan %s: dependencies not understood: %s", plan_id, unreadable)
 
-        for i, task_data in enumerate(plan_data.get("tasks", [])):
-            task_id = f"{plan_id}_task_{i}"
+        for task_id, task_data in zip(task_ids, specs):
 
             # Determine required capabilities
             caps_required = set()
@@ -105,7 +109,7 @@ class StrategyPlanner:
                 agent_type=task_data.get("agent", "orchestrator"),
                 action=task_data.get("action", "process"),
                 inputs=task_data.get("inputs", {}),
-                dependencies=task_data.get("dependencies", []),
+                dependencies=dependencies_graph[task_id],
                 priority=task_data.get("priority", 5),
                 capabilities_required=caps_required,
             )
@@ -117,7 +121,6 @@ class StrategyPlanner:
             await self._bind_skill_to_task(task, task_data, goal)
 
             tasks.append(task)
-            dependencies_graph[task_id] = task.dependencies
 
         # Determine strategy
         strategy_name = plan_data.get("strategy", "sequential")
@@ -149,6 +152,7 @@ class StrategyPlanner:
             resource_requirements=plan_data.get("resource_requirements", {}),
             success_criteria=plan_data.get("success_criteria", ["All tasks completed"]),
             status=plan_status,
+            metadata={UNREADABLE_DEPENDENCIES: unreadable} if unreadable else {},
         )
 
     def _get_skill_router(self) -> Any | None:
@@ -321,6 +325,7 @@ class StrategyPlanner:
             "strategy": "sequential",
             "tasks": [
                 {
+                    "id": "classify",
                     "agent": "classification_agent",
                     "action": "classify_request",
                     "inputs": {"message": goal},
@@ -331,7 +336,7 @@ class StrategyPlanner:
                     "agent": "orchestrator",
                     "action": "process_goal",
                     "inputs": {"goal": goal},
-                    "dependencies": [],
+                    "dependencies": ["classify"],
                     "priority": 5,
                 },
             ],
@@ -420,7 +425,8 @@ class StrategyPlanner:
     def group_pipeline_stages(
         self, tasks: List[AgentTask], dependencies: Dict[str, List[str]]
     ) -> List[List[AgentTask]]:
-        """Group tasks into pipeline stages"""
+        """Group tasks into pipeline stages; each follows every task it depends on, in either record."""
+        needs = self._merged_dependencies({t.task_id: t for t in tasks}, dependencies)
         stages = []
         processed = set()
 
@@ -430,13 +436,13 @@ class StrategyPlanner:
             for task in tasks:
                 if task.task_id not in processed:
                     # Check if all dependencies are in previous stages
-                    deps_satisfied = all(dep in processed for dep in task.dependencies)
+                    deps_satisfied = all(dep in processed for dep in needs[task.task_id])
                     if deps_satisfied:
                         stage_tasks.append(task)
 
             if not stage_tasks:
-                # Circular dependency or error - add remaining tasks as final stage
-                stage_tasks = [t for t in tasks if t.task_id not in processed]
+                left = ", ".join(t.task_id for t in tasks if t.task_id not in processed)
+                raise WorkflowValidationError(f"Tasks {left} wait for dependencies that never complete")  # #24531
 
             stages.append(stage_tasks)
             processed.update(t.task_id for t in stage_tasks)

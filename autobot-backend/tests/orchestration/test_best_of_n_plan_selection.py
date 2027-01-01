@@ -9,13 +9,14 @@ Verifies:
 - Flag ON, seeded judge with fixed scores → top-ranked plan is returned,
   rejected candidates + scores appear on context["plan_selection"].
 - _select_best_plan with N=3 candidates + fixed scores picks the highest score.
-- _score_plan failure is non-fatal (returns 0.0, selection continues).
+- A plan that could not be scored has no score, and selection continues (#24549).
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -26,104 +27,95 @@ if str(_BACKEND_DIR) not in sys.path:
 if str(_BACKEND_DIR.parent) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR.parent))
 
+from orchestration import plan_selection  # noqa: E402
+from orchestration.plan_selection import BestPlanSelection  # noqa: E402
+from orchestration.workflow_planning import StrategyPlanner  # noqa: E402
+from orchestrator import Orchestrator  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
 
-def _make_plan(plan_id: str, execution_strategy: str = "sequential"):
+def _make_plan(plan_id: str):
     p = MagicMock()
     p.plan_id = plan_id
     p.tasks = []
-    p.execution_strategy = execution_strategy
     return p
 
 
-def _make_judgment_result(score: float):
-    jr = MagicMock()
-    jr.overall_score = score
-    return jr
+async def _built_plans(*strategies):
+    """Plans from the planner's own builder, which refuses an attribute it does not have (#24549)."""
+    planner = StrategyPlanner(agent_capabilities={})
+    planner._bind_skill_to_task = AsyncMock()
+    tasks = [{"id": "t1", "action": "fetch"}]
+    return [await planner.build_workflow_plan("g", {"strategy": s, "tasks": tasks}) for s in strategies]
+
+
+class _Selecting(BestPlanSelection):
+    def __init__(self, plans):
+        self._generate_single_plan = AsyncMock(side_effect=plans)
+
+
+def _judged(score: float, model: str = "judge-model"):
+    return SimpleNamespace(overall_score=score, llm_model_used=model, reasoning="why")
+
+
+async def _select(plans, verdicts, **verified):
+    context: dict = dict(verified)
+    with patch("judges.task_outcome_judge.TaskOutcomeJudge") as judge:
+        judge.return_value.evaluate_task_outcome = AsyncMock(side_effect=verdicts)
+        best = await _Selecting(plans)._select_best_plan("deploy", context, {}, len(plans))
+    return best, context["plan_selection"], judge.return_value.evaluate_task_outcome
 
 
 # ---------------------------------------------------------------------------
-# Tests for _score_plan and _select_best_plan (isolated)
+# Tests for _score_plan and _select_best_plan
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_score_plan_returns_judge_score():
-    """_score_plan delegates to TaskOutcomeJudge and returns overall_score."""
+async def test_each_candidate_is_scored_with_its_own_strategy_and_the_highest_wins():
+    plans = await _built_plans("sequential", "parallel", "pipeline")
 
-    # We test the helper in isolation by building a minimal orchestrator-like object.
-    class _FakeOrch:
-        async def _score_plan(self, plan, goal):
-            from judges.task_outcome_judge import TaskOutcomeJudge
+    best, selection, judge = await _select(plans, [_judged(0.5), _judged(0.9), _judged(0.7)])
 
-            judge = TaskOutcomeJudge()
-            result = await judge.evaluate_task_outcome(
-                task_type="planning",
-                goal=goal,
-                output=str(plan.tasks),
-                strategy_used=str(plan.execution_strategy),
-            )
-            return result.overall_score
-
-    fake_jr = _make_judgment_result(0.82)
-    plan = _make_plan("plan-abc")
-
-    with patch("judges.task_outcome_judge.TaskOutcomeJudge") as MockJudge:
-        instance = MockJudge.return_value
-        instance.evaluate_task_outcome = AsyncMock(return_value=fake_jr)
-        orch = _FakeOrch()
-        score = await orch._score_plan(plan, "deploy service")
-
-    assert abs(score - 0.82) < 1e-6
+    assert best is plans[1] and selection["best_score"] == 0.9
+    assert [c.kwargs["strategy_used"] for c in judge.await_args_list] == ["sequential", "parallel", "pipeline"]
+    assert Orchestrator._score_plan is BestPlanSelection._score_plan
 
 
 @pytest.mark.asyncio
-async def test_select_best_plan_picks_highest_score():
-    """_select_best_plan returns the plan with the highest judge score."""
-    # Build minimal orchestrator sufficient to test _select_best_plan.
-    plans = [_make_plan(f"plan-{i}") for i in range(3)]
-    scores = [0.5, 0.9, 0.7]  # plan-1 is best
+async def test_the_judge_gets_the_tenant_of_the_verified_context():
+    plans = await _built_plans("sequential", "parallel")
 
-    call_count = 0
+    _, _, judge = await _select(plans, [_judged(0.5), _judged(0.6)], tenant_id="org1")
 
-    async def _generate_plan(goal, context, planning_ctx):
-        nonlocal call_count
-        p = plans[call_count]
-        call_count += 1
-        return p
+    assert [c.kwargs["tenant_id"] for c in judge.await_args_list] == ["org1", "org1"]
 
-    async def _score_plan(plan, goal):
-        idx = int(plan.plan_id.split("-")[1])
-        return scores[idx]
 
-    async def _select_best_plan(goal, context, planning_ctx, n):
-        candidates = []
-        for _ in range(n):
-            try:
-                p = await _generate_plan(goal, context, planning_ctx)
-                candidates.append(p)
-            except Exception:
-                pass
-        scored = [(await _score_plan(p, goal), p) for p in candidates]
-        scored.sort(key=lambda t: t[0], reverse=True)
-        best_score, best = scored[0]
-        rejected = [{"plan_id": p.plan_id, "score": s} for s, p in scored[1:]]
-        if context is not None:
-            context.setdefault("plan_selection", {}).update({"best_score": best_score, "rejected_candidates": rejected})
-        return best
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [RuntimeError("down"), _judged(0.0, "error")], ids=["raised", "failed-judgment"])
+async def test_a_failed_scoring_is_warned_about_and_ranks_below_a_score_of_zero(failure):
+    plans = await _built_plans("sequential", "parallel")
 
-    ctx = {}
-    best = await _select_best_plan("deploy service", ctx, {}, 3)
+    with patch.object(plan_selection.logger, "warning") as warning:
+        best, selection, _ = await _select(plans, [failure, _judged(0.0)])
 
-    assert best.plan_id == "plan-1", "Highest-scoring plan must be selected"
-    assert "plan_selection" in ctx
-    ps = ctx["plan_selection"]
-    assert abs(ps["best_score"] - 0.9) < 1e-6
-    assert len(ps["rejected_candidates"]) == 2
+    assert best is plans[1] and selection["best_score"] == 0.0
+    assert selection["rejected_candidates"] == [{"plan_id": plans[0].plan_id, "score": None}]
+    assert warning.call_args_list[0].args[1] == plans[0].plan_id
+
+
+@pytest.mark.asyncio
+async def test_when_nothing_could_be_scored_the_log_says_why_the_first_was_taken():
+    plans = await _built_plans("sequential", "parallel")
+
+    with patch.object(plan_selection.logger, "warning") as warning:
+        best, selection, _ = await _select(plans, [RuntimeError("down"), RuntimeError("down")])
+
+    assert best is plans[0] and selection["best_score"] is None
+    assert "could be scored; taking the first one" in warning.call_args.args[0]
 
 
 # ---------------------------------------------------------------------------

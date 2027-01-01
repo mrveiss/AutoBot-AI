@@ -21,9 +21,12 @@ from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
 from autobot_shared.time_utils import utc_timestamp
+from chat_command_gate import commands_refused
 from chat_workflow.delta_stream import STREAM_FORMAT_DELTA, STREAM_FORMATS, delta_stream_scope
 from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs
+from chat_workflow.slash_turn import HTTP_REQUEST_SCOPE_KEY
 from services.chat_budget_gate import ChatBudgetExceeded
+from slash_secrets_command import masked_chat_text
 
 logger = get_logger(__name__)
 
@@ -72,6 +75,8 @@ def resume_decision(request_data: dict, chat_id: str) -> dict:
     from security.chat_message_safety import scan_chat_message
 
     reason, answer = _text_field(request_data, "reason"), _text_field(request_data, "answer")
+    if refused := commands_refused(reason, answer):  # #24482: both reach the model
+        raise HTTPException(status_code=400, detail=refused)
     decision = {
         "approved": request_data.get("approved", False),
         "reason": scan_chat_message(reason, chat_id),  # #16561
@@ -113,6 +118,7 @@ async def resume_attachment_verdict(manager, chat_id: str, current_user: dict | 
 async def attach_scope(current_user: dict | None, chat_id: str, request, context: dict | None) -> dict:
     """``principal_scope`` plus ``attachment_access``: True only for a turn that names attachments and passes STRICT."""
     scope = principal_scope(current_user)
+    scope[HTTP_REQUEST_SCOPE_KEY] = request  # #24470: a /secrets command acts as this request's person
     scope["attachment_access"] = bool((context or {}).get("attachments")) and await attachments_allowed(
         chat_id, current_user, request
     )
@@ -177,7 +183,7 @@ async def _stream_chat_workflow_messages(
         evt = {"type": "start", "session_id": chat_id, "request_id": request_id}
         yield f"data: {json.dumps(evt)}\n\n"
 
-        logger.debug("[%s] Processing message: %s...", request_id, message[:50])
+        logger.debug("[%s] Processing message: %s...", request_id, masked_chat_text(message)[:50])
         message_count = 0
         delta = stream_format == STREAM_FORMAT_DELTA
         frames = _workflow_frames(chat_workflow_manager, chat_id, message, context, (auth_role, auth_scope), delta)
@@ -346,6 +352,10 @@ async def stream_chat_response(
     """
     from api import chat as chat_api
 
+    if refused := commands_refused(message.content):  # #24482: before anything is stored or sent to a model
+        events = [{"type": "start"}, {"type": "chunk", "content": refused}, {"type": "end"}]
+        frames = (_sse({**event, "session_id": message.session_id}) for event in events)
+        return StreamingResponse(frames, media_type="text/event-stream", headers=dict(SSE_HEADERS))
     turn = await chat_api._prepare_turn(message, chat_history_manager, author_id)
     return StreamingResponse(
         _generate_llm_stream(message, chat_history_manager, llm_service, request_id, turn),

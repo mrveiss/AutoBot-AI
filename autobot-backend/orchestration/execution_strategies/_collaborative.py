@@ -9,7 +9,7 @@ orchestration.execution_strategies._collaborative (issue #10666 B3).
 """
 
 import asyncio
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 
@@ -37,32 +37,42 @@ class CollaborativeStrategy(BaseExecutionStrategy):
         self._coordinate_collaboration = coordinate_collaboration
 
     async def execute(self, plan: WorkflowPlan) -> Dict[str, Any]:
-        """Execute tasks collaboratively with inter-agent communication"""
-        results = {}
+        """Execute tasks collaboratively, each once the tasks it depends on have completed (#24531)."""
+        needs = self._resolvable_needs(plan)  # refused before anything starts
+        results: Dict[str, Any] = {}
 
         # Create collaboration channels
         collab_channel = f"{self.coordination_prefix}collab:{plan.plan_id}"
 
         # Start collaboration coordinator
         coordinator_task = asyncio.create_task(self._coordinate_collaboration(collab_channel))
-
-        # Execute tasks with collaboration
-        task_futures = []
-        for task in plan.tasks:
-            enhanced_task = self._enhance_task_for_collaboration(task, collab_channel)
-            future = asyncio.create_task(self._safe_execute(enhanced_task, results))
-            task_futures.append((task, future))
-
-        # Wait for all tasks
-        for task, future in task_futures:
-            result = await future
-            results[task.task_id] = result
-
-        # Stop coordinator and wait for its cleanup (finally/unsubscribe) to complete (#6431)
-        coordinator_task.cancel()
         try:
-            await coordinator_task
-        except asyncio.CancelledError:
-            pass
+            await self._run_as_dependencies_end(plan, needs, collab_channel, results)
+        finally:
+            # Stop coordinator and wait for its cleanup (finally/unsubscribe) to complete (#6431)
+            coordinator_task.cancel()
+            try:
+                await coordinator_task
+            except asyncio.CancelledError:
+                pass
 
         return results
+
+    async def _run_as_dependencies_end(
+        self, plan: WorkflowPlan, needs: Dict[str, List[str]], channel: str, results: Dict[str, Any]
+    ) -> None:
+        """Start every task whose dependencies have a result; those that are ready together run together."""
+        pending = list(plan.tasks)
+        running: Dict[asyncio.Task, str] = {}
+        try:
+            while pending or running:
+                for task in [t for t in pending if all(dep in results for dep in needs[t.task_id])]:
+                    pending.remove(task)
+                    enhanced_task = self._enhance_task_for_collaboration(task, channel)
+                    run = self._execute_if_due(enhanced_task, needs[task.task_id], results, results)
+                    running[asyncio.create_task(run)] = task.task_id
+                done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                for future in done:
+                    results[running.pop(future)] = await future
+        finally:
+            await self._cancel_and_collect(running)

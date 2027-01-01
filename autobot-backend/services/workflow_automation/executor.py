@@ -40,6 +40,7 @@ from type_defs.common import Metadata
 
 from .command_step import run_command_step, secret_value_redactor
 from .live_progress import WorkflowLiveProgress
+from .messaging import unmet_prerequisite_notice
 from .models import (
     ActiveWorkflow,
     PlanApprovalMode,
@@ -358,6 +359,7 @@ class WorkflowExecutor:
             logger.warning("Step %s dependencies not met", current_step.step_id)
             current_step.status = WorkflowStepStatus.SKIPPED
             self.live.announce(workflow, "workflow_approval", current_step)
+            await self.messenger.send_message(workflow.session_id, unmet_prerequisite_notice(workflow, current_step))
             workflow.current_step_index += 1
             await self.process_next_step(workflow, workflows)
             return
@@ -406,20 +408,8 @@ class WorkflowExecutor:
 
     def _check_step_dependencies(self, workflow: ActiveWorkflow, step: WorkflowStep) -> bool:
         """Check if step dependencies are satisfied"""
-        if not step.dependencies:
-            return True
-
-        for dep_step_id in step.dependencies:
-            dep_step = None
-            for s in workflow.steps:
-                if s.step_id == dep_step_id:
-                    dep_step = s
-                    break
-
-            if not dep_step or dep_step.status != WorkflowStepStatus.COMPLETED:
-                return False
-
-        return True
+        done = {s.step_id for s in workflow.steps if s.status == WorkflowStepStatus.COMPLETED}
+        return all(dep in done for dep in step.dependencies or [])
 
     def _record_step_metric(self, status: str, step_type: str = "command_execution") -> None:
         """Record the step metric; *status* is 'completed' or 'failed' (#620), vision steps pass their type (#2397)."""
@@ -854,6 +844,7 @@ class WorkflowExecutor:
             plan_summary=f"Execute {len(workflow.steps)} steps: {workflow.description}",
             total_steps=len(workflow.steps),
             steps_preview=workflow.steps,
+            order_warnings=workflow.order_warnings,
             approval_mode=approval_mode,
             status=PlanApprovalStatus.PENDING,
             risk_assessment=risk_assessment,

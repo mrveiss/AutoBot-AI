@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
-from judges import BaseLLMJudge, JudgmentDimension, JudgmentResult
+from judges import ERROR_MODEL_SENTINEL, BaseLLMJudge, JudgmentDimension, JudgmentResult
 
 logger = get_logger(__name__)
 
@@ -130,6 +130,8 @@ class TaskOutcomeJudge(BaseLLMJudge):
         tenant_id: str = "",
     ) -> None:
         """Store outcome in Redis list (scoped to *tenant_id*), keeping the last MAX_OUTCOMES_PER_TYPE."""
+        if result.llm_model_used == ERROR_MODEL_SENTINEL:
+            return  # a judgment that failed is not an outcome scored 0.0 (#24549)
         tid = _scoped_tenant(tenant_id, "_persist_outcome")
         if tid is None:
             return

@@ -65,6 +65,7 @@ from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
+from slash_secrets_command import secrets_command_args
 
 from .answer_sources import answer_target, attach_answer_proof, kb_source, proof_message
 from .attachment_context import NOTICE_TYPE, apply_attachments, take_notices
@@ -87,6 +88,7 @@ from .prompt_window import chat_request_options, note_prompt_eval
 from .reasoning_kwargs import build_reasoning_api_kwargs
 from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
+from .slash_turn import command_caller, handle_slash_command, secrets_turn
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
 from .turn_control import TURN_ENDS, LlmCallTimeout, capped_llm_post, failed_turn, stream_graph_turn, stream_legacy_turn
@@ -3182,38 +3184,6 @@ before summarizing.
         except Exception as persist_error:
             logger.error("Failed to persist exit message: %s", persist_error)
 
-    async def _handle_slash_command(self, session_id: str, message: str, workflow_messages: List[WorkflowMessage]):
-        """Handle slash command execution. Yields command response and persists."""
-        from chat_history import ChatHistoryManager
-
-        slash_handler = get_slash_command_handler()
-        logger.info("[ChatWorkflowManager] Processing slash command: %s", message[:50])
-        result = await slash_handler.execute(message, chat_id=session_id)
-
-        cmd_msg = WorkflowMessage(
-            type="response",
-            content=result.content,
-            metadata={
-                "message_type": "slash_command",
-                "command_type": result.command_type.value,
-                "success": result.success,
-                "file_paths": result.file_paths,
-            },
-        )
-        workflow_messages.append(cmd_msg)
-        yield cmd_msg
-
-        try:
-            chat_mgr = ChatHistoryManager()
-            await chat_mgr.add_message(
-                sender="assistant",
-                text=result.content,
-                message_type="slash_command",
-                session_id=session_id,
-            )
-        except Exception as persist_error:
-            logger.error("Failed to persist slash command response: %s", persist_error)
-
     async def _prepare_llm_workflow_params(
         self, session, message: str, context: Dict[str, Any] | None
     ) -> Dict[str, Any]:
@@ -3476,7 +3446,7 @@ before summarizing.
 
         slash_handler = get_slash_command_handler()
         if slash_handler.is_slash_command(message):
-            async for msg in self._handle_slash_command(session_id, message, workflow_messages):
+            async for msg in handle_slash_command(session_id, message, workflow_messages):
                 yield msg
             yield True
             return
@@ -3534,12 +3504,16 @@ before summarizing.
 
         Falls back to legacy flow if LangGraph is unavailable.
         """
+        if secrets_command_args(message) is not None:  # #24470: can carry a value, so never enters the graph
+            async for msg in secrets_turn(self, session_id, message, auth_scope):
+                yield msg
+            return
         # GH#11186: apply the trusted per-session role once here, so both the graph
         # and legacy paths carry the governed identity into the tool seam.
         context = await self._apply_session_role(session_id, context, auth_role, auth_scope)
         self._active_streams += 1
         try:
-            with llm_principal_scope_for(auth_scope):  # #19241: this turn's signed-in provider tokens, reset after
+            with llm_principal_scope_for(auth_scope), command_caller(auth_scope):  # #19241 tokens, #24482 caller
                 try:
                     async with aclosing(self._process_via_graph(session_id, message, context)) as graph_stream:
                         async for msg in graph_stream:

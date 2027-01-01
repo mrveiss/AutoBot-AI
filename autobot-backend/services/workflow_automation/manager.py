@@ -12,6 +12,11 @@ import uuid
 from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from orchestration.plan_dependencies import (
+    UNREADABLE_DEPENDENCIES,
+    carried_dependencies,
+    in_listed_dependency_order,
+)
 from orchestration.success_criteria import SuccessCriteriaEvaluator
 from orchestrator import Orchestrator
 from orchestrator import get_orchestrator_sync as get_orchestrator
@@ -53,6 +58,32 @@ def _planned_command(task: object) -> str | None:
     if not isinstance(command, str) or not command.strip():
         return None
     return command
+
+
+def _planned_steps(tasks) -> tuple[list, Dict[str, str]]:
+    """The tasks that become steps, a prerequisite before its dependents, and each one's step id."""
+    # The executor runs steps as listed and skips one whose prerequisite has not run (#17979)
+    runnable = [t for t in in_listed_dependency_order(tasks) if _planned_command(t) is not None]
+    return runnable, {task.task_id: f"step_{i + 1}" for i, task in enumerate(runnable)}
+
+
+def _order_warnings(plan) -> List[Metadata]:
+    """What the plan's approver is to know about the order of its steps (#17979).
+
+    A step offered although a task it directly waits for has no command, so is no
+    step; and dependencies of the planner that could not be understood.
+    """
+    runnable, step_ids = _planned_steps(plan.tasks)
+    actions = {task.task_id: task.action for task in plan.tasks}
+    warnings: List[Metadata] = [
+        {"code": "prerequisite_not_offered", "step_id": step_ids[task.task_id], "prerequisite": actions[dep]}
+        for task in runnable
+        for dep in task.dependencies or []
+        if dep in actions and dep not in step_ids
+    ]
+    if unreadable := plan.metadata.get(UNREADABLE_DEPENDENCIES):
+        warnings.append({"code": "dependencies_not_understood", "details": unreadable})
+    return warnings
 
 
 class WorkflowAutomationManager:
@@ -105,19 +136,25 @@ class WorkflowAutomationManager:
         try:
             context = {"shell_commands": True, "user_id": owner_id or ""}
             plan = await self.orchestrator.create_workflow_plan(user_request, context)
+            if unreadable := plan.metadata.get(UNREADABLE_DEPENDENCIES):
+                logger.warning("Chat plan dependencies not understood, steps run as listed: %s", unreadable)
             workflow_steps = self._steps_from_plan(plan.tasks, user_request)
+            self.orchestrator.active_workflows.pop(plan.plan_id, None)  # #24544: the steps carry it on
             if not workflow_steps:
                 # #13809: a plan with no command to run is the hollow workflow this
                 # issue was about; refusing it keeps the failure visible.
                 logger.warning("Chat plan for session %s carried no executable command", session_id)
                 return None
-            return await self.create_automated_workflow(
+            workflow_id = await self.create_automated_workflow(
                 name=f"Chat Request: {user_request[:50]}...",
                 description=user_request,
                 steps=workflow_steps,
                 session_id=session_id,
                 owner_id=owner_id,
             )
+            if workflow := self.active_workflows.get(workflow_id):
+                workflow.order_warnings = _order_warnings(plan)
+            return workflow_id
         except Exception as e:
             # #13730: this handler is what made the un-awaited planning calls
             # invisible — a TypeError became a plain `return None`, so both HTTP
@@ -135,27 +172,17 @@ class WorkflowAutomationManager:
         is an agent action this terminal executor cannot run; it is named in the
         log and dropped rather than replaced by a placeholder echo.
         """
-        runnable = [t for t in tasks if _planned_command(t) is not None]
-        step_ids = {task.task_id: f"step_{i + 1}" for i, task in enumerate(runnable)}
+        runnable, step_ids = _planned_steps(tasks)
         dropped = [t.action for t in tasks if t.task_id not in step_ids]
+        needs = carried_dependencies(tasks, set(step_ids))
         if dropped:
             logger.warning("Chat plan tasks without a usable command were dropped: %s", dropped)
 
-        # #13809 review: the planner copies the model's `dependencies` through
-        # unchanged, and the model has no task id to reference -- the schema
-        # asks for `["task_ids"]` but gives it no id field to assign, so the
-        # ids it invents can never match the server-generated ones. Every such
-        # reference was filtered out silently, leaving steps that look
-        # independent. The filter stays (an unresolvable id cannot be ordered
-        # against) but it no longer happens quietly. Root cause is in the
-        # shared planning prompt, which other callers use: #17979.
-        unresolved = sorted({d for task in runnable for d in (task.dependencies or []) if d not in step_ids})
+        # A dependency on a dropped task has passed to that task's own (#17979);
+        # what is still no step names no task of the plan at all.
+        unresolved = sorted({d for task in runnable for d in needs[task.task_id] if d not in step_ids})
         if unresolved:
-            logger.warning(
-                "Chat plan dependencies did not resolve to a step and were dropped: %s. "
-                "The steps below are ordered as listed, not as the planner intended (#17979).",
-                unresolved,
-            )
+            logger.warning("Chat plan dependencies that name no task were dropped: %s", unresolved)
         return [
             WorkflowStep(
                 step_id=step_ids[task.task_id],
@@ -163,7 +190,7 @@ class WorkflowAutomationManager:
                 description=task.action,
                 explanation=f"This step is part of: {user_request}",
                 requires_confirmation=True,
-                dependencies=[step_ids[d] for d in (task.dependencies or []) if d in step_ids],
+                dependencies=[step_ids[d] for d in needs[task.task_id] if d in step_ids],
             )
             for task in runnable
         ]

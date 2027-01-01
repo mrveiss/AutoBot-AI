@@ -14,11 +14,13 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
 
+from api.goal_permission import admit_goal, goal_denied
 from api.system_health import ComponentHealth, KnownProbes, register_health_probe
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket, check_admin_permission, get_current_user
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.websocket_subprotocol import accept_websocket
+from chat_command_gate import commands_refused, masked_model_input
 
 if TYPE_CHECKING:
     from intelligence.intelligent_agent import IntelligentAgent
@@ -107,6 +109,13 @@ async def get_agent() -> "IntelligentAgent":
             )
 
 
+def _socket_refusal(websocket: WebSocket, user: dict, goal: str) -> str | None:
+    """Why the socket does not hand *goal* to the agent: a command, or no permission to submit goals."""
+    if refused := commands_refused(goal):  # #24482
+        return refused
+    return "Permission denied to submit goal" if goal_denied(websocket.app, user, goal) else None
+
+
 # Router - no prefix needed as it's added when mounting
 router = APIRouter(tags=["intelligent-agent"])
 
@@ -119,6 +128,7 @@ router = APIRouter(tags=["intelligent-agent"])
 )
 async def process_natural_language_goal(
     request: GoalRequest,
+    http_request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     """
@@ -133,6 +143,8 @@ async def process_natural_language_goal(
     task_type = "natural_language_goal"
     agent_type = "intelligent_agent"
 
+    if denied := admit_goal(http_request.app, current_user, request):  # #24482
+        return denied
     agent = await get_agent()
 
     start_time = time.time()
@@ -293,12 +305,15 @@ async def websocket_stream(websocket: WebSocket):
             # Receive goal from client
             data = await websocket.receive_json()
             goal = data.get("goal", "")
-            context = data.get("context", {})
+            context = masked_model_input(data.get("context", {}))
 
             if not goal:
                 await websocket.send_json({"type": "error", "content": "No goal provided"})
                 continue
-            logger.info("Processing WebSocket goal: %s", goal)
+            if refused := _socket_refusal(websocket, user, goal):
+                await websocket.send_json({"type": "error", "content": refused})
+                continue
+            logger.info("Processing WebSocket goal")
             try:
                 # Stream chunks back to client
                 async for chunk in agent.process_natural_language_goal(goal, context=context):

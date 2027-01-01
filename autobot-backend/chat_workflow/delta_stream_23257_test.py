@@ -28,6 +28,12 @@ SPLIT_CHUNKS = ["Hello [NO", "TE]wrapped te", "xt[/NO", "TE] and more [OK] done.
 SPLIT_CLEANED = "Hello wrapped text and more [OK] done."
 
 
+@pytest.fixture(autouse=True)
+def _own_chat(monkeypatch):
+    """The routes' ownership check (#24482) is not what these tests drive."""
+    monkeypatch.setattr("api.chat_admission.validate_session_ownership", AsyncMock())
+
+
 def _frames(chunks, delta):
     """Frames a reply of *chunks* yields in the given mode, plus the closing frames the SSE layer adds."""
     msg = StreamingMessage(type="response")

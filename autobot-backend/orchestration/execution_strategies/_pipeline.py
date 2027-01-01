@@ -35,6 +35,7 @@ class PipelineStrategy(BaseExecutionStrategy):
     async def execute(self, plan: WorkflowPlan) -> Dict[str, Any]:
         """Execute tasks in pipeline mode where outputs feed into next inputs"""
         results = {}
+        needs = self._resolvable_needs(plan)  # refused before anything runs (#24531)
 
         # Group tasks into pipeline stages
         stages = self._group_pipeline_stages(plan.tasks, plan.dependencies_graph)
@@ -43,8 +44,9 @@ class PipelineStrategy(BaseExecutionStrategy):
         for stage_num, stage_tasks in enumerate(stages):
             logger.info("Executing pipeline stage %d/%d", stage_num + 1, len(stages))
 
+            context = {**results, **pipeline_data}
             stage_results = await asyncio.gather(
-                *[self._safe_execute(task, {**results, **pipeline_data}) for task in stage_tasks]
+                *[self._execute_if_due(task, needs[task.task_id], results, context) for task in stage_tasks]
             )
 
             stage_failed = False
@@ -52,7 +54,10 @@ class PipelineStrategy(BaseExecutionStrategy):
                 results[task.task_id] = result
                 if result.get("status") == "completed" and "output" in result:
                     pipeline_data.update(result["output"])
-                if self._is_required_failure(task, result):
+                # A required task that ran and failed stops the run. One that was not run
+                # stays failed in the results, and the other chains go on: what it waited
+                # for was optional, or the run would have stopped there.
+                if self._is_required_failure(task, result) and not self._unmet(needs[task.task_id], results):
                     stage_failed = True
 
             if stage_failed:

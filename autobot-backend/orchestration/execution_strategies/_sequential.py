@@ -14,6 +14,7 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.logging_manager import get_logger
 from exceptions import WorkflowValidationError
 
+from ..plan_dependencies import UNREADABLE_DEPENDENCIES, in_listed_dependency_order
 from ..types import AgentTask, WorkflowPlan
 from ._base import BaseExecutionStrategy
 
@@ -41,6 +42,9 @@ class SequentialStrategy(BaseExecutionStrategy):
 
         # Sort tasks by dependencies and priority; refuse an unschedulable plan before any task runs
         sorted_tasks = self._topological_sort_tasks(plan.tasks, plan.dependencies_graph)
+        if plan.metadata.get(UNREADABLE_DEPENDENCIES):
+            # What the planner meant is unknown, so its listing is the order, not priority (#17979)
+            sorted_tasks = in_listed_dependency_order(plan.tasks)
         self._reject_unknown_dependencies(sorted_tasks)
 
         for task in sorted_tasks:
@@ -49,11 +53,9 @@ class SequentialStrategy(BaseExecutionStrategy):
             try:
                 await self._wait_for_dependencies(task, results)
             except RuntimeError as exc:
-                result = task.to_failed_result(str(exc))
-                results[task.task_id] = result
-                if self._is_required_failure(task, result):
-                    logger.error("Required task %s blocked by failed dep, stopping", task.task_id)
-                    break
+                # Not run, so failed, and the run goes on: what it waited for was
+                # optional, or the run would have stopped there.
+                results[task.task_id] = task.to_failed_result(str(exc))
                 continue
 
             result = await self._safe_execute(task, results)

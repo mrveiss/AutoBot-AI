@@ -28,7 +28,8 @@ _PLANNING_PROMPT_TEMPLATE = """\
         {similar_trajectories_section}
         Create a workflow plan with:
         1. Required agents and their specific tasks
-        2. Task dependencies (which tasks must complete before others)
+        2. Task dependencies: give every task its own "id", and list in "dependencies" the ids of the
+           tasks that must complete before it (an empty list when it waits for none)
         3. Execution strategy (sequential, parallel, pipeline, collaborative)
         4. Success criteria
         5. Estimated duration and resource requirements
@@ -38,10 +39,20 @@ _PLANNING_PROMPT_TEMPLATE = """\
             "strategy": "parallel|sequential|pipeline|collaborative",
             "tasks": [
                 {{
+                    "id": "t1",
                     "agent": "agent_type",
                     "action": "specific_action",
                     "inputs": {{}},
-                    "dependencies": ["task_ids"],
+                    "dependencies": [],
+                    "priority": 1-10,
+                    "capabilities_required": ["capability_names"]
+                }},
+                {{
+                    "id": "t2",
+                    "agent": "agent_type",
+                    "action": "action_that_needs_the_first",
+                    "inputs": {{}},
+                    "dependencies": ["t1"],
                     "priority": 1-10,
                     "capabilities_required": ["capability_names"]
                 }}

@@ -55938,6 +55938,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ExecutionStrategy
+         * @enum {string}
+         */
+        ExecutionStrategy: "sequential" | "parallel" | "pipeline" | "collaborative" | "adaptive";
         /** ExecutorRollupCell */
         ExecutorRollupCell: {
             /** Executor Class */
@@ -81934,17 +81939,13 @@ export interface components {
         WorkflowRequest: {
             /** Goal */
             goal: string;
-            /** Strategy */
-            strategy?: string | null;
+            strategy?: components["schemas"]["ExecutionStrategy"] | null;
             /** Context */
             context?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Max Parallel Tasks
-             * @default 5
-             */
-            max_parallel_tasks: number | null;
+            /** Max Parallel Tasks */
+            max_parallel_tasks?: number | null;
         } & {
             [key: string]: unknown;
         };

@@ -174,12 +174,9 @@ class WorkflowRunner:
 
     async def execute_workflow(self, plan: WorkflowPlan, _depth: int = 0) -> Dict[str, Any]:
         """Execute a WorkflowPlan through the strategy handler."""
-        # #7431 Phase 3: refuse to execute a plan blocked on async skill
-        # generation. The resume path (BlockedPlanResumer subscriber, lands
-        # in a forthcoming commit) re-invokes execute_workflow once the
-        # awaited skill is promoted via the skill_promoted Redis pub-sub
-        # event. Returning a structured response (rather than raising) lets
-        # the caller decide whether to retry, surface to user, or wait.
+        # #7431 Phase 3: refuse a plan blocked on async skill generation, as a
+        # structured answer so the caller can retry or wait. It stays in
+        # active_workflows for the resume that a skill_promoted event triggers.
         if plan.status == "blocked":
             pending_ids = [t.pending_skill_id for t in plan.tasks if t.pending_skill_id]
             logger.info(
@@ -209,6 +206,9 @@ class WorkflowRunner:
             return await self._handle_workflow_execution_success(plan, results, start_time)
         except Exception as e:
             return await self._handle_workflow_execution_failure(plan, e, results, _depth)
+        finally:
+            if _depth == 0:  # the run is over; a finished plan is no longer an active one
+                self.active_workflows.pop(plan.plan_id, None)
 
     async def get_agent_recommendations(self, capabilities_needed: Set) -> List[str]:
         return await self._agent_router.get_agent_recommendations(capabilities_needed)
@@ -290,10 +290,9 @@ class WorkflowRunner:
         return {"resumed": True, "result": result}
 
     async def _rebind_blocked_tasks(self, plan: WorkflowPlan) -> None:
-        """Re-run ``_bind_skill_to_task`` for every task in a freshly-unblocked
-        plan. Used by ``try_resume_blocked_plan`` to reconcile the plan with
-        the current SkillRegistry contents (which may have grown since the
-        plan was originally constructed)."""
+        """Re-run ``_bind_skill_to_task`` for every task in a freshly-unblocked plan.
+        Used by ``try_resume_blocked_plan`` to reconcile the plan with the current
+        SkillRegistry contents (which may have grown since it was constructed)."""
         any_pending = False
         for task in plan.tasks:
             # Reset only the binding fields; leave inputs/dependencies/etc alone.
@@ -520,6 +519,7 @@ class WorkflowRunner:
                 return replan_result
 
         for fallback in plan.fallback_plans or []:
+            fallback.metadata.update({k: plan.metadata.get(k) for k in ("max_parallel_tasks", "requested_strategy")})
             try:
                 return await self.execute_workflow(fallback, _depth + 1)
             except Exception as fe:

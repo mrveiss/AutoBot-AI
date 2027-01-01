@@ -24,6 +24,7 @@ from autobot_shared.monitoring.metrics.websocket import DROP_NS_WORKFLOW_NOTICES
 from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
 from type_defs.common import Metadata
 
+from .models import WorkflowStepStatus
 from .workflow_ownership import may_watch_workflow
 
 logger = get_logger(__name__)
@@ -47,6 +48,24 @@ def _frame(message: Metadata) -> Metadata:
     elif kind == "workflow_plan_presented":
         frame["plan"] = message["plan"]  # the approval dialog shows it; the pending-approval route gives the same
     return frame
+
+
+def unmet_prerequisite_notice(workflow: Any, step: Any) -> Metadata:
+    """The notice for a step that will not run because a step it needs did not complete (#17979).
+
+    It takes the message type of a step refused before it ran, which the builder
+    shows with its reason.
+    """
+    done = {s.step_id for s in workflow.steps if s.status == WorkflowStepStatus.COMPLETED}
+    names = {s.step_id: s.description for s in workflow.steps}
+    missing = ", ".join(f"{dep} ({names.get(dep, 'unknown')})" for dep in step.dependencies if dep not in done)
+    return {
+        "type": "step_rejected_by_judge",
+        "workflow_id": workflow.workflow_id,
+        "step_id": step.step_id,
+        "reason": f"{step.step_id} ({step.description}) needs {missing}, which did not complete",
+        "suggestions": [],
+    }
 
 
 class WorkflowMessenger:

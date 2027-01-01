@@ -235,8 +235,13 @@ async def compare_models(
       {"model": "provider/model", "error": "message", "done": true}
     """
     from autobot_shared.principal import resolve_principal_id
+    from chat_command_gate import commands_refused
     from llm_shared.run_credentials import stream_with_llm_principal
     from services.chat_budget_gate import enforce_chat_budget
+
+    if refused := commands_refused(body.prompt, body.context):  # #24482: no model is asked
+        events = [_sse({"model": model, "error": refused, "done": True}) for model in body.models]
+        return StreamingResponse(iter(events), media_type="text/event-stream")
 
     # Ensure LLMInterface singleton is initialized (used for future non-registry paths).
     await _get_compare_interface()

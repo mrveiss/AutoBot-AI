@@ -200,13 +200,10 @@ def test_only_a_non_empty_string_command_is_runnable(label, inputs, expected):
 
 
 def test_a_dependency_that_cannot_resolve_is_logged_rather_than_dropped_in_silence(caplog):
-    """The planner's schema asks for ids it never gives the model.
+    """A dependency on something that is no step is dropped and named.
 
-    `dependencies: ["task_ids"]` is requested, but no task carries an id field
-    the model can assign -- ids are generated server-side. So every reference
-    the model writes is unresolvable by construction, and filtering it left two
-    steps that look independent when the plan said one waits for the other.
-    The filter is still right; the silence was not. Root cause: #17979.
+    The planner's references are mapped to generated ids (#17979), so this is a
+    prerequisite dropped for want of a command.
     """
     from services.workflow_automation.manager import WorkflowAutomationManager
 
