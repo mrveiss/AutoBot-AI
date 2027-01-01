@@ -21,6 +21,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from autobot_shared.logging_once import reset_log_once  # noqa: E402
 from config import loader  # noqa: E402
 from config.validation import validate_startup_config  # noqa: E402
 
@@ -143,8 +144,8 @@ class TestRedisHostRequirement:
     ],
     ids=["yaml", "json"],
 )
-def test_a_file_that_still_has_the_retired_setting_is_told_once(tmp_path, monkeypatch, caplog, file_name, text, key):
-    monkeypatch.setattr(loader, "_WARNED_RETIRED", set())
+def test_a_file_that_still_has_the_retired_setting_is_told_once(tmp_path, caplog, file_name, text, key):
+    reset_log_once(loader.logger)
     path = tmp_path / file_name
     path.write_text(text, encoding="utf-8")
     load = loader.load_yaml_config if file_name.endswith("yaml") else loader.load_json_settings

@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Tuple
 
 import yaml
 
+from autobot_shared.logging_once import log_once
 from autobot_shared.pass_through import PassThroughError
 from config.defaults import get_default_config
 from constants.threshold_constants import StringParsingConstants
@@ -104,7 +105,6 @@ def unshared(node: Any) -> Any:
 
 #: Settings removed on purpose, mapped to the issue that retired them. A file that still has one is told once.
 RETIRED_CONFIG_KEYS: Dict[Tuple[str, ...], int] = {("memory", "redis", "enabled"): 23734, ("redis", "enabled"): 23734}
-_WARNED_RETIRED: set[Tuple[str, Tuple[str, ...]]] = set()
 
 
 def warn_retired_keys(settings: Any, source: Path) -> None:
@@ -113,12 +113,10 @@ def warn_retired_keys(settings: Any, source: Path) -> None:
         node = settings
         for key in path[:-1]:
             node = node.get(key) if isinstance(node, dict) else None
-        seen = (str(source), path)
-        if isinstance(node, dict) and path[-1] in node and seen not in _WARNED_RETIRED:
-            _WARNED_RETIRED.add(seen)
-            logger.warning(
-                "Setting '%s' is retired (#%s) and ignored; remove it from %s", ".".join(path), issue, source
-            )
+        if isinstance(node, dict) and path[-1] in node:
+            name = ".".join(path)
+            told = "Setting '%s' is retired (#%s) and ignored; remove it from %s"
+            log_once(logger, logging.WARNING, f"retired:{name}:{source}", told, name, issue, source)
 
 
 def load_yaml_config(config_file: Path) -> Dict[str, Any]:
