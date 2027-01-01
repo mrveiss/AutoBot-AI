@@ -19,6 +19,7 @@ from typing import Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api.knowledge_error_mapping import raise_if_refused
 from api.knowledge_readable_ids import readable_fact_ids
 from api.schemas_knowledge import (
     KnowledgeAccessInfoResponse,
@@ -148,6 +149,7 @@ async def _write_fact_metadata(kb, fact_id: str, metadata: Dict) -> None:
     """
     changed = {key: metadata[key] for key in CHANGE_KEYS if key in metadata}  # only who may read it (#24316)
     result = await kb.update_fact(fact_id=fact_id, metadata=changed)
+    raise_if_refused(result)  # 503, not 500, when the claim store fails here
     if result.get("status") != "success":
         # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
         detail = result["message"] if result.get("search_stale") else "Failed to update the fact's permissions"

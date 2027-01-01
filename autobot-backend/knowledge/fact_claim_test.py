@@ -10,6 +10,7 @@ stand-in merges and re-files as ``update_fact`` does.
 
 import asyncio
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,7 +23,10 @@ from api.chat_knowledge_session_facts import _preserve_single_fact
 from api.knowledge_maintenance import _handle_update_fact_result
 from autobot_shared.content_digest import content_digest
 from autobot_shared.coordination import work_claims
-from knowledge.fact_claim import BUSY, UNAVAILABLE, change_stored_metadata
+from autobot_shared.ssot_config import config
+from knowledge import fact_claim as fact_claim_module
+from knowledge.fact_claim import BUSY, UNAVAILABLE, FactClaimUnavailable, change_stored_metadata, refusal
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_sharing import FactSharingMixin
 from knowledge.ingest_sanitize import merge_update_metadata
 from knowledge.ownership import KnowledgeOwnership
@@ -108,6 +112,9 @@ async def test_a_second_writer_is_refused_while_the_first_holds_the_entry():
     assert refused.value.status_code == 409
     assert refused.value.detail["message"] == BUSY
     assert sorted(refused.value.detail["shared_with"]) == ["ann", "bob"]  # what is stored at this moment
+    direct = _editing_kb({})  # the real update_fact, not this store's stand-in
+    assert (await direct.update_fact("f1", metadata={"title": "t"})).get("busy") is True
+    direct._durable_update_or_adopt.assert_not_awaited()
 
     go_on.set()
     await removal
@@ -212,6 +219,17 @@ async def test_a_tag_change_is_refused_while_another_writer_holds_the_entry():
     assert kb.metadata() == before
 
 
+@pytest.mark.asyncio
+async def test_a_claim_store_that_fails_at_the_write_answers_unavailable():
+    kb = await _filed(shared_with=["ann"])
+    kb.update_fact = AsyncMock(return_value=refusal(FactClaimUnavailable()))
+
+    with pytest.raises(HTTPException) as refused:
+        await _share(kb, user_ids=["carol"])
+
+    assert (refused.value.status_code, refused.value.detail) == (503, UNAVAILABLE)
+
+
 class _Versioned(VersioningMixin):
     def __init__(self, redis_client):
         self.redis_client = redis_client
@@ -226,6 +244,31 @@ async def test_a_revert_restores_text_not_permissions():
 
     assert kb.metadata()["shared_with"] == ["ann"]
     assert (kb.metadata()["title"], kb.metadata()["owner_id"]) == ("old", "owner")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("collection", config.research_quarantine_collection),
+        ("verification_status", "rejected"),
+        ("superseded_pending", "True"),
+        ("is_active", "False"),
+        ("valid_from", "2999-01-01T00:00:00+00:00"),
+        ("valid_to", "2000-01-01T00:00:00+00:00"),
+        ("valid_until", "2000-01-01T00:00:00+00:00"),
+    ],
+)
+async def test_a_revert_keeps_the_entrys_current_state_marks(field, value):
+    marked, unmarked = await _filed(**{field: value}), await _filed()
+    versioned_without = {"content": "older", "metadata": {"title": "old"}}
+    versioned_with = {"content": "older", "metadata": {field: value}}
+
+    assert await _Versioned(marked.redis_client)._apply_version_to_fact("f1", versioned_without) is True
+    assert await _Versioned(unmarked.redis_client)._apply_version_to_fact("f1", versioned_with) is True
+
+    assert marked.metadata()[field] == value
+    assert field not in unmarked.metadata()
 
 
 @pytest.mark.asyncio
@@ -308,3 +351,108 @@ def test_the_edit_route_answers_a_refused_write_by_its_reason(flag, status):
         _handle_update_fact_result({"status": "error", "message": "fixed", flag: True}, "f1")
 
     assert refused.value.status_code == status
+
+
+def _tagged_entries(**tags_by_id):
+    """Entries with their metadata tags; every one of them is filed under ``tag:old``."""
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    for fact_id, tags in tags_by_id.items():
+        redis.hset(f"fact:{fact_id}", "metadata", json.dumps({"tags": tags}))
+        redis.sadd("tag:old", fact_id)
+    return redis
+
+
+def _stored_tags(redis, fact_id):
+    return json.loads(redis.hget(f"fact:{fact_id}", "metadata"))["tags"]
+
+
+def _rename(kb):
+    return kb.rename_tag("old", "new")
+
+
+def _merge(kb):
+    return kb.merge_tags(["old"], "new")
+
+
+def _delete(kb):
+    return kb.delete_tag_globally("old")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [_rename, _merge, _delete])
+async def test_an_entry_tagged_during_the_change_stays_under_the_tag(change):
+    redis = _tagged_entries(f1=["old"])
+    kb = _Tagged(redis)
+    members = redis.smembers
+
+    def members_then_a_new_one(key):
+        found = members(key)
+        redis.sadd("tag:old", "f9")
+        return found
+
+    with patch.object(redis, "smembers", members_then_a_new_one):
+        await change(kb)
+
+    assert members("tag:old") == {"f9"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", [_rename, _merge])
+async def test_an_entry_that_no_longer_has_the_tag_gets_no_new_one(change):
+    redis = _tagged_entries(f1=["other"])
+
+    answer = await change(_Tagged(redis))
+
+    assert (answer["affected_count"], answer.get("status"), answer.get("not_changed_count")) == (0, None, None)
+    assert _stored_tags(redis, "f1") == ["other"]
+    assert (redis.smembers("tag:old"), redis.smembers("tag:new")) == (set(), set())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command,first", [("sadd", "add_tags_to_fact"), ("srem", "remove_tags_from_fact")])
+async def test_the_tag_sets_change_inside_the_claim(command, first):
+    redis = _tagged_entries(f1=["old"])
+    kb = _Tagged(redis)
+    inside, go_on = threading.Event(), threading.Event()
+    real = getattr(redis, command)
+
+    def held_open(*args):
+        inside.set()
+        go_on.wait(5)
+        return real(*args)
+
+    with patch.object(redis, command, held_open):
+        running = asyncio.create_task(getattr(kb, first)("f1", ["old"]))
+        assert await asyncio.to_thread(inside.wait, 5)
+        second = await (kb.remove_tags_from_fact if first == "add_tags_to_fact" else kb.add_tags_to_fact)("f1", ["old"])
+        go_on.set()
+        await running
+
+    assert second.get("busy") is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["add_tags_to_fact", "remove_tags_from_fact"])
+async def test_an_entry_deleted_before_the_claim_is_not_written_back(change):
+    redis = _tagged_entries(f1=["old"])
+    take = fact_claim_module.work_claim
+
+    def deleted_first(*args, **kwargs):
+        redis.delete("fact:f1")
+        return take(*args, **kwargs)
+
+    with patch.object(fact_claim_module, "work_claim", deleted_first):
+        answer = await getattr(_Tagged(redis), change)("f1", ["new"])
+
+    assert (answer["status"], answer["message"]) == ("error", FACT_NOT_FOUND)
+    assert redis.exists("fact:f1") == 0
+
+
+@pytest.mark.asyncio
+async def test_an_entry_without_metadata_can_be_tagged():
+    redis = fakeredis.FakeRedis(decode_responses=True)
+    redis.hset("fact:f1", "content", "text")
+
+    answer = await _Tagged(redis).add_tags_to_fact("f1", ["new"])
+
+    assert (answer["status"], answer["tags"]) == ("success", ["new"])

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     import redis
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_claim import FactNotWritten, change_stored_metadata, refusal
+from knowledge.fact_claim import FactNotWritten, change_stored_metadata, fact_claim, refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import facts_page_by_id
 from knowledge.search_components.helpers import matches_category
@@ -52,8 +52,13 @@ class TagsMixin(TagStyleMixin):
         """Normalize tags to lowercase and strip whitespace (Issue #398: extracted)."""
         return [t.lower().strip() for t in tags if t.strip()]
 
-    async def _set_fact_tags(self, fact_id: str, change: Callable[[set], set]) -> tuple[List[str], List[str]]:
-        """Write ``change(current tags)`` inside the claim; the tags after, and those added or removed."""
+    async def _set_fact_tags(
+        self, fact_id: str, change: Callable[[set], set], index_op: Callable, tags: List[str]
+    ) -> tuple[List[str], List[str]] | None:
+        """Write ``change(current tags)``, and *index_op* on each set of *tags*, inside the entry's claim.
+
+        Answers the tags after and those added or removed, or ``None`` for an entry that is gone.
+        """
         after, differing = [], []
 
         def apply(metadata: dict) -> None:
@@ -63,7 +68,11 @@ class TagsMixin(TagStyleMixin):
             differing.extend(sorted(before ^ new))
             metadata["tags"] = list(after)
 
-        await change_stored_metadata(self.redis_client, fact_id, apply, create=True)
+        async with fact_claim(fact_id):
+            if not await asyncio.to_thread(self.redis_client.exists, f"fact:{fact_id}"):
+                return None
+            await change_stored_metadata(self.redis_client, fact_id, apply, create=True)
+            await asyncio.gather(*[asyncio.to_thread(index_op, f"tag:{tag}", fact_id) for tag in tags])
         return after, differing
 
     async def add_tags_to_fact(self, fact_id: str, tags: List[str]) -> Dict[str, Any]:
@@ -73,14 +82,12 @@ class TagsMixin(TagStyleMixin):
             if not normalized_tags:
                 return {"status": "error", "message": "No valid tags provided"}
 
-            if not await asyncio.to_thread(self.redis_client.exists, f"fact:{fact_id}"):
-                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
-
-            after, added = await self._set_fact_tags(fact_id, lambda current: current | set(normalized_tags))
-
-            await asyncio.gather(
-                *[asyncio.to_thread(self.redis_client.sadd, f"tag:{tag}", fact_id) for tag in normalized_tags]
+            written = await self._set_fact_tags(
+                fact_id, lambda current: current | set(normalized_tags), self.redis_client.sadd, normalized_tags
             )
+            if written is None:
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
+            after, added = written
 
             logger.info("Added tags %s to fact %s", normalized_tags, fact_id)
             return {"status": "success", "tags": after, "tags_added": added}
@@ -98,14 +105,12 @@ class TagsMixin(TagStyleMixin):
             if not normalized_tags:
                 return {"status": "error", "message": "No valid tags provided"}
 
-            if not await asyncio.to_thread(self.redis_client.exists, f"fact:{fact_id}"):
-                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
-
-            after, removed = await self._set_fact_tags(fact_id, lambda current: current - set(normalized_tags))
-
-            await asyncio.gather(
-                *[asyncio.to_thread(self.redis_client.srem, f"tag:{tag}", fact_id) for tag in normalized_tags]
+            written = await self._set_fact_tags(
+                fact_id, lambda current: current - set(normalized_tags), self.redis_client.srem, normalized_tags
             )
+            if written is None:
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
+            after, removed = written
 
             logger.info("Removed tags %s from fact %s", normalized_tags, fact_id)
             return {"status": "success", "tags": after, "tags_removed": removed}
@@ -157,6 +162,13 @@ class TagsMixin(TagStyleMixin):
         except Exception as e:
             logger.error("Failed to search facts by tags: %s", e)
             return {"status": "error", "message": "Tag operation failed"}
+
+    async def _find_orphaned_tags(self) -> list[str]:
+        """Return names of tags that have zero associated facts."""
+        result = await self.list_all_tags()
+        if result.get("status") != "success":  # a failed read is not "no orphaned tags" (#24297)
+            raise RuntimeError("Tag listing failed")
+        return [t["tag"] for t in result.get("tags", []) if t.get("fact_count", 1) == 0]
 
     async def list_all_tags(self, prefix: str | None = None, limit: int | None = None) -> Dict[str, Any]:
         """List tags by fact count; ``total_count`` counts all that match *prefix*, before *limit*."""
@@ -269,12 +281,24 @@ class TagsMixin(TagStyleMixin):
                 reason = refused.reason
         return changed, refused_ids, reason
 
-    async def _retire_tag(self, tag: str, fact_ids, refused_ids: set) -> None:
-        """Take *tag*'s set down to the refused facts; with none refused the set goes."""
-        if not refused_ids:
-            await asyncio.to_thread(self.redis_client.delete, f"tag:{tag}")
-        elif done := set(fact_ids) - refused_ids:
-            await asyncio.to_thread(self.redis_client.srem, f"tag:{tag}", *done)
+    async def _move_tags(self, fact_id: str, sources: List[str], target: str | None = None) -> bool:
+        """Take *sources* off one entry, in its metadata and in their sets, inside its claim.
+
+        *target* replaces them only on an entry that still carries one of them; ``False`` means it carried none.
+        """
+
+        def move(metadata: dict) -> bool:
+            tags = set(metadata.get("tags", []))
+            metadata["tags"] = list(tags - set(sources) | ({target} if target else set()))
+            return not tags.isdisjoint(sources)  # False: nothing to write
+
+        async with fact_claim(fact_id):
+            moved = await change_stored_metadata(self.redis_client, fact_id, move)
+            if moved and target:
+                await asyncio.to_thread(self.redis_client.sadd, f"tag:{target}", fact_id)
+            for source in sources:
+                await asyncio.to_thread(self.redis_client.srem, f"tag:{source}", fact_id)
+        return moved
 
     def _tag_change_outcome(self, changed: int, refused_ids: set, reason: str, message: str) -> Dict[str, Any]:
         """The counts and message of a tag change over many facts; never reads as full when one was refused."""
@@ -284,14 +308,6 @@ class TagsMixin(TagStyleMixin):
             outcome["not_changed_count"] = len(refused_ids)
             outcome["message"] = f"{changed} facts updated, {len(refused_ids)} not changed: {reason}"
         return outcome
-
-    async def _update_fact_tag_rename(self, fact_id: str, old_tag: str, new_tag: str) -> bool:
-        """Update a single fact's tags for rename (Issue #398: extracted)."""
-
-        def rename(metadata: dict) -> None:
-            metadata["tags"] = list(set(metadata.get("tags", [])) - {old_tag} | {new_tag})
-
-        return await change_stored_metadata(self.redis_client, fact_id, rename)
 
     def _validate_rename_tags(self, old_tag: str, new_tag: str) -> tuple[str, str, Dict[str, Any] | None]:
         """Validate and normalize tag names for rename operation. Issue #620."""
@@ -315,14 +331,10 @@ class TagsMixin(TagStyleMixin):
             )
         return old_tag, new_tag, None
 
-    async def _finalize_tag_rename(
-        self, old_tag: str, new_tag: str, fact_ids: List[str], updated_count: int, refused_ids: set, reason: str
+    def _finalize_tag_rename(
+        self, old_tag: str, new_tag: str, updated_count: int, refused_ids: set, reason: str
     ) -> Dict[str, Any]:
-        """Finalize tag rename by updating Redis keys and returning result. Issue #620."""
-        if done := set(fact_ids) - refused_ids:
-            await asyncio.to_thread(self.redis_client.sadd, f"tag:{new_tag}", *done)
-        await self._retire_tag(old_tag, fact_ids, refused_ids)
-
+        """The answer of a tag rename. Issue #620."""
         logger.info("Renamed tag '%s' to '%s', updated %d facts", old_tag, new_tag, updated_count)
 
         message = f"Tag renamed successfully, {updated_count} facts updated"
@@ -344,30 +356,18 @@ class TagsMixin(TagStyleMixin):
             fact_ids = await self._get_fact_ids_for_tag_key(old_tag_key)
 
             if not fact_ids:
-                await asyncio.to_thread(self.redis_client.delete, old_tag_key)
                 return {
                     "success": True,
                     "message": "Tag had no facts",
                     "affected_count": 0,
                 }
 
-            rename_one = functools.partial(self._update_fact_tag_rename, old_tag=old_tag, new_tag=new_tag)
-            changes = await self._change_each(fact_ids, rename_one)
-            return await self._finalize_tag_rename(old_tag, new_tag, fact_ids, *changes)
+            rename_one = functools.partial(self._move_tags, sources=[old_tag], target=new_tag)
+            return self._finalize_tag_rename(old_tag, new_tag, *await self._change_each(fact_ids, rename_one))
 
         except Exception as e:
             logger.error("Failed to rename tag '%s' to '%s': %s", old_tag, new_tag, e)
             return {"success": False, "message": "Tag operation failed"}
-
-    async def _remove_tag_from_fact_metadata(self, fact_id: str, tag: str) -> bool:
-        """Remove a single tag from a fact's metadata (Issue #398: extracted)."""
-
-        def remove(metadata: dict) -> bool:
-            tags = set(metadata.get("tags", []))
-            metadata["tags"] = list(tags - {tag})
-            return tag in tags  # False: nothing to write
-
-        return await change_stored_metadata(self.redis_client, fact_id, remove)
 
     async def delete_tag_globally(self, tag: str) -> Dict[str, Any]:
         """Delete a tag from all facts globally (Issue #398: refactored)."""
@@ -383,9 +383,8 @@ class TagsMixin(TagStyleMixin):
 
             fact_ids = await self._get_fact_ids_for_tag_key(tag_key)
 
-            remove_one = functools.partial(self._remove_tag_from_fact_metadata, tag=tag)
+            remove_one = functools.partial(self._move_tags, sources=[tag])
             removed_count, refused_ids, reason = await self._change_each(fact_ids, remove_one)
-            await self._retire_tag(tag, fact_ids, refused_ids)
 
             logger.info("Deleted tag '%s' globally, removed from %d facts", tag, removed_count)
 
@@ -411,25 +410,6 @@ class TagsMixin(TagStyleMixin):
                     all_fact_ids.add(decode_redis_value(fid))
 
         return all_fact_ids, existing_tags
-
-    async def _update_fact_tags_for_merge(self, fact_ids: set, source_tags: List[str], target_tag: str) -> tuple:
-        """Update fact metadata for tag merge (Issue #398: extracted); see ``_change_each`` for the answer."""
-
-        def merge(metadata: dict) -> None:
-            metadata["tags"] = list(set(metadata.get("tags", [])) - set(source_tags) | {target_tag})
-
-        return await self._change_each(
-            fact_ids, functools.partial(change_stored_metadata, self.redis_client, change=merge)
-        )
-
-    async def _update_tag_indices_for_merge(
-        self, fact_ids: set, source_tags: List[str], target_tag: str, refused_ids: set
-    ) -> None:
-        """Update tag indices after merge (Issue #398: extracted)."""
-        if done := set(fact_ids) - refused_ids:
-            await asyncio.to_thread(self.redis_client.sadd, f"tag:{target_tag}", *done)
-        for source_tag in source_tags:
-            await self._retire_tag(source_tag, fact_ids, refused_ids)
 
     def _validate_merge_inputs(self, source_tags: List[str], target_tag: str) -> tuple[Dict | None, List[str], str]:
         """Validate merge inputs, returns (error_response, normalized_sources, target)."""
@@ -471,10 +451,8 @@ class TagsMixin(TagStyleMixin):
                     "affected_count": 0,
                 }
 
-            changed, refused_ids, reason = await self._update_fact_tags_for_merge(
-                all_fact_ids, existing_source_tags, target_tag
-            )
-            await self._update_tag_indices_for_merge(all_fact_ids, existing_source_tags, target_tag, refused_ids)
+            merge_one = functools.partial(self._move_tags, sources=existing_source_tags, target=target_tag)
+            changed, refused_ids, reason = await self._change_each(all_fact_ids, merge_one)
 
             logger.info("Merged tags %s into '%s', updated %d facts", existing_source_tags, target_tag, changed)
 

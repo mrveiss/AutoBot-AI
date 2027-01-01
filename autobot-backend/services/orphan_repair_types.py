@@ -62,9 +62,9 @@ class KnowledgeFactRepairer:
     async def _kb(self) -> Any:
         if self._kb_factory is not None:
             return await self._kb_factory()
-        from knowledge_factory import get_or_create_knowledge_base
+        from knowledge_factory import resolve_knowledge_base_async
 
-        return await get_or_create_knowledge_base()
+        return await resolve_knowledge_base_async()  # no app here; raises while the KB is unavailable
 
     async def _metadata(self, fact_id: str) -> Tuple[Any, Dict[str, Any]]:
         kb = await self._kb()

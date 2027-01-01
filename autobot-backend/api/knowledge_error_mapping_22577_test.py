@@ -6,7 +6,7 @@
 
 import inspect
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -135,11 +135,11 @@ async def test_the_visibility_route_shows_only_the_stale_search_message(stale):
     body = SimpleNamespace(visibility="private")
 
     with (
-        patch.object(ownership_api, "get_or_create_knowledge_base", AsyncMock(return_value=kb)),
+        patch.object(ownership_api, "get_or_create_knowledge_base", autospec=True, return_value=kb),
         patch.object(ownership_api, "_get_fact_with_ownership", AsyncMock(return_value=fact)),
-        patch.object(ownership_api, "_get_user_from_request", lambda _r: "a"),
+        patch.object(ownership_api, "_get_user_from_request", autospec=True, return_value="a"),
         pytest.raises(HTTPException) as raised,
     ):
-        await ownership_api.update_fact_visibility.__wrapped__("f1", body, None)
+        await ownership_api.update_fact_visibility.__wrapped__("f1", body, MagicMock())
 
     assert (raised.value.detail == "fixed text") is stale

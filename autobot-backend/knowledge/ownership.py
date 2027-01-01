@@ -31,8 +31,6 @@ class AccessLevel(str, Enum):
     """Access level types for knowledge classification.
 
     Issue #685: Hierarchical knowledge categorization.
-    No member name is one of ``ScopeLevel``'s: ``access_level`` is not ``visibility`` (#16687).
-    The values are the stored ones.
     """
 
     AUTOBOT = "autobot"  # Platform documentation (available to all authenticated users)

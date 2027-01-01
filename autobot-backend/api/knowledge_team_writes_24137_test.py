@@ -143,8 +143,10 @@ async def _unshare_route(kb):
 
 async def _visibility_route(kb):
     request = MagicMock()
-    request.state.user = {"user_id": "u1"}
-    with patch.object(ownership_api, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+    with (
+        patch.object(ownership_api, "get_or_create_knowledge_base", autospec=True, return_value=kb),
+        patch.object(ownership_api, "resolve_human_user", autospec=True, return_value={"user_id": "u1"}),
+    ):
         body = SimpleNamespace(visibility="private")
         await ownership_api.update_fact_visibility("f1", body, request, _={})
 

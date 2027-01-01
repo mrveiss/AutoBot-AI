@@ -91,8 +91,10 @@ async def _admin_sets_visibility(kb, visibility: str):
     from api import knowledge_ownership as ownership_api
 
     request = MagicMock()
-    request.state.user = {"user_id": "u1"}
-    with patch.object(ownership_api, "get_or_create_knowledge_base", AsyncMock(return_value=kb)):
+    with (
+        patch.object(ownership_api, "get_or_create_knowledge_base", autospec=True, return_value=kb),
+        patch.object(ownership_api, "resolve_human_user", autospec=True, return_value={"user_id": "u1"}),
+    ):
         return await ownership_api.update_fact_visibility(
             fact_id="f1", request_body=SimpleNamespace(visibility=visibility), request=request, _={}
         )

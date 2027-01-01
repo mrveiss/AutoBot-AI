@@ -25,6 +25,7 @@ from autobot_shared.time_utils import utc_timestamp
 from knowledge.fact_claim import FactNotWritten, fact_claim, refusal
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
+from knowledge.quarantine import STATE_MARK_FIELDS
 
 if TYPE_CHECKING:
     import redis
@@ -218,9 +219,9 @@ class VersioningMixin:
         target_version["content"] = redact_content(target_version["content"])
         async with fact_claim(fact_id):
             stored = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
-            # A revert restores text, not permissions (#24316)
+            # A revert keeps the entry's current permissions and state marks (#24316)
             current, reverted = json.loads(stored or "{}"), dict(target_version.get("metadata") or {})
-            for key in OWNERSHIP_KEYS + OWNER_KEYS:
+            for key in OWNERSHIP_KEYS + OWNER_KEYS + STATE_MARK_FIELDS:
                 reverted.pop(key, None)
                 if key in current:
                     reverted[key] = current[key]

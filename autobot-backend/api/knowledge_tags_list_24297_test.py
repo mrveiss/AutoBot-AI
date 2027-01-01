@@ -12,7 +12,6 @@ import pytest
 from fastapi import HTTPException
 
 from api import knowledge_tags
-from knowledge.bulk import BulkOperationsMixin
 from knowledge.tags import TagsMixin
 
 
@@ -76,4 +75,4 @@ async def test_cleanup_does_not_read_a_failed_listing_as_no_orphaned_tags():
     _scan_fails(kb)
 
     with pytest.raises(RuntimeError, match="Tag listing failed"):
-        await BulkOperationsMixin._find_orphaned_tags(kb)
+        await kb._find_orphaned_tags()

@@ -16,18 +16,26 @@ from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from api.knowledge_error_mapping import raise_if_refused
 from api.schemas_knowledge import (
     KnowledgeMyFactsResponse,
     KnowledgeSharedWithMeResponse,
     KnowledgeUpdateVisibilityResponse,
     UpdateVisibilityRequest,
 )
-from auth_middleware import check_admin_permission
+from auth_middleware import check_admin_permission, resolve_human_user
 from autobot_shared.api_routing.deprecated_redirects import add_deprecated_redirects
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from knowledge.fact_claim import LIST_KEYS, share_write
-from knowledge.search_filters import can_read_fact, fact_not_found, object_metadata
+from knowledge.quarantine import not_quarantined
+from knowledge.search_filters import (
+    can_read_fact,
+    extract_user_context_from_request,
+    fact_not_found,
+    object_metadata,
+)
+from knowledge.serving import not_superseded
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -60,20 +68,18 @@ add_deprecated_redirects(
 )
 
 
-def _get_user_from_request(request: Request) -> str | None:
-    """Extract user_id from JWT token in request.
+async def _get_user_from_request(request: Request) -> str | None:
+    """The id of the signed-in human the request names, or None.
 
-    Args:
-        request: FastAPI request object
-
-    Returns:
-        User ID from JWT or None if not authenticated
+    Read the way the admin gate reads it: nothing puts a user on ``request.state`` for these routes.
     """
-    # Extract JWT payload from request state (set by auth middleware)
-    user_payload = getattr(request.state, "user", None)
-    if user_payload:
-        return user_payload.get("user_id")
-    return None
+    user = await resolve_human_user(request)
+    return extract_user_context_from_request(user)[0] if user else None
+
+
+def _listed(fact: Dict) -> bool:
+    """Whether a list route returns *fact*: not quarantined and not awaiting removal (#19163, #22384)."""
+    return not_quarantined(fact) and not_superseded(fact)
 
 
 async def _get_fact_with_ownership(kb, fact_id: str, user_id: str):
@@ -90,7 +96,7 @@ async def _get_fact_with_ownership(kb, fact_id: str, user_id: str):
     Raises:
         HTTPException: 404 if not found or not readable (#18220)
     """
-    if not kb.ownership_manager:
+    if not getattr(kb, "ownership_manager", None):  # no knowledge base answers alike
         # #16662: without the ownership manager no access decision can be made -- deny.
         # Checked before the lookup so a degraded KB answers a missing and an existing fact alike (#18220).
         raise HTTPException(status_code=503, detail="Ownership management not available")
@@ -147,11 +153,11 @@ async def update_fact_visibility(
     Returns:
         Success response with new visibility
     """
-    user_id = _get_user_from_request(request)
+    user_id = await _get_user_from_request(request)
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
 
-    kb = await get_or_create_knowledge_base()
+    kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
 
     authorize = functools.partial(_owned_metadata, kb, fact_id, user_id)
     async with share_write(fact_id, authorize) as metadata:
@@ -162,6 +168,7 @@ async def update_fact_visibility(
 
         # update_fact also moves the fact between the ownership indexes (#16663)
         result = await kb.update_fact(fact_id=fact_id, metadata=changed)
+        raise_if_refused(result)  # 503, not 500, when the claim store fails here
         if result.get("status") != "success":
             # ``search_stale`` marks update_fact's own fixed text; any other message stays hidden
             detail = result["message"] if result.get("search_stale") else "Failed to update visibility"
@@ -198,7 +205,7 @@ async def _fetch_fact_details(
     facts = []
     for fact_id in all_fact_ids[:limit]:
         fact = await asyncio.to_thread(kb.get_fact, fact_id)
-        if fact:
+        if fact and _listed(fact):
             facts.append(
                 {
                     "fact_id": fact_id,
@@ -237,13 +244,13 @@ async def get_my_facts(
     Returns:
         List of facts owned by (and optionally shared with) the user
     """
-    user_id = _get_user_from_request(request)
+    user_id = await _get_user_from_request(request)
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
 
-    kb = await get_or_create_knowledge_base()
+    kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
 
-    if not kb.ownership_manager:
+    if not getattr(kb, "ownership_manager", None):  # no knowledge base answers alike
         raise HTTPException(
             status_code=503,
             detail="Ownership management not available",
@@ -255,14 +262,14 @@ async def get_my_facts(
     if include_shared:
         shared_fact_ids = await kb.ownership_manager.get_shared_facts(user_id, limit=limit, offset=0)
 
-    all_fact_ids = list(set(owned_fact_ids + shared_fact_ids))
+    all_fact_ids = list(dict.fromkeys(owned_fact_ids + shared_fact_ids))  # a stable order
     facts = await _fetch_fact_details(kb, all_fact_ids, owned_fact_ids, shared_fact_ids, limit)
 
     return {
         "success": True,
         "user_id": user_id,
-        "owned_count": len(owned_fact_ids),
-        "shared_count": len(shared_fact_ids) if include_shared else 0,
+        "owned_count": sum(fact["is_owned"] for fact in facts),  # of the facts returned
+        "shared_count": sum(fact["is_shared"] for fact in facts),
         "facts": facts,
         "total_returned": len(facts),
     }
@@ -291,13 +298,13 @@ async def get_shared_facts(
     Returns:
         List of facts shared with the user
     """
-    user_id = _get_user_from_request(request)
+    user_id = await _get_user_from_request(request)
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
 
-    kb = await get_or_create_knowledge_base()
+    kb = await get_or_create_knowledge_base(request.app, force_refresh=False)
 
-    if not kb.ownership_manager:
+    if not getattr(kb, "ownership_manager", None):  # no knowledge base answers alike
         raise HTTPException(
             status_code=503,
             detail="Ownership management not available",
@@ -310,7 +317,7 @@ async def get_shared_facts(
     facts = []
     for fact_id in shared_fact_ids:
         fact = await asyncio.to_thread(kb.get_fact, fact_id)
-        if fact:
+        if fact and _listed(fact):
             metadata = object_metadata(fact_id, fact.get("metadata"))
             facts.append(
                 {
