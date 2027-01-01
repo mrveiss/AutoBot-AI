@@ -207,3 +207,14 @@ register_env_var(
         component="approvals",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_MAINTENANCE_PROPOSAL_MAX",
+        type=int,
+        default=500,
+        range=(1, 10_000),
+        description="Most entries one knowledge maintenance removal proposal lists; the rest wait (#21383).",
+        component="approvals",
+    )
+)

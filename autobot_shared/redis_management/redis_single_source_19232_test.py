@@ -26,8 +26,8 @@ from autobot_shared.redis_management.connection_manager import RedisConnectionMa
 from autobot_shared.redis_management.database_names import database_number
 from autobot_shared.redis_management.database_overrides import apply_overrides, override_problems
 
-#: main moves to an undeclared number, knowledge onto main's vacated one.
-_OVERRIDES = {"AUTOBOT_REDIS_DB_MAIN": "12", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"}
+#: main and knowledge swap: every number 0-15 is declared (#19389), so a move needs the other to move too.
+_OVERRIDES = {"AUTOBOT_REDIS_DB_MAIN": "1", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"}
 _ENV = ("REDIS_HOST", "AUTOBOT_REDIS_HOST", "REDIS_PORT", "AUTOBOT_REDIS_PORT", "REDIS_PASSWORD")
 _ENV += ("AUTOBOT_REDIS_PASSWORD", "REDIS_USERNAME", "AUTOBOT_REDIS_USERNAME", "AUTOBOT_REDIS_TLS_ENABLED")
 
@@ -72,12 +72,12 @@ def _clean_env(monkeypatch):
 
 
 def test_the_override_moves_main_and_knowledge_and_their_aliases(overridden):
-    assert (database_number("main"), database_number("knowledge")) == (12, 0)
-    assert (database_number("memory"), database_number("facts")) == (12, 0), "aliases follow their target"
+    assert (database_number("main"), database_number("knowledge")) == (1, 0)
+    assert (database_number("memory"), database_number("facts")) == (1, 0), "aliases follow their target"
 
 
 def test_the_canonical_client_follows_the_override(overridden, manager):
-    assert manager.resolve_db_config("main").db == 12
+    assert manager.resolve_db_config("main").db == 1
     assert manager.resolve_db_config("knowledge").db == 0
 
 
@@ -87,8 +87,8 @@ def test_a_yaml_entry_takes_its_number_from_the_one_table(overridden):
 
 
 def test_the_legacy_tasks_variable_still_moves_workflows():
-    moved = apply_overrides(_types.DECLARED_DATABASES, {"AUTOBOT_REDIS_DB_TASKS": "12"})
-    assert moved["workflows"] == 12
+    source = {"AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"}
+    assert apply_overrides(_types.DECLARED_DATABASES, source)["workflows"] == 9
 
 
 def test_an_override_that_merges_two_databases_is_refused_and_named():
@@ -187,7 +187,7 @@ def test_url_follows_a_moved_database(overridden, manager):
 def test_network_constants_database_numbers_follow_the_override(overridden):
     from autobot_shared.network_constants import DatabaseConstants
 
-    assert (DatabaseConstants.MAIN_DB, DatabaseConstants.KNOWLEDGE_DB) == (12, 0)
+    assert (DatabaseConstants.MAIN_DB, DatabaseConstants.KNOWLEDGE_DB) == (1, 0)
     assert DatabaseConstants.TASKS_DB == database_number("workflows")
 
 
@@ -230,15 +230,15 @@ def _shell_answers(overrides: dict) -> dict:
     "overrides",
     [
         {},
-        {"AUTOBOT_REDIS_DB_KNOWLEDGE": "12"},
-        {"AUTOBOT_REDIS_DB_MAIN": "12", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},
-        {"AUTOBOT_REDIS_DB_TASKS": "12"},
+        {"AUTOBOT_REDIS_DB_KNOWLEDGE": "12"},  # mcp_tracker's number: refused
+        {"AUTOBOT_REDIS_DB_MAIN": "1", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},
+        {"AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"},
         {"AUTOBOT_REDIS_DB_TESTING": "15"},  # collides with celery_results: refused
         {"AUTOBOT_REDIS_DB_MAIN": "zero"},  # not a number: refused
         {"AUTOBOT_REDIS_DB_MAIN": "9", "AUTOBOT_REDIS_DB_TEMP": "9"},  # both refused
-        {"AUTOBOT_REDIS_DB_MAIN": " 12 "},  # trimmed: accepted
-        {"AUTOBOT_REDIS_DB_MAIN": "012"},  # leading zero: 12
-        {"AUTOBOT_REDIS_DB_MAIN": "+12"},  # sign: refused
+        {"AUTOBOT_REDIS_DB_MAIN": " 1 ", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},  # trimmed: accepted
+        {"AUTOBOT_REDIS_DB_MAIN": "01", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},  # leading zero: 1
+        {"AUTOBOT_REDIS_DB_MAIN": "+1", "AUTOBOT_REDIS_DB_KNOWLEDGE": "0"},  # sign: refused
         {"AUTOBOT_REDIS_DB_MAIN": "16"},  # above 0..15: refused
         {"AUTOBOT_REDIS_DB_MAIN": "-1"},  # negative: refused
         {"AUTOBOT_REDIS_DB_MAIN": "18446744073709551616"},  # wraps to 0 in bash arithmetic: refused
@@ -248,8 +248,9 @@ def _shell_answers(overrides: dict) -> dict:
         {"AUTOBOT_REDIS_DB_MAIN": "\u0661\u0662"},  # non-ASCII digits: refused
         {"AUTOBOT_REDIS_DB_MAIN": ""},  # blank: no request, so no refusal either
         {"AUTOBOT_REDIS_DB_MAIN": "  "},  # whitespace only: no request
-        {"AUTOBOT_REDIS_DB_WORKFLOWS": "", "AUTOBOT_REDIS_DB_TASKS": "12"},  # blank main name: legacy moves it
-        {"AUTOBOT_REDIS_DB_WORKFLOWS": " ", "AUTOBOT_REDIS_DB_TASKS": "12"},
+        # blank main name: the legacy one moves it
+        {"AUTOBOT_REDIS_DB_WORKFLOWS": "", "AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"},
+        {"AUTOBOT_REDIS_DB_WORKFLOWS": " ", "AUTOBOT_REDIS_DB_TASKS": "9", "AUTOBOT_REDIS_DB_TEMP": "7"},
         {"AUTOBOT_REDIS_DB_TASKS": ""},  # blank legacy: no request
     ],
 )
@@ -282,7 +283,7 @@ def _yaml_declaring(tmp_path, value: str):
     return path
 
 
-def _shell_declared(path, database: str):
+def _shell_declared(path, database: str, **overrides: str):
     """``autobot_redis_db DATABASE`` with *path* as the YAML: the finished process."""
     import shutil
     import subprocess  # nosec B404  # fixed argv, no shell string from input
@@ -292,7 +293,7 @@ def _shell_declared(path, database: str):
     assert bash, "bash is required to check the shell SSOT library"
     lib = Path(__file__).resolve().parents[2] / "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
     script = 'source "$1"; _AUTOBOT_REDIS_DATABASES_YAML="$2"; autobot_redis_db "$3"'
-    env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(lib.parents[4])}
+    env = {"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(lib.parents[4]), **overrides}
     argv = [bash, "-c", script, "bash", str(lib), str(path), database]
     return subprocess.run(  # nosec B603  # fixed argv, no shell string from input
         argv, env=env, capture_output=True, text=True
@@ -325,6 +326,29 @@ def test_the_shell_refuses_a_declared_number_with_a_leading_zero(tmp_path):
     refused = _shell_declared(_yaml_declaring(tmp_path, "010"), "knowledge")
     assert refused.returncode != 0 and refused.stdout == ""
     assert "010" in refused.stderr
+
+
+@pytest.mark.parametrize(
+    "main",
+    [
+        "  main:\n    db: 00\n",
+        "  main: {db: 0}\n",
+        "  main:\n    description: x\n",
+        "  main:\n      db: 0\n",
+        "  main:\n    db: 0\n  read-model:\n    db: 3\n",
+    ],
+    ids=["leading-zero", "one-line", "no-db-line", "deeper-indent", "hyphen-in-a-key"],
+)
+def test_a_number_the_shell_cannot_read_refuses_every_override(tmp_path, main):
+    """#24268: a number the shell cannot read refuses every override."""
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text(f"redis_databases:\n{main}  cache:\n    db: 5\n", encoding="utf-8")
+
+    refused = _shell_declared(path, "cache", AUTOBOT_REDIS_DB_CACHE="0")
+
+    assert refused.returncode != 0 and refused.stdout == ""
+    assert "AUTOBOT_REDIS_DB_CACHE=0" in refused.stderr
+    assert _shell_declared(path, "cache").stdout.strip() == "5"  # with no override the others still answer
 
 
 def test_the_shell_reads_a_number_with_a_comment_behind_it(tmp_path):
@@ -434,6 +458,31 @@ def test_the_standalone_ansible_inventory_fails_closed_without_the_yaml(monkeypa
     inventory = module.AutoBotInventory()  # constructing it must not exit (#19232 review)
     assert json.loads(inventory.list_inventory()) == inventory.build_fallback_inventory()
     assert "cannot read Redis databases" in capsys.readouterr().err
+
+
+def test_the_inventory_falls_back_when_main_declares_no_number(tmp_path, monkeypatch, capsys):
+    """#24268: ``main: {}`` passed the reader and ``connect_redis`` then stopped with a KeyError."""
+    path = tmp_path / "redis-databases.yaml"
+    path.write_text("redis_databases:\n  main: {}\n  knowledge:\n    db: 1\n", encoding="utf-8")
+    module = _inventory_module()
+    monkeypatch.setattr(module, "_DATABASES_YAML", path)
+
+    assert module.AutoBotInventory().connect_redis() is None
+    assert "'main' declares no db" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["REDIS_PORT", "AUTOBOT_REDIS_PORT"])
+@pytest.mark.parametrize("bad", ["abc", "0", "65536", "-1"])
+def test_the_inventory_refuses_an_impossible_redis_port(name, bad, monkeypatch, capsys):
+    for variable in ("REDIS_PORT", "AUTOBOT_REDIS_PORT"):
+        monkeypatch.delenv(variable, raising=False)
+    module = _inventory_module()
+    monkeypatch.setenv(name, bad)
+
+    assert module.AutoBotInventory().redis_port == module._DEFAULT_REDIS_PORT
+    assert f"{name}={bad!r} is not a port" in capsys.readouterr().err
+    monkeypatch.setenv(name, "6391")
+    assert module.AutoBotInventory().redis_port == 6391
 
 
 def test_a_blank_override_is_no_request_and_no_warning():

@@ -1,6 +1,6 @@
 const { createClient } = require('redis');
 const { v4: uuidv4 } = require('uuid');
-const { redisSocket, backendUrl, backendCa } = require('./connection.cjs');
+const { redisSocket, redisClientOptions, redisDatabase, backendUrl, backendCa } = require('./connection.cjs');
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
@@ -19,14 +19,9 @@ class FixValidationManager {
   async testRedisConnection() {
     console.log('🔍 Testing Redis connection configuration fixes...');
     try {
-      const redis = createClient({
-        socket: {
-          ...redisSocket(),
-          connectTimeout: 5000,
-          lazyConnect: true
-        },
-        database: 0
-      });
+      const redis = createClient(
+        redisClientOptions(redisDatabase('main'), { connectTimeout: 5000, lazyConnect: true })
+      );
 
       await redis.connect();
 
@@ -285,10 +280,7 @@ class FixValidationManager {
 
   async storeValidationResults() {
     try {
-      const redis = createClient({
-        socket: redisSocket(),
-        database: 10
-      });
+      const redis = createClient(redisClientOptions(redisDatabase('mcp_tracker')));
       await redis.connect();
 
       const validationId = uuidv4();

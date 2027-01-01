@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import HTTPException
 
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
+from autobot_shared.security.path_validator import validate_project_path
 
 from . import progress_tracker, run_status
 from .index_dedup import peek_running_task, source_key
@@ -32,10 +32,11 @@ class _SyncNeeded:
 
 async def _resolve_source_path(source_id: str) -> "str | _SyncNeeded":
     """The clone path of a registered source, or a ``_SyncNeeded`` when its checkout is missing (#1133)."""
+    from .source_paths import holds_foreign_clone
     from .source_storage import get_source
 
     source = await get_source(source_id)
-    if source is None:
+    if source is None or holds_foreign_clone(source):
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
     if not source.clone_path:
         from .source_models import SourceStatus
@@ -53,7 +54,7 @@ async def _resolve_source_path(source_id: str) -> "str | _SyncNeeded":
 def _resolve_root_path(root_path: str) -> str:
     """The resolved directory of a dev-mode ``root_path`` under an allowed project root (#20513)."""
     try:
-        target_path = Path(validate_path(root_path, must_exist=True, allowed_roots=PROJECT_ALLOWED_ROOTS))
+        target_path = validate_project_path(root_path, must_exist=True)
     except (ValueError, PermissionError):
         raise HTTPException(status_code=400, detail="Invalid or inaccessible path")
     try:

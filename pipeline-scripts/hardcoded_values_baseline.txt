@@ -82,12 +82,7 @@
 1|other|autobot-backend/agents/task_pattern_learner.py|"system"
 1|other|autobot-backend/agents/task_pattern_learner.py|"user"
 1|other|autobot-backend/agents/web_researcher.py|120
-2|other|autobot-backend/agents/web_researcher.py|5
-1|other|autobot-backend/agents/web_researcher.py|http://2captcha.com/in.php
-1|other|autobot-backend/agents/web_researcher.py|http://2captcha.com/res.php
-1|other|autobot-backend/agents/web_researcher.py|https://duckduckgo.com/
-1|other|autobot-backend/agents/web_researcher.py|https://www.bing.com/
-1|other|autobot-backend/agents/web_researcher.py|https://www.google.com/
+1|other|autobot-backend/agents/web_researcher.py|5
 1|other|autobot-backend/api/admin_event_logs.py|100
 1|other|autobot-backend/api/agent.py|"user"
 1|other|autobot-backend/api/agent_org.py|50
@@ -179,7 +174,6 @@
 2|other|autobot-backend/chat_workflow/llm_handler.py|"user"
 1|other|autobot-backend/chat_workflow/manager.py|"assistant"
 3|other|autobot-backend/chat_workflow/manager.py|"user"
-1|other|autobot-backend/chat_workflow/tool_handler.py|https://html.duckduckgo.com/html/?q={quote_plus(query
 3|other|autobot-backend/code_analysis/auto-tools/accessibility_enhancer.py|offset=0
 1|other|autobot-backend/code_analysis/setup.py|https://autobot-code-analysis.readthedocs.io/
 2|other|autobot-backend/code_analysis/setup.py|https://github.com/autobot/code-analysis-suite
@@ -690,7 +684,6 @@
 7|other|autobot-infrastructure/shared/scripts/logging/collect-application-logs.sh|/home/autobot
 1|other|autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py|"user"
 1|other|autobot-infrastructure/shared/scripts/monitoring_dashboard.py|30
-1|ssot|autobot-infrastructure/shared/scripts/network/network-health-monitor.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://frontend.autobot:5173/
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://redis.autobot:8002/
 1|ssot|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|:5173
@@ -711,7 +704,6 @@
 3|ssot|autobot-infrastructure/shared/scripts/utilities/browser_settings_utility.js|:8001
 1|ssot|autobot-infrastructure/shared/scripts/utilities/browser_settings_utility.js|deepseek-r1:14b
 1|other|autobot-infrastructure/shared/scripts/utilities/enable_npu_support.py|60
-2|ssot|autobot-infrastructure/shared/scripts/utilities/fix-vnc-desktop.sh|:6080
 2|ssot|autobot-infrastructure/shared/scripts/utilities/fix-vnc-wsl.sh|:6080
 1|ssot|autobot-infrastructure/shared/scripts/utilities/frontend_api_utility.js|:11434
 5|ssot|autobot-infrastructure/shared/scripts/utilities/frontend_api_utility.js|:8001
@@ -797,7 +789,6 @@
 1|ssot|autobot-infrastructure/shared/tests/test_chat_responses.js|:5173
 3|ssot|autobot-infrastructure/shared/tests/test_workflow_api.js|:8001
 1|other|autobot-slm-backend/ansible/apply-system-updates.yml|300
-1|other|autobot-slm-backend/ansible/backup-node-data.yml|30
 1|ssot|autobot-slm-backend/ansible/backup-node-data.yml|:9090
 1|other|autobot-slm-backend/ansible/deploy-autobot-native.sh|"/tmp/autobot-deployment
 1|other|autobot-slm-backend/ansible/deploy-autobot-native.sh|"/tmp/autobot-native-deploy.log
@@ -904,7 +895,6 @@
 2|other|autobot-slm-backend/ansible/playbooks/health-check.yml|"/var/lib/autobot/models
 2|other|autobot-slm-backend/ansible/playbooks/health-check.yml|30
 1|ssot|autobot-slm-backend/ansible/playbooks/health-check.yml|:8080
-2|ssot|autobot-slm-backend/ansible/playbooks/health-check.yml|:8081
 1|other|autobot-slm-backend/ansible/playbooks/pre-deployment-validation.yml|https://github.com
 1|other|autobot-slm-backend/ansible/playbooks/pre-flight-code-sync.yml|https://github.com/mrveiss/AutoBot-AI.git
 1|other|autobot-slm-backend/ansible/playbooks/provision-fleet-roles.yml|https://github.com/mrveiss/AutoBot-AI.git
@@ -1009,8 +999,8 @@
 1|ssot|autobot-slm-backend/models/manifest.py|:8443
 1|other|autobot-slm-backend/monitoring/performance_benchmark.py|"/tmp/autobot_disk_benchmark.tmp
 1|ssot|autobot-slm-backend/scripts/verify_endpoints.py|:8080
-3|other|autobot-slm-backend/services/backup.py|30
-2|other|autobot-slm-backend/services/backup.py|300
+2|other|autobot-slm-backend/services/backup.py|30
+1|other|autobot-slm-backend/services/backup.py|300
 1|other|autobot-slm-backend/services/backup.py|60
 1|other|autobot-slm-backend/services/blue_green.py|300
 1|other|autobot-slm-backend/services/hf_token_validator.py|https://huggingface.co/api/whoami-v2

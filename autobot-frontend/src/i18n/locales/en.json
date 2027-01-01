@@ -55,7 +55,8 @@
       "chunkLoadError": "Application update detected. Please reload the page to get the latest version.",
       "resizeObserverError": "Display refresh needed. This error is usually harmless.",
       "component": "Component error",
-      "resizeError": "Display resize error. Please reload the page."
+      "resizeError": "Display resize error. Please reload the page.",
+      "retryAttempts": "Retry ({count}/{max})"
     },
     "permissionDenied": {
       "title": "Access Denied",
@@ -1052,7 +1053,10 @@
       "empty": "No templates available from {bridge}",
       "parameters": "Parameters:",
       "insert": "Insert template",
-      "bridgesFailed": "Could not load prompts from: {bridges}"
+      "bridgesFailed": "Could not load prompts from: {bridges}",
+      "parameterCount": "{count} parameter | {count} parameters",
+      "applying": "Applying...",
+      "apply": "Apply Template"
     }
   },
   "settings": {
@@ -1287,6 +1291,12 @@
       "saveFailed": "Failed to save configuration",
       "saving": "Saving…",
       "save": "Save & Verify"
+    },
+    "pushNotifications": {
+      "enabling": "Enabling…",
+      "disabling": "Disabling…",
+      "on": "On",
+      "off": "Off"
     }
   },
   "voice": {
@@ -1294,6 +1304,8 @@
     "startListening": "Start listening",
     "stopListening": "Stop listening",
     "speaking": "Speaking...",
+    "speechUnavailable": "Speech is not available right now.",
+    "noVoicesInstalled": "Text-to-speech is not available on this deployment — no speech voices are installed.",
     "listening": "Listening...",
     "voiceName": "Voice name",
     "testVoice": "Test voice",
@@ -1687,7 +1699,9 @@
         "modelLoading": "loading…",
         "modelServerDefault": "server default",
         "use": "Use:",
-        "defaultLabel": "Default:"
+        "defaultLabel": "Default:",
+        "scanningWithAi": "Scanning with AI filtering...",
+        "scanning": "Scanning for hardcoded values..."
       },
       "ownership": {
         "title": "Code Ownership Analysis",
@@ -1930,7 +1944,8 @@
         "riskCount": "{name}: {count} file | {name}: {count} files",
         "high": "High",
         "medium": "Medium",
-        "low": "Low"
+        "low": "Low",
+        "statusUnknown": "unknown"
       },
       "runState": {
         "runningTitle": "Indexing is in progress",
@@ -2436,7 +2451,13 @@
           "description": "Health based on where code actually fails at runtime."
         }
       },
-      "codebaseRatedPrefix": "Your codebase is rated"
+      "codebaseRatedPrefix": "Your codebase is rated",
+      "unwired": {
+        "modules": "module | modules",
+        "open": "Click to view →",
+        "allWired": "All wired in",
+        "tileLabel": "Unwired trackers: {count} module with zero production callers. Click to view details. | Unwired trackers: {count} modules with zero production callers. Click to view details."
+      }
     },
     "bugPrediction": {
       "title": "Bug Prediction Dashboard",
@@ -2847,7 +2868,8 @@
         "agents": "Agent Analytics",
         "behavior": "User Behavior",
         "export": "Export & Reports"
-      }
+      },
+      "trendStable": "stable"
     },
     "codeEvolution": {
       "title": "Code Evolution Timeline",
@@ -4016,7 +4038,11 @@
         "sqlQueryPlaceholder": "SELECT * FROM documents WHERE updated_at > :last_sync",
         "connectorNamePlaceholder": "My Connector"
       },
-      "jobStatusFailed": "Couldn't get this sync's progress."
+      "jobStatusFailed": "Couldn't get this sync's progress.",
+      "oauth": {
+        "connecting": "Connecting to {label}…",
+        "connect": "Connect {label}"
+      }
     },
     "modals": {
       "bulkEdit": {
@@ -5634,6 +5660,19 @@
         "message": "These settings were changed by someone else since you opened them. Reload to see the current values; your unsaved edits will be discarded.",
         "reload": "Reload settings"
       }
+    },
+    "taskDetail": {
+      "guidanceSent": "Guidance sent",
+      "sendGuidance": "Send guidance"
+    },
+    "heartbeatPanel": {
+      "saving": "Saving…",
+      "triggering": "Triggering…",
+      "runNow": "Run Now",
+      "pausing": "Pausing…",
+      "pause": "Pause",
+      "resuming": "Resuming…",
+      "resume": "Resume"
     }
   },
   "errors": {
@@ -6894,7 +6933,9 @@
     "secrets": {
       "noticeTitle": "Security Notice",
       "noticeText": "Secrets are encrypted at rest and in transit. Only authorized users can view or modify secrets. All access is logged for audit purposes.",
-      "tabsLabel": "Secrets sections"
+      "tabsLabel": "Secrets sections",
+      "sectionUnavailable": "This section is not available.",
+      "showCredentials": "Show the credentials"
     },
     "vision": {
       "title": "Vision & Multimodal AI",
@@ -7232,6 +7273,13 @@
         "builtin": "built-in"
       },
       "manageSources": "Manage Sources"
+    },
+    "onboarding": {
+      "applying": "Applying…",
+      "applyPreset": "Apply Preset"
+    },
+    "usage": {
+      "unknownUser": "(unknown)"
     }
   },
   "auth": {
@@ -8953,7 +9001,9 @@
       "notAvailable": "Not available",
       "templates": "Scrape Templates",
       "exitRegionMode": "Exit region mode",
-      "markRegions": "Mark regions"
+      "markRegions": "Mark regions",
+      "proposing": "Proposing…",
+      "propose": "Propose"
     },
     "controlLock": {
       "title": "Desktop Control",
@@ -10050,6 +10100,12 @@
     "secrets": {
       "title": "Secrets",
       "subtitle": "Company secrets that routines and agents reference by name. Values are write-only.",
+      "sectionTitle": "Company secrets",
+      "counts": "{active} active · {revoked} revoked",
+      "valueHidden": "Write-only: values are never shown after saving",
+      "chooseCompany": "Choose a company",
+      "noCompany": "Choose a company to see its secrets.",
+      "revokeTitle": "Revoke “{name}”",
       "newSecret": "New Secret",
       "loading": "Loading secrets...",
       "loadFailed": "Failed to load secrets.",
@@ -10074,6 +10130,7 @@
       "saving": "Saving...",
       "save": "Save",
       "saveFailed": "Failed to save secret.",
+      "nameExists": "A secret with this name exists. Rotate it to give it a new value.",
       "confirmRevoke": "Revoke secret “{name}”? Active runs referencing it will be cancelled on next resolution.",
       "revokeFailed": "Failed to revoke secret."
     },
@@ -10560,7 +10617,9 @@
     "copied": "Copied",
     "copy": "Copy",
     "copyCodeAriaLabel": "copy Code (accessible)",
-    "copyFailed": "Copy failed"
+    "copyFailed": "Copy failed",
+    "language": "code",
+    "copyLanguage": "Copy {language}"
   },
   "devices": {
     "addDevice": "Add device",
@@ -12128,13 +12187,16 @@
     "allEntriesTitle": "All entries — {agent}",
     "loadFailed": "Failed to load entries.",
     "loading": "Loading…",
-    "noEntries": "No entries found."
+    "noEntries": "No entries found.",
+    "refreshing": "Refreshing…",
+    "recentEntries": "{count} recent entry | {count} recent entries"
   },
   "autoResearch": {
     "errors": {
       "fetchExperiments": "Failed to fetch experiments",
       "fetchExperimentStats": "Failed to fetch experiment stats",
       "fetchOptimizerStatus": "Failed to fetch optimizer status"
-    }
+    },
+    "noHypothesis": "No hypothesis"
   }
 }

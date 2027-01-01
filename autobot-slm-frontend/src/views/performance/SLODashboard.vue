@@ -14,7 +14,7 @@ import { computed, ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import type { SLODefinition } from '@/composables/usePerformanceMonitoring'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, ownValue } from '@autobot/ui'
 
 const {
   slos,
@@ -63,7 +63,7 @@ const METRIC_UNITS: Record<string, string[]> = {
 }
 
 const thresholdUnitOptions = computed(() =>
-  METRIC_UNITS[form.value.metric_type].map((value) => ({ label: UNIT_LABELS[value] ?? value, value })),
+  METRIC_UNITS[form.value.metric_type].map((value) => ({ label: ownValue(UNIT_LABELS, value, value), value })),
 )
 
 // A unit of the metric chosen before must not go to the server with the new one.
@@ -251,7 +251,7 @@ async function handleDelete(): Promise<void> {
           </div>
           <div>
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.threshold') }}</span>
-            <span class="ml-1">{{ slo.threshold_value }} {{ UNIT_LABELS[slo.threshold_unit] ?? slo.threshold_unit }}</span>
+            <span class="ml-1">{{ slo.threshold_value }} {{ ownValue(UNIT_LABELS, slo.threshold_unit, slo.threshold_unit) }}</span>
           </div>
           <div>
             <span class="text-autobot-text-tertiary">{{ $t('performance.sLODashboard.window') }}</span>

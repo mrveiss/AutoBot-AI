@@ -921,12 +921,7 @@ async def add_facts_to_knowledge(
 
 
 async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, str]":
-    """Fetch HTML from a URL and return (content, title). Ref: #2735, #6533.
-
-    Uses fetch_safe_url which enforces: scheme validation, DNS resolution to
-    public IPs only, pinned resolver (defeats DNS-rebind), allow_redirects=False.
-    Raises HTTPException on SSRF rejection, HTTP error, or connection failure.
-    """
+    """Return (content, title) of a page as it may be stored; public hosts only, no redirects (#6533, #23753)."""
     import aiohttp
 
     from autobot_shared.security.ssrf_guard import SSRFError, fetch_safe_url
@@ -935,22 +930,24 @@ async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, s
     # WatchFolderConfig), so a module-level import would be silently shadowed there. Kept outside the try so an
     # ImportError surfaces as itself instead of as a fetch failure.
     from autobot_shared.ssot_config import config
+    from web_fetch.ingest import storable_page_text
 
     try:
         status, body_bytes, _ = await fetch_safe_url(url, timeout=config.timeout.default_request)
     except SSRFError:
         raise HTTPException(status_code=400, detail="Request failed")
-    except aiohttp.ClientError:
+    except (aiohttp.ClientError, TimeoutError):  # the total timeout can end the body read
         raise HTTPException(status_code=400, detail="Failed to fetch URL")
 
     if status != 200:
         raise HTTPException(status_code=400, detail=f"HTTP {status}")
 
     html_content = body_bytes.decode("utf-8", errors="replace")
-    # Use safe HTML parser instead of regex (Issue #549 Code Review)
-    content, extracted_title = _sanitize_html_content(html_content)
-    title = fallback_title or extracted_title or url
-    return content, title
+    content, extracted_title = _sanitize_html_content(html_content)  # safe HTML parser, not regex (#549)
+    content = await storable_page_text(content, url, fallback_title or extracted_title)
+    if content is None:
+        raise HTTPException(status_code=400, detail="Not stored: the page has no text or failed the content check")
+    return content, fallback_title or extracted_title or url
 
 
 @router.post("/url", response_model=AddUrlResponse)

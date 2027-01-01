@@ -8,7 +8,7 @@
 
 import { ref, computed } from 'vue'
 import type { ConnectorConfig, ConnectorStatus } from '@/types/knowledgeBase'
-import { BaseBadge, BaseButton, createRecencyFormatter } from '@autobot/ui'
+import { BaseBadge, BaseButton, createRecencyFormatter, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
@@ -34,7 +34,7 @@ const typeLabel = computed(() => {
     web_crawler: t('knowledge.connectors.status.typeWebCrawler'),
     database: t('knowledge.connectors.status.typeDatabase')
   }
-  return map[props.config.connector_type] || props.config.connector_type
+  return ownValue(map, props.config.connector_type, props.config.connector_type)
 })
 
 const typeBadgeVariant = computed(() => {
@@ -43,7 +43,7 @@ const typeBadgeVariant = computed(() => {
     web_crawler: 'info',
     database: 'warning'
   }
-  return map[props.config.connector_type] || 'primary'
+  return ownValue(map, props.config.connector_type, 'primary')
 })
 
 /**
@@ -99,7 +99,7 @@ const syncStatusVariant = computed(() => {
     running: 'warning',
     never: 'neutral'
   }
-  return map[props.status.last_sync_status] || 'neutral'
+  return ownValue(map, props.status.last_sync_status, 'neutral')
 })
 
 function handleSync() {
@@ -341,7 +341,7 @@ defineExpose({ resetSyncing })
 .type-icon {
   width: 20px;
   height: 20px;
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
   margin-top: var(--spacing-0-5);
 }

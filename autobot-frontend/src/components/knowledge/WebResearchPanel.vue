@@ -671,7 +671,7 @@ const tabs: Tab[] = [
 
 .wr-badge--success {
   background: color-mix(in srgb, var(--color-success) 15%, transparent);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .wr-badge--error {
@@ -681,7 +681,7 @@ const tabs: Tab[] = [
 
 .wr-badge--warning {
   background: color-mix(in srgb, var(--color-warning) 15%, transparent);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .wr-badge--info {

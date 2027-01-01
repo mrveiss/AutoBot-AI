@@ -61,12 +61,33 @@ _JWK = json.dumps({"kty": "RSA", "n": "AQAB", "d": _random_text(342, _BASE64 + "
 async def test_a_key_the_store_would_not_mask_as_a_whole_is_left_out(text: str) -> None:
     """The store's other rules can mask a part of such a key, and the rest would be kept."""
     with pytest.raises(SourceLeftOut, match="s1"):
-        await leave_out_key_material(text, "s1")
+        await leave_out_key_material(text, "s1", {})
 
 
 @pytest.mark.parametrize("text", [_PASTED, "How to make a key.", ""], ids=["pasted-key", "text", "empty"])
 async def test_a_text_the_store_keeps_no_key_of_is_taken_in(text: str) -> None:
-    await leave_out_key_material(text, "s1")
+    await leave_out_key_material(text, "s1", {})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [_PASTED, {"files": [{"text": _KEY_FILE}]}, {"key": json.loads(_JWK)}, _PASTED.splitlines()],
+    ids=["text", "nested", "jwk-object", "lines"],
+)
+async def test_a_key_in_the_metadata_is_left_out(connector, store, value) -> None:
+    """The store masks nothing there, so a pasted key counts as well."""
+    content = _content("notes")
+    content.metadata = {"title": "How to make a key", "field": value}
+    with pytest.raises(SourceLeftOut):
+        await connector._ingest_content(content)
+    store.store_fact.assert_not_awaited()
+
+
+async def test_metadata_that_only_names_a_key_is_taken_in(connector, store) -> None:
+    content = _content("notes")
+    content.metadata = {"title": f"The error at {_ARMOUR.format('BEGIN')}", "tags": ["pem", _ARMOUR.format("BEGIN")]}
+    assert await connector._ingest_content(content) == "success"
+    store.store_fact.assert_awaited_once()
 
 
 async def test_every_connector_asks_before_it_stores(connector, store) -> None:
@@ -105,3 +126,19 @@ def test_a_crawl_that_stored_nothing_says_so() -> None:
     tally.sources_left_out = 1
 
     assert ingest_report(tally)["success"] is False
+
+
+async def test_the_fields_added_at_the_store_are_checked_too(connector, store) -> None:
+    """#24296: what is checked is what is stored, with the connector's own fields."""
+    content = ContentResult(source_id="s1", content="notes", content_type=_KEY_FILE, metadata={})
+    with pytest.raises(SourceLeftOut):
+        await connector._ingest_content(content)
+    store.store_fact.assert_not_awaited()
+
+
+async def test_a_field_of_the_source_that_is_replaced_at_the_store_is_not_judged(connector, store) -> None:
+    content = _content("notes")
+    content.metadata = {"source_type": _PASTED}  # the connector writes its own value over it
+
+    assert await connector._ingest_content(content) == "success"
+    assert store.store_fact.await_args.args[1]["source_type"] == "connector"

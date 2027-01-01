@@ -30,8 +30,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, AsyncContextManager, AsyncIterator, Callable
 
 from cachetools import TTLCache
 
@@ -97,55 +98,74 @@ def _ids(user_id: Any, org_id: Any) -> tuple[uuid.UUID, uuid.UUID] | None:
         return None
 
 
-async def _resolve_team_ids(user_id: Any, org_id: Any, session: Any) -> tuple[str, ...] | None:
-    """The live team ids, cached; ``None`` when they are unknown, which is not the same as none."""
+async def _read_team_ids(
+    key: tuple[str, str],
+    ids: tuple[uuid.UUID, uuid.UUID],
+    org_id: Any,
+    open_session: Callable[[], AsyncContextManager[Any]],
+) -> tuple[str, ...]:
+    """The team ids from the cache, else from the team service through a session opened only then."""
+    epoch = await read_membership_epoch(org_id)  # read BEFORE the lookup: a bump during it orphans the entry it fills
+    cached = _cached_team_ids(key, epoch)
+    if cached is not None:
+        return cached
+    async with open_session() as session:
+        team_ids = await _lookup_team_ids(session, *ids)
+    if epoch is not None:
+        _cache[key] = (epoch, team_ids)
+    return team_ids
+
+
+async def _resolve_team_ids(
+    user_id: Any, org_id: Any, open_session: Callable[[], AsyncContextManager[Any]]
+) -> tuple[str, ...] | None:
+    """The live team ids, cached; ``None`` when they are unknown, which is not the same as none.
+
+    One time limit covers the whole lookup: the epoch read, the session and the query.
+    """
     ids = _ids(user_id, org_id)
     if ids is None:
         return ()
     key = (str(org_id), str(user_id))
     if key in _failed:
         return None
-    epoch = await read_membership_epoch(org_id)  # read BEFORE the lookup: a bump during it orphans the entry it fills
-    cached = _cached_team_ids(key, epoch)
-    if cached is not None:
-        return cached
     try:
-        team_ids = await asyncio.wait_for(_lookup_team_ids(session, *ids), KB_TENANT_GROUPS_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(_read_team_ids(key, ids, org_id, open_session), KB_TENANT_GROUPS_TIMEOUT_SECONDS)
     except Exception as exc:
         _failed[key] = True
         _log_lookup_failure(exc)
         return None
-    if epoch is not None:
-        _cache[key] = (epoch, team_ids)
-    return team_ids
+
+
+@asynccontextmanager
+async def _own_session() -> AsyncIterator[Any]:
+    """A database session for a lookup whose caller brings none."""
+    from user_management.database import db_session_context  # noqa: PLC0415 -- ORM import on use
+
+    async with db_session_context() as session:
+        yield session
+
+
+async def tenant_team_ids(tenant: Any, session: Any) -> list[str] | None:
+    """The team ids of *tenant*'s user in its organisation, cached; ``[]`` with no user, ``None`` when unknown."""
+    user_id, org_id = getattr(tenant, "user_id", None), getattr(tenant, "org_id", None)
+    team_ids = await _resolve_team_ids(user_id, org_id, lambda: nullcontext(session))
+    return None if team_ids is None else list(team_ids)
 
 
 async def tenant_group_ids(tenant: Any, session: Any) -> list[str]:
-    """The team ids of *tenant*'s user in its organisation, cached; ``[]`` with no user or a failed lookup."""
-    team_ids = await _resolve_team_ids(getattr(tenant, "user_id", None), getattr(tenant, "org_id", None), session)
-    return list(team_ids or ())
+    """:func:`tenant_team_ids` with a failed lookup as no teams."""
+    return await tenant_team_ids(tenant, session) or []
 
 
 async def team_ids_of(user_id: str | None, org_id: str | None) -> list[str] | None:
-    """:func:`tenant_group_ids` for a sign-in that brings no database session (#24137).
+    """:func:`tenant_team_ids` for a sign-in that brings no database session (#24137).
 
     No user or no organisation resolves to no groups; ``None`` means the lookup failed.
     """
-    if not user_id or not org_id or _ids(user_id, org_id) is None:
+    if not user_id or not org_id:
         return []
-    key = (str(org_id), str(user_id))
-    team_ids: tuple[str, ...] | None = None
-    answered = False
-    try:
-        from user_management.database import db_session_context  # noqa: PLC0415 -- ORM import on use
-
-        async with db_session_context() as session:
-            team_ids = await _resolve_team_ids(user_id, org_id, session)
-            answered = True
-    except Exception as exc:
-        if not answered:  # otherwise the lookup answered, and logged its own failure
-            _failed[key] = True
-            _log_lookup_failure(exc)
+    team_ids = await _resolve_team_ids(user_id, org_id, _own_session)
     return None if team_ids is None else list(team_ids)
 
 
@@ -154,6 +174,18 @@ class TeamPrincipal(Principal):
     """A principal whose teams were looked up, once; ``lookup_failed``: they are unknown, not none."""
 
     lookup_failed: bool = False
+
+
+def teams_not_known(principal: Principal) -> TeamPrincipal:
+    """*principal* marked as looked up without an answer, so nothing later in the read asks again."""
+    return TeamPrincipal(
+        principal.user_id,
+        principal.company_id,
+        frozenset(),
+        principal.is_authenticated,
+        principal.is_superadmin,
+        lookup_failed=True,
+    )
 
 
 async def with_team_groups(principal: Any) -> Any:
@@ -165,13 +197,14 @@ async def with_team_groups(principal: Any) -> Any:
     if not isinstance(principal, Principal) or isinstance(principal, TeamPrincipal) or principal.group_ids:
         return principal
     team_ids = await team_ids_of(principal.user_id, principal.company_id)
+    if team_ids is None:
+        return teams_not_known(principal)
     return TeamPrincipal(
         principal.user_id,
         principal.company_id,
-        frozenset(team_ids or ()),
+        frozenset(team_ids),
         principal.is_authenticated,
         principal.is_superadmin,
-        lookup_failed=team_ids is None,
     )
 
 

@@ -53,8 +53,8 @@ defineProps<{ state: ConversationState; icon: IconName; label: string }>()
 }
 .voice-state__label { color: var(--aui-color-text-muted); }
 .voice-state__label--listening { color: var(--aui-color-error-text); }
-.voice-state__label--processing { color: var(--aui-color-info); }
-.voice-state__label--speaking { color: var(--aui-color-success); }
+.voice-state__label--processing { color: var(--aui-color-info-text); }
+.voice-state__label--speaking { color: var(--aui-color-success-text); }
 
 @keyframes voice-ring-glow {
   from { box-shadow: 0 0 1rem -0.25rem color-mix(in srgb, var(--voice-tone) 15%, transparent); }

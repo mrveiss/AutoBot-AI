@@ -24,7 +24,6 @@ _DOTTED_REASON = (
 )
 _DOTTED = (
     "agent.budget_paused",
-    "agent.budget_resumed",
     "approval.post_action_failed",
     "budget.threshold_breach",
     "collection.stamp_embedding_space",

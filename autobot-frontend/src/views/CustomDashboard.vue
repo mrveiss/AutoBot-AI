@@ -233,7 +233,7 @@ import { useI18n } from 'vue-i18n'
 import { usePollingJob } from '@/composables/usePollingJob'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { BaseModal, useToast } from '@autobot/ui'
+import { BaseModal, useToast, ownValue } from '@autobot/ui'
 import DashboardGrid from '@/components/dashboard/DashboardGrid.vue'
 import { useDashboardLayout } from '@/composables/dashboard/useDashboardLayout'
 import { i18nRef, displayText, fitText, HEIGHT_MAX, HEIGHT_MIN, MAX_DASHBOARDS, MAX_TEXT, MAX_WIDGETS, REFRESH_INTERVAL_MAX, type Dashboard, type DashboardLayout, type DashboardWidget } from '@/composables/dashboard/dashboardLayoutModel'
@@ -438,7 +438,7 @@ function saveWidgetConfig() {
 }
 
 function getWidgetComponent(type: string) {
-  return componentRegistry.value[type] || null
+  return ownValue(componentRegistry.value, type, null)
 }
 
 function getWidgetIcon(type: string): IconName {

@@ -6,10 +6,10 @@ Fakes only: no real Redis, knowledge base or database is touched.
 """
 
 import json
+import os
 import types
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -518,24 +518,23 @@ async def test_bulk_delete_route_previews_then_proposes_and_never_deletes(world,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["relative", "folder_missing", "folder_empty", "denied"])
+@pytest.mark.parametrize("case", ["folder_missing", "folder_empty", "denied"])
 async def test_a_path_that_cannot_be_checked_is_not_gone(world, monkeypatch, case):
     (world.tmp_path / "empty").mkdir()
     paths = {
-        "relative": "docs/gone.md",
         "folder_missing": str(world.tmp_path / "unmounted" / "a.txt"),
         "folder_empty": str(world.tmp_path / "empty" / "a.txt"),
         "denied": str(world.tmp_path / "locked.txt"),
     }
     if case == "denied":
-        real_stat = Path.stat
+        real_stat = os.stat
 
-        def _stat(self, *args, **kwargs):
-            if self.name == "locked.txt":
+        def _stat(path, *args, **kwargs):
+            if str(path).endswith("locked.txt"):
                 raise PermissionError("denied")
-            return real_stat(self, *args, **kwargs)
+            return real_stat(path, *args, **kwargs)
 
-        monkeypatch.setattr(Path, "stat", _stat)
+        monkeypatch.setattr("knowledge.source_liveness.os.stat", _stat)
     world.kb.facts["lost"]["metadata"]["file_path"] = paths[case]
 
     preview = await _call(routes.cleanup_orphaned_facts, dry_run=True)

@@ -34,6 +34,7 @@ import {
 } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'
+import { ownValue } from '@autobot/ui'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -254,7 +255,7 @@ export function useReasoningTrace(
   let unsubscribeChannel: (() => void) | null = null
 
   function handleLiveEvent(event: LiveEvent): void {
-    const handler = handlerMap[event.event_type]
+    const handler = ownValue(handlerMap, event.event_type, null)
     if (!handler) return
     try {
       handler(event.payload as RawPayload)

@@ -100,7 +100,7 @@ def _account(role: str | None):
     """The account holds *role* now; records and the run-token denylist are stubbed."""
     with (
         patch("services.mcp_admin_access.current_role_of", AsyncMock(return_value=role)),
-        patch("services.mcp_admin_access.record_committed", AsyncMock(return_value=True)) as recorded,
+        patch("services.audit.audit.record_committed", AsyncMock(return_value=True)) as recorded,
         patch("services.run_jwt._is_denied", AsyncMock(return_value=False)),
         patch("auth_rbac.audit_role_denied"),
     ):

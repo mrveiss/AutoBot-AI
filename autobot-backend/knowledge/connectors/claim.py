@@ -11,9 +11,9 @@ write scope: it is theirs and private, whatever their role, since the request na
 import asyncio
 import hashlib
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator
+from typing import Any, Dict, Iterator, Mapping
 
-from autobot_shared.key_material import is_key_material
+from autobot_shared.key_material import is_key_material, value_holds_key
 from autobot_shared.secret_redaction import scan_content_for_credentials
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.models import SourceLeftOut, SyncResult
@@ -67,9 +67,13 @@ def _keeps_a_key(text: str) -> bool:
     return is_key_material(text.encode("utf-8", errors="replace"))
 
 
-async def leave_out_key_material(text: str, source_id: str) -> None:
-    """Raise :class:`SourceLeftOut` for a text that would put a private key into the knowledge base (#24170)."""
-    if await asyncio.to_thread(_keeps_a_key, text):
+def _stores_a_key(text: str, metadata: Mapping[str, Any]) -> bool:
+    return _keeps_a_key(text) or value_holds_key(metadata)  # the store masks nothing in the metadata
+
+
+async def leave_out_key_material(text: str, source_id: str, metadata: Mapping[str, Any]) -> None:
+    """Raise :class:`SourceLeftOut` for a source that would put a private key into the knowledge base (#24170)."""
+    if await asyncio.to_thread(_stores_a_key, text, metadata):
         raise SourceLeftOut(f"{source_id} holds a private key")
 
 

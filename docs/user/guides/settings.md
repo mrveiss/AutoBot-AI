@@ -52,6 +52,9 @@ Control how much spacing appears between elements:
 
 The Language tab controls the interface language.
 
+Until you choose one, the interface uses your browser's language, or English if
+there is no translation for it. Resetting your preferences returns to that.
+
 1. Open the **Language** tab.
 2. Select your preferred language from the dropdown list.
 3. The interface will update immediately. All labels, buttons, and system
@@ -103,6 +106,11 @@ configuration.
 3. Provide a name, the secret value, and an optional description.
 4. Secrets are encrypted and stored securely. Only you and authorized agents
    can access them.
+
+`/secrets` is the place where secrets are managed. Links on other pages open
+the matching part of it. The secrets of a company in Company OS are here
+too: open **Secrets** in the company's menu, or the **Company secrets** tab.
+Their values can be replaced but never shown again.
 
 <!-- Screenshot: Secrets Manager with an example entry -->
 

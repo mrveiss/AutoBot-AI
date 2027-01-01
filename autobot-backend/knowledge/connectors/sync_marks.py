@@ -90,6 +90,36 @@ class SyncMarks:
             self.logger.warning("checkpoint read failed: %s", exc)
             return {}
 
+    async def _renew_checkpoint(self) -> None:
+        """Give the checkpoint another lifetime: a listing gap may last for good (#24245)."""
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            redis = await get_async_redis_client()
+            if redis is not None:
+                await redis.expire(self._checkpoint_key(), _CHECKPOINT_TTL_SECONDS)
+        except Exception as exc:
+            self.logger.warning("checkpoint refresh failed: %s", exc)
+
+    async def _forget_versionless(self) -> None:
+        """After a run that ended with an error, take every source without a version out of the checkpoint (#24245).
+
+        Nothing tells whether such a source changed, so its mark is good only for the run that resumes one that
+        was cut off. It goes whether or not this run listed the source: with a listing that failed, or a gap in
+        it, a source that is not in the list was not looked at, and a later run would skip it on the old mark.
+        """
+        source_ids = [name for name, version in (await self._read_checkpoint()).items() if not version]
+        if not source_ids:
+            return
+        try:
+            from autobot_shared.redis_client import get_async_redis_client
+
+            redis = await get_async_redis_client()
+            if redis is not None:
+                await redis.hdel(self._checkpoint_key(), *source_ids)
+        except Exception as exc:
+            self.logger.warning("checkpoint entries were not removed: %s", exc)
+
     async def _clear_checkpoint(self) -> None:
         """Delete the Redis checkpoint for this connector."""
         try:
@@ -109,17 +139,19 @@ class SyncMarks:
     async def _load_ts(self, source_id: str) -> str | None:
         """Load the stored last-modified timestamp for *source_id* from Redis.
 
+        A source that is looked up was seen, so its mark gets another lifetime, also when it did not change.
+
         Extracted from 6 byte-identical per-connector copies (Issue #12659):
         confluence, gitlab (+ gitea), jira, slack, gdrive, nextcloud.
         """
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = get_redis_client(database="knowledge")
-            value = redis.get(self._ts_redis_key(source_id))
-            if hasattr(value, "__await__"):
-                value = await value
-            return decode_redis_value(value)
+            redis = await get_async_redis_client(database="knowledge")
+            if redis is None:
+                self.logger.warning("Redis client unavailable for load_ts")
+                return None
+            return decode_redis_value(await redis.getex(self._ts_redis_key(source_id), ex=_TS_REDIS_TTL_SECONDS))
         except Exception as exc:
             self.logger.warning("Redis load_ts failed for %s: %s", source_id, exc)
             return None
@@ -135,11 +167,12 @@ class SyncMarks:
     async def _write_ts(self, source_id: str, ts: str) -> None:
         """Persist the last-modified timestamp for *source_id* in Redis."""
         try:
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            redis = get_redis_client(database="knowledge")
-            result = redis.set(self._ts_redis_key(source_id), ts, ex=_TS_REDIS_TTL_SECONDS)
-            if hasattr(result, "__await__"):
-                await result
+            redis = await get_async_redis_client(database="knowledge")
+            if redis is None:
+                self.logger.warning("Redis client unavailable for store_ts")
+                return
+            await redis.set(self._ts_redis_key(source_id), ts, ex=_TS_REDIS_TTL_SECONDS)
         except Exception as exc:
             self.logger.warning("Redis store_ts failed for %s: %s", source_id, exc)

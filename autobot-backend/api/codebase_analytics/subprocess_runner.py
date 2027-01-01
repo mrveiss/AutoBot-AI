@@ -135,7 +135,8 @@ def _progress_snapshot(task_data: dict) -> tuple:
 
 def _track_progress(task_data: dict, last_snapshot, last_time: float) -> tuple:
     """Update the watchdog's view of a task: (snapshot, time it last changed, idle seconds once past the timeout)."""
-    snapshot = _progress_snapshot(task_data)
+    # #18055: a record that cannot be read is no sign of life, so the idle clock keeps running.
+    snapshot = _progress_snapshot(task_data) if task_data else last_snapshot
     now = asyncio.get_running_loop().time()
     if snapshot != last_snapshot:
         return snapshot, now, None
@@ -148,6 +149,28 @@ async def _kill_stale(proc, task_id: str, idle: int, kill_reasons: list[str] | N
     if kill_reasons is not None:
         kill_reasons.append(watchdog_kill_reason(idle, _SUBPROCESS_PROGRESS_TIMEOUT))
     await kill_and_reap(proc, bounded=True)
+
+
+async def _readable_record(task_id: str) -> dict:
+    """The task record, or ``{}`` when it cannot be used: unreadable, absent or damaged (#18055)."""
+    record = await load_task_from_redis(task_id)
+    try:
+        if not isinstance(record.get("status"), (str, type(None))):
+            return {}
+        _progress_snapshot(record)
+    except (AttributeError, TypeError):
+        return {}
+    return record
+
+
+async def _wait_after_terminal(proc, task_id: str) -> int:
+    """The worker saved its outcome: allow the progress window for its exit, then end it; the saved outcome stands."""
+    try:
+        return await asyncio.wait_for(proc.wait(), timeout=_SUBPROCESS_PROGRESS_TIMEOUT)
+    except asyncio.TimeoutError:
+        logger.error("[Task %s] Worker saved its outcome but did not exit, killing it", task_id)
+        await kill_and_reap(proc, bounded=True)
+        return -9
 
 
 async def _wait_with_watchdog(
@@ -168,11 +191,9 @@ async def _wait_with_watchdog(
         except asyncio.TimeoutError:
             pass  # Process still running — check progress
 
-        task_data = await load_task_from_redis(task_id)
-        if not task_data:
-            continue
+        task_data = await _readable_record(task_id)
         if task_data.get("status") in TERMINAL_STATUSES:
-            return await proc.wait()
+            return await _wait_after_terminal(proc, task_id)
         last_progress_snapshot, last_progress_time, idle = _track_progress(
             task_data, last_progress_snapshot, last_progress_time
         )

@@ -7,7 +7,7 @@
  * AutoBot - AI-Powered Automation Platform
  * Author: mrveiss
  */
-import { saveTextFile, isoTimestampStamp } from '@autobot/ui'
+import { saveTextFile, isoTimestampStamp, ownValue } from '@autobot/ui'
 import type { Ref } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { createLogger } from '@/utils/debugUtils'
@@ -186,7 +186,7 @@ export function useCodebaseExport(deps: {
       'statistics': 'codebase-statistics', 'ownership': 'ownership-analysis',
       'hardcodes': 'hardcoded-values',
     }
-    const baseName = nameMap[section] || section
+    const baseName = ownValue(nameMap, section, section)
     const ext = format === 'json' ? '.json' : '.md'
     const filename = `${baseName}-${timestamp}${ext}`
 

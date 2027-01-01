@@ -206,10 +206,10 @@
 - name: Create filtered AI-stack requirements (on the controller, #14272, #17242, #17331)
   ansible.builtin.shell:
     cmd: >-
-      bash {{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/scripts/build-filtered-requirements.sh
-      {{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}/{{ ai_stack_requirements_rel }}
-      {{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}
-      {{ autobot.base_dir }}
+      bash {{ code_source_dir | default(autobot.base_dir ~ '/code_source') | quote }}/scripts/build-filtered-requirements.sh
+      {{ code_source_dir | default(autobot.base_dir ~ '/code_source') | quote }}/{{ ai_stack_requirements_rel }}
+      {{ code_source_dir | default(autobot.base_dir ~ '/code_source') | quote }}
+      {{ autobot.base_dir | quote }}
       > /tmp/filtered-requirements-ai.{{ inventory_hostname }}.{{ _req_run_id }}.txt
   changed_when: false
   delegate_to: localhost

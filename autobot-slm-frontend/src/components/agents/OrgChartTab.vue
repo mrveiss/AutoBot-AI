@@ -24,7 +24,7 @@ import {
   type AgentDirectReport,
   type AgentOrgNode,
 } from '@/composables/useAutobotApi'
-import { BaseFormField, BaseButton, BaseBadge, BaseTree } from '@autobot/ui'
+import { BaseFormField, BaseButton, BaseBadge, BaseTree, ownValue } from '@autobot/ui'
 import OrgTreeNode, { roleText, roleVariant } from './OrgTreeNode.vue'
 
 const { t, te } = useI18n()
@@ -122,7 +122,7 @@ function statusBadgeClass(status: string): string {
     failed: 'badge-red',
     escalated: 'badge-orange',
   }
-  return map[status] || 'badge-gray'
+  return ownValue(map, status, 'badge-gray')
 }
 
 onMounted(fetchTree)

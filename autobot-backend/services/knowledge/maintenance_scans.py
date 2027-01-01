@@ -12,21 +12,20 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-from pathlib import Path as PathLib
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ownership_index import OWNER_KEYS, OWNERSHIP_KEYS
 from knowledge.quarantine import not_quarantined
 from knowledge.search_filters import parse_fact_metadata
 from knowledge.serving import is_servable
+from knowledge.source_file import FILE_MISSING, FILE_PRESENT, NOT_A_FILE, source_file_state
 
 logger = get_logger(__name__)
 
-PRESENT, GONE, UNCHECKED = "present", "gone", "unchecked"
 #: Why a fact is left when its source file could be neither found nor ruled out.
 NOT_CHECKED = "not checked: the source file could be neither found nor ruled out"
 
@@ -175,29 +174,6 @@ def count_differing_copies(fact_groups: dict) -> int:
     return total
 
 
-def source_file_state(file_path) -> str:
-    """:data:`GONE` only for a definite "not found" inside a folder that still holds other entries.
-
-    Anything else that is not found is :data:`UNCHECKED`: a relative path (its root is not recorded), a link, a
-    path that cannot be read, and a holding folder that is missing or empty, as an unmounted volume leaves it.
-    """
-    try:
-        path = PathLib(file_path)
-        if not path.is_absolute():
-            return UNCHECKED
-        try:
-            path.stat()
-            return PRESENT
-        except FileNotFoundError:
-            if path.is_symlink():
-                return UNCHECKED
-        with os.scandir(path.parent) as entries:
-            return GONE if next(entries, None) is not None else UNCHECKED
-    except (OSError, ValueError, TypeError) as e:
-        logger.warning("Source file path could not be checked: %s", type(e).__name__)
-        return UNCHECKED
-
-
 def check_orphaned_fact(key: str, metadata_str) -> tuple:
     """
     Check if a fact is orphaned (source file doesn't exist).
@@ -217,9 +193,10 @@ def check_orphaned_fact(key: str, metadata_str) -> tuple:
     if not file_path:
         return False, False, None
 
-    state = source_file_state(file_path)
-    if state == PRESENT:
-        return True, False, None
+    # #24433: one rule. A web page is not a file; a relative path is read below the project root.
+    state = source_file_state(file_path, PATH.PROJECT_ROOT, outside_root=True)
+    if state in (FILE_PRESENT, NOT_A_FILE):
+        return state == FILE_PRESENT, False, None
     info = {
         "fact_id": metadata.get("fact_id"),
         "fact_key": key,
@@ -228,7 +205,7 @@ def check_orphaned_fact(key: str, metadata_str) -> tuple:
         "file_path": file_path,
         "source": metadata.get("source", "Unknown"),
     }
-    return True, state == GONE, info
+    return True, state == FILE_MISSING, info
 
 
 def _process_orphan_batch(keys: list, results: list) -> tuple:

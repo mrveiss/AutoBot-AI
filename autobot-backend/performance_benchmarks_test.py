@@ -251,16 +251,16 @@ class TestKnowledgeBasePerformance:
         mock_engine = AsyncMock()
         mock_engine.search.return_value = []
 
-        # `initialized` is what `initialize()` flips once the backing stores are
-        # wired; the stores are exactly what the mocked engine stands in for,
-        # so the benchmark declares the KB up rather than dialing Redis/Chroma.
+        # `initialize()` sets both once the backing stores are wired. The mocked
+        # engine stands in for the store, so the benchmark declares the KB up;
+        # nothing may read the store itself, and a bare `object()` fails if it does.
         with (
             patch(
                 "knowledge.search_components.basic_vector_search.get_vector_search_engine",
                 new_callable=AsyncMock,
                 return_value=mock_engine,
             ),
-            patch.object(self.kb, "initialized", True),
+            patch.multiple(self.kb, initialized=True, vector_store=object()),
         ):
             search_queries = [
                 "simple query",

@@ -68,6 +68,7 @@ WRITE_PATHS: dict[str, tuple[str, str]] = {
     _B + "tools/kb_write_tools.py": (CALLER_SCOPED, "agent store_fact / add_file tools: the LLM's metadata"),
     _B + "task_handlers/knowledge_base_handlers.py": (CALLER_SCOPED, "task payload metadata; user from ctx.metadata"),
     _B + "api/knowledge_mcp.py": (CALLER_SCOPED, "MCP add_to_knowledge_base: the authenticated user"),
+    _B + "services/web_research_policy.py": (CALLER_SCOPED, "research result pages, saved as the requester"),
     _B + "knowledge/write_scope.py": (CALLER_SCOPED, "defines add_document_as"),
     _B + "tools/tool_registry.py": (DELEGATED, "dispatch table onto KnowledgeWriteToolsMixin"),
     _B + "knowledge/documents.py": (DELEGATED, "add_document -> store_fact"),

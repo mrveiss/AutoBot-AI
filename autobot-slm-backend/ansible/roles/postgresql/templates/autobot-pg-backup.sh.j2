@@ -21,7 +21,9 @@ tmp="${target}.partial"
 mkdir -p "${BACKUP_DIR}"
 
 # Dump to a .partial file first, then atomically rename, so an interrupted run
-# never leaves a half-written dump that prune/restore could pick up.
+# never leaves a half-written dump that prune/restore could pick up. However the
+# run ends, its own .partial goes with it; files of other runs are not touched.
+trap 'rm -f "${tmp}"' EXIT
 su - postgres -c "pg_dumpall --clean --if-exists" | gzip > "${tmp}"
 mv "${tmp}" "${target}"
 chown "${OWNER}:${GROUP}" "${target}"

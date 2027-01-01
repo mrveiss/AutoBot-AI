@@ -12,11 +12,6 @@ writing the audit revision. Under test, `auth_middleware` is a stub whose
 "test-user" (`testkit/auth_middleware_stub.py`), so a passing request here
 proves the wiring: `require_settings_admin`'s resolved actor reaches
 `create_revision`, not a hardcoded string.
-
-#16541 AC2: also forces the internal-service-key branch via
-`verify_internal_api_key` (the same override `settings_config_test.py`'s
-`TestAnAdmittedWriteRecordsItsAuthor` uses), expecting `INTERNAL_SERVICE_ACTOR`
--- not just the admin-session case.
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch

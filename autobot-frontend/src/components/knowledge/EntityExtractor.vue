@@ -535,7 +535,7 @@ const formatTime = createDateFormatter({ kind: 'time', locale: () => locale.valu
 .results-header h5 {
   font-size: var(--text-base);
   font-weight: var(--font-semibold);
-  color: var(--color-success);
+  color: var(--ok-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -582,7 +582,7 @@ const formatTime = createDateFormatter({ kind: 'time', locale: () => locale.valu
 }
 
 .stat-card.success .stat-value {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .stat-card.info .stat-value {
@@ -606,7 +606,7 @@ const formatTime = createDateFormatter({ kind: 'time', locale: () => locale.valu
 .errors-section h6 {
   font-size: var(--text-sm);
   font-weight: var(--font-medium);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -745,7 +745,7 @@ const formatTime = createDateFormatter({ kind: 'time', locale: () => locale.valu
 
 .history-status.success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .history-status.error {

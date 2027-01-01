@@ -16,6 +16,7 @@ Parent Epic: #217 - Advanced Code Intelligence
 """
 
 import asyncio
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,8 +38,14 @@ from api.schemas_common import DataResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_http import require_contained_path
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS
+from autobot_shared.secret_file_names import is_secret_file_name
+from autobot_shared.security.path_http import (
+    PATH_REFUSED_DETAIL,
+    PATH_REFUSED_STATUS,
+    require_contained_path,
+    require_outside_checkouts,
+)
+from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, canonicalize_path, opens_as_named
 from autobot_shared.time_utils import utc_timestamp
 from code_intelligence.merge_conflict_resolver import (
     ConflictBlock,
@@ -47,6 +54,13 @@ from code_intelligence.merge_conflict_resolver import (
     MergeConflictResolver,
     ResolutionStrategy,
     analyze_repository,
+)
+from utils.file_categorization import (
+    ALL_CODE_EXTENSIONS,
+    BAT_EXTENSIONS,
+    POWERSHELL_EXTENSIONS,
+    SHELL_EXTENSIONS,
+    SQL_EXTENSIONS,
 )
 from utils.response_helpers import create_success_response
 
@@ -156,7 +170,32 @@ def _assert_safe_path(user_path: str) -> Path:
     """
     # #13579: the warning log moved into the shared helper, which logs the
     # offending value and returns none of it.
-    return require_contained_path(user_path, must_exist=False, allowed_roots=PROJECT_ALLOWED_ROOTS)
+    safe = require_contained_path(user_path, must_exist=False, allowed_roots=PROJECT_ALLOWED_ROOTS)
+    return require_outside_checkouts(safe)  # #12358: a source checkout belongs to its own source
+
+
+#: Program source, where a word such as ``secrets`` in a name is its subject. Scripts that export variables, SQL and
+#: ``.edn`` data are not counted as source here.
+_SOURCE_EXTENSIONS = ALL_CODE_EXTENSIONS - SHELL_EXTENSIONS - POWERSHELL_EXTENSIONS - BAT_EXTENSIONS
+_SOURCE_EXTENSIONS = _SOURCE_EXTENSIONS - SQL_EXTENSIONS - {".edn"}
+
+
+def _names_a_secret(path: str | Path, root: str) -> bool:
+    """A key, env or credential file or a secret directory; a word alone does not mark a source file (#12358)."""
+    by_stem = Path(path).suffix.lower() not in _SOURCE_EXTENSIONS
+    parts = Path(os.path.relpath(path, root)).parts
+    return any(is_secret_file_name(part, by_stem=by_stem) for part in parts if part != "..")
+
+
+def _require_usable_conflict_file(user_path: str, safe: Path) -> None:
+    """Refuse a secret file, and a name that would not be read back as it is written (#12358).
+
+    Every part below the project root is judged, as asked for and as resolved: ``.kube`` or ``.ssh`` is a directory.
+    """
+    root = os.path.realpath(PROJECT_ALLOWED_ROOTS[0])
+    asked = os.path.abspath(canonicalize_path(user_path))
+    if any(_names_a_secret(path, root) for path in (asked, safe)) or not opens_as_named(safe):
+        raise HTTPException(status_code=PATH_REFUSED_STATUS, detail=PATH_REFUSED_DETAIL)
 
 
 async def _validate_conflict_file(file_path: str) -> Path:
@@ -165,6 +204,7 @@ async def _validate_conflict_file(file_path: str) -> Path:
     Helper for analyze_conflicts. Ref: #1088, #2848.
     """
     safe = _assert_safe_path(file_path)
+    _require_usable_conflict_file(file_path, safe)
     file_exists = await asyncio.to_thread(safe.exists)
     if not file_exists:
         raise HTTPException(
@@ -277,6 +317,7 @@ async def resolve_conflicts(
     Issue #2848: Path traversal prevention
     """
     safe_path = _assert_safe_path(request.file_path)
+    _require_usable_conflict_file(request.file_path, safe_path)
     file_exists = await asyncio.to_thread(safe_path.exists)
     if not file_exists:
         raise HTTPException(
@@ -392,7 +433,8 @@ async def apply_resolution(
     """
     Apply a resolved conflict to file.
 
-    Writes the resolved content back to the original file.
+    Writes the resolved content back to the original file, which must hold
+    merge conflict markers.
     Optionally creates a backup before applying.
 
     Issue #246: Intelligent Merge Conflict Resolution
@@ -400,12 +442,15 @@ async def apply_resolution(
     Issue #2848: Path traversal prevention
     """
     safe_path = _assert_safe_path(request.file_path)
+    _require_usable_conflict_file(request.file_path, safe_path)
     file_exists = await asyncio.to_thread(safe_path.exists)
     if not file_exists:
         raise HTTPException(
             status_code=400,
             detail=f"File does not exist: {request.file_path}",
         )
+    if not await asyncio.to_thread(ConflictParser().parse_file, str(safe_path)):
+        raise HTTPException(status_code=400, detail="File has no merge conflicts to resolve")
 
     try:
         # Create backup if requested

@@ -118,7 +118,7 @@
 
       <BaseAlert v-if="loadFailed" variant="error" :message="t('security.secretsManager.loadFailed')" data-testid="secrets-load-failed" />
       <BaseAlert v-if="writeFailed && !showCreateModal && !showEditModal" variant="error" :message="t('security.secretsManager.writeFailed')" data-testid="secrets-write-failed" />
-      <SystemVaultSecrets :vault="systemVault" @changed="loadSecrets" />
+      <SystemVaultSecrets :vault="systemVault" :focused="vault === 'system'" @changed="loadSecrets" />
       <SlackUserTokenForm @changed="loadSecrets" />
       <SecretsStatsBar v-if="stats" :stats="stats" />
 
@@ -741,11 +741,11 @@ import { useChatStore } from '@/stores/useChatStore';
 import { useUserStore } from '@/stores/useUserStore';
 import { createLogger } from '@/utils/debugUtils';
 import { createDateFormatter, DEFAULT_DATE_TIME_INTL, toDateTimeLocalValue } from '@/utils/formatHelpers';
+import type { SecretsVault } from '@/utils/secretsDeepLink';
 import { useDebounce } from '@/composables/useDebounce';
 import { useSessionActivityLogger } from '@/composables/useSessionActivityLogger';
 import { useVirtualList } from '@/composables/useVirtualList';
-import { useSecretsInfraApi } from '@/composables/security/useSecretsInfraApi';
-import { createVncCompanion, infraHostToSecret, snapshotVncCompanion, type InfraHostsResponse } from '@/composables/security/useSecretsInfraApi';
+import { createVncCompanion, infraHostToSecret, snapshotVncCompanion, useSecretsInfraApi, type InfraHostsResponse } from '@/composables/security/useSecretsInfraApi';
 import { useSecretWrites } from '@/composables/security/useSecretWrites';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
@@ -753,9 +753,10 @@ import ShareSecretDialog from '@/components/secrets/ShareSecretDialog.vue';
 import SystemVaultSecrets, { type SystemVaultListing } from '@/components/secrets/SystemVaultSecrets.vue';
 import SlackUserTokenForm from '@/components/secrets/SlackUserTokenForm.vue';
 import SecretsStatsBar from '@/components/security/SecretsStatsBar.vue';
-import { BaseAlert, BaseModal, createRecencyFormatter, DEFAULT_SSH_PORT } from '@autobot/ui'
+import { BaseAlert, BaseModal, createRecencyFormatter, DEFAULT_SSH_PORT, ownValue } from '@autobot/ui'
 import { getCssVar } from '@/composables/useCssVars'
 
+const props = defineProps<{ vault?: SecretsVault; type?: string }>();
 const { t, locale } = useI18n();
 const logger = createLogger('SecretsManager');
 // #16426: infrastructure hosts are admin-only, matching the backend gate on
@@ -1085,7 +1086,6 @@ const isFormValid = computed(() => {
   return true;
 });
 
-// Methods
 // Overlapping loads (a reload fired while one is in flight) apply only the latest one's result (#20734).
 let latestLoad = 0;
 const loadSecrets = async () => {
@@ -1149,7 +1149,7 @@ const loadWorkflowUsage = async () => {
 // Get workflow usage for a secret by matching name to keys (#1415)
 const getWorkflowUsage = (secret: Secret): WorkflowUsage[] => {
   const name = (secret.name || '').toUpperCase().replace(/\s+/g, '_');
-  return workflowUsage.value[name] || [];
+  return ownValue(workflowUsage.value, name, []);
 };
 
 const selectCategory = (type: string) => {
@@ -1216,7 +1216,7 @@ const getValueLabel = (type: string) => {
     certificate: 'Certificate Content',
     other: 'Secret Value'
   };
-  return labels[type] || 'Value';
+  return ownValue(labels, type, 'Value');
 };
 
 const getValuePlaceholder = (type: string) => {
@@ -1229,7 +1229,7 @@ const getValuePlaceholder = (type: string) => {
     certificate: '-----BEGIN CERTIFICATE-----\n...',
     other: t('security.secretsManager.secretValuePlaceholder')
   };
-  return placeholders[type] || t('security.secretsManager.secretValuePlaceholder');
+  return ownValue(placeholders, type, t('security.secretsManager.secretValuePlaceholder'));
 };
 
 const isMultilineSecret = (type: string) => {
@@ -1249,7 +1249,7 @@ const getValueHint = (type: string) => {
     token: 'Access tokens are sensitive - keep them private',
     password: 'Passwords are encrypted before storage'
   };
-  return hints[type] || 'This value will be encrypted and stored securely';
+  return ownValue(hints, type, 'This value will be encrypted and stored securely');
 };
 
 const selectSecret = (secret: Secret) => {
@@ -1269,7 +1269,7 @@ const useTemplate = (template: CredentialTemplate) => {
 };
 
 const openCreateModal = () => {
-  resetForm();
+  resetForm(selectedCategory.value === 'all' ? '' : selectedCategory.value, selectedScope.value || 'general'); // as the list is opened
   showCreateModal.value = true;
 };
 
@@ -1452,12 +1452,12 @@ const closeTransferModal = () => {
   transferringSecret.value = null;
 };
 
-const resetForm = () => {
+const resetForm = (type = '', scope = 'general') => {
   Object.assign(secretForm, {
     id: '',
     name: '',
-    type: '',
-    scope: 'general',
+    type,
+    scope,
     chat_id: '',
     value: '',
     description: '',
@@ -1554,16 +1554,15 @@ const isExpiringSoon = (secret?: Secret | null) => {
   return daysUntilExpiry <= 7;
 };
 
-// Lifecycle
-onMounted(() => {
-  loadSecrets();
-  loadWorkflowUsage();
-});
+onMounted(() => Promise.all([loadSecrets(), loadWorkflowUsage()]));
 
-// Watch for scope changes to reload with filter
-watch(selectedScope, () => {
-  // Local filtering handles this, no need to reload
-});
+// #21909: a link from another page opens the list at one scope or one type; a type this user has no category for shows all.
+// What was searched or filtered before does not narrow it.
+watch(() => [props.vault, props.type], () => {
+  clearFilters();
+  selectedCategory.value = credentialCategories.value.find((category) => category.type === props.type)?.type ?? 'all';
+  selectedScope.value = props.vault === 'system' ? '' : (props.vault ?? '');
+}, { immediate: true });
 </script>
 
 <style scoped>

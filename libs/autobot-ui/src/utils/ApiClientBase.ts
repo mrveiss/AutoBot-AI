@@ -11,6 +11,7 @@
 import { backoffDelay, RETRY_BACKOFF } from './backoff'
 import { httpErrorFrom, isHttpClientError, parseJsonBody } from './httpError'
 import type { createLogger } from './logger'
+import { xhrFetch, type UploadProgressEvent } from './uploadTransport'
 
 export type TransportLogger = ReturnType<typeof createLogger>
 
@@ -34,6 +35,11 @@ export interface TransportRequestOptions {
   params?: Record<string, QueryValue>
   /** GET only: `'text'` returns the body as a string; anything else parses JSON. */
   responseType?: string
+  /**
+   * Reports how much of the body has been sent. A request that asks for it goes over XHR instead of `fetch`,
+   * and without a `timeout` of its own has the client's upload time limit (#24279).
+   */
+  onUploadProgress?: (event: UploadProgressEvent) => void
 }
 
 export type RawRequestOptions<O extends TransportRequestOptions> = O & { method?: string; body?: unknown }
@@ -324,6 +330,22 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
     return init
   }
 
+  /** Who watches this request's upload: nobody, unless it has a body to send. */
+  private watcherOf(options: RawRequestOptions<O>) {
+    return options.body === undefined ? undefined : options.onUploadProgress
+  }
+
+  /** The time limit of one request: the caller's, else the upload limit for a watched upload. */
+  private deadlineFor(options: RawRequestOptions<O>): number {
+    return options.timeout || (this.watcherOf(options) ? this.uploadTimeout() : this.defaultTimeout)
+  }
+
+  /** `fetch`, or XHR when the caller watches the upload: `fetch` cannot say how much of a body was sent. */
+  private transmit(url: string, init: RequestInit, options: RawRequestOptions<O>): Promise<Response> {
+    const watch = this.watcherOf(options)
+    return watch ? xhrFetch(url, init, watch) : fetch(url, init)
+  }
+
   private applyResponsePolicy(response: Response, endpoint: string, token: string | null, keep: boolean): void {
     if (response.status === 401 && !this.isAuthEndpoint(endpoint) && !keep) {
       this.handleUnauthorized(endpoint, token != null)
@@ -344,10 +366,11 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
     const baseUrl = await this.resolveBaseUrl()
     const path = withQuery(endpoint, options.params)
     const owned = (options as { [DEADLINE_OWNED]?: boolean })[DEADLINE_OWNED] && options.signal
-    const abort = owned ? followDeadline(owned) : armAbort(options.timeout || this.defaultTimeout, options.signal)
+    const abort = owned ? followDeadline(owned) : armAbort(this.deadlineFor(options), options.signal)
     try {
       const token = this.getAuthToken()
-      const response = await fetch(baseUrl ? `${baseUrl}${path}` : path, this.buildInit(options, token, abort.signal))
+      const url = baseUrl ? `${baseUrl}${path}` : path
+      const response = await this.transmit(url, this.buildInit(options, token, abort.signal), options)
       abort.cleanup()
       this.applyResponsePolicy(response, endpoint, token, options.keepSessionOn401 ?? this.defaultKeepSessionOn401)
       return response
@@ -366,7 +389,7 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
     options: RawRequestOptions<O>,
     consume: (response: Response) => Promise<T>,
   ): Promise<T> {
-    const abort = armAbort(options.timeout || this.defaultTimeout, options.signal)
+    const abort = armAbort(this.deadlineFor(options), options.signal)
     try {
       const owned = { ...options, signal: abort.signal, [DEADLINE_OWNED]: true } as RawRequestOptions<O>
       const response = await this.rawRequest(endpoint, owned)

@@ -23,6 +23,8 @@ WHAT COUNTS AS USER-VISIBLE, and the boundary is the whole design:
 
 - a TEXT NODE inside a template, once tags, `{{ }}` interpolations and
   `{{ $t(...) }}` are removed;
+- a string literal an interpolation shows, `{{ busy ? 'Saving' : 'Save' }}` (#17688). Until then this
+  guard's zero was a zero for text nodes and attributes: the wider scan found seven more, now keys;
 - the value of an attribute a user reads -- `placeholder`, `title`, `alt`,
   `aria-label`, `aria-description`, `label`. A static `title="Delete node"` is
   as visible as body text and is the shape that hides from a text-node-only
@@ -47,7 +49,7 @@ measuring nothing:
 - a bound attribute (`:title`, `v-bind:title`) -- its value is an expression,
   and the expression may well be a `$t(...)` call;
 - `<script>`, `<style>`, `<code>` and `<pre>` contents;
-- a string that is already an interpolation, a `$t(...)`/`t(...)` call, a URL, a
+- an interpolation itself, as opposed to a literal it shows, a `$t(...)`/`t(...)` call, a URL, a
   path, or a single CamelCase/snake_case identifier.
 
 WHERE THIS RUNS, because a gate that does not fire on the change it guards is
@@ -173,6 +175,10 @@ _CAUGHT = {
     "nested deeply": "<template><div><section><p>Something went wrong</p></section></div></template>",
     "multiline tag": '<template>\n<button\n  class="x"\n  title="Retry the deploy"\n>ok</button>\n</template>',
     "text beside an interpolation": "<template><p>Resolved by {{ user }} yesterday</p></template>",
+    # #17688: what an interpolation shows. The same shape as the button of #17535.
+    "a branch of a conditional": "<template><b>{{ pushing ? 'Pushing…' : 'Confirm' }}</b></template>",
+    "a fallback": "<template><b>{{ name || 'Unknown' }}</b></template>",
+    "a template literal": "<template><b>{{ `Edit role: ${name}` }}</b></template>",
     # #17395: non-Latin visible text. The ASCII-only word test scored each of
     # these as "not prose", so a guard for internationalisation could not see an
     # untranslated label in four of the locales this repo ships.
@@ -186,6 +192,9 @@ _CAUGHT = {
 
 _IGNORED = {
     "a translated string": "<template><div>{{ $t('a.b') }}</div></template>",
+    "a key chosen inside t()": "<template><div>{{ $t(open ? 'area.close' : 'area.open') }}</div></template>",
+    "an option of a call": "<template><div>{{ format(s, { style: 'clock' }) }}</div></template>",
+    "a compared value": "<template><div>{{ mode === 'edit mode' ? a : b }}</div></template>",
     "a bound attribute": "<template><input :placeholder=\"$t('a.b')\" /></template>",
     "a short token": "<template><span>OK</span></template>",
     "an identifier": "<template><span>FleetOverview</span></template>",
