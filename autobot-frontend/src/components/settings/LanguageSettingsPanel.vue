@@ -34,7 +34,7 @@ Issue #1330: Language switcher component in Settings
           >
             <!-- #24230: until a language is chosen, picking the one in use must still change the value -->
             <option v-if="!languageChosen" value="" disabled hidden>
-              {{ languages[language] ?? language }}
+              {{ ownValue(languages, language, language) }}
             </option>
             <option
               v-for="(name, code) in languages"
@@ -59,7 +59,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { useAvailableLanguages } from '@/composables/useAvailableLanguages'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import { createLogger } from '@/utils/debugUtils'
-import { useAnnounce } from '@autobot/ui'
+import { ownValue, useAnnounce } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('LanguageSettingsPanel')
