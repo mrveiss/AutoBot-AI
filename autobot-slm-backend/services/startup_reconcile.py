@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Startup reconciliation of sync jobs a crash or restart interrupted (extracted from main.py, #16375, #22946)."""
+"""Startup reconciliation of jobs a crash or restart interrupted (extracted from main.py, #16375, #22946)."""
 
 import asyncio
+from datetime import datetime, timezone
 
 from autobot_shared.logging_manager import get_logger
 
@@ -13,6 +14,8 @@ logger = get_logger(__name__)
 
 async def startup_reconcile() -> None:
     """Lifespan step (#16375 extraction): reconcile jobs a crash or restart interrupted."""
+    await _fail_interrupted_backups()  # before the import below, whose failure ends this function
+
     # One import of api.code_sync: a failed first import is never re-run by a second ``from api.code_sync import``
     # (#22946), and every step below needs it anyway.
     try:
@@ -36,6 +39,37 @@ async def startup_reconcile() -> None:
         await resume_update_all_orchestration()
     except Exception:
         logger.exception("Failed to resume update-all orchestration")
+
+
+async def _fail_interrupted_backups() -> None:
+    """Mark the backups whose job ended with an earlier process as failed, with the reason; never fatal (#24368).
+
+    Runs before the first request is served, so a backup of this process cannot be among them; one that has a job
+    is left alone all the same. Nothing is deleted: a failed backup is removed by the user, like any other.
+    """
+    try:
+        from sqlalchemy import select
+
+        from models.database import Backup, BackupStatus
+        from services.backup_jobs import may_still_start
+        from services.database import db_service
+
+        reasons = {
+            BackupStatus.IN_PROGRESS.value: "The server was restarted while this backup was being made",
+            BackupStatus.PENDING.value: "The server was restarted before this backup started",
+        }
+        async with db_service.session() as db:
+            rows = (await db.execute(select(Backup).where(Backup.status.in_(list(reasons))))).scalars().all()
+            orphaned = [row for row in rows if not may_still_start(row.backup_id)]
+            for row in orphaned:
+                row.error = reasons[row.status]
+                row.status = BackupStatus.FAILED.value
+                row.completed_at = datetime.now(timezone.utc)
+            await db.commit()
+        if orphaned:
+            logger.warning("Marked %d backup(s) as failed that a restart interrupted", len(orphaned))
+    except Exception:
+        logger.exception("Failed to mark the backups a restart interrupted")
 
 
 async def _reconcile_component_sync_jobs() -> None:

@@ -20,7 +20,7 @@ rather than discovering it missing days later.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, AsyncIterator, Dict, List, Sequence
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Sequence
 
 from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, or_, select, tuple_, update
@@ -146,6 +146,55 @@ async def delete_fact(fact_id: str) -> bool:
         await session.commit()
     await _note_for_embedding_switch(fact_id)
     return bool(result.rowcount)
+
+
+def _is_as_checked(row: KnowledgeFact | None, checked: Dict[str, Any] | None) -> bool:
+    """Whether *row* holds what :func:`load_fact` gave as *checked*; ``None`` stands for no row."""
+    if row is None or checked is None:
+        return row is None and checked is None
+    now = (row.content, dict(row.metadata_json or {}), row.content_hash)
+    return now == (checked["content"], checked["metadata"], checked.get("content_hash"))
+
+
+async def delete_fact_as_checked(
+    fact_id: str, checked: Dict[str, Any] | None, before_delete: Callable[[], Awaitable[Dict[str, Any] | None]]
+) -> Dict[str, Any] | str:
+    """Remove the row only while it is still what was *checked* (#24249, #24293).
+
+    The row is locked from the comparison to the commit, so no write can replace it in between. *before_delete* (the
+    vector delete) runs under that lock; its result, when not ``None``, is returned and the row stays. Else the
+    answer is ``"removed"``, ``"changed"`` (the row holds something else: nothing was done) or ``"gone"`` (no row
+    any more: nothing was done).
+    """
+    factory = get_async_session_factory()
+    async with factory() as session:
+        row = await session.get(KnowledgeFact, fact_id, with_for_update=True)
+        if row is None and checked is not None:
+            return "gone"
+        if not _is_as_checked(row, checked):
+            return "changed"
+        if (failed := await before_delete()) is not None:
+            return failed
+        if row is not None:
+            await session.delete(row)
+            await session.commit()
+    await _note_for_embedding_switch(fact_id)
+    return "removed"
+
+
+async def while_stored(fact_id: str, then: Callable[[str, Dict[str, Any]], Awaitable[None]]) -> bool:
+    """Await *then* with the text and metadata of the row, under its lock; ``False`` when there is no row (#24249).
+
+    A write commits its row before it projects it. So no write can replace the row, and project the newer text,
+    until *then* is done with this one.
+    """
+    factory = get_async_session_factory()
+    async with factory() as session:
+        row = await session.get(KnowledgeFact, fact_id, with_for_update=True)
+        if row is None:
+            return False
+        await then(row.content, dict(row.metadata_json or {}))
+    return True
 
 
 async def _note_for_embedding_switch(fact_id: str) -> None:

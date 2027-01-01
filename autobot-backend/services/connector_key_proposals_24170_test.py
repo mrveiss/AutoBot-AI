@@ -10,22 +10,30 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import fakeredis
 import pytest
 from sqlalchemy.dialects import postgresql
 
 import knowledge_base
+from knowledge import fact_store
+from knowledge.fact_delete import FactDeleteMixin
+from knowledge.facts import FactsMixin
 from models.approval import Approval
+from models.knowledge_fact import KnowledgeFact
 from services import approval_execution, connector_key_proposals
 from services.approval_gate_service import ApprovalGateService
+from services.audit import audit as canonical_audit
 from services.kb_cleanup_proposals import BLOCKING_STATUSES
 from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 from testkit.fake_approval_session import ApprovalClaimSession, apply_update_claim
+from testkit.fake_async_session import FakeAsyncSession
 from testkit.fake_result import FakeResult
 
 _ARMOUR = "-----{} PRIVATE " + "KEY-----"
 _KEY = "\n".join([_ARMOUR.format("BEGIN"), base64.b64encode(b"\x01" * 48).decode(), _ARMOUR.format("END")])
 _SHARED = {"source_type": "connector", "source_connector_id": "c1", "visibility": "system"}
 _DECIDER = uuid.uuid4()
+_LOAD_FACT = fact_store.load_fact  # the real one, before any fixture stands in for it
 
 
 def _facts() -> dict[str, dict]:
@@ -73,8 +81,9 @@ def world(monkeypatch, approval_chain):  # noqa: F811
     session, facts, removed = _session(), _facts(), []
     seen = SimpleNamespace(session=session, facts=facts, removed=removed, audited=approval_chain.audited, audit_ok=True)
 
-    async def _delete(fact_id):
+    async def _delete(fact_id, checked):
         assert fact_id in removed, "the audit entry comes before the removal"
+        assert checked == facts[fact_id], "the removal names what was checked"
         facts.pop(fact_id)
         return {"status": "success"}
 
@@ -94,7 +103,7 @@ def world(monkeypatch, approval_chain):  # noqa: F811
     async def _factory():
         yield session
 
-    seen.kb = MagicMock(delete_fact=AsyncMock(side_effect=_delete))
+    seen.kb = MagicMock(delete_fact_if_unchanged=AsyncMock(side_effect=_delete))
     monkeypatch.setattr(approval_execution, "_DECLINED_HANDLERS", {})
     approval_chain.capture_audit(
         "services.kb_cleanup_proposals.audit_log", "services.connector_key_proposals.audit_log"
@@ -132,7 +141,7 @@ async def test_a_stored_key_is_proposed_by_its_source_and_nothing_is_removed(wor
     assert (operation, entry["result"]) == ("knowledge.key_removal_proposed", "success")
     assert entry["durable"] is True and entry["details"] == {"approval_id": gate_id}
     assert set(world.facts) == set(_facts())
-    world.kb.delete_fact.assert_not_awaited()
+    world.kb.delete_fact_if_unchanged.assert_not_awaited()
 
 
 async def test_a_key_in_the_metadata_is_found_and_not_shown(world) -> None:
@@ -255,4 +264,92 @@ async def test_an_entry_whose_removal_cannot_be_audited_stays(world) -> None:
     await _approve(world, approval)
 
     assert set(world.facts) == set(_facts())
-    world.kb.delete_fact.assert_not_awaited()
+    world.kb.delete_fact_if_unchanged.assert_not_awaited()
+
+
+async def test_an_entry_replaced_between_the_check_and_the_removal_stays(world, monkeypatch) -> None:
+    """#24249, #24293: the source is stored again, clean, while the audit entry is written."""
+    await connector_key_proposals.propose_key_removal()
+    (approval,) = _approvals(world.session)
+    rows = {
+        (KnowledgeFact, fact_id): KnowledgeFact(id=fact_id, content=fact["content"], metadata_json=fact["metadata"])
+        for fact_id, fact in world.facts.items()
+    }
+    table = FakeAsyncSession(rows=rows)
+    monkeypatch.setattr("knowledge.fact_store.get_async_session_factory", lambda: lambda: table)
+    monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", AsyncMock())
+    kb = MagicMock(spec=FactDeleteMixin)
+    kb.ensure_initialized = MagicMock()
+    kb._read_fact_for_write = AsyncMock(return_value=({"content": "c"}, {}))
+    kb._vector_delete_or_none = AsyncMock(return_value=None)
+    kb._finish_delete = AsyncMock(return_value={"status": "success"})
+    kb.delete_fact_if_unchanged = FactDeleteMixin.delete_fact_if_unchanged.__get__(kb)
+    monkeypatch.setattr(knowledge_base, "get_knowledge_base", AsyncMock(return_value=kb))
+    audit = canonical_audit.record
+
+    async def _replaced_meanwhile(event):
+        if event.resource_id == "f-file":
+            rows[(KnowledgeFact, "f-file")].content = "the clean text of the source"
+        return await audit(event)
+
+    monkeypatch.setattr("services.audit.audit.record", _replaced_meanwhile)
+
+    await _approve(world, approval)
+
+    assert sorted(fact_id for _, fact_id in table.rows) == ["f-file", "f-plain"]
+    assert world.removed == ["f-file", "f-page", "f-own"], "each removal was audited first"
+    entry = world.audited[-1][1]
+    assert entry["result"] == "failed"
+    assert "f-file: changed after the check, kept" in entry["details"]["reason"]
+
+
+class _DeletingKB(FactDeleteMixin):
+    """The real delete over a fake Redis: the projections of every fact, no vector store."""
+
+    vector_store = None
+    _project_fact_to_redis = FactsMixin._project_fact_to_redis
+
+    def __init__(self, facts: dict[str, dict]) -> None:
+        self.redis_client = fakeredis.FakeRedis()
+        for fact_id, fact in facts.items():
+            self.redis_client.hset(f"fact:{fact_id}", mapping={"content": fact["content"], "timestamp": "t1"})
+        self.ensure_initialized = self._schedule_bm25_refresh = MagicMock()
+        self._decrement_stat = self._increment_stat = AsyncMock()
+
+    async def _read_fact_for_write(self, fact_id: str) -> tuple:
+        stored = self.redis_client.hgetall(f"fact:{fact_id}")
+        return {name.decode(): value.decode() for name, value in stored.items()}, {}
+
+    def redis(self):
+        return self.redis_client
+
+
+async def test_a_clean_text_stored_right_after_the_row_delete_stays(world, monkeypatch) -> None:
+    """#24249, #24293: the whole removal, with a write between the row delete and the clean-up."""
+    await connector_key_proposals.propose_key_removal()
+    (approval,) = _approvals(world.session)
+    rows = {
+        (KnowledgeFact, fact_id): KnowledgeFact(id=fact_id, content=fact["content"], metadata_json=fact["metadata"])
+        for fact_id, fact in world.facts.items()
+    }
+    table = FakeAsyncSession(rows=rows)
+    kb = _DeletingKB(world.facts)
+    # The delete looks for a newer row, so rows are read from the store it changes, not from the fixture's dict.
+    monkeypatch.setattr("knowledge.fact_store.load_fact", _LOAD_FACT)
+
+    async def _write(fact_id: str) -> None:
+        if fact_id == "f-file":
+            rows[(KnowledgeFact, fact_id)] = KnowledgeFact(id=fact_id, content="clean", metadata_json={})
+            kb.redis_client.hset(f"fact:{fact_id}", mapping={"content": "clean", "timestamp": "t2"})
+
+    monkeypatch.setattr("knowledge.fact_store.get_async_session_factory", lambda: lambda: table)
+    monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", _write)
+    monkeypatch.setattr("knowledge.fact_delete.unindex_deleted_fact", AsyncMock())
+    monkeypatch.setattr("knowledge.fact_delete.invalidate_fact_rows", MagicMock())
+    monkeypatch.setattr(knowledge_base, "get_knowledge_base", AsyncMock(return_value=kb))
+
+    await _approve(world, approval)
+
+    assert rows[(KnowledgeFact, "f-file")].content == "clean"
+    assert kb.redis_client.hget("fact:f-file", "content") == b"clean"
+    assert (KnowledgeFact, "f-page") not in rows and not kb.redis_client.exists("fact:f-page")

@@ -14,6 +14,7 @@ so a renamed keyword reddens the test instead of being swallowed by a MagicMock.
 """
 
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import numpy as np
@@ -130,7 +131,7 @@ def reading(wired, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_file_path_is_read_as_samples_by_the_one_decoder(reading) -> None:
     processor, pipe, decoder = reading
-    await processor._process_audio(_audio_input("/clip.webm"))
+    await processor._process_audio(_audio_input(Path("/clip.webm")))
     decoder.assert_awaited_once_with("/clip.webm")
     (inputs,), _kwargs = pipe.call_args
     assert inputs["sampling_rate"] == 16000 and inputs["raw"].dtype == np.float32
@@ -142,7 +143,7 @@ async def test_a_recording_over_a_limit_is_answered_in_its_own_words(reading) ->
     processor, _pipe, decoder = reading
     decoder.side_effect = DecodingLimitError("too long here")
     processor.enabled = True
-    result = await processor.process(_audio_input("/long.webm"))
+    result = await processor.process(_audio_input(Path("/long.webm")))
     assert result.metadata[USER_ERROR_KEY] == {"status": 422, "detail": "too long here"}
 
 
@@ -159,7 +160,7 @@ async def test_a_timeout_reaches_the_decoder_of_a_file(reading) -> None:
 
     decoder.side_effect = endless
     processor.enabled, processor.processing_timeout = True, 0.05
-    result = await processor.process(_audio_input("/clip.webm"))
+    result = await processor.process(_audio_input(Path("/clip.webm")))
     assert stopped == [True] and not result.success
 
 

@@ -42,6 +42,7 @@ from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from constants.path_constants import PATH
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
@@ -76,6 +77,7 @@ from knowledge.schemas import (
     UpdateFactResponse,
 )
 from knowledge.search_filters import parse_fact_metadata
+from knowledge.source_file import FILE_MISSING, NOT_A_FILE, source_file_state
 from knowledge.write_scope import RESERVED_CATEGORY
 from knowledge_factory import get_or_create_knowledge_base
 from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
@@ -700,15 +702,10 @@ def _check_orphaned_fact(key: str, metadata_str) -> tuple:
     if not file_path:
         return False, False, None
 
-    try:
-        # This is a file-based fact
-        if PathLib(file_path).exists():
-            return True, False, None
-    except (OSError, ValueError) as e:
-        # Invalid path or permission error — treat as orphan
-        logger.warning("Error checking path for %s: %s", key, e)
-
-    # File doesn't exist or path check failed - this is an orphan
+    # #24433: one rule. A web page is not a file; a relative path is read below the project root.
+    state = source_file_state(file_path, PATH.PROJECT_ROOT, outside_root=True)
+    if state != FILE_MISSING:
+        return state != NOT_A_FILE, False, None
     return (
         True,
         True,
