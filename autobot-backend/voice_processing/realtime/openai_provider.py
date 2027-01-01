@@ -42,8 +42,10 @@ logger = get_logger(__name__)
 
 _OPENAI_REALTIME_PATH = "/realtime/calls"  # under the configured OpenAI endpoint
 _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")  # it goes into a URL path
-#: Hang-up answers after which the call is over; 404 and 410 say it already was.
-_CALL_OVER_STATUSES = (200, 201, 204, 404, 410)
+#: Hang-up answers after which the call is over.
+_HUNG_UP_STATUSES = (200, 201, 204)
+#: Hang-up answers that say the provider does not know the call (any more); read as already over, and logged.
+_CALL_UNKNOWN_STATUSES = (404, 410)
 _HANGUP_TIMEOUT_SECONDS = 15
 
 
@@ -195,7 +197,11 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
             guard_egress=EGRESS_POLICY,
             allow_redirects=False,
         ) as upstream:
-            if upstream.status not in _CALL_OVER_STATUSES:
+            if upstream.status in _CALL_UNKNOWN_STATUSES:
+                logger.warning(
+                    "Hang-up of call %s answered %s: counted as already over, not confirmed", call_id, upstream.status
+                )
+            elif upstream.status not in _HUNG_UP_STATUSES:
                 self._raise_for_status(upstream.status, await upstream.read())
 
     async def _post(self, url: str, form: aiohttp.FormData, headers: dict[str, str]) -> tuple[bytes, str | None]:

@@ -12,6 +12,7 @@ import pytest
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
+from voice_processing.realtime import openai_provider
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.openai_provider import OpenAIRealtimeProvider
 
@@ -63,6 +64,18 @@ async def test_the_hangup_request_and_the_answers_that_mean_over(monkeypatch, st
     assert request.call_args.kwargs["headers"] == {"Authorization": "Bearer sk-test-key"}
     assert request.call_args.kwargs["guard_egress"] is EGRESS_POLICY
     assert request.call_args.kwargs["allow_redirects"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, warnings", [(200, 0), (204, 0), (404, 1), (410, 1)])
+async def test_a_call_the_provider_does_not_know_is_said_in_the_log(monkeypatch, status, warnings):
+    _upstream(monkeypatch, status)
+    warning = MagicMock()
+    monkeypatch.setattr(openai_provider.logger, "warning", warning)
+
+    await OpenAIRealtimeProvider().end_call("rtc_123")
+
+    assert [call.args[1:] for call in warning.call_args_list] == [("rtc_123", status)] * warnings
 
 
 @pytest.mark.asyncio
