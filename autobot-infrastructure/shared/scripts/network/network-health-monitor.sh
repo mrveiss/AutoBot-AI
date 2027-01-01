@@ -140,7 +140,7 @@ else
 fi
 
 echo -n "🔒 noVNC Proxy: "
-if netstat -tuln | grep -q ":6080"; then
+if netstat -tuln | grep -q ":${AUTOBOT_VNC_PORT}"; then
     echo "✅ RUNNING (check access controls)"
 else
     echo "❌ NOT RUNNING"

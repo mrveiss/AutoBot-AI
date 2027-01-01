@@ -155,7 +155,7 @@ async def voice_speak_api(
             content={"message": "Permission denied to speak via voice."},
         )
 
-    voice_access.require_admin_for_playback(request, current_user, play_locally)
+    voice_access.gate_server_playback(request, current_user, play_locally)
     await voice_access.require_offered_voice(request, current_user, voice_id, speech_output.resolve_tts_provider)
     with speech_failures():
         speech_output.admit(text)

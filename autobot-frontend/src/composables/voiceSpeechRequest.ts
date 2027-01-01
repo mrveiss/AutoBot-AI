@@ -16,15 +16,16 @@ import { SPEECH_NOT_INSTALLED_CODE } from '@/composables/voiceSpeechCodes'
 import { VOICE_NOT_OFFERED_CODE, dropRefusedVoice, forgetSentences, type Sentence } from '@/composables/voiceSocketSentences'
 import { textRefused } from '@/composables/voiceTextLimit'
 import { requestSent } from '@/composables/voiceTiming'
-import { getApiBase } from '@/config/ssot-config'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { createLogger } from '@/utils/debugUtils'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
 const logger = createLogger('voiceSpeechRequest')
 
 /** The close code of a voice connection refused for the missing speak right (api/voice_stream.py). */
 export const SPEECH_NOT_PERMITTED_CLOSE = 4003
+
+/** Sends the form to the synthesize route; the caller owns the transport, which must let *signal* end the body too. */
+export type SpeechPost = (form: FormData, signal: AbortSignal) => Promise<Response>
 
 /** The sign-in the server refused; another sign-in is asked again. */
 let _refusedFor: string | null = null
@@ -42,24 +43,25 @@ export function refuseSpeech(): void {
   notifySpeechNotPermitted()
 }
 
+/**
+ * Asks for the chunked variant (#13215): the backend then emits each ~250ms mini-WAV as the worker produces it, where
+ * buffering the whole utterance made every spoken reply start after 4.7–10.1s of silence. A runtime without
+ * ReadableStream support still gets the whole-blob response.
+ */
+function _speechForm({ text, voiceId, language }: Sentence): FormData {
+  const form = new FormData()
+  form.append('text', text)
+  if (voiceId) form.append('voice_id', voiceId)
+  if (language) form.append('language', language)
+  form.append('stream', 'true')
+  return form
+}
+
 /** The response whose audio is to be played; otherwise whether it failed with nothing said. */
-export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Promise<Response | boolean> {
-  const { text, voiceId, language } = sentence
-  const formData = new FormData()
-  formData.append('text', text)
-  if (voiceId) {
-    formData.append('voice_id', voiceId)
-  }
-  if (language) {
-    formData.append('language', language)
-  }
-  formData.append('stream', 'true')
+export async function requestSpeech(sentence: Sentence, signal: AbortSignal, post: SpeechPost): Promise<Response | boolean> {
+  const { voiceId } = sentence
   requestSent()
-  const response = await fetchWithAuth(`${getApiBase()}/voice/synthesize`, { // fetchWithAuth retained: binary audio blob + FormData body — exempt (#6256)
-    method: 'POST',
-    body: formData,
-    signal,
-  }).catch((error: unknown) => {
+  const response = await post(_speechForm(sentence), signal).catch((error: unknown) => {
     if (!signal.aborted) notifySpeechUnavailable() // #24149: the backend cannot be reached
     throw error
   })
@@ -67,7 +69,7 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Pr
   logger.warn('TTS synthesize failed:', response.status)
   if (response.status === 403 && voiceId && (await response.text().catch(() => '')).includes(VOICE_NOT_OFFERED_CODE)) {
     dropRefusedVoice(voiceId)
-    return requestSpeech({ ...sentence, voiceId: '' }, signal) // once: no voice named, none refused
+    return requestSpeech({ ...sentence, voiceId: '' }, signal, post) // once: no voice named, none refused
   }
   return _sayFailure(response)
 }
