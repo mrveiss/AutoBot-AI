@@ -457,7 +457,6 @@ redis ?autobot-backend/api/batch_jobs.py
 redis ?autobot-backend/api/chat_folders.py
 redis ?autobot-backend/api/chat_presets.py
 redis ?autobot-backend/api/codebase_analytics/call_graph_summary.py
-redis ?autobot-backend/api/codebase_analytics/index_dedup.py
 redis ?autobot-backend/api/codebase_analytics/index_fence.py
 redis ?autobot-backend/api/codebase_analytics/progress_tracker.py
 redis ?autobot-backend/api/documents.py
@@ -689,7 +688,6 @@ redis codebase:file_hash:*
 redis codebase:index_beat:*
 redis codebase:index_queue
 redis codebase:index_queue_reserved
-redis codebase:index_queued:*
 redis collection:*
 redis collection:all
 redis collection:facts:*
