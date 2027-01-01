@@ -292,9 +292,13 @@ async def test_the_host_scan_records_only_what_was_vectorized(monkeypatch, pages
     async def add_document(content, metadata, doc_id):
         return {"status": "duplicate" if doc_id == "man-printf.1" else "error"}
 
-    await knowledge_maintenance._process_vectorization(
-        SimpleNamespace(add_document=add_document), scanner, scan, "host"
+    kb = SimpleNamespace(
+        add_document=add_document,
+        get_fact=lambda _fact_id: None,
+        stored_chunk_count=AsyncMock(return_value=0),
+        redis_client=_Redis(),
     )
+    await knowledge_maintenance._process_vectorization(kb, scanner, scan, "host")
 
     assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(pages[1])]
 
@@ -392,3 +396,59 @@ async def test_the_host_scan_retries_a_failed_read_made_off_the_loop(monkeypatch
 
     assert off_loop == [True, True]
     assert len(_offered(scanner.scan_for_changes(machine_id="host"))) == 2
+
+
+class _DocKb:
+    """``add_document`` under a document id: each chunk is a fact, and a new version replaces it."""
+
+    def __init__(self):
+        self.facts: dict = {}
+        self.redis_client = _Redis()
+
+    async def stored_chunk_count(self, doc_id):
+        return len([fact_id for fact_id in self.facts if fact_id.startswith(doc_id)])
+
+    def get_fact(self, fact_id):
+        fact = self.facts.get(fact_id)
+        return None if fact is None else {"fact_id": fact_id, **fact, "metadata": dict(fact["metadata"])}
+
+    async def add_document(self, content, metadata, doc_id):
+        self.facts = {
+            ingest.chunk_fact_id(doc_id, index): {"content": text, "metadata": dict(metadata)}
+            for index, text in enumerate(ingest.chunk_texts(content))
+        }
+        return {"status": "success", "fact_id": doc_id}
+
+    async def update_fact(self, fact_id, metadata, *, touch=True):
+        self.facts[fact_id]["metadata"].update(metadata)
+        return {"status": "success"}
+
+
+async def _store_document(kb, content):
+    return await ingest.store_page_document(kb, content, {"category": "system/manpages"}, "man-printf.1")
+
+
+@pytest.mark.asyncio
+async def test_the_host_scan_document_takes_a_change_of_its_own_text(monkeypatch):
+    monkeypatch.setattr(ingest, "chunk_texts", lambda content: content.split("|"))
+    kb = _DocKb()
+    await _store_document(kb, "one|two")
+
+    assert (await _store_document(kb, "one|second edition"))["status"] == "success"
+    assert [fact["content"] for fact in kb.facts.values()] == ["one", "second edition"]
+
+
+@pytest.mark.parametrize("new", ["one|second edition", "one"], ids=["chunk-rewritten", "chunk-dropped"])
+@pytest.mark.parametrize("recorded", [True, False], ids=["ingested", "stored-before-digests"])
+@pytest.mark.asyncio
+async def test_the_host_scan_keeps_a_persons_edit(monkeypatch, new, recorded):
+    monkeypatch.setattr(ingest, "chunk_texts", lambda content: content.split("|"))
+    kb = _DocKb()
+    await _store_document(kb, "one|two")
+    edited = kb.facts[ingest.chunk_fact_id("man-printf.1", 1)]
+    edited["content"] = "my own note"
+    if not recorded:
+        del edited["metadata"][ingest.TEXT_DIGEST]
+
+    assert (await _store_document(kb, new))["status"] == "kept"
+    assert [fact["content"] for fact in kb.facts.values()] == ["one", "my own note"]

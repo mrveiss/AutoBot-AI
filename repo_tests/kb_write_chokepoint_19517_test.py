@@ -256,6 +256,10 @@ PASSTHROUGH_ACKNOWLEDGED: dict[tuple[str, str], str] = {
         "store_page_text",
     ): "callers are system code: metadata from build_man_page_metadata and the man page parser",
     (
+        _B + "services/man_page_ingestion.py",
+        "store_page_document",
+    ): "the admin host scan builds the metadata in _build_document_metadata",
+    (
         "autobot-infrastructure/shared/scripts/identity_config_utility.py",
         "_add_identity_to_kb",
     ): "operator script, literal identity metadata",

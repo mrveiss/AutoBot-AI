@@ -20,11 +20,13 @@ Callers: ``index_all_man_pages()`` below (the CLI script and the Celery refresh)
 import asyncio
 import os
 from functools import partial
+from itertools import zip_longest
 from typing import Callable, NamedTuple, Optional, Tuple
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
+from knowledge.document_ingest import chunk_fact_id, chunk_texts, chunks_held
 from knowledge.ingest_sanitize import sanitize_fact_content
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 from services.man_page_self_model import MAN_PAGE_TYPE, host_node_id, link_fields
@@ -347,19 +349,36 @@ async def store_page_text(kb, content: str, metadata: dict) -> Optional[bool]:
     return await _refresh_page_fact(kb, fact, content, text)
 
 
+def may_replace_page_text(fact: dict, text: Optional[str]) -> bool:
+    """The one rule for a held man-page fact (#24106): writing *text* over it loses no person's edit.
+
+    True when it already says *text*, or says what ingestion last wrote. A *text* of None drops the fact.
+    """
+    held = fact.get("metadata") or {}
+    return fact["content"] == text or held.get(TEXT_DIGEST) == content_digest(fact["content"])
+
+
+async def _record_digest(kb, fact_id: str, text: str) -> bool:
+    """Record *text* as what ingestion wrote, so that a later change of the page may replace it."""
+    marked = await kb.update_fact(fact_id, metadata={TEXT_DIGEST: content_digest(text)}, touch=False)
+    return marked.get("status") == "success"
+
+
+def _log_kept(fact_id: str) -> None:
+    logger.info("Man page fact %s keeps its text: edited since ingestion, or no record of what was", fact_id)
+
+
 async def _refresh_page_fact(kb, fact: dict, content: str, text: str) -> Optional[bool]:
     """Bring a held page fact up to *text* (*content* sanitized); a text ingestion did not write is kept."""
     fact_id, held = fact["fact_id"], fact.get("metadata") or {}
-    ours = held.get(TEXT_DIGEST) == content_digest(fact["content"])
-    if fact["content"] == text and not held.get(TEXT_PENDING):
-        if ours:
-            return None
-        # Same text, no record of it (a fact stored before the digest): record it, so a later change is taken.
-        marked = await kb.update_fact(fact_id, metadata={TEXT_DIGEST: content_digest(text)}, touch=False)
-        return None if marked.get("status") == "success" else False
-    if not ours:
-        logger.info("Man page fact %s keeps its text: edited since ingestion, or no record of what was", fact_id)
+    if not may_replace_page_text(fact, text):
+        _log_kept(fact_id)
         return None
+    if fact["content"] == text and not held.get(TEXT_PENDING):
+        if held.get(TEXT_DIGEST) == content_digest(text):
+            return None
+        # A fact stored before the digest, with this very text.
+        return None if await _record_digest(kb, fact_id, text) else False
     return await _write_page_text(kb, fact_id, content, content_digest(text))
 
 
@@ -374,6 +393,29 @@ async def _write_page_text(kb, fact_id: str, content: str, digest: str) -> bool:
         return False
     done = await kb.update_fact(fact_id, metadata={TEXT_PENDING: False}, touch=False)
     return done.get("status") == "success"
+
+
+async def store_page_document(kb, content: str, metadata: dict, doc_id: str) -> dict:
+    """``add_document`` of a scanned page under the same rule: a document a person edited is kept (#24106).
+
+    ``status`` ``kept``: nothing was written.
+    """
+    texts = [sanitize_fact_content(chunk, dict(metadata))[0] for chunk in chunk_texts(content)]
+    ids = [chunk_fact_id(doc_id, index) for index in range(max(len(texts), await chunks_held(kb, doc_id)))]
+    for fact_id, text in zip_longest(ids, texts):
+        fact = await asyncio.to_thread(kb.get_fact, fact_id)
+        if fact is not None and not may_replace_page_text(fact, text):
+            _log_kept(fact_id)
+            return {"status": "kept", "fact_id": fact_id}
+    result = await kb.add_document(content=content, metadata=metadata, doc_id=doc_id)
+    for fact_id, text in zip(ids, texts):
+        fact = await asyncio.to_thread(kb.get_fact, fact_id)
+        if fact is None or fact["content"] != text:
+            continue
+        recorded = (fact.get("metadata") or {}).get(TEXT_DIGEST) == content_digest(text)
+        if not recorded and not await _record_digest(kb, fact_id, text):
+            return {"status": "error", "message": "Could not record the ingested text"}
+    return result
 
 
 async def _store_page(

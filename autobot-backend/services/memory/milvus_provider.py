@@ -5,6 +5,7 @@
 """Milvus Memory Provider (Issue #4344)"""
 
 import asyncio
+import threading
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
@@ -21,6 +22,8 @@ class MilvusMemoryProvider:
         self.port = port
         self.client: Any = None
         self.collection_name = "autobot_memories"
+        self._connected: Any = None
+        self._connect_lock = threading.Lock()  # not an asyncio.Lock, which belongs to one loop
 
     async def initialize(self) -> None:
         """Connect and make sure the collection exists, off the event loop and within a bound (#24364)."""
@@ -38,6 +41,13 @@ class MilvusMemoryProvider:
             raise
 
     def _connect(self) -> Any:
+        """Set up once: a second first caller waits and gets the same client."""
+        with self._connect_lock:
+            if self._connected is None:
+                self._connected = self._open()
+            return self._connected
+
+    def _open(self) -> Any:
         """The blocking setup. Each call carries its own time limit, so an abandoned thread ends too."""
         from pymilvus import MilvusClient
 
@@ -59,7 +69,7 @@ class MilvusMemoryProvider:
     async def close(self) -> None:
         if self.client:
             try:
-                self.client = None
+                self.client = self._connected = None
                 logger.info("Milvus memory provider closed")
             except Exception as e:
                 logger.error(f"Error closing Milvus memory provider: {e}")

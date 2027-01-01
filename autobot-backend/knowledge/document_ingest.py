@@ -102,6 +102,17 @@ def _chunks_before(record: Dict[str, str]) -> int:
     return max(int(record.get("chunks_total") or 0), int(record.get("chunks_before") or 0))
 
 
+async def chunks_held(kb, doc_id: str) -> int:
+    """How many chunk ids of *doc_id* a new version may write over or drop."""
+    return _chunks_before(await _earlier_version(kb, doc_id))
+
+
+def chunk_texts(content: str) -> List[str]:
+    """The texts :func:`ingest_document` stores for *content*, one per chunk."""
+    chunks = chunk_plain_text(content, KB_CHUNK_MAX_TOKENS)
+    return [content] if len(chunks) == 1 else chunks
+
+
 async def _drop_orphans(kb, doc_id: str, new_total: int, record: Dict[str, str]) -> None:
     """Delete this document's own chunks past the new count, once the shorter content that replaces them is stored.
 

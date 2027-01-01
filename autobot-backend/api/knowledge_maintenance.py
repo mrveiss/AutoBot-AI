@@ -81,6 +81,7 @@ from knowledge_factory import get_or_create_knowledge_base
 from services.knowledge.contradiction_detector import ContradictionDetector, generate_job_id, load_report, store_report
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
+from services.man_page_ingestion import store_page_document
 
 # Set up logging
 logger = get_logger(__name__)
@@ -536,7 +537,6 @@ async def _vectorize_single_document(kb, scanner, doc_change: dict, machine_id: 
     file_path = doc_change.get("file_path")
     doc_id = doc_change.get("document_id")
 
-    # Validate required fields
     if not file_path or not command:
         results["skipped"] += 1
         _add_vectorization_detail(results, doc_id, command, "skipped", reason="Missing file_path or command")
@@ -555,9 +555,9 @@ async def _vectorize_single_document(kb, scanner, doc_change: dict, machine_id: 
 
         metadata = _build_document_metadata(doc_change, machine_id, len(content))
 
-        kb_result = await kb.add_document(content=content, metadata=metadata, doc_id=doc_id)
+        kb_result = await store_page_document(kb, content, metadata, doc_id)
 
-        if kb_result.get("status") in ("success", "duplicate"):  # duplicate: it holds this text
+        if kb_result.get("status") in ("success", "duplicate", "kept"):  # held: this text, or a person's
             await asyncio.to_thread(scanner.record_stored, [doc_change])  # only now seen (#24106)
             results["successful"] += 1
             _add_vectorization_detail(results, doc_id, command, "success", fact_id=kb_result.get("fact_id"))
@@ -671,7 +671,7 @@ async def scan_host_changes(
 
     logger.info(f"Fast scan starting for {machine_id} (type={scan_type}, auto_vectorize={auto_vectorize})")
 
-    scanner, result = _perform_fast_scan(kb.redis_client, machine_id, scan_type, force)
+    scanner, result = await asyncio.to_thread(_perform_fast_scan, kb.redis_client, machine_id, scan_type, force)
 
     if auto_vectorize:
         result["vectorization"] = await _process_vectorization(kb, scanner, result, machine_id)

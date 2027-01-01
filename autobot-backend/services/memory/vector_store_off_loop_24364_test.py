@@ -275,3 +275,27 @@ async def test_the_benchmark_collection_is_filled_and_dropped_off_the_loop(monke
     await knowledge_rag.run_rag_benchmark(request=SimpleNamespace(split="all", k=5), admin_check=True)
 
     assert seen == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_two_first_callers_set_milvus_up_once(monkeypatch):
+    asked: list = []
+    provider = _milvus(monkeypatch, lambda: asked.append(True) or True)
+
+    await asyncio.gather(provider.initialize(), provider.initialize())
+
+    assert len(asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_host_scan_looks_for_changed_files_off_the_loop(monkeypatch):
+    from api import knowledge_maintenance
+
+    seen: list = []
+    monkeypatch.setattr(knowledge_maintenance, "get_or_create_knowledge_base", AsyncMock(return_value=MagicMock()))
+    monkeypatch.setattr(knowledge_maintenance, "_perform_fast_scan", _noting(seen, (MagicMock(), {})))
+    request = SimpleNamespace(machine_id="host", force=False, scan_type="manpages", auto_vectorize=False)
+
+    await knowledge_maintenance.scan_host_changes(admin_check=True, req=MagicMock(), request_data=request)
+
+    assert seen == [True]
