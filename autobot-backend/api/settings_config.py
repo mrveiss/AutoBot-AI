@@ -36,6 +36,7 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.principal import require_principal_id
 from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.settings_version import (
     ETAG_HEADER,
@@ -56,10 +57,6 @@ router.include_router(env_copies_router)  # #23716: its own module, admin-gated 
 
 logger = get_logger(__name__)
 
-#: Revision author for a write made with the internal-service API key (#1145),
-#: which ``check_admin_permission`` admits without a user behind it.
-INTERNAL_SERVICE_ACTOR = "internal-service"
-
 
 async def require_settings_admin(request: Request, _: bool = Depends(check_admin_permission)) -> str:
     """Admin gate for every route here; returns who a config revision records.
@@ -68,9 +65,11 @@ async def require_settings_admin(request: Request, _: bool = Depends(check_admin
     callers before this body runs, and since #16333 the internal service key is
     not an admin, so what reaches it is always an admin session. The revision
     names that admin, even when the SLM proxy sent the key beside the session.
+    A session without a username is recorded by its next identity claim, and one
+    with no claim at all is a 401: never as the internal service (#16293, #16468).
     """
     user = await get_current_user(request)
-    return user.get("username") or INTERNAL_SERVICE_ACTOR
+    return user.get("username") or require_principal_id(user)
 
 
 def _masked_read(data: Any, response: Response) -> Any:
