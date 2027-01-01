@@ -312,6 +312,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/doc_chunking.py'
   - 'autobot_shared/egress_allowlist.py'
   - 'autobot_shared/env_utils.py'
+  - 'autobot_shared/http_body.py'  # #24260: ssrf_guard imports it
   - 'autobot_shared/http_client.py'
   - 'autobot_shared/http_client_manager.py'
   - 'autobot_shared/http_egress_guard.py'

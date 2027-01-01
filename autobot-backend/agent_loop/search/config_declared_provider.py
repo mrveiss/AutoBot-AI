@@ -51,6 +51,7 @@ import aiohttp
 import yaml
 
 from agent_loop.search.base import DEFAULT_RESULT_COUNT, SearchResult, WebSearchProvider
+from autobot_shared.http_body import read_limited
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -245,10 +246,10 @@ class ConfigDeclaredSearchProvider(WebSearchProvider):
                     )
                 if resp.status != 200:
                     raise RuntimeError(f"source {self._definition.name!r} returned HTTP {resp.status}")
-                body = await resp.content.read(_MAX_RESPONSE_BYTES + 1)
+                body, _longer = await read_limited(resp, _MAX_RESPONSE_BYTES)  # a longer body is shortened
 
         try:
-            payload = json.loads(body[:_MAX_RESPONSE_BYTES].decode("utf-8", errors="replace"))
+            payload = json.loads(body.decode("utf-8", errors="replace"))
         except json.JSONDecodeError as exc:
             raise RuntimeError(f"source {self._definition.name!r} returned invalid JSON: {exc}") from exc
 

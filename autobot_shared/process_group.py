@@ -20,6 +20,19 @@ import os
 import signal
 import subprocess
 import time
+from pathlib import Path
+from typing import Callable
+
+#: Where the kernel lists processes; without it (not Linux) no group is taken for zombies only.
+_PROC = Path("/proc")
+
+
+class ProcessGroupSurvivedError(RuntimeError):
+    """A process group still has a member after SIGKILL and the grace period (#19898)."""
+
+    def __init__(self, pgid: int) -> None:
+        super().__init__(f"process group {pgid} survived SIGKILL")
+        self.pgid = pgid
 
 
 def process_group_is_dead(pgid: int) -> bool:
@@ -34,33 +47,75 @@ def process_group_is_dead(pgid: int) -> bool:
     return False
 
 
-def _wait_until_dead(process: subprocess.Popen, timeout_s: float) -> bool:
-    """Reap the leader and poll the whole group for up to *timeout_s*; True once it is gone."""
+def _only_zombies_left(pgid: int) -> bool:
+    """True when every thread listed for *pgid* is a zombie. Signal 0 still succeeds for those; they run nothing.
+
+    Threads, not processes: a process whose main thread has exited shows as a zombie while another thread runs.
+    """
+    states = []
+    for stat in _PROC.glob("[0-9]*/task/[0-9]*/stat"):
+        try:
+            # "pid (name) state ppid pgrp ...": the name may hold spaces and parentheses, so split after it.
+            fields = stat.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
+        except OSError:
+            continue  # it went away while we looked
+        if len(fields) > 2 and fields[2] == str(pgid):
+            states.append(fields[0])
+    return bool(states) and all(state == "Z" for state in states)
+
+
+def process_group_is_running(pgid: int) -> bool:
+    """True when *pgid* holds something that can still run: a member that is not a zombie."""
+    if process_group_is_dead(pgid):
+        return False
+    return not (_only_zombies_left(pgid) or process_group_is_dead(pgid))  # it may have gone while we looked
+
+
+def _wait_until_dead(pgid: int, reap: Callable[[], object], timeout_s: float) -> bool:
+    """Poll the whole group for up to *timeout_s*, calling *reap* first each time; True once it is gone."""
     deadline = time.monotonic() + timeout_s
     while True:
-        process.poll()  # an unreaped leader is a zombie that still "belongs" to the group
-        if process_group_is_dead(process.pid):
+        reap()  # an unreaped leader is a zombie that still "belongs" to the group
+        if process_group_is_dead(pgid):
             return True
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
 
 
+def _stop_group(pgid: int, reap: Callable[[], object], grace_s: float) -> None:
+    """SIGTERM, then SIGKILL after *grace_s*; :class:`ProcessGroupSurvivedError` if something still runs."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pgid, sig)
+        except ProcessLookupError:
+            break
+        if _wait_until_dead(pgid, reap, grace_s):
+            break
+    reap()
+    if process_group_is_running(pgid):
+        raise ProcessGroupSurvivedError(pgid)
+
+
 def stop_process_group(process: subprocess.Popen, grace_s: float = 5.0) -> bool:
     """SIGTERM, then SIGKILL after *grace_s*, the WHOLE group of *process*; False if it was already gone.
 
-    The group is signalled even when the leader has exited: a grandchild can outlive it.
+    The group is signalled even when the leader has exited: a grandchild can outlive it. Raises
+    :class:`ProcessGroupSurvivedError` when a member can still run at the end, so True always means stopped.
     """
     if process.poll() is not None and process_group_is_dead(process.pid):
         return False
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            break
-        if _wait_until_dead(process, grace_s):
-            break
-    process.poll()
+    _stop_group(process.pid, process.poll, grace_s)
+    return True
+
+
+def stop_process_group_id(pgid: int, grace_s: float = 5.0) -> bool:
+    """:func:`stop_process_group` for a group this process did not start, known only by its id (#19898)."""
+    if pgid <= 1:
+        raise ValueError(f"not a process group of ours: {pgid}")  # 0 is the caller's own group
+    if process_group_is_dead(pgid):
+        return False
+    _stop_group(pgid, lambda: None, grace_s)
     return True
 
 

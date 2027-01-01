@@ -18,7 +18,7 @@ import signal
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -34,11 +34,12 @@ import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (
 
 from autobot_shared.network_constants import NetworkConstants, ServiceURLs  # noqa: E402
 
-from autobot_shared.process_group import stop_process_group  # noqa: E402
+from autobot_shared.process_group import ProcessGroupSurvivedError, stop_process_group  # noqa: E402
 from autobot_shared.log_dir import FirstWriteFileHandler, resolve_logs_dir  # noqa: E402
 from autobot_shared.redis_client import get_async_redis_client  # noqa: E402
 from autobot_shared.redis_management.endpoint import resolve_redis_endpoint  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
+from startup_state import blocked_by_earlier_run, forget_state_if_idle, stop_recorded, write_state  # noqa: E402
 
 # Configure logging
 logging.basicConfig(
@@ -178,10 +179,7 @@ class StartupCoordinator:
     def save_state(self):
         """Save current startup state to file"""
         try:
-            state_data = {name: asdict(comp) for name, comp in self.components.items()}
-            self.startup_state_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.startup_state_file, "w", encoding="utf-8") as f:
-                json.dump(state_data, f, indent=2, default=str)
+            write_state(self.startup_state_file, self.components)
         except Exception as e:
             logger.error("Failed to save startup state: %s", e)
 
@@ -356,8 +354,8 @@ class StartupCoordinator:
         logger.info("🎯 Starting AutoBot with state-based startup coordination")
         logger.info("Target components: %s", ", ".join(sorted(target_components)))
 
-        # Load any previous state
-        self.load_state()
+        if blocked_by_earlier_run(self.startup_state_file, target_components, logger):  # else all start from PENDING
+            return False
 
         started_components = set()
         failed_components = set()
@@ -440,13 +438,17 @@ class StartupCoordinator:
             try:
                 if _terminate_process_gracefully(name, process):
                     self.components[name].state = ComponentState.STOPPED
+            except ProcessGroupSurvivedError as e:
+                logger.error("%s is still running, its state is unchanged: %s", name, e)
             except Exception as e:
                 logger.error("Error stopping %s: %s", name, e)
 
         self.save_state()
+        forget_state_if_idle(self.startup_state_file, logger)
 
-        if self.startup_state_file.exists():
-            self.startup_state_file.unlink()
+    def stop_recorded(self) -> bool:
+        """``--stop``: this process started nothing, so the state file is the only record. True when all stopped."""
+        return stop_recorded(self.startup_state_file, logger)
 
 
 def _show_component_status(coordinator: StartupCoordinator) -> None:
@@ -549,7 +551,8 @@ async def main():
         return
 
     if args.stop:
-        coordinator.stop_all()
+        if not coordinator.stop_recorded():
+            sys.exit(1)
         return
 
     target_components = _validate_target_components(coordinator, args.components)
