@@ -33,7 +33,7 @@ from typing import Dict, List
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 
-from api.memory_orphans import ORPHAN_SCAN_LIMIT, OrphanScan, scan_orphans
+from api.memory_orphans import ORPHAN_SCAN_LIMIT, MemoryOrphanScan, scan_memory_orphans
 from api.memory_responses import _build_delete_entity_response, _build_delete_relation_response
 from api.schemas_common import DataResponse
 from api.schemas_knowledge import (
@@ -413,7 +413,7 @@ async def find_orphaned_conversation_entities(
     try:
         logger.info("[%s] Scanning for orphaned conversation entities", request_id)
 
-        scan = await scan_orphans(memory_graph, request)
+        scan = await scan_memory_orphans(memory_graph, request)
 
         if not scan.entities:
             return _build_empty_orphan_response(request_id, "No conversation entities found")
@@ -458,7 +458,7 @@ def _format_orphaned_for_response(orphaned_entities: List[Dict]) -> List[Dict]:
     ]
 
 
-def _build_orphan_scan_response(request_id: str, scan: OrphanScan) -> JSONResponse:
+def _build_orphan_scan_response(request_id: str, scan: MemoryOrphanScan) -> JSONResponse:
     """
     Build response for orphan scan operation.
 
@@ -623,7 +623,7 @@ async def cleanup_orphaned_conversation_entities(
     try:
         logger.info("[%s] Cleanup orphans (dry_run=%s)", request_id, dry_run)
 
-        scan = await scan_orphans(memory_graph, request)
+        scan = await scan_memory_orphans(memory_graph, request)
 
         if not scan.orphaned:
             return _build_orphan_cleanup_response(

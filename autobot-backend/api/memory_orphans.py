@@ -17,7 +17,7 @@ from autobot_memory_graph.owner_scope import UNSCOPED_ALL_USERS
 ORPHAN_SCAN_LIMIT = 1000
 
 
-class OrphanScan(NamedTuple):
+class MemoryOrphanScan(NamedTuple):
     """One pass over the conversation entries."""
 
     entities: List[Dict]
@@ -50,14 +50,14 @@ def _is_orphan(entity: Dict, live_ids: set) -> bool:
     return bool(session_id) and not metadata.get("migrated_from") and session_id not in live_ids
 
 
-async def scan_orphans(memory_graph: AutoBotMemoryGraph, request: Request) -> OrphanScan:
+async def scan_memory_orphans(memory_graph: AutoBotMemoryGraph, request: Request) -> MemoryOrphanScan:
     """Read the conversation entries and pick out those whose chat is gone."""
     entities = await memory_graph.search_entities(
         query="*", entity_type="CONVERSATION", limit=ORPHAN_SCAN_LIMIT, owner=UNSCOPED_ALL_USERS, strict=True
     )
     if not entities:
-        return OrphanScan([], 0, [], False)
+        return MemoryOrphanScan([], 0, [], False)
 
     live_ids = await _live_session_ids(request)
     orphaned = [entity for entity in entities if _is_orphan(entity, live_ids)]
-    return OrphanScan(entities, len(live_ids), orphaned, len(entities) >= ORPHAN_SCAN_LIMIT)
+    return MemoryOrphanScan(entities, len(live_ids), orphaned, len(entities) >= ORPHAN_SCAN_LIMIT)
