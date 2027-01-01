@@ -158,6 +158,8 @@ def test_the_rendered_env_stays_on_loopback_on_a_single_node() -> None:
         ("llm.example.test", "llm.example.test", "11434"),
         ("https://gateway.example.test/llm", "gateway.example.test", "443"),
         ("http://[2001:db8::5]:11500", "[2001:db8::5]", "11500"),
+        ("http://llm.example.test:11500?tenant=a", "llm.example.test", "11500"),
+        ("http://llm.example.test:11500#main", "llm.example.test", "11500"),
     ],
 )
 def test_only_the_endpoint_set_names_one_server(endpoint: str, host: str, port: str) -> None:

@@ -270,7 +270,8 @@ def route_ollama_url(config: AutoBotConfig, value: object, name: str) -> str | N
         return ollama_base_url(text)
     if parsed.port:
         return ollama_base_url(f"http://{text}")
-    return _render("http", parsed.host, config.port.ollama, parsed.path)
+    userinfo, at, _ = urlsplit(f"//{text}").netloc.rpartition("@")  # kept as written, as with a port
+    return _render("http", f"{userinfo}{at}{parsed.host}", config.port.ollama, parsed.path)
 
 
 def dial_address(url: str) -> tuple[str, int]:

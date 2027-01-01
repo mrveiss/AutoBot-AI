@@ -11,7 +11,6 @@ and streaming response processing.
 
 import asyncio
 import json
-from functools import partial
 from typing import Any, Dict, List, Optional
 
 from async_chat_workflow import WorkflowMessage
@@ -25,7 +24,6 @@ from autobot_shared.embedding_model import failed_search_note
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
-from autobot_shared.secret_redaction import redact_url_userinfo
 from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_ollama_host import configured_ollama_url
 from chat_history.rolling_summary import prompt_summary
@@ -50,7 +48,7 @@ from .lifecycle_hooks import (  # noqa: F401 -- re-exported: manager, graph and 
     _emit_repairable_error,
 )
 from .models import WorkflowSession
-from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url
+from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url, shown_url
 from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
@@ -59,7 +57,6 @@ from .turn_identity import turn_identity, turn_kb_principal
 from .typed_values import mask_typed
 
 logger = get_logger(__name__)
-_shown = partial(redact_url_userinfo, mask_username=True)  # an endpoint, as logged or handed out
 
 
 async def _emit_full_prompt_ready(prompt: str, llm_params: Dict[str, Any], context: Dict[str, Any]) -> str:
@@ -343,7 +340,7 @@ async def _emit_prompt_hooks(
     )
     return await _emit_full_prompt_ready(
         full_prompt,
-        {"endpoint": _shown(endpoint), "model": model},
+        {"endpoint": shown_url(endpoint), "model": model},
         {"session_id": session.session_id, "message": message},
     )
 
@@ -429,7 +426,7 @@ class LLMHandlerMixin:
 
             url = await discover_ollama_url()
             if url and url.startswith(_VALID_URL_SCHEMES):
-                logger.info("Ollama endpoint from SLM discovery: %s", _shown(url))
+                logger.info("Ollama endpoint from SLM discovery: %s", shown_url(url))
                 return url
         except Exception as e:
             logger.debug("SLM service discovery unavailable: %s", e)
@@ -713,7 +710,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
         )
 
-        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", _shown(ollama_endpoint), selected_model)
+        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", shown_url(ollama_endpoint), selected_model)
 
         return {
             "endpoint": ollama_endpoint,
@@ -807,7 +804,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": _shown(ollama_endpoint)}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -852,7 +849,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": _shown(ollama_endpoint)}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -886,7 +883,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                     chunk = data.get("response", "")
                     if chunk:
                         # Issue #4259: Wire DURING_LLM_STREAMING hook
-                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": _shown(ollama_endpoint)})
+                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": shown_url(ollama_endpoint)})
                         full_response += chunk
                         yield WorkflowMessage(
                             type="stream",

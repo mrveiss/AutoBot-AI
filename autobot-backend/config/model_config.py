@@ -167,7 +167,7 @@ class ModelConfigMixin:
         """
         ollama_cfg = self.get_nested("backend.llm.ollama", {})
         gpu_models = ollama_cfg.get("gpu_models", [])
-        if gpu_models and model_name.strip().lower() in {m.strip().lower() for m in gpu_models}:
+        if gpu_models and model_name.strip().lower() in {m.strip().lower() for m in gpu_models if m}:
             url = gpu_ollama_url(ollama_cfg)
             if url:
                 return url

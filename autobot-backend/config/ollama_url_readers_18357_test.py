@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import socket
+import sys
 from contextlib import nullcontext
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -18,7 +20,7 @@ from autobot_shared.ollama_urls import ollama_generate_url
 from autobot_shared.ssot_config import config as ssot_config
 from chat_workflow import llm_handler
 from config.defaults import get_default_config
-from config.model_config import ModelConfigMixin, default_ollama_url
+from config.model_config import ModelConfigMixin
 from config.service_config import ServiceConfigMixin
 from testkit.ollama_host import choose_ollama_host
 from utils.system_validator import SystemValidator
@@ -200,6 +202,7 @@ def _gpu_reader(gpu_endpoint):
         ("https://gpu.example.test/llm", "https://gpu.example.test/llm"),
         ("http://user:pw@gpu.example.test:11500", "http://user:pw@gpu.example.test:11500"),  # pragma: allowlist secret
         ("http://127.0.0.1:11434", "http://127.0.0.1:11434"),  # the shipped default is a choice for a route
+        ("user:pw@gpu.example.test", "http://user:pw@gpu.example.test:11434"),  # pragma: allowlist secret
     ],
 )
 def test_a_typed_gpu_endpoint_serves_its_models(monkeypatch, dialed, typed, dialled):
@@ -221,6 +224,16 @@ def test_an_unusable_gpu_endpoint_leaves_the_model_on_the_default(dialed, typed)
     assert _gpu_reader(typed).get_ollama_endpoint_for_model("big:model") == _GATEWAY
 
 
+@pytest.mark.parametrize(("gpu", "dialled"), [("", _GATEWAY), ("gpu.example.test", "http://gpu.example.test:11434")])
+def test_an_empty_entry_in_gpu_models_is_ignored(dialed, gpu, dialled):
+    """#23916: the list is read with no ``gpu_endpoint`` too, and an empty item raised for every model."""
+    dialed(_GATEWAY)
+    reader = _Reader({"ollama": {"gpu_endpoint": gpu, "gpu_models": [None, "", "Big:Model"]}})
+
+    assert reader.get_ollama_endpoint_for_model("big:model") == dialled
+    assert reader.get_ollama_endpoint_for_model("small:model") == _GATEWAY
+
+
 @pytest.mark.parametrize("key", ["flat", "legacy"])
 def test_llmservice_dials_what_the_chat_turn_dials(monkeypatch, dialed, key):
     """#23916: ``LLMService``'s provider took the SSOT address only, so ``config.yaml`` did not reach it."""
@@ -240,11 +253,45 @@ def test_llmservice_dials_what_the_chat_turn_dials(monkeypatch, dialed, key):
     assert ollama_generate_url(registered[0].resolved_base_url()) == chat == f"{typed}/api/generate"
 
 
-def test_the_registrations_fall_back_to_the_ssot_address_when_config_yaml_is_unreadable(dialed):
-    """#23916: both the provider and the adapter registration read through this one function."""
+def _stand_in(monkeypatch, name, **attributes):
+    module = ModuleType(name)
+    module.__dict__.update(attributes)
+    monkeypatch.setitem(sys.modules, name, module)
+
+
+def _adapters_registered_at_startup(monkeypatch, get_manager):
+    """What ``_init_llm_adapters`` registers, with everything around the Ollama adapter stood in."""
+    lifespan = importlib.import_module("initialization.lifespan")
+    registered = []
+    registry = SimpleNamespace(register=registered.append, list_adapters=lambda: registered)
+    others = dict.fromkeys(("AnthropicAdapter", "GroqAdapter", "OpenAIAdapter"), object)
+    _stand_in(monkeypatch, "llm_shared.adapters", OllamaAdapter=lambda adapter_config: adapter_config, **others)
+    _stand_in(monkeypatch, "llm_shared.adapters.base", AdapterConfig=SimpleNamespace)
+    _stand_in(monkeypatch, "llm_shared.adapters.registry", get_adapter_registry=lambda: registry)
+    _stand_in(monkeypatch, "services.provider_key_process_init", hydrate_this_process=lambda: None)
+    _stand_in(
+        monkeypatch,
+        "services.provider_key_vault",
+        registration_refusal=lambda _what: nullcontext(),
+        resolve_provider_key=lambda _name, _fallback: None,
+    )
+    monkeypatch.setattr(lifespan, "get_config_manager", get_manager)
+    asyncio.run(lifespan._init_llm_adapters())
+    return registered
+
+
+def test_the_registrations_fall_back_to_the_ssot_address_when_config_yaml_is_unreadable(monkeypatch, dialed):
+    """#23916: the provider and the adapter registration both go ahead, on the SSOT's address."""
     dialed(_GATEWAY)
 
     def broken():
         raise OSError("config.yaml unreadable")
 
-    assert default_ollama_url(broken) == _GATEWAY
+    monkeypatch.setattr(bootstrap, "get_config_manager", broken)
+    providers = []
+
+    bootstrap._register_local(SimpleNamespace(register=providers.append), [])
+    adapters = _adapters_registered_at_startup(monkeypatch, broken)
+
+    assert ollama_generate_url(providers[0].resolved_base_url()) == ollama_generate_url(_GATEWAY)
+    assert [adapter.settings for adapter in adapters] == [{"base_url": _GATEWAY}]

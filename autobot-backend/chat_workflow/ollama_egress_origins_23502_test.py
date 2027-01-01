@@ -272,3 +272,9 @@ async def test_a_wildcard_bind_discovered_url_is_returned_as_the_loopback_it_is_
     url = await mod.discover_ollama_url()
     assert url == "http://127.0.0.1:11436"
     await assert_egress_policy(url + "/api/generate")
+
+
+async def test_a_gpu_endpoint_with_credentials_and_no_port_adds_no_origin(monkeypatch):
+    """#23916: rebuilt without its credentials, the value read as a clean address and was trusted."""
+    _config_manager(monkeypatch, gpu_endpoint="user:pw@10.0.0.5")  # pragma: allowlist secret
+    assert "http://10.0.0.5:11434" not in mod._ollama_origins()
