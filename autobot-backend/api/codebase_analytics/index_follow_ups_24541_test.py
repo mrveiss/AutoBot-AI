@@ -161,7 +161,9 @@ async def test_a_collection_removed_elsewhere_is_not_served_from_the_cache():
     """The cached handle of the removed old collection failed a source's delete."""
     raw = MagicMock()
     chroma = AsyncChromaClient(raw)
-    assert await chroma.get_collection_or_none(LEGACY) is not None
+    held = await chroma.get_collection_or_none(LEGACY)
+    assert held is not None
+    assert await chroma.get_collection_or_none(LEGACY) is held  # the same collection keeps its handle
 
     raw.get_collection.side_effect = NotFoundError("removed by another client")
 

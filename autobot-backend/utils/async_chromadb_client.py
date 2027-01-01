@@ -406,6 +406,9 @@ class AsyncChromaClient:
             # Never existed, or dropped since it was cached; either way it is absent.
             self._collection_cache.pop(name, None)
             return None
+        cached = self._collection_cache.get(name)
+        if cached is not None and cached._collection.id == collection.id:
+            return cached  # it may hold the embedding function of an earlier caller
         handle = self._collection_cache[name] = AsyncChromaCollection(collection)
         return handle
 
