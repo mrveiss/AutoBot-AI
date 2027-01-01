@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 REPO_ROOT = repo_root()
@@ -122,7 +123,7 @@ def _production_files() -> tuple[Path, ...]:
             # in, so a tree cloned under a directory named `tests` or `.venv`
             # swept zero files and every assertion below passed vacuously.
             parts = set(path.relative_to(REPO_ROOT).parts)
-            if path.name.endswith("_test.py") or path.name.startswith("test_"):
+            if is_test_filename(path.name, include_js=False, include_conftest=False):
                 continue
             if parts & _EXCLUDED_DIR_NAMES:
                 continue

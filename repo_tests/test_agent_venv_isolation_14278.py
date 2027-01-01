@@ -23,6 +23,7 @@ import pytest
 import yaml
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 _REPO_ROOT = repo_root()
@@ -135,11 +136,7 @@ def _agent_import_closure() -> set[str]:
     shared = _REPO_ROOT / "autobot_shared"
     seen: set[str] = set()
     # Tests never run on the node; their imports are not runtime dependencies.
-    queue = [
-        p
-        for p in agent_pkg.glob("*.py")
-        if not (p.name.startswith("test_") or p.name.endswith("_test.py") or p.name == "conftest.py")
-    ]
+    queue = [p for p in agent_pkg.glob("*.py") if not is_test_filename(p.name, include_js=False)]
     visited_files: set[Path] = set()
 
     while queue:

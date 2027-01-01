@@ -29,6 +29,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests.redis_keys_baseline_18999 import BASELINE
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 ROOT = repo_root()
@@ -103,8 +104,7 @@ def is_runtime(rel: Path) -> bool:
     dirs = rel.parts[:-1]
     if SKIP_ANYWHERE & set(dirs) or (dirs and dirs[0] in SKIP_TOP_LEVEL):
         return False
-    name = rel.name
-    return not (name.endswith("_test.py") or name.startswith("test_") or name == "conftest.py")
+    return not is_test_filename(rel.name, include_js=False)
 
 
 def _population(root: Path) -> list[str]:

@@ -67,6 +67,7 @@ from repo_tests._reach import declare
 from repo_tests.env_var_bare_cast_allowlist import BARE_ENV_CASTS, MAX_BARE_ENV_CASTS
 
 from autobot_shared.paths import GitRepoRootUnavailable, git_repo_root
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import tracked_paths_if_any
 
@@ -78,8 +79,7 @@ _EXCLUDED_PATH_FRAGMENTS = ("/tests/", "/test_", "/repo_tests/", "/.claude/", "/
 def _is_scanned(rel: str) -> bool:
     if any(fragment in f"/{rel}" for fragment in _EXCLUDED_PATH_FRAGMENTS):
         return False
-    name = Path(rel).name
-    return not (name.endswith("_test.py") or name.startswith("test_"))
+    return not is_test_filename(rel, include_js=False, include_conftest=False)
 
 
 def repo_root() -> Path:

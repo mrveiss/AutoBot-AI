@@ -46,6 +46,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint._parse_cache import parse
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -54,7 +55,7 @@ REPO_ROOT = repo_root()
 
 def _is_importable_module(rel: str) -> bool:
     name = Path(rel).name
-    return not name.startswith("test_") and not name.endswith("_test.py") and name != "__init__.py"
+    return not is_test_filename(name, include_js=False, include_conftest=False) and name != "__init__.py"
 
 
 def _connector_module_files(root: Path) -> list[str]:

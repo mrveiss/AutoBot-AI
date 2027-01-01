@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 # #15925: one canonical spelling of the repo root. Re-deriving it from
@@ -211,7 +212,7 @@ def _independent_population() -> set[str]:
         base = parts[-1]
         if banned_dirs & set(parts):
             continue
-        if base.endswith("_test.py") or base.startswith("test_") or base == "conftest.py" or "tests" in parts:
+        if is_test_filename(base, include_js=False) or "tests" in parts:
             continue
         # repo_tests/**/fixtures/ is detector test input that redefines one name on purpose (#18101).
         if parts[0] == "repo_tests" and "fixtures" in parts:

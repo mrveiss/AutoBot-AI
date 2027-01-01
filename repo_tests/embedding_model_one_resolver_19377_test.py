@@ -15,6 +15,7 @@ import re
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import tracked_paths
 
@@ -51,9 +52,7 @@ _ALLOWED = {
 
 def _python_files() -> list[str]:
     out = tracked_paths(repo_root(), "*.py")
-    return [
-        p for p in out if not (p.endswith("_test.py") or "/tests/" in p or p.rsplit("/", 1)[-1].startswith("test_"))
-    ]
+    return [p for p in out if not (is_test_filename(p, include_js=False, include_conftest=False) or "/tests/" in p)]
 
 
 def _offenders(files: list[str]) -> list[str]:

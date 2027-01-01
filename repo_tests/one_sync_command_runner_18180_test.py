@@ -30,6 +30,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from autobot_shared.ast_own_scope import owned_nodes
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -39,8 +40,9 @@ _RESULT_NODES = (ast.Dict, ast.Tuple)
 
 
 def _is_source_python(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
-    return rel.endswith(".py") and not (name.endswith("_test.py") or name.startswith("test_") or "/tests/" in rel)
+    return rel.endswith(".py") and not (
+        is_test_filename(rel, include_js=False, include_conftest=False) or "/tests/" in rel
+    )
 
 
 def _is_subprocess_run(node: ast.AST) -> bool:

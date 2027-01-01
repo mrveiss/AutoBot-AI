@@ -43,6 +43,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 #: Backend directory name -> the names that authenticate a WebSocket in it.
@@ -109,7 +110,7 @@ def _authenticating_modules(root: Path) -> list[Path]:
         if not backend_dir.is_dir():
             continue
         for path in sorted(backend_dir.rglob("*.py")):
-            if path.name.endswith("_test.py") or path.name.startswith("test_"):
+            if is_test_filename(path.name, include_js=False, include_conftest=False):
                 continue
             try:
                 tree = parse_cache.parse(path.read_text(encoding="utf-8"))

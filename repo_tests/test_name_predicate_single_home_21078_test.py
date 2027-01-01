@@ -148,8 +148,8 @@ def test_no_file_hand_writes_a_test_name_rule_beyond_the_baseline() -> None:
 
 #: Ceilings for the baseline's own size (#21078 review): a hand edit that adds an entry or raises a count
 #: fails here even though the sweep would otherwise be satisfied. Lower them when the baseline shrinks.
-MAX_ENTRIES = 135
-MAX_SITES = 169
+MAX_ENTRIES = 92
+MAX_SITES = 118
 
 
 def test_the_baseline_itself_cannot_grow() -> None:

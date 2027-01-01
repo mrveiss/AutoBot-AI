@@ -17,6 +17,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 
 from autobot_shared.pinned_model_registry import get_pinned_revision
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 _BASE = repo_root() / "autobot-backend" / "utils" / "semantic_chunker_base.py"
@@ -27,7 +28,9 @@ _NAME_LITERAL = re.compile(r"""["'](?:sentence-transformers/)?all-(?:MiniLM-L6|m
 def _production_sources() -> list[Path]:
     files = [p for scope in _SCOPES for p in (repo_root() / scope).rglob("*.py")]
     return sorted(
-        p for p in files if not (p.name.endswith("_test.py") or p.name.startswith("test_") or "tests" in p.parts)
+        p
+        for p in files
+        if not (is_test_filename(p.name, include_js=False, include_conftest=False) or "tests" in p.parts)
     )
 
 

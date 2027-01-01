@@ -28,6 +28,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -109,8 +110,9 @@ def test_the_detector_tells_an_effect_table_from_other_literals(label: str, sour
 
 
 def _is_source_python(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
-    return rel.endswith(".py") and not (name.endswith("_test.py") or name.startswith("test_") or "/tests/" in rel)
+    return rel.endswith(".py") and not (
+        is_test_filename(rel, include_js=False, include_conftest=False) or "/tests/" in rel
+    )
 
 
 def _population(root: Path) -> list[str]:
@@ -175,4 +177,5 @@ def test_the_scan_reaches_the_four_sites_this_issue_unified() -> None:
         _CATALOGUE,
     ):
         assert rel in reached, f"{rel} is outside the scan"
-    assert not {r for r in reached if r.endswith("_test.py")}, "tests leaked into the scan"
+    leaked = {r for r in reached if is_test_filename(r, include_js=False, include_conftest=False)}
+    assert not leaked, "tests leaked into the scan"

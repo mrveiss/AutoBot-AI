@@ -22,6 +22,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -34,9 +35,10 @@ _ENUM_HOMES = {
 
 
 def _is_source(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
     return (
-        rel.endswith(".py") and "/tests/" not in rel and not name.startswith("test_") and not name.endswith("_test.py")
+        rel.endswith(".py")
+        and "/tests/" not in rel
+        and not is_test_filename(rel, include_js=False, include_conftest=False)
     )
 
 

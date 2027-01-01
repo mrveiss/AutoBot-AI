@@ -27,6 +27,7 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 _SCANNED = (
@@ -225,7 +226,7 @@ def _slm_production_python() -> list[str]:
     found = [
         p.relative_to(root).as_posix()
         for p in (root / _SLM_ROOT).rglob("*.py")
-        if "tests" not in p.parts and not p.name.endswith("_test.py") and not p.name.startswith("test_")
+        if "tests" not in p.parts and not is_test_filename(p.name, include_js=False, include_conftest=False)
     ]
     return sorted(found)
 

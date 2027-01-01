@@ -31,6 +31,7 @@ from typing import List
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 _REPO = repo_root()
@@ -86,7 +87,7 @@ def _production_sources(root: Path = _BACKEND) -> List[Path]:
     out: List[Path] = []
     for path in root.rglob("*.py"):
         name = path.name
-        if name in skip_names or name.endswith("_test.py") or name.startswith("test_"):
+        if name in skip_names or is_test_filename(name, include_js=False, include_conftest=False):
             continue
         # Relative parts, not an absolute substring (#15121): a checkout under a
         # directory named `tests` or `.worktrees` -- the mandated layout here --

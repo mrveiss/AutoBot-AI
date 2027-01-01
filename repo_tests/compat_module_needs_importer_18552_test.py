@@ -41,6 +41,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -59,10 +60,7 @@ ALLOWLIST: dict[str, str] = {
 
 
 def _is_source(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
-    return rel.endswith(".py") and not (
-        name.endswith("_test.py") or name.startswith(("test_", "conftest")) or "/tests/" in rel
-    )
+    return rel.endswith(".py") and not (is_test_filename(rel, include_js=False) or "/tests/" in rel)
 
 
 def _declares_compat(source: str) -> bool:

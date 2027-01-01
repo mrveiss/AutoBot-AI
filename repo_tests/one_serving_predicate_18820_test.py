@@ -43,6 +43,7 @@ from repo_tests._ratchet_base import base_text
 from repo_tests._reach import declare
 from repo_tests.one_serving_predicate_baseline_18820 import ALLOWLIST, FROZEN_TOTAL
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -60,10 +61,9 @@ MODULE_SCOPE = "<module>"
 
 
 def _is_scanned(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
     if not rel.endswith(".py") or rel in EXEMPT:
         return False
-    return not (name.endswith("_test.py") or name.startswith("test_") or name == "conftest.py" or "/tests/" in rel)
+    return not (is_test_filename(rel, include_js=False) or "/tests/" in rel)
 
 
 def _const_strings(node: ast.AST) -> list[str]:
