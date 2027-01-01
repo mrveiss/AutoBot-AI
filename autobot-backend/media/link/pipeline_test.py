@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.testkit.http_responses import streamed_content
 from media.core.types import MediaInput, MediaType, ProcessingIntent
 from media.link.pipeline import LinkPipeline
 
@@ -203,7 +204,6 @@ class TestLinkPipelineHttp:
         mock_response = AsyncMock()
         mock_response.url = url
         mock_response.headers = {"Content-Type": "text/html"}
-        mock_response.text = AsyncMock(return_value=SAMPLE_HTML)
         mock_response.content = _mock_content(SAMPLE_HTML.encode("utf-8"))
         mock_response.status = status
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
@@ -286,7 +286,6 @@ class TestLinkPipelineHttp:
         mock_response = AsyncMock()
         mock_response.url = "https://example.com/404"
         mock_response.headers = {"Content-Type": "text/html"}
-        mock_response.text = AsyncMock(return_value="")
         mock_response.content = _mock_content(b"")
         mock_response.status = 404
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
@@ -492,7 +491,7 @@ class TestLinkPipelineJina:
         """Build a mock aiohttp ClientSession for Jina fetch tests."""
         mock_response = AsyncMock()
         mock_response.status = status
-        mock_response.text = AsyncMock(return_value=content)
+        mock_response.content = streamed_content(content.encode("utf-8"))
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
         mock_response.__aexit__ = AsyncMock(return_value=False)
 
@@ -747,7 +746,6 @@ class TestLinkPipelineJina:
         mock_response = AsyncMock()
         mock_response.url = "https://example.com"
         mock_response.headers = {"Content-Type": "text/html"}
-        mock_response.text = AsyncMock(return_value=SAMPLE_HTML)
         mock_response.content = _mock_content(SAMPLE_HTML.encode("utf-8"))
         mock_response.status = status
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
@@ -817,7 +815,7 @@ class TestJinaCircuitBreaker:
         # Mock a successful Jina call; circuit should NOT short-circuit
         mock_response = AsyncMock()
         mock_response.status = 200
-        mock_response.text = AsyncMock(return_value="Title: Foo\n\nBody")
+        mock_response.content = streamed_content(b"Title: Foo\n\nBody")
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
         mock_response.__aexit__ = AsyncMock(return_value=False)
 
@@ -851,7 +849,7 @@ class TestJinaCircuitBreaker:
         # One success — window clears
         mock_response = AsyncMock()
         mock_response.status = 200
-        mock_response.text = AsyncMock(return_value="ok")
+        mock_response.content = streamed_content(b"ok")
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
         mock_response.__aexit__ = AsyncMock(return_value=False)
         mock_session = MagicMock()
@@ -898,7 +896,7 @@ class TestJinaPooledSession:
 
         mock_response = AsyncMock()
         mock_response.status = 200
-        mock_response.text = AsyncMock(return_value="Title: Hi\n\nBody")
+        mock_response.content = streamed_content(b"Title: Hi\n\nBody")
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
         mock_response.__aexit__ = AsyncMock(return_value=False)
 

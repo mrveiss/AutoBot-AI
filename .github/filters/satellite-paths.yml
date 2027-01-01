@@ -90,6 +90,7 @@ ansible-role-facts-test:
   - 'repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py'
   - 'repo_tests/gpu_detection_finds_wsl2_19731_test.py'
   - 'repo_tests/gpu_torch_update_23757_test.py'
+  - 'repo_tests/tts_restart_19930_test.py'
   - 'repo_tests/backend_role_tasks.py'
   - '.github/workflows/ansible-role-facts-test.yml'
 # #19353: the guards whose globs the python filter does not cover (repo_tests/_glob_declared_uncovered.py).
@@ -334,6 +335,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/doc_chunking.py'
   - 'autobot_shared/egress_allowlist.py'
   - 'autobot_shared/env_utils.py'
+  - 'autobot_shared/http_body.py'  # #24260: ssrf_guard imports it
   - 'autobot_shared/http_client.py'
   - 'autobot_shared/http_client_manager.py'
   - 'autobot_shared/http_egress_guard.py'

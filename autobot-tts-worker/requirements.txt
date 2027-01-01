@@ -22,7 +22,9 @@ python-multipart  # SECURITY UPDATE - arbitrary file write fix
 # `predownload-model.py.j2` both `from pocket_tts import TTSModel`); scipy is
 # pocket-tts's own unconditional dependency (`Requires-Dist: scipy>=1.5.0`),
 # declared here because this worker holds it above that upstream floor.
-pocket-tts>=3.3.0
+# pocket-tts is pinned to one version: moving it to the card relies on behaviour its API does not document (#13766).
+# roles/tts-worker reads the pin from this line.
+pocket-tts==3.3.0
 scipy
 
 # #23316: optional AI watermark on synthesized speech (TTS_WATERMARK). MIT code and weights; its own
