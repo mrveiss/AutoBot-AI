@@ -25,7 +25,7 @@ computes those sets from user/agent identity + membership is Task 2.3 / 9.2.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 
 from sqlalchemy import delete, select
@@ -88,6 +88,24 @@ def _vault_strs(vaults: Iterable[VaultRef]) -> set[str]:
     return {v.to_str() for v in vaults}
 
 
+def open_grant(secret: Secret, grant: SecretGrant, kek: bytes) -> bytes:
+    """The value of *secret* as *grant* opens it under its grantee's *kek*."""
+    sealed = SealedSecret.from_dict(secret.sealed_value)
+    return open_secret(sealed, WrappedDek.from_dict(grant.wrapped_dek), kek, secret_id=str(secret.id))
+
+
+async def require_reusable(existing: Secret, read: Callable[[], Awaitable[bytes]], plaintext: bytes) -> None:
+    """Raise :class:`SecretConflictError` unless *existing* is active and *read* gives *plaintext* (#17850)."""
+    if not is_servable(existing) or existing.is_expired:  # #18820 serving predicate, plus expires_at
+        raise SecretConflictError("inactive", existing.id)
+    try:
+        held = await read()
+    except (SecretAccessError, SecretNotFoundError, DecryptionError, UnsupportedFormatError, KeyError, ValueError):
+        raise SecretConflictError("value_differs", existing.id) from None  # unreadable is not "the same"
+    if not equal_bytes(held, plaintext):
+        raise SecretConflictError("value_differs", existing.id)
+
+
 class EnvelopeSecretsService:
     """Envelope CRUD + sharing over ``secrets`` / ``secret_grants``."""
 
@@ -118,7 +136,7 @@ class EnvelopeSecretsService:
         """
         vault = owner_vault.to_str()
         if (existing := await self.find_by_name(session, owner_vault=vault, name=name)) is not None:
-            return await self.settle_existing(session, existing, owner_vault, plaintext)
+            return await self._settle_existing(session, existing, owner_vault, plaintext)
         secret, grant = self._seal_new(owner_vault, name, secret_type, plaintext, created_by, extra_data, expires_at)
         try:
             return await self._insert(session, secret, grant)
@@ -126,7 +144,7 @@ class EnvelopeSecretsService:
             winner = await self.find_by_name(session, owner_vault=vault, name=name)
             if winner is None:
                 raise
-            return await self.settle_existing(session, winner, owner_vault, plaintext)
+            return await self._settle_existing(session, winner, owner_vault, plaintext)
 
     def _seal_new(
         self, owner_vault: VaultRef, name, secret_type, plaintext, created_by, extra_data, expires_at
@@ -152,18 +170,15 @@ class EnvelopeSecretsService:
             await session.flush()
         return secret
 
-    async def settle_existing(
+    async def _settle_existing(
         self, session: AsyncSession, existing: Secret, owner_vault: VaultRef, plaintext: bytes
     ) -> Secret:
         """Reuse *existing* only when it is active and already holds *plaintext*; the value is never logged."""
-        if not is_servable(existing) or existing.is_expired:  # #18820 serving predicate, plus expires_at
-            raise SecretConflictError("inactive", existing.id)
-        try:
-            held = await self.read(session, secret_id=existing.id, accessible_vaults=[owner_vault])
-        except (SecretAccessError, SecretNotFoundError, DecryptionError, UnsupportedFormatError, KeyError, ValueError):
-            raise SecretConflictError("value_differs", existing.id) from None  # unreadable is not "the same"
-        if not equal_bytes(held, plaintext):
-            raise SecretConflictError("value_differs", existing.id)
+
+        async def _held() -> bytes:
+            return await self.read(session, secret_id=existing.id, accessible_vaults=[owner_vault])
+
+        await require_reusable(existing, _held, plaintext)
         existing.already_existed = True
         return existing
 
@@ -205,10 +220,7 @@ class EnvelopeSecretsService:
         allowed = _vault_strs(accessible_vaults)
         for grant in await self._grants(session, secret_id):
             if grant.grantee in allowed:
-                sealed = SealedSecret.from_dict(secret.sealed_value)
-                return open_secret(
-                    sealed, WrappedDek.from_dict(grant.wrapped_dek), self._kek(grant.grantee), secret_id=str(secret_id)
-                )
+                return open_grant(secret, grant, self._kek(grant.grantee))
         raise SecretAccessError(f"no accessible grant for secret {secret_id}")
 
     async def _dek_via(self, session: AsyncSession, secret: Secret, actor_vaults: Iterable[VaultRef]) -> bytes:

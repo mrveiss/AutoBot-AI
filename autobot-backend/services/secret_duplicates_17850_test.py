@@ -260,7 +260,7 @@ async def test_a_repeat_with_the_same_value_returns_the_existing_row_and_says_so
     row, read = _held(b"same")
     service = EnvelopeSecretsService(root_key=bytes(32))
     service.read = read
-    got = await service.settle_existing(MagicMock(), row, VaultRef.parse("system"), b"same")
+    got = await service._settle_existing(MagicMock(), row, VaultRef.parse("system"), b"same")
     assert got is row and row.already_existed is True
 
 
@@ -273,7 +273,7 @@ async def test_a_differing_or_deactivated_name_is_refused_never_reused(held, act
     service = EnvelopeSecretsService(root_key=bytes(32))
     service.read = read
     with pytest.raises(SecretConflictError) as raised:
-        await service.settle_existing(MagicMock(), row, VaultRef.parse("system"), b"zq-new-7")
+        await service._settle_existing(MagicMock(), row, VaultRef.parse("system"), b"zq-new-7")
     assert raised.value.reason == reason and "zq-" not in str(raised.value)
     assert not row.already_existed
 
@@ -283,7 +283,7 @@ async def test_an_identical_empty_value_reuses_the_row():
     row, read = _held(b"")
     service = EnvelopeSecretsService(root_key=bytes(32))
     service.read = read
-    got = await service.settle_existing(MagicMock(), row, VaultRef.parse("system"), b"")
+    got = await service._settle_existing(MagicMock(), row, VaultRef.parse("system"), b"")
     assert got is row and row.already_existed is True
 
 
@@ -293,7 +293,7 @@ async def test_an_expired_row_is_refused_not_reused():
     service = EnvelopeSecretsService(root_key=bytes(32))
     service.read = read
     with pytest.raises(SecretConflictError) as raised:
-        await service.settle_existing(MagicMock(), row, VaultRef.parse("system"), b"same")
+        await service._settle_existing(MagicMock(), row, VaultRef.parse("system"), b"same")
     assert raised.value.reason == "inactive" and not row.already_existed
 
 
@@ -321,7 +321,7 @@ async def test_an_unreadable_existing_copy_is_not_treated_as_the_same_value():
     service = EnvelopeSecretsService(root_key=bytes(32))
     service.read = AsyncMock(side_effect=ValueError("boom"))
     with pytest.raises(SecretConflictError):
-        await service.settle_existing(MagicMock(), row, VaultRef.parse("system"), b"x")
+        await service._settle_existing(MagicMock(), row, VaultRef.parse("system"), b"x")
 
 
 @pytest.mark.asyncio

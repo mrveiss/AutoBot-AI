@@ -211,3 +211,25 @@ async def test_one_value_under_one_name_becomes_one_row_and_the_other_is_reporte
     assert report.imported == 2 and report.failed == [] and report.clashes == []
     assert report.held_already == {"t2": str(shared[0].id)} and len(shared) == 1
     assert again.imported == 0 and again.held_already == {"t2": str(shared[0].id)}
+
+
+def _add_expiry(path: str, values: dict[str, str]) -> None:
+    """Give the fixture table the expiry column the legacy service creates; ``_make_db`` alone is the older table."""
+    conn = sqlite3.connect(path)
+    conn.execute("ALTER TABLE secrets ADD COLUMN expires_at TEXT")
+    for secret_id, value in values.items():
+        conn.execute("UPDATE secrets SET expires_at = ? WHERE id = ?", (value, secret_id))
+    conn.commit()
+    conn.close()
+
+
+async def test_the_expiry_date_is_carried_over_and_compared(session, tmp_path):
+    db = str(tmp_path / "secrets.db")
+    _make_db(db, _twins(b"same", b"same"))
+    _add_expiry(db, {"t1": "2031-01-01T00:00:00+00:00", "t3": "2032-01-01T00:00:00+00:00"})
+
+    report = await import_sqlite_secrets(session, sqlite_path=db, fernet=_FERNET, root_key=_ROOT)
+    await session.commit()
+
+    assert [c.source_ids for c in report.clashes] == [("t1", "t2")]
+    assert [(s.name, s.expires_at.year) for s in await _alices(session)] == [("other", 2032)]

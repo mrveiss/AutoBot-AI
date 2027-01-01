@@ -15632,16 +15632,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         self.assertIn('operation="get_command_history"', source)
         self.assertIn('error_code_prefix="SECURITY"', source)
 
-    def test_batch_137_get_audit_log_simple_pattern(self):
-        """Verify get_audit_log endpoint uses Simple Pattern"""
-        from api import security
-
-        source = inspect.getsource(security.get_audit_log)
-        self.assertIn("@with_error_handling", source)
-        self.assertIn("category=ErrorCategory.SERVER_ERROR", source)
-        self.assertIn('operation="get_audit_log"', source)
-        self.assertIn('error_code_prefix="SECURITY"', source)
-
     def test_batch_137_all_security_endpoints_have_decorator(self):
         """Verify all security endpoints have @with_error_handling decorator"""
         from api import security
@@ -15651,7 +15641,6 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
             security.approve_command,
             security.get_pending_approvals,
             security.get_command_history,
-            security.get_audit_log,
         ]
 
         for func in endpoint_functions:
@@ -15671,12 +15660,11 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
             security.approve_command,
             security.get_pending_approvals,
             security.get_command_history,
-            security.get_audit_log,
         ]
 
         migrated_count = sum(1 for func in endpoint_functions if "@with_error_handling" in inspect.getsource(func))
 
-        total_endpoints = 5
+        total_endpoints = 4
         self.assertEqual(
             migrated_count,
             total_endpoints,

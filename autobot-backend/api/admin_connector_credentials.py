@@ -155,7 +155,8 @@ async def _create_vault_import_proposal(
             description=(
                 "The vault is the canonical credential store; credentials saved before that are still read from "
                 "the legacy store. Approving adds a vault copy of each one that has none. No legacy credential "
-                "is deleted or changed, and the legacy store stays the fallback."
+                "is deleted or changed, and the legacy store stays the fallback. Credentials that share a name "
+                "but differ are left out and listed by id for a person to decide."
             ),
             context={"action": CONNECTOR_VAULT_IMPORT, SCOPE_KEY: SCOPE},
             approval_id=approval_id,

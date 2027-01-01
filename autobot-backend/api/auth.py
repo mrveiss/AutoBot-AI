@@ -7,7 +7,7 @@ Authentication API endpoints for AutoBot
 Provides login, logout, and session management functionality
 """
 
-from typing import Dict, List
+from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 

@@ -32,9 +32,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.secrets_envelope import derive_vault_key, seal, wrap_dek
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.time_utils import parse_utc_iso
 from models.secret import Secret
 from models.secret_grant import SecretGrant
-from services.legacy_secret_names import PendingSecret, SecretImportReport, persist_by_name
+from services.legacy_secret_names import PendingSecret, SecretImportReport, UnreadableRow, persist_by_name
 from services.legacy_secrets_migrator import existing_markers
 
 if TYPE_CHECKING:  # typing only — avoid a hard cryptography import at module load
@@ -48,9 +49,12 @@ def _read_active_rows(sqlite_path: str) -> list[dict]:
     conn = sqlite3.connect(sqlite_path)  # sqlite-defaults: secrets store: WAL, FK and NORMAL are unsafe
     try:
         conn.row_factory = sqlite3.Row
+        # An older table has no expiry column.
+        present = {column["name"] for column in conn.execute("PRAGMA table_info(secrets)")}
+        expiry = "expires_at" if "expires_at" in present else "NULL AS expires_at"
         cur = conn.execute(
-            "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by "
-            "FROM secrets WHERE is_active = 1"
+            "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by, "  # nosec B608
+            f"{expiry} FROM secrets WHERE is_active = 1"
         )
         return [dict(r) for r in cur.fetchall()]
     finally:
@@ -60,6 +64,10 @@ def _read_active_rows(sqlite_path: str) -> list[dict]:
 async def _existing_markers(session: AsyncSession) -> set[str]:
     """Source ids already imported (so a re-run is idempotent)."""
     return await existing_markers(session, _MARKER)
+
+
+def _unreadable(row: dict, owner: uuid.UUID) -> UnreadableRow:
+    return UnreadableRow(str(row["id"]), VaultRef(VaultKind.USER, str(owner)).to_str(), row.get("name"))
 
 
 def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key: bytes) -> tuple[Secret, SecretGrant]:
@@ -79,6 +87,7 @@ def _build_secret_grant(row: dict, plaintext: bytes, owner: uuid.UUID, root_key:
         sealed_value=sealed.to_dict(),
         version=1,
         description=row.get("description"),
+        expires_at=parse_utc_iso(str(row["expires_at"])) if row.get("expires_at") else None,
         extra_data={_MARKER: str(row["id"]), "legacy_scope": row.get("scope"), "legacy_chat_id": row.get("chat_id")},
     )
     grant = SecretGrant(secret_id=new_id, grantee=vault.to_str(), wrapped_dek=wrapped.to_dict(), created_by=owner)
@@ -97,6 +106,7 @@ async def import_sqlite_secrets(
 
     report = SecretImportReport()
     pending: list[PendingSecret] = []
+    unreadable: list[UnreadableRow] = []
     rows = _read_active_rows(sqlite_path)
     report.total = len(rows)
     already = await _existing_markers(session)
@@ -113,19 +123,26 @@ async def import_sqlite_secrets(
         try:
             owner = uuid.UUID(str(owner_raw))
         except ValueError:
-            report.failed.append(f"{src}: created_by not a uuid ({owner_raw!r})")
+            report.failed.append(f"{src}: created_by not a uuid")
             continue
         cipher = row.get("encrypted_value")
         if not cipher:
             report.failed.append(f"{src}: no encrypted_value")
+            unreadable.append(_unreadable(row, owner))
             continue
         try:
             plaintext = fernet.decrypt(cipher.encode("utf-8"))
         except (InvalidToken, ValueError, TypeError) as exc:
-            report.failed.append(f"{src}: decrypt failed ({exc})")
+            report.failed.append(f"{src}: decrypt failed ({type(exc).__name__})")
+            unreadable.append(_unreadable(row, owner))
             continue
-        secret, grant = _build_secret_grant(row, plaintext, owner, root_key)
+        try:
+            secret, grant = _build_secret_grant(row, plaintext, owner, root_key)
+        except ValueError as exc:  # an expiry date that is not a date
+            report.failed.append(f"{src}: unreadable row ({type(exc).__name__})")
+            unreadable.append(_unreadable(row, owner))
+            continue
         pending.append(PendingSecret(src, secret, grant, plaintext))
 
-    await persist_by_name(session, pending, root_key=root_key, report=report)
+    await persist_by_name(session, pending, root_key=root_key, report=report, unreadable=unreadable)
     return report

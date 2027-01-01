@@ -73,6 +73,7 @@ def _build_query_dict(
     result: AuditResult | None,
     limit: int,
     offset: int,
+    resource_type: str | None = None,
 ) -> dict:
     """Build query parameters dictionary for response.
 
@@ -86,6 +87,7 @@ def _build_query_dict(
         "session_id": session_id,
         "vm_name": vm_name,
         "result": result,
+        "resource_type": resource_type,
         "limit": limit,
         "offset": offset,
     }
@@ -192,6 +194,7 @@ async def query_audit_logs(
                 result,
                 pagination.limit,
                 pagination.offset,
+                resource_type,
             ),
         )
     except HTTPException:

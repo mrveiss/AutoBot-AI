@@ -10,9 +10,15 @@ first, skipping any member that is not a JSON object -- without a database.
 """
 
 import json
-from unittest.mock import patch
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, patch
 
 from services.audit.taxonomy import AuditCategory, AuditEvent
+
+
+@asynccontextmanager
+async def _no_session():
+    yield None
 
 
 class InMemoryAuditTrail:
@@ -48,10 +54,13 @@ class InMemoryAuditTrail:
         return [e for e in self._events() if flt.matches(e)][offset : offset + limit]
 
     def patched(self):
-        """Route SecurityLayer's audit writes and reads through this trail."""
+        """Route SecurityLayer's audit writes and reads, and the audit API's reads, through this trail."""
         return _Patchers(
             patch("security_layer.emit_security", side_effect=self.emit_security),
             patch("security_layer.query_filtered", side_effect=self.query_filtered),
+            patch("services.audit.audit.query_filtered", side_effect=self.query_filtered),
+            patch("api.audit.db_session_context", _no_session),  # actor names: no user database here
+            patch("api.audit.actor_names", AsyncMock(return_value={})),
         )
 
 

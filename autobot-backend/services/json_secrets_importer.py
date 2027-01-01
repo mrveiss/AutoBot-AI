@@ -43,7 +43,7 @@ from autobot_shared.secrets_vault import VaultKind, VaultRef
 from autobot_shared.time_utils import parse_utc_iso
 from models.secret import Secret
 from models.secret_grant import SecretGrant
-from services.legacy_secret_names import PendingSecret, SecretImportReport, persist_by_name
+from services.legacy_secret_names import PendingSecret, SecretImportReport, UnreadableRow, persist_by_name
 from services.legacy_secrets_migrator import existing_markers
 
 if TYPE_CHECKING:  # typing only — avoid a hard cryptography import at module load
@@ -126,10 +126,12 @@ async def import_json_secrets(
 
     report = SecretImportReport()
     pending: list[PendingSecret] = []
+    unreadable: list[UnreadableRow] = []
     rows = _read_rows(secrets_path)
     report.total = len(rows)
     already = await _existing_markers(session)
 
+    vault = VaultRef(VaultKind.SYSTEM).to_str()
     for secret_id, row in rows.items():
         if secret_id in already:
             report.skipped_existing += 1
@@ -137,14 +139,16 @@ async def import_json_secrets(
         cipher = row.get("encrypted_value")
         if not cipher:
             report.failed.append(f"{secret_id}: no encrypted_value")
+            unreadable.append(UnreadableRow(secret_id, vault, row.get("name")))
             continue
         try:
             plaintext = _decrypt(cipher, fernet)
         except (InvalidToken, ValueError, TypeError) as exc:
-            report.failed.append(f"{secret_id}: decrypt failed ({exc})")
+            report.failed.append(f"{secret_id}: decrypt failed ({type(exc).__name__})")
+            unreadable.append(UnreadableRow(secret_id, vault, row.get("name")))
             continue
         secret, grant = _build_secret_grant({**row, "id": secret_id}, plaintext, root_key)
         pending.append(PendingSecret(secret_id, secret, grant, plaintext))
 
-    await persist_by_name(session, pending, root_key=root_key, report=report)
+    await persist_by_name(session, pending, root_key=root_key, report=report, unreadable=unreadable)
     return report

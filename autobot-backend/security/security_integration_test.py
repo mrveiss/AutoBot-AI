@@ -208,10 +208,10 @@ class TestSecurityAPIIntegration:
         assert "count" in history_data
 
         # 4. Check audit log
-        audit_response = client.get("/api/security/audit-log")
+        audit_response = client.get("/api/audit/logs?resource_type=security_layer")
         assert audit_response.status_code == 200
         audit_data = audit_response.json()
-        assert "count" in audit_data
+        assert "total_returned" in audit_data
 
     def test_command_approval_workflow_api(self):
         """Test command approval workflow through API"""

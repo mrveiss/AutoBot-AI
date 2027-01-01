@@ -144,11 +144,13 @@ async def test_security_endpoints():
             # Test audit log endpoint
             print("\n📜 Testing audit log endpoint...")  # noqa: print
             try:
-                status, data, text = await _get_json(session, live_backend_url() + "/api/security/audit-log")
+                status, data, text = await _get_json(
+                    session, live_backend_url() + "/api/audit/logs?resource_type=security_layer"
+                )
                 print(f"   Status code: {status}")  # noqa: print
                 if status == 200:
                     print("✅ Audit log endpoint working")  # noqa: print
-                    print(f"   - Audit entries: {data.get('count', 0)}")  # noqa: print
+                    print(f"   - Audit entries: {data.get('total_returned', 0)}")  # noqa: print
                 else:
                     print(f"❌ Audit log endpoint failed: {status}")  # noqa: print
                     print(f"   Response: {text}")  # noqa: print

@@ -456,12 +456,15 @@ Common rules for all four:
 - **One name per vault.** The unified store holds one row per name in a vault, and no legacy row is chosen over
   another by age or order. The JSON, SQLite and LLC importers do this
   ([`legacy_secret_names.py`](../../autobot-backend/services/legacy_secret_names.py)): legacy rows with one name and
-  the same value, type and expiry become one row, and the others are listed in `held_already` (legacy id to unified
-  id), as is a row whose value the unified store already holds under that name. Anything else is written for none of
-  them and listed in `clashes` for a person to decide. Both lists hold ids only, and the legacy rows stay as they are.
+  the same value, type and expiry date become one row, and the others are listed in `held_already` (legacy id to
+  unified id). So is every such row when the unified store already holds that name as one active, unexpired row with
+  the same value, type and expiry date. Otherwise nothing is written for that name and the readable rows are listed in
+  `clashes` for a person to decide; this includes a name shared with a row that could not be read (listed there as
+  `unreadable_ids`, and in `failed`). Both lists hold ids only, and the legacy rows stay as they are. The SQLite
+  importer carries the expiry date over when the legacy table has one.
 - **Report, then commit.** Each returns a report with counts and a `failed` list of row ids with the reason (never a
-  value). Read the report, then commit the session once. A row that fails to decrypt, or whose insert raises a
-  SQLAlchemy error, is reported and skipped in its own savepoint. The PostgreSQL migrator is the exception to that
+  value). Read the report, then commit the session once. A row that fails to decrypt, or whose name lookup or
+  insert raises a SQLAlchemy error, is reported and skipped in its own savepoint. The PostgreSQL migrator is the exception to that
   guarantee: it catches only `IntegrityError`, so a `DataError` (or any other SQLAlchemy error) during its flush is not
   caught. Other exceptions are not caught either: a JSON row without `name` or `type` raises `KeyError`, and an
   unreadable or malformed source file raises while it is read. Such a call aborts with no report, so roll the session

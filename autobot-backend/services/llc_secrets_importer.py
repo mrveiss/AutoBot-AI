@@ -51,7 +51,7 @@ from autobot_shared.status_enums import SecretType
 from llc.models.secret import LLCSecret
 from models.secret import Secret
 from models.secret_grant import SecretGrant
-from services.legacy_secret_names import PendingSecret, SecretImportReport, persist_by_name
+from services.legacy_secret_names import PendingSecret, SecretImportReport, UnreadableRow, persist_by_name
 from services.legacy_secrets_migrator import existing_markers
 
 _MARKER = "imported_from_llc_secrets"
@@ -116,6 +116,7 @@ async def import_llc_secrets(session: AsyncSession, *, master_key: bytes, root_k
 
     report = SecretImportReport()
     pending: list[PendingSecret] = []
+    unreadable: list[UnreadableRow] = []
     rows = await _read_active_rows(session)
     report.total = len(rows)
     already = await _existing_markers(session)
@@ -128,10 +129,11 @@ async def import_llc_secrets(session: AsyncSession, *, master_key: bytes, root_k
         try:
             plaintext = derive_llc_company_fernet(master_key, row.company_id).decrypt(row.value)
         except (InvalidToken, ValueError, TypeError) as exc:
-            report.failed.append(f"{src}: decrypt failed ({exc})")
+            report.failed.append(f"{src}: decrypt failed ({type(exc).__name__})")
+            unreadable.append(UnreadableRow(src, VaultRef(VaultKind.COMPANY, row.company_id).to_str(), row.name))
             continue
         secret, grant = _build_secret_grant(row, plaintext, root_key)
         pending.append(PendingSecret(src, secret, grant, plaintext))
 
-    await persist_by_name(session, pending, root_key=root_key, report=report)
+    await persist_by_name(session, pending, root_key=root_key, report=report, unreadable=unreadable)
     return report
