@@ -289,3 +289,20 @@ class TestSubmodulesAndLocalNames:
         """``redis.py`` at the top of the source was always read as the library."""
         assert self._targets(["redis", "redis:Redis"], "a.py", ["a.py", "redis.py"]) == ["redis.py", "redis.py"]
         assert self._targets(["redis"], "a.py", ["a.py", "db/redis.py"]) == [None]
+        packaged = ["db/redis.py", "redis/__init__.py", "a.py"]  # the nested file is listed first
+        assert self._targets(["redis"], "a.py", packaged) == ["redis/__init__.py"]
+
+    def test_only_the_submodules_own_file_is_credited(self):
+        """A nested file ending in the same names was taken for the submodule."""
+        paths = ["pkg/__init__.py", "other/pkg/sub.py", "a.py"]
+        assert self._targets(["pkg:sub"], "a.py", paths) == ["pkg/__init__.py"]
+
+    def test_a_relative_import_is_never_a_library(self):
+        """``from . import types`` was read as the standard library's module."""
+        mapping = import_tree._build_module_to_file_mapping_from_paths(["a.py", "types.py"])
+        imports: dict = {"a.py": []}
+        node = ast.parse("from . import types\n").body[0]
+
+        import_tree._extract_imports_from_ast(node, mapping, "a.py", imports, {})
+
+        assert imports["a.py"] == [{"module": "types", "file": "types.py", "is_external": False}]

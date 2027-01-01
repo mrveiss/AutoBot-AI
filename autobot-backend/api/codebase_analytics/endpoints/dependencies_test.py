@@ -103,6 +103,16 @@ def test_a_deferred_import_makes_no_loop(deferred):
     assert _cycles({"pkg/a.py": deferred, "pkg/b.py": "import pkg.a\n"}) == []
 
 
+def test_a_relative_import_that_reaches_the_top_of_the_source_counts():
+    """#24541: ``from . import b`` in a top-level file was dropped."""
+    files = {"a.py": "from . import b\n", "b.py": "from .a import X\n"}
+    assert [c["modules"] for c in _cycles(files)] == [["a.py", "b.py", "a.py"]]
+    assert dependencies._extract_imports_from_ast(ast.parse(files["a.py"]), _STDLIB, "a")[0] == ["b"]
+    beyond = ast.parse("from ..x import y\n")
+    assert dependencies._extract_imports_from_ast(beyond, _STDLIB, "a")[0] == []
+    assert dependencies._extract_runtime_imports(beyond, "a") == []
+
+
 def test_the_else_of_type_checking_runs_at_load():
     """#24541: it was filtered out with the body."""
     files = {"pkg/a.py": "if TYPE_CHECKING:\n    pass\nelse:\n    import pkg.b\n", "pkg/b.py": "import pkg.a\n"}

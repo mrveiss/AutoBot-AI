@@ -390,21 +390,24 @@ class AsyncChromaClient:
         Collapsing a connection error into ``None`` would make an unreachable
         ChromaDB look exactly like an empty one, and callers here treat ``None``
         as "no results" — the outage would surface as silently empty answers.
+
+        Always looked up again: a cached handle outlives a collection removed elsewhere (#24541).
         """
         # Local import: chromadb is deliberately lazy here (#3016, ~1s to import).
         # By the time this runs the client exists, so the module is already
         # loaded and this costs a dict lookup.
         from chromadb.errors import NotFoundError  # noqa: PLC0415
 
-        if name in self._collection_cache:
-            return self._collection_cache[name]
-
         try:
-            return await self.get_collection(name, embedding_function=embedding_function)
+            collection = await asyncio.to_thread(
+                self._client.get_collection, name=name, embedding_function=embedding_function
+            )
         except NotFoundError:
-            # Raised both when the collection never existed and when it was
-            # dropped between the lookup and this call; either way it is absent.
+            # Never existed, or dropped since it was cached; either way it is absent.
+            self._collection_cache.pop(name, None)
             return None
+        handle = self._collection_cache[name] = AsyncChromaCollection(collection)
+        return handle
 
     async def get_or_create_collection(
         self,

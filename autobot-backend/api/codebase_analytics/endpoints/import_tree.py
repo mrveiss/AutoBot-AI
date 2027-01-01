@@ -79,7 +79,8 @@ def _build_module_to_file_mapping_from_paths(rel_paths: List[str]) -> Dict[str, 
             if module_path.endswith(".__init__"):
                 # A package is also reachable by its own dotted name (#17583).
                 package = module_path.removesuffix(".__init__")
-                module_to_file.setdefault(package, rel_path)
+                # #24541: directly, so a nested file registered as its suffix never shadows the package.
+                module_to_file[package] = rel_path
                 _register_short_names(module_to_file, package, rel_path)
         except Exception:
             continue
@@ -123,7 +124,9 @@ def _from_target(level: int, module: str, name: str, rel_path: str, module_to_fi
         base = ".".join(parts[: len(parts) - level] + ([module] if module else []))
     dotted = f"{base}.{name}" if base else name
     library = not level and _is_library(base.split(".")[0], module_to_file)
-    if name != "*" and not library and dotted in module_to_file:
+    # #24541: the file itself, not one elsewhere that only ends in the same names.
+    path = dotted.replace(".", "/")
+    if name != "*" and not library and module_to_file.get(dotted) in (f"{path}.py", f"{path}/__init__.py"):
         return dotted
     if base:
         return base
@@ -142,19 +145,24 @@ def _stored_target(entry: str, rel_path: str, module_to_file: Dict[str, str]) ->
     return _from_target(len(source) - len(module), module, name, rel_path, module_to_file)
 
 
-def _process_import_node(module_name: str, module_to_file: Dict[str, str]) -> Tuple[Dict, str | None]:
-    """Process a single import and return import info and target file (Issue #315)."""
+def _process_import_node(
+    module_name: str, module_to_file: Dict[str, str], relative: bool = False
+) -> Tuple[Dict, str | None]:
+    """Process a single import and return import info and target file (Issue #315).
+
+    ``relative``: it came from a relative import, so it is never a library (#24541).
+    """
     base_module = module_name.split(".")[0]
     is_external = base_module in STDLIB_MODULES or base_module not in INTERNAL_MODULE_PREFIXES
     # A bare ``import types`` or ``import redis`` is the library, not a file that ends in that name.
-    if _is_library(module_name, module_to_file):
+    if not relative and _is_library(module_name, module_to_file):
         return {"module": module_name, "file": None, "is_external": True}, None
     target_file = module_to_file.get(module_name)
 
     import_info = {
         "module": module_name,
         "file": target_file,
-        "is_external": is_external and target_file is None,
+        "is_external": not relative and is_external and target_file is None,
     }
     return import_info, target_file
 
@@ -197,7 +205,7 @@ def _extract_imports_from_ast(
             _from_target(node.level, node.module or "", alias.name, rel_path, module_to_file) for alias in node.names
         ]
         for target in dict.fromkeys(filter(None, targets)):
-            import_info, target_file = _process_import_node(target, module_to_file)
+            import_info, target_file = _process_import_node(target, module_to_file, relative=node.level > 0)
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, target)
 
@@ -251,9 +259,9 @@ async def _load_import_tree_from_index(
     file_imported_by: Dict[str, List[Dict]] = {}
     for rel_path, imports in raw_imports.items():
         file_imports[rel_path] = []
-        targets = [_stored_target(entry, rel_path, module_to_file) for entry in imports]
-        for module_name in dict.fromkeys(filter(None, targets)):
-            import_info, target_file = _process_import_node(module_name, module_to_file)
+        targets = [(_stored_target(entry, rel_path, module_to_file), entry.startswith(".")) for entry in imports]
+        for module_name, relative in dict.fromkeys(t for t in targets if t[0]):
+            import_info, target_file = _process_import_node(module_name, module_to_file, relative)
             file_imports[rel_path].append(import_info)
             _add_imported_by_relation(file_imported_by, target_file, rel_path, module_name)
 

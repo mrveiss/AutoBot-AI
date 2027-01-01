@@ -52,6 +52,18 @@ def _importer_module_path(rel_path: str) -> str:
     return module_path_from_rel_path(rel_path).replace("-", "_")
 
 
+def _reaches_top(node: ast.ImportFrom, module_path: str | None) -> bool:
+    """A relative import that reaches exactly the top of the source, which the shared resolver refuses (#24541)."""
+    return bool(node.level and module_path) and node.level == len(module_path.split("."))
+
+
+def _from_targets(node: ast.ImportFrom, module_path: str | None) -> List[str]:
+    """``import_from_targets``, also for a relative import that reaches the top of the source."""
+    if not _reaches_top(node, module_path):
+        return import_from_targets(node, module_path)
+    return [node.module] if node.module else [a.name for a in node.names if a.name != "*"]
+
+
 def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: str | None = None) -> tuple:
     """Extract import names and external dependencies from AST (Issue #315).
 
@@ -69,7 +81,7 @@ def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: s
                 if module_name not in stdlib_modules:
                     external_deps[module_name] = external_deps.get(module_name, 0) + 1
         else:
-            for target in import_from_targets(node, module_path):
+            for target in _from_targets(node, module_path):
                 module_name = target.split(".")[0]
                 file_imports.append(target)
                 if not node.level and module_name not in stdlib_modules:
@@ -97,11 +109,13 @@ def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> L
         if isinstance(node, ast.Import):
             imports.update((a.name, False) for a in node.names if a.name.split(".")[0] not in _EXTERNAL_MODULES)
             continue
-        base = resolve_import_from_module(node, module_path)
+        top = _reaches_top(node, module_path)
+        base = (node.module or "") if top else resolve_import_from_module(node, module_path)
         if base is None or (not node.level and base.split(".")[0] in _EXTERNAL_MODULES):
             continue
         names = [a.name for a in node.names if a.name != "*"]
-        imports.update([(f"{base}.{n}", True) for n in names] or [(base, False)])
+        targets = [(f"{base}.{n}" if base else n, True) for n in names]
+        imports.update(targets or ([(base, False)] if base else []))
     return list(imports)
 
 

@@ -24,6 +24,7 @@ from api.codebase_analytics.code_generations_24434_test import (
     _write_run,
 )
 from knowledge import code_generations, graph_buckets
+from utils.async_chromadb_client import AsyncChromaClient
 
 
 @pytest.fixture
@@ -154,6 +155,17 @@ async def test_a_record_lookup_through_a_removed_old_collection_finds_no_record(
     got = await code_generations.RunRecords(runs, store).get(ids=["codebase_run_x"], include=["metadatas"])
 
     assert got == empty
+
+
+async def test_a_collection_removed_elsewhere_is_not_served_from_the_cache():
+    """The cached handle of the removed old collection failed a source's delete."""
+    raw = MagicMock()
+    chroma = AsyncChromaClient(raw)
+    assert await chroma.get_collection_or_none(LEGACY) is not None
+
+    raw.get_collection.side_effect = NotFoundError("removed by another client")
+
+    assert await chroma.get_collection_or_none(LEGACY) is None
 
 
 async def test_unreadable_pointers_leave_only_the_code_section_incomplete(records, monkeypatch):
