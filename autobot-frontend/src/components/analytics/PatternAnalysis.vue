@@ -27,7 +27,7 @@
       <Icon name="info-circle" />
       {{ $t('analytics.patterns.interrupted') }}
       <button @click="runAnalysis" :disabled="!rootPath" class="rerun-btn">
-        <Icon name="redo" /> {{ $t('analytics.patterns.rerunAnalysis') }}
+        <Icon name="refresh" /> {{ $t('analytics.patterns.rerunAnalysis') }}
       </button>
       <button @click="reset" class="dismiss-btn">
         <Icon name="times" /> {{ $t('analytics.patterns.dismiss') }}
@@ -43,7 +43,7 @@
       <template #icon><Icon name="exclamation-triangle" /></template>
       <template #actions>
         <button @click="reset" class="retry-btn">
-          <Icon name="redo" /> {{ $t('analytics.patterns.reset') }}
+          <Icon name="refresh" /> {{ $t('analytics.patterns.reset') }}
         </button>
       </template>
     </EmptyState>
@@ -81,7 +81,7 @@
       <div v-if="duplicatePatterns.length > 0" class="accordion-group">
         <div class="accordion-header" @click="toggleSection('duplicates')">
           <Icon :name="isSectionExpanded('duplicates') ? 'chevron-down' : 'chevron-right'" />
-          <span class="header-title"><Icon name="clone" /> {{ $t('analytics.patterns.duplicateCode') }}</span>
+          <span class="header-title"><Icon name="copy" /> {{ $t('analytics.patterns.duplicateCode') }}</span>
           <span class="header-count">({{ duplicatePatterns.length }})</span>
         </div>
         <div v-show="isSectionExpanded('duplicates')" class="accordion-content">

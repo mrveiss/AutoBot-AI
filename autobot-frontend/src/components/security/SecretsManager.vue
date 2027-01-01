@@ -832,7 +832,7 @@ const CATEGORY_META: Record<SecretType, { labelKey: string; singularKey: string;
   ssh_key: { labelKey: 'security.secretsManager.categories.ssh_key', singularKey: 'security.secretsManager.kinds.ssh_key', icon: 'terminal', color: () => getCssVar('--chart-teal', '#14b8a6') },
   infrastructure_host: { labelKey: 'security.secretsManager.categories.infrastructure_host', singularKey: 'security.secretsManager.kinds.infrastructure_host', icon: 'server', color: () => getCssVar('--chart-blue', '#3b82f6') },
   database_url: { labelKey: 'security.secretsManager.categories.database_url', singularKey: 'security.secretsManager.kinds.database_url', icon: 'database', color: () => getCssVar('--color-warning', '#f59e0b') },
-  certificate: { labelKey: 'security.secretsManager.categories.certificate', singularKey: 'security.secretsManager.kinds.certificate', icon: 'shield-check', color: () => getCssVar('--color-success', '#10b981') },
+  certificate: { labelKey: 'security.secretsManager.categories.certificate', singularKey: 'security.secretsManager.kinds.certificate', icon: 'shield-alt', color: () => getCssVar('--color-success', '#10b981') },
   other: { labelKey: 'security.secretsManager.categories.other', singularKey: 'security.secretsManager.kinds.other', icon: 'ellipsis-h', color: () => getCssVar('--text-tertiary', '#6b7280') },
 };
 

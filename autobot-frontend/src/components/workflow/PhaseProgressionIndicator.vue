@@ -55,7 +55,7 @@
         <h3>{{ $t('workflow.phaseProgression.errorTitle') }}</h3>
         <p>{{ $t('workflow.phaseProgression.errorBody') }}</p>
         <button @click="retryLoad" class="btn-retry">
-          <Icon name="redo" />
+          <Icon name="refresh" />
           {{ $t('workflow.phaseProgression.retry') }}
         </button>
       </div>

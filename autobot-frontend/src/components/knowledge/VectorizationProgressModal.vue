@@ -90,7 +90,7 @@
     <!-- Actions -->
     <template #actions>
       <BaseButton v-if="hasFailedDocuments" variant="outline" size="sm" @click="$emit('retry-failed')">
-        <Icon name="redo" aria-hidden="true" />
+        <Icon name="refresh" aria-hidden="true" />
         {{ $t('knowledge.vectorization.retryFailed') }}
       </BaseButton>
       <BaseButton v-if="allCompleted" variant="primary" size="sm" @click="$emit('close')">

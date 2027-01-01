@@ -38,7 +38,7 @@
       <div class="section duplicates-section">
         <div class="section-header">
           <h4>
-            <Icon name="clone" />
+            <Icon name="copy" />
             {{ $t('knowledge.deduplication.duplicateDocuments') }}
           </h4>
           <span class="count-badge" :class="{ 'has-issues': duplicateStats.total_duplicates > 0 }">

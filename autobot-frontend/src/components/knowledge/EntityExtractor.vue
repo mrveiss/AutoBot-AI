@@ -42,7 +42,7 @@
             class="text-btn"
             :disabled="isExtracting || !textInput"
           >
-            <Icon name="pencil" /> {{ $t('knowledge.entityExtractor.clear') }}
+            <Icon name="times" /> {{ $t('knowledge.entityExtractor.clear') }}
           </button>
           <button
             type="button"

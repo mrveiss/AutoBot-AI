@@ -35,7 +35,7 @@
           <Icon name="times" />
         </BaseButton>
         <BaseButton v-if="upload.error" variant="error" size="xs" :aria-label="$t('chat.input.retryUpload')" @click="emit('retry', upload.id)">
-          <Icon name="redo" />
+          <Icon name="refresh" />
         </BaseButton>
       </li>
     </ul>

@@ -23,7 +23,7 @@
           :disabled="stopDisabled"
           @click="emit('stop')"
         >
-          <Icon name="stop-circle" />
+          <Icon name="stop" />
           {{ $t('analytics.codebase.actions.stop') }}
         </BaseButton>
         <BaseButton @click="emit('run-full-analysis')" :disabled="analyzing || (!rootPath && !selectedSource)">

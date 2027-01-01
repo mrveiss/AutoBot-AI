@@ -43,7 +43,7 @@
             :class="{ active: useTemplate }"
             @click="useTemplate = true"
           >
-            <Icon name="clone" class="choice-icon" />
+            <Icon name="copy" class="choice-icon" />
             <h3>{{ $t('llc.wizard.step1.useTemplate') }}</h3>
             <p>{{ $t('llc.wizard.step1.useTemplateDesc') }}</p>
           </button>

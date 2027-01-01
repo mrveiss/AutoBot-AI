@@ -108,7 +108,7 @@ const DEFINED_GROUPS: Array<{ title: string; names: string[] }> = [
       'magic',
       'lightbulb',
       'clipboard-check',
-      'list-alt',
+      'clipboard-list',
       'list-ol',
       'tasks',
       'chess',
@@ -152,7 +152,7 @@ const DEFINED_GROUPS: Array<{ title: string; names: string[] }> = [
   },
   {
     title: 'Code / Development',
-    names: ['code', 'bug', 'clone'],
+    names: ['code', 'bug', 'copy'],
   },
   {
     title: 'Nature / Environment',

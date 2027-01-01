@@ -70,7 +70,7 @@
             <span class="activity-text">{{ truncate(agent.currentTask || t('visualizations.agentActivity.processing'), 30) }}</span>
           </div>
           <div v-else-if="agent.status === 'idle'" class="activity-idle">
-            <Icon name="pause-circle" />
+            <Icon name="pause" />
             <span>{{ t('visualizations.agentActivity.idle') }}</span>
           </div>
           <div v-else-if="agent.status === 'abstained'" class="activity-abstained">

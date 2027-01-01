@@ -179,7 +179,7 @@
             class="chart-item"
           />
           <div v-else class="chart-empty-slot">
-            <EmptyState icon="signal" message="No severity data" />
+            <EmptyState icon="chart-bar" message="No severity data" />
           </div>
         </div>
 
@@ -312,7 +312,7 @@ function getCategoryIcon(categoryId: string): IconName {
     performance: 'tachometer-alt',
     security: 'shield-alt',
     long_functions: 'scroll',
-    duplicate_code: 'clone',
+    duplicate_code: 'copy',
     hardcoded_values: 'lock',
     missing_types: 'question-circle',
     unused_imports: 'unlink',

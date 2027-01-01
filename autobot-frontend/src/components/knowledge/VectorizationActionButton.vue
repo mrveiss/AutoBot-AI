@@ -82,7 +82,7 @@ const buttonClass = computed(() => {
 })
 
 const iconClass = computed(() => {
-  if (isRetry.value) return 'redo'
+  if (isRetry.value) return 'refresh'
   return 'cube'
 })
 

@@ -52,7 +52,7 @@
             <Icon name="eye" />
           </button>
           <button class="btn-icon" @click.stop="$emit('re-run', wf.workflow_id)" :title="$t('workflow.history.reRun')" :aria-label="$t('workflow.history.reRun')">
-            <Icon name="redo" />
+            <Icon name="refresh" />
           </button>
         </div>
       </div>

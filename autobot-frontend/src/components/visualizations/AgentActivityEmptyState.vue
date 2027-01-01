@@ -6,7 +6,7 @@
 -->
 <template>
   <EmptyState :description="$t(messageKey)" compact>
-    <template #icon><Icon :name="failure ? 'exclamation-triangle' : 'pause-circle'" size="xl" /></template>
+    <template #icon><Icon :name="failure ? 'exclamation-triangle' : 'pause'" size="xl" /></template>
     <template v-if="failure === 'session'" #actions>
       <RouterLink v-slot="{ href, navigate }" to="/login" custom>
         <a :href="href" class="text-sm font-medium underline" @click="signIn(navigate, $event)">

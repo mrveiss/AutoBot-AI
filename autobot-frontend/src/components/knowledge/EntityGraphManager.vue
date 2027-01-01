@@ -67,7 +67,7 @@
             <Icon name="exclamation-triangle" />
             <span>{{ statsError }}</span>
             <button @click="refreshStats" class="retry-btn">
-              <Icon name="redo" /> {{ $t('knowledge.entityGraph.retry') }}
+              <Icon name="refresh" /> {{ $t('knowledge.entityGraph.retry') }}
             </button>
           </div>
 

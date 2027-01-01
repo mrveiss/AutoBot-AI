@@ -241,7 +241,7 @@
             <Icon name="exclamation-triangle" class="text-2xl mb-2" />
             <p class="text-sm mb-2" style="color: var(--alert-text)">{{ $t('desktop.popoutBrowser.playwrightConnectionFailed') }}</p>
             <BaseButton variant="primary" size="sm" @click="initializeBrowser" :loading="isInitializingBrowser">
-              <Icon name="redo" class="mr-1" />
+              <Icon name="refresh" class="mr-1" />
               {{ $t('desktop.popoutBrowser.retryConnection') }}
             </BaseButton>
           </div>

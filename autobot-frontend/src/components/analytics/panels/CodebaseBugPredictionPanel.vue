@@ -51,7 +51,7 @@
       <Icon name="info-circle" />
       {{ $t('analytics.codebase.bugPrediction.interrupted') }}
       <button @click="emit('refresh')" class="rerun-btn">
-        <Icon name="redo" /> {{ $t('analytics.codebase.actions.retry') }}
+        <Icon name="refresh" /> {{ $t('analytics.codebase.actions.retry') }}
       </button>
     </div>
 

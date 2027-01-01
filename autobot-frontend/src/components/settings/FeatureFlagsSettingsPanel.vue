@@ -20,7 +20,7 @@ Issue #4273: Wire orphaned components EnforcementModeSelector, FlagChangeHistory
       <BaseAlert variant="error" :message="error">
         <template #actions>
           <button @click="loadData" class="retry-btn">
-            <Icon name="redo" />
+            <Icon name="refresh" />
             {{ $t('featureFlags.retry') }}
           </button>
         </template>

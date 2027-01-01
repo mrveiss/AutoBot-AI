@@ -11,7 +11,7 @@
     <ChatHeaderIconButton
       placement="top"
       :label="$t('chat.input.selectPromptTemplate')"
-      icon="list-alt"
+      icon="clipboard-list"
       :disabled="disabled"
       :expanded="showModal"
       @click="showModal = true"

@@ -30,7 +30,7 @@
       <Icon name="exclamation-triangle" />
       <p>{{ error }}</p>
       <button class="btn-secondary" @click="loadTemplates">
-        <Icon name="redo" /> {{ $t('common.retry') }}
+        <Icon name="refresh" /> {{ $t('common.retry') }}
       </button>
     </div>
 

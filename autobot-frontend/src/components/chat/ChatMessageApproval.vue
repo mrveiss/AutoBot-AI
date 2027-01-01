@@ -93,7 +93,7 @@
     <div class="approval-option">
       <label class="approval-checkbox">
         <input v-model="autoApproveFuture" type="checkbox" />
-        <Icon name="shield-check" />
+        <Icon name="shield-alt" />
         <span>{{ $t('chat.approval.autoApproveFuture') }}</span>
       </label>
       <p v-if="autoApproveFuture" class="approval-hint">
@@ -187,7 +187,7 @@ interface ApprovalMeta {
 }
 
 const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: string }> = {
-  pre_approved: { icon: 'shield-check', title: 'chat.approval.autoApproved', commentLabel: 'chat.approval.reason' },
+  pre_approved: { icon: 'shield-alt', title: 'chat.approval.autoApproved', commentLabel: 'chat.approval.reason' },
   approved: { icon: 'check-circle', title: 'chat.approval.commandApproved', commentLabel: 'chat.approval.comment' },
   denied: { icon: 'times-circle', title: 'chat.approval.commandDenied', commentLabel: 'chat.approval.reason' },
 }

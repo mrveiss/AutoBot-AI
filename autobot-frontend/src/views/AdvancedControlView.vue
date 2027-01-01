@@ -153,7 +153,7 @@
                     :disabled="loading"
                     @click="onPause(session.session_id)"
                   >
-                    <Icon name="pause-circle" />
+                    <Icon name="pause" />
                   </button>
                   <button
                     v-if="session.status === 'paused'"
@@ -170,7 +170,7 @@
                     :disabled="loading"
                     @click="onComplete(session.session_id)"
                   >
-                    <Icon name="stop-circle" />
+                    <Icon name="stop" />
                   </button>
                 </td>
               </tr>

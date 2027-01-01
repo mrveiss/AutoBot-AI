@@ -4,7 +4,7 @@
       <!-- Total Events Card -->
       <div class="stat-card">
         <div class="stat-icon total">
-          <Icon name="list-alt" />
+          <Icon name="clipboard-list" />
         </div>
         <div class="stat-content">
           <span class="stat-value">{{ formatNumber(statistics?.total_entries || 0) }}</span>

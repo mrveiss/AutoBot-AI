@@ -22,7 +22,7 @@
         <span class="stat-label">{{ $t('workflow.liveDashboard.running') }}</span>
       </div>
       <div class="stat-chip">
-        <Icon name="pause-circle" />
+        <Icon name="pause" />
         <span class="stat-value">{{ pausedCount }}</span>
         <span class="stat-label">{{ $t('workflow.liveDashboard.paused') }}</span>
       </div>

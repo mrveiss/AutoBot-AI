@@ -199,7 +199,7 @@ onMounted(() => {
             <Icon name="arrow-right" />
           </button>
           <button @click="reload" :disabled="!isConnected || loading" class="nav-btn" :title="$t('chat.visualBrowser.reload')" :aria-label="$t('chat.visualBrowser.reload')">
-            <Icon name="redo" :spin="loading" />
+            <Icon name="refresh" :spin="loading" />
           </button>
         </div>
 

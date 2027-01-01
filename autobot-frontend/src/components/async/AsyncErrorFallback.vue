@@ -29,7 +29,7 @@
             @click="retry"
             :disabled="retrying || retryCount >= maxRetries"
           >
-            <Icon name="redo" :spin="retrying" />
+            <Icon name="refresh" :spin="retrying" />
             <template v-if="retrying">{{ $t('common.errorBoundary.retrying') }}</template>
             <template v-else-if="retryCount > 0">{{ $t('common.errorBoundary.retryAttempts', { count: retryCount, max: maxRetries }) }}</template>
             <template v-else>{{ $t('common.retry') }}</template>

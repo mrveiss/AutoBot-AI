@@ -27,7 +27,7 @@ const meta = {
         'robot', 'cube', 'file-code', 'file-import',
         'dollar-sign', 'piggy-bank', 'briefcase', 'tachometer-alt',
         'cog', 'cogs', 'tools', 'magic',
-        'lightbulb', 'clipboard-check', 'list-alt', 'list-ol', 'tasks',
+        'lightbulb', 'clipboard-check', 'clipboard-list', 'list-ol', 'tasks',
         'chess', 'columns', 'stream', 'random', 'layer-group',
         'gamepad', 'puzzle-piece', 'bolt', 'camera',
         'inbox', 'sliders-h', 'font', 'paint-brush', 'th', 'th-large',
@@ -35,7 +35,7 @@ const meta = {
         'folder-open', 'file-alt',
         'plug', 'database', 'wifi', 'globe', 'window-restore',
         'project-diagram', 'sitemap', 'code-branch',
-        'code', 'bug', 'clone',
+        'code', 'bug', 'copy',
         'leaf', 'rocket',
         'users-cog', 'shield-alt', 'language', 'brain',
       ],
@@ -183,7 +183,7 @@ export const DataAnalyticsIcons: Story = {
 export const ToolsSettingsIcons: Story = {
   render: () => renderGroup([
     'cog', 'cogs', 'tools', 'magic',
-    'lightbulb', 'clipboard-check', 'list-alt', 'list-ol', 'tasks',
+    'lightbulb', 'clipboard-check', 'clipboard-list', 'list-ol', 'tasks',
     'sliders-h', 'columns', 'stream', 'random', 'layer-group',
     'th', 'th-large',
   ]),
@@ -197,7 +197,7 @@ export const ConnectivityIcons: Story = {
 
 export const FilesCodeIcons: Story = {
   render: () => renderGroup([
-    'folder-open', 'file-alt', 'code', 'code-branch', 'bug', 'clone',
+    'folder-open', 'file-alt', 'code', 'code-branch', 'bug', 'copy',
   ]),
 };
 

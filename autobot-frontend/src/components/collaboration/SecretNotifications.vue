@@ -32,7 +32,7 @@ const getSecretIcon = (type: string): string => {
     case 'ssh_key': return 'key'
     case 'password': return 'lock'
     case 'api_key': return 'code-slash'
-    case 'token': return 'shield-check'
+    case 'token': return 'shield-alt'
     case 'certificate': return 'file-earmark-lock'
     default: return 'key-fill'
   }

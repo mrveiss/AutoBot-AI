@@ -6,7 +6,7 @@
 <template>
   <div class="config-duplicates-section analytics-section">
     <h3>
-      <Icon name="clone" /> {{ $t('analytics.codebase.duplicates.configTitle') }}
+      <Icon name="copy" /> {{ $t('analytics.codebase.duplicates.configTitle') }}
       <span v-if="analysis" class="total-count">
         ({{ $t('analytics.codebase.shared.duplicates', { count: analysis.duplicates_found }, analysis.duplicates_found) }})
       </span>
@@ -104,7 +104,7 @@
 
     <EmptyState
       v-else
-      icon="clone"
+      icon="copy"
       :message="$t('analytics.codebase.duplicates.noConfigData')"
     />
   </div>

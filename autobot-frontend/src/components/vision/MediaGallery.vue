@@ -51,7 +51,7 @@
         </div>
         <div class="item-actions">
           <button @click.stop="$emit('re-analyze', item)" class="btn-action" :title="t('vision.mediaGallery.reAnalyze')">
-            <Icon name="redo" />
+            <Icon name="refresh" />
           </button>
           <button @click.stop="downloadItem(item)" class="btn-action" :title="t('vision.mediaGallery.download')">
             <Icon name="download" />
@@ -141,7 +141,7 @@
         </div>
         <div class="modal-actions">
           <BaseButton size="sm" @click="$emit('re-analyze', selectedItem); selectedItem = null">
-            <Icon name="redo" />
+            <Icon name="refresh" />
             {{ t('vision.mediaGallery.reAnalyze') }}
           </BaseButton>
           <BaseButton variant="secondary" size="sm" @click="downloadItem(selectedItem)">

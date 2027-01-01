@@ -13,7 +13,7 @@
       <div class="header-actions">
         <span v-if="retrying" role="status" data-test="layout-retrying">{{ $t('common.errorBoundary.retrying') }}</span>
         <button v-if="loadError" @click="loadLayout" class="action-btn">
-          <Icon name="redo" />
+          <Icon name="refresh" />
           {{ $t('views.customDashboard.retryLoad') }}
         </button>
         <button v-else @click="toggleEditMode" class="action-btn" :class="{ active: isEditMode }" :disabled="!loaded">

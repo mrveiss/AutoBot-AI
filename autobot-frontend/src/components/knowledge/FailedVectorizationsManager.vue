@@ -78,7 +78,7 @@
             :loading="retryingJobs.has(job.job_id)"
             class="btn-retry"
           >
-            <Icon name="redo" v-if="!retryingJobs.has(job.job_id)" />
+            <Icon name="refresh" v-if="!retryingJobs.has(job.job_id)" />
             {{ retryingJobs.has(job.job_id) ? $t('knowledge.failedVectorizations.retrying') : $t('knowledge.failedVectorizations.retryBtn') }}
           </BaseButton>
           <BaseButton

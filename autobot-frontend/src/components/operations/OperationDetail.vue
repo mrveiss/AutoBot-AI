@@ -90,7 +90,7 @@
       <div class="checkpoints-info">
         <span class="checkpoints-count">{{ $t('operations.detail.checkpointsSaved', { count: operation.checkpoints_count }) }}</span>
         <span class="can-resume" v-if="operation.can_resume">
-          <Icon name="redo" /> {{ $t('operations.detail.canBeResumed') }}
+          <Icon name="refresh" /> {{ $t('operations.detail.canBeResumed') }}
         </span>
       </div>
     </div>
@@ -114,7 +114,7 @@
         @click="handleCancel"
         :disabled="actionLoading"
       >
-        <Icon name="stop-circle" />
+        <Icon name="stop" />
         {{ $t('operations.detail.cancelOperation') }}
       </button>
       <button

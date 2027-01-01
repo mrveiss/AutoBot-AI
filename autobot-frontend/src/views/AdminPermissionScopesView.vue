@@ -30,7 +30,7 @@ const { t } = useI18n()
     </div>
 
     <EmptyState
-      icon="shield-check"
+      icon="shield-alt"
       :title="t('admin.permissionScopes.comingSoonTitle')"
       :message="t('admin.permissionScopes.comingSoonMessage')"
     />

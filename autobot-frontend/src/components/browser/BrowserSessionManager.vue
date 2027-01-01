@@ -36,7 +36,7 @@
 
       <div class="stat-card">
         <div class="stat-icon bg-yellow-100 text-yellow-600">
-          <Icon name="pause-circle" />
+          <Icon name="pause" />
         </div>
         <div>
           <div class="stat-value">{{ idleSessions.length }}</div>
@@ -368,7 +368,7 @@ export default {
     const getSessionIcon = (status: SessionStatus): IconName => {
       switch (status) {
         case 'active': return 'check-circle'
-        case 'idle': return 'pause-circle'
+        case 'idle': return 'pause'
         case 'error': return 'exclamation-circle'
         default: return 'circle'
       }

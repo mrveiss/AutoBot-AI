@@ -66,7 +66,7 @@
             :aria-describedby="describedby"
             @click.stop="$emit('vectorize', node.id)"
           >
-            <Icon :name="vectorizationStatus === 'failed' ? 'redo' : 'cube'" aria-hidden="true" />
+            <Icon :name="vectorizationStatus === 'failed' ? 'refresh' : 'cube'" aria-hidden="true" />
           </BaseButton>
         </template>
       </BaseTooltip>

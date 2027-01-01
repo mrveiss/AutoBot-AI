@@ -17,7 +17,7 @@
     <div v-if="apiError" class="error-state">
       <Icon name="exclamation-triangle" />
       <p>{{ apiError }}</p>
-      <button class="btn-secondary" @click="retryLoad"><Icon name="redo" /> {{ $t('workflow.templates.retry') }}</button>
+      <button class="btn-secondary" @click="retryLoad"><Icon name="refresh" /> {{ $t('workflow.templates.retry') }}</button>
     </div>
 
     <div v-else-if="effectiveLoading" class="loading-state">
@@ -26,7 +26,7 @@
     </div>
 
     <div v-else-if="filteredTemplates.length === 0" class="empty-state">
-      <Icon name="clone" />
+      <Icon name="copy" />
       <p>{{ $t('workflow.templates.noMatch') }}</p>
     </div>
 

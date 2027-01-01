@@ -111,7 +111,7 @@ const allTabs: AnalyticsTab[] = [
     admin: true,
   },
   { to: '/analytics/usage', icon: 'chart-bar', label: 'analytics.views.tabs.usage', aria: 'analytics.views.tabs.usageAria' },
-  { to: '/analytics/operations', icon: 'list-alt', label: 'analytics.views.tabs.operations', aria: 'analytics.views.tabs.operationsAria' },
+  { to: '/analytics/operations', icon: 'clipboard-list', label: 'analytics.views.tabs.operations', aria: 'analytics.views.tabs.operationsAria' },
   { to: '/analytics/errors', icon: 'exclamation-triangle', label: 'analytics.views.tabs.errors', aria: 'analytics.views.tabs.errorsAria' },
   { to: '/analytics/benchmark', icon: 'chart-bar', label: 'analytics.views.tabs.benchmark', aria: 'analytics.views.tabs.benchmarkAria' },
   { to: '/analytics/diagnostics', icon: 'exclamation-triangle', label: 'analytics.views.tabs.diagnostics', aria: 'analytics.views.tabs.diagnosticsAria' },

@@ -24,7 +24,7 @@
           <p class="error-message">{{ error }}</p>
           <div class="error-actions">
             <BaseButton v-if="onRetry" @click="onRetry">
-              <Icon name="redo" size="sm" class="mr-2" />
+              <Icon name="refresh" size="sm" class="mr-2" />
               {{ t('ui.unifiedLoading.retry') }}
             </BaseButton>
             <BaseButton variant="secondary" @click="emit('loading-complete')">

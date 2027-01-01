@@ -12,7 +12,7 @@
       <Icon v-else-if="status === 'failed'" name="exclamation-triangle" size="xs" />
       <Icon v-else-if="status === 'queued'" name="clock" size="xs" />
       <Icon v-else-if="status === 'read'" name="eye" size="xs" />
-      <Icon v-else-if="status === 'retrying'" name="redo" size="xs" :spin="true" />
+      <Icon v-else-if="status === 'retrying'" name="refresh" size="xs" :spin="true" />
     </div>
 
     <span v-if="showText" class="status-text">{{ statusText }}</span>
@@ -23,7 +23,7 @@
       class="retry-button"
       :title="t('ui.messageStatus.retrySending')"
     >
-      <Icon name="redo" size="xs" />
+      <Icon name="refresh" size="xs" />
     </button>
   </div>
 </template>

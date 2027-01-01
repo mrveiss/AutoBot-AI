@@ -260,12 +260,40 @@ export function getFileIconNameByMimeType(mimeType: string): IconName {
   return 'file'
 }
 
+// Names merged into another one (#24419). A stored record may still hold one.
+export const RENAMED_ICONS: Record<string, IconName> = {
+  'expand-alt': 'expand',
+  'expand-arrows-alt': 'expand',
+  'compress-alt': 'compress',
+  'compress-arrows-alt': 'compress',
+  'trash-alt': 'trash',
+  'pencil-alt': 'pencil',
+  x: 'times',
+  'circle-notch': 'spinner',
+  'caret-down': 'chevron-down',
+  'comment-dots': 'comment',
+  'mobile-alt': 'mobile',
+  smartphone: 'mobile',
+  'help-circle': 'question-circle',
+  question: 'question-circle',
+  'wand-magic-sparkles': 'magic',
+  sparkles: 'magic',
+  'stop-circle': 'stop',
+  'list-alt': 'clipboard-list',
+  'shield-check': 'shield-alt',
+  'pause-circle': 'pause',
+  clone: 'copy',
+}
+
 /**
  * Validate a dynamic (e.g. backend-provided) icon name at runtime.
- * Returns the name when it exists in the ICONS registry, else the fallback.
+ * Returns the name when it exists in the ICONS registry, the new name of a
+ * merged one, else the fallback.
  */
 export function asIconName(name: string | undefined | null, fallback: IconName): IconName {
-  return name && Object.hasOwn(ICONS, name) ? (name as IconName) : fallback
+  if (!name) return fallback
+  if (Object.hasOwn(ICONS, name)) return name as IconName
+  return Object.hasOwn(RENAMED_ICONS, name) ? RENAMED_ICONS[name] : fallback
 }
 
 const documentTypeIconNames: Record<string, IconName> = {

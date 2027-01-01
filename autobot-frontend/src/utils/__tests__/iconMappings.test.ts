@@ -8,15 +8,29 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import { ICONS } from '@/components/ui/Icon.vue'
 // Issue #156 Fix: Import only exported members from iconMappings
 import {
   asIconName,
+  RENAMED_ICONS,
   getStatusIcon,
   normalizeServiceStatus
 } from '../iconMappings'
 
 describe('iconMappings utility', () => {
   describe('asIconName', () => {
+    it('answers the new name for a merged one that a record still holds (#24419)', () => {
+      expect(asIconName('shield-check', 'file')).toBe('shield-alt')
+      expect(asIconName('trash-alt', 'file')).toBe('trash')
+    })
+
+    it('maps every merged name to a drawing that exists (#24419)', () => {
+      for (const [old, name] of Object.entries(RENAMED_ICONS)) {
+        expect(Object.hasOwn(ICONS, old)).toBe(false)
+        expect(Object.hasOwn(ICONS, name)).toBe(true)
+      }
+    })
+
     it('keeps a registered name', () => {
       expect(asIconName('check-circle', 'file')).toBe('check-circle')
     })

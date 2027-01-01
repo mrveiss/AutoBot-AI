@@ -124,7 +124,7 @@
               </div>
               <div class="flow-stats">
                 <span class="stat">
-                  <Icon name="redo" /> {{ flow.frequency }}x
+                  <Icon name="refresh" /> {{ flow.frequency }}x
                 </span>
                 <span class="stat">
                   <Icon name="check-circle" /> {{ flow.completion_rate }}%

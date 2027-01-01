@@ -127,7 +127,7 @@
               <p class="anomaly-description">{{ anomaly.description }}</p>
               <div class="anomaly-meta">
                 <span><Icon name="clock" /> {{ formatTimestamp(anomaly.timestamp) }}</span>
-                <span><Icon name="dollar-sign" /> {{ Math.round(anomaly.confidence * 100) }}% confidence</span>
+                <span><Icon name="bullseye" /> {{ Math.round(anomaly.confidence * 100) }}% confidence</span>
               </div>
             </div>
           </div>

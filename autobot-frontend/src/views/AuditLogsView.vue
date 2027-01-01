@@ -245,7 +245,7 @@ const {
 const activeTab = ref<AuditTab>('dashboard')
 type AuditTab = 'dashboard' | 'logs' | 'failures' | 'eventLogs' | 'commandHistory'
 const TAB_ICONS: Record<AuditTab, IconName> = {
-  dashboard: 'chart-pie', logs: 'list-alt', failures: 'exclamation-triangle', eventLogs: 'clipboard-list', commandHistory: 'terminal',
+  dashboard: 'chart-pie', logs: 'clipboard-list', failures: 'exclamation-triangle', eventLogs: 'clipboard-list', commandHistory: 'terminal',
 }
 // Admin-only routes: shown to admins, the backend stays the gate (#22214). `id` / `controls` pair each tab with its panel.
 const tabItems = computed(() => {
