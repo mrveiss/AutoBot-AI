@@ -8,6 +8,7 @@ import json
 import logging
 import traceback
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import fakeredis
@@ -27,7 +28,8 @@ from services.approval_gate_service import ApprovalGateService
 from testkit.canonical_gate import real_admin_gate
 from testkit.fake_async_session import FakeAsyncSession
 
-ADMIN = {"id": "account-1", "username": "renamed", "role": "admin"}
+ACCOUNT = "0b7c8e52-2f0a-4a53-9f0e-6b0d5b1f2818"
+ADMIN = {"id": ACCOUNT, "username": "renamed", "role": "admin"}
 OLD_RAW = "raw-token-value-old"
 TOKENS, REKEY = "/api/mcp/tokens", "/api/mcp/token-rekey"
 
@@ -85,7 +87,7 @@ def test_a_new_token_is_stored_without_its_secret_and_names_the_account(store):
 
     assert secret not in repr(_dump(store))
     (record,) = [json.loads(value) for key, value in _dump(store).items() if ":by_digest:" in key]
-    assert record["minted_by"] == "account-1"
+    assert record["minted_by"] == ACCOUNT
     assert "renamed" not in repr(_dump(store))
 
 
@@ -103,6 +105,18 @@ def test_the_list_marks_only_a_token_that_names_no_minter(store):
     listed = _client().get(TOKENS)
     assert {t["token_id"]: t["mint_again"] for t in listed.json()["tokens"]} == {"old-1": True, made["token_id"]: False}
     assert OLD_RAW not in listed.text
+
+
+@pytest.mark.parametrize("sign_in", [True, False], ids=["sign-in on", "sign-in off"])
+def test_a_minter_that_is_no_account_id_is_marked_while_sign_in_is_on(store, monkeypatch, sign_in):
+    """With sign-in off every caller is the one fixed administrator, whose id names no account."""
+    fixed = {"user_id": "admin", "sub": "admin", "username": "admin", "role": "admin", "auth_disabled": True}
+    assert _client(fixed).post(TOKENS, json={"scopes": ["code"]}).status_code == 201
+
+    monkeypatch.setattr("auth_middleware.get_auth_middleware", lambda: SimpleNamespace(enable_auth=sign_in))
+
+    (listed,) = _client().get(TOKENS).json()["tokens"]
+    assert listed["mint_again"] is sign_in
 
 
 def test_a_non_admin_is_refused_on_the_rekey_routes(store):
