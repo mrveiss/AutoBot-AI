@@ -73,13 +73,16 @@ export async function readSseLines(
     if (done) break
     const split = splitSseLines(rest, decoder.decode(value, { stream: true }))
     rest = split.rest
-    if (!(await drain(split.lines, onLine))) {
-      // A stopped read must not leave the connection open. cancel() rejects only when the stream has already
-      // errored; that error reaches the caller like any read error. This module stays dependency-free because
-      // the embed widget bundles it (src/embed/AutobotWidget.ts).
-      await reader.cancel()
-      return
+    let goOn = false
+    try {
+      goOn = await drain(split.lines, onLine)
+    } finally {
+      // A stopped read, or a handler that throws, must not leave the connection open. cancel() rejects only when
+      // the stream has already errored; that error reaches the caller like any read error. This module stays
+      // dependency-free because the embed widget bundles it (src/embed/AutobotWidget.ts).
+      if (!goOn) await reader.cancel()
     }
+    if (!goOn) return
   }
   await drain([rest + decoder.decode()], onLine)
 }

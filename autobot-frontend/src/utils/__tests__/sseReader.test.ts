@@ -57,6 +57,16 @@ describe('readSseLines', () => {
     expect(() => reader.releaseLock()).not.toThrow()
   })
 
+  it('cancels the stream when the handler throws, and the error reaches the caller', async () => {
+    let cancelled = false
+    const reader = new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(enc('data: 1\n')) },
+      cancel() { cancelled = true }
+    }).getReader()
+    await expect(readSseLines(reader, () => { throw new Error('handler failed') })).rejects.toThrow('handler failed')
+    expect(cancelled).toBe(true)
+  })
+
   it('delivers a multi-line data field one line at a time, not joined', async () => {
     expect(await collect([enc('data: a\ndata: b\n')])).toEqual(['data: a', 'data: b'])
   })

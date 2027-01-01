@@ -67,7 +67,7 @@ describe('ApiClient.sendStreamingMessage (#22388)', () => {
   it('known-bad control: the old repository body does not fit', { timeout: 120_000 }, () => {
     const errors = typeErrors({ message: 'hello', chat_id: 'chat-1', stream: true })
 
-    expect(errors.join('\n')).toMatch(/content/)
+    expect(errors.join('\n')).toMatch(/message/)
   })
 
   it('hands each JSON frame to the caller and skips [DONE] and unreadable frames', async () => {
