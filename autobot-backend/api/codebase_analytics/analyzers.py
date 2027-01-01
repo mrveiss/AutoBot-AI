@@ -25,6 +25,7 @@ from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
 
+from .anti_pattern_instance import codebase_anti_pattern_detector
 from .bug_prediction_scope import run_bug_prediction_reporting
 from .problem_dedup import dedupe_same_location_problems
 
@@ -43,7 +44,6 @@ PerformanceAnalyzer = _pa["PerformanceAnalyzer"]  # type: ignore[assignment]
 _analyzers_available = bool(AntiPatternDetector)
 if not _analyzers_available:
     logger.warning("Code intelligence analyzers not available: %s", AntiPatternDetector)
-_anti_pattern_detector = None if _analyzers_available else AntiPatternDetector  # type: ignore[assignment]
 _performance_analyzer = None if _analyzers_available else PerformanceAnalyzer  # type: ignore[assignment]
 
 
@@ -943,16 +943,9 @@ def _run_anti_pattern_analysis(file_path: str) -> List[Dict]:
     """Run anti-pattern detection (Issue #398: extracted, Issue #662: thread-safe)."""
     if not _analyzers_available:
         return []
-    global _anti_pattern_detector
-
     problems = []
     try:
-        if _anti_pattern_detector is None:
-            with _analyzers_lock:
-                # Double-check after acquiring lock
-                if _anti_pattern_detector is None:
-                    _anti_pattern_detector = AntiPatternDetector()
-        result = _anti_pattern_detector.analyze_file(file_path)
+        result = codebase_anti_pattern_detector().analyze_file(file_path)
         # #6757: key is "anti_patterns" (list of dicts from .to_dict()); not
         # "patterns" (old wrong key) and not AntiPatternResult objects.
         for pattern in result.get("anti_patterns", []):

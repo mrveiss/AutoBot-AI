@@ -21,13 +21,14 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientLockedMixin
 from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import TTL_1_HOUR
-from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, discover_files, is_excluded
+from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, is_excluded
+from code_intelligence.shared.process_offload import run_isolated
 
 # #18094: the similarity-threshold triple has one owner (analytics_infrastructure,
 # which analysis_base also imports); it cannot live in shared/analysis_base because
@@ -35,7 +36,6 @@ from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, discover_files
 from code_intelligence.similarity_thresholds import SIMILARITY_MEDIUM
 from knowledge.index_embedding_space import index_embedding_space
 
-from .extractors import PythonPatternExtractor, TypeScriptPatternExtractor
 from .models import (
     APIContractMismatch,
     CrossLangMatch,
@@ -47,6 +47,7 @@ from .models import (
     PatternSeverity,
     ValidationDuplication,
 )
+from .pattern_scan import CrossLanguageScan, CrossLanguageScanResult
 
 logger = get_logger(__name__)
 
@@ -114,10 +115,6 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         # boundaries even if a detector instance is reused across sources. The
         # real embedding request below still uses ``self.embedding_model``.
         self._embedding_cache_model = f"{space.space_id}::src::{self._source_tag}"
-
-        # Initialize extractors
-        self.python_extractor = PythonPatternExtractor()
-        self.typescript_extractor = TypeScriptPatternExtractor()
 
         # Lazy-loaded resources
         self._chromadb_client = None
@@ -319,92 +316,6 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
     def _should_skip_directory(self, path: Path) -> bool:
         """Check if directory should be skipped (root-relative, #13602)."""
         return is_excluded(path, self.project_root, ANALYSIS_EXCLUDE_DIRS)
-
-    async def _collect_files(self) -> Tuple[List[Path], List[Path], List[Path]]:
-        """Collect files to analyze by language.
-
-        Issue #2655: Fixed Python search dirs — AutoBot uses 'autobot-backend/'
-        at the project root, not 'backend/' or 'src/'.
-        """
-        python_files = []
-        typescript_files = []
-        vue_files = []
-
-        # Issue #2655: Search 'autobot-backend/' (AutoBot layout) as well as the
-        # legacy 'backend/' and 'src/' paths for compatibility with other project layouts.
-        backend_dir = self.project_root / "autobot-backend"
-        legacy_backend_dir = self.project_root / "backend"
-        src_dir = self.project_root / "src"
-        frontend_dir = self.project_root / "autobot-frontend" / "src"
-
-        # Collect Python files
-        for search_dir in [backend_dir, legacy_backend_dir, src_dir]:
-            if search_dir.exists():
-                python_files.extend(discover_files(search_dir, ("*.py",)))
-
-        # Collect TypeScript files
-        if frontend_dir.exists():
-            typescript_files.extend(discover_files(frontend_dir, ("*.ts", "*.tsx", "*.js", "*.jsx")))
-
-            # Collect Vue files separately
-            vue_files.extend(discover_files(frontend_dir, ("*.vue",)))
-
-        return python_files, typescript_files, vue_files
-
-    async def _extract_language_patterns(self, extractor, files: List[Path], cap: int, label: str) -> List[Dict]:
-        """Extract patterns for one language with cap and threading.
-
-        Issue #1217: Caps at `cap` patterns to prevent OOM.
-        Issue #1219: Runs in thread pool to avoid blocking event loop.
-        """
-        patterns = []
-        for file_path in files:
-            if len(patterns) >= cap:
-                logger.info(
-                    "%s pattern cap reached (%d), " "skipping remaining files",
-                    label,
-                    cap,
-                )
-                break
-            try:
-                result = await asyncio.to_thread(extractor.extract_patterns, file_path)
-                patterns.extend(result)
-            except Exception as e:
-                logger.warning(
-                    "Failed to extract patterns from %s: %s",
-                    file_path,
-                    e,
-                )
-        return patterns
-
-    async def _extract_all_patterns(
-        self,
-        python_files: List[Path],
-        typescript_files: List[Path],
-        vue_files: List[Path],
-    ) -> Tuple[List[Dict], List[Dict], List[Dict]]:
-        """Extract patterns from all files (#1217, #1219)."""
-        python_patterns = await self._extract_language_patterns(
-            self.python_extractor,
-            python_files,
-            MAX_PATTERNS_PER_LANGUAGE,
-            "Python",
-        )
-        typescript_patterns = await self._extract_language_patterns(
-            self.typescript_extractor,
-            typescript_files,
-            MAX_PATTERNS_PER_LANGUAGE,
-            "TypeScript",
-        )
-        # Vue shares cap with TypeScript (same language family)
-        vue_cap = MAX_PATTERNS_PER_LANGUAGE - len(typescript_patterns)
-        vue_patterns = await self._extract_language_patterns(
-            self.typescript_extractor,
-            vue_files,
-            max(vue_cap, 0),
-            "Vue",
-        )
-        return python_patterns, typescript_patterns, vue_patterns
 
     async def _find_dto_mismatches(
         self,
@@ -1038,27 +949,17 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         except Exception as e:
             logger.warning("Failed to cache results: %s", e)
 
-    async def _collect_and_log_files(self, analysis: CrossLanguageAnalysis) -> tuple[list, list, list]:
-        """
-        Collect files and update analysis counts.
-
-        Issue #620.
-
-        Returns:
-            Tuple of (python_files, typescript_files, vue_files)
-        """
-        python_files, typescript_files, vue_files = await self._collect_files()
-        analysis.python_files_analyzed = len(python_files)
-        analysis.typescript_files_analyzed = len(typescript_files)
-        analysis.vue_files_analyzed = len(vue_files)
-
+    async def _scan_tree(self, analysis: CrossLanguageAnalysis) -> CrossLanguageScanResult:
+        """Collect the files and extract their patterns outside this process (#22621), and record the counts."""
+        init = {"project_root": str(self.project_root), "pattern_cap": MAX_PATTERNS_PER_LANGUAGE}
+        scan = await run_isolated(CrossLanguageScan, init, "scan")
+        analysis.python_files_analyzed = scan.python_files
+        analysis.typescript_files_analyzed = scan.typescript_files
+        analysis.vue_files_analyzed = scan.vue_files
         logger.info(
-            "Found %d Python, %d TypeScript, %d Vue files",
-            len(python_files),
-            len(typescript_files),
-            len(vue_files),
+            "Found %d Python, %d TypeScript, %d Vue files", scan.python_files, scan.typescript_files, scan.vue_files
         )
-        return python_files, typescript_files, vue_files
+        return scan
 
     async def _find_all_mismatches(
         self,
@@ -1085,14 +986,9 @@ class CrossLanguagePatternDetector(AsyncRedisClientLockedMixin):
         Returns:
             Tuple of (python_patterns, all_ts_patterns)
         """
-        python_files, typescript_files, vue_files = await self._collect_and_log_files(analysis)
-
-        (
-            python_patterns,
-            typescript_patterns,
-            vue_patterns,
-        ) = await self._extract_all_patterns(python_files, typescript_files, vue_files)
-        all_ts_patterns = typescript_patterns + vue_patterns
+        scan = await self._scan_tree(analysis)
+        python_patterns = scan.python_patterns
+        all_ts_patterns = scan.typescript_patterns + scan.vue_patterns
 
         logger.info(
             "Extracted %d Python, %d TypeScript/Vue patterns",

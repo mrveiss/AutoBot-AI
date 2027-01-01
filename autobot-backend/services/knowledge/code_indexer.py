@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from api.source_scope import require_source_id
-from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
+from autobot_shared.code_graph import ResolvedCall, SuffixIndexedIds, compute_node_id, resolve_call
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import add_call_site
 from services.knowledge.code_graph_embeddings import edges_to_write, embedding_model_name, plan_node_vectors
@@ -471,7 +471,7 @@ class CodeIndexer:
         None on skip/failure. Split from index_file() to keep it under 30 lines."""
         if not force:
             self._log_discarded_cache()
-            current_hash = self._compute_hash(file_path)
+            current_hash = await asyncio.to_thread(self._compute_hash, file_path)  # yields on a skip too (#22621)
             if current_hash and self._hash_cache.get(self._cache_key(rel_path)) == current_hash:
                 result.skipped += 1
                 return None
@@ -483,7 +483,7 @@ class CodeIndexer:
             result.failed += 1
             result.errors.append(str(e))
             return None
-        extracted = _EXTRACTORS[ext](rel_path, content, self._source_id)
+        extracted = await asyncio.to_thread(_EXTRACTORS[ext], rel_path, content, self._source_id)
         if extracted.get("dep_error"):
             result.failed += 1
             result.errors.append(f"{rel_path}: missing dependency — {extracted['dep_error']}")
@@ -840,11 +840,11 @@ class CodeIndexer:
             where = graph_where(self._source_id, {"source": {"$eq": "autobot_code"}})
             fold = collect_ids_with("node_kind")
             return await fold_pages(
-                self._read, page_size=PAGE, fold=fold, initial=set(), where=where, include=["metadatas"]
+                self._read, page_size=PAGE, fold=fold, initial=SuffixIndexedIds(), where=where, include=["metadatas"]
             )
         except Exception as e:
             logger.warning("Could not seed known code-graph node ids from collection: %s", e)
-            return set()
+            return SuffixIndexedIds()
 
     async def _index_extraction(self, rel_path: str, extracted: dict, result: CodeIndexResult, reuse: bool) -> None:
         """Register nodes, upsert them, resolve their outgoing edges, upsert those too."""
