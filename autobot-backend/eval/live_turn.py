@@ -130,8 +130,9 @@ async def _deny_pending_approval(manager: Any, graph: Any, session_id: str, snap
 
 async def _delete_history(session_id: str) -> None:
     """Remove the chat-history session ``process_message`` persisted under this eval's own id, and only that id."""
-    from api.chat_memory_cleanup import purge_chat_memory
+    from api.chat_memory_cleanup import known_owners, purge_chat_memory
     from chat_history import ChatHistoryManager
+    from chat_history.graph_owner import session_owner_scope
 
     if not _OWN_SESSION.fullmatch(session_id):
         raise ValueError("refusing to delete a chat-history session that is not the eval's own")
@@ -139,7 +140,10 @@ async def _delete_history(session_id: str) -> None:
         await ChatHistoryManager().delete_session(session_id)
     except Exception:  # noqa: BLE001 - a leftover transient row must not turn a measured run into a crash
         logger.warning("could not delete the chat history of %s", session_id, exc_info=True)
-    await purge_chat_memory(session_id)  # #23894: its saved memory goes too; failures are logged there
+    # #23894, #23904: its saved memory and graph entries go too; failures are logged there. An eval
+    # chat records no user, so its graph entries have the owner of a session without one.
+    owners = known_owners(session_id, session_owner_scope(None).user_id)
+    await purge_chat_memory(session_id, owners=owners)
 
 
 async def _cleanup(session_id: str) -> None:

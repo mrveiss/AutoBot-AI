@@ -31,6 +31,7 @@ from autobot_shared import redis_client
 from autobot_shared.time_utils import utc_timestamp
 from chat_history import conversation_tombstone
 from chat_history import session_lease as lease_mod
+from chat_history.graph_owner import create_entity_on_missing
 from chat_history.session_lease_20862_test import _Manager
 from eval import live_turn
 from tasks.memory_tasks import _async_compact_snapshot, _async_write_verbatim
@@ -505,11 +506,16 @@ async def test_a_failed_second_pass_is_reported_through_the_chats_alias(world, m
 async def test_the_eval_purges_its_own_sessions_memory(world, monkeypatch):
     session_id = f"eval-g-{uuid.uuid4().hex}"
     await _chat(world, session_id)
+    graph = chat_memory_cleanup._graph
+    seen = {"topics": [], "entity_mentions": []}
+    await create_entity_on_missing(graph, session_id, "eval", seen, ["turn"], None)  # as a save does
+    assert [key for key in graph.redis_client.docs if key.startswith("memory:entity:")]
     monkeypatch.setattr("chat_history.ChatHistoryManager", lambda: world.manager)
 
     await live_turn._delete_history(session_id)
 
     assert _sessions_left(world) == ([], [])
+    assert not [key for key in graph.redis_client.docs if key.startswith("memory:entity:")]
 
 
 @pytest.mark.asyncio

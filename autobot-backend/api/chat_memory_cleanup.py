@@ -49,8 +49,8 @@ _graph = None
 class _ChatOwners:
     """The identities a stored chat records as its owner, read once: the chat is gone on the second pass."""
 
-    def __init__(self, manager, session_id: str) -> None:
-        self._manager, self._session_id, self._owners = manager, session_id, None
+    def __init__(self, manager, session_id: str, owners: set | None = None) -> None:
+        self._manager, self._session_id, self._owners = manager, session_id, owners
         self.kept: set = set()  # entities this chat wrote that stay, over both passes
 
     async def __call__(self) -> set:
@@ -64,6 +64,11 @@ class _ChatOwners:
                 metadata = {}
             self._owners = {str(metadata[key]) for key in GRAPH_OWNER_KEYS if metadata.get(key)}
         return self._owners
+
+
+def known_owners(session_id: str, owner_id: str) -> _ChatOwners:
+    """For a caller that created the chat and knows its graph owner: the stored chat is not read for it."""
+    return _ChatOwners(None, session_id, {owner_id})
 
 
 async def _chat_graph():
