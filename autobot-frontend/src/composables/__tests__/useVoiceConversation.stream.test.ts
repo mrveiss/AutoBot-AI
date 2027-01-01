@@ -303,6 +303,10 @@ describe('a reply and its echo', () => {
     await frames(2, true)
 
     expect(voicedSent()).toBe(6)
+    begin(2)
+    await frames(8, true) // past the cooldown's end
+    expect(voicedSent()).toBe(14) // none twice
+    expect(ws().sent.filter((message) => message.type === 'reset')).toHaveLength(1) // the reply's own
   })
 
   it('sends nothing of an echo that ends where the echo of a reply would', async () => {
@@ -517,7 +521,7 @@ describe('when the channel fails', () => {
 
   it('takes a slow connection notice down once words arrive again', async () => {
     const voice = await listening()
-    ws().bufferedAmount = 64000
+    ws().bufferedAmount = 200000
     frame(true)
     expect(voice.errorMessage.value).toBe(session('connectionSlow'))
 

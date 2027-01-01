@@ -9,6 +9,7 @@ vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubproto
 vi.mock('@/config/ssot-config', () => ({ getBackendWsUrl: () => 'ws://test' }))
 
 import { openVoiceAudioSocket } from '../voiceAudioSocket'
+import { createFrameGate } from '../voiceFrameGate'
 import { FakeAudioSocket } from './voiceAudioSocketFake'
 
 const events = { ready: vi.fn(), message: vi.fn(), stalled: vi.fn(), closed: vi.fn() }
@@ -72,7 +73,7 @@ describe('voiceAudioSocket (#22986)', () => {
   it('drops audio while the connection does not keep up, and says so once', () => {
     const { channel, ws } = open()
     ws.say({ type: 'ready' })
-    ws.bufferedAmount = 64000
+    ws.bufferedAmount = 200000
 
     channel.audio(tenth())
     channel.audio(tenth())
@@ -82,6 +83,28 @@ describe('voiceAudioSocket (#22986)', () => {
     ws.bufferedAmount = 0
     channel.audio(tenth())
     expect(ws.frames).toHaveLength(1)
+  })
+
+  it('takes one whole flush of what was kept back, and still notices a connection that sends nothing', () => {
+    const { channel, ws } = open()
+    ws.say({ type: 'ready' })
+    ws.send = (data) => {
+      ws.frames.push(data as ArrayBuffer)
+      ws.bufferedAmount += (data as ArrayBuffer).byteLength // nothing leaves before the loop yields
+    }
+    const gate = createFrameGate(channel.audio, () => undefined)
+
+    for (let i = 0; i < 40; i++) gate.pass(tenth(), 'waiting', true)
+    gate.pass(tenth(), 'open', true)
+    expect(ws.frames).toHaveLength(39) // the 3.8 s kept, and the frame that followed
+    expect(events.stalled).not.toHaveBeenCalled()
+
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(100)
+      channel.audio(tenth())
+    }
+    expect(events.stalled).toHaveBeenCalledTimes(1)
+    expect(ws.frames.length).toBeLessThan(59)
   })
 
   it('gives up on a channel that never becomes ready', () => {

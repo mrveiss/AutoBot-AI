@@ -32,6 +32,8 @@ const STABLE_MS = 60000 // a connection that lasted this long starts the count o
 // After a drop the server may still count the old connection against this person for a while.
 const SLOT_RETRY_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_SLOT_RETRY_MS', 10000)
 const TOO_MANY_SESSIONS = 4029
+// The server holds a dropped session's slot until it ends it as idle, after 60 s by default: wait longer than that.
+const SLOT_WAIT_MS = 70000
 const VOICED_LEVEL = 0.15 // the worklet's own threshold for a voice, on the meter's scale
 const NOT_CONFIGURED = 'speech.not_configured'
 const NOT_ADMITTED = [4001, 4003]
@@ -48,6 +50,8 @@ export interface StreamHooks extends UtteranceHooks {
   micContextError: (modeKey: MicMode) => string
   /** Go on without the channel: record and upload each utterance. */
   fallBack: () => void
+  /** Stop the page's own detector. */
+  stopDetector: () => void
   /** Whether audio can be taken has changed. */
   changed: () => void
 }
@@ -67,6 +71,8 @@ export function createStreamRecognition(hooks: StreamHooks) {
   let socket: VoiceAudioSocket | null = null
   let readyAt: number | null = null
   let failures = 0
+  let heldSince: number | null = null // first refused for the slot of a dropped connection
+  let watching = false // the microphone is open only to say when it is lost
   let retry: ReturnType<typeof setTimeout> | undefined
   let code = '' // the last error that named no utterance
   let told = '' // the settings the server has
@@ -137,6 +143,7 @@ export function createStreamRecognition(hooks: StreamHooks) {
         ready: () => {
           readyAt = performance.now()
           everReady = true
+          heldSince = null
           gate.reset()
           over('connectionSlow')
           hooks.changed()
@@ -162,11 +169,19 @@ export function createStreamRecognition(hooks: StreamHooks) {
     if (why === NOT_CONFIGURED) return halt(i18n.global.t('speechRecognition.notConfigured'))
     if (NOT_ADMITTED.includes(closeCode) || ACCESS_LOST.includes(why)) return halt(hooks.say('accessRefused'))
     const held = closeCode === TOO_MANY_SESSIONS && everReady // by this page's own connection that dropped
-    if (UNUSABLE.includes(closeCode) && !held) return giveUpChannel()
+    if (held) return waitForSlot()
+    if (UNUSABLE.includes(closeCode)) return giveUpChannel()
     if (closeCode === 1000 && lasted !== null) return connect() // the longest session, or an idle one
     if (lasted !== null && lasted >= STABLE_MS) failures = 0
     if (++failures > RETRIES) return giveUpChannel()
-    retry = setTimeout(connect, held ? SLOT_RETRY_MS : RETRY_MS * 2 ** (failures - 1))
+    retry = setTimeout(connect, RETRY_MS * 2 ** (failures - 1))
+  }
+
+  /** The slot this page's dropped connection holds: bounded by time, not counted as a failure. */
+  function waitForSlot(): void {
+    heldSince ??= performance.now()
+    if (performance.now() - heldSince >= SLOT_WAIT_MS) return giveUpChannel()
+    retry = setTimeout(connect, SLOT_RETRY_MS)
   }
 
   function stop(): void {
@@ -178,12 +193,13 @@ export function createStreamRecognition(hooks: StreamHooks) {
     socket = null
     readyAt = null
     utterances.forget()
-    const was = wanted
-    wanted = false
+    const listened = wanted || watching
+    // After a fallback full-duplex keeps its microphone: it still ducks a reply that is spoken over.
+    const close = wanted || (watching && mode.value !== 'full-duplex')
+    wanted = watching = false
     hooks.changed()
-    if (!was) return
-    listenPcm(null)
-    closeBargeInMonitor()
+    if (listened) listenPcm(null)
+    if (close) closeBargeInMonitor()
   }
 
   /** Stop listening and say why; nothing is tried in its place. */
@@ -195,11 +211,10 @@ export function createStreamRecognition(hooks: StreamHooks) {
 
   function giveUpChannel(): void {
     unusable = true
-    wanted = false // so that stop() leaves the microphone to the lines below
+    wanted = false // so that stop() leaves the microphone open
     stop()
     listenPcm(null)
-    // Full-duplex keeps its microphone: it still ducks a reply that is spoken over.
-    if (mode.value !== 'full-duplex') closeBargeInMonitor()
+    void watchMicrophone()
     notifyLiveAudioUnavailable()
     hooks.fallBack()
   }
@@ -213,19 +228,44 @@ export function createStreamRecognition(hooks: StreamHooks) {
     )
   }
 
+  function openMicrophone(): Promise<void> {
+    return openBargeInMonitor(
+      (rate) => _silenceMsToOffsetFrames(hooks.silenceThreshold.value, rate),
+      mode.value === 'full-duplex' ? hooks.onVoice : () => undefined,
+    )
+  }
+
+  /** The microphone gives nothing any more: whatever listens is stopped, and it is said. */
+  function micLost(): void {
+    hooks.stopDetector()
+    halt(hooks.say('micLost'))
+  }
+
+  /** Without the channel the detector has the words; this microphone stays open to say when it is lost. */
+  async function watchMicrophone(): Promise<void> {
+    if (typeof AudioWorkletNode === 'undefined') return
+    const mine = run
+    watching = true
+    try {
+      await openMicrophone()
+    } catch (error) {
+      logger.warn('The microphone could not be watched:', error)
+      return
+    }
+    if (mine === run) listenPcm(null, micLost)
+  }
+
   async function start(): Promise<void> {
     wanted = true
     failures = 0
     everReady = false
+    heldSince = null
     const mine = ++run
     state.value = 'listening' // shown as connecting until the server takes audio
     const duplex = mode.value === 'full-duplex'
     watchSignIn()
     try {
-      await openBargeInMonitor(
-        (rate) => _silenceMsToOffsetFrames(hooks.silenceThreshold.value, rate),
-        duplex ? hooks.onVoice : () => undefined,
-      )
+      await openMicrophone()
     } catch (e) {
       if (mine !== run) return
       logger.error('The microphone could not be opened for the live channel:', e)
@@ -234,7 +274,7 @@ export function createStreamRecognition(hooks: StreamHooks) {
       return giveUpChannel()
     }
     if (mine !== run) return
-    listenPcm(onFrame, () => halt(hooks.say('micLost')))
+    listenPcm(onFrame, micLost)
     connect()
   }
 
@@ -242,6 +282,7 @@ export function createStreamRecognition(hooks: StreamHooks) {
     start,
     stop,
     sync,
+    watchMicrophone,
     /** The utterance in hand is given up: its words change nothing. */
     forget: utterances.forget,
     /** A new conversation, or another mode, tries the channel again. */

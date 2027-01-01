@@ -19,7 +19,7 @@ export type Taking = 'open' | 'reply' | 'waiting' | 'tail'
 const BYTES_PER_MS = 32 // 16 kHz, 16-bit mono
 export const PRE_ROLL_BYTES = 300 * BYTES_PER_MS
 // A voice that goes on is kept whole, up to what the connection may send at once.
-const RUN_BYTES = 3800 * BYTES_PER_MS
+export const RUN_BYTES = 3800 * BYTES_PER_MS
 
 export function createFrameGate(send: (frame: ArrayBuffer) => void, drop: () => void) {
   let taking: Taking = 'open'
@@ -53,10 +53,12 @@ export function createFrameGate(send: (frame: ArrayBuffer) => void, drop: () => 
   }
 
   function change(next: Taking): void {
-    if (passing()) drop() // the server forgets what it has of an utterance that will not be finished
+    const passed = passing()
     taking = next
     tailSince = performance.now()
     tailPassed = false
+    // Only when sending stops: the server then forgets the utterance that will not be finished.
+    if (passed && !passing()) drop()
     if (next === 'open') release()
   }
 

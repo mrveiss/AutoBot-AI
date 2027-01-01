@@ -227,7 +227,9 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       state.value = 'idle'
       return
     }
-    return stream.available ? stream.start() : startDetector()
+    if (stream.available) return stream.start()
+    void stream.watchMicrophone()
+    return startDetector()
   }
 
   /** Start Silero VAD, which finds each utterance in the page (#1030). */
@@ -272,7 +274,7 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
   }
 
   const stream = createStreamRecognition({
-    ...hooks, heard, nothingHeard, goOn, awaitNextSpeech, fallBack, changed: settle,
+    ...hooks, heard, nothingHeard, goOn, awaitNextSpeech, fallBack, stopDetector: stop, changed: settle,
   })
   watch(state, settle, { flush: 'sync' }) // whoever says "listening" while nothing is heard is corrected at once
 

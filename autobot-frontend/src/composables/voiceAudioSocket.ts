@@ -8,6 +8,7 @@
 
 import { getEnvPositiveInt } from '@autobot/ui'
 import { getBackendWsUrl } from '@/config/ssot-config'
+import { RUN_BYTES } from '@/composables/voiceFrameGate'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -20,7 +21,9 @@ const READY_TIMEOUT_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_RE
 const PING_MS = getEnvPositiveInt(import.meta.env, 'VITE_VOICE_AUDIO_PING_MS', 20000)
 // How far audio may run ahead of the clock: what the page kept back goes at once. The server allows 5 seconds.
 const AHEAD_SECONDS = 4
-const MAX_BUFFERED_BYTES = PCM_BYTES_PER_SECOND // more than a second unsent: the connection is not keeping up
+// What the page kept back is sent in one loop, in which nothing can leave: that much may wait, and a second more.
+// Beyond it the connection is not keeping up.
+const MAX_BUFFERED_BYTES = RUN_BYTES + PCM_BYTES_PER_SECOND
 
 export interface ChannelMessage {
   type: string

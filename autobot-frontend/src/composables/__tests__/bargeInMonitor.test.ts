@@ -15,13 +15,20 @@ vi.mock('@/composables/micCapture', () => ({ openMicStream: m.open }))
 
 import { closeBargeInMonitor, listenPcm, openBargeInMonitor } from '../bargeInMonitor'
 
-const track = { stop: vi.fn() }
+const track = { stop: vi.fn(), muted: false } as {
+  stop: () => void
+  muted: boolean
+  onended?: () => void
+  onmute?: () => void
+  onunmute?: () => void
+}
 const open = () => openBargeInMonitor(() => 300, () => undefined)
 
 describe('bargeInMonitor', () => {
   beforeEach(() => {
     closeBargeInMonitor()
     vi.clearAllMocks()
+    track.muted = false
     m.open.mockResolvedValue({ getTracks: () => [track] })
     m.addModule.mockResolvedValue(undefined)
     vi.stubGlobal('AudioContext', class {
@@ -76,7 +83,7 @@ describe('bargeInMonitor', () => {
     await open()
     listenPcm(vi.fn(), lost)
 
-    ;(track as unknown as { onended: () => void }).onended()
+    track.onended!()
 
     expect(lost).toHaveBeenCalledTimes(1)
     expect(track.stop).toHaveBeenCalled()
@@ -95,6 +102,42 @@ describe('bargeInMonitor', () => {
     vi.advanceTimersByTime(4999)
     expect(lost).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
+
+    expect(lost).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('takes a microphone that stays muted for gone, and not one muted for a moment (#22986)', async () => {
+    const lost = vi.fn()
+    await open()
+    vi.useFakeTimers()
+    listenPcm(null, lost) // watched without its audio
+
+    track.muted = true
+    track.onmute!()
+    vi.advanceTimersByTime(4000)
+    track.muted = false
+    track.onunmute!()
+    vi.advanceTimersByTime(10000)
+    expect(lost).not.toHaveBeenCalled()
+    track.muted = true
+    track.onmute!()
+    vi.advanceTimersByTime(5000)
+
+    expect(lost).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
+  })
+
+  it('waits once more when the computer slept through the wait (#22986)', async () => {
+    const lost = vi.fn()
+    await open()
+    vi.useFakeTimers()
+    listenPcm(vi.fn(), lost)
+
+    vi.setSystemTime(Date.now() + 60000)
+    vi.advanceTimersByTime(5000)
+    expect(lost).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(5000)
 
     expect(lost).toHaveBeenCalledTimes(1)
     vi.useRealTimers()

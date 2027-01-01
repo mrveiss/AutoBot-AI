@@ -139,7 +139,7 @@ configured recognition, and says so once. Build settings of the frontend: `VITE_
 one message), `VITE_VOICE_AUDIO_READY_TIMEOUT_MS` (15000), `VITE_VOICE_AUDIO_PING_MS` (20000),
 `VITE_VOICE_AUDIO_RETRIES` (3, before the page records instead), `VITE_VOICE_AUDIO_RETRY_MS` (500, doubled at each
 retry), `VITE_VOICE_AUDIO_SLOT_RETRY_MS` (10000, between retries while the server still counts a dropped connection),
-`VITE_VOICE_MIC_SILENT_MS` (5000, after which a microphone that gives no audio is taken for gone) and
+`VITE_VOICE_MIC_SILENT_MS` (5000, after which a microphone that gives no audio, or stays muted, is taken for gone) and
 `VITE_VOICE_TURN_CUT_MAX_MS` (120000, the longest a cut utterance waits for the rest of it).
 
 In hands-free and full-duplex, a sentence that stops on a word such as "to" or "and" is not sent at once: it waits for
