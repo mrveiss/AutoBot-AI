@@ -247,6 +247,8 @@ jobs:
   build-test:
     name: Build Test
     needs: [unit-tests]
+    # #21350: the caller may run behind a skipped job, which the default `success()` counts against this one.
+    if: ${{ !cancelled() && needs.unit-tests.result == 'success' }}
     runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 30  # #11077: fail fast; not GitHub's 24h default
     steps:
