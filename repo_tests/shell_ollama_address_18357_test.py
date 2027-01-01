@@ -46,7 +46,10 @@ def _tree(tmp_path: Path) -> Path:
     _executable(project / "venv" / "bin" / "python", f'exec "{sys.executable}" "$@"')
     for name, code in _STUBS.items():
         _executable(stubs / name, f'echo "{name} $*" >> "{tmp_path}/calls"\nexit {code}')
-    ollama_rc = 'case "$*" in */api/tags) exit "${OLLAMA_RC:-0}" ;; esac'
+    _executable(stubs / "ollama", f'echo "ollama $* OLLAMA_HOST=$OLLAMA_HOST" >> "{tmp_path}/calls"')
+    # HTTP_ERROR: a server that answers with an error, which curl reports only when told to fail (-f).
+    ollama_rc = 'case "$*" in */api/tags) [ -z "${HTTP_ERROR:-}" ] || case " $* " in *" -gsf "*) exit 22 ;; esac'
+    ollama_rc += '\nexit "${OLLAMA_RC:-0}" ;; esac'
     _executable(stubs / "curl", f'echo "curl $*" >> "{tmp_path}/calls"\n{ollama_rc}\nexit 0')
     return tmp_path
 
@@ -177,7 +180,7 @@ def test_each_script_says_unknown_and_does_not_guess(tree, script):
 
     assert "unknown" in done.stdout.lower(), done.stderr
     assert "api/tags" not in _calls(tree)
-    assert "ollama serve" not in _calls(tree)
+    assert not _records(tree, "ollama serve", seconds=1)  # a background start would be recorded late
 
 
 @pytest.mark.parametrize(
@@ -186,6 +189,7 @@ def test_each_script_says_unknown_and_does_not_guess(tree, script):
         ("http://127.0.0.1:11434", "7", True),
         ("http://[::1]:9", "7", True),
         ("http://llm-node:9", "7", False),
+        ("http://127.a.example.test:9", "7", False),  # a host name, not this machine
         ("https://localhost/ollama", "60", False),  # a certificate curl rejects: something is running
     ],
 )
@@ -196,9 +200,9 @@ def test_a_local_server_is_started_only_where_nothing_listens_here(tree, url, rc
     done = _run(tree, script, OLLAMA_RC=rc, AUTOBOT_OLLAMA_PORT="11434")
 
     if starts:
-        assert _records(tree, "ollama serve"), done.stdout
+        assert _records(tree, f"ollama serve OLLAMA_HOST={url.removeprefix('http://')}\n"), done.stdout
     else:
-        assert "ollama serve" not in _calls(tree), done.stdout
+        assert not _records(tree, "ollama serve", seconds=1), done.stdout
     assert ("did not answer" in done.stdout) is not starts
 
 
@@ -239,3 +243,38 @@ def test_the_library_names_every_input_the_one_home_reads():
     )
 
     assert names == set(listed.split(" in ")[1].split(";")[0].split())
+
+
+@pytest.mark.parametrize(
+    "script, verdict",
+    [("check-health.sh", "Checking Ollama... Failed"), ("start-coordinator.sh", "Server answered with an error")],
+)
+def test_a_server_that_answers_with_an_error_is_not_healthy(tree, script, verdict):
+    (tree / "project" / ".env").write_text("AUTOBOT_OLLAMA_HOST=llm-node\n", encoding="utf-8")
+
+    done = _run(tree, str(_SHARED / "distributed" / script), HTTP_ERROR="1")
+
+    assert verdict in done.stdout, done.stdout + done.stderr
+    if script == "start-coordinator.sh":  # it says which address it asked (#23916)
+        assert "config.yaml is not read" in done.stdout
+
+
+def test_the_process_a_script_starts_gets_the_address_that_was_checked(tree):
+    """#23916: ``.env`` overwrote what the caller exported, so the check and the backend read two hosts."""
+    (tree / "project" / ".env").write_text("AUTOBOT_OLLAMA_HOST=llm-node\n", encoding="utf-8")
+    script = f"source '{_LIB}'; autobot_ollama_url; printenv AUTOBOT_OLLAMA_HOST"
+
+    done = _run(tree, "-c", script, AUTOBOT_OLLAMA_HOST="other-node")
+
+    assert done.stdout.split() == ["http://other-node:11434", "other-node"], done.stderr
+
+
+def test_the_config_loader_s_variable_is_the_dialled_address(tree):
+    """#23916: a caller's ``OLLAMA_URL`` ranks below ``AUTOBOT_OLLAMA_HOST`` in the backend."""
+    (tree / "project" / ".env").write_text("AUTOBOT_OLLAMA_HOST=llm-node\n", encoding="utf-8")
+    loader = _SHARED.parent / "config" / "load_config.sh"
+    script = f"source '{loader}'; printenv OLLAMA_URL; get_service_url ollama"
+
+    done = _run(tree, "-c", script, OLLAMA_URL="http://old-node:9")
+
+    assert done.stdout.split() == ["http://llm-node:11434"] * 2, done.stderr

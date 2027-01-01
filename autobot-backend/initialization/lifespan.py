@@ -30,7 +30,7 @@ from autobot_shared.ssot_constants import STARTUP_ERROR_FILE
 from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdown_tracing
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
-from config.manager import get_config_manager
+from config.manager import default_ollama_url, get_config_manager
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
@@ -1346,7 +1346,7 @@ async def _init_llm_adapters() -> None:
         registry = get_adapter_registry()
         # Ollama — always registered (local provider, no key required)
         try:
-            ollama_url = _cfg.ollama_url  # equivalent to get_ollama_url(); avoids a second ssot_config import (#15276)
+            ollama_url = default_ollama_url(get_config_manager)  # what chat dials (#23916)
             from llm_shared.adapters.base import AdapterConfig
 
             ollama = OllamaAdapter(AdapterConfig(adapter_type="ollama", settings={"base_url": ollama_url}))

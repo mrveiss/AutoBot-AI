@@ -263,7 +263,13 @@ def test_the_install_names_each_build_with_the_label_of_the_index(tmp_path: Path
         {"ansible.builtin.set_fact": facts_step["ansible.builtin.set_fact"]},
         {"ansible.builtin.debug": {"msg": " ".join(words)}},
     ]
-    facts = {"code_source_dir": str(tmp_path), "backend_torch_cuda_index_url": index}
+    group_vars = repo_root() / _ANSIBLE / "inventory/group_vars/all.yml"
+    shared = yaml.safe_load(group_vars.read_text(encoding="utf-8"))["backend_torch_cuda_label"]
+    facts = {
+        "code_source_dir": str(tmp_path),
+        "backend_torch_cuda_index_url": index,
+        "backend_torch_cuda_label": shared,
+    }
 
     expected = " ".join(f"{name}=={version}{label}" for name, version in _PINS.items())
     assert f'"{expected}"' in _play(tmp_path, tasks, facts)

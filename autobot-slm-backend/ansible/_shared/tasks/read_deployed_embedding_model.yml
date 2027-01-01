@@ -49,8 +49,8 @@
           [ -x "$py" ] || continue
           # The file is opened here and handed over: the unprivileged interpreter needs no right to it.
           url=$(cd / && ${RUN_AS:+runuser -u "$RUN_AS" --} env PYTHONPATH="$SHARED_ROOT" \
-            "$py" -m autobot_shared.ssot_ollama_env_file --embedding < "$f" 2>/dev/null) || url=""
-          break
+            "$py" -m autobot_shared.ssot_ollama_env_file --embedding --service-env < "$f" 2>/dev/null) || url=""
+          [ -z "$url" ] || break  # one that cannot answer leaves it to the next (#23916)
         done
         break
       done
