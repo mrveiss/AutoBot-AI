@@ -361,6 +361,12 @@ Check it: `systemctl list-timers autobot-pg-backup.timer` and `journalctl -u aut
 directory and checks it (checksums, the PostgreSQL dump, `redis-check-rdb`, archive contents)
 without touching live data.
 
+### Deleting a backup on the Backups page
+
+A backup that is in progress is not deleted, and neither is a pending one whose job may still start. A
+backup left pending because the SLM server restarted before its job ran has no job any more, and can be
+deleted.
+
 ### Secrets-store backup and restore (#18281)
 
 The secrets store (`secrets.db` in the backend's data directory) is backed up by the SLM backup

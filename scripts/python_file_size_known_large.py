@@ -424,7 +424,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/monitoring/performance_benchmark.py": 1071,
     "autobot-slm-backend/monitoring/performance_monitor.py": 717,
     "autobot-slm-backend/monitoring/performance_optimizer.py": 771,
-    "autobot-slm-backend/services/backup.py": 769,
+    "autobot-slm-backend/services/backup.py": 762,
     "autobot-slm-backend/services/blue_green.py": 1236,
     "autobot-slm-backend/services/deployment.py": 697,
     "autobot-slm-backend/services/drift_checker.py": 838,

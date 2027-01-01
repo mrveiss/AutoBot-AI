@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from services import backup_jobs
 from testkit.fake_async_session import FakeAsyncSession
 
 pytestmark = pytest.mark.asyncio
@@ -221,6 +222,90 @@ async def test_deleting_an_unknown_backup_reports_not_found(service):
 
     assert not ok
     assert message == "Backup not found"
+
+
+# --- a pending backup and its job (#24267) ----------------------------------
+
+
+async def _created_with_job(backup_module, backup_id, job):
+    """Store a pending row the way create_backup does; return (db, row, the job's task)."""
+    row = _FakeBackup(backup_id, status=backup_module.BackupStatus.PENDING.value)
+    tasks = []
+
+    def _start(coro, name):
+        tasks.append(asyncio.create_task(coro, name=name))
+
+    await backup_jobs.commit_and_start(_fake_db([row]), row, job, _start)
+    return _fake_db([row]), row, tasks[0]
+
+
+async def test_a_pending_backup_with_a_job_to_come_is_not_deletable(service, backup_module):
+    release = asyncio.Event()
+    db, _, task = await _created_with_job(backup_module, "held", release.wait)
+
+    ok, message = await service.delete_backup(db, "held")
+
+    assert not ok and message == "Backup is about to start"
+    assert not db.deleted and db.commits == 0
+    release.set()
+    await task
+
+
+async def test_a_pending_backup_no_job_holds_is_deletable(service, backup_module):
+    """What a restart leaves: the row says pending and this process scheduled nothing for it."""
+    db = _fake_db([_FakeBackup("orphan", status=backup_module.BackupStatus.PENDING.value)])
+
+    ok, message = await service.delete_backup(db, "orphan")
+
+    assert ok, message
+    assert db.deleted
+
+
+async def test_a_job_that_ends_without_starting_the_backup_releases_it(service, backup_module):
+    async def _lost():
+        raise RuntimeError("lost before it started")
+
+    db, _, task = await _created_with_job(backup_module, "lost", _lost)
+    await asyncio.gather(task, return_exceptions=True)
+
+    ok, message = await service.delete_backup(db, "lost")
+
+    assert ok, message
+
+
+async def test_a_job_ending_while_the_row_is_read_does_not_let_a_stale_pending_through(
+    service, backup_module, monkeypatch
+):
+    """Two things at once: the row read says pending, the job finishes before the delete acts on it."""
+    release = asyncio.Event()
+    db, _, task = await _created_with_job(backup_module, "racing", release.wait)
+    read = db.execute
+
+    async def _read_then_end_job(*args, **kwargs):
+        result = await read(*args, **kwargs)
+        release.set()
+        await task
+        return result
+
+    monkeypatch.setattr(db, "execute", _read_then_end_job)
+
+    ok, _ = await service.delete_backup(db, "racing")
+
+    assert not ok and not db.deleted
+
+
+async def test_a_row_that_could_not_be_stored_holds_nothing(backup_module, monkeypatch):
+    db = _fake_db([])
+
+    async def _refuse():
+        raise OSError("database is gone")
+
+    monkeypatch.setattr(db, "commit", _refuse)
+
+    with pytest.raises(OSError):
+        await backup_jobs.commit_and_start(db, _FakeBackup("unsaved"), asyncio.Event().wait, pytest.fail)
+
+    assert not backup_jobs.may_still_start("unsaved")
 
 
 # --- retention -------------------------------------------------------------

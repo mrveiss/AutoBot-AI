@@ -343,6 +343,8 @@ class TestStatefulBackups:
         assert created.node_id == "n-bk"
         assert created.status == BackupStatus.PENDING.value
         assert created.backup_id
+        # #24267: held for its job, so the delete route refuses it until that job ends.
+        assert sys.modules["services.backup_jobs"].may_still_start(created.backup_id)
 
         listed = await _stateful.list_backups(
             db=db, _=_PRINCIPAL, node_id=None, service_type=None, status_filter=None, page=1, per_page=20

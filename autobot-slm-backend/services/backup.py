@@ -12,7 +12,6 @@ for stateful services (Redis, PostgreSQL, etc).
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import os
 from datetime import datetime, timedelta, timezone
@@ -26,6 +25,8 @@ from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
+from services.backup_checksum import backup_file_checksum
+from services.backup_jobs import may_still_start
 from services.backup_ssh import run_command, scp_download_command, scp_upload_command, ssh_base_command, systemctl_redis
 from services.redis_cli_auth import RedisCliAuth, redis_cli_auth
 from services.role_units import REDIS_UNIT
@@ -466,18 +467,7 @@ class BackupService:
 
     async def _calculate_checksum(self, path: Path) -> str | None:
         """Calculate SHA256 checksum of a file."""
-        if not path.exists():
-            return None
-
-        try:
-            sha256 = hashlib.sha256()
-            with open(path, "rb") as f:
-                while chunk := f.read(8192):
-                    sha256.update(chunk)
-            return sha256.hexdigest()
-        except Exception as e:
-            logger.warning("Checksum calculation failed: %s", e)
-            return None
+        return await backup_file_checksum(path)
 
     async def _discover_redis_config(self, host: str, ssh_user: str, ssh_port: int) -> Tuple[RedisCliAuth, str]:
         """Resolve Redis authentication and discover the RDB file path.
@@ -659,6 +649,7 @@ class BackupService:
         and refusing to delete it would make the state unrecoverable through the
         API — which is the situation #13307 is about.
         """
+        job_held = may_still_start(backup_id)  # before the read, see services/backup_jobs.py
         result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
         backup = result.scalar_one_or_none()
         if not backup:
@@ -666,6 +657,8 @@ class BackupService:
 
         if backup.status == BackupStatus.IN_PROGRESS.value:
             return False, "Backup is in progress"
+        if job_held and backup.status == BackupStatus.PENDING.value:  # #24267
+            return False, "Backup is about to start"
 
         self._unlink_backup_file(backup)
 

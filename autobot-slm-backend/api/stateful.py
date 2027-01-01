@@ -9,6 +9,7 @@ Handles backups, replications, and data verification for stateful services.
 """
 
 import asyncio
+import functools
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -34,6 +35,7 @@ from models.schemas import (
     ReplicationListResponse,
     ReplicationResponse,
 )
+from services import backup_jobs
 from services.auth import get_current_user
 from services.database import get_db
 from services.redis_cli_auth import redis_cli_auth
@@ -130,11 +132,8 @@ async def create_backup(
         service_type=request.service_type.value,
         status=BackupStatus.PENDING.value,
     )
-    db.add(backup)
-    await db.commit()
-    await db.refresh(backup)
-
-    fire_and_forget(_run_backup(backup_id, node.ip_address, request.service_type), name=f"backup:{backup_id}")
+    job = functools.partial(_run_backup, backup_id, node.ip_address, request.service_type)
+    await backup_jobs.commit_and_start(db, backup, job, fire_and_forget)
 
     logger.info("Backup created: %s for node %s", backup_id, request.node_id)
     return BackupResponse.model_validate(backup)
