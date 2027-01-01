@@ -15,10 +15,18 @@ from typing import BinaryIO, List, Optional
 
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import AUTO_LANGUAGE, ProviderFailed, TranscriptSegment, failures_as_provider_failed
+from voice_processing.providers import (
+    AUTO_LANGUAGE,
+    ProviderFailed,
+    ProviderMayHaveTaken,
+    TranscriptSegment,
+    failures_as_provider_failed,
+)
 from voice_processing.providers.cloud.base import (
     _DEFAULT_TIMEOUT,
+    _UPLOAD_TIMEOUT,
     CloudSpeechProvider,
+    answer_seconds,
     recording_stream,
     service_address,
 )
@@ -26,13 +34,12 @@ from voice_processing.providers.cloud.base import (
 logger = get_logger(__name__)
 
 _POLL_INTERVAL = 3.0
-_POLL_TIMEOUT = 600.0
 
 
-def _api_request(method: str, path: str, **kwargs):
+def _api_request(method: str, path: str, *, timeout=_DEFAULT_TIMEOUT, **kwargs):
     """A request to the configured service; public addresses only, as the key and the recording go there."""
     url = f"{service_address('AUTOBOT_ASSEMBLYAI_BASE_URL').rstrip('/')}/{path}"
-    return get_http_client().tracked_request(method, url, timeout=_DEFAULT_TIMEOUT, guard_egress=False, **kwargs)
+    return get_http_client().tracked_request(method, url, timeout=timeout, guard_egress=False, **kwargs)
 
 
 def _timed_words(words: Optional[list]) -> Optional[List[dict]]:
@@ -55,8 +62,18 @@ class AssemblyAIProvider(CloudSpeechProvider):
         with failures_as_provider_failed(self.provider_name):
             async with recording_stream(audio_path) as audio:
                 upload_url = await self._upload(audio, key)
+            wait = await answer_seconds(audio_path)
             transcript_id = await self._submit(upload_url, language, key)
-            return await self._poll(transcript_id, language, key)
+            return await self._follow(transcript_id, language, key, wait)
+
+    async def _follow(self, transcript_id: str, language: Optional[str], key: str, wait: float) -> list:
+        """:meth:`_poll` of a submitted job: one that cannot be followed may still be running there."""
+        try:
+            return await self._poll(transcript_id, language, key, wait)
+        except ProviderFailed:
+            raise
+        except Exception as exc:
+            raise ProviderMayHaveTaken(f"AssemblyAI job could not be followed: {type(exc).__name__}") from exc
 
     @staticmethod
     def _headers(key: str) -> dict:
@@ -65,7 +82,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
     async def _upload(self, audio: BinaryIO, key: str) -> str:
         """Upload raw audio, read from disk in blocks, and return the AssemblyAI upload_url."""
         headers = {"authorization": key, "content-type": "application/octet-stream"}
-        async with _api_request("POST", "upload", headers=headers, data=audio) as resp:
+        async with _api_request("POST", "upload", headers=headers, data=audio, timeout=_UPLOAD_TIMEOUT) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"AssemblyAI upload failed: {resp.status}")
             data = await resp.json()
@@ -84,13 +101,15 @@ class AssemblyAIProvider(CloudSpeechProvider):
             data = await resp.json()
         return data["id"]
 
-    async def _poll(self, transcript_id: str, language: Optional[str], key: str) -> List[TranscriptSegment]:
-        """Poll until complete or timeout; return parsed segments."""
+    async def _poll(
+        self, transcript_id: str, language: Optional[str], key: str, wait: float
+    ) -> List[TranscriptSegment]:
+        """Poll until complete, for *wait* seconds at most; return parsed segments."""
         elapsed = 0.0
-        while elapsed < _POLL_TIMEOUT:
+        while elapsed < wait:
             async with _api_request("GET", f"transcript/{transcript_id}", headers=self._headers(key)) as resp:
                 if resp.status != 200:
-                    raise ProviderFailed(f"AssemblyAI poll failed: {resp.status}")
+                    raise ProviderMayHaveTaken(f"AssemblyAI poll failed: {resp.status}")
                 data = await resp.json()
             status = data.get("status")
             if status == "completed":
@@ -100,8 +119,8 @@ class AssemblyAIProvider(CloudSpeechProvider):
                 raise ProviderFailed("AssemblyAI job ended in error")
             await asyncio.sleep(_POLL_INTERVAL)
             elapsed += _POLL_INTERVAL
-        logger.error("AssemblyAIProvider: poll timeout after %.0fs", _POLL_TIMEOUT)
-        raise ProviderFailed(f"AssemblyAI poll timed out after {_POLL_TIMEOUT:.0f}s")
+        logger.error("AssemblyAIProvider: poll timeout after %.0fs", wait)
+        raise ProviderMayHaveTaken(f"AssemblyAI poll timed out after {wait:.0f}s")
 
     def _parse(self, data: dict, language: Optional[str]) -> List[TranscriptSegment]:
         """Map AssemblyAI utterances to TranscriptSegments."""

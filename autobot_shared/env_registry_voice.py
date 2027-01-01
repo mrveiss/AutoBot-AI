@@ -154,6 +154,46 @@ register_env_var(
     )
 )
 
+#: A recording sent to a cloud speech service has no total time limit: these bound a stall and the wait (#23731).
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_CLOUD_STALL_SECONDS",
+        type=float,
+        default=60.0,
+        description="How long sending a recording to a cloud speech service may make no progress (#23731).",
+        component="voice",
+        range=(1.0, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_CLOUD_WAIT_SECONDS",
+        type=float,
+        default=600.0,
+        description=(
+            "The least time a cloud speech service is given to answer once it has the recording; a short clip "
+            "gets exactly this (#23731)."
+        ),
+        component="voice",
+        range=(1.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_CLOUD_WAIT_PER_AUDIO_SECOND",
+        type=float,
+        default=0.5,
+        description=(
+            "Seconds of waiting allowed per second of the recording, where that is more than "
+            "AUTOBOT_STT_CLOUD_WAIT_SECONDS (#23731)."
+        ),
+        component="voice",
+        range=(0.0, 10.0),
+    )
+)
+
 #: Limits of one ffmpeg or ffprobe process over an uploaded file (#13615). 0 leaves a limit off.
 register_env_var(
     EnvVarSpec(

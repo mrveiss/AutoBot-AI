@@ -13,9 +13,15 @@ Privacy: Audio is sent off-box, only while it is the chosen provider; a stored k
 from typing import BinaryIO, List, Optional
 
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import AUTO_LANGUAGE, ProviderFailed, TranscriptSegment, failures_as_provider_failed
+from voice_processing.providers import (
+    AUTO_LANGUAGE,
+    ProviderFailed,
+    ProviderMayHaveTaken,
+    TranscriptSegment,
+    failures_as_provider_failed,
+)
 from voice_processing.providers.cloud.base import (
-    _DEFAULT_TIMEOUT,
+    _UPLOAD_TIMEOUT,
     CloudSpeechProvider,
     recording_stream,
     service_address,
@@ -57,13 +63,15 @@ class DeepgramProvider(CloudSpeechProvider):
             params=params,
             headers=headers,
             data=audio,
-            timeout=_DEFAULT_TIMEOUT,
+            timeout=_UPLOAD_TIMEOUT,
             guard_egress=False,  # public addresses only: the key and the recording go there
         ) as resp:
             if resp.status != 200:
                 err = await resp.text()
                 logger.error("DeepgramProvider: API error %d: %s", resp.status, err[:200])
-                raise ProviderFailed(f"Deepgram API error {resp.status}")
+                # 408 and 504: it had the recording, or part of it, and ran out of time
+                failure = ProviderMayHaveTaken if resp.status in (408, 504) else ProviderFailed
+                raise failure(f"Deepgram API error {resp.status}")
             data = await resp.json()
         return self._parse(data, language)
 

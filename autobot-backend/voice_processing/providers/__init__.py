@@ -94,6 +94,8 @@ _NEVER_FALL_THROUGH = (ModelIntegrityError, TypeError, AttributeError, NameError
 
 
 _RAN, _UNAVAILABLE, _RAISED = "ran", "unavailable", "raised"
+#: Raised, and the provider may have taken the audio, so it is not sent there a second time.
+_TAKEN = "taken"
 
 #: Added to "no provider could transcribe" when no external provider was in the chain.
 CHOOSE_CLOUD_HINT = "No cloud provider is selected; one can be chosen in the transcriber settings."
@@ -107,6 +109,10 @@ class ProviderFailed(RuntimeError):
     fallback chain treats a returned ``[]`` as "ran, heard nothing" and stops there, so a
     failure disguised as ``[]`` silently ends the chain with an empty transcript.
     """
+
+
+class ProviderMayHaveTaken(ProviderFailed):
+    """It failed after the provider may have taken the audio: a timeout, or a job that could not be followed."""
 
 
 class ProviderUnavailable(ProviderFailed):
@@ -125,6 +131,8 @@ def failures_as_provider_failed(name: str) -> Iterator[None]:
         yield
     except (ProviderFailed, *_NEVER_FALL_THROUGH):
         raise
+    except TimeoutError as exc:
+        raise ProviderMayHaveTaken(f"{name} timed out: {type(exc).__name__}") from exc
     except Exception as exc:
         raise ProviderFailed(f"{name} failed: {type(exc).__name__}: {exc}") from exc
 
@@ -181,7 +189,9 @@ class ExternalSession:
             return
         if status != _UNAVAILABLE:
             self.provider = candidate
-        if self.by_turn and status != _RAN:
+        if status == _TAKEN:  # also for a whole file: its turns would send the same audio again
+            self.given_up = _RAISED
+        elif self.by_turn and status != _RAN:
             self.given_up = status
 
 
@@ -232,6 +242,14 @@ def confirm_still_chosen(name: str) -> None:
     withdrawn = _SENDING.get()
     if withdrawn is not None and withdrawn():
         raise ProviderFailed(f"{name} is no longer the chosen provider; no audio was sent")
+
+
+def _failure_status(provider: SpeechProvider, exc: Exception) -> str:
+    """A typed dependency failure of a LOCAL provider is unavailability; anything else, an external provider's
+    included, counts as an attempt that may have carried the audio."""
+    if isinstance(exc, ProviderUnavailable) and not provider.is_external:
+        return _UNAVAILABLE
+    return _TAKEN if isinstance(exc, ProviderMayHaveTaken) else _RAISED
 
 
 class SpeechProviderRegistry:
@@ -489,10 +507,7 @@ class SpeechProviderRegistry:
         except Exception as exc:
             logger.warning("Provider %s failed for %r: %s", name, language, exc, exc_info=True)
             reasons.append(f"{name}: {type(exc).__name__}")
-            # A typed dependency failure of a LOCAL provider is unavailability; anything else, an external
-            # provider's included, counts as an attempt that may have carried the audio.
-            gone = isinstance(exc, ProviderUnavailable) and not provider.is_external
-            return (_UNAVAILABLE if gone else _RAISED), []
+            return _failure_status(provider, exc), []
 
     def languages(self) -> List[str]:
         """Return the language codes that have at least one registered provider."""

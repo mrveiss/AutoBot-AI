@@ -8,9 +8,9 @@ Cloud Speech Provider base class (Issue #10147).
 All cloud ASR adapters extend CloudSpeechProvider which:
 - Resolves its API key from the secrets vault on every use (fail-soft when absent)
 - Sets diarizes=True so the orchestrator can skip local Pyannote
-- Exposes _DEFAULT_TIMEOUT, the long (600s) per-request timeout subclasses
-  pass to autobot_shared.http_client.get_http_client().tracked_request()
-  for audio upload/poll calls (#12979) — no private per-provider session.
+- Exposes the timeouts subclasses pass to
+  autobot_shared.http_client.get_http_client().tracked_request() (#12979) — no private per-provider session.
+  A request that carries the recording has no total limit: recording_stream stops it when it stalls (#23731).
 """
 
 import asyncio
@@ -31,7 +31,10 @@ from voice_processing.providers import ProviderFailed, ProviderUnavailable, Spee
 
 logger = get_logger(__name__)
 
+#: For a request that carries no audio.
 _DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=600, connect=30)
+#: For a request that carries the recording, inside :func:`recording_stream`.
+_UPLOAD_TIMEOUT = aiohttp.ClientTimeout(total=None, connect=30)
 
 
 def service_address(setting: str) -> str:
@@ -42,12 +45,45 @@ def service_address(setting: str) -> str:
     return address
 
 
+async def answer_seconds(audio_path: str) -> float:
+    """How long the service may take over *audio_path* once it has it: longer for a longer recording."""
+    from media.audio.input_length import wav_seconds  # loads the audio stack
+
+    seconds = await asyncio.to_thread(wav_seconds, audio_path) or 0.0
+    least = env("AUTOBOT_STT_CLOUD_WAIT_SECONDS")
+    return max(least, seconds * env("AUTOBOT_STT_CLOUD_WAIT_PER_AUDIO_SECOND"))
+
+
+async def _follow_sending(audio: BinaryIO, limit: asyncio.Timeout, stall: float, answer: float) -> None:
+    """Move *limit* on while *audio* is being read for sending; once all of it is read, allow *answer*."""
+    loop = asyncio.get_running_loop()
+    size = (await asyncio.to_thread(os.fstat, audio.fileno())).st_size
+    sent = 0
+    with contextlib.suppress(ValueError):  # closed: the request is done with it
+        while (position := await asyncio.to_thread(audio.tell)) < size:
+            if position > sent:
+                sent = position
+                limit.reschedule(loop.time() + stall)
+            await asyncio.sleep(stall / 10)
+    limit.reschedule(loop.time() + answer)
+
+
 @contextlib.asynccontextmanager
 async def recording_stream(audio_path: str) -> AsyncIterator[BinaryIO]:
-    """*audio_path* opened off the loop, for a request body read from disk in blocks (#23731)."""
+    """*audio_path* opened off the loop, for a request body read from disk in blocks (#23731).
+
+    There is no total limit on the block: it raises ``TimeoutError`` when the sending stalls, or when the answer
+    to all of it takes longer than :func:`answer_seconds`.
+    """
+    stall, answer = env("AUTOBOT_STT_CLOUD_STALL_SECONDS"), await answer_seconds(audio_path)
     handle = await asyncio.to_thread(open, audio_path, "rb")
     try:
-        yield handle
+        async with asyncio.timeout(stall) as limit:
+            watch = asyncio.create_task(_follow_sending(handle, limit, stall, answer))
+            try:
+                yield handle
+            finally:
+                watch.cancel()
     finally:
         handle.close()
 
