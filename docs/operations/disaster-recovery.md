@@ -374,13 +374,16 @@ on the node:
   is in it only when Redis saves once more as it stops. Redis does so when it has save rules, the disk has room and its
   unit gives it the time. To lose nothing, stop what writes to Redis before you restore.
 - **A replica** takes its master's data again after every start, so a restore there is refused: restore on the master.
+  A replica that was made a master only while it ran (`REPLICAOF NO ONE`, not written to its configuration) is a replica
+  again after the restart. The restore then counts as failed, and the previous data is in the `before-restore` file.
 - **If something else starts Redis in between**, the restore is undone and the answer says so. It may have loaded its old
   data before the swap. Systemd does this when a service that wants Redis starts on the same node, and so can a playbook,
   a person, or the SLM itself when `auto_restart_services` is on and Redis is reported as failed.
 - **Settings that are not in Redis's configuration file.** If `dir`, `dbfilename` or `appendonly` were changed with
   `CONFIG SET` and not written to the file, Redis reads another file after the start. The restore then counts as failed,
   and its previous data can't be made live by a start either: the answer says which file Redis uses now. The
-  previous data is then in the `before-restore` file, since Redis may write over `dump.rdb`. Run `CONFIG REWRITE`, or correct the file, before you restore.
+  previous data is then in the `before-restore` file, since Redis may write over `dump.rdb`. Run `CONFIG REWRITE`, or
+  correct the file, before you restore.
 - **The outcome** is a line in the SLM's log. It says whether Redis runs, on which data, and names every file the restore
   left with what that file may hold. What the node did not answer is said to be unknown. The Backups page shows only
   that the restore was started.
@@ -388,6 +391,8 @@ on the node:
   one a `dump.rdb.failed-restore-<token>-<n>` stays for each try that found something in the data file's place. It holds
   the restored data, or data Redis wrote during the restore when something else had started it: compare it before you
   remove it. Nothing removes these files but you. Each is as large as the data.
+- **A file system without hard links** can't keep the previous file under a second name, so a restore there fails at
+  step 6. Redis is started again on its data, which was never replaced.
 - **A backup without a recorded checksum** is restored, and the answer says that nothing tells whether its file is
   unchanged.
 - **A backup whose file never reached the SLM** is refused.

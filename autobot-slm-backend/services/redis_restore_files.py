@@ -92,6 +92,8 @@ def put_back_command(files: RestoreFiles, attempt: int) -> str:
     attempt did it, the data file was never replaced. Otherwise whatever differs from the previous file is set aside
     and the previous file gets a second name in its place. Both names stay until Redis is known to run on that data: a
     Redis that someone starts meanwhile, or one that reads another file, writes its own data over the data file.
+    Only a data file that was never replaced may go without the second name: where no such name can be made, that is
+    why the swap failed, and it must not keep Redis off.
     """
     staged, unused = shlex.quote(files.staged), shlex.quote(files.unused)
     data_file, previous = shlex.quote(files.data_file), shlex.quote(files.previous)
@@ -102,7 +104,8 @@ def put_back_command(files: RestoreFiles, attempt: int) -> str:
         f"{{ sudo test -e {previous} && "
         f"{{ sudo test ! -e {data_file} || sudo mv -n -T -- {data_file} {aside}; }} && "
         f"sudo ln -T -- {previous} {data_file}; }}; }} && "
-        f"{{ sudo test -e {previous} || sudo ln -T -- {data_file} {previous}; }} && sudo test -e {data_file}"
+        f"{{ sudo test -e {previous} || sudo ln -T -- {data_file} {previous} || sudo test -e {unused}; }} && "
+        f"sudo test -e {data_file}"
     )
 
 

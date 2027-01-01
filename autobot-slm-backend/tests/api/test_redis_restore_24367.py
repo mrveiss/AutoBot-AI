@@ -292,10 +292,23 @@ async def test_a_redis_that_reads_another_file_after_its_start_is_no_completed_r
 
     ok, message = await _restore(_row(stored))
 
-    assert not ok and "Redis did not load the restored file" in message
-    assert "Redis runs, but not on the data it had before" in message and text in message
+    assert not ok and "it did not load the restored data" in message
+    assert "Redis runs, but it did not load the data it had before" in message and text in message
     assert node.files()["before-restore"] == OLD
     assert f"That data is in {next(node.directory.glob('*.before-restore-*'))}" in message
+
+
+@pytest.mark.parametrize("swap", [None, "lost"])
+async def test_a_redis_that_is_a_replica_again_after_its_start_is_no_completed_restore(node, stored, swap):
+    """It was made a master while it ran: its configuration still names a master, whose data it takes."""
+    node.configured_role, node.swap = "slave", swap
+
+    ok, message = await _restore(_row(stored))
+
+    kept = next(node.directory.glob("*.before-restore-*"))
+    assert not ok and ("it gives up the restored data" in message) is (swap is None)
+    assert "Redis runs, but it gives up the data it had before: since its start it is a replica" in message
+    assert f"That data is in {kept}" in message and node.files()["before-restore"] == OLD
 
 
 @pytest.mark.parametrize("failed_at", ["stop", "swap"])
@@ -309,7 +322,8 @@ async def test_the_previous_data_survives_a_redis_that_writes_over_the_data_file
     await asyncio.to_thread(node._save)
 
     kept = next(node.directory.glob("*.before-restore-*"))
-    assert "Redis runs, but not on the data it had before" in message and f"That data is in {kept}" in message
+    assert "Redis runs, but it did not load the data it had before" in message
+    assert f"That data is in {kept}" in message
     assert node.files()["data"] != OLD and node.files()["before-restore"] == OLD
 
 
@@ -363,7 +377,7 @@ async def test_a_swap_that_runs_after_the_restore_has_ended_does_nothing(node, s
 
 async def test_a_sudo_that_refuses_once_at_the_swap_does_not_lose_the_previous_data(node, stored):
     """Taken for "there is no data file", it would let the next part replace that file without keeping it."""
-    node.no_sudo = ("&& sudo mv -f -T", True)
+    node.no_sudo = ("&& sudo mv -f -T", "call")
 
     ok, message = await _restore(_row(stored))
 
@@ -371,15 +385,46 @@ async def test_a_sudo_that_refuses_once_at_the_swap_does_not_lose_the_previous_d
     assert _as_before(node) and node.files() == {"data": OLD}
 
 
-async def test_a_sudo_that_refuses_on_the_way_back_is_not_taken_for_an_answer(node, stored):
+async def test_a_sudo_that_refuses_one_line_of_the_way_back_is_not_taken_for_an_answer(node, stored):
     """Every question answered with "no" looks as if there were nothing to put back."""
     _put(stored, b"not a dump")
-    node.no_sudo = ("sudo mv -n -T", False)
+    node.no_sudo = ("sudo mv -n -T", "line")
 
     ok, message = await _restore(_row(stored, checksum=hashlib.sha256(b"not a dump").hexdigest()))
 
     assert not ok and "Redis runs on the data it had before" in message
     assert _as_before(node)
+
+
+@pytest.mark.parametrize(("begins_at", "kept"), [("&& sudo mv -f -T", "data"), ("sudo mv -n -T", "before-restore")])
+async def test_a_sudo_that_refuses_from_then_on_is_told_with_what_can_still_be_known(node, stored, begins_at, kept):
+    """Redis can't be started any more, and the files can't be listed. Its state can be asked without sudo."""
+    _put(stored, b"not a dump")
+    node.no_sudo = (begins_at, "always")
+
+    ok, message = await _restore(_row(stored, checksum=hashlib.sha256(b"not a dump").hexdigest()))
+
+    assert not ok and node.memory is None and node.files()[kept] == OLD
+    assert "could not be put back" in message and "Redis is stopped" in message
+    assert "did not say which files this restore left" in message
+
+
+async def test_a_node_that_makes_no_second_names_ends_with_redis_on_its_old_data(node, stored):
+    """That is why the swap fails. The data file was never replaced, so nothing speaks against a start."""
+    node.no_hard_links = True
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and "Failed to move backup file" in message and "Redis runs on the data it had before" in message
+    assert _as_before(node) and node.files() == {"data": OLD}
+
+
+async def test_previous_data_without_a_second_name_is_told_to_be_in_the_data_file_only(node, stored):
+    node.no_hard_links, node.configured = True, ("no", "other.rdb")
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and f"That data is in {node.dump} only" in message and node.files()["data"] == OLD
 
 
 async def test_a_backup_redis_does_not_run_on_is_taken_out_again(node, stored):

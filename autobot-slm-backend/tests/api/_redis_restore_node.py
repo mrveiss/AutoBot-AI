@@ -35,13 +35,15 @@ class RedisNode:
         self.last_save, self.clock = 900, 1000
         self.appendonly, self.file_name = "no", "dump.rdb"
         self.configured = ("no", "dump.rdb")  # the same two in the configuration file, which a start reads
-        self.role = "master"
+        self.role = self.configured_role = "master"  # the same for the role
         self.copied_bytes: int | None = None
         self.stop_results: list[bool] = []  # what the next stops report; True once it is empty
         self.stop_answer_lost = False  # the next stop is carried out and reported as failed
         self.start_results: list[bool] = []  # the same for the starts
         self.unit_answers: list[str | None] = []  # to the next questions whether Redis is off; None: the true one
-        self.no_sudo: tuple[str, bool] | None = None  # (part of a line in which sudo refuses, whether only once)
+        # (part of the line at which sudo begins to refuse, for how long: one "call", that "line", or "always")
+        self.no_sudo: tuple[str, str] | None = None
+        self.no_hard_links = False
         self.swap: str | None = None  # "lost": never ran; "half": ended between its two halves; "late": runs at the
         # next start; "after": runs when the test says so
         self.late_command: str | None = None
@@ -54,7 +56,7 @@ class RedisNode:
         self.directory.mkdir()
         self.dump.write_bytes(OLD)
         (root / "bin").mkdir()
-        refusal = f"{root}/no-sudo"  # sudo refuses while this file is there; an empty one only once
+        self.refusal = refusal = root / "no-sudo"  # sudo refuses while this file is there; an empty one only once
         (root / "bin" / "sudo").write_text(
             f"#!/bin/sh\nif [ -e {refusal} ]; then [ -s {refusal} ] || rm {refusal}; echo refused >&2; exit 1; fi\n"
             'exec "$@"\n',
@@ -68,13 +70,15 @@ class RedisNode:
         os.replace(temp, self.directory / self.file_name)
 
     def _load(self) -> None:
-        self.appendonly, self.file_name = self.configured
+        (self.appendonly, self.file_name), self.role = self.configured, self.configured_role
         source = self.directory / self.file_name
         content = source.read_bytes() if source.exists() and self.appendonly == "no" else b"REDIS"
         self.memory = content if content.startswith(b"REDIS") else None
 
     async def systemctl(self, _base: list, action: str, timeout: int = 0):
         self.calls.append(action)
+        if self.refusal.exists():
+            return False, "sudo: a password is required"
         if action == "stop":
             if self.stop_results and not self.stop_results.pop(0):
                 return False, "Connection refused"
@@ -104,14 +108,17 @@ class RedisNode:
         Path(target.partition(":")[2]).write_bytes(Path(source).read_bytes()[: self.copied_bytes])
 
     def _shell(self, command: str):
-        refusal = self.root / "no-sudo"
+        if self.no_hard_links and not (self.root / "bin" / "ln").exists():
+            (self.root / "bin" / "ln").write_text("#!/bin/sh\necho 'ln: not permitted' >&2; exit 1\n", encoding="utf-8")
+            (self.root / "bin" / "ln").chmod(0o755)
         if self.no_sudo and self.no_sudo[0] in command:
-            refusal.write_text("" if self.no_sudo[1] else "always", encoding="utf-8")
+            self.refusal.write_text("" if self.no_sudo[1] == "call" else self.no_sudo[1], encoding="utf-8")
             self.no_sudo = None
         try:
             return self._run_line(command)
         finally:
-            refusal.unlink(missing_ok=True)
+            if self.refusal.exists() and self.refusal.read_text(encoding="utf-8") != "always":
+                self.refusal.unlink()
 
     def _run_line(self, command: str):
         env = {**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}"}

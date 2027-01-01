@@ -261,7 +261,7 @@ class _Outcome:
     in_place: bool = False  # the data file is the previous one, and was while Redis was off
     exchanged: bool = False  # the files were put back, whether or not Redis was off then
     confirmed: bool = False  # Redis answers, and said that it keeps its data in the data file
-    elsewhere: str = ""  # Redis answers, and said that it keeps its data somewhere else
+    elsewhere: str = ""  # Redis answers, and this is why it does not keep that data (_data_elsewhere)
 
     def text(self) -> str:
         if self.restored:
@@ -275,10 +275,7 @@ class _Outcome:
         if self.confirmed:
             return f"Redis runs on the data it had before ({files.as_of})"
         if self.elsewhere:
-            return (
-                f"Redis runs, but not on the data it had before: {self.elsewhere}. That data is in "
-                f"{self._kept_in()} ({files.as_of})"
-            )
+            return f"Redis runs, but {self.elsewhere}. That data is in {self._kept_in()} ({files.as_of})"
         if self.in_place:
             redis = {
                 _RUNNING: "Redis is running, but did not confirm that it serves the data it had before",
@@ -331,8 +328,8 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
         ok, status = await _start_and_verify_redis(ssh)
         if not ok:
             raise _StepFailed(status)
-        if elsewhere := await _data_elsewhere(ssh, files):
-            raise _StepFailed(f"Redis did not load the restored file: {elsewhere}")
+        if elsewhere := await _data_elsewhere(ssh, files, "restored data"):
+            raise _StepFailed(f"Redis was started, but {elsewhere}")
     except BaseException as exc:
         if not isinstance(exc, (_StepFailed, asyncio.CancelledError)):
             logger.exception("Restore failed after Redis was asked to stop")
@@ -393,17 +390,28 @@ async def _start_and_verify_redis(ssh: _SshTarget) -> Tuple[bool, str]:
         await asyncio.sleep(_LOADING_POLL_S)
 
 
-async def _data_elsewhere(ssh: _SshTarget, files: RestoreFiles) -> str:
-    """Where a started Redis has its data from, if not from the data file; empty when it is from there.
+async def _data_elsewhere(ssh: _SshTarget, files: RestoreFiles, data: str) -> str:
+    """Why a started Redis does not keep the *data* of the data file, to follow "but"; empty when it does.
 
-    Settings that were changed while Redis ran and not written to its configuration are gone after a start.
+    What was changed while Redis ran and not written to its configuration is gone after a start, and so is a promotion
+    of a replica to a master.
     """
-    data_file, appendonly, _ = await _where_redis_keeps_data(ssh)
-    if not data_file or not appendonly:
-        raise _StepFailed("Redis did not say after its start where it keeps its data")
+    data_file, appendonly, lines = await _where_redis_keeps_data(ssh, "INFO replication")
+    if not data_file or not appendonly or not any(line.startswith("role:") for line in lines):
+        raise _StepFailed("Redis did not say after its start where it keeps its data, or whether it is a replica")
     if appendonly != "no":
-        return f"since its start it loads an append-only file, and its next save may replace {files.data_file}"
-    return "" if data_file == files.data_file else f"since its start it keeps its data in {data_file}"
+        return (
+            f"it did not load the {data}: since its start it uses an append-only file, and its next save may replace "
+            f"{files.data_file}"
+        )
+    if data_file != files.data_file:
+        return f"it did not load the {data}: since its start it keeps its data in {data_file}"
+    if "role:master" not in lines:
+        return (
+            f"it gives up the {data}: since its start it is a replica and takes the data of its master, which then "
+            f"replaces {files.data_file} too"
+        )
+    return ""
 
 
 async def _run_on_previous_data(ssh: _SshTarget, files: RestoreFiles, moved: bool) -> _Outcome:
@@ -454,7 +462,7 @@ class _WayBack:
         ok, status = await _start_and_verify_redis(self.ssh)
         if not ok and not (await _redis_answers(self.ssh))[0]:  # it may run although the start was refused
             raise _StepFailed(status)
-        self.elsewhere = await _data_elsewhere(self.ssh, self.files)
+        self.elsewhere = await _data_elsewhere(self.ssh, self.files, "data it had before")
         self.confirmed = not self.elsewhere
 
     async def _put_back(self) -> None:
