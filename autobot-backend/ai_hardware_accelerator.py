@@ -290,9 +290,7 @@ class AIHardwareAccelerator:
                     health_data = remember_task_types(url, await response.json())
                     npu_available = health_data.get("npu_available", False)
 
-                    # Log availability transitions only — this poll runs on a timer, so logging every cycle floods
-                    # the log when the NPU worker is up but reports no NPU hardware (the normal case on hosts
-                    # without an Intel NPU).
+                    # Log transitions only: a line per poll floods the log on hosts without an Intel NPU.
                     prev = self.device_status[HardwareDevice.NPU]
                     first_check = prev.get("last_check") is None
                     changed = prev.get("available") != npu_available
