@@ -12,9 +12,6 @@ const { t, te } = useI18n()
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
 
-/** Without the English check, a text not translated yet would be replaced by another reason (#22302). */
-const hasText = (key: string) => te(key) || te(key, 'en')
-
 /** One line per reason, naming the turns it covers (#24187). */
 function unrecognised(turns: [number, number, string][]): string[] {
   const spans = new Map<string, string[]>()
@@ -23,7 +20,7 @@ function unrecognised(turns: [number, number, string][]): string[] {
   }
   return [...spans].map(([code, list]) => {
     const key = `transcriber.notices.unrecognisedReason.${code}`
-    const reason = t(hasText(key) ? key : 'transcriber.notices.unrecognisedReason.engine_failed')
+    const reason = t(te(key) ? key : 'transcriber.notices.unrecognisedReason.engine_failed')
     return t('transcriber.notices.unrecognisedTurns', { turns: list.join(', '), reason })
   })
 }
@@ -34,7 +31,7 @@ const notices = computed(() => {
   if (status === 'unavailable' || status === 'failed') {
     const key = `transcriber.notices.separationReason.${reason}`
     list.push(t(`transcriber.notices.separation.${status}`))
-    list.push(t(hasText(key) ? key : 'transcriber.notices.separationReason.error'))
+    list.push(t(te(key) ? key : 'transcriber.notices.separationReason.error'))
   }
   const parts = props.recording.separation_windows ?? 1
   if (parts > 1) list.push(t('transcriber.notices.separatedInWindows', { parts }))
