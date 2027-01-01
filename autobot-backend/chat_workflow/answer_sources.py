@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List
 
 from async_chat_workflow import WorkflowMessage
-from chat_workflow.reply_persistence import RESPOND_TOOL_TYPE, is_knowledge_lookup, stamp_model
+from chat_workflow.reply_persistence import RESPOND_TOOL_TYPE, is_without_model, stamp_model
 from chat_workflow.step_evidence import STEP_KEY, is_quotable_value, value_digest, value_literals
 from chat_workflow.step_outcome import did_execute
 from source_attribution import Source, SourceKind, SourceReliability
@@ -176,8 +176,8 @@ def attach_answer_proof(
     user_message: str = "",
 ) -> None:
     """Give the answer *entry* its model, its sources (also ``metadata.citations``) and its ``metadata.proof``."""
-    if is_knowledge_lookup(entry):
-        return  # #24536: it was stored with the sources of its passages, and no model wrote it
+    if is_without_model(entry):
+        return  # #24536: an error has no sources, and a lookup was stored with the sources of its passages
     history = list(history)
     stamp_model(entry, model)
     sources = build_answer_sources(history, rag_citations, used_knowledge, model)

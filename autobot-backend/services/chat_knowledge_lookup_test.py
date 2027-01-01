@@ -11,7 +11,7 @@ chat history are real. The provider's HTTP connection, the search back end and t
 import asyncio
 import dataclasses
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
@@ -21,12 +21,15 @@ from autobot_shared.ai_lines import VERIFIED_USER_KEY
 from autobot_shared.embedding_model import SEARCH_FAILED_NOTE, SearchFailedError
 from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE, as_llm_messages
 from chat_history.turn_projection import project_turn_pairs
+from chat_workflow.answer_sources import attach_answer_proof
 from chat_workflow.knowledge_lookup import FOUND_TEXT, NOTHING_FOUND_TEXT
 from chat_workflow.llm_failover_19753_test import _ctx, _registry, _texts, _world
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.provider_switch_graph_23730_test import _manager as _graph_manager
 from chat_workflow.provider_switch_graph_23730_test import _switched, http  # noqa: F401 -- fixture by name
 from chat_workflow.streamed_reply_persistence_test import _InMemoryChatHistory
+from context_window_manager import ContextWindowManager
+from knowledge.search_filters import SYSTEM_SCOPE
 from services.chat_knowledge_quarantine_turn_test import (  # noqa: F401  (_default_policy is an autouse fixture)
     MARK,
     MARKED,
@@ -37,6 +40,7 @@ from services.chat_knowledge_quarantine_turn_test import (  # noqa: F401  (_defa
 from services.chat_knowledge_service import ChatKnowledgeService
 from services.knowledge.rag_firewall import QUARANTINE_MESSAGE
 from services.llm_default_route import ProviderTurnRefused
+from services.memory.compression import ContextCompressionService
 from services.rag_service_visibility_16664_test import harness  # noqa: F401 -- fixture by name
 from testkit.fake_http_client import FakeHttpClient, FakeReply, FakeStreamBody, ollama_chunk
 
@@ -72,10 +76,17 @@ def _no_backup():
     return registry
 
 
-async def _turn(http_client, rag, *, hand_picked=False, iteration=1, **ctx_fields):
-    """The items of one model pass of a turn that asks QUESTION."""
+def _manager(rag, docs=None):
+    """A manager over the real retrieval service; *docs* is its documentation search."""
     manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
     manager.knowledge_service = ChatKnowledgeService(rag, enable_doc_search=False)
+    manager.knowledge_service.doc_searcher = docs
+    return manager
+
+
+async def _turn(http_client, rag, *, docs=None, hand_picked=False, iteration=1, **ctx_fields):
+    """The items of one model pass of a turn that asks QUESTION."""
+    manager = _manager(rag, docs)
     metadata = {"model_override": "primary-model"} if hand_picked else {}
     session = SimpleNamespace(metadata=metadata, conversation_history=[])
     manager.get_or_create_session = AsyncMock(return_value=session)
@@ -129,24 +140,16 @@ async def test_without_a_model_the_turn_shows_the_passages_it_already_found(
 
 
 @pytest.mark.asyncio
-async def test_a_turn_whose_search_found_nothing_says_so_without_searching_again(mock_rag_service):
-    message = _lookup(await _turn(FakeHttpClient(FakeReply(404)), mock_rag_service, rag_citations=[]))
-
-    assert message.content == NOTHING_FOUND_TEXT
-    assert message.metadata["citations"] == []
-    mock_rag_service.advanced_search.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "ctx_fields",
     [
         pytest.param({"context": NOT_SEARCHED}, id="lightweight-turn"),
         pytest.param({"message": "hello redis"}, id="a-greeting-is-not-searched"),
         pytest.param({"initial_prompt": f"{SEARCH_FAILED_NOTE}\n{QUESTION}"}, id="the-turn-s-search-failed"),
+        pytest.param({}, id="nothing-kept"),
     ],
 )
-async def test_a_turn_that_has_no_search_result_searches_once(mock_rag_service, sample_search_results, ctx_fields):
+async def test_a_turn_that_kept_no_passage_searches_once(mock_rag_service, sample_search_results, ctx_fields):
     _finds(mock_rag_service, sample_search_results[0], "Redis listens on its default port.")
 
     message = _lookup(await _turn(FakeHttpClient(FakeReply(404)), mock_rag_service, **ctx_fields))
@@ -157,13 +160,93 @@ async def test_a_turn_that_has_no_search_result_searches_once(mock_rag_service, 
 
 
 @pytest.mark.asyncio
-async def test_the_one_search_that_finds_nothing_says_so(mock_rag_service, sample_search_results):
+async def test_passages_the_prompt_budget_cut_are_still_shown(mock_rag_service, sample_search_results):
+    _finds(mock_rag_service, sample_search_results[0], "Redis listens on its default port.")
+    manager = _manager(mock_rag_service)
+    session = SimpleNamespace(metadata={}, conversation_history=[])
+    over = patch.object(ContextWindowManager, "async_should_compress", AsyncMock(return_value=True))
+    none_fit = patch.object(ContextCompressionService, "compress_kb_results", AsyncMock(return_value=[]))
+
+    with over, none_fit:
+        kept = await manager._retrieve_prompt_knowledge(session, QUESTION, "primary-model", True, False, SYSTEM_SCOPE)
+        items = await _turn(FakeHttpClient(FakeReply(404)), mock_rag_service, rag_citations=kept[1])
+
+    assert kept == ("", [])
+    assert "Redis listens on its default port." in _lookup(items).content
+
+
+@pytest.mark.asyncio
+async def test_a_search_that_finds_nothing_says_so(mock_rag_service, sample_search_results):
     _finds(mock_rag_service, sample_search_results[0])
 
-    message = _lookup(await _turn(FakeHttpClient(FakeReply(404)), mock_rag_service, context=NOT_SEARCHED))
+    message = _lookup(await _turn(FakeHttpClient(FakeReply(404)), mock_rag_service))
 
     assert message.content == NOTHING_FOUND_TEXT
+    assert message.metadata["citations"] == []
     mock_rag_service.advanced_search.assert_awaited_once()
+
+
+# --- a search that failed is never "nothing found" -----------------------------------------------
+
+
+def _broken_docs():
+    """A documentation search that cannot run."""
+    search = MagicMock(side_effect=RuntimeError("index unreadable"))
+    return SimpleNamespace(is_documentation_query=lambda _query: True, search=search)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [SearchFailedError, RuntimeError, asyncio.TimeoutError])
+async def test_a_failed_search_leaves_the_model_s_error(mock_rag_service, failure):
+    mock_rag_service.advanced_search.side_effect = failure("store down")
+
+    items = await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service)
+
+    assert _texts(items) == ["LLM service error: 503"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_documentation_search_with_no_other_passage_leaves_the_model_s_error(
+    mock_rag_service, sample_search_results
+):
+    _finds(mock_rag_service, sample_search_results[0])
+
+    items = await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service, docs=_broken_docs())
+
+    assert _texts(items) == ["LLM service error: 503"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_documentation_search_keeps_the_passages_of_the_other_one(
+    mock_rag_service, sample_search_results
+):
+    _finds(mock_rag_service, sample_search_results[0], "Redis listens on its default port.")
+
+    items = await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service, docs=_broken_docs())
+
+    assert "Redis listens on its default port." in _lookup(items).content
+
+
+@pytest.mark.asyncio
+async def test_a_failed_firewall_inspection_leaves_the_model_s_error(mock_rag_service, sample_search_results):
+    _finds(mock_rag_service, sample_search_results[0], "Redis listens on its default port.")
+
+    with patch("services.knowledge.rag_firewall.inspect_rag_context", AsyncMock(side_effect=RuntimeError("down"))):
+        items = await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service)
+
+    assert _texts(items) == ["LLM service error: 503"]
+
+
+@pytest.mark.asyncio
+async def test_a_normal_turn_tells_the_model_that_the_search_failed(mock_rag_service):
+    mock_rag_service.advanced_search.side_effect = RuntimeError("store down")
+    session = SimpleNamespace(metadata={}, conversation_history=[])
+
+    found = await _manager(mock_rag_service)._retrieve_prompt_knowledge(
+        session, QUESTION, "primary-model", True, False, SYSTEM_SCOPE
+    )
+
+    assert found == (SEARCH_FAILED_NOTE, [])
 
 
 # --- the reader's view and the content firewall --------------------------------------------------
@@ -229,15 +312,6 @@ async def test_the_model_s_error_stays(mock_rag_service, ctx_fields):
 
 
 @pytest.mark.asyncio
-async def test_the_model_s_error_stays_when_the_search_fails_too(mock_rag_service):
-    mock_rag_service.advanced_search.side_effect = SearchFailedError("vector store down")
-
-    items = await _turn(FakeHttpClient(FakeReply(503)), mock_rag_service, context=NOT_SEARCHED)
-
-    assert _texts(items) == ["LLM service error: 503"]
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("ending", [asyncio.CancelledError, ProviderTurnRefused], ids=["stopped", "refused"])
 async def test_a_stopped_or_refused_turn_stays_as_it_is(mock_rag_service, ending):
     with pytest.raises(ending):
@@ -263,22 +337,30 @@ def _user(text):
     return {"sender": "user", "text": text, "messageType": "default"}
 
 
+async def _whole_turn(monkeypatch, history, status, service=None):
+    """One turn through the compiled graph, whose model call answers *status*: what was shown, stored, and kept."""
+    manager = _graph_manager()
+    del manager._persist_workflow_messages  # the real writer, into *history*
+    manager._persist_conversation = AsyncMock()
+    manager.knowledge_service = service
+    kept = KEPT if service else []
+    manager._create_llm_iteration_context = lambda *args, **kwargs: _ctx(used_knowledge=bool(kept), rag_citations=kept)
+    monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: FakeHttpClient(FakeReply(status)))
+    _switched(monkeypatch, None)
+    with _world(_no_backup()):
+        shown = [message async for message in manager.process_message_stream("s", QUESTION)]
+    (entry,) = history.sessions["s"]
+    return shown, entry, manager._persist_conversation.await_args.args[3]
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("http")
 async def test_the_whole_turn_stores_the_lookup_and_no_model_reads_it(monkeypatch, mock_rag_service, history):
     """The compiled graph, from the question to the store."""
-    manager = _graph_manager()
-    del manager._persist_workflow_messages  # the real writer, into *history*
-    manager._persist_conversation = AsyncMock()
-    manager.knowledge_service = ChatKnowledgeService(mock_rag_service, enable_doc_search=False)
-    manager._create_llm_iteration_context = lambda *args, **kwargs: _ctx(used_knowledge=True, rag_citations=KEPT)
-    monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: FakeHttpClient(FakeReply(404)))
-    _switched(monkeypatch, None)
+    service = ChatKnowledgeService(mock_rag_service, enable_doc_search=False)
 
-    with _world(_no_backup()):
-        shown = [message async for message in manager.process_message_stream("s", QUESTION)]
+    shown, entry, said_to_next_turn = await _whole_turn(monkeypatch, history, 404, service)
 
-    (entry,) = history.sessions["s"]
     assert (entry["sender"], entry["messageType"]) == ("assistant", KNOWLEDGE_LOOKUP_TYPE)
     assert entry["text"].startswith(FOUND_TEXT) and KEPT[1]["content"] in entry["text"]
     assert [c["id"] for c in entry["metadata"]["citations"]] == ["fact1", "fact2"]
@@ -287,10 +369,22 @@ async def test_the_whole_turn_stores_the_lookup_and_no_model_reads_it(monkeypatc
     lookups = [message for message in shown if message.type == KNOWLEDGE_LOOKUP_TYPE]
     assert lookups and {message.id for message in lookups} == {entry["id"]}  # one bubble, the stored one
     assert [message for message in shown if message.type == "error"] == []
-    assert manager._persist_conversation.await_args.args[3] == ""  # nothing for the next turn's history
+    assert said_to_next_turn == ""
 
     asked = _user(QUESTION)
     assert project_turn_pairs([asked, entry]) == []
     assert [m["content"] for m in as_llm_messages([asked, entry])] == [QUESTION]
     said = {**entry, "messageType": "response"}  # the type alone keeps it out
     assert len(project_turn_pairs([asked, said])) == 1 and len(as_llm_messages([asked, said])) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("http")
+async def test_an_error_stored_as_the_answer_names_no_model_and_no_source(monkeypatch, history):
+    _, entry, _ = await _whole_turn(monkeypatch, history, 503)
+
+    assert (entry["sender"], entry["messageType"]) == ("assistant", "error")
+    assert entry["text"] == "LLM service error: 503"
+    attach_answer_proof(entry, model="primary-model", rag_citations=KEPT, used_knowledge=True)  # again, with passages
+    assert not entry.get("sources") and "citations" not in entry["metadata"]
+    assert "model" not in entry["metadata"] and "AI Training Data" not in str(entry)

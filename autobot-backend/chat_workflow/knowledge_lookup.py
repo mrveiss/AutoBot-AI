@@ -5,8 +5,10 @@
 """What a chat turn answers when no model does: the knowledge passages that match it (#24536).
 
 No text is generated. The passages are the ones the turn's own retrieval kept, so the read filter, the content
-firewall, the quarantine and the budget have already been applied. One search runs here only when the turn did not
-search, or its search failed.
+firewall and the quarantine have already been applied. A turn that kept none gets one search here, by the same function
+as the same reader. An empty turn does not say why it is empty: it may not have searched, its search may have failed,
+or the prompt budget may have left no passage. So "nothing found" is said only when this search ran and found nothing.
+No model reads a lookup, so this search has no prompt budget.
 
 The message has its own type, ``KNOWLEDGE_LOOKUP_TYPE``, in the stream and in the store, and again as
 ``metadata.message_type``, which the chat page reads. No model reads a stored message of that type as conversation
@@ -18,7 +20,6 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from async_chat_workflow import WorkflowMessage
-from autobot_shared.embedding_model import SEARCH_FAILED_NOTE
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE
@@ -46,25 +47,17 @@ async def lookup_items(manager: Any, ctx: LLMIterationContext) -> List[Any] | No
 
 
 async def _passages(manager: Any, ctx: LLMIterationContext) -> List[Dict[str, Any]] | None:
-    """The turn's passages, ``[]`` when a search found none, None when nothing was searched."""
+    """The turn's passages, ``[]`` when the search here found none, None when there was no working search."""
     kept = [citation for citation in ctx.rag_citations or [] if citation.get("content")]
     if kept:
         return kept
-    service = getattr(manager, "knowledge_service", None)
-    if service is None or not ctx.context.get("use_knowledge", True):
+    if getattr(manager, "knowledge_service", None) is None or not ctx.context.get("use_knowledge", True):
         return None
-    return [] if _turn_found_nothing(service, ctx) else await _search_once(manager, ctx)
-
-
-def _turn_found_nothing(service: Any, ctx: LLMIterationContext) -> bool:
-    """True when this turn did search and its search worked, so that no passage means no match."""
-    if ctx.context.get("lightweight_mode_used") or SEARCH_FAILED_NOTE in (ctx.initial_prompt or ""):
-        return False
-    return service.detect_query_intent(ctx.message or "").should_use_knowledge
+    return await _search_once(manager, ctx)
 
 
 async def _search_once(manager: Any, ctx: LLMIterationContext) -> List[Dict[str, Any]] | None:
-    """The turn's retrieval call, as the same reader, without the step that skips a search; None when it fails."""
+    """The turn's retrieval call, as the same reader, never skipped and without a budget; None when it fails."""
     try:
         session = await manager.get_or_create_session(ctx.session_id)
         _, citations, _, _ = await manager.knowledge_service.conversation_aware_retrieve(
@@ -72,8 +65,6 @@ async def _search_once(manager: Any, ctx: LLMIterationContext) -> List[Dict[str,
             conversation_history=session.conversation_history or [],
             force_retrieval=True,
             principal=turn_kb_principal(ctx.context),
-            budget=True,
-            model_name=ctx.selected_model,
         )
     except Exception as exc:  # noqa: BLE001 - the model's own error is shown instead
         logger.warning("Knowledge lookup without a model failed: %s", describe_failure(exc))

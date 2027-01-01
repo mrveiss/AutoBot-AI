@@ -69,7 +69,7 @@ async def test_a_tool_iteration_whose_provider_reported_no_counts_stores_no_usag
     assert items[-1][0] is None  # nothing is invented
 
 
-async def test_an_error_turn_is_stored_with_the_model_the_turn_ran_with():
+async def test_a_reply_of_an_error_turn_is_stored_with_the_model_the_turn_ran_with():
     chat_mgr = _chat_mgr()
     manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
     state = {
@@ -86,8 +86,9 @@ async def test_an_error_turn_is_stored_with_the_model_the_turn_ran_with():
         await graph._persist_error_turn(manager, state)
 
     stored = chat_mgr.add_messages_batch.await_args.args[1]
-    models = [e["metadata"]["model"] for e in stored if e["sender"] == "assistant"]
-    assert models and set(models) == {"model-a"}
+    reply, error = stored
+    assert reply["metadata"]["model"] == "model-a"
+    assert error["messageType"] == "error" and "model" not in error["metadata"]  # #24536: no model wrote it
 
 
 def _handler(result: dict) -> ToolHandlerMixin:

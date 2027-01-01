@@ -23,8 +23,8 @@ and both were stored. So every complete call is removed from an iteration's pros
 only), a thought left unclosed before its call ends at the call, and a call-only iteration stores no prose entry.
 
 Every assistant entry carries the model that produced it (#21881): the model of the
-streamed chunk of its own iteration, else the turn's selected model, else ``unknown``. A knowledge lookup carries
-none (#24536).
+streamed chunk of its own iteration, else the turn's selected model, else ``unknown``. An error and a
+knowledge lookup carry none (#24536).
 
 The surviving reply of an iteration also carries the iteration's token ``usage`` when the provider reported it
 (#21880): on the prose entry, or, when the prose was dropped as a repeat of ``respond``, on the ``respond`` bubble.
@@ -40,6 +40,7 @@ from autobot_shared.text_tokens import word_token_list
 from chat_history.message_schema import KNOWLEDGE_LOOKUP_TYPE
 from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks
 from chat_workflow.tool_call_args import clean_reply_text, drop_marks, mark_tool_calls
+from type_defs.common import MessageTypes
 
 UNKNOWN_MODEL = "unknown"
 RESPOND_TOOL_TYPE = "respond_tool"
@@ -83,6 +84,8 @@ def later_respond_entries(workflow_messages: Iterable[Any], iteration: int) -> L
 
 
 _REASONING_TYPES = frozenset({"thought", "planning"})
+#: Every error message of a turn has the type ``error``, whatever its metadata holds.
+_WITHOUT_MODEL_TYPES = frozenset({MessageTypes.ERROR.value, KNOWLEDGE_LOOKUP_TYPE})
 
 
 def _assistant_entries(batch: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -114,14 +117,14 @@ def model_or_unknown(model: Any) -> str:
     return model.strip() if isinstance(model, str) and model.strip() else UNKNOWN_MODEL
 
 
-def is_knowledge_lookup(entry: Dict[str, Any]) -> bool:
-    """True for passages shown because no model answered (#24536): no model wrote them, and they carry their sources."""
-    return entry.get("messageType") == KNOWLEDGE_LOOKUP_TYPE
+def is_without_model(entry: Dict[str, Any]) -> bool:
+    """True for a stored entry no model wrote (#24536), by its ``messageType``: an error, or a knowledge lookup."""
+    return entry.get("messageType") in _WITHOUT_MODEL_TYPES
 
 
 def stamp_model(entry: Dict[str, Any], model: Any) -> None:
     """Give an assistant *entry* its model unless it already carries one (never replaces, never writes "")."""
-    if entry.get("sender") != "assistant" or is_knowledge_lookup(entry):
+    if entry.get("sender") != "assistant" or is_without_model(entry):
         return
     metadata = entry.get("metadata")
     if not isinstance(metadata, dict):

@@ -182,6 +182,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         categories: List[str] | None = None,
         *,
         principal: KbPrincipal,
+        raise_on_error: bool = False,
     ) -> Tuple[str, List[Dict]]:
         """
         Retrieve relevant knowledge facts for a chat query.
@@ -190,6 +191,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         returned are only those it may read. None raises instead of degrading to an unscoped read.
 
         Issue #556: Added categories parameter for category-based filtering.
+        #24536: with ``raise_on_error`` every failure is a ``SearchFailedError``, never an empty result.
 
         Args:
             query: User's chat message/query
@@ -202,13 +204,6 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
             Tuple of (formatted_context_string, citation_list)
             - formatted_context_string: Knowledge context for LLM prompt
             - citation_list: List of citation dicts with metadata
-
-        Example:
-            context, citations = await service.retrieve_relevant_knowledge(
-                "How do I configure Redis?",
-                top_k=5,
-                categories=["system_knowledge"]
-            )
         """
         start_time = time.time()
         principal = require_kb_principal(principal)  # outside the try: a missing principal must not read as "no facts"
@@ -221,6 +216,8 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
             raise  # #22373: the turn says the search failed, never "nothing found"
         except Exception as e:  # graceful degradation - don't break chat flow
             logger.error("Knowledge retrieval failed for query '%s...': %s", query[:50], e)
+            if raise_on_error:
+                raise SearchFailedError("knowledge search failed") from e
             return "", []
 
     def _filter_by_score(self, results: List[RankedResult], threshold: float) -> List[RankedResult]:
@@ -613,7 +610,7 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         partial = PartialSearch()
         context_string, citations = await partial.leg(
             self.retrieve_relevant_knowledge(
-                search_query, top_k, score_threshold, effective_categories, principal=principal
+                search_query, top_k, score_threshold, effective_categories, principal=principal, raise_on_error=True
             ),
             ("", []),
         )
@@ -621,8 +618,9 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         # Issue #1261, #10658: Search indexed documentation (autobot_docs) and
         # label each chunk as [Source N] continuing from KB source numbering so
         # citation indices are contiguous and the frontend can resolve them.
-        doc_results = await self._retrieve_raw_doc_results(query, principal=principal)
-        doc_results = partial.settle(doc_results)  # #22373: nothing from either leg is a failed search
+        doc_results = await partial.leg(self._retrieve_raw_doc_results(query, principal=principal))
+        if not citations:
+            doc_results = partial.settle(doc_results)  # #22373: a failed leg and nothing found is a failed search
         if doc_results:
             doc_block = self._label_doc_sources(doc_results, citations)
             context_string = doc_block + "\n\n" + context_string if context_string else doc_block

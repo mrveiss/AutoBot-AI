@@ -16,6 +16,7 @@ a behaviour change.
 import time
 from typing import Any, Dict, List, Tuple
 
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
 from knowledge.search_filters import KbPrincipal, filter_for_principal, require_kb_principal
@@ -88,6 +89,8 @@ class DocumentationRetrievalMixin:
         Issue #18944: only the chunks *principal* may read, through ``filter_for_principal``. Doc chunks
         carry the platform-docs grant, so any signed-in user keeps them. Needs ``self.rag_service``.
 
+        A search that cannot run raises ``SearchFailedError``; ``[]`` only means no matches.
+
         Used by ``conversation_aware_retrieve`` to build [Source N] labels that
         continue from the KB citation count, keeping citation indices contiguous.
         """
@@ -102,6 +105,8 @@ class DocumentationRetrievalMixin:
                 n_results=n_results,
                 score_threshold=score_threshold,
             )
+            if not results:
+                return []
             results = await filter_for_principal(results, principal, self.rag_service._ownership_manager())
             if results:
                 logger.info(
@@ -112,7 +117,7 @@ class DocumentationRetrievalMixin:
             return results
         except Exception as e:
             logger.warning("[Doc Search] Raw retrieval failed: %s", e)
-            return []
+            raise SearchFailedError("documentation search failed") from e  # #24536: a failed leg, not "no matches"
 
     @staticmethod
     def _label_doc_sources(doc_results: List[Dict[str, Any]], citations: List[Dict]) -> str:
