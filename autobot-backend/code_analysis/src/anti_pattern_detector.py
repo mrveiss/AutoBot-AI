@@ -2365,7 +2365,7 @@ class AntiPatternDetector:
         """
         import asyncio
 
-        counts = {"parsed": False, "class_count": 0, "function_count": 0}
+        counts = {"parsed": False, "completed": False, "class_count": 0, "function_count": 0}
 
         async def _inner() -> List[AntiPatternInstance]:
             clear_ast_cache()
@@ -2385,6 +2385,7 @@ class AntiPatternDetector:
             patterns.extend(await detector._detect_long_methods())
             patterns.extend(await detector._detect_long_parameter_lists())
             patterns.extend(await detector._detect_lazy_classes())
+            counts["completed"] = True
             return patterns
 
         try:

@@ -792,18 +792,19 @@ async def quick_scan_file(
         detector = AntiPatternDetector()
         results = await asyncio.to_thread(detector.analyze_file, file_path)
 
+        done = results["completed"]
         return JSONResponse(
             status_code=200,
             content={
-                "status": "success" if results["parsed"] else "parse_error",
+                "status": "success" if done else ("analysis_error" if results["parsed"] else "parse_error"),
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
                 "file_path": request.file_path,
                 "patterns": results["anti_patterns"],
                 "statistics": {
                     "class_count": results["class_count"],
                     "function_count": results["function_count"],
-                    # no count for a file that did not parse: unknown is not "no issues"
-                    "issues_found": len(results["anti_patterns"]) if results["parsed"] else None,
+                    # no count for a file that was not analysed to the end: unknown is not "no issues"
+                    "issues_found": len(results["anti_patterns"]) if done else None,
                     "parsed": results["parsed"],
                 },
             },

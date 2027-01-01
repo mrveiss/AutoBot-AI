@@ -37,8 +37,14 @@ from api.schemas_common import DataResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_http import require_contained_path, require_outside_checkouts
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS
+from autobot_shared.secret_file_names import is_secret_file_name
+from autobot_shared.security.path_http import (
+    PATH_REFUSED_DETAIL,
+    PATH_REFUSED_STATUS,
+    require_contained_path,
+    require_outside_checkouts,
+)
+from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, canonicalize_path, opens_as_named
 from autobot_shared.time_utils import utc_timestamp
 from code_intelligence.merge_conflict_resolver import (
     ConflictBlock,
@@ -160,6 +166,13 @@ def _assert_safe_path(user_path: str) -> Path:
     return require_outside_checkouts(safe)  # #12358: a source checkout belongs to its own source
 
 
+def _require_usable_conflict_file(user_path: str, safe: Path) -> None:
+    """Refuse a secret file, and a name that would not be read back as it is written (#12358)."""
+    names = (safe.name, Path(canonicalize_path(user_path)).name)
+    if any(map(is_secret_file_name, names)) or not opens_as_named(safe):
+        raise HTTPException(status_code=PATH_REFUSED_STATUS, detail=PATH_REFUSED_DETAIL)
+
+
 async def _validate_conflict_file(file_path: str) -> Path:
     """Validate *file_path* is safe, exists, and is a supported source file.
 
@@ -278,6 +291,7 @@ async def resolve_conflicts(
     Issue #2848: Path traversal prevention
     """
     safe_path = _assert_safe_path(request.file_path)
+    _require_usable_conflict_file(request.file_path, safe_path)
     file_exists = await asyncio.to_thread(safe_path.exists)
     if not file_exists:
         raise HTTPException(
@@ -402,6 +416,7 @@ async def apply_resolution(
     Issue #2848: Path traversal prevention
     """
     safe_path = _assert_safe_path(request.file_path)
+    _require_usable_conflict_file(request.file_path, safe_path)
     file_exists = await asyncio.to_thread(safe_path.exists)
     if not file_exists:
         raise HTTPException(

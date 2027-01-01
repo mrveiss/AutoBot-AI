@@ -129,6 +129,16 @@ def test_quick_scan_reports_what_the_detector_found(tree, scan_client):
     assert body["statistics"] == {"class_count": 1, "function_count": 1, "issues_found": found, "parsed": True}
 
 
+def test_quick_scan_does_not_report_success_when_a_detector_fails(tree, scan_client, monkeypatch):
+    failing = AsyncMock(side_effect=RuntimeError("detector failed"))
+    monkeypatch.setattr(AntiPatternDetector, "_detect_long_methods", failing)
+
+    body = scan_client.post("/scan-file", json={"file_path": str(tree.allowed)}).json()
+
+    assert body["status"] == "analysis_error"
+    assert (body["statistics"]["issues_found"], body["statistics"]["parsed"]) == (None, True)
+
+
 def test_quick_scan_says_when_a_file_could_not_be_parsed(tree, scan_client):
     target = tree.project / "src" / "broken.py"
     target.write_text("def f(:\n", encoding="utf-8")

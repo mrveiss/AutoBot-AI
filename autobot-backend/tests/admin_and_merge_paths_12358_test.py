@@ -140,3 +140,26 @@ def test_admin_list_route_names_no_checkout(tree, files_client):
     assert listing.status_code == 200
     assert listing.json()["files"] == []
     assert files_client.get("/files", params={"path": str(tree.checkout)}).status_code == 400
+
+
+def test_apply_leaves_a_secret_file_unchanged_and_copies_nothing(tree, client):
+    secret = tree.project / "src" / ".env"
+    secret.write_text(CONFLICT, encoding="utf-8")
+    before = sorted(tree.project.joinpath("src").iterdir())
+    body = {"file_path": str(secret), "resolved_content": RESOLVED, "create_backup": True}
+
+    response = client.post("/apply", json=body)
+
+    assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)
+    assert secret.read_text(encoding="utf-8") == CONFLICT
+    assert sorted(tree.project.joinpath("src").iterdir()) == before
+
+
+def test_resolve_returns_nothing_of_a_secret_file(tree, client):
+    secret = tree.project / "src" / ".env"
+    secret.write_text(CONFLICT, encoding="utf-8")
+
+    response = client.post("/resolve", json={"file_path": str(secret)})
+
+    assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)
+    assert "x = 1" not in response.text and "x = 2" not in response.text

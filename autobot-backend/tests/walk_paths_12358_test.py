@@ -14,6 +14,7 @@ from agents import npu_code_search_agent
 from agents.development_speedup_agent import DevelopmentSpeedupAgent
 from api import analytics_architecture, dev_speedup_analysis, development_speedup
 from api.analytics_architecture import ArchitectureAnalyzer
+from api.codebase_analytics.endpoints import environment, ownership
 from autobot_shared.security.path_http import PATH_REFUSED_DETAIL
 from tests._checkout_tree import build_checkout_tree
 
@@ -130,7 +131,47 @@ async def test_indexing_a_source_from_its_own_root_finds_its_files(tree, indexer
 async def test_the_index_directory_action_refuses_a_checkout(tree, indexer):
     indexer.index_codebase = AsyncMock()
 
-    for directory in (tree.checkout, tree.outside.parent):
+    encoded = str(tree.checkout).replace("code-sources", "code%2Dsources")
+    for directory in (tree.checkout, tree.outside.parent, encoded):
         with pytest.raises(ValueError):
             await indexer.handle_index_directory(MagicMock(payload={"directory": str(directory)}))
     indexer.index_codebase.assert_not_awaited()
+
+
+def _write_sources(files, link, target):
+    for file in files:
+        file.write_text("def f():\n    return 1\n", encoding="utf-8")
+    link.symlink_to(target)
+
+
+@pytest.mark.asyncio
+async def test_indexing_takes_only_names_that_are_opened_as_found(tree, indexer):
+    """``%`` and non-ASCII letters are ordinary; a name that reads back as another path is left out."""
+    source = tree.project / "src"
+    kept = [source / "100%.py", source / "mērs.py"]
+    other = ["..", "data", "code-sources", "other", "private.py"]
+    left_out = [source / "%2F".join(other), source / "\uff0f".join(other), source / "x%2Ey.py"]
+    _write_sources([*kept, *left_out], source / "alias.py", source / "x%2Ey.py")
+
+    await indexer._index_tree(str(tree.project), [], None)
+
+    assert _indexed(indexer) == sorted(str(file) for file in [tree.allowed, *kept])
+
+
+@pytest.mark.asyncio
+async def test_the_index_directory_action_hands_on_the_resolved_directory(tree, indexer):
+    indexer.index_codebase = AsyncMock()
+
+    await indexer.handle_index_directory(MagicMock(payload={"directory": f"{tree.project}/src/../src"}))
+
+    assert indexer.index_codebase.await_args.args[0] == str(tree.project / "src")
+
+
+@pytest.mark.parametrize("validate", [environment._validate_env_path_security, ownership._validate_path_security])
+def test_source_analysis_checks_the_path_it_opens(tree, validate):
+    inside = tree.checkout / "a" / "b"
+    inside.mkdir(parents=True)
+    (tree.checkout / "a%2Fb").symlink_to(tree.outside.parent)
+
+    assert validate(str(inside), str(tree.checkout)) is None
+    assert validate(str(tree.checkout / "a%2Fb"), str(tree.checkout)).status_code == 400

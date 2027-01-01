@@ -189,10 +189,22 @@ def stays_in_root(path: str | Path, root: str | Path) -> bool:
     return inside and not enters_code_sources(path, root)
 
 
-def validate_source_path(user_path: str, root: str | Path) -> Path:
-    """:func:`validate_path` under one source's *root*, without the checkouts of other sources (#12358)."""
+def opens_as_named(path: str | Path) -> bool:
+    """True when *path*, and what it links to, keep their spelling when :func:`validate_path` reads them (#12358).
+
+    For a name found on disk that is later opened through :func:`validate_path`: the name is compared in the
+    form it is opened in.
+    """
+    return all(canonicalize_path(name) == name for name in (str(path), os.path.realpath(path)))
+
+
+def validate_source_path(user_path: str, root: str | Path, *, opened_as_sent: bool = False) -> Path:
+    """:func:`validate_path` under one source's *root*, without the checkouts of other sources (#12358).
+
+    With *opened_as_sent* the caller goes on to open *user_path* itself, so that spelling must stay in *root* too.
+    """
     resolved = validate_path(user_path, allowed_roots=[str(root)])
-    if enters_code_sources(resolved, root):
+    if enters_code_sources(resolved, root) or (opened_as_sent and not stays_in_root(user_path, root)):
         raise ValueError("Path is outside allowed directories")
     return resolved
 

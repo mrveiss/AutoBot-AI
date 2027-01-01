@@ -24,7 +24,13 @@ from api.source_scope import require_source_id, source_scoped_prefix
 from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, stays_in_root, validate_path
+from autobot_shared.security.path_validator import (
+    PROJECT_ALLOWED_ROOTS,
+    opens_as_named,
+    stays_in_root,
+    validate_path,
+    validate_project_path,
+)
 from autobot_shared.singleton_factory import lazy_singleton
 from code_embedding_generator import get_code_embedding_generator
 from constants.ttl_constants import TTL_1_HOUR, TTL_24_HOURS
@@ -277,11 +283,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
     async def handle_index_directory(self, request: AgentRequest) -> Dict[str, Any]:
         """Handle directory indexing action"""
-        directory = request.payload["directory"]
-        if not stays_in_root(directory, PROJECT_ALLOWED_ROOTS[0]):  # a source indexes its own checkout elsewhere
-            raise ValueError("Directory is outside the project or in a source checkout")
+        directory = str(validate_project_path(request.payload["directory"]))
         force_reindex = request.payload.get("force_reindex", False)
-
         stats = await self.index_codebase(directory, force_reindex, source_id=request.payload.get("source_id"))
         return {"indexing_stats": stats}
 
@@ -319,9 +322,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
     def _is_ignored_dir(self, dirname: str) -> bool:
         """Check if directory should be ignored (Issue #334 - extracted helper)."""
-        if dirname.startswith("."):
-            return True
-        return dirname in _IGNORED_DIRS  # Issue #380: use module constant
+        return dirname.startswith(".") or dirname in _IGNORED_DIRS  # Issue #380: use module constant
 
     def _is_supported_file(self, filename: str) -> bool:
         """Check if file has supported extension (Issue #334 - extracted helper)."""
@@ -334,19 +335,19 @@ class NPUCodeSearchAgent(StandardizedAgent):
         indexed = 0
         skipped = 0
         for file in files:
-            if not (self._is_supported_file(file) and stays_in_root(os.path.join(root, file), root_path)):
+            path = os.path.join(root, file)
+            if not (self._is_supported_file(file) and opens_as_named(path) and stays_in_root(path, root_path)):
                 skipped += 1
                 continue
-            file_path = os.path.join(root, file)
-            relative_path = os.path.relpath(file_path, root_path)
+            relative_path = os.path.relpath(path, root_path)
             try:
-                await self._index_file(file_path, relative_path, root_path, source_id)
+                await self._index_file(path, relative_path, root_path, source_id)
                 indexed += 1
                 if indexed % 100 == 0:
                     self.logger.info("Indexed %s files...", indexed)
             except Exception as e:
                 errors.append(f"{relative_path}: {str(e)}")
-                self.logger.error("Failed to index %s: %s", file_path, e)
+                self.logger.error("Failed to index %s: %s", path, e)
         return indexed, skipped
 
     def _scope(self, source_id: str | None) -> str:
@@ -411,6 +412,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
         errors: list = []
 
         try:
+            if not opens_as_named(root_path):
+                raise ValueError("Path is outside allowed directories")
             root_path = str(validate_path(root_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
             self.logger.info("Starting codebase indexing: %s", root_path)
             index_key = self._get_index_key(root_path, source_id)
