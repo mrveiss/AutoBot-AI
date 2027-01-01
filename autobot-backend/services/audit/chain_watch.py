@@ -230,11 +230,11 @@ async def publish_head() -> int:
 
 
 async def last_result() -> dict[str, Any] | None:
-    """The last recorded result of any process, else this process's own last run."""
+    """The last recorded result of any process, else this process's own last run, marked as such."""
     stored = await chain_head.stored_result()
     if stored is not None:
         return stored
-    return integrity.report_summary(_last_report) if _last_report else None
+    return {**integrity.report_summary(_last_report), "this_process_only": True} if _last_report else None
 
 
 async def refresh_metrics() -> None:

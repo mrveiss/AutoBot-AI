@@ -8803,7 +8803,10 @@
       "time": "Time",
       "user": "User",
       "event": "Event",
-      "outcome": "Outcome"
+      "outcome": "Outcome",
+      "chainEntry": "Audit chain entry {seq}",
+      "clearChainEntry": "Show all events again",
+      "chainEntryMissing": "No entry with this number is stored."
     },
     "commandHistory": {
       "caption": "Command execution history, newest first",
@@ -8819,6 +8822,63 @@
       "user": "User",
       "action": "Action",
       "outcome": "Outcome"
+    },
+    "chain": {
+      "title": "Audit chain",
+      "subtitle": "Entries added since the chain began are sealed in order, so most changes and removals show.",
+      "states": {
+        "loading": "Loading",
+        "unknown": "Unknown",
+        "running": "Checking",
+        "noResult": "No result",
+        "empty": "No entries yet",
+        "failed": "Failed",
+        "shorter": "Entries missing",
+        "endUnchecked": "End not checked",
+        "newVerified": "New entries verified",
+        "verified": "Verified"
+      },
+      "verifyNow": "Verify now",
+      "retry": "Try again",
+      "loading": "Loading the state of the audit chain",
+      "unreachable": "The state of the audit chain could not be read. That does not say whether the chain is intact.",
+      "unreachableOld": "The state of the audit chain could not be read. What is shown below was read earlier.",
+      "noResultHint": "No check result is available.",
+      "emptyHint": "No entry has been added to the chain yet, so there is nothing to check.",
+      "newVerifiedHint": "This check read only the entries added since the one before it. \"Verify now\" checks the whole chain.",
+      "shorterHint": "The newest entry has a lower number than at the last check, so entries were removed since then. Use \"Verify now\" to check the chain.",
+      "notSharedHint": "No shared check result is available. This is the last check of one server process, and another may have found a fault since.",
+      "tailRebuilt": "The entries match, but the record of the newest one had to be made again. Entries removed from the end before that would not be noticed.",
+      "tailUnknown": "The entries match, but the end of the chain could not be compared. Entries removed from the end would not be noticed.",
+      "failedHint": "The check found {count} fault. Nothing is blocked. | The check found {count} faults. Nothing is blocked.",
+      "atEntry": "at entry {seq}",
+      "showEntry": "Show in event logs",
+      "findingsShown": "{shown} of {total} faults are listed.",
+      "findings": {
+        "modified": "Entry changed",
+        "removed": "Entry missing",
+        "reordered": "Entry out of order",
+        "forged": "Entry not sealed with the right key",
+        "unchained": "Entry added outside the chain",
+        "preChainMissing": "Entries from before the chain missing",
+        "startMissing": "Start of the chain missing",
+        "truncated": "Entries cut from the end",
+        "replaced": "Entries at the end replaced",
+        "headInvalid": "Record of the newest entry not sealed with the right key",
+        "other": "Unknown fault ({kind})"
+      },
+      "checkedAt": "Last check",
+      "headSeq": "Newest entry",
+      "rowsChecked": "Entries read",
+      "fromSeq": "Checked from entry",
+      "preChain": "Entries from before the chain",
+      "rebuiltAt": "Record of the newest entry made again",
+      "errors": {
+        "forbidden": "You are not allowed to run this check.",
+        "alreadyRunning": "A check is already running. Try again in a moment.",
+        "cannotRun": "The server could not run the check.",
+        "noAnswer": "The check gave no answer. It may still be running on the server."
+      }
     }
   },
   "slm": {

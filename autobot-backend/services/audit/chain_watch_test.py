@@ -243,6 +243,7 @@ async def test_publishing_reports_a_cut_tail_once_and_verifies_nothing_itself(ta
     events.assert_awaited_once()
     assert table.verified_from == [None], "a full run must not sit in the job that runs every minute"
     result = await chain_watch.last_result()
+    assert "this_process_only" not in result, "a shared result is not marked"
     assert result["ok"] is False and result["tail_check"] == integrity.TAIL_BROKEN
     assert (await chain_head.read_published()).checkpoint is None, "the next scheduled run is a full one"
     await chain_watch.publish_head()
@@ -496,6 +497,7 @@ async def test_without_redis_the_last_result_is_this_process_s_last_run_over_the
     assert (await chain_watch.verify_now(4)).ok
     result = await chain_watch.last_result()
     assert (result["from_seq"], result["head_seq"]) == (1, 5), "the run over a part must not replace it"
+    assert result["this_process_only"], "another process may have found a fault since"
 
 
 @pytest.mark.asyncio

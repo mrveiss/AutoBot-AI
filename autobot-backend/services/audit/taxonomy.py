@@ -277,7 +277,8 @@ class AuditFilter:
 
     ``actions`` matches any of a set (the knowledge permission-change view);
     ``metadata`` matches by key equality (``organization_id``, ``vm_name``). ``actor_ids`` matches any of a set: a
-    user's id together with the username older rows stored (#22338).
+    user's id together with the username older rows stored (#22338). ``chain_seq`` is the number of one entry of
+    the hash chain. Only the table has it, so :meth:`matches` answers no for every event dict when it is set.
     """
 
     category: AuditCategory | None = None
@@ -292,9 +293,10 @@ class AuditFilter:
     metadata: tuple[tuple[str, str], ...] = ()
     from_ts: float | None = None
     to_ts: float | None = None
+    chain_seq: int | None = None
 
     def _column_values(self) -> Dict[str, Any]:
-        cols = ("actor_id", "session_id", "outcome", "resource_type", "resource_id")
+        cols = ("actor_id", "session_id", "outcome", "resource_type", "resource_id", "chain_seq")
         return {c: getattr(self, c) for c in cols if getattr(self, c) is not None}
 
     def action_set(self) -> frozenset[str] | None:

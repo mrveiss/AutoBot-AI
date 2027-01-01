@@ -59,6 +59,9 @@ modified row, a removed row (gap), a reordered row, a row whose MAC does not ver
 without a chain entry (the count of unchained rows differs from the genesis), and a stored `chain_seq` below 1. A failed verification is a
 report; it never locks an operation out.
 
+The admin audit screen shows this result on its dashboard and runs the check with "Verify now". A finding links to the
+entry it names: `GET /api/admin/event-logs?chain_seq=N` returns that one row whatever its category (#22006).
+
 ### Schedule and published head (#22005)
 
 Deleting the last rows leaves a chain that still verifies, so the head is also published outside the table.
@@ -180,9 +183,9 @@ Limits:
   (`AUTOBOT_AUDIT_CHAIN_LOCK_TIMEOUT_MS`, 5 s). Keep a transaction that writes an audit row short: a slow one
   stalls every other audit insert in that database, and a waiter past the bound fails its audit write.
 * The "last result" of `GET /api/audit/integrity` is shared through Redis; without Redis each process answers with
-  its own last run, which can be older than a failure another process found: `checked_at` says when it ran. A clean
-  run over only part of the chain (`from_seq`) is returned but is never the last result, and a `from_seq` past the
-  end is refused with 422.
+  its own last run, which can be older than a failure another process found: `checked_at` says when it ran, and
+  `this_process_only` marks it. A clean run over only part of the chain (`from_seq`) is returned but
+  is never the last result, and a `from_seq` past the end is refused with 422.
   `POST /api/audit/integrity/verify` runs one verification at a time per process and answers 409 to a second.
 * A genesis anchor missing while chained rows exist, and a stored hash or MAC that is not 64 lowercase hex
   characters, are reported as findings (`genesis_missing`, `modified_row`), never raised.

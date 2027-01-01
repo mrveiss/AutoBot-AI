@@ -1,7 +1,18 @@
 <template>
   <section class="flex flex-col gap-3" data-testid="audit-event-logs">
     <div class="flex items-end gap-3">
+      <BaseBadge
+        v-if="chainSeq !== null"
+        variant="info"
+        removable
+        :remove-label="$t('audit.eventLogs.clearChainEntry')"
+        data-testid="chain-entry-filter"
+        @remove="chainSeq = null"
+      >
+        {{ $t('audit.eventLogs.chainEntry', { seq: chainSeq }) }}
+      </BaseBadge>
       <BaseInput
+        v-if="chainSeq === null"
         v-model="userId"
         :label="$t('audit.eventLogs.userFilter')"
         :placeholder="$t('audit.eventLogs.userPlaceholder')"
@@ -9,6 +20,7 @@
         @keyup.enter="applyFilters"
       />
       <BaseSelectMenu
+        v-if="chainSeq === null"
         v-model="eventType"
         :options="typeOptions"
         :label="$t('audit.eventLogs.typeFilter')"
@@ -34,7 +46,7 @@
       :loading="loading"
       :loading-label="$t('audit.eventLogs.loading')"
       :empty-title="$t('audit.eventLogs.empty')"
-      :empty-description="$t('audit.eventLogs.emptyHint')"
+      :empty-description="chainSeq === null ? $t('audit.eventLogs.emptyHint') : $t('audit.eventLogs.chainEntryMissing')"
     />
 
     <BasePagination
@@ -54,7 +66,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseButton, BaseInput, BasePagination, BaseSelectMenu, BaseTable } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseInput, BasePagination, BaseSelectMenu, BaseTable } from '@autobot/ui'
 import { useAuditApi, type ComplianceEvent, type EventLogQuery } from '@/composables/useAuditApi'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { formatDateTime } from '@/utils/formatHelpers'
@@ -66,6 +78,8 @@ const ALL_TYPES = '__all__'
 
 // The header Auto-refresh bumps this while the tab is open; the panel reloads its applied view (#22214).
 const props = defineProps<{ refreshTick?: number }>()
+/** Only the entry with this number in the audit chain, whatever the other filters say (#22006); null for those filters. */
+const chainSeq = defineModel<number | null>('chainSeq', { default: null })
 
 const { t } = useI18n()
 const logger = createLogger('AuditEventLogsPanel')
@@ -102,9 +116,12 @@ async function load() {
   const token = latest.begin()
   loading.value = true
   failed.value = false
+  const filters: EventLogQuery =
+    chainSeq.value !== null
+      ? { chain_seq: chainSeq.value }
+      : { user_id: appliedUserId.value || undefined, event_type: appliedEventType.value || undefined }
   const query: EventLogQuery = {
-    user_id: appliedUserId.value || undefined,
-    event_type: appliedEventType.value || undefined,
+    ...filters,
     limit: PAGE_SIZE + 1, // one extra row says whether a next page exists (backend caps limit at 1000)
     offset: (page.value - 1) * PAGE_SIZE,
   }
@@ -134,5 +151,6 @@ function applyFilters() {
 }
 
 watch(() => props.refreshTick, load)
+watch(chainSeq, () => goToPage(1))
 onMounted(load)
 </script>

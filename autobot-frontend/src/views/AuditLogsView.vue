@@ -48,6 +48,7 @@
 
       <!-- Dashboard Tab -->
       <div v-if="activeTab === 'dashboard'" :id="`audit-panel-dashboard`" role="tabpanel" :aria-labelledby="`audit-tab-dashboard`" class="tab-content">
+        <AuditChainPanel v-if="userStore.isAdmin" class="mb-4" :refresh-tick="refreshTick" @show-entry="showChainEntry" />
         <AuditStatistics
           :statistics="resolvedStatistics"
           :vm-info="vmInfo"
@@ -114,7 +115,7 @@
       </div>
 
       <div v-if="userStore.isAdmin && activeTab === 'eventLogs'" :id="`audit-panel-eventLogs`" role="tabpanel" :aria-labelledby="`audit-tab-eventLogs`" class="tab-content">
-        <AuditEventLogsPanel :refresh-tick="refreshTick" />
+        <AuditEventLogsPanel v-model:chain-seq="chainSeq" :refresh-tick="refreshTick" />
       </div>
 
       <div v-if="userStore.isAdmin && activeTab === 'commandHistory'" :id="`audit-panel-commandHistory`" role="tabpanel" :aria-labelledby="`audit-tab-commandHistory`" class="tab-content">
@@ -196,6 +197,7 @@ import { BaseModal, BaseButton, BaseTabs } from '@autobot/ui'
 import AuditFilters from '@/components/audit/AuditFilters.vue'
 import AuditLogTable from '@/components/audit/AuditLogTable.vue'
 import AuditTimeline from '@/components/audit/AuditTimeline.vue'
+import AuditChainPanel from '@/components/audit/AuditChainPanel.vue'
 import AuditEventLogsPanel from '@/components/audit/AuditEventLogsPanel.vue'
 import AuditCommandHistoryPanel from '@/components/audit/AuditCommandHistoryPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
@@ -263,6 +265,13 @@ const tabItems = computed(() => {
 function selectTab(value: string) {
   if (value === 'failures') loadFailuresTab()
   else activeTab.value = value as AuditTab
+}
+
+// The audit chain entry the event log is narrowed to (#22006).
+const chainSeq = ref<number | null>(null)
+function showChainEntry(seq: number) {
+  chainSeq.value = seq
+  activeTab.value = 'eventLogs'
 }
 
 const showTimeline = ref(false)

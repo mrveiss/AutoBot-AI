@@ -37,7 +37,8 @@ import {
   resolveAuditStatistics,
 } from '@/types/audit'
 import { getApiBase } from '@/config/ssot-config'
-import type { operations } from '@/types/generated/api'
+import appConfig from '@/config/AppConfig.js'
+import type { components, operations } from '@/types/generated/api'
 
 /** Query of `GET /admin/event-logs` and `GET /security/command-history` (source of truth: generated api.ts). */
 export type EventLogQuery = NonNullable<operations['list_event_logs_api_admin_event_logs_get']['parameters']['query']>
@@ -72,6 +73,11 @@ export interface CommandHistoryEntry {
   outcome: string
   details: Record<string, unknown>
 }
+
+/** The state of the audit log's hash chain, one verification of it, and one fault it found (#22006). */
+export type AuditChainStatus = components['schemas']['AuditIntegrityStatus']
+export type AuditChainReport = components['schemas']['AuditIntegrityReport']
+export type AuditChainFinding = components['schemas']['AuditIntegrityFinding']
 
 const logger = createLogger('useAuditApi')
 
@@ -120,6 +126,21 @@ export function useAuditApi() {
         logger.error('Failed to load command history', error)
         return null
       }
+    },
+
+    /** The last verification of the audit chain and its newest entry; admin only. `null` when the call fails. */
+    async getChainStatus(): Promise<AuditChainStatus | null> {
+      try {
+        return await api.call('get', '/api/audit/integrity')
+      } catch (error: unknown) {
+        logger.error('Failed to load the audit chain status', error)
+        return null
+      }
+    },
+
+    /** Verify the whole audit chain now; a human admin only. Throws, so the caller can say why it was refused. */
+    async verifyChain(): Promise<AuditChainReport> {
+      return await api.call('post', '/api/audit/integrity/verify', { timeout: appConfig.getTimeout('long') })
     },
 
     async getStatistics(): Promise<AuditStatisticsResponse | null> {

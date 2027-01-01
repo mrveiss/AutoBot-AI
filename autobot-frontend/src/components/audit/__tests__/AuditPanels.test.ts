@@ -91,6 +91,21 @@ describe('AuditEventLogsPanel', () => {
     expect(query).toEqual({ user_id: undefined, event_type: undefined, limit: 51, offset: 0 })
   })
 
+  it('asks for one entry of the audit chain until that filter is removed', async () => {
+    queryEventLogs.mockResolvedValue(EVENTS)
+    const w = mount(AuditEventLogsPanel, {
+      props: { chainSeq: 17, 'onUpdate:chainSeq': (chainSeq: number | null) => w.setProps({ chainSeq }) },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+    expect(queryEventLogs).toHaveBeenLastCalledWith({ chain_seq: 17, limit: 51, offset: 0 })
+
+    await w.find('[data-testid="chain-entry-filter"] button').trigger('click')
+    await flushPromises()
+    expect(queryEventLogs.mock.lastCall![0].chain_seq).toBeUndefined()
+    expect(queryEventLogs).toHaveBeenCalledTimes(2)
+  })
+
   it('shows the empty state when no event matches', async () => {
     queryEventLogs.mockResolvedValue({ ...EVENTS, events: [], count: 0 })
     const w = render(AuditEventLogsPanel)

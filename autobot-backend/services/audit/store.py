@@ -64,6 +64,7 @@ def _column_filters(flt: AuditFilter) -> list:
         (AuditLog.resource_type, flt.resource_type),
         (AuditLog.resource_ref, flt.resource_id),
         (AuditLog.category, flt.category.value if flt.category else None),
+        (AuditLog.chain_seq, flt.chain_seq),
     )
     clauses = [column == value for column, value in pairs if value is not None]
     if flt.actor_ids is not None:
