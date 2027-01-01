@@ -18,7 +18,7 @@ import {
   notifyTapToEnableAudio,
 } from '@/composables/voiceOutputNotices'
 import { preparingReply, repliesStopped, reportSettled } from '@/composables/voiceReplyEnd'
-import { SPEECH_NOT_PERMITTED_CLOSE, closedAsRefused, requestSpeech, speechRefusal, speechRefused } from '@/composables/voiceSpeechRequest'
+import { SPEECH_NOT_PERMITTED_CLOSE, connectionRefusal, requestSpeech, speechRefusal, speechRefused } from '@/composables/voiceSpeechRequest'
 import { FRAMING_HEADER, FRAMING_VALUE, playFramedAudio } from '@/composables/voiceFramedAudio'
 import { speechTextLimit } from '@/composables/voiceTextLimit'
 import { firstChunk, firstSample, replyStopped, requestSent, textBoundary } from '@/composables/voiceTiming'
@@ -740,7 +740,7 @@ function _connectTtsWs(): Promise<WebSocket> {
 
   const connecting = new Promise<WebSocket>((resolve, reject) => {
     const url = `${getBackendWsUrl()}/api/voice/stream`
-    const refused = speechRefusal() // of the sign-in whose token goes with this socket (#17004)
+    const refused = connectionRefusal(() => { _stopCurrentAudio(); _retireTtsWs(); reject(new Error('Signed out')) })
     const ws = new WebSocket(url, buildAuthenticatedWsSubprotocols() ?? undefined)
     _ttsWsLive = ws
 
@@ -762,7 +762,7 @@ function _connectTtsWs(): Promise<WebSocket> {
     ws.onclose = (event) => {
       if (ws !== _ttsWsLive) return
       logger.debug('Voice WS closed')
-      if (event?.code === SPEECH_NOT_PERMITTED_CLOSE) closedAsRefused(refused, _speakQueue, _enqueueFallbackSpeak)
+      if (event?.code === SPEECH_NOT_PERMITTED_CLOSE && refused()) _speakQueue.length = 0
       _retireTtsWs()
       reject(new Error('Voice WS closed before it opened')) // without effect once it has opened
     }

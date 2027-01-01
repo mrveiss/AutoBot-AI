@@ -220,3 +220,12 @@ def test_the_built_in_voices_are_asked_for_once_across_requests(fixture_wav) -> 
         for _ in range(2):
             assert client.post("/api/voice/synthesize", data={"text": "hello", "voice_id": "alba"}).status_code == 200
     assert tts.list_voices.await_count == 1
+
+
+def test_only_a_voice_marked_as_built_in_is_offered_to_everybody(fixture_wav) -> None:
+    with _voice_api("user", fixture_wav) as (client, tts):
+        tts.list_voices.return_value = [{"id": "other001", "name": "Other", "builtin": "false"}]
+        asked = client.post("/api/voice/synthesize", data={"text": "hello", "voice_id": "other001"})
+        listed = client.get("/api/voice/voices")
+    assert asked.status_code == 403
+    assert "other001" not in listed.text
