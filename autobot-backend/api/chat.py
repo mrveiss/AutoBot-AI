@@ -1776,7 +1776,7 @@ async def send_direct_chat_response(
             request_id,
             # #13821: server-side identity, same as the message endpoint.
             auth_role=(current_user or {}).get("role"),
-            auth_scope=principal_scope(current_user),
+            auth_scope={**principal_scope(current_user), "http_request": request},  # #24470
         )
     )
 

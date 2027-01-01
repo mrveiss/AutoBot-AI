@@ -140,10 +140,12 @@ def error_for(exc: BaseException) -> HTTPException | None:
 def public_reason(exc: BaseException) -> str | None:
     """The fixed text a chat reply may show for *exc*, or None when only the log may say more (#21900).
 
-    An ``HTTPException`` counts only with a coded detail (``{"code", "message"}``, such as the missing fields of an
-    infrastructure host): its message is fixed, while a plain detail could be any text.
+    An ``HTTPException`` counts with one of the fixed 409 texts, or with a coded detail (``{"code", "message"}``, such
+    as the missing fields of an infrastructure host): its message is fixed, while a plain detail could be any text.
     """
     if isinstance(exc, HTTPException):
+        if exc.detail in _CONFLICT_DETAIL.values():
+            return exc.detail
         coded = exc.detail if isinstance(exc.detail, dict) else {}
         return coded.get("message") if "code" in coded else None
     known = error_for(exc)

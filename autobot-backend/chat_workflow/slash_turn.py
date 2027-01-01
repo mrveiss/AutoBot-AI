@@ -1,0 +1,66 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A chat turn that is a slash command: the reply, and the turn of a ``/secrets`` command (#24470).
+
+A ``/secrets`` turn can carry a secret's value, so it is handled before the graph: no checkpoint, plugin hook or
+model sees it, and the history keeps the masked text. The command acts as the person of the chat's HTTP request,
+which the chat routes put in the server-built auth scope under :data:`HTTP_REQUEST_SCOPE_KEY`; nothing from the
+message or the request body's ``context`` is read for it.
+"""
+
+from __future__ import annotations
+
+from typing import List
+
+from async_chat_workflow import WorkflowMessage
+from autobot_shared.logging_manager import get_logger
+from slash_command_handler import SlashCommandResult, get_slash_command_handler
+from slash_secrets_command import SecretsCommand, masked_chat_text, secrets_command_args
+
+logger = get_logger(__name__)
+
+HTTP_REQUEST_SCOPE_KEY = "http_request"
+
+
+async def _reply(session_id: str, result: SlashCommandResult, workflow_messages: List[WorkflowMessage]):
+    """Yield the command's response and persist it."""
+    from chat_history import ChatHistoryManager
+
+    message = WorkflowMessage(
+        type="response",
+        content=result.content,
+        metadata={
+            "message_type": "slash_command",
+            "command_type": result.command_type.value,
+            "success": result.success,
+            "file_paths": result.file_paths,
+        },
+    )
+    workflow_messages.append(message)
+    yield message
+
+    try:
+        await ChatHistoryManager().add_message(
+            sender="assistant", text=result.content, message_type="slash_command", session_id=session_id
+        )
+    except Exception as persist_error:
+        logger.error("Failed to persist slash command response: %s", persist_error)
+
+
+async def handle_slash_command(session_id: str, message: str, workflow_messages: List[WorkflowMessage]):
+    """Handle slash command execution. Yields command response and persists."""
+    logger.info("[ChatWorkflowManager] Processing slash command: %s", masked_chat_text(message)[:50])
+    result = await get_slash_command_handler().execute(message, chat_id=session_id)
+    async for item in _reply(session_id, result, workflow_messages):
+        yield item
+
+
+async def secrets_turn(manager, session_id: str, message: str, auth_scope: dict | None):
+    """The whole turn of a ``/secrets`` command, as the caller in *auth_scope* (none: refused)."""
+    await manager._persist_user_message(session_id, masked_chat_text(message))
+    request = (auth_scope or {}).get(HTTP_REQUEST_SCOPE_KEY)
+    result = await SecretsCommand(secrets_command_args(message), session_id, request).execute()
+    async for item in _reply(session_id, result, []):
+        yield item

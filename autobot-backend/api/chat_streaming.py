@@ -23,7 +23,9 @@ from autobot_shared.principal import resolve_principal_id
 from autobot_shared.time_utils import utc_timestamp
 from chat_workflow.delta_stream import STREAM_FORMAT_DELTA, STREAM_FORMATS, delta_stream_scope
 from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs
+from chat_workflow.slash_turn import HTTP_REQUEST_SCOPE_KEY
 from services.chat_budget_gate import ChatBudgetExceeded
+from slash_secrets_command import masked_chat_text
 
 logger = get_logger(__name__)
 
@@ -113,6 +115,7 @@ async def resume_attachment_verdict(manager, chat_id: str, current_user: dict | 
 async def attach_scope(current_user: dict | None, chat_id: str, request, context: dict | None) -> dict:
     """``principal_scope`` plus ``attachment_access``: True only for a turn that names attachments and passes STRICT."""
     scope = principal_scope(current_user)
+    scope[HTTP_REQUEST_SCOPE_KEY] = request  # #24470: a /secrets command acts as this request's person
     scope["attachment_access"] = bool((context or {}).get("attachments")) and await attachments_allowed(
         chat_id, current_user, request
     )
@@ -177,7 +180,7 @@ async def _stream_chat_workflow_messages(
         evt = {"type": "start", "session_id": chat_id, "request_id": request_id}
         yield f"data: {json.dumps(evt)}\n\n"
 
-        logger.debug("[%s] Processing message: %s...", request_id, message[:50])
+        logger.debug("[%s] Processing message: %s...", request_id, masked_chat_text(message)[:50])
         message_count = 0
         delta = stream_format == STREAM_FORMAT_DELTA
         frames = _workflow_frames(chat_workflow_manager, chat_id, message, context, (auth_role, auth_scope), delta)
