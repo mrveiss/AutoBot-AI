@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { EFFECTIVE_THEMES, colorSchemeFor } from '../../../libs/autobot-ui/src/composables/themeScheme';
 import { CHAT_MESSAGE, CHAT_TITLE, openView, stubBackend } from './fixtures';
-import { measureLabel, type Measurement } from './measure';
+import { measureLabel, waitUntilSettled, type Measurement } from './measure';
 
 const ACCENTS_CSS = new URL('../../src/assets/css/themes/accents.css', import.meta.url);
 const ACCENTS = [...new Set(Array.from(readFileSync(ACCENTS_CSS, 'utf-8').matchAll(/\[data-accent="(\w+)"\]/g), (m) => m[1]))];
@@ -41,39 +41,74 @@ async function step<T>(name: string, action: () => Promise<T>): Promise<T> {
 const open = (page: Page, path: string): Promise<void> => step(`open ${path}`, () => openView(page, path));
 const click = (name: string, target: Locator): Promise<void> => step(`click ${name}`, () => target.click());
 
+interface Label {
+  /** The control that carries the label, as a failure names it. */
+  control: string;
+  reach: (page: Page) => Promise<Locator>;
+}
+
 /** Each named view, and how its one label on the primary fill is brought on screen. */
-const LABELS: Record<string, (page: Page) => Promise<Locator>> = {
-  'about-brand-tile': async (page) => {
-    await open(page, '/about');
-    return page.locator('.about-view .bg-autobot-primary > span');
+const LABELS: Record<string, Label> = {
+  'about-brand-tile': {
+    control: 'brand tile of the About view',
+    reach: async (page) => {
+      await open(page, '/about');
+      return page.locator('.about-view .bg-autobot-primary > span');
+    },
   },
-  'marketplace-count-badge': async (page) => {
-    await open(page, '/plugins/marketplace');
-    await click('the "installed only" filter', page.locator('.btn-filter-toggle'));
-    return page.locator('.btn-filter-toggle.active .count-badge');
+  'marketplace-count-badge': {
+    control: 'count badge of the "installed only" filter',
+    reach: async (page) => {
+      await open(page, '/plugins/marketplace');
+      await click('the "installed only" filter', page.locator('.btn-filter-toggle'));
+      return page.locator('.btn-filter-toggle.active .count-badge');
+    },
   },
-  'mobile-nav-active-row': async (page) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await open(page, '/chat');
-    await click('the mobile menu button', page.locator('button[aria-controls="mobile-nav"]'));
-    return page.locator('#mobile-nav a.bg-autobot-primary > span');
+  'mobile-nav-active-row': {
+    control: 'active row of the mobile navigation panel',
+    reach: async (page) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await open(page, '/chat');
+      await click('the mobile menu button', page.locator('button[aria-controls="mobile-nav"]'));
+      return page.locator('#mobile-nav a.bg-autobot-primary > span');
+    },
   },
-  'profile-menu-avatar': async (page) => {
-    await open(page, '/about');
-    return page.getByTestId('profile-menu-trigger');
+  'profile-menu-avatar': {
+    control: 'avatar button of the profile menu',
+    reach: async (page) => {
+      await open(page, '/about');
+      return page.getByTestId('profile-menu-trigger');
+    },
   },
-  'system-status-primary-button': async (page) => {
-    await open(page, '/about');
-    await click('the profile avatar', page.getByTestId('profile-menu-trigger'));
-    await click('"System status" in the profile menu', page.getByTestId('profile-menu-status'));
-    return page.getByRole('dialog').locator('button.bg-autobot-primary');
+  'system-status-primary-button': {
+    control: 'primary button of the System status dialog',
+    reach: async (page) => {
+      await open(page, '/about');
+      await click('the profile avatar', page.getByTestId('profile-menu-trigger'));
+      await click('"System status" in the profile menu', page.getByTestId('profile-menu-status'));
+      return page.getByRole('dialog').locator('button.bg-autobot-primary');
+    },
   },
-  'chat-user-message': async (page) => {
-    await open(page, '/chat');
-    await click('the chat in the sidebar', page.locator('.chat-session-row').filter({ hasText: CHAT_TITLE }));
-    return page.locator('.user-message .message-text').filter({ hasText: CHAT_MESSAGE });
+  'chat-user-message': {
+    control: 'text of the user message in the chat',
+    reach: async (page) => {
+      await open(page, '/chat');
+      await click('the chat in the sidebar', page.locator('.chat-session-row').filter({ hasText: CHAT_TITLE }));
+      return page.locator('.user-message .message-text').filter({ hasText: CHAT_MESSAGE });
+    },
   },
 };
+
+/** The one label of a view, on screen and at its final look; a failure names the view and the control. */
+async function reachLabel(page: Page, name: string, { control, reach }: Label): Promise<Locator> {
+  const label = await step(`reach the ${control} (${name})`, () => reach(page));
+  const what = `${name}: the ${control}`;
+  const missing = `${what} is not on screen at ${page.url()}; a stub may not cover what this view asks for`;
+  await expect(label, missing).toHaveCount(1);
+  await expect(label, missing).toBeVisible();
+  await waitUntilSettled(label, what);
+  return label;
+}
 
 /** The attributes useTheme puts on the root: what every theme and accent rule keys on. */
 async function applyCombination(page: Page, { theme, accent }: Combination): Promise<void> {
@@ -126,10 +161,9 @@ test('the matrix is the five themes and the eight accents in light and dark', ()
   expect(COMBINATIONS).toHaveLength(5 + 2 * 8);
 });
 
-for (const [name, reach] of Object.entries(LABELS)) {
+for (const [name, entry] of Object.entries(LABELS)) {
   test(`${name} is readable under every theme and accent`, async ({ page }) => {
-    const label = await reach(page);
-    await step(`see the label ${name}`, () => expect(label).toBeVisible());
+    const label = await reachLabel(page, name, entry);
     await page.mouse.move(0, 0);
     const results: { line: string; fault?: string }[] = [];
     try {

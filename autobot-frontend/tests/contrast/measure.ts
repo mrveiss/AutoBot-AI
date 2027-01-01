@@ -64,6 +64,25 @@ function paintedColours(element: Element): Painted {
   return { text, background, primary: rgb(), fontSizePx: parseFloat(style.fontSize), fontWeight: Number(style.fontWeight) };
 }
 
+/** Runs in the page: what still keeps the label from its final look, or '' when nothing does. */
+function unsettled(element: Element): string {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const { opacity } = getComputedStyle(node);
+    if (Number(opacity) < 1) return `opacity ${opacity} on <${node.localName}>`;
+    const moving = node.getAnimations().some((a) => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity);
+    if (moving) return `an animation is running on <${node.localName}>`;
+  }
+  return '';
+}
+
+/**
+ * Wait for a panel's opening to end. Playwright counts an element at opacity 0 as visible, and a Vue
+ * transition holds its first classes for two frames even with CSS transitions off.
+ */
+export async function waitUntilSettled(label: Locator, what: string): Promise<void> {
+  await expect.poll(() => label.evaluate(unsettled), { message: `${what} stays translucent or animated` }).toBe('');
+}
+
 /** Fails unless exactly one visible element with text of its own matches, then measures it. */
 export async function measureLabel(label: Locator, theme: string): Promise<Measurement> {
   await expect(label).toHaveCount(1);
