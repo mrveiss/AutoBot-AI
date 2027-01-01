@@ -1,0 +1,16 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The builtin update's first step for the speech worker (#19930), before anything syncs into its folder or restarts
+# it. A file of the role, so that the folder comes from the role's defaults. Never fails.
+
+- name: "TTS Worker | Put back a venv an interrupted update left"
+  ansible.builtin.include_tasks:
+    file: ../../_shared/tasks/venv_recover_interrupted.yml
+    apply:
+      tags: [always]
+  vars:
+    venv_path: "{{ tts_install_dir }}/venv"
+  tags: [always]
