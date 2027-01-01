@@ -1029,13 +1029,13 @@ class Orchestrator(_DeprecatedRequestMixin):
 # ============================================================================
 
 
-async def create_and_execute_workflow(goal: str, context: Dict[str, Any] | None = None) -> Dict[str, Any]:
-    """Create and execute a multi-agent workflow plan.
-
-    Issue #5040: Replaces enhanced_orchestration.create_and_execute_workflow.
-    """
+async def create_and_execute_workflow(
+    goal: str, context: Dict[str, Any] | None = None, max_parallel_tasks: int | None = None
+) -> Dict[str, Any]:
+    """Create and execute a multi-agent workflow plan (#5040); *max_parallel_tasks* is this run's own (#24510)."""
     orch = get_orchestrator_sync()
     plan = await orch.create_workflow_plan(goal, context)
+    plan.metadata["max_parallel_tasks"] = max_parallel_tasks
     return await orch.execute_workflow(plan)
 
 

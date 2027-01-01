@@ -20,14 +20,14 @@ from ._base import BaseExecutionStrategy
 logger = get_logger(__name__)
 
 
-def _get_subagent_dispatcher(max_parallel: int):
+def _get_subagent_dispatcher():
     """Lazy import of SubagentDispatcher to avoid circular imports at module load.
 
     Exposed as a module-level function so tests can patch it.
     """
     from orchestration.subagent_dispatcher import SubagentDispatchTask, get_subagent_dispatcher  # noqa: PLC0415
 
-    return SubagentDispatchTask, get_subagent_dispatcher(max_parallel=max_parallel)
+    return SubagentDispatchTask, get_subagent_dispatcher()
 
 
 class ParallelStrategy(BaseExecutionStrategy):
@@ -56,15 +56,12 @@ class ParallelStrategy(BaseExecutionStrategy):
         running_tasks = []
 
         while pending_tasks or running_tasks:
-            # Start tasks that have their dependencies met
-            ready_tasks = []
-            for task in pending_tasks[:]:
-                if self._dependencies_met(task, results):
-                    ready_tasks.append(task)
-                    pending_tasks.remove(task)
+            # Start as many ready tasks as the limit has room for; the rest stay pending (#24510)
+            room = self.max_parallel_tasks - len(running_tasks)
+            startable = [t for t in pending_tasks if self._dependencies_met(t, results)][:room]
+            for task in startable:
+                pending_tasks.remove(task)
 
-            # Start ready tasks (respecting resource limits)
-            startable = ready_tasks[: self.max_parallel_tasks - len(running_tasks)]
             if startable and SUBAGENT_REFLECTION_ENABLED:
                 batch_results = await self._execute_batch_with_reflection(startable, results)
                 results.update(batch_results)
@@ -88,7 +85,7 @@ class ParallelStrategy(BaseExecutionStrategy):
                         results[task.task_id] = result
                         running_tasks.remove((task, future))
                         logger.info("Completed parallel task %s", task.task_id)
-            elif pending_tasks:
+            elif pending_tasks and not startable:
                 # No running tasks but pending remain — dependency deadlock (#6420)
                 logger.error(
                     "Dependency deadlock: %d tasks unresolvable, failing them",
@@ -107,7 +104,7 @@ class ParallelStrategy(BaseExecutionStrategy):
         is actually set.  Falls back to direct _safe_execute on any dispatcher error.
         """
         try:
-            SubagentDispatchTask, dispatcher = _get_subagent_dispatcher(self.max_parallel_tasks)
+            SubagentDispatchTask, dispatcher = _get_subagent_dispatcher()
             subtasks = [
                 SubagentDispatchTask(
                     task_id=t.task_id,
@@ -119,7 +116,7 @@ class ParallelStrategy(BaseExecutionStrategy):
                 )
                 for t in tasks
             ]
-            batch_results = await dispatcher.spawn_parallel_tasks(subtasks)
+            batch_results = await dispatcher.spawn_parallel_tasks(subtasks, max_parallel=self.max_parallel_tasks)
             logger.info("SubagentDispatcher(reflection=True) finished %d tasks", len(tasks))
             return {t.task_id: batch_results.get(t.task_id, {}) for t in tasks}
         except Exception as exc:

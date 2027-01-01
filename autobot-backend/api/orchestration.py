@@ -140,12 +140,11 @@ async def execute_workflow(
     try:
         logger.info("Executing workflow for goal: %s", request.goal)
 
-        # Update max parallel tasks if specified
-        if request.max_parallel_tasks:
-            orchestrator.config.max_parallel_tasks = request.max_parallel_tasks
-
-        # Create and execute workflow
-        result = await create_and_execute_workflow(request.goal, _with_identity(request.context, current_user))
+        # #24510: the request's limit is this run's own, never above the configured one
+        context, asked = _with_identity(request.context, current_user), request.max_parallel_tasks
+        result = await create_and_execute_workflow(request.goal, context, asked)
+        configured = orchestrator.config.max_parallel_tasks
+        result["max_parallel_tasks"] = min(asked or configured, configured)
 
         # Check if workflow has multiple tasks (Issue #620: uses helpers)
         has_multiple_tasks = len(result.get("results", {})) > 1
