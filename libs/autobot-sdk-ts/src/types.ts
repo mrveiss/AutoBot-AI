@@ -218,10 +218,14 @@ export interface KnowledgeStats {
   vectorization_stats?: Record<string, unknown> | null;
 }
 
-/** `POST /knowledge_base/add_text`. Not a `DataResponse` envelope. */
+/** `POST /knowledge_base/add_text`. Not a `DataResponse` envelope. With `status` `partial` only
+ * `chunks_stored` of `chunks_total` parts are stored; adding the text again stores the rest. */
 export interface KnowledgeAddResult {
   status?: string | null;
   message?: string | null;
+  chunks_total?: number | null;
+  chunks_stored?: number | null;
+  reused_parts?: number | null;
   fact_id?: string | null;
   text_length?: number | null;
   title?: string | null;

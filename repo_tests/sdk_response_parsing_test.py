@@ -274,6 +274,14 @@ def test_knowledge_add_text_returns_the_fact_id():
     assert result.message == "stored", "the route's own message must not be swallowed by an envelope field"
 
 
+def test_knowledge_add_text_says_how_much_of_a_long_text_is_stored():
+    body = AddTextResponse(status="partial", chunks_total=5, chunks_stored=2, reused_parts=1).model_dump()
+
+    result = _call(lambda bot: bot.knowledge.add_text("hello"), body)
+
+    assert (result.status, result.chunks_total, result.chunks_stored, result.reused_parts) == ("partial", 5, 2, 1)
+
+
 def test_knowledge_search_returns_results_and_a_total():
     body = KnowledgeSearchResponse(
         results=[{"key": "k1", "score": 0.8}], total_results=1, query="q", mode="hybrid"
