@@ -222,6 +222,23 @@ def test_a_waived_pair_still_diverges():
         )
 
 
+def declared_models() -> set[type[BaseModel]]:
+    """The response models ``models.py`` declares, without pydantic's parametrised generics.
+
+    ``DataResponse[X]`` is a class pydantic creates the first time any code parametrises the
+    generic, and it lands in the module's namespace. Whether it existed depended on which tests
+    had run in the worker (#18905). Its origin, ``DataResponse``, is the declared model.
+    """
+    return {
+        obj
+        for obj in vars(sdk).values()
+        if isinstance(obj, type)
+        and issubclass(obj, BaseModel)
+        and obj.__module__ == sdk.__name__
+        and not obj.__pydantic_generic_metadata__["origin"]
+    }
+
+
 def test_every_sdk_response_model_is_paired_or_explicitly_unpaired():
     """A model in neither table is the omission the pair table is otherwise open to.
 
@@ -230,11 +247,7 @@ def test_every_sdk_response_model_is_paired_or_explicitly_unpaired():
     nothing. Either it names the backend model it is fed from, or it says in
     ``UNPAIRED`` why no such model exists.
     """
-    declared = {
-        obj
-        for obj in vars(sdk).values()
-        if isinstance(obj, type) and issubclass(obj, BaseModel) and obj.__module__ == sdk.__name__
-    }
+    declared = declared_models()
     assert declared, "no SDK models found -- the introspection broke, not the SDK"
 
     accounted = {pair.sdk_model for pair in CONTRACT} | set(UNPAIRED)
@@ -244,6 +257,17 @@ def test_every_sdk_response_model_is_paired_or_explicitly_unpaired():
         "Add a Pair naming the backend response model each is built from, or an UNPAIRED "
         "entry saying why the backend describes no such model."
     )
+
+
+def test_a_parametrised_generic_made_by_an_earlier_test_changes_nothing():
+    """#18905: parametrise first, then run the check, so the verdict cannot depend on test order."""
+    parametrised = sdk.DataResponse[sdk.SessionCreate]
+
+    # Contrast: pydantic did put the new class in the module, where a plain walk would count it.
+    assert parametrised in vars(sdk).values() and parametrised.__pydantic_generic_metadata__["origin"]
+    assert parametrised not in declared_models()
+    assert sdk.DataResponse in declared_models()
+    test_every_sdk_response_model_is_paired_or_explicitly_unpaired()
 
 
 def test_no_unpaired_entry_is_stale():
