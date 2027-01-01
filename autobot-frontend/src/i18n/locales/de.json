@@ -5278,7 +5278,9 @@
       "loadFailed": "Dieses Board konnte nicht geladen werden",
       "retry": "Erneut versuchen",
       "loadingItem": "Arbeitselement wird geladen…",
-      "itemLoadFailed": "Dieses Arbeitselement konnte nicht geladen werden"
+      "itemLoadFailed": "Dieses Arbeitselement konnte nicht geladen werden",
+      "moveCard": "{title} in eine andere Spalte verschieben",
+      "cardMoved": "{title} wurde nach {column} verschoben."
     },
     "ledger": {
       "title": "Agenten-Ledger",

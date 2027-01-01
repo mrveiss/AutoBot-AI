@@ -1401,7 +1401,9 @@
       "loadFailed": "بارگذاری این تخته ممکن نشد",
       "retry": "تلاش دوباره",
       "loadingItem": "در حال بارگذاری آیتم کاری…",
-      "itemLoadFailed": "بارگذاری این آیتم کاری ممکن نشد"
+      "itemLoadFailed": "بارگذاری این آیتم کاری ممکن نشد",
+      "moveCard": "انتقال {title} به ستون دیگر",
+      "cardMoved": "{title} به {column} منتقل شد."
     },
     "ledger": {
       "title": "دفتر عامل‌ها",

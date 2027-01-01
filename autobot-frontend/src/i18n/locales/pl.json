@@ -4081,7 +4081,9 @@
       "loadFailed": "Nie udało się wczytać tej tablicy",
       "retry": "Ponów",
       "loadingItem": "Wczytywanie elementu…",
-      "itemLoadFailed": "Nie udało się wczytać tego elementu"
+      "itemLoadFailed": "Nie udało się wczytać tego elementu",
+      "moveCard": "Przenieś {title} do innej kolumny",
+      "cardMoved": "Przeniesiono {title} do {column}."
     },
     "ledger": {
       "title": "Rejestr agentów",

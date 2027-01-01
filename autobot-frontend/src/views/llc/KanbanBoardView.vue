@@ -28,7 +28,7 @@
         {{ $t('llc.board.retry') }}
       </button>
     </div>
-    <div class="board-layout">
+    <div ref="boardRoot" class="board-layout" tabindex="-1" role="group" :aria-label="$t('llc.kanban.title')">
       <div
         v-for="col in columns"
         :key="col.id"
@@ -72,7 +72,15 @@
                 @dragstart="onDragStart(item)"
                 @click="openDetail(item)"
               >
-                <KanbanCard :item="item" />
+                <KanbanCard :item="item" @open="openDetail(item)">
+                  <BoardCardMoveMenu
+                    :card="item"
+                    :columns="moveTargets(item)"
+                    :busy="isMoving(item.id)"
+                    @move="moveFromMenu(item.id, $event)"
+                    @toggle="onMenuToggle(item.id, $event)"
+                  />
+                </KanbanCard>
                 <span v-if="isMoving(item.id)" class="lane-empty" role="status">{{ $t('llc.kanban.moving') }}</span>
               </div>
               <div v-if="humanItems(col.id).length === 0" class="lane-empty">—</div>
@@ -98,7 +106,15 @@
                 @dragstart="onDragStart(item)"
                 @click="openDetail(item)"
               >
-                <KanbanCard :item="item" />
+                <KanbanCard :item="item" @open="openDetail(item)">
+                  <BoardCardMoveMenu
+                    :card="item"
+                    :columns="moveTargets(item)"
+                    :busy="isMoving(item.id)"
+                    @move="moveFromMenu(item.id, $event)"
+                    @toggle="onMenuToggle(item.id, $event)"
+                  />
+                </KanbanCard>
                 <span v-if="isMoving(item.id)" class="lane-empty" role="status">{{ $t('llc.kanban.moving') }}</span>
               </div>
               <div v-if="agentItems(col.id).length === 0" class="lane-empty">—</div>
@@ -117,7 +133,15 @@
               @dragstart="onDragStart(item)"
               @click="openDetail(item)"
             >
-              <KanbanCard :item="item" />
+              <KanbanCard :item="item" @open="openDetail(item)">
+                <BoardCardMoveMenu
+                  :card="item"
+                  :columns="moveTargets(item)"
+                  :busy="isMoving(item.id)"
+                  @move="moveFromMenu(item.id, $event)"
+                  @toggle="onMenuToggle(item.id, $event)"
+                />
+              </KanbanCard>
               <span v-if="isMoving(item.id)" class="lane-empty" role="status">{{ $t('llc.kanban.moving') }}</span>
             </div>
             <div v-if="itemsByColumn(col.id).length === 0" class="column-empty">
@@ -141,7 +165,7 @@
       v-else-if="detailItem"
       :item="detailItem"
       :company-id="companyId"
-      @close="detailItem = null"
+      @close="closeDetail"
       @updated="onItemUpdated"
     />
     <HandoffModal v-if="reviewDialog" v-bind="reviewDialog" />
@@ -155,9 +179,12 @@ import { useRoute } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import WorkItemDetail from './WorkItemDetail.vue'
-import { moveFailureText } from './boardMoveRefusal'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
-import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
+import type { BoardColumn } from '@/composables/llc/useReviewDrop'
+import { useBoardCardMove } from '@/composables/llc/useBoardCardMove'
+import { useBoardCardPanel } from '@/composables/llc/useBoardCardPanel'
+import BoardCardMoveMenu from '@/components/llc/BoardCardMoveMenu.vue'
+import WorkItemTitleLink from '@/components/llc/WorkItemTitleLink.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
 import { useBoardLiveCards } from '@/composables/llc/useBoardLiveCards'
 import { useI18n } from 'vue-i18n'
@@ -177,14 +204,14 @@ const columns = ref<BoardColumn[]>([])
 const items = ref<BoardCard[]>([])
 // #14064: a load failure was only logged, so it rendered as an empty board.
 const loadError = ref<string | null>(null)
-const moveError = ref<string | null>(null)
 const isLoading = ref(false)
-const detailItem = ref<WorkItem | null>(null)
-const detailLoading = ref(false)
-const detailError = ref<string | null>(null)
-const draggedItem = ref<BoardCard | null>(null)
 const swimlaneEnabled = ref(false)
-const { reviewDialog, takeReviewDrop } = useReviewDrop(companyId, fetchBoard, message => (moveError.value = message))
+const {
+  boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusMoveControl, keepFocus,
+} = useBoardCardPanel()
+const {
+  moveError, reviewDialog, isMoving, onLiveMove, onDragStart, onDrop, moveTargets, moveFromMenu, onMenuToggle,
+} = useBoardCardMove({ companyId, boardId, items, columns, reload: fetchBoard, focusMoveControl, keepFocus })
 
 function itemsByColumn(colId: string) {
   return items.value.filter(i => i.column_id === colId)
@@ -209,27 +236,6 @@ function isWipExceeded(col: BoardColumn) {
   return itemsByColumn(col.id).length >= col.wip_limit
 }
 
-/**
- * #14044: the board only has a summary, so opening a card must
- * fetch the item. Previously this assigned the summary straight into
- * `detailItem`, and every detail-only field — description, labels,
- * acceptance criteria, reviewers, linked PRs — read as undefined and rendered
- * blank. The panel looked like a work item with nothing written in it.
- */
-async function openDetail(summary: BoardCard) {
-  detailItem.value = null
-  detailError.value = null
-  detailLoading.value = true
-  try {
-    detailItem.value = await api.get<WorkItem>(`/api/llc/work-items/${summary.id}`)
-  } catch (err) {
-    logger.error('Failed to load work item', err)
-    detailError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    detailLoading.value = false
-  }
-}
-
 /** The detail panel saved: redraw the card from the fields a summary holds (#14075). */
 function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
@@ -239,57 +245,8 @@ function onItemUpdated(updated: WorkItem) {
   if (detailItem.value?.id === updated.id) detailItem.value = updated
 }
 
-// Cards whose move request is still in flight (#20930): locked, so a second move cannot start from a
-// column the first one has not settled, and a rollback cannot restore a stale one.
-const movingIds = ref<Set<string>>(new Set())
-const isMoving = (id: string) => movingIds.value.has(id)
-// Cards a live event moved while their own move was in flight: the server's answer, newer than our snapshot (#21792).
-const liveMovedIds = new Set<string>()
-
-function setMoving(id: string, moving: boolean) {
-  const next = new Set(movingIds.value)
-  if (moving) next.add(id)
-  else next.delete(id)
-  movingIds.value = next
-}
-
 // Live updates on the canonical /ws/live bus (channel board:{id}).
-const onLiveMove = (id: string) => { if (isMoving(id)) liveMovedIds.add(id) }
 const { subscribeBoard, noteSaved } = useBoardLiveCards({ boardId, items, isMoving, onLiveMove })
-
-function onDragStart(item: BoardCard) {
-  if (isMoving(item.id)) return
-  draggedItem.value = item
-}
-
-async function onDrop(colId: string) {
-  if (!draggedItem.value || draggedItem.value.column_id === colId || isMoving(draggedItem.value.id)) return
-  const item = draggedItem.value
-  draggedItem.value = null
-  moveError.value = null
-  const target = columns.value.find(c => c.id === colId)
-  if (takeReviewDrop(target, item.id, itemsByColumn(colId).length)) return // #21645
-  const prevCol = item.column_id
-  item.column_id = colId
-  liveMovedIds.delete(item.id)
-  setMoving(item.id, true)
-  try {
-    await api.post<unknown>(`/api/llc/boards/${boardId.value}/move`, {
-      work_item_id: item.id,
-      column_id: colId,
-    })
-  } catch (err) {
-    logger.error('Move failed', err)
-    // The CURRENT card, by id: a refetch may have replaced the object captured above, and rolling that one back
-    // leaves the card in the refused column. A live update that placed it elsewhere since is newer: leave it.
-    const current = items.value.find(i => i.id === item.id)
-    if (current && current.column_id === colId && !liveMovedIds.has(item.id)) current.column_id = prevCol
-    moveError.value = moveFailureText(err, t)
-  } finally {
-    liveMovedIds.delete(item.id)
-    setMoving(item.id, false)
-  }
-}
 
 async function fetchBoard() {
   isLoading.value = true
@@ -319,7 +276,9 @@ async function fetchBoard() {
 // Inline card component to avoid extra file
 const KanbanCard = defineComponent({
   props: { item: { type: Object as () => BoardCard, required: true } },
-  setup(props) {    return () => h('div', { class: 'kanban-card-inner' }, [
+  emits: ['open'],
+  setup(props, { emit, slots }) {
+    return () => h('div', { class: 'kanban-card-inner' }, [
       h('div', { class: 'card-header-row' }, [
         h('span', { class: 'card-id' }, props.item.identifier),
         h(WorkItemBadge, { kind: 'type', value: props.item.type, size: 'xs' }),
@@ -327,7 +286,13 @@ const KanbanCard = defineComponent({
           ? h('span', { class: 'pr-badge', title: t('llc.kanban.prLinked', { count: props.item.linked_pr_urls.length }) }, '🔗')
           : null,
       ]),
-      h('p', { class: 'card-title' }, props.item.title),
+      h('p', { class: 'card-title' }, [
+        h(WorkItemTitleLink, {
+          item: props.item,
+          class: 'p-0! justify-start! text-start font-normal! text-autobot-text-primary!',
+          onOpen: () => emit('open'),
+        }),
+      ]),
       h('div', { class: 'card-footer-row' }, [
         h(WorkItemBadge, { kind: 'priority', value: props.item.priority, variant: 'dot', size: 'xs' }),
         props.item.story_points ? h('span', { class: 'card-pts' }, String(props.item.story_points)) : null,
@@ -335,6 +300,7 @@ const KanbanCard = defineComponent({
           ? h(BaseAvatar, { class: 'card-avatar', name: props.item.assignee_name, size: 'xs', variant: 'primary' })
           : null,
       ]),
+      slots.default?.(),
     ])
   },
 })

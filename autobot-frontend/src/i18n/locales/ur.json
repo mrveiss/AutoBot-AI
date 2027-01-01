@@ -1400,7 +1400,9 @@
       "loadFailed": "یہ بورڈ لوڈ نہیں ہو سکا",
       "retry": "دوبارہ کوشش کریں",
       "loadingItem": "ورک آئٹم لوڈ ہو رہا ہے…",
-      "itemLoadFailed": "یہ ورک آئٹم لوڈ نہیں ہو سکا"
+      "itemLoadFailed": "یہ ورک آئٹم لوڈ نہیں ہو سکا",
+      "moveCard": "{title} کو دوسرے کالم میں منتقل کریں",
+      "cardMoved": "{title} کو {column} میں منتقل کر دیا گیا۔"
     },
     "ledger": {
       "title": "ایجنٹ لیجر",

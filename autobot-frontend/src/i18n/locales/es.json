@@ -5250,7 +5250,9 @@
       "loadFailed": "No se pudo cargar este tablero",
       "retry": "Reintentar",
       "loadingItem": "Cargando elemento de trabajo…",
-      "itemLoadFailed": "No se pudo cargar este elemento de trabajo"
+      "itemLoadFailed": "No se pudo cargar este elemento de trabajo",
+      "moveCard": "Mover {title} a otra columna",
+      "cardMoved": "{title} se movió a {column}."
     },
     "ledger": {
       "title": "Registro de agentes",

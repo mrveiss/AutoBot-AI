@@ -1400,7 +1400,9 @@
       "loadFailed": "לא ניתן לטעון את הלוח הזה",
       "retry": "נסה שוב",
       "loadingItem": "טוען פריט עבודה…",
-      "itemLoadFailed": "לא ניתן לטעון את פריט העבודה הזה"
+      "itemLoadFailed": "לא ניתן לטעון את פריט העבודה הזה",
+      "moveCard": "העברת {title} לעמודה אחרת",
+      "cardMoved": "{title} הועבר אל {column}."
     },
     "ledger": {
       "title": "יומן הסוכנים",

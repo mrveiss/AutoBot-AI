@@ -4765,7 +4765,9 @@
       "loadFailed": "Impossible de charger ce tableau",
       "retry": "Réessayer",
       "loadingItem": "Chargement de l'élément…",
-      "itemLoadFailed": "Impossible de charger cet élément"
+      "itemLoadFailed": "Impossible de charger cet élément",
+      "moveCard": "Déplacer {title} vers une autre colonne",
+      "cardMoved": "{title} a été déplacé vers {column}."
     },
     "ledger": {
       "title": "Registre des agents",

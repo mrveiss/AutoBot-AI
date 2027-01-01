@@ -10186,7 +10186,9 @@
       "moveRefusedForbidden": "You are not allowed to move this task.",
       "retry": "Retry",
       "loadingItem": "Loading work item…",
-      "itemLoadFailed": "Could not load this work item"
+      "itemLoadFailed": "Could not load this work item",
+      "moveCard": "Move {title} to another column",
+      "cardMoved": "{title} moved to {column}."
     },
     "mailbox": {
       "title": "Mailbox",

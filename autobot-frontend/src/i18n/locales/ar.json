@@ -2166,7 +2166,9 @@
       "loadFailed": "تعذّر تحميل هذه اللوحة",
       "retry": "إعادة المحاولة",
       "loadingItem": "جارٍ تحميل عنصر العمل…",
-      "itemLoadFailed": "تعذّر تحميل عنصر العمل هذا"
+      "itemLoadFailed": "تعذّر تحميل عنصر العمل هذا",
+      "moveCard": "نقل {title} إلى عمود آخر",
+      "cardMoved": "تم نقل {title} إلى {column}."
     },
     "ledger": {
       "title": "سجل الوكلاء",

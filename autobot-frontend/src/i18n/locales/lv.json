@@ -4076,7 +4076,9 @@
       "loadFailed": "Neizdevās ielādēt šo tāfeli",
       "retry": "Mēģināt vēlreiz",
       "loadingItem": "Ielādē darba vienumu…",
-      "itemLoadFailed": "Neizdevās ielādēt šo darba vienumu"
+      "itemLoadFailed": "Neizdevās ielādēt šo darba vienumu",
+      "moveCard": "Pārvietot {title} uz citu kolonnu",
+      "cardMoved": "{title} pārvietots uz {column}."
     },
     "ledger": {
       "title": "Aģentu žurnāls",

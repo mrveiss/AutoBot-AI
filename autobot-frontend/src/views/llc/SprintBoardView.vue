@@ -13,6 +13,10 @@
         {{ $t('llc.board.retry') }}
       </button>
     </div>
+    <div v-if="moveError" class="board-load-error" role="alert">
+      <span class="board-load-error-text">{{ $t('llc.board.moveFailed') }}</span>
+      <span class="board-load-error-detail">{{ moveError }}</span>
+    </div>
     <!-- Sprint Header -->
     <div class="sprint-header" v-if="sprint">
       <div class="sprint-info">
@@ -51,7 +55,7 @@
 
     <div class="board-layout">
       <!-- Columns -->
-      <div class="board-columns">
+      <div ref="boardRoot" class="board-columns" tabindex="-1" role="group" :aria-label="$t('llc.boards.typeSprint')">
         <div
           v-for="col in columns"
           :key="col.id"
@@ -68,7 +72,8 @@
               v-for="item in itemsByColumn(col.id)"
               :key="item.id"
               class="work-card"
-              draggable="true"
+              :draggable="!isMoving(item.id)"
+              :aria-busy="isMoving(item.id)"
               @dragstart="onDragStart(item)"
               @click="openDetail(item)"
             >
@@ -76,12 +81,26 @@
                 <span class="card-identifier">{{ item.identifier }}</span>
                 <WorkItemBadge kind="type" :value="item.type" size="sm" />
               </div>
-              <p class="card-title">{{ item.title }}</p>
+              <p class="card-title">
+                <WorkItemTitleLink
+                  :item="item"
+                  class="p-0! justify-start! text-start font-normal! text-autobot-text-primary!"
+                  @open="openDetail(item)"
+                />
+              </p>
               <div class="card-footer">
                 <WorkItemBadge kind="priority" :value="item.priority" variant="dot" />
                 <span v-if="item.story_points" class="card-points">{{ item.story_points }}</span>
                 <BaseAvatar v-if="item.assignee_name" class="card-assignee" :name="item.assignee_name" size="xs" variant="primary" />
               </div>
+              <BoardCardMoveMenu
+                :card="item"
+                :columns="moveTargets(item)"
+                :busy="isMoving(item.id)"
+                @move="moveFromMenu(item.id, $event)"
+                @toggle="onMenuToggle(item.id, $event)"
+              />
+              <span v-if="isMoving(item.id)" class="text-xs text-autobot-text-secondary" role="status">{{ $t('llc.kanban.moving') }}</span>
             </div>
             <div v-if="itemsByColumn(col.id).length === 0" class="column-empty">
               {{ $t('llc.sprint.dropHere') }}
@@ -133,7 +152,7 @@
       v-else-if="detailItem"
       :item="detailItem"
       :company-id="companyId"
-      @close="detailItem = null"
+      @close="closeDetail"
       @updated="onItemUpdated"
     />
     <HandoffModal v-if="reviewDialog" v-bind="reviewDialog" />
@@ -148,7 +167,11 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
 import WorkItemDetail from './WorkItemDetail.vue'
-import { useReviewDrop, type BoardColumn } from '@/composables/llc/useReviewDrop'
+import type { BoardColumn } from '@/composables/llc/useReviewDrop'
+import { useBoardCardMove } from '@/composables/llc/useBoardCardMove'
+import { useBoardCardPanel } from '@/composables/llc/useBoardCardPanel'
+import BoardCardMoveMenu from '@/components/llc/BoardCardMoveMenu.vue'
+import WorkItemTitleLink from '@/components/llc/WorkItemTitleLink.vue'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
 import WorkItemBadge from '@/components/llc/WorkItemBadge.vue'
 import { useBoardLiveCards } from '@/composables/llc/useBoardLiveCards'
@@ -202,11 +225,12 @@ const loadError = ref<string | null>(null)
 const sprint = ref<Sprint | null>(null)
 const burndown = ref<BurndownPoint[]>([])
 const isLoading = ref(false)
-const detailItem = ref<WorkItem | null>(null)
-const detailLoading = ref(false)
-const detailError = ref<string | null>(null)
-const draggedItem = ref<BoardCard | null>(null)
-const { reviewDialog, takeReviewDrop } = useReviewDrop(companyId, fetchBoard)
+const {
+  boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusMoveControl, keepFocus,
+} = useBoardCardPanel()
+const {
+  moveError, reviewDialog, isMoving, onLiveMove, onDragStart, onDrop, moveTargets, moveFromMenu, onMenuToggle,
+} = useBoardCardMove({ companyId, boardId, items, columns, reload: fetchBoard, focusMoveControl, keepFocus })
 
 const burndownPoints = computed(() => {
   if (!burndown.value.length) return ''
@@ -236,27 +260,6 @@ function switchToTimeline() {
   })
 }
 
-/**
- * #14044: the board only has a summary, so opening a card must
- * fetch the item. Previously this assigned the summary straight into
- * `detailItem`, and every detail-only field — description, labels,
- * acceptance criteria, reviewers, linked PRs — read as undefined and rendered
- * blank. The panel looked like a work item with nothing written in it.
- */
-async function openDetail(summary: BoardCard) {
-  detailItem.value = null
-  detailError.value = null
-  detailLoading.value = true
-  try {
-    detailItem.value = await api.get<WorkItem>(`/api/llc/work-items/${summary.id}`)
-  } catch (err) {
-    logger.error('Failed to load work item', err)
-    detailError.value = err instanceof Error ? err.message : String(err)
-  } finally {
-    detailLoading.value = false
-  }
-}
-
 /** The detail panel saved: redraw the card from the fields a summary holds (#14075). */
 function onItemUpdated(updated: WorkItem) {
   const idx = items.value.findIndex(i => i.id === updated.id)
@@ -266,36 +269,7 @@ function onItemUpdated(updated: WorkItem) {
   if (detailItem.value?.id === updated.id) detailItem.value = updated
 }
 
-// Cards whose move request is in flight: a live re-read waits for them.
-const movingIds = new Set<string>()
-const isMoving = (id: string) => movingIds.has(id)
-const { subscribeBoard, noteSaved } = useBoardLiveCards({ boardId, items, isMoving })
-
-function onDragStart(item: BoardCard) {
-  draggedItem.value = item
-}
-
-async function onDrop(colId: string) {
-  if (!draggedItem.value || draggedItem.value.column_id === colId) return
-  const item = draggedItem.value
-  draggedItem.value = null
-  const target = columns.value.find(c => c.id === colId)
-  if (takeReviewDrop(target, item.id, itemsByColumn(colId).length)) return // #21645
-  const prevCol = item.column_id
-  item.column_id = colId
-  movingIds.add(item.id)
-  try {
-    await api.post<unknown>(`/api/llc/boards/${boardId.value}/move`, {
-      work_item_id: item.id,
-      column_id: colId,
-    })
-  } catch (err) {
-    logger.error('Move failed', err)
-    item.column_id = prevCol
-  } finally {
-    movingIds.delete(item.id)
-  }
-}
+const { subscribeBoard, noteSaved } = useBoardLiveCards({ boardId, items, isMoving, onLiveMove })
 
 async function fetchBoard() {
   isLoading.value = true
