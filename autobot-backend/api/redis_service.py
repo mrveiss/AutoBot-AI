@@ -23,48 +23,23 @@ from api.system_health import ComponentHealth, register_health_probe
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import async_lazy_singleton
 from security.human_admin import refuse_service_principal, require_human_operator
 from services.redis_service_manager import SLM_REFUSALS, RedisConnectionError, RedisServiceManager
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["Redis Service Management"])
 
-# Global service manager instance (singleton)
-_service_manager: RedisServiceManager | None = None
-_service_manager_started: bool = False
+
+async def _start_service_manager() -> RedisServiceManager:
+    """One started manager: it tracks errors and caches status across requests."""
+    manager = RedisServiceManager()
+    await manager.start()
+    logger.info("Started Redis Service Manager singleton")
+    return manager
 
 
-# Thread-safe lock for singleton
-import asyncio as _asyncio_lock
-
-_service_manager_lock = _asyncio_lock.Lock()
-
-
-async def get_service_manager() -> RedisServiceManager:
-    """
-    Get the singleton Redis Service Manager instance (thread-safe).
-
-    Uses singleton pattern to avoid creating multiple instances and maintain
-    consistent state (error tracking, status cache) across requests.
-    """
-    global _service_manager, _service_manager_started
-
-    if _service_manager is None:
-        async with _service_manager_lock:
-            # Double-check after acquiring lock
-            if _service_manager is None:
-                _service_manager = RedisServiceManager()
-                logger.info("Created Redis Service Manager singleton instance")
-
-    if not _service_manager_started:
-        async with _service_manager_lock:
-            # Double-check after acquiring lock
-            if not _service_manager_started:
-                await _service_manager.start()
-                _service_manager_started = True
-                logger.info("Started Redis Service Manager singleton")
-
-    return _service_manager
+get_service_manager = async_lazy_singleton(_start_service_manager)
 
 
 def _operation_response(result) -> ServiceOperationResponse:

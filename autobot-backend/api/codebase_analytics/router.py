@@ -10,6 +10,9 @@ from fastapi import APIRouter, Depends
 
 from auth_middleware import check_admin_permission
 
+# #24434: importing it registers the post-approval action, so the handler exists before any approve().
+from . import legacy_removal  # noqa: F401
+
 # Issue #244: Cross-Language Pattern Detector
 # Issue #208: Code Pattern Detection & Optimization
 from .endpoints import api_endpoints  # Issue #527: API Endpoint Checker
