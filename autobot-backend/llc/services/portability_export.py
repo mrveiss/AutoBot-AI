@@ -44,6 +44,9 @@ _AGENT_COLUMNS = (
     AgentOrgNode.heartbeat_cron,
     AgentOrgNode.heartbeat_enabled,
     AgentOrgNode.status,
+    AgentOrgNode.pause_reason,
+    AgentOrgNode.paused_at,
+    AgentOrgNode.pre_pause_status,
     AgentOrgNode.created_at,
 )
 
@@ -78,8 +81,9 @@ def _scrub_env(env: Optional[Dict[str, Any]], secret_map: Dict[str, str]) -> Opt
 def _agent_dict(row: Any, secret_map: Dict[str, str]) -> Dict[str, Any]:
     d = dict(row)
     d["node_id"] = str(d["node_id"])
-    if d.get("created_at"):
-        d["created_at"] = d["created_at"].isoformat()
+    for moment in ("created_at", "paused_at"):
+        if d.get(moment):
+            d[moment] = d[moment].isoformat()
     if d.get("adapter_config"):
         d["adapter_config"] = _scrub_adapter_config(d["adapter_config"], secret_map)
     return d

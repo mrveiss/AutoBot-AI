@@ -23,7 +23,7 @@ from llc.models.enums import ActivityEventType, LLCCompanyStatus
 from llc.models.export import LLCExportArtifact
 from llc.services.portability_ceo import mint_agent_ids, settle_imported_ceo
 from llc.services.portability_export import PortabilityExportMixin, _scrub_adapter_config
-from llc.services.portability_import import _PLACEHOLDER_RE, ImportRun, PortabilityImportMixin
+from llc.services.portability_import import _PLACEHOLDER_RE, ImportRun, PortabilityImportMixin, imported_lifecycle
 from llc.services.work_item_import import select_items
 from user_management.models.organization import Organization
 
@@ -488,11 +488,11 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
                 INSERT INTO agent_org_nodes
                   (id, agent_id, name, reports_to, org_role, title, capabilities,
                    company_id, adapter_type, adapter_config, heartbeat_cron,
-                   heartbeat_enabled, context_mode)
+                   heartbeat_enabled, context_mode, status, pause_reason, paused_at, pre_pause_status)
                 VALUES
                   (:id, :agent_id, :name, :reports_to, :org_role, :title, :capabilities,
                    :company_id, :adapter_type, CAST(:adapter_config AS jsonb), :heartbeat_cron,
-                   :heartbeat_enabled, :context_mode)
+                   :heartbeat_enabled, :context_mode, :status, :pause_reason, :paused_at, :pre_pause_status)
                 """).bindparams(
                 id=uuid.uuid4(),
                 agent_id=new_agent_id,
@@ -505,8 +505,8 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
                 adapter_type=agent.get("adapter_type"),
                 adapter_config=json.dumps(adapter_config),
                 heartbeat_cron=agent.get("heartbeat_cron"),
-                heartbeat_enabled=agent.get("heartbeat_enabled", False),
                 context_mode=agent.get("context_mode", "thin"),
+                **imported_lifecycle(agent),
             )
         )
         return new_agent_id
