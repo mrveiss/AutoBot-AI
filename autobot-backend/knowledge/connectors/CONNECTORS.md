@@ -87,6 +87,12 @@ belongs to that category.  The lookup is case-insensitive.
   30 days each time it is looked up.
 - A source without a version is read again after any run that ended with an error, since nothing tells
   whether it changed, also when that run did not list it. Only a run that was cut off is resumed for it.
+  The start addresses of the web crawler are such sources (#24392).
+- **How long a source without a version is left out:** only by the run that resumes a cut-off one, and only for
+  `AUTOBOT_CONNECTOR_UNVERSIONED_MARK_SECONDS` after it was read (default 7200, 2 hours; `0` to `86400`).
+  Why: without the mark the resumed run would start from zero, and with it a source that changed since is not
+  read, so the mark holds no longer than a restart and the next run need. A run that resumes later reads the
+  source again. A source with a version needs no such limit: a changed version is read at once.
 - GitLab, Gitea and Forgejo are not asked for issues or merge requests that a project has switched off,
   or for the files of an empty repository, as far as the project's own record says so. A GitLab
   repository that is switched off is not asked for files or merge requests. When the record itself cannot

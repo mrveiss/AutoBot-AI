@@ -59,10 +59,15 @@ def _gapped(connector: JiraConnector, gap: bool) -> JiraConnector:
     return connector
 
 
+async def _left_by_a_cut_off_run(connector: JiraConnector) -> None:
+    await connector._write_checkpoint("bare")  # without a version: dated, so that it counts for a while (#24392)
+    await connector._write_checkpoint("versioned", "v1")
+
+
 async def test_with_a_gap_a_cut_off_run_is_resumed_once_and_then_read_again(redis) -> None:
     connector = _gapped(JiraConnector(_config()), gap=True)
     key = connector._checkpoint_key()
-    await redis.hset(key, mapping={"bare": "", "versioned": "v1"})  # what a run that was cut off left
+    await _left_by_a_cut_off_run(connector)
     await redis.expire(key, TTL_1_MINUTE)
 
     assert (await connector.sync()).status == "partial"
@@ -76,7 +81,7 @@ async def test_with_a_gap_a_cut_off_run_is_resumed_once_and_then_read_again(redi
 
 async def test_without_a_gap_the_checkpoint_counts_as_before(redis) -> None:
     connector = _gapped(JiraConnector(_config()), gap=False)
-    await redis.hset(connector._checkpoint_key(), mapping={"bare": "", "versioned": "v1"})
+    await _left_by_a_cut_off_run(connector)
 
     assert (await connector.sync()).status == "success"
     connector._read_and_store.assert_not_awaited()
@@ -117,7 +122,7 @@ async def test_after_a_failed_source_the_ones_without_a_version_are_read_again(r
 async def test_a_run_that_did_not_list_a_source_leaves_no_mark_to_skip_it_by(redis, fails) -> None:
     connector = JiraConnector(_config())
     bare = ChangeInfo(source_id="bare", change_type="modified", timestamp=_NOW, version="")
-    await redis.hset(connector._checkpoint_key(), mapping={"bare": "", "versioned": "v1"})  # of a run cut off
+    await _left_by_a_cut_off_run(connector)
 
     async def _without_it(since=None):
         if fails == "the-listing":

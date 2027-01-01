@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Knowledge connector AUTOBOT_* environment variable registrations (#24246, #24390).
+"""Knowledge connector AUTOBOT_* environment variable registrations (#24246, #24390, #24392).
 
 Sibling of ``env_registry_knowledge`` (at the 600-line ceiling), imported by ``env_registry`` itself like every
 split module, so registration happens whenever it loads.
@@ -16,6 +16,9 @@ SLACK_LOOKBACK_BOUNDS_DAYS = (0, 365)
 #: The ONE default for ``AUTOBOT_NOTION_BLOCK_DEPTH`` and what the Notion connector accepts of it (#24390).
 NOTION_BLOCK_DEPTH_DEFAULT = 5
 NOTION_BLOCK_DEPTH_BOUNDS = (1, 20)
+#: The ONE default for ``AUTOBOT_CONNECTOR_UNVERSIONED_MARK_SECONDS`` and what is accepted of it (#24392).
+UNVERSIONED_MARK_DEFAULT_SECONDS = 7200
+UNVERSIONED_MARK_BOUNDS_SECONDS = (0, 86400)
 
 register_env_var(
     EnvVarSpec(
@@ -42,5 +45,19 @@ register_env_var(
         ),
         component="knowledge",
         range=NOTION_BLOCK_DEPTH_BOUNDS,
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONNECTOR_UNVERSIONED_MARK_SECONDS",
+        type=int,
+        default=UNVERSIONED_MARK_DEFAULT_SECONDS,
+        description=(
+            "Seconds for which a connector run that resumes a cut-off one leaves out a source without a version "
+            "that was already read; 0 reads every such source again (knowledge/connectors/sync_marks.py, #24392)."
+        ),
+        component="knowledge",
+        range=UNVERSIONED_MARK_BOUNDS_SECONDS,
     )
 )

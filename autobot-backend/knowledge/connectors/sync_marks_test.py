@@ -279,12 +279,14 @@ async def test_a_message_whose_replies_cannot_be_read_is_not_read() -> None:
 
 
 async def test_a_web_address_counts_as_read_only_when_its_pages_are_stored() -> None:
-    urls = ["https://a.example.com", "https://b.example.com"]
+    urls = ["https://a.example.com", "https://b.example.com", "https://c.example.com"]
 
-    async def _pages(seed, *_) -> list[FetchResult]:
-        return [FetchResult(url=seed, success=True, markdown=seed)]
+    def _crawler(broken: str, cut_off: str = "") -> tuple[WebCrawlerConnector, AsyncMock]:
+        async def _pages(seed, *_) -> list[FetchResult]:
+            if seed == cut_off:
+                raise asyncio.CancelledError()
+            return [FetchResult(url=seed, success=True, markdown=seed)]
 
-    def _crawler(broken: str) -> tuple[WebCrawlerConnector, AsyncMock]:
         async def _keep(content: ContentResult) -> str:
             if content.content == broken:
                 raise RuntimeError("store down")
@@ -295,11 +297,12 @@ async def test_a_web_address_counts_as_read_only_when_its_pages_are_stored() -> 
         made._crawl_seed = AsyncMock(side_effect=_pages)
         return made, made._crawl_seed
 
-    first, _ = _crawler(broken=urls[0])
-    assert (await first.sync()).status == "partial"
+    first, _ = _crawler(broken=urls[0], cut_off=urls[2])  # only a cut-off run is resumed (#24392)
+    with pytest.raises(asyncio.CancelledError):
+        await first.sync()
     second, crawled = _crawler(broken="")
     assert (await second.sync()).status == "success"
-    assert [call.args[0] for call in crawled.call_args_list] == [urls[0]]
+    assert [call.args[0] for call in crawled.call_args_list] == [urls[0], urls[2]]
 
 
 @pytest.mark.parametrize(
@@ -316,8 +319,9 @@ async def test_only_a_failure_that_can_pass_holds_a_web_address_back(url: str, f
     seed = "https://a.example.com"
     connector = WebCrawlerConnector(_config(urls=[seed], respect_robots=False))
     connector._crawl_seed = AsyncMock(return_value=[FetchResult(url=url, success=False, **failure)])
+    connector._write_checkpoint = AsyncMock(wraps=connector._write_checkpoint)
     assert (await connector.sync()).status == "partial"
-    assert bool(await connector._read_checkpoint()) is read
+    assert connector._write_checkpoint.await_count == int(read)  # what a cut-off run would leave (#24392)
 
 
 async def test_a_page_that_two_connectors_share_is_read_by_both() -> None:
