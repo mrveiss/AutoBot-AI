@@ -399,7 +399,6 @@ route:autobot-backend/api/task_memory.py:DELETE /cleanup
 route:autobot-backend/api/task_memory.py:GET /active-tasks
 route:autobot-backend/api/task_memory.py:GET /statistics
 route:autobot-backend/api/task_memory.py:POST /tasks
-route:autobot-backend/api/task_workspace_ws.py:GET /stats
 route:autobot-backend/api/templates.py:POST /templates/{template_id}/validate
 route:autobot-backend/api/usage.py:POST /record
 route:autobot-backend/api/user_management/organizations.py:DELETE /{org_id}

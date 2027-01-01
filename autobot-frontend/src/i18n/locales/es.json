@@ -5744,6 +5744,32 @@
       "title": "Administración",
       "subtitle": "Herramientas de back-office para administradores",
       "ariaLabel": "Sección de administración"
+    },
+    "sandbox": {
+      "workspaces": {
+        "title": "Espacios de trabajo de tareas",
+        "intro": "Contenedores que conservan los archivos de una tarea. Un espacio de trabajo sin usar durante una semana puede dejar de aparecer en la lista, aunque su contenedor y sus archivos sigan en el servidor.",
+        "count": "Espacios de trabajo: {count} de {max}. Al alcanzar el límite, crear otro elimina el que lleva más tiempo inactivo.",
+        "idle": "Límite de inactividad: {duration}. Ninguna tarea programada lo aplica todavía, así que un espacio inactivo permanece hasta que se elimina.",
+        "diskOn": "Límite de disco por espacio de trabajo: {size}, si el controlador de almacenamiento del servidor lo admite.",
+        "diskOff": "No se aplica ningún límite de disco a los espacios de trabajo.",
+        "colTask": "Tarea",
+        "colImage": "Imagen",
+        "colCreated": "Creado",
+        "colActive": "Última actividad",
+        "colSnapshots": "Instantáneas",
+        "remove": "Eliminar",
+        "loading": "Cargando espacios de trabajo",
+        "emptyTitle": "No hay espacios de trabajo de tareas",
+        "emptyBody": "Es normal: un espacio de trabajo solo aparece cuando se crea mediante la API de espacios de trabajo, y ninguna tarea de AutoBot crea uno por sí misma.",
+        "refused": "El servidor se ha negado a mostrar los espacios de trabajo. Se requiere acceso de administrador.",
+        "failed": "No se pudieron cargar los espacios de trabajo. El servidor necesita Docker para gestionarlos.",
+        "confirmTitle": "¿Eliminar el espacio de trabajo de la tarea {task}?",
+        "confirmBody": "Se eliminará el contenedor de la tarea {task} con todo su contenido, incluidos todos los archivos de /workspace, y la lista de sus instantáneas. No se puede deshacer. Las imágenes de instantáneas ya guardadas permanecen en el servidor.",
+        "removeFailed": "No se pudo eliminar el espacio de trabajo de la tarea {task}. Sigue en la lista."
+      },
+      "title": "Inspector del entorno aislado",
+      "subtitle": "Explorar e inspeccionar los archivos del entorno aislado de ejecución de código"
     }
   },
   "components": {

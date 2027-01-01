@@ -61,6 +61,7 @@ from services.docker_task_workspace import (
     WorkspaceInfo,
     get_task_workspace_manager,
 )
+from services.docker_workspace_removal import WorkspaceRemovalError
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/workspace", tags=["task-workspace"])
@@ -88,6 +89,10 @@ async def create_workspace(
         info = await mgr.create(task_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+    except WorkspaceRemovalError as exc:
+        logger.error("workspace: no room for task=%s: %s", task_id, exc)
+        detail = "Workspace limit reached and the oldest workspace could not be removed"
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
     except Exception as exc:
         logger.error("workspace: create failed task=%s: %s", task_id, exc)
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Docker unavailable")
@@ -176,12 +181,16 @@ async def destroy_workspace(
     task_id: str,
     _admin: bool = Depends(check_admin_permission),
 ) -> None:
-    """Stop container, remove volume, delete Redis metadata."""
+    """Remove container and volume, then the Redis metadata; 503 and the metadata kept when Docker fails."""
     mgr = await get_task_workspace_manager()
     try:
         await mgr.destroy(task_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+    except WorkspaceRemovalError as exc:
+        logger.error("workspace: destroy failed task=%s: %s", task_id, exc.__cause__ or exc)
+        detail = "The workspace could not be removed"
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
 @router.get("/stats")
@@ -189,7 +198,12 @@ async def workspace_stats(
     _admin: bool = Depends(check_admin_permission),
 ) -> dict:
     """Return quota + all active workspace metadata."""
-    from services.docker_task_workspace import _DISK_QUOTA_MB, _IDLE_EXPIRY_SECONDS, _MAX_WORKSPACES
+    from services.docker_task_workspace import (
+        _DISK_QUOTA_ENABLED,
+        _DISK_QUOTA_MB,
+        _IDLE_EXPIRY_SECONDS,
+        _MAX_WORKSPACES,
+    )
 
     mgr = await get_task_workspace_manager()
     workspaces = await mgr.list_all()
@@ -198,6 +212,7 @@ async def workspace_stats(
         "max_workspaces": _MAX_WORKSPACES,
         "idle_expiry_seconds": _IDLE_EXPIRY_SECONDS,
         "disk_quota_mb": _DISK_QUOTA_MB,
+        "disk_quota_enabled": _DISK_QUOTA_ENABLED,  # the size above is applied only when this is on
         "workspaces": [_info_to_response(w).model_dump() for w in workspaces],
     }
 

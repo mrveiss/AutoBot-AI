@@ -5249,6 +5249,31 @@
       "title": "Espace d'administration",
       "subtitle": "Outils d'administration pour les administrateurs",
       "ariaLabel": "Section d'administration"
+    },
+    "sandbox": {
+      "workspaces": {
+        "title": "Espaces de travail des tâches",
+        "intro": "Des conteneurs qui conservent les fichiers d’une tâche. Un espace de travail inutilisé depuis une semaine peut ne plus figurer dans la liste, alors que son conteneur et ses fichiers restent sur le serveur.",
+        "count": "Espaces de travail : {count} sur {max}. Une fois la limite atteinte, en créer un autre supprime celui qui est inactif depuis le plus longtemps.",
+        "idle": "Limite d’inactivité : {duration}. Aucune tâche planifiée ne l’applique encore, un espace inactif reste donc jusqu’à sa suppression.",
+        "diskOn": "Limite de disque par espace de travail : {size}, si le pilote de stockage du serveur le permet.",
+        "diskOff": "Aucune limite de disque n’est appliquée aux espaces de travail.",
+        "colTask": "Tâche",
+        "colCreated": "Créé",
+        "colActive": "Dernière activité",
+        "colSnapshots": "Instantanés",
+        "remove": "Supprimer",
+        "loading": "Chargement des espaces de travail",
+        "emptyTitle": "Aucun espace de travail de tâche",
+        "emptyBody": "C’est normal : un espace de travail n’apparaît que s’il est créé par l’API des espaces de travail, et aucune tâche AutoBot n’en crée d’elle-même.",
+        "refused": "Le serveur a refusé d’afficher les espaces de travail. Un accès administrateur est requis.",
+        "failed": "Les espaces de travail n’ont pas pu être chargés. Le serveur a besoin de Docker pour les gérer.",
+        "confirmTitle": "Supprimer l’espace de travail de la tâche {task} ?",
+        "confirmBody": "Le conteneur de la tâche {task} et tout son contenu, y compris tous les fichiers de /workspace, seront supprimés, ainsi que la liste de ses instantanés. Cette action est irréversible. Les images d’instantanés déjà enregistrées restent sur le serveur.",
+        "removeFailed": "L’espace de travail de la tâche {task} n’a pas pu être supprimé. Il figure toujours dans la liste."
+      },
+      "title": "Inspecteur du bac à sable",
+      "subtitle": "Parcourir et inspecter les fichiers du bac à sable d’exécution de code"
     }
   },
   "components": {

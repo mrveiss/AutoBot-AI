@@ -4586,6 +4586,32 @@
       "title": "Administracja",
       "subtitle": "Narzędzia zaplecza dla administratorów",
       "ariaLabel": "Sekcja administracji"
+    },
+    "sandbox": {
+      "workspaces": {
+        "title": "Przestrzenie robocze zadań",
+        "intro": "Kontenery przechowujące pliki jednego zadania. Przestrzeń nieużywana przez tydzień może nie być już na liście, choć jej kontener i pliki pozostają na serwerze.",
+        "count": "Przestrzenie robocze: {count} z {max}. Po osiągnięciu limitu utworzenie kolejnej usuwa tę, która najdłużej jest bezczynna.",
+        "idle": "Limit bezczynności: {duration}. Żadne zaplanowane zadanie jeszcze go nie stosuje, więc bezczynna przestrzeń pozostaje do czasu usunięcia.",
+        "diskOn": "Limit dysku na przestrzeń roboczą: {size}, o ile sterownik pamięci serwera to obsługuje.",
+        "diskOff": "Na przestrzenie robocze nie jest nakładany limit dysku.",
+        "colTask": "Zadanie",
+        "colImage": "Obraz",
+        "colCreated": "Utworzono",
+        "colActive": "Ostatnia aktywność",
+        "colSnapshots": "Migawki",
+        "remove": "Usuń",
+        "loading": "Ładowanie przestrzeni roboczych",
+        "emptyTitle": "Brak przestrzeni roboczych zadań",
+        "emptyBody": "To normalne: przestrzeń robocza pojawia się tylko po utworzeniu przez API przestrzeni roboczych, a żadne zadanie AutoBot nie tworzy jej samo.",
+        "refused": "Serwer odmówił pokazania przestrzeni roboczych. Wymagany jest dostęp administratora.",
+        "failed": "Nie udało się wczytać przestrzeni roboczych. Do zarządzania nimi serwer potrzebuje Dockera.",
+        "confirmTitle": "Usunąć przestrzeń roboczą zadania {task}?",
+        "confirmBody": "Kontener zadania {task} i cała jego zawartość, w tym wszystkie pliki w /workspace, zostaną usunięte wraz z listą jego migawek. Tej operacji nie można cofnąć. Zapisane już obrazy migawek pozostają na serwerze.",
+        "removeFailed": "Nie udało się usunąć przestrzeni roboczej zadania {task}. Nadal jest na liście."
+      },
+      "title": "Inspektor piaskownicy",
+      "subtitle": "Przeglądaj i sprawdzaj pliki w piaskownicy wykonywania kodu"
     }
   },
   "components": {

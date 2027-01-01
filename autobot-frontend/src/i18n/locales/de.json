@@ -5750,6 +5750,30 @@
       "title": "Verwaltung",
       "subtitle": "Back-Office-Werkzeuge für Administratoren",
       "ariaLabel": "Bereich Administration"
+    },
+    "sandbox": {
+      "workspaces": {
+        "title": "Aufgaben-Arbeitsbereiche",
+        "intro": "Container, die die Dateien einer Aufgabe aufbewahren. Ein seit einer Woche ungenutzter Arbeitsbereich wird möglicherweise nicht mehr aufgeführt, obwohl sein Container und seine Dateien auf dem Server bleiben.",
+        "count": "Arbeitsbereiche: {count} von {max}. Ist die Grenze erreicht, entfernt das Anlegen eines weiteren den am längsten ungenutzten.",
+        "idle": "Leerlaufgrenze: {duration}. Noch wendet sie kein geplanter Auftrag an, daher bleibt ein ungenutzter Arbeitsbereich bestehen, bis er entfernt wird.",
+        "diskOn": "Speichergrenze je Arbeitsbereich: {size}, sofern der Speichertreiber des Servers dies unterstützt.",
+        "diskOff": "Für Arbeitsbereiche gilt keine Speichergrenze.",
+        "colTask": "Aufgabe",
+        "colCreated": "Erstellt",
+        "colActive": "Zuletzt aktiv",
+        "remove": "Entfernen",
+        "loading": "Arbeitsbereiche werden geladen",
+        "emptyTitle": "Keine Aufgaben-Arbeitsbereiche",
+        "emptyBody": "Das ist normal: Ein Arbeitsbereich entsteht nur, wenn er über die Arbeitsbereich-API angelegt wird, und keine AutoBot-Aufgabe legt selbst einen an.",
+        "refused": "Der Server hat die Anzeige der Arbeitsbereiche verweigert. Administratorrechte sind erforderlich.",
+        "failed": "Die Arbeitsbereiche konnten nicht geladen werden. Zu ihrer Verwaltung benötigt der Server Docker.",
+        "confirmTitle": "Arbeitsbereich der Aufgabe {task} entfernen?",
+        "confirmBody": "Der Container der Aufgabe {task} und alles darin, einschließlich aller Dateien in /workspace, wird gelöscht, ebenso die Liste seiner Snapshots. Das kann nicht rückgängig gemacht werden. Bereits gespeicherte Snapshot-Images bleiben auf dem Server.",
+        "removeFailed": "Der Arbeitsbereich der Aufgabe {task} konnte nicht entfernt werden. Er wird weiterhin aufgeführt."
+      },
+      "title": "Sandbox-Inspektor",
+      "subtitle": "Dateien in der Sandbox zur Codeausführung durchsuchen und prüfen"
     }
   },
   "components": {

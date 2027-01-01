@@ -467,8 +467,8 @@ async def test_destroy_removes_container_and_volume(manager, mock_redis, mock_do
 
     await manager.destroy(task_id)
 
-    mock_docker.containers.get.return_value.kill.assert_called()
-    mock_docker.volumes.get.return_value.remove.assert_called()
+    mock_docker.containers.get.return_value.remove.assert_called_once_with(force=True)
+    mock_docker.volumes.get.return_value.remove.assert_called_once_with(force=True)
     assert mock_redis.get(_redis_meta_key(task_id)) is None
 
 

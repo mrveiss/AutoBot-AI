@@ -4596,6 +4596,32 @@
       "title": "Administrēšana",
       "subtitle": "Aizkulišu rīki administratoriem",
       "ariaLabel": "Administrēšanas sadaļa"
+    },
+    "sandbox": {
+      "workspaces": {
+        "title": "Uzdevumu darbvietas",
+        "intro": "Konteineri, kas glabā viena uzdevuma failus. Nedēļu neizmantota darbvieta var vairs nebūt sarakstā, lai gan tās konteiners un faili paliek serverī.",
+        "count": "Darbvietas: {count} no {max}. Sasniedzot robežu, jaunas izveide noņem to, kas dīkstāvē ir visilgāk.",
+        "idle": "Dīkstāves robeža: {duration}. Neviens plānotais darbs to vēl nepiemēro, tāpēc neizmantota darbvieta paliek, līdz to noņem.",
+        "diskOn": "Diska robeža katrai darbvietai: {size}, ja servera krātuves draiveris to atbalsta.",
+        "diskOff": "Darbvietām diska robeža netiek piemērota.",
+        "colTask": "Uzdevums",
+        "colImage": "Attēls",
+        "colCreated": "Izveidota",
+        "colActive": "Pēdējā aktivitāte",
+        "colSnapshots": "Momentuzņēmumi",
+        "remove": "Noņemt",
+        "loading": "Ielādē darbvietas",
+        "emptyTitle": "Uzdevumu darbvietu nav",
+        "emptyBody": "Tas ir normāli: darbvieta parādās tikai tad, ja to izveido ar darbvietu API, un neviens AutoBot uzdevums pats to neizveido.",
+        "refused": "Serveris atteicās rādīt darbvietas. Nepieciešamas administratora tiesības.",
+        "failed": "Darbvietas neizdevās ielādēt. To pārvaldībai serverim vajag Docker.",
+        "confirmTitle": "Noņemt uzdevuma {task} darbvietu?",
+        "confirmBody": "Uzdevuma {task} konteiners un viss tajā, arī visi faili mapē /workspace, tiks dzēsts kopā ar tā momentuzņēmumu sarakstu. To nevar atsaukt. Jau saglabātie momentuzņēmumu attēli paliek serverī.",
+        "removeFailed": "Uzdevuma {task} darbvietu neizdevās noņemt. Tā joprojām ir sarakstā."
+      },
+      "title": "Smilškastes inspektors",
+      "subtitle": "Pārlūkot un pārbaudīt failus koda izpildes smilškastē"
     }
   },
   "components": {

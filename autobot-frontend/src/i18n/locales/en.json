@@ -11183,6 +11183,32 @@
         "mixed": "Mixed (inference + embedding)",
         "relay": "Relay (CPU-only forwarding)"
       }
+    },
+    "sandbox": {
+      "workspaces": {
+        "title": "Task workspaces",
+        "intro": "Containers that keep the files of one task. A workspace unused for a week may no longer be listed, although its container and files stay on the server.",
+        "count": "Workspaces: {count} of {max}. At the limit, creating another one removes the one that has been idle longest.",
+        "idle": "Idle limit: {duration}. No scheduled job applies it yet, so an idle workspace stays until it is removed.",
+        "diskOn": "Disk limit per workspace: {size}, where the server's storage driver supports it.",
+        "diskOff": "No disk limit is applied to workspaces.",
+        "colTask": "Task",
+        "colImage": "Image",
+        "colCreated": "Created",
+        "colActive": "Last active",
+        "colSnapshots": "Snapshots",
+        "remove": "Remove",
+        "loading": "Loading workspaces",
+        "emptyTitle": "No task workspaces",
+        "emptyBody": "This is normal: a workspace appears only when one is created through the workspace API, and no AutoBot task creates one by itself.",
+        "refused": "The server refused to show the workspaces. Administrator access is required.",
+        "failed": "The workspaces could not be loaded. The server needs Docker to manage them.",
+        "confirmTitle": "Remove the workspace of task {task}?",
+        "confirmBody": "The container of task {task} and everything in it, including all files in /workspace, will be deleted, together with the list of its snapshots. This cannot be undone. Snapshot images already saved stay on the server.",
+        "removeFailed": "The workspace of task {task} could not be removed. It is still listed."
+      },
+      "title": "Sandbox Inspector",
+      "subtitle": "Browse and inspect files in the code-execution sandbox"
     }
   },
   "components": {

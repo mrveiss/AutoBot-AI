@@ -625,7 +625,6 @@ route:autobot-backend/api/task_memory.py:GET /tasks/history	#10603
 route:autobot-backend/api/task_memory.py:POST /tasks/{task_id}/markdown-reference	#10603
 route:autobot-backend/api/task_memory.py:PUT /tasks/{task_id}	#10603
 route:autobot-backend/api/task_workspace.py:GET /tasks/{task_id}/workspace	#10603
-route:autobot-backend/api/task_workspace_ws.py:DELETE /tasks/{task_id}	#10603
 route:autobot-backend/api/task_workspace_ws.py:GET /tasks/{task_id}	#10603
 route:autobot-backend/api/task_workspace_ws.py:POST /tasks/{task_id}/create	#10603
 route:autobot-backend/api/task_workspace_ws.py:POST /tasks/{task_id}/exec	#10603
@@ -1159,7 +1158,6 @@ route:autobot-backend/api/task_memory.py:DELETE /cleanup	#20975
 route:autobot-backend/api/task_memory.py:GET /active-tasks	#20975
 route:autobot-backend/api/task_memory.py:GET /statistics	#20975
 route:autobot-backend/api/task_memory.py:POST /tasks	#20975
-route:autobot-backend/api/task_workspace_ws.py:GET /stats	#20976
 route:autobot-backend/api/templates.py:POST /templates/{template_id}/validate	#20973
 route:autobot-backend/api/usage.py:POST /record	#20974
 route:autobot-backend/api/user_management/organizations.py:DELETE /{org_id}	#20971

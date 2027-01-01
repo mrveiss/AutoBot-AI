@@ -4948,6 +4948,32 @@
       "title": "Administração",
       "subtitle": "Ferramentas de back-office para administradores",
       "ariaLabel": "Seção de administração"
+    },
+    "sandbox": {
+      "workspaces": {
+        "title": "Espaços de trabalho de tarefas",
+        "intro": "Contentores que guardam os ficheiros de uma tarefa. Um espaço de trabalho sem uso há uma semana pode deixar de aparecer na lista, embora o seu contentor e ficheiros permaneçam no servidor.",
+        "count": "Espaços de trabalho: {count} de {max}. Atingido o limite, criar outro remove o que está inativo há mais tempo.",
+        "idle": "Limite de inatividade: {duration}. Nenhuma tarefa agendada o aplica ainda, por isso um espaço inativo permanece até ser removido.",
+        "diskOn": "Limite de disco por espaço de trabalho: {size}, se o controlador de armazenamento do servidor o permitir.",
+        "diskOff": "Não é aplicado limite de disco aos espaços de trabalho.",
+        "colTask": "Tarefa",
+        "colImage": "Imagem",
+        "colCreated": "Criado",
+        "colActive": "Última atividade",
+        "colSnapshots": "Instantâneos",
+        "remove": "Remover",
+        "loading": "A carregar espaços de trabalho",
+        "emptyTitle": "Sem espaços de trabalho de tarefas",
+        "emptyBody": "Isto é normal: um espaço de trabalho só aparece quando é criado através da API de espaços de trabalho, e nenhuma tarefa do AutoBot cria um por si.",
+        "refused": "O servidor recusou mostrar os espaços de trabalho. É necessário acesso de administrador.",
+        "failed": "Não foi possível carregar os espaços de trabalho. O servidor precisa do Docker para os gerir.",
+        "confirmTitle": "Remover o espaço de trabalho da tarefa {task}?",
+        "confirmBody": "O contentor da tarefa {task} e tudo o que contém, incluindo todos os ficheiros em /workspace, serão eliminados, juntamente com a lista dos seus instantâneos. Não é possível anular. As imagens de instantâneos já guardadas permanecem no servidor.",
+        "removeFailed": "Não foi possível remover o espaço de trabalho da tarefa {task}. Continua na lista."
+      },
+      "title": "Inspetor da sandbox",
+      "subtitle": "Navegar e inspecionar os ficheiros da sandbox de execução de código"
     }
   },
   "components": {

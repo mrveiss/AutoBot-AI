@@ -48,6 +48,7 @@ from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from constants.ttl_constants import TTL_7_DAYS
+from services.docker_workspace_removal import destroy_each, remove_container_and_volume
 from services.task_workspace_common import validate_task_id
 
 logger = get_logger(__name__)
@@ -323,12 +324,14 @@ class TaskWorkspaceManager:
         return info
 
     async def destroy(self, task_id: str) -> None:
-        """Stop container, remove volume, delete Redis keys.  Best-effort."""
+        """Remove container and volume, then the Redis keys; WorkspaceRemovalError keeps the keys."""
         validate_task_id(task_id)
         info = await self.get(task_id)
         if info is None:
             return
-        await asyncio.to_thread(self._destroy_sync, info)
+        await asyncio.to_thread(
+            remove_container_and_volume, self._docker, info.container_id, info.volume_name, NotFound
+        )
         await asyncio.to_thread(self._redis.delete, _redis_meta_key(task_id))
         await asyncio.to_thread(self._redis.delete, f"{_REDIS_KEY_PREFIX}{task_id}:snapshots")
         logger.info("workspace: destroyed task=%s", task_id)
@@ -366,11 +369,8 @@ class TaskWorkspaceManager:
         """Destroy workspaces idle longer than _IDLE_EXPIRY_SECONDS."""
         cutoff = time.time() - _IDLE_EXPIRY_SECONDS
         workspaces = await self.list_all()
-        destroyed: list[str] = []
-        for ws in workspaces:
-            if ws.last_active < cutoff:
-                await self.destroy(ws.task_id)
-                destroyed.append(ws.task_id)
+        idle = [ws.task_id for ws in workspaces if ws.last_active < cutoff]
+        destroyed = await destroy_each(self.destroy, idle)
         if destroyed:
             logger.info("workspace: GC evicted %d idle workspaces", len(destroyed))
         return destroyed
@@ -493,14 +493,6 @@ class TaskWorkspaceManager:
         sock = self._docker.api.exec_start(exec_id, detach=False, tty=tty, socket=True)
         return {"exec_id": exec_id, "socket": sock, "container_id": container_id}
 
-    def _destroy_sync(self, info: WorkspaceInfo) -> None:
-        self._stop_container_sync(info.container_id, force=True)
-        try:
-            vol = self._docker.volumes.get(info.volume_name)
-            vol.remove(force=True)
-        except (NotFound, APIError) as exc:
-            logger.debug("workspace: volume remove failed (may already be gone): %s", exc)
-
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
@@ -518,7 +510,7 @@ class TaskWorkspaceManager:
             return
         oldest = sorted(workspaces, key=lambda w: w.last_active)
         to_evict = oldest[: len(workspaces) - _MAX_WORKSPACES + 1]
-        for ws in to_evict:
+        for ws in to_evict:  # one that cannot go raises: no other workspace is destroyed in its place
             logger.warning("workspace: quota eviction task=%s", ws.task_id)
             await self.destroy(ws.task_id)
 
