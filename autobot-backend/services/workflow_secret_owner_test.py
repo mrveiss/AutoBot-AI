@@ -112,6 +112,51 @@ def test_a_reference_left_in_place_is_logged_with_the_count_and_the_workflow_onl
     assert not [text for text in (_NAME, "OTHER", _ALICE, _BOB, _CAROL) if text in lines[0]]
 
 
+def test_the_same_owner_cannot_store_a_name_twice(secrets) -> None:
+    with pytest.raises(ValueError):
+        secrets.create_secret(_NAME, "second", _ALICE)
+    assert _values(secrets) == {_ALICE: "value-a", _BOB: "value-b"}
+
+
+def _store_row(store, value: str, owner: str, **columns) -> str:
+    """A row written straight to the store, as one saved before the duplicate-name rule."""
+    return store.create_secret(_NAME, "api_key", value, scope=WORKFLOW_SCOPE, created_by=owner, **columns)["id"]
+
+
+def test_a_delete_removes_and_records_every_row_of_the_callers_name(store) -> None:
+    past = (now_utc() - timedelta(minutes=1)).isoformat()
+    mine = [
+        _store_row(store, "one", _ALICE),
+        _store_row(store, "two", _ALICE),
+        _store_row(store, "old", _ALICE, chat_id="wf-1", expires_at=past),
+    ]
+    theirs = _store_row(store, "value-b", _BOB)
+
+    assert WorkflowSecretService(secrets_service=store).delete_secret(_NAME, _ALICE) is True
+
+    assert [row["id"] for row in store.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True)] == [theirs]
+    for secret_id in mine:
+        assert "deactivated" in [entry["action"] for entry in store.get_audit_log(secret_id)]
+
+
+def test_an_expired_row_does_not_hide_a_live_one(store) -> None:
+    past = (now_utc() - timedelta(minutes=1)).isoformat()
+    _store_row(store, "old", _ALICE, chat_id="wf-1", expires_at=past)
+    _store_row(store, "live", _ALICE, chat_id="wf-2")
+
+    assert WorkflowSecretService(secrets_service=store).get_secret_value(_NAME, _ALICE) == "live"
+
+
+def test_an_expired_secret_does_not_block_a_new_one(store) -> None:
+    past = (now_utc() - timedelta(minutes=1)).isoformat()
+    _store_row(store, "old", _ALICE, expires_at=past)
+    service = WorkflowSecretService(secrets_service=store)
+
+    service.create_secret(_NAME, "new", _ALICE)
+
+    assert service.get_secret_value(_NAME, _ALICE) == "new"
+
+
 # --- through the routes ---------------------------------------------------------
 
 
@@ -161,3 +206,9 @@ def test_a_second_person_may_store_the_same_name(client, secrets) -> None:
     assert created.status_code == 201
     assert secrets.get_secret_value(_NAME, _CAROL) == "value-c"
     assert _values(secrets) == {_ALICE: "value-a", _BOB: "value-b"}
+
+
+def test_a_second_secret_of_the_callers_name_is_a_409(client, secrets) -> None:
+    response = client(_ALICE).post("/api/workflow-secrets", json={"name": _NAME, "value": "second"})
+    assert response.status_code == 409
+    assert secrets.get_secret_value(_NAME, _ALICE) == "value-a"

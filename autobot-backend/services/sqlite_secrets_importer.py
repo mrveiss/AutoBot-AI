@@ -55,15 +55,18 @@ class ImportReport:
     failed: list[str] = field(default_factory=list)
 
 
-#: The rows an import may read: active, and not past their expiry (the store's own test, as in its listing).
+#: The rows an import reads: active, and not past their expiry. A row whose expiry SQLite cannot parse is read and
+#: flagged ``bad_expiry``, so it is reported as failed and not left out of the counts.
 _ACTIVE_ROWS = (
-    "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by, expires_at "
-    "FROM secrets WHERE is_active = 1 AND (expires_at IS NULL OR datetime(expires_at) > datetime('now'))"
+    "SELECT id, name, description, secret_type, encrypted_value, scope, chat_id, created_by, expires_at, "
+    "(expires_at IS NOT NULL AND datetime(expires_at) IS NULL) AS bad_expiry "
+    "FROM secrets WHERE is_active = 1 "
+    "AND (expires_at IS NULL OR datetime(expires_at) IS NULL OR datetime(expires_at) > datetime('now'))"
 )
 
 
 def _read_active_rows(sqlite_path: str, name_prefix: str | None = None) -> list[dict]:
-    """Read active, unexpired rows from the legacy SQLite secrets store (sync, one-shot).
+    """Read active rows that are not expired from the legacy SQLite secrets store (sync, one-shot).
 
     With *name_prefix*, only rows whose name starts with it, compared as written: no wildcard, no case folding.
     """
@@ -135,6 +138,9 @@ async def import_sqlite_secrets(
         src = str(row["id"])
         if src in already:
             report.skipped_existing += 1
+            continue
+        if row["bad_expiry"]:
+            report.failed.append(f"{src}: expiry is not a date")
             continue
         owner_raw = row.get("created_by")
         if not owner_raw:

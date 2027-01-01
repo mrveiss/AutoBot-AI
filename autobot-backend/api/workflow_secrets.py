@@ -90,6 +90,7 @@ async def _audited_change(
     """Run an UPDATE or DELETE behind its ``attempted`` record, then record how it ended (#22627, #20557).
 
     The attempt answers 503 when it cannot be stored, so no secret is replaced or removed without a trail.
+    Create writes the same attempt in its own route.
     """
     verb = operation.lower()
     await _record(operation, http_request, owner_id, name, "attempted", phase="before_write")
@@ -130,6 +131,7 @@ async def create_workflow_secret(
     Issue #2153, #2303.
     """
     owner_id = require_principal_id(current_user)
+    await _record("CREATE", http_request, owner_id, request.name, "attempted", phase="before_write")  # 503 if unstored
     try:
         result = _svc().create_secret(
             name=request.name,

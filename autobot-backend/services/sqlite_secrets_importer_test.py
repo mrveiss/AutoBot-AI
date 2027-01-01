@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import uuid
 from datetime import timedelta
@@ -13,6 +14,7 @@ from datetime import timedelta
 import pytest
 
 from autobot_shared.time_utils import now_utc, parse_utc_iso
+from services import sqlite_secrets_importer as importer
 from services.credential_write import CONNECTOR_NAME_PREFIX
 from services.sqlite_secrets_importer import _build_secret_grant, _read_active_rows
 
@@ -70,3 +72,26 @@ def test_a_future_expiry_is_kept_and_no_expiry_stays_none(legacy_store) -> None:
         row_id: _build_secret_grant(row, b"v", uuid.uuid4(), bytes(32))[0].expires_at for row_id, row in rows.items()
     }
     assert kept == {"no-expiry": None, "later": parse_utc_iso(_FUTURE)}
+
+
+def test_an_expiry_that_is_not_a_date_is_counted_and_reported_as_failed(legacy_store, monkeypatch) -> None:
+    conn = sqlite3.connect(legacy_store)
+    conn.execute(
+        "INSERT INTO secrets (id, name, expires_at, is_active) VALUES (?,?,?,?)",
+        ("bad-expiry", "connector:g:auth", "next week", 1),
+    )
+    conn.commit()
+    conn.close()
+
+    async def nothing_imported(_session) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(importer, "_existing_markers", nothing_imported)
+    run = importer.import_sqlite_secrets(
+        None, sqlite_path=legacy_store, fernet=None, root_key=bytes(32), name_prefix=CONNECTOR_NAME_PREFIX
+    )
+
+    report = asyncio.run(run)  # no row here has an owner, so none reaches the session or the key
+
+    assert report.total == 3
+    assert "bad-expiry: expiry is not a date" in report.failed and len(report.failed) == 3

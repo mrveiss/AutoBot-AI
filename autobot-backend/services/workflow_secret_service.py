@@ -140,8 +140,11 @@ class WorkflowSecretService:
         Returns:
             Metadata dict (no value field — never returned after creation).
 
+        Raises ``ValueError`` when *owner_id* already has an unexpired secret of this name and workflow.
+
         Issue #2153.
         """
+        self._refuse_second_name(name, owner_id, self._build_chat_id(workflow_id))
         result = self._svc.create_secret(
             name=name,
             secret_type=secret_type,
@@ -189,16 +192,26 @@ class WorkflowSecretService:
         """The one ownership rule (#2321): a row belongs to the principal id in ``created_by``, or to nobody."""
         return [row for row in rows if owner_id and row.get("created_by") == owner_id]
 
+    def _mine(self, name: str, owner_id: str, *, include_expired: bool) -> List[Dict]:
+        """*owner_id*'s stored secrets called *name*, newest first."""
+        rows = self._svc.list_secrets(scope=WORKFLOW_SCOPE, include_expired=include_expired)
+        return [row for row in self._owned(rows, owner_id) if row["name"] == name]
+
+    def _refuse_second_name(self, name: str, owner_id: str, chat_id: str | None) -> None:
+        """One unexpired secret per owner, name and workflow; the table's UNIQUE skips a NULL ``chat_id``."""
+        if any(row["chat_id"] == chat_id for row in self._mine(name, owner_id, include_expired=False)):
+            raise ValueError("The caller already has a secret of this name")
+
     def _find(
         self, name: str, owner_id: str, *, include_value: bool = False, accessed_by: str | None = None
     ) -> Dict | None:
         """The ONE lookup by name: *owner_id*'s live secret called *name*, else ``None``.
 
-        Reading, updating and deleting all go through it. Another person's secret of that name answers exactly as an
-        unknown name does. When the owner stored the name more than once (for several workflows), the oldest is taken.
+        Reading and updating go through it. Another person's secret of that name answers exactly as an unknown name
+        does. When the owner stored the name more than once (for several workflows), the oldest unexpired is taken.
         """
-        rows = self._svc.list_secrets(scope=WORKFLOW_SCOPE, include_expired=True)  # newest first
-        mine = [row for row in self._owned(rows, owner_id) if row["name"] == name]
+        # With none unexpired, an expired one is still looked up, so the store records why it was refused.
+        mine = self._mine(name, owner_id, include_expired=False) or self._mine(name, owner_id, include_expired=True)
         if not mine:
             self._svc.record_access_failure(REASON_NOT_FOUND, name=name, scope=WORKFLOW_SCOPE, accessed_by=accessed_by)
             return None
@@ -253,7 +266,7 @@ class WorkflowSecretService:
 
     def delete_secret(self, name: str, owner_id: str) -> bool:
         """
-        Deactivate a workflow secret by name.
+        Deactivate every secret of this name that the person stored; the store records each one.
 
         Args:
             name: Secret name.
@@ -264,16 +277,14 @@ class WorkflowSecretService:
 
         Issue #2153.
         """
-        existing = self._find(name, owner_id)
-        if existing is None:
+        mine = self._mine(name, owner_id, include_expired=True)
+        if not mine:
+            self._svc.record_access_failure(REASON_NOT_FOUND, name=name, scope=WORKFLOW_SCOPE)
             return False
-        deleted = self._svc.delete_secret(
-            secret_id=existing["id"],
-            deleted_by=owner_id,
-        )
+        deleted = sum(self._svc.delete_secret(secret_id=row["id"], deleted_by=owner_id) for row in mine)
         if deleted:
-            logger.info("Workflow secret deleted: owner=%s", owner_id)
-        return deleted
+            logger.info("Workflow secret deleted: owner=%s count=%d", owner_id, deleted)
+        return deleted > 0
 
     # ------------------------------------------------------------------
     # Secret resolution

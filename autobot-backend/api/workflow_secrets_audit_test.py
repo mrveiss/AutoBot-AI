@@ -60,37 +60,21 @@ def _create():
     return routes.create_workflow_secret(WorkflowSecretCreateRequest(name=_NAME, value=_VALUE), _request(), _USER)
 
 
-_CHANGES = [(_update, "update_secret", "secret.update"), (_delete, "delete_secret", "secret.delete")]
+def _stored_or_changed(method: str):
+    return {"id": "row-1", "name": _NAME} if method == "create_secret" else True
 
 
-@pytest.mark.asyncio
-async def test_a_create_is_recorded_once_without_the_value(trail):
-    trail.svc.create_secret.return_value = {"id": "row-1", "name": _NAME}
-    await _create()
-    trail.plain.assert_awaited_once()
-    args, kwargs = trail.plain.await_args
-    assert args == ("secret.create", "success") and kwargs["user_id"] == "s-1"
-    assert kwargs["details"] == {"name": _NAME, "phase": "completed"}
-    assert _VALUE not in repr(trail.plain.await_args)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(("error", "status_code"), [(ValueError, 409), (RuntimeError, 500)])
-async def test_a_refused_create_is_recorded_by_the_kind_of_failure_only(trail, error, status_code):
-    trail.svc.create_secret.side_effect = error(f"cannot store {_VALUE}")
-    with pytest.raises(HTTPException) as refused:
-        await _create()
-    assert refused.value.status_code == status_code
-    trail.plain.assert_awaited_once()
-    assert trail.plain.await_args.args == ("secret.create", "failed")
-    assert trail.plain.await_args.kwargs["details"]["reason"] == error.__name__
-    assert _VALUE not in repr(trail.plain.await_args)
+_CHANGES = [
+    (_create, "create_secret", "secret.create"),
+    (_update, "update_secret", "secret.update"),
+    (_delete, "delete_secret", "secret.delete"),
+]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("call", "method", "action"), _CHANGES)
 async def test_a_change_is_recorded_before_it_runs_and_its_outcome_is_linked(trail, call, method, action):
-    getattr(trail.svc, method).side_effect = lambda **_kw: trail.order.append("changed") or True
+    getattr(trail.svc, method).side_effect = lambda **_kw: trail.order.append("changed") or _stored_or_changed(method)
     await call()
     assert trail.order == ["attempted", "changed", "success"]
     attempt, outcome = trail.rows
@@ -110,14 +94,18 @@ async def test_a_change_that_cannot_be_recorded_first_does_not_happen(trail, cal
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("call", "method", "action"), _CHANGES)
 @pytest.mark.parametrize(
-    ("answer", "outcome", "status_code"),
-    [([False], "denied", 404), (RuntimeError(f"cannot store {_VALUE}"), "failed", 500)],
+    ("call", "method", "answer", "outcome", "status_code"),
+    [
+        (_update, "update_secret", [False], "denied", 404),
+        (_delete, "delete_secret", [False], "denied", 404),
+        (_create, "create_secret", ValueError(f"cannot store {_VALUE}"), "failed", 409),
+        (_create, "create_secret", RuntimeError(f"cannot store {_VALUE}"), "failed", 500),
+        (_update, "update_secret", RuntimeError(f"cannot store {_VALUE}"), "failed", 500),
+        (_delete, "delete_secret", RuntimeError(f"cannot store {_VALUE}"), "failed", 500),
+    ],
 )
-async def test_a_change_that_did_not_happen_is_not_recorded_as_done(
-    trail, call, method, action, answer, outcome, status_code
-):
+async def test_a_change_that_did_not_happen_is_not_recorded_as_done(trail, call, method, answer, outcome, status_code):
     getattr(trail.svc, method).side_effect = answer
     with pytest.raises(HTTPException) as refused:
         await call()
