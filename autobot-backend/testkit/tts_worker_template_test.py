@@ -24,7 +24,7 @@ def test_a_changed_template_changes_what_the_tests_get():
 
 
 def test_only_the_requested_closure_runs():
-    namespace = load_tts_worker_template({"_is_gated_model"})
+    namespace = load_tts_worker_template({"_compute_degraded_state"})
     assert "_load_model" not in namespace and "app" not in namespace and "_model" not in namespace
 
 

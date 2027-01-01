@@ -28,6 +28,7 @@ import os
 import urllib.robotparser
 from urllib.parse import urlparse
 
+from autobot_shared.robots_text import read_robots_text
 from autobot_shared.single_flight import SingleFlight
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ async def _fetch_robots_text(domain: str) -> str:
         async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
             async with session.get(robots_url, allow_redirects=False) as resp:
                 if resp.status == 200:
-                    return await resp.text(encoding="utf-8", errors="replace")
+                    return await read_robots_text(resp)
                 if 300 <= resp.status < 400:
                     logger.warning(
                         "content_reach robots.txt fetch for %s got redirect (HTTP %s); "

@@ -361,6 +361,10 @@ nodesource_base_url: "{{ lookup('env', 'AUTOBOT_NODESOURCE_BASE_URL') | default(
 # this index must have CUDA builds of both (#23757: cu130 ends before torchvision 0.29.2). Override for a
 # GPU or driver this CUDA does not suit.
 backend_torch_cuda_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CUDA_INDEX_URL') | default('https://download.pytorch.org/whl/cu132', true) }}"
+# The label that index gives its builds ("+cu132"), empty for an index not named that way. pip keeps an installed
+# +cu132 for `==2.14.1` when the index offers +cu130, so the backend and the speech worker both name it (#23757).
+backend_torch_cuda_label: >-
+  {{ backend_torch_cuda_index_url | regex_findall('(cu[0-9]+)/*$') | map('regex_replace', '^', '+') | join }}
 # The CPU-only builds of the same version, for the speech worker (#23921).
 tts_torch_cpu_index_url: "{{ lookup('env', 'AUTOBOT_TORCH_CPU_INDEX_URL') | default('https://download.pytorch.org/whl/cpu', true) }}"
 

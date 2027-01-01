@@ -48,7 +48,7 @@ from .lifecycle_hooks import (  # noqa: F401 -- re-exported: manager, graph and 
     _emit_repairable_error,
 )
 from .models import WorkflowSession
-from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url
+from .outbound_url import _VALID_URL_SCHEMES, _normalize_outbound_url, shown_url
 from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
@@ -340,7 +340,7 @@ async def _emit_prompt_hooks(
     )
     return await _emit_full_prompt_ready(
         full_prompt,
-        {"endpoint": endpoint, "model": model},
+        {"endpoint": shown_url(endpoint), "model": model},
         {"session_id": session.session_id, "message": message},
     )
 
@@ -426,7 +426,7 @@ class LLMHandlerMixin:
 
             url = await discover_ollama_url()
             if url and url.startswith(_VALID_URL_SCHEMES):
-                logger.info("Ollama endpoint from SLM discovery: %s", url)
+                logger.info("Ollama endpoint from SLM discovery: %s", shown_url(url))
                 return url
         except Exception as e:
             logger.debug("SLM service discovery unavailable: %s", e)
@@ -710,7 +710,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
         )
 
-        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", ollama_endpoint, selected_model)
+        logger.info("[ChatWorkflowManager] Ollama request to %s, model %s", shown_url(ollama_endpoint), selected_model)
 
         return {
             "endpoint": ollama_endpoint,
@@ -804,7 +804,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": ollama_endpoint}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -849,7 +849,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         import aiohttp
 
         # Issue #4259: Wire BEFORE_LLM_CALL hook
-        llm_params = {"model": selected_model, "endpoint": ollama_endpoint}
+        llm_params = {"model": selected_model, "endpoint": shown_url(ollama_endpoint)}
         should_proceed = await _emit_before_llm_call(interpretation_prompt, llm_params, session_id)
         if not should_proceed:
             logger.info("[Issue #4259] LLM call cancelled by BEFORE_LLM_CALL hook")
@@ -883,7 +883,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                     chunk = data.get("response", "")
                     if chunk:
                         # Issue #4259: Wire DURING_LLM_STREAMING hook
-                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": ollama_endpoint})
+                        await _emit_during_llm_streaming(chunk, session_id, {"endpoint": shown_url(ollama_endpoint)})
                         full_response += chunk
                         yield WorkflowMessage(
                             type="stream",
