@@ -594,7 +594,7 @@ export default config;
  * Get backend URL (backward compatibility).
  *
  * Defaults to '' (proxy mode) so browser calls stay same-origin and nginx at the
- * frontend VM proxies /api and /ws to the backend. This is the deployed norm
+ * frontend VM proxies /api to the backend. This is the deployed norm
  * (#10348): a same-origin SPA behind a reverse proxy under CSP `connect-src 'self'`.
  *
  * #12339: a baked backend host and port alone must NOT force an
