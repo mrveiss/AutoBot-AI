@@ -1,0 +1,151 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+
+/**
+ * #21629 — what the unmounted DeploymentWizard did and the New Deployment dialog did not:
+ * register the target node from the dialog, show each node's status, fall back to the built-in
+ * roles when the role list cannot be read, choose a role's dependencies, and stay shut while
+ * the deployment is being created.
+ */
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { createPinia, setActivePinia } from 'pinia'
+import en from '@/locales/en.json'
+import DeploymentsView from './DeploymentsView.vue'
+
+const h = vi.hoisted(() => ({
+  nodes: [] as Record<string, unknown>[],
+  roles: null as Record<string, unknown>[] | null,
+}))
+
+// Plain functions rather than `vi.fn`s: the suite runs with `mockReset: true`.
+vi.mock('@/composables/useSlmApi', () => ({
+  useSlmApi: () => ({
+    getDeployments: async () => [],
+    getBlueGreenDeployments: async () => ({ deployments: [] }),
+    getRoleOwners: async () => ({}),
+    getNodes: async () => [...h.nodes],
+    getRoles: async () => {
+      if (!h.roles) throw new Error('role list unavailable')
+      return h.roles
+    },
+  }),
+}))
+
+vi.mock('@/composables/useSlmWebSocket', () => ({
+  useSlmWebSocket: () => ({
+    connect: () => {},
+    disconnect: () => {},
+    subscribeAll: () => {},
+    onDeploymentStatus: () => {},
+    onRollbackEvent: () => {},
+  }),
+}))
+
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {}, params: {} }),
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+}))
+
+vi.mock('@/components/AddNodeModal.vue', () => ({
+  default: {
+    name: 'AddNodeModal',
+    props: ['visible'],
+    emits: ['added', 'close'],
+    template: `<button data-testid="stub-register" @click="$emit('added', { node_id: 'node-new' })">register</button>`,
+  },
+}))
+
+const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
+
+const node = (id: string, status: string) => ({
+  node_id: id,
+  hostname: id,
+  ip_address: '10.0.0.1',
+  status,
+  roles: [],
+})
+
+const role = (name: string, dependencies: string[] = []) => ({
+  name,
+  description: `${name} role`,
+  category: 'core',
+  dependencies,
+})
+
+type Vm = {
+  showWizard: boolean
+  isCreatingDeployment: boolean
+  newDeployment: { node_id: string; roles: string[] }
+}
+
+async function openDialog() {
+  const wrapper = mount(DeploymentsView, { global: { plugins: [i18n], stubs: { Teleport: true } } })
+  await flushPromises()
+  const vm = wrapper.vm as unknown as Vm
+  vm.showWizard = true
+  await flushPromises()
+  return { wrapper, vm }
+}
+
+describe('DeploymentsView new deployment dialog (#21629)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    h.nodes = []
+    h.roles = [role('backend', ['database']), role('database')]
+  })
+
+  it('registers a node from the dialog and selects it', async () => {
+    const { wrapper, vm } = await openDialog()
+    expect(wrapper.find('[data-testid="stub-register"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="deploy-add-node"]').trigger('click')
+    h.nodes = [node('node-new', 'pending')]
+    await wrapper.get('[data-testid="stub-register"]').trigger('click')
+    await flushPromises()
+
+    expect(vm.newDeployment.node_id).toBe('node-new')
+    expect(wrapper.get('select').element.value).toBe('node-new')
+  })
+
+  it("shows each node's status in the target list", async () => {
+    h.nodes = [node('node-a', 'offline')]
+    const { wrapper } = await openDialog()
+
+    expect(wrapper.get('select').text()).toContain('node-a (10.0.0.1) - offline')
+  })
+
+  it('offers the built-in roles when the role list cannot be read', async () => {
+    h.roles = null
+    const { wrapper } = await openDialog()
+
+    expect(wrapper.text()).toContain('slm-backend')
+  })
+
+  it('chooses the roles a role depends on, and takes out only the role clicked', async () => {
+    const { wrapper, vm } = await openDialog()
+    const row = () => wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('backend role'))!
+
+    await row().trigger('click')
+    expect(vm.newDeployment.roles).toEqual(['backend', 'database'])
+
+    await row().trigger('click')
+    expect(vm.newDeployment.roles).toEqual(['database'])
+  })
+
+  it('has no close button while the deployment is being created, and one when idle', async () => {
+    const { wrapper, vm } = await openDialog()
+    expect(wrapper.find('.aui-dialog-close').exists()).toBe(true)
+
+    vm.isCreatingDeployment = true
+    await flushPromises()
+    await wrapper.get('.aui-dialog-overlay').trigger('click')
+
+    expect(wrapper.find('.aui-dialog-close').exists()).toBe(false)
+    expect(vm.showWizard).toBe(true)
+  })
+})

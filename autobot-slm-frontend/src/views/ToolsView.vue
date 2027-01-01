@@ -73,12 +73,9 @@ const tools = [
   },
 ]
 
-// #16704: the shared implementation, not a second copy of it. This view is
-// the one FleetToolsTab was extracted FROM, and #16239's consolidation onto
-// useFleetTools lost this file to a merge-conflict reconciliation in #16702.
-// The composable's own names are kept where they match; the two this view
-// has always called something else are renamed here rather than in the
-// composable, so FleetToolsTab is untouched.
+// #16704: the shared implementation, not a second copy of it. The composable's
+// own names are kept where they match; the one this view has always called
+// something else is renamed here.
 const {
   activeTool,
   loading,
@@ -99,8 +96,8 @@ const {
   runShellCommand: runAnsibleCommand,
 } = useFleetTools()
 
-// Shared with FleetToolsTab (#16256): one fetch path, one set of failure
-// semantics for the node's service journal, instead of a second direct call.
+// #16256: one fetch path, one set of failure semantics for the node's service
+// journal, instead of a second direct call.
 const nodeServices = useNodeServices(selectedNode)
 
 // What this view alone offers, built on the shared `runTool`/`requireInput`
@@ -170,7 +167,7 @@ async function runHealthCheck(): Promise<void> {
 }
 
 // A failed fetch rethrows (#15620), so runTool shows it instead of
-// "No logs available" -- the same shape FleetToolsTab already uses.
+// "No logs available".
 async function getServiceLogs(): Promise<void> {
   if (!requireInput(!!selectedNode.value && !!selectedService.value, 'toolsView.pleaseSelectANodeAndService')) return
   await runTool(
