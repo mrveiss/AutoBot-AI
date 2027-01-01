@@ -25,6 +25,7 @@ from repo_tests._paths import repo_root
 from tools.lint import _parse_cache as parse_cache
 
 _CLIENT = "autobot-backend/services/tts_client.py"
+_THROUGHPUT = "autobot-backend/services/tts_throughput.py"
 _PROVIDER = "autobot-backend/voice_processing/providers/generic_provider.py"
 
 
@@ -195,7 +196,7 @@ def test_both_wav_duration_sites_use_the_shared_helper() -> None:
     """One arithmetic, two callers — asserted as a CALL, because a mention is not a call.
 
     The first version of this test asserted ``"wav_duration_seconds" in source``, which is
-    **always true** of ``tts_client.py``: the import line and ``def _wav_duration_seconds``
+    **always true** of the speech client's measuring module: the import line and ``def _wav_duration_seconds``
     both contain the substring, so the caller could revert to inline arithmetic and this
     still passed. I wrote this guard precisely because the helper's own test cannot notice a
     departing caller, and the first version had the same blind spot through a different
@@ -208,7 +209,7 @@ def test_both_wav_duration_sites_use_the_shared_helper() -> None:
     check carries the claim; the division check catches a duplicate inline added *beside* a
     surviving call.
     """
-    for rel in (_CLIENT, _PROVIDER):
+    for rel in (_THROUGHPUT, _PROVIDER):
         tree = parse_cache.parse((repo_root() / rel).read_text(encoding="utf-8"))
         assert _calls_named(tree, "wav_duration_seconds") >= 1, (
             f"{rel} mentions wav_duration_seconds but never CALLS it; the duration "

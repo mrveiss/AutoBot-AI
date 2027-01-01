@@ -354,12 +354,12 @@ async def test_stream_or_synthesize_warns_and_records_below_real_time(caplog):
 
     with (
         patch("services.tts_client.get_http_client", return_value=mock_client),
-        patch("services.tts_client.time.monotonic", side_effect=_advance_on_chunk),
+        patch("services.tts_throughput.time.monotonic", side_effect=_advance_on_chunk),
         patch(
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         received = [c async for c in tts_client.stream_or_synthesize("hello")]
@@ -389,12 +389,12 @@ async def test_stream_or_synthesize_does_not_warn_at_or_above_real_time(caplog):
 
     with (
         patch("services.tts_client.get_http_client", return_value=mock_client),
-        patch("services.tts_client.time.monotonic", side_effect=_advance_slightly),
+        patch("services.tts_throughput.time.monotonic", side_effect=_advance_slightly),
         patch(
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         received = [c async for c in tts_client.stream_or_synthesize("hello")]
@@ -480,12 +480,12 @@ async def test_stream_or_synthesize_does_not_bill_consumer_backpressure_to_the_w
 
     with (
         patch("services.tts_client.get_http_client", return_value=mock_client),
-        patch("services.tts_client.time.monotonic", _monotonic),
+        patch("services.tts_throughput.time.monotonic", _monotonic),
         patch(
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         async for _ in tts_client.stream_or_synthesize("hello"):
@@ -530,12 +530,12 @@ async def test_stream_or_synthesize_excludes_warm_up_from_the_rate(caplog):
 
     with (
         patch("services.tts_client.get_http_client", return_value=mock_client),
-        patch("services.tts_client.time.monotonic", _monotonic),
+        patch("services.tts_throughput.time.monotonic", _monotonic),
         patch(
             "autobot_shared.monitoring.prometheus_metrics.get_metrics_manager",
             return_value=metrics,
         ),
-        caplog.at_level(logging.WARNING, logger="services.tts_client"),
+        caplog.at_level(logging.WARNING, logger="services.tts_throughput"),
     ):
         tts_client = TTSClient()
         async for _ in tts_client.stream_or_synthesize("hello"):

@@ -5,8 +5,9 @@
 """WAV arithmetic shared by every service that measures audio (#13841).
 
 Two call sites computed ``getnframes() / float(framerate)`` independently
-(`services/tts_client.py`, `voice_processing/providers/generic_provider.py`) and
-there was no audio module to put it in, which is how it got duplicated.
+(`services/tts_client.py`, now `services/tts_throughput.py`, and
+`voice_processing/providers/generic_provider.py`) and there was no audio module to
+put it in, which is how it got duplicated.
 
 TAKES AN OPEN HANDLE, deliberately, rather than bytes or a path. The two callers
 differ in everything except the arithmetic: one is handed WAV **bytes** from a

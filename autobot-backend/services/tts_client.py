@@ -16,24 +16,38 @@ Usage:
         wav_bytes = await client.synthesize("Hello world", voice_id="alba")
 """
 
-import io
 import json
 import time
-import wave
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
 import aiohttp
 
-from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_utils import blank_to_none
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.monitoring.metrics.tts import REALTIME_FACTOR_FLOOR, TtsRoute
+from autobot_shared.monitoring.metrics.tts import TtsRoute
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import TTL_5_MINUTES
+from services.tts_errors import (  # noqa: F401 -- callers import these from here
+    _ROUTE_NOT_SERVED,
+    HTTP_SERVER_ERROR_MIN,
+    UNKNOWN_VOICE_DETAIL,
+    VOICE_IN_USE_CODE,
+    TTSReferenceAudioRejected,
+    TTSStreamUnsupported,
+    TTSVoiceInUse,
+    TTSVoiceNotFound,
+    TTSWorkerUnavailable,
+    _carries_code,
+    _error_body,
+    _is_unsupported_audio,
+    _raise_for_unknown_voice,
+    raise_for_worker_status,
+)
 from services.tts_stream_framing import STREAM_END_MARKER_HEADER, read_stream_frames
+from services.tts_throughput import _SynthesisThroughput, _wav_duration_seconds  # noqa: F401 -- same
 
 logger = get_logger(__name__)
 
@@ -80,251 +94,6 @@ def _resolve_stream_probe_ttl() -> int:
 STREAM_PROBE_TTL = _resolve_stream_probe_ttl()
 
 _client_instance: "TTSClient | None" = None
-
-
-def _wav_duration_seconds(wav_bytes: bytes) -> float:
-    """Return the playable length of a WAV payload, or 0.0 if it cannot be read.
-
-    Used to measure synthesis throughput (#12460). The worker's streamed chunks
-    are complete mini-WAVs, so each one carries the header this needs. Anything
-    unparseable contributes nothing rather than raising: telemetry must never be
-    able to break audio delivery.
-    """
-    try:
-        with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
-            # Arithmetic shared with generic_provider.py (#13841). This function keeps
-            # the bytes input and the never-raise policy; only the formula is shared.
-            return wav_duration_seconds(wav)
-    except Exception:
-        logger.debug("Unparseable WAV payload; excluded from throughput", exc_info=True)
-        return 0.0
-
-
-class _SynthesisThroughput:
-    """Audio produced vs the time the worker spent producing it (#12460).
-
-    Time-to-first-audio was fixed in #13215, but a worker that then sustains
-    below real time starves the player and stutters anyway. The real-time factor
-    is the number that separates those two failures, and nothing was recording
-    it, so a worker running at 0.2x looked healthy on every dashboard.
-
-    Only the intervals the worker is actually generating in are counted. This
-    is an async generator feeding a WebSocket and a StreamingResponse, so it is
-    suspended at each ``yield`` for as long as the consumer takes to forward the
-    chunk. Billing that back-pressure to the worker would fire the
-    below-real-time alert against a healthy one whenever a client is slow.
-
-    NOT THE SAME NUMBER AS THE CLIENT'S (#13841). ``useVoiceOutput.ts``'s
-    ``_observeChunkRate`` also calls its result a real-time factor, and measures
-    something else on purpose: audio over WALL time since its first chunk, so it
-    includes network transit and consumer scheduling. This one answers *is the
-    worker fast enough*; that one answers *will the player starve*.
-
-    So this figure MUST NOT be emitted on the stream for the client to size its
-    pre-roll from. Excluding yield time is exactly what makes it wrong for that
-    use: a healthy worker behind a slow link reports well above 1.0 while audio
-    arrives below it, the client would skip the pre-roll, and the player would
-    stutter -- the case pre-roll exists for. The two are not duplicates and
-    reconciling them would break the consumer that needs the link counted.
-    """
-
-    def __init__(self, route: TtsRoute) -> None:
-        self.route = route
-        self._producing_seconds = 0.0
-        self._audio_seconds = 0.0
-        self._first_chunk_seconds: float | None = None
-        self._first_chunk_audio = 0.0
-        self._chunks = 0
-        self._mark: float | None = None
-
-    def start(self) -> None:
-        """Open a production interval — before a request, and after each yield."""
-        self._mark = time.monotonic()
-
-    def observe(self, wav_bytes: bytes) -> None:
-        """Close the production interval this payload arrived on."""
-        if self._mark is not None:
-            self._producing_seconds += time.monotonic() - self._mark
-            self._mark = None
-        duration = _wav_duration_seconds(wav_bytes)
-        self._chunks += 1
-        if self._first_chunk_seconds is None:
-            # The first interval is connect + upload + model warm-up, not
-            # generation rate. It is time-to-first-audio, and it is reported as
-            # exactly that below rather than folded into the factor.
-            self._first_chunk_seconds = self._producing_seconds
-            self._first_chunk_audio = duration
-        self._audio_seconds += duration
-
-    def _steady_state(self) -> tuple[float, float]:
-        """``(audio_seconds, wall_seconds)`` with the warm-up interval removed.
-
-        Dropping the first interval and the audio it produced removes
-        time-to-first-audio -- connect, upload and model warm-up -- which is not a
-        generation rate. It does NOT make this the client's quantity, and the
-        earlier version of this docstring claimed it did (review on #17887).
-
-        What stays excluded here and is included there: ``throughput.start()``
-        restarts AFTER each yield, so network transit and consumer scheduling are
-        not billed to the worker. The client's ``_observeChunkRate`` measures audio
-        over wall time at the far end of the link, because that is what its pre-roll
-        has to survive. Warm-up removal makes the two comparable in SHAPE; it does
-        not make them the same measurement, and #13841 exists because a sentence
-        like the one this replaces is how they get reconciled by mistake.
-
-        A single-chunk synthesis (the whole-utterance route) has no steady state to
-        isolate, so its one interval is the only rate available.
-        """
-        if self._chunks > 1 and self._first_chunk_seconds is not None:
-            return (
-                self._audio_seconds - self._first_chunk_audio,
-                self._producing_seconds - self._first_chunk_seconds,
-            )
-        return self._audio_seconds, self._producing_seconds
-
-    def _emit_metrics(self, audio_seconds: float, wall_seconds: float) -> None:
-        """Record the throughput, or carry on silently if metrics are unavailable."""
-        try:
-            # Lazy import to avoid a circular dependency with prometheus_metrics.
-            from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
-
-            metrics = get_metrics_manager()
-            metrics.record_tts_synthesis(self.route, audio_seconds, wall_seconds)
-        except Exception:
-            logger.debug("TTS throughput metrics unavailable", exc_info=True)
-
-    def _warn_if_below_realtime(self, audio_seconds: float, wall_seconds: float) -> None:
-        """The alertable half: a sustained sub-1.0x worker stutters every player."""
-        factor = audio_seconds / wall_seconds
-        if factor < REALTIME_FACTOR_FLOOR:
-            logger.warning(
-                "TTS synthesis ran below real time: %.2fx (%.1fs of audio in %.1fs via %s) — "
-                "streamed playback drains faster than the worker fills it",
-                factor,
-                audio_seconds,
-                wall_seconds,
-                self.route,
-            )
-
-    def report(self) -> None:
-        """Emit the metrics and warn when the worker ran below real time.
-
-        A synthesis that produced no measurable audio (cancelled before the
-        first chunk, or an unparseable payload) carries no rate and is skipped
-        rather than recorded as a 0.0x outlier.
-        """
-        audio_seconds, wall_seconds = self._steady_state()
-        # Latency telemetry stands on its own — a payload we could not measure
-        # the duration of still tells us how long the caller waited. So this runs
-        # before the no-measurable-audio return below, not after it.
-        if self._first_chunk_seconds is not None:
-            self._record_first_chunk(self._first_chunk_seconds)
-        if audio_seconds <= 0 or wall_seconds <= 0:
-            return
-        self._emit_metrics(audio_seconds, wall_seconds)
-        self._warn_if_below_realtime(audio_seconds, wall_seconds)
-
-    def _record_first_chunk(self, seconds: float) -> None:
-        """Report time-to-first-audio, independent of whether a rate was derived."""
-        try:
-            from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
-
-            get_metrics_manager().record_tts_first_chunk(self.route, seconds)
-        except Exception:
-            logger.debug("TTS first-chunk metrics unavailable", exc_info=True)
-
-
-#: First HTTP status that means the worker, not the request, failed.
-HTTP_SERVER_ERROR_MIN = 500
-
-
-class TTSReferenceAudioRejected(RuntimeError):
-    """The worker could not decode the reference audio (HTTP 422): the client's file, not a server fault (#18477)."""
-
-
-#: The code the worker and this API give a delete refused because a synthesis holds the voice (#23315).
-VOICE_IN_USE_CODE = "voice.in_use"
-
-
-class TTSVoiceInUse(RuntimeError):
-    """The worker refused to delete a voice a running synthesis holds (HTTP 409); retry once it ends (#23315)."""
-
-
-#: What the worker's 404 detail holds for a voice it does not have; any other 404 is a route it does not serve.
-UNKNOWN_VOICE_DETAIL = "Voice profile not found"
-
-
-class TTSVoiceNotFound(RuntimeError):
-    """The worker holds no voice with the requested id (HTTP 404): the request's fault, not the worker's (#19866)."""
-
-
-def _raise_for_unknown_voice(status: int, body: str) -> None:
-    """Raise ``TTSVoiceNotFound`` when the worker's answer says it does not have the voice."""
-    if status == 404 and UNKNOWN_VOICE_DETAIL in body:
-        raise TTSVoiceNotFound(f"TTS worker error {status}: {body}")
-
-
-class TTSWorkerUnavailable(RuntimeError):
-    """The worker answered with a server error (HTTP 5xx): the worker is at fault, not the request (#17783).
-
-    The only worker failure a caller may answer with a different voice; every other ``RuntimeError`` is the
-    caller's request being refused and must surface.
-    """
-
-
-#: An answer that says the route is not served. An unknown voice is a 404 too, and is told apart before this.
-_ROUTE_NOT_SERVED = (404, 405)
-
-
-def raise_for_worker_status(status: int, body: str, what: str = "TTS worker error") -> None:
-    """Raise ``TTSWorkerUnavailable`` for a 5xx or a route nothing serves, else a plain ``RuntimeError`` (#19866)."""
-    down = status >= HTTP_SERVER_ERROR_MIN or status in _ROUTE_NOT_SERVED
-    error = TTSWorkerUnavailable if down else RuntimeError
-    raise error(f"{what} {status}: {body}")
-
-
-def _is_unsupported_audio(body: str) -> bool:
-    """Whether a worker 422 is the undecodable-reference rejection (#18477).
-
-    A 422 carrying ``UNSUPPORTED_AUDIO_CODE`` is. So is a 422 carrying no code at all: a worker still on the
-    pre-code template sends a plain-text detail, and a mixed deploy must keep its typed rejection rather than
-    turn it into a 500. A 422 with a different code is some other refusal, and so is FastAPI's request-validation
-    422 (a ``detail`` list): that is a malformed request, which no worker template sends for audio.
-    """
-    # Function-local: the media package import chain is not inert (see api/voice.py _whisper_sync).
-    from media.audio.reference_wav import UNSUPPORTED_AUDIO_CODE  # noqa: PLC0415
-
-    try:
-        detail = json.loads(body).get("detail")
-    except (ValueError, AttributeError):
-        return True  # not a JSON object: no code
-    if isinstance(detail, list):
-        return False  # FastAPI request validation: a bad request, not the reference audio
-    code = detail.get("code") if isinstance(detail, dict) else None
-    return code is None or code == UNSUPPORTED_AUDIO_CODE
-
-
-async def _error_body(resp: aiohttp.ClientResponse) -> str:
-    """Read a worker error body without losing the status classification.
-
-    A truncated or undecodable error body (``aiohttp.ClientPayloadError``, ``UnicodeDecodeError``) must not
-    replace the status-based verdict: a 5xx stays ``TTSWorkerUnavailable`` and a 4xx stays a refused request,
-    instead of surfacing as a transport failure that the caller answers with the offline voice (#17783).
-    """
-    try:
-        return await resp.text()
-    except (aiohttp.ClientError, UnicodeDecodeError) as exc:
-        return f"<error body unreadable: {type(exc).__name__}>"
-
-
-class TTSStreamUnsupported(RuntimeError):
-    """The worker does not serve ``/tts/synthesize/stream`` (#12886).
-
-    Distinct from a generic worker failure: it means the deployed worker's
-    route table predates the backend calling it, so the whole-utterance route
-    is the correct thing to use instead. Any other status is a real error and
-    must not be retried against a different endpoint.
-    """
 
 
 class TTSClient:
@@ -574,16 +343,6 @@ class TTSClient:
         except Exception as e:
             logger.warning("Failed to delete voice %s: %s", voice_id, e)
         return False
-
-
-async def _carries_code(resp, code: str) -> bool:
-    """True when the worker's error body is ``{"detail": {"code": code, ...}}`` (#23315)."""
-    try:
-        body = await resp.json(content_type=None)
-    except (aiohttp.ContentTypeError, ValueError):  # a non-JSON body; ValueError covers JSONDecodeError
-        return False
-    detail = body.get("detail") if isinstance(body, dict) else None
-    return isinstance(detail, dict) and detail.get("code") == code
 
 
 def get_tts_client() -> TTSClient:
