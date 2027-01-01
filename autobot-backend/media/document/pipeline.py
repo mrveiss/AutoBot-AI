@@ -10,7 +10,6 @@
 """Document processing pipeline for text documents, PDFs, DOCX, etc."""
 
 import asyncio
-import base64
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
@@ -91,23 +90,6 @@ class DocumentPipeline(BasePipeline):
 
         extracted, ocr = await recover_scanned_pages(extracted, raw_bytes)
         return self._to_result(extracted, media_input.metadata, ocr)
-
-    # ------------------------------------------------------------------
-    # Decoding helpers
-    # ------------------------------------------------------------------
-
-    def _decode_input(self, data: Any) -> bytes:
-        """Normalize input to bytes (base64 string, bytes, or file path)."""
-        if isinstance(data, bytes):
-            return data
-        if isinstance(data, str):
-            # Try base64 first, then treat as file path
-            try:
-                return base64.b64decode(data)
-            except Exception:
-                with open(data, "rb") as fh:
-                    return fh.read()
-        raise ValueError(f"Unsupported document data type: {type(data)}")
 
     # ------------------------------------------------------------------
     # Result adaptation

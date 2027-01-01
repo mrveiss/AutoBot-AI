@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from api import voice_access
 from api.queued_transcription import QUEUED_RESPONSES, queued_if_long
 from api.schemas_agent import VoiceCreateResponse
 from api.schemas_code import (
@@ -49,9 +50,7 @@ def resolve_tts_provider():
     return impls[0] if impls else _canonical_tts_client()
 
 
-router = APIRouter(
-    dependencies=[Depends(check_admin_permission)],
-)
+router = APIRouter()  # no router-wide gate: each route states its own (#24385)
 # Separate router for Realtime MCP endpoints — authenticated users (not admin-only)
 realtime_router = APIRouter()
 logger = get_logger(__name__)
@@ -147,7 +146,7 @@ async def _synthesized_audio_response(req: Request, text: str, voice_id: str, la
     )
 
 
-@router.post("/listen", response_model=VoiceListenResponse)
+@router.post("/listen", response_model=VoiceListenResponse, dependencies=[Depends(check_admin_permission)])
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_listen_api",
@@ -252,6 +251,9 @@ async def voice_speak_api(
             content={"message": "Permission denied to speak via voice."},
         )
 
+    voice_access.gate_server_playback(request, current_user, play_locally)
+    await voice_access.require_offered_voice(request, current_user, voice_id, resolve_tts_provider)
+
     # Streaming sends bytes to the CALLER as they are produced; server playback
     # blocks until the whole utterance has been spoken here. Serving both from one
     # request would make `stream` silently useless, so the combination is refused
@@ -308,6 +310,7 @@ async def voice_synthesize_api(
             content={"message": "Permission denied to synthesize voice."},
         )
 
+    await voice_access.require_offered_voice(request, current_user, voice_id, resolve_tts_provider)
     # Synthesise first, then audit. Logging "success" before the worker is
     # called would record a success for a run that then 500s (#13215 review).
     # With stream=true the status is committed before the body is produced, so
@@ -322,6 +325,7 @@ async def voice_synthesize_api(
 @router.post(  # Returns audio/wav Response — no Pydantic schema
     "/clone-voice",
     response_model=None,
+    dependencies=[Depends(check_admin_permission)],
     responses={400: {"description": "No consent attestation (voice.consent_required)"}},
 )
 @with_error_handling(
@@ -372,15 +376,16 @@ async def voice_clone_api(
     error_code_prefix="VOICE",
 )
 @service_opt_in("slm-voice-proxy")
-async def voice_list_api():
+async def voice_list_api(current_user: dict = Depends(voice_access.require_voice_list)):
     """List available voice profiles from TTS worker."""
     with speech_failures():
-        return await resolve_tts_provider().list_voices()
+        return await voice_access.voices_for(current_user, await resolve_tts_provider().list_voices())
 
 
 @router.post(
     "/voices/create",
     response_model=VoiceCreateResponse,
+    dependencies=[Depends(check_admin_permission)],
     responses={400: {"description": "No consent attestation (voice.consent_required)"}},
 )
 @with_error_handling(
@@ -407,6 +412,7 @@ async def voice_create_api(
 @router.delete(
     "/voices/{voice_id}",
     response_model=VoiceDeleteResponse,
+    dependencies=[Depends(check_admin_permission)],
     responses={404: {"description": "No such voice"}, 409: {"description": "In use by a synthesis (voice.in_use)"}},
 )
 @with_error_handling(
