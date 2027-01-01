@@ -825,6 +825,7 @@
     "textTooLong": "Daļa teksta ir garāka, nekā serveris izrunā vienā pieprasījumā, tāpēc tā netika izrunāta.",
     "replyShortened": "Atbilde ir gara, tāpēc tiek izrunāts tikai tās sākums.",
     "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
+    "speechNotInstalled": "Šajā serverī runas izvade nav uzstādīta, tāpēc atbildes nevar nolasīt skaļi. Administrators var uzstādīt runas servisu (skatiet instalēšanas rokasgrāmatas sadaļu par runas izvadi).",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {
       "url": "saite",

@@ -824,6 +824,7 @@
     "textTooLong": "Parte do texto é mais longa do que o servidor lê num só pedido, por isso não foi lida.",
     "replyShortened": "A resposta é longa, por isso só o início é lido.",
     "speechNotPermitted": "A sua conta não tem permissão para usar a fala.",
+    "speechNotInstalled": "A saída de voz não está instalada neste servidor, por isso as respostas não podem ser lidas em voz alta. Um administrador pode configurar um serviço de voz (consulte a saída de voz no guia de instalação).",
     "tapToEnableAudio": "Toque em qualquer lugar para ativar a reprodução de áudio",
     "speech": {
       "url": "um link",

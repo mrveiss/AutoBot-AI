@@ -10,6 +10,7 @@ import { useToast } from '@autobot/ui'
 import i18n from '@/i18n'
 import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { SPEECH_NOT_INSTALLED_CODE } from '@/composables/voiceSpeechCodes'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('voiceOutputNotices')
@@ -21,6 +22,7 @@ const VOICE_LIST_FAILURE_MEMORY = 10 * 60_000
 
 let _noVoicesNotifiedAt = 0
 let _unavailableNotifiedAt = 0
+let _notInstalledAt = 0
 let _voiceListFailures = 0
 let _voiceListFailedAt = 0
 let _tapHintNotifiedAt = 0
@@ -46,6 +48,15 @@ export function notifySpeechUnavailable(): void {
   _unavailableNotifiedAt = now
   logger.warn('TTS service cannot be reached')
   useToast().showToast(i18n.global.t('voice.speechUnavailable'), 'warning')
+}
+
+/** #19866: the installation has no speech worker; said with what to do, not as a passing outage. */
+export function notifySpeechNotInstalled(): void {
+  const now = Date.now()
+  if (now - _notInstalledAt < NOTICE_COOLDOWN) return
+  _notInstalledAt = now
+  logger.warn('No speech worker is installed')
+  useToast().showToast(i18n.global.t('voice.speechNotInstalled'), 'warning')
 }
 
 /** #24385: a chosen voice that is not offered gave way to the default one; a burst says so once. */
@@ -90,6 +101,10 @@ function _recordListOutcome(outcome: ApiResourceOutcome): void {
     return
   }
   if (outcome.aborted) return
+  if (outcome.error?.message.includes(SPEECH_NOT_INSTALLED_CODE)) {
+    notifySpeechNotInstalled() // #19866: the first answer is enough, it will not change by asking again
+    return
+  }
   const now = Date.now()
   _voiceListFailures = now - _voiceListFailedAt < VOICE_LIST_FAILURE_MEMORY ? _voiceListFailures + 1 : 1
   _voiceListFailedAt = now

@@ -69,7 +69,8 @@ def _get_vm_definitions() -> Dict[str, str]:
     from autobot_shared.ssot_config import VMConfig, get_config
 
     try:
-        return get_config().vm_definitions
+        # #19866: a blank host is a role this installation does not have, so no certificate is made for it
+        return {name: host for name, host in get_config().vm_definitions.items() if host}
     except Exception:
         # Fallback for standalone PKI tool usage - use SSOT defaults
         vm = VMConfig()

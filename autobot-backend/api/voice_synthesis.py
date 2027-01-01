@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+import api.speech_output_health  # noqa: F401 -- registers the speech_output health probe (#19866)
 from api import voice_access
 from api.schemas_agent import VoiceCreateResponse
 from api.schemas_code import VoiceDeleteResponse
@@ -311,7 +312,8 @@ async def voice_delete_api(voice_id: str):
     """Delete a custom voice profile."""
     tts = speech_output.resolve_tts_provider()
     try:
-        success = await tts.delete_voice(voice_id)
+        with speech_failures():
+            success = await tts.delete_voice(voice_id)
     except TTSVoiceInUse:  # #23315: a running synthesis holds it; the client may retry, it is not missing
         raise HTTPException(
             status_code=409, detail={"code": VOICE_IN_USE_CODE, "message": "The voice is in use by a synthesis"}

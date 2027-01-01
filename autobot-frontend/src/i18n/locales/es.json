@@ -822,6 +822,7 @@
     "textTooLong": "Parte del texto es más larga de lo que el servidor lee en una sola solicitud, por lo que no se ha leído.",
     "replyShortened": "La respuesta es larga, así que solo se lee su comienzo.",
     "speechNotPermitted": "Su cuenta no tiene permiso para usar la voz.",
+    "speechNotInstalled": "La salida de voz no está instalada en este servidor, por lo que las respuestas no se pueden leer en voz alta. Un administrador puede configurar un servicio de voz (consulte la salida de voz en la guía de instalación).",
     "tapToEnableAudio": "Toca en cualquier lugar para habilitar la reproducción de audio",
     "speech": {
       "url": "un enlace",

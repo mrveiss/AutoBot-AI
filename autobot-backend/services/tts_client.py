@@ -34,14 +34,15 @@ from autobot_shared.monitoring.metrics.tts import REALTIME_FACTOR_FLOOR, TtsRout
 from autobot_shared.ssot_config import config, get_config
 from autobot_shared.ssot_constants import TTL_5_MINUTES
 from services.tts_stream_framing import STREAM_END_MARKER_HEADER, read_stream_frames
+from services.tts_worker_setup import (
+    TTSWorkerNotConfigured,
+    TTSWorkerUnavailable,
+    require_worker_url,
+)
 
 logger = get_logger(__name__)
 
 _ssot = get_config()
-TTS_WORKER_HOST = config.tts_worker_host
-TTS_WORKER_PORT = config.tts_worker_port
-TTS_WORKER_URL = f"http://{TTS_WORKER_HOST}:{TTS_WORKER_PORT}"
-
 HEALTH_TIMEOUT = 2.0
 SYNTHESIS_TIMEOUT = 60.0
 
@@ -264,14 +265,6 @@ def _raise_for_unknown_voice(status: int, body: str) -> None:
         raise TTSVoiceNotFound(f"TTS worker error {status}: {body}")
 
 
-class TTSWorkerUnavailable(RuntimeError):
-    """The worker answered with a server error (HTTP 5xx): the worker is at fault, not the request (#17783).
-
-    The only worker failure a caller may answer with a different voice; every other ``RuntimeError`` is the
-    caller's request being refused and must surface.
-    """
-
-
 #: An answer that says the route is not served. An unknown voice is a 404 too, and is told apart before this.
 _ROUTE_NOT_SERVED = (404, 405)
 
@@ -330,10 +323,14 @@ class TTSStreamUnsupported(RuntimeError):
 class TTSClient:
     """Async HTTP client for the AutoBot TTS worker."""
 
-    def __init__(self, base_url: str = TTS_WORKER_URL) -> None:
-        self.base_url = base_url
+    def __init__(self, base_url: str | None = None) -> None:
+        self.base_url = config.tts_worker_url if base_url is None else base_url  # empty: no worker (#19866)
         # monotonic deadline until which the streaming route is known-absent
         self._stream_absent_until: float = 0.0
+
+    def _url(self, path: str) -> str:
+        """*path* on the worker; ``TTSWorkerNotConfigured`` when this installation has none (#19866)."""
+        return require_worker_url(self.base_url) + path
 
     async def is_available(self) -> bool:
         """Return True if the TTS worker health check passes."""
@@ -341,7 +338,7 @@ class TTSClient:
             timeout = aiohttp.ClientTimeout(total=HEALTH_TIMEOUT)
             client = get_http_client()
             async with client.tracked_request(
-                "GET", f"{self.base_url}/health", timeout=timeout, suppress_error_log=True, guard_egress=EGRESS_POLICY
+                "GET", self._url("/health"), timeout=timeout, suppress_error_log=True, guard_egress=EGRESS_POLICY
             ) as resp:
                 if resp.status == 200:
                     data = await resp.json()
@@ -361,7 +358,7 @@ class TTSClient:
             data.add_field("language", language)
         client = get_http_client()
         async with client.tracked_request(
-            "POST", f"{self.base_url}/tts/synthesize", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
+            "POST", self._url("/tts/synthesize"), data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
                 body = await _error_body(resp)
@@ -389,7 +386,7 @@ class TTSClient:
         client = get_http_client()
         async with client.tracked_request(
             "POST",
-            f"{self.base_url}/tts/synthesize/stream",
+            self._url("/tts/synthesize/stream"),
             data=data,
             timeout=timeout,
             headers={STREAM_END_MARKER_HEADER: "1"},  # ask for terminal frames; an older worker ignores it (#23372)
@@ -497,7 +494,7 @@ class TTSClient:
         )
         client = get_http_client()
         async with client.tracked_request(
-            "POST", f"{self.base_url}/tts/clone-voice", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
+            "POST", self._url("/tts/clone-voice"), data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
                 body = await _error_body(resp)
@@ -515,7 +512,7 @@ class TTSClient:
         try:
             client = get_http_client()
             async with client.tracked_request(
-                "GET", f"{self.base_url}/voices", timeout=timeout, suppress_error_log=True, guard_egress=EGRESS_POLICY
+                "GET", self._url("/voices"), timeout=timeout, suppress_error_log=True, guard_egress=EGRESS_POLICY
             ) as resp:
                 if resp.status == 200:
                     voices = await resp.json()
@@ -523,6 +520,8 @@ class TTSClient:
                         return voices
                     raise ValueError("the answer is not a voice list")
                 status = resp.status
+        except TTSWorkerNotConfigured:
+            raise
         except Exception as e:
             logger.warning("Failed to list voices: %s", type(e).__name__)
             raise TTSWorkerUnavailable("The voice list could not be read") from e
@@ -545,7 +544,7 @@ class TTSClient:
         )
         client = get_http_client()
         async with client.tracked_request(
-            "POST", f"{self.base_url}/voices/create", data=data, timeout=timeout, guard_egress=EGRESS_POLICY
+            "POST", self._url("/voices/create"), data=data, timeout=timeout, guard_egress=EGRESS_POLICY
         ) as resp:
             if resp.status != 200:
                 body = await _error_body(resp)
@@ -561,7 +560,7 @@ class TTSClient:
             client = get_http_client()
             async with client.tracked_request(
                 "DELETE",
-                f"{self.base_url}/voices/{voice_id}",
+                self._url(f"/voices/{voice_id}"),
                 timeout=timeout,
                 suppress_error_log=True,
                 guard_egress=EGRESS_POLICY,
@@ -569,7 +568,7 @@ class TTSClient:
                 if resp.status == 409 and await _carries_code(resp, VOICE_IN_USE_CODE):
                     raise TTSVoiceInUse(voice_id)
                 return resp.status == 200
-        except TTSVoiceInUse:
+        except (TTSVoiceInUse, TTSWorkerNotConfigured):
             raise
         except Exception as e:
             logger.warning("Failed to delete voice %s: %s", voice_id, e)

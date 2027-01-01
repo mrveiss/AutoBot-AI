@@ -11,12 +11,14 @@ is enabled.
 import asyncio
 
 from autobot_shared.logging_manager import get_logger
+from services.tts_worker_setup import report_speech_output_setup
 
 logger = get_logger(__name__)
 
 
 async def register_speech_providers() -> None:
     """Register the speech providers, off the event loop. A failure is logged and startup goes on."""
+    report_speech_output_setup()  # #19866: an installation without a speech worker says so at startup
     try:
         await asyncio.to_thread(__import__, "voice_processing.providers.registry_init")  # #23409: importing registers
         from voice_processing.providers.registry_init import initialize_providers  # cached: the thread imported it

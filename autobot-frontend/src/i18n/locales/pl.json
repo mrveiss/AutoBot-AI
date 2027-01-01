@@ -819,6 +819,7 @@
     "textTooLong": "Część tekstu jest dłuższa, niż serwer odczytuje w jednym żądaniu, więc nie została odczytana.",
     "replyShortened": "Odpowiedź jest długa, więc odczytywany jest tylko jej początek.",
     "speechNotPermitted": "Twoje konto nie ma uprawnień do korzystania z mowy.",
+    "speechNotInstalled": "Na tym serwerze nie zainstalowano wyjścia głosowego, więc odpowiedzi nie można odczytać na głos. Administrator może skonfigurować usługę mowy (zobacz sekcję o wyjściu głosowym w instrukcji instalacji).",
     "tapToEnableAudio": "Dotknij dowolnego miejsca, aby włączyć odtwarzanie dźwięku",
     "speech": {
       "url": "link",

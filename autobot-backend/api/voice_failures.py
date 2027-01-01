@@ -8,6 +8,7 @@ Every answer carries a fixed code and message: a worker's or a socket's error te
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import aclosing, contextmanager
 
@@ -16,14 +17,18 @@ from fastapi import HTTPException
 from starlette.requests import ClientDisconnect
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from services.speech_output import TEXT_TOO_LONG_CODE, SpeechTextTooLong, text_too_long_message
 from services.synthetic_audio import UnmarkableAudio
 from services.tts_client import TTSReferenceAudioRejected, TTSVoiceNotFound, TTSWorkerUnavailable
 from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFailed
+from services.tts_worker_setup import SETUP_ACTION, TTSWorkerNotConfigured
 
 logger = get_logger(__name__)
 
 SPEECH_UNAVAILABLE_CODE = "voice.speech_unavailable"
+#: This installation has no speech worker: not an outage, and retrying does not help (#19866).
+SPEECH_NOT_INSTALLED_CODE = "voice.speech_not_installed"
 #: How often a request that waits for its first audio is asked whether its client is still there.
 _CLIENT_CHECK_SECONDS = 0.5
 
@@ -32,8 +37,17 @@ _CLIENT_CHECK_SECONDS = 0.5
 SPEECH_SERVICE_DOWN = (TTSWorkerUnavailable, aiohttp.ClientError, asyncio.TimeoutError, OSError, UnmarkableAudio)
 
 
+def _not_installed(exc: TTSWorkerNotConfigured) -> HTTPException:
+    """The coded 503 for an installation without a speech worker; the message says what to do."""
+    log_once(logger, logging.WARNING, "speech-not-installed-request", "Speech was asked for: %s", exc)
+    message = f"Speech output is not installed on this server. An administrator can set it up: {SETUP_ACTION}"
+    return HTTPException(status_code=503, detail={"code": SPEECH_NOT_INSTALLED_CODE, "message": message})
+
+
 def speech_unavailable(exc: BaseException) -> HTTPException:
-    """The coded 503 for a speech service that is down (#19866)."""
+    """The coded 503 for a speech service that is down, or one that was never installed (#19866)."""
+    if isinstance(exc, TTSWorkerNotConfigured):
+        return _not_installed(exc)
     logger.warning("Speech output is not available: %s: %s", type(exc).__name__, exc)
     return HTTPException(
         status_code=503,

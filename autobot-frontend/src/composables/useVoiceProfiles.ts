@@ -17,6 +17,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
+import { SPEECH_NOT_INSTALLED_CODE } from '@/composables/voiceSpeechCodes'
 
 const logger = createLogger('useVoiceProfiles')
 
@@ -69,6 +70,9 @@ const VOICE_IN_USE_KEY = 'voice.errors.inUse'
 export const VOICE_CONSENT_REQUIRED_CODE = 'voice.consent_required'
 const VOICE_CONSENT_REQUIRED_KEY = 'voice.errors.consentRequired'
 
+/** #19866: shown when the installation has no speech worker. */
+const SPEECH_NOT_INSTALLED_KEY = 'voice.speechNotInstalled'
+
 function clearErrors(): void {
   error.value = null
   errorKey.value = null
@@ -112,9 +116,16 @@ const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
   onSuccess: (data) => {
     voices.value = data
   },
+  // #19866: keep the code of an installation without a speech worker, which the status alone does not tell
+  onResponse: async (response) => {
+    const body = await response.text?.().catch(() => '')
+    if (!body?.includes(SPEECH_NOT_INSTALLED_CODE)) return undefined
+    return `fetchVoices returned ${response.status} ${SPEECH_NOT_INSTALLED_CODE}`
+  },
   onError: (message) => {
     logger.error('fetchVoices error:', message)
-    failWith({ text: message })
+    const notInstalled = message.includes(SPEECH_NOT_INSTALLED_CODE)
+    failWith(notInstalled ? { key: SPEECH_NOT_INSTALLED_KEY } : { text: message })
   },
 })
 

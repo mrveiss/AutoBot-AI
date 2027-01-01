@@ -805,6 +805,7 @@
     "textTooLong": "Une partie du texte dépasse ce que le serveur lit en une seule requête ; elle n’a donc pas été lue.",
     "replyShortened": "La réponse est longue : seul son début est lu.",
     "speechNotPermitted": "Votre compte n'est pas autorisé à utiliser la parole.",
+    "speechNotInstalled": "La synthèse vocale n'est pas installée sur ce serveur : les réponses ne peuvent pas être lues à voix haute. Un administrateur peut mettre en place un service vocal (voir la sortie vocale dans le guide d'installation).",
     "tapToEnableAudio": "Touchez n'importe où pour activer la lecture audio",
     "speech": {
       "url": "un lien",

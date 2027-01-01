@@ -63,6 +63,7 @@ class KnownProbes(str, enum.Enum):
     CONFIG_LAYERS = "config_layers"  # #18843
     USERS_DATABASE = "users_database"  # #23431
     OCR = "ocr"  # #14511
+    SPEECH_OUTPUT = "speech_output"  # #19866
 
 
 # Per-probe timeout, so a slow component cannot hold the aggregator hostage. A probe

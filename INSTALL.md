@@ -357,6 +357,20 @@ Every command above passes `--env-file docker/.env.docker`. That is the only Doc
 tooling reads `.env.base` (the shared keys) and then one overlay -- `.env.localhost`, `.env.native-vm`
 or `.env.network` -- in that order (#18555).
 
+### Speech output
+
+Compose runs no speech worker, so a Docker install cannot read replies aloud. The page says so when asked to, the
+voice routes answer `voice.speech_not_installed`, the backend logs it at startup, and the `speech_output` entry of
+`/api/system/health` gives the reason. Nothing is sent to an outside service instead.
+
+To use a speech worker you run yourself (the fleet's `tts-worker` role installs one), name its host in
+`docker/.env.docker`, in a copy passed with `--env-file`, or in the shell, then recreate the containers:
+
+```bash
+AUTOBOT_TTS_WORKER_HOST=<host name of the speech worker, as the backend container reaches it>
+AUTOBOT_TTS_WORKER_PORT=<its port, if not the default>
+```
+
 ---
 
 ## Setup Wizard

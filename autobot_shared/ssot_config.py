@@ -169,7 +169,7 @@ class VMConfig(RedactedSettings):
     aistack: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_AI_STACK_HOST")
     chromadb: str = Field(default="127.0.0.1", alias="AUTOBOT_CHROMADB_HOST")  # blank = the local store
     browser: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BROWSER_SERVICE_HOST")
-    tts: str = Field(default="127.0.0.1", alias="AUTOBOT_TTS_WORKER_HOST")
+    tts: str = Field(default="127.0.0.1", alias="AUTOBOT_TTS_WORKER_HOST")  # blank = no speech worker (#19866)
     slm: str = Field(default="127.0.0.1", alias="AUTOBOT_SLM_HOST")  # Issue #768, #2953
     ollama: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
     _blank_ollama_host = model_validator(mode="before")(without_blank_ollama_host)  # blank is unset (#18357)
@@ -2374,7 +2374,7 @@ class AutoBotConfig(RedactedSettings):
     @property
     def tts_worker_url(self) -> str:
         """Get the TTS Worker (Pocket TTS) service URL. (#1054)"""
-        return f"http://{self.vm.tts}:{self.port.tts}"
+        return f"http://{self.vm.tts}:{self.port.tts}" if self.vm.tts.strip() else ""  # #19866
 
     @property
     def browser_service_url(self) -> str:

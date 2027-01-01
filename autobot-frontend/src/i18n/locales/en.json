@@ -1309,6 +1309,7 @@
     "textTooLong": "Part of the text is longer than the server speaks in one request, so it was not spoken.",
     "replyShortened": "The reply is long, so only its beginning is spoken.",
     "speechNotPermitted": "Your account is not permitted to use speech.",
+    "speechNotInstalled": "Speech output is not installed on this server, so replies cannot be read aloud. An administrator can set up a speech worker (see Speech output in the installation guide).",
     "noVoicesInstalled": "Text-to-speech is not available on this deployment — no speech voices are installed.",
     "listening": "Listening...",
     "voiceName": "Voice name",

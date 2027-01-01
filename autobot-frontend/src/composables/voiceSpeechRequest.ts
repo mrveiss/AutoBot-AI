@@ -6,7 +6,13 @@
 // What is asked of the speech routes, and what a refusal leaves behind (#24385): a voice that is not offered
 // gives way to the default one, and a person the voice connection refuses is told once and not asked for again.
 
-import { notifyNoVoices, notifySpeechNotPermitted, notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
+import {
+  notifyNoVoices,
+  notifySpeechNotInstalled,
+  notifySpeechNotPermitted,
+  notifySpeechUnavailable,
+} from '@/composables/voiceOutputNotices'
+import { SPEECH_NOT_INSTALLED_CODE } from '@/composables/voiceSpeechCodes'
 import { VOICE_NOT_OFFERED_CODE, dropRefusedVoice, forgetSentences, type Sentence } from '@/composables/voiceSocketSentences'
 import { textRefused } from '@/composables/voiceTextLimit'
 import { requestSent } from '@/composables/voiceTiming'
@@ -63,11 +69,18 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Pr
     dropRefusedVoice(voiceId)
     return requestSpeech({ ...sentence, voiceId: '' }, signal) // once: no voice named, none refused
   }
-  // 503: unreachable (#24149). 404: no voices (#9999), unless it names one (#19866) or cannot be read.
-  const missing = response.status === 404 ? await response.text().catch(() => null) : null
-  if (response.status === 503) notifySpeechUnavailable()
+  return _sayFailure(response)
+}
+
+/** Say why no audio came; true when it failed and nothing was said. */
+async function _sayFailure(response: Response): Promise<boolean> {
+  // 503: not installed (#19866) or unreachable (#24149). 404: no voices (#9999), unless it names one or is unreadable.
+  const readable = response.status === 404 || response.status === 503
+  const body = readable ? await response.text?.().catch(() => null) : null
+  if (response.status === 503 && body?.includes(SPEECH_NOT_INSTALLED_CODE)) notifySpeechNotInstalled()
+  else if (response.status === 503) notifySpeechUnavailable()
   else if (response.status === 413) textRefused() // #24405
-  else if (missing !== null && !missing.includes('voice.not_found')) notifyNoVoices()
-  else return true // failed, and nothing was said
+  else if (typeof body === 'string' && !body.includes('voice.not_found')) notifyNoVoices()
+  else return true
   return false
 }
