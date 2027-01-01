@@ -42,6 +42,13 @@ WATCH_FOLDER_CONFIG_PREFIX = "kb:watch_folder:"
 # A file is read or removed once nothing has happened to it for this long.
 BATCH_WINDOW_SECONDS = 5.0
 
+# What a write that did not finish leaves behind. A long text is written over the old one chunk by chunk.
+_EARLIER_VERSION = {
+    "partial": "the stored document now mixes earlier and new text",
+    "timeout": "the earlier version may be partly overwritten",
+    "error": "the earlier version may be partly overwritten",
+}
+
 
 class WatchFolderConfig:
     """Configuration for a single watch folder."""
@@ -380,6 +387,9 @@ class KBFolderWatcherService:
             if not due:
                 await asyncio.sleep(wait)
             for file_path, change_type in due:
+                # Written to again while an earlier file was processed: it is no longer quiet and has its own turn.
+                if file_path in self._pending_changes.get(folder_id, {}):
+                    continue
                 await self._process_single_change(folder_id, file_path, change_type)
 
     def _record_error(self, folder_id: str, detail: str) -> None:
@@ -431,9 +441,10 @@ class KBFolderWatcherService:
 
         result = await ingest_watched_file(folder_id, config, file_path, content, pages)
         if not ingest_stored(result):
+            status = result.get("status")
             detail = (
-                f"{file_path.name} not stored, any earlier version is kept: "
-                f"knowledge base rejected the write: {result.get('status')}: {result.get('message')}"
+                f"{file_path.name} not stored, {_EARLIER_VERSION.get(status, 'any earlier version is kept')}: "
+                f"knowledge base rejected the write: {status}: {result.get('message')}"
             )
             logger.error("KB ingest rejected -- %s", detail)
             self._record_error(folder_id, detail)

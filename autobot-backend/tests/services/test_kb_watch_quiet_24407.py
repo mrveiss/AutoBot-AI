@@ -140,6 +140,59 @@ async def test_a_change_that_arrives_while_another_is_processed_is_processed_too
 
 
 @pytest.mark.asyncio
+async def test_a_due_file_written_to_again_waits_for_its_own_turn(
+    tmp_path: Path, seen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second, third = (tmp_path / f"{name}.txt" for name in ("first", "second", "third"))
+    for path in (first, second, third):
+        await _write(path, path.stem)
+    service, _handler = _watch(tmp_path)
+    removed_before_third: list[str] = []
+
+    async def _ingest(folder_id, config, file_path, content, pages=None):
+        seen.stored.append(content)
+        if content == "first":  # a writer has just cut the second file, and is not done
+            await _write(second, "")
+            await service.queue_change("f1", second, "modified")
+        elif content == "third":  # by now the second file's place in this batch has passed
+            removed_before_third.extend(seen.removed)
+            await _write(second, "second, whole")
+            await service.queue_change("f1", second, "modified")
+        return {"status": "success"}
+
+    monkeypatch.setattr(watcher_module, "ingest_watched_file", _ingest)
+    quiet = asyncio.get_running_loop().time() - WINDOW
+    service._pending_changes["f1"] = {path: ("modified", quiet) for path in (first, second, third)}
+    service._processing_tasks["f1"] = asyncio.create_task(service._process_pending_changes("f1"))
+    await _settled(service)
+
+    assert removed_before_third == []
+    assert seen.removed == []
+    assert seen.stored == ["first", "third", "second, whole"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [("partial", "mixes earlier and new text"), ("error", "may be partly overwritten"), ("rejected", "is kept")],
+)
+async def test_the_error_says_what_is_left_of_the_earlier_version(
+    tmp_path: Path, seen, monkeypatch: pytest.MonkeyPatch, status: str, said: str
+) -> None:
+    await _write(tmp_path / "plan.txt", "new text")
+    service, _handler = _watch(tmp_path)
+
+    async def _ingest(folder_id, config, file_path, content, pages=None):
+        return {"status": status}
+
+    monkeypatch.setattr(watcher_module, "ingest_watched_file", _ingest)
+
+    await service._process_single_change("f1", tmp_path / "plan.txt", "modified")
+
+    assert said in service._stats["f1"]["last_error"]
+
+
+@pytest.mark.asyncio
 async def test_a_file_emptied_takes_its_document_with_it(tmp_path: Path, seen) -> None:
     await _write(tmp_path / "plan.txt", "   \n")
     service, _handler = _watch(tmp_path)

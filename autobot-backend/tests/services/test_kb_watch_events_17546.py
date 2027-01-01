@@ -361,7 +361,7 @@ def test_a_file_type_disabled_for_the_folder_says_so(caplog):
 def test_a_failed_handoff_is_a_warning_naming_the_file(caplog):
     """#15636's silent failure. This is the one drop that is not routine.
 
-    It is a `warning` where the other three are `debug`: the other three are the
+    It is a `warning` where the other two are `debug`: the other two are the
     handler deciding correctly, this one is work the user asked for going nowhere.
     """
     watcher, handler = _handler(accept=False)
@@ -399,7 +399,7 @@ def test_two_files_with_the_same_name_in_different_folders_are_told_apart(caplog
 
 
 def test_a_dispatched_event_is_not_reported_as_a_drop(caplog):
-    """The contrast pair for all four above: the success path logs no drop.
+    """The contrast pair for the drops above: the success path logs no drop.
 
     Without this, every assertion above is satisfied by a module that logs the
     same sentence unconditionally -- which would be `MEASUREMENT_DISCIPLINE.md`'s
@@ -491,8 +491,9 @@ def test_the_drop_site_check_requires_the_log_to_come_first(label: str, source: 
 def test_every_return_in_handle_change_logs_first():
     """The structural guard, so a future `return` added here cannot be silent.
 
-    The four tests above cover the four returns that exist today; this one fails
-    if a fifth is added without a reason beside it. A sweep over the source rather
+    The tests above cover the two returns that exist today (extension, file type)
+    and the failed hand-off; this one fails if a third return is added without a
+    reason beside it. A sweep over the source rather
     than over behaviour, deliberately -- the behaviour of a branch nobody thought
     to write a test for is exactly what is unreachable from a behavioural test.
     """
@@ -500,8 +501,8 @@ def test_every_return_in_handle_change_logs_first():
     [function] = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
 
     total, logged = _drop_sites(function)
-    assert total == 4, f"expected the 4 known drop sites, found {total}"
-    assert logged == 4, (
+    assert total == 2, f"expected the 2 known drop sites, found {total}"
+    assert logged == 2, (
         f"{total - logged} of the {total} early returns in `_handle_change` drop a watch-folder "
         "event without logging a reason first (#17547 AC3). A silent return is indistinguishable "
         "from watchdog never firing, which is the state this issue exists to end. A `logger` call "

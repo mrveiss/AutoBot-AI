@@ -59,7 +59,9 @@ disk then decides, not the last event.
 | new or changed | stored, or replaced, with text extracted, sanitised and credential-masked as an upload would |
 | deleted or renamed away | removed, all chunks |
 | read and holding no text | removed |
-| refused: too large, not parseable, a scan with no text layer, in a protected place, rejected write | any earlier version is kept, and the folder's `last_error` names the file and the reason |
+| refused: too large, not parseable, a scan with no text layer, in a protected place, no such collection | any earlier version is kept, and the folder's `last_error` names the file and the reason |
+| the write of a long text stops part way (`partial`) | chunks are overwritten in place, so the document mixes earlier and new text until a later write finishes; `last_error` says so |
+| the write fails or runs out of time (`error`, `timeout`) | the earlier version may be partly overwritten; `last_error` says so |
 
 A document a person has taken over is neither overwritten nor removed.
 
