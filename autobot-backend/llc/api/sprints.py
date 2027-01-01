@@ -640,8 +640,8 @@ async def update_project(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProject:
-    project = await _load_owned_project(project_id, session, ctx)
     """Open to members, except a change of lead or status, which needs an owner or admin."""
+    project = await _load_owned_project(project_id, session, ctx)
     await require_member_targets(session, project.company_id, body.lead_user_id, body.lead_agent_id)
     await apply_project_patch(session, ctx, _current_user, project, body)
     await session.commit()

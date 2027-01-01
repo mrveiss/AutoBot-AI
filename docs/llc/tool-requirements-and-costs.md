@@ -23,7 +23,8 @@ process create and update routes under `/api/llc/company-os`.
 | `["crm", "mail:send"]` | needs `crm` and `mail` |
 
 A workflow needs what the processes in its graph need, and what the meta skills it calls need. Validating a graph
-warns when the workflow's owner role does not carry one of those tools. Nothing is blocked.
+warns when the workflow's owner role does not carry one of those tools, whether the graph's own process needs it or
+a meta skill the graph calls, however deep. Nothing is blocked. An action key has one colon at most.
 
 ## What a role lacks
 
@@ -36,7 +37,8 @@ or owned by it.
 | `missing` | `missing` names tools the role does not carry; `measured: false` says there may be more |
 | `not_measured` | the workflow cannot be resolved, has no process step, or a step declares nothing |
 
-`GET /api/llc/tools/{company_id}/{tool_name}/usage` lists the roles that carry a tool and their workflows.
+`GET /api/llc/tools/{company_id}/{tool_name}/usage` lists the roles that carry a tool and the workflows
+they run or own.
 `required_by` names the (role, workflow) pairs that would be left short if the tool were detached;
 `not_measured` names pairs that cannot be cleared either way.
 
@@ -64,6 +66,10 @@ owner or admin:
 | `totals.labour` | every process step once; `not_recorded` is the number of steps without a figure |
 | `totals.tools` | every tool a role carries or the company has priced, once; `items` lists them |
 | `totals.total` | the two added per currency; `missing` names the half with something not recorded |
+
+Money in `totals` and `tool_cost` has two decimal places, halves rounded up. It is rounded after summing, so a total
+can differ by a cent from the sum of the rounded lines. A yearly price counts as a twelfth per month. The buckets'
+`per_month` (labour) is not rounded.
 
 `coverage` is `complete`, `partial`, `not_recorded` or `nothing_to_cost`. Currencies are never added together, and
 `per_currency` is empty when nothing is recorded. A `by_tool` bucket also carries the tool's own cost in

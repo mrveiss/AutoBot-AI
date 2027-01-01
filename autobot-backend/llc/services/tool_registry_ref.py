@@ -146,5 +146,7 @@ def require_action_keys(action_keys: list[str]) -> list[str]:
     for raw in action_keys:
         tool, separator, action = (raw or "").strip().partition(":")
         tool = require_registered_tool(tool)
+        if ":" in action:
+            raise CompanyOsError("an action key is '<tool>' or '<tool>:<action>', with one colon at most")
         cleaned.add(f"{tool}:{normalise_key(action)}" if separator else tool)
     return sorted(cleaned)

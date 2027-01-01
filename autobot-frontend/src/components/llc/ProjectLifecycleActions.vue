@@ -89,11 +89,11 @@ const blocked = computed(() => props.standingKnown && !props.canManage)
 const reasonId = computed(() => `project-lifecycle-reason-${props.project.id}`)
 
 /** POST one lifecycle action; a refusal or a failure is told in this page's own words. */
-async function run(action: 'archive' | 'restore' | 'delete', path: string, say: (status?: number) => string) {
+async function run(action: 'archive' | 'restore' | 'delete', send: () => Promise<unknown>, say: (status?: number) => string) {
   busy.value = action
   error.value = ''
   try {
-    await api.post(`/api/llc/projects/${props.project.id}/${path}`)
+    await send()
     emit('changed')
   } catch (err) {
     logger.error(`Failed to ${action} project`, err)
@@ -104,13 +104,15 @@ async function run(action: 'archive' | 'restore' | 'delete', path: string, say: 
 }
 
 function archiveProject(): Promise<void> {
-  return run('archive', 'archive', (status) =>
+  const send = () => api.post(`/api/llc/projects/${props.project.id}/archive`)
+  return run('archive', send, (status) =>
     status === 403 ? t('llcBrowser.projects.ownerAdminOnly') : t('llcBrowser.projects.archiveError'),
   )
 }
 
 function restoreProject(): Promise<void> {
-  return run('restore', 'restore', (status) =>
+  const send = () => api.post(`/api/llc/projects/${props.project.id}/restore`)
+  return run('restore', send, (status) =>
     status === 403 ? t('llcBrowser.projects.ownerAdminOnly') : t('llcBrowser.projects.restoreError'),
   )
 }
@@ -119,7 +121,8 @@ async function deleteProject(): Promise<void> {
   if (!window.confirm(t('llcBrowser.projects.confirmDelete'))) return
   // #17683: a non-archived project is refused with a 409; that, a permission refusal and a network fault
   // read differently. The backend's own text is not translated, so it is not shown.
-  await run('delete', 'dispose', (status) => {
+  const send = () => api.post(`/api/llc/projects/${props.project.id}/dispose`)
+  await run('delete', send, (status) => {
     if (status === 409) return t('llcBrowser.projects.deleteNeedsArchive')
     if (status === 403) return t('llcBrowser.projects.deleteForbidden')
     return t('llcBrowser.projects.deleteError')

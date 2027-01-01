@@ -6,12 +6,15 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel
 
+from llc.models.company_tool import COST_SCALE
 from llc.services.operation_cost import CostHalf, OperationTotals, ToolMonthly
+
+_CENT = Decimal(1).scaleb(-COST_SCALE)
 
 
 class CurrencyAmountOut(BaseModel):
@@ -23,6 +26,15 @@ class CurrencyAmountOut(BaseModel):
 
 def currency_amounts(amounts: Dict[str, Decimal]) -> List[CurrencyAmountOut]:
     return [CurrencyAmountOut(currency=code, per_month=amounts[code]) for code in sorted(amounts)]
+
+
+def _money(amount: Decimal) -> Decimal:
+    """Two places, halves up. Applied to a finished figure only: sums are made from unrounded amounts."""
+    return amount.quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def _rounded(amounts: Dict[str, Decimal]) -> List[CurrencyAmountOut]:
+    return currency_amounts({code: _money(amount) for code, amount in amounts.items()})
 
 
 class ToolMonthlyOut(BaseModel):
@@ -63,12 +75,13 @@ class OperationTotalsOut(BaseModel):
 
 
 def tool_monthly_out(item: ToolMonthly) -> ToolMonthlyOut:
-    return ToolMonthlyOut(name=item.name, role_count=item.role_count, currency=item.currency, per_month=item.per_month)
+    per_month = None if item.per_month is None else _money(item.per_month)
+    return ToolMonthlyOut(name=item.name, role_count=item.role_count, currency=item.currency, per_month=per_month)
 
 
 def _half(half: CostHalf) -> dict:
     return {
-        "per_currency": currency_amounts(half.amounts),
+        "per_currency": _rounded(half.amounts),
         "costed": half.costed,
         "not_recorded": half.not_recorded,
         "coverage": half.coverage.value,
@@ -80,7 +93,7 @@ def operation_totals_out(totals: OperationTotals) -> OperationTotalsOut:
         labour=CostHalfOut(**_half(totals.labour)),
         tools=ToolsHalfOut(items=[tool_monthly_out(i) for i in totals.items], **_half(totals.tools)),
         total=TotalOut(
-            per_currency=currency_amounts(totals.amounts),
+            per_currency=_rounded(totals.amounts),
             coverage=totals.coverage.value,
             missing=totals.missing,
         ),

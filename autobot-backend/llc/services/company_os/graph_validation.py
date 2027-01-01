@@ -203,10 +203,11 @@ def _warnings(spec: GraphSpec, ctx: GraphContext) -> List[str]:
 
 
 def _tool_warnings(node: NodeSpec, ctx: GraphContext) -> List[str]:
-    """Tools the node's process needs and the workflow's owner role does not carry (#14844)."""
+    """Tools the node's process or meta skill needs and the workflow's owner role does not carry (#14844)."""
     if ctx.own_role_id is None:
         return []
     needed = {tool_of(key) for key in ctx.process_tools.get(node.process_key or "", [])}
+    needed |= ctx.meta_tools.get(node.meta_skill_id or "", frozenset())
     missing = sorted(needed - ctx.held_tools)
     return [f"node {node.key!r}: the owner role does not carry tool {tool!r}" for tool in missing]
 

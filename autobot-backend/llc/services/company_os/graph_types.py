@@ -68,6 +68,8 @@ class GraphContext:
     meta_calls: Dict[str, frozenset] = field(default_factory=dict)
     process_tools: Dict[str, List[str]] = field(default_factory=dict)  # process_key -> action keys
     held_tools: frozenset = frozenset()  # tool names the owner role carries
+    #: meta skill workflow_id -> the tools it and every meta skill it calls need.
+    meta_tools: Dict[str, frozenset] = field(default_factory=dict)
 
 
 @dataclass

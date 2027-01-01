@@ -131,7 +131,7 @@ class ProcessService(LLCServiceBase):
     ) -> LLCProcess:
         """Apply only the keys present in *fields* (``exclude_unset`` semantics)."""
         await require_company_admin(session, company_id, actor, for_update=True)
-        row = await get_process_row(session, company_id, process_key)
+        row = await get_process_row(session, company_id, process_key, lock=True)
         before = _snapshot(row)
         if fields.get("owner_role_id") is not None:
             await require_role_in_company(session, company_id, fields["owner_role_id"])
@@ -149,8 +149,8 @@ class ProcessService(LLCServiceBase):
     async def delete(
         self, session: AsyncSession, company_id: uuid.UUID, process_key: str, *, actor: Optional[uuid.UUID]
     ) -> None:
-        await require_company_admin(session, company_id, actor)
-        row = await get_process_row(session, company_id, process_key)
+        await require_company_admin(session, company_id, actor, for_update=True)
+        row = await get_process_row(session, company_id, process_key, lock=True)
         used = await session.execute(
             select(func.count())
             .select_from(LLCWorkflowNode)

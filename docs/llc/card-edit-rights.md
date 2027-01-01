@@ -32,6 +32,8 @@ A card with no recorded creator (made before creators were recorded) is for rule
 - A project never gives someone authority over a person above them in line management.
 - Someone who left the company counts for nothing, and nothing is reached through them.
 - A completed, cancelled or archived project gives nothing.
+- When a card's creator leaves the company, their managers lose the right with them: the card is then for a platform
+  administrator, an owner or admin, and a holder of a grant on its project.
 
 The actor is the signed-in person; an agent acting for a person is checked as that person.
 
@@ -52,6 +54,15 @@ project's `contact.write` grant.
 - Removing a person's membership of the company revokes their grants there, and each revocation is recorded. Rejoining
   restores none; an owner or admin issues them again.
 - An owner or admin revokes a grant over the grants route.
+
+## What else a departure leaves behind
+
+Removing a membership ends grants only. The person's project manager, lead and member places, their reporting lines and
+the cards they created are kept. They count for nothing while the person is outside the company, and take effect again
+if the person rejoins, also as a plain member.
+
+Deactivating or deleting an account removes no membership and ends no grant. The account cannot sign in and its earlier
+tokens are void, so the person cannot use any of these rights. Reactivating the account brings them back.
 
 ## Who holds a membership
 

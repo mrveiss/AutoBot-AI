@@ -50,6 +50,7 @@ from llc.services.tool_cost import validated_tool_cost
 
 # Registers the SQLite compile shims for postgresql.JSONB / postgresql.UUID.
 from llc.tests import _e2e_harness as harness
+from models.workflow import Workflow
 from user_management.models.base import Base
 from user_management.models.role import Role
 
@@ -98,6 +99,7 @@ async def session_factory() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
         LLCRoleTool.__table__,
         LLCRoleWorkflow.__table__,
         LLCCompanyTool.__table__,
+        Workflow.__table__,
     ]
     for table in tables:
         harness._scrub_pg_server_defaults(table)
@@ -382,11 +384,11 @@ async def test_a_concurrent_insert_is_adopted_not_a_500(session_factory, registr
     real_get = service.get
     calls = {"n": 0}
 
-    async def get_blind_once(session, company_id, tool_name):  # noqa: ANN001, ANN202
+    async def get_blind_once(session, company_id, tool_name, **options):  # noqa: ANN001, ANN003, ANN202
         calls["n"] += 1
         if calls["n"] == 1:
             return None  # the row the other writer has already committed
-        return await real_get(session, company_id, tool_name)
+        return await real_get(session, company_id, tool_name, **options)
 
     async with session_factory() as session:
         service.get = get_blind_once  # type: ignore[method-assign]

@@ -29,6 +29,7 @@ from ..models.role_rate import LLCRoleRate
 from .authz import require_company_admin
 from .base import LLCServiceBase
 from .company_os.errors import CompanyOsError
+from .locked_row import locked_row_or_new
 
 #: ISO 4217 codes are exactly three letters. Validated rather than trusted so a
 #: free-text unit can never reach a figure people read as money.
@@ -65,19 +66,23 @@ class RoleRateService(LLCServiceBase):
             after=after,
         )
 
-    async def get(self, session: AsyncSession, company_id: uuid.UUID, role_id: uuid.UUID) -> Optional[LLCRoleRate]:
+    async def get(
+        self, session: AsyncSession, company_id: uuid.UUID, role_id: uuid.UUID, *, lock: bool = False
+    ) -> Optional[LLCRoleRate]:
         """The role's rate, or ``None`` when nobody has set one.
 
         ``None`` is not zero. A role with no rate cannot have its steps costed,
         which is a different statement from its work being free.
+
+        ``lock`` is for a write: ``FOR UPDATE``, with the stored values replacing any the session holds.
         """
-        result = await session.execute(
-            select(LLCRoleRate).where(
-                LLCRoleRate.company_id == company_id,
-                LLCRoleRate.role_id == role_id,
-            )
+        stmt = select(LLCRoleRate).where(
+            LLCRoleRate.company_id == company_id,
+            LLCRoleRate.role_id == role_id,
         )
-        return result.scalar_one_or_none()
+        if lock:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return (await session.execute(stmt)).scalar_one_or_none()
 
     async def set_rate(
         self,
@@ -99,22 +104,17 @@ class RoleRateService(LLCServiceBase):
             raise CompanyOsError("hourly_rate must be zero or positive")
         code = normalise_currency(currency)
 
-        await require_company_admin(session, company_id, actor_user_id)
+        await require_company_admin(session, company_id, actor_user_id, for_update=True)
 
-        existing = await self.get(session, company_id, role_id)
-        if existing is None:
-            existing = LLCRoleRate(
-                company_id=company_id,
-                role_id=role_id,
-                hourly_rate=Decimal(hourly_rate),
-                currency=code,
-            )
-            session.add(existing)
-            event = "role_rate.set"
-        else:
-            existing.hourly_rate = Decimal(hourly_rate)
-            existing.currency = code
-            event = "role_rate.changed"
+        amount = Decimal(hourly_rate)
+        existing, created = await locked_row_or_new(
+            session,
+            lambda: self.get(session, company_id, role_id, lock=True),
+            lambda: LLCRoleRate(company_id=company_id, role_id=role_id, hourly_rate=amount, currency=code),
+        )
+        existing.hourly_rate = amount
+        existing.currency = code
+        event = "role_rate.set" if created else "role_rate.changed"
 
         await session.flush()
         # The amount is recorded in the audit trail: a rate change moves every

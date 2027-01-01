@@ -21,6 +21,7 @@ from llc.models.enums import ActivityEventType
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
 from llc.services.role_tool import RoleToolService
+from llc.services.tool_requirements import load_requirements
 from models.workflow import Workflow
 
 from .audit import audit_company_os
@@ -37,8 +38,9 @@ class GraphService(LLCServiceBase):
     ) -> GraphContext:
         procs = list((await session.execute(select(LLCProcess).where(LLCProcess.company_id == company_id))).scalars())
         tools = {p.process_key: list(p.required_tools) for p in procs if p.required_tools}
+        meta_tools = await self._meta_tools(session, company_id, spec)
         carried: list = []
-        if tools and row.owner_role_id is not None:
+        if (tools or meta_tools) and row.owner_role_id is not None:
             carried = await RoleToolService().list_for_role(session, company_id, row.owner_role_id)
         metas = await load_meta_skills(session, company_id)
         held = frozenset()
@@ -54,7 +56,16 @@ class GraphService(LLCServiceBase):
             meta_calls={k: frozenset(m.calls) for k, m in metas.items()},
             process_tools=tools,
             held_tools=frozenset(carried),
+            meta_tools=meta_tools,
         )
+
+    async def _meta_tools(self, session: AsyncSession, company_id: uuid.UUID, spec: GraphSpec) -> Dict[str, frozenset]:
+        """The tools each meta skill this graph calls needs, through every meta skill below it (#14844)."""
+        called = {n.meta_skill_id for n in spec.nodes if n.meta_skill_id}
+        if not called:
+            return {}
+        index = await load_requirements(session, company_id)
+        return {key: tools for key in called if (tools := index.for_workflow(key).tools)}
 
     async def _targets(self, session: AsyncSession, company_id: uuid.UUID, spec: GraphSpec) -> Dict[str, HandoffTarget]:
         ids = {t.handoff_workflow_id for t in spec.transitions if t.handoff_workflow_id}

@@ -53,10 +53,14 @@ async def get_workflow_row(
     return row
 
 
-async def get_process_row(session: AsyncSession, company_id: uuid.UUID, process_key: str) -> LLCProcess:
-    result = await session.execute(
-        select(LLCProcess).where(LLCProcess.company_id == company_id, LLCProcess.process_key == process_key)
-    )
+async def get_process_row(
+    session: AsyncSession, company_id: uuid.UUID, process_key: str, *, lock: bool = False
+) -> LLCProcess:
+    """Load a process of this company. ``lock`` (for a write) takes ``FOR UPDATE`` and re-reads the values."""
+    stmt = select(LLCProcess).where(LLCProcess.company_id == company_id, LLCProcess.process_key == process_key)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    result = await session.execute(stmt)
     row = result.scalar_one_or_none()
     if row is None:
         raise CompanyOsNotFound(f"process {process_key!r} does not exist in this company")

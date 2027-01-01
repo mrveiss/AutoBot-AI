@@ -15,8 +15,8 @@ ones would hide exactly the tools someone opened the catalogue to set up.
 
 ``usage`` answers the question the issue said could not be answered from the
 tool's side: which roles carry this tool, and which workflows those roles run.
-It needs no new table — ``llc_role_tools`` and ``llc_role_workflows`` already
-hold it, and nothing had exposed the reverse direction. It issues one query,
+It needs no new table — ``llc_role_tools``, ``llc_role_workflows`` and ``workflows``
+already hold it, and nothing had exposed the reverse direction. It issues one query,
 not two, when nothing carries the tool.
 
 ``upsert`` records the company's facts, among them what it pays for the tool (#14847).
@@ -33,18 +33,18 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.activity import ActorType
 from ..models.company_tool import LLCCompanyTool
 from ..models.role_tool import LLCRoleTool
-from ..models.role_workflow import LLCRoleWorkflow
 from .authz import require_company_admin
 from .base import LLCServiceBase
 from .company_os.errors import CompanyOsError
+from .locked_row import locked_row_or_new
 from .tool_cost import ToolCost, stored_cost, validated_tool_cost, write_cost
 from .tool_registry_ref import RegisteredTool, registered_tools, require_registered_tool
+from .tool_requirements import role_workflows
 
 #: The field was not sent, so the stored value stays; ``None`` clears it.
 NOT_SENT: Any = object()
@@ -103,15 +103,22 @@ class CompanyToolService(LLCServiceBase):
             after=after,
         )
 
-    async def get(self, session: AsyncSession, company_id: uuid.UUID, tool_name: str) -> Optional[LLCCompanyTool]:
-        """This company's overlay row for one tool, or None when none exists."""
-        result = await session.execute(
-            select(LLCCompanyTool).where(
-                LLCCompanyTool.company_id == company_id,
-                LLCCompanyTool.tool_name == tool_name,
-            )
+    async def get(
+        self, session: AsyncSession, company_id: uuid.UUID, tool_name: str, *, lock: bool = False
+    ) -> Optional[LLCCompanyTool]:
+        """This company's overlay row for one tool, or None when none exists.
+
+        ``lock`` is for a write: ``FOR UPDATE``, and the row's values replace any the session already
+        holds. The ORM writes only the columns that differ from what was loaded, so writing from a
+        stale copy would mix two people's changes into a row neither of them entered.
+        """
+        stmt = select(LLCCompanyTool).where(
+            LLCCompanyTool.company_id == company_id,
+            LLCCompanyTool.tool_name == tool_name,
         )
-        return result.scalar_one_or_none()
+        if lock:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        return (await session.execute(stmt)).scalar_one_or_none()
 
     async def _overlays(self, session: AsyncSession, company_id: uuid.UUID) -> Dict[str, LLCCompanyTool]:
         result = await session.execute(select(LLCCompanyTool).where(LLCCompanyTool.company_id == company_id))
@@ -150,9 +157,10 @@ class CompanyToolService(LLCServiceBase):
         return [self._entry(tools[name], overlays.get(name), counts.get(name, 0)) for name in sorted(tools)]
 
     async def usage(self, session: AsyncSession, company_id: uuid.UUID, tool_name: str) -> Dict[str, List[str]]:
-        """Which roles carry this tool, and which workflows those roles run.
+        """Which roles carry this tool, and which workflows those roles run or own.
 
-        Scoped by ``company_id`` on both queries — a dropped filter on either
+        "In charge of" is ``tool_requirements.role_workflows``, the same list the shortfall and the
+        detach warning use. Every query is scoped by ``company_id`` — a dropped filter
         reports another company's roles as carrying this tool.
 
         The workflow lookup is skipped when no role carries the tool. That is a
@@ -173,70 +181,12 @@ class CompanyToolService(LLCServiceBase):
         if not role_ids:
             return {"role_ids": [], "workflow_ids": []}
 
-        workflow_rows = await session.execute(
-            select(LLCRoleWorkflow.workflow_id)
-            .where(
-                LLCRoleWorkflow.company_id == company_id,
-                LLCRoleWorkflow.role_id.in_(role_ids),
-            )
-            .distinct()
-        )
+        carriers = set(role_ids)
+        pairs = await role_workflows(session, company_id)
         return {
             "role_ids": [str(role_id) for role_id in role_ids],
-            "workflow_ids": sorted(row[0] for row in workflow_rows.all()),
+            "workflow_ids": sorted({workflow_id for role_id, _name, workflow_id in pairs if role_id in carriers}),
         }
-
-    async def _insert_or_adopt(
-        self, session: AsyncSession, company_id: uuid.UUID, tool_name: str
-    ) -> tuple[Optional[LLCCompanyTool], bool]:
-        """Insert the overlay row, or adopt the one a concurrent writer inserted.
-
-        Returns ``(row, created)``. ``created`` is what actually happened, not an
-        inference from the row's contents: a losing writer that adopted a row
-        whose fields were still empty is indistinguishable from an inserting one
-        by looking at the row, and the activity log should not have to guess.
-
-        ``upsert`` reads before it writes, and between those two steps another
-        request for the same ``(company, tool)`` can insert the row. The unique
-        index then rejects this insert, and without this the ``IntegrityError``
-        surfaces as a 500 on what is a ``PUT`` — an idempotent operation that a
-        double-click or a client retry can genuinely issue twice.
-
-        The insert runs in a SAVEPOINT so a conflict rolls back only the failed
-        insert and leaves the surrounding transaction usable; rolling back the
-        whole session here would discard the caller's work as well. On conflict
-        the winner's row is re-read and returned, so both requests converge on
-        one row and last-write-wins on the fields.
-
-        A savepoint rather than dialect-specific ``ON CONFLICT``: the same code
-        then covers PostgreSQL in production and SQLite under test, and the
-        conflict branch is reachable by a test rather than skipped on the
-        dialect that runs in CI.
-        """
-        try:
-            async with session.begin_nested():
-                overlay = LLCCompanyTool(company_id=company_id, tool_name=tool_name)
-                session.add(overlay)
-                await session.flush()
-            return overlay, True
-        except IntegrityError:
-            # The other writer won. Its row is the one that exists, so use it.
-            return await self.get(session, company_id, tool_name), False
-
-    async def _row_for_write(
-        self, session: AsyncSession, company_id: uuid.UUID, tool_name: str
-    ) -> tuple[LLCCompanyTool, bool]:
-        """The overlay row to write, and whether this call created it."""
-        overlay = await self.get(session, company_id, tool_name)
-        if overlay is not None:
-            return overlay, False
-        overlay, created = await self._insert_or_adopt(session, company_id, tool_name)
-        if overlay is None:
-            # Neither our insert nor the conflict re-read produced a row.
-            # Refusing beats returning None to a caller typed to receive a
-            # row, which would surface as an AttributeError far from here.
-            raise CompanyOsError(f"could not record company facts for tool {tool_name!r}")
-        return overlay, created
 
     @staticmethod
     def _apply(overlay: LLCCompanyTool, url: Any, logo_url: Any, cost: Any, renewal_date: Any) -> None:
@@ -269,7 +219,11 @@ class CompanyToolService(LLCServiceBase):
             # Refused before any row is made.
             cost = validated_tool_cost(cost.amount, cost.currency, cost.period, cost.seats)
 
-        overlay, created = await self._row_for_write(session, company_id, cleaned)
+        overlay, created = await locked_row_or_new(
+            session,
+            lambda: self.get(session, company_id, cleaned, lock=True),
+            lambda: LLCCompanyTool(company_id=company_id, tool_name=cleaned),
+        )
         before = None if created else _overlay_snapshot(overlay)
         self._apply(overlay, url, logo_url, cost, renewal_date)
         await session.flush()

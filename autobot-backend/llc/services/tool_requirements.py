@@ -77,7 +77,10 @@ class RequirementIndex:
     declared: Dict[uuid.UUID, Optional[list]]  # process id -> action keys, None = not declared
 
     def for_workflow(self, workflow_id: str) -> RequiredTools:
-        """The union over the graph and every meta skill it reaches; cycles are visited once."""
+        """The union over the graph and every meta skill it reaches; cycles are visited once.
+
+        The one walk: the shortfall, the detach warning and graph validation all ask it.
+        """
         tools: Set[str] = set()
         measured, declarations = True, 0
         stack, seen = [self.rows.get(workflow_id)], set()
@@ -120,7 +123,7 @@ async def required_tools_for_workflow(session: AsyncSession, company_id: uuid.UU
     return (await load_requirements(session, company_id)).for_workflow(workflow_id)
 
 
-async def _role_workflows(session: AsyncSession, company_id: uuid.UUID) -> List[tuple]:
+async def role_workflows(session: AsyncSession, company_id: uuid.UUID) -> List[tuple]:
     """(role id, role name, workflow id) for every workflow a role is in charge of, once each."""
     attached = await session.execute(
         select(Role.id, Role.name, LLCRoleWorkflow.workflow_id)
@@ -168,7 +171,7 @@ async def role_shortfall(session: AsyncSession, company_id: uuid.UUID) -> List[R
     held = await _tools_by_role(session, company_id)
     return [
         _shortfall(pair, index.for_workflow(pair[2]), held.get(pair[0], set()))
-        for pair in await _role_workflows(session, company_id)
+        for pair in await role_workflows(session, company_id)
     ]
 
 
@@ -178,7 +181,7 @@ async def detach_impact(session: AsyncSession, company_id: uuid.UUID, tool_name:
     index = await load_requirements(session, company_id)
     held = await _tools_by_role(session, company_id)
     impact: Dict[str, List[tuple]] = {"required_by": [], "not_measured": []}
-    for role_id, _role_name, workflow_id in await _role_workflows(session, company_id):
+    for role_id, _role_name, workflow_id in await role_workflows(session, company_id):
         if tool_name not in held.get(role_id, set()):
             continue
         required = index.for_workflow(workflow_id)
