@@ -19,6 +19,7 @@ import yaml
 _SLM = Path(__file__).resolve().parents[1]
 _ANSIBLE = _SLM / "ansible"
 _MON = _ANSIBLE / "roles" / "monitoring"
+_ALL_VARS = _ANSIBLE / "inventory" / "group_vars" / "all.yml"
 _BACKEND = _ANSIBLE / "roles" / "backend"
 _DELIVERED = "value-under-test"
 _CHECK = "check_alertmanager_webhook_credential.yml"
@@ -116,6 +117,7 @@ def test_the_credential_is_not_a_global_default() -> None:
 def _environment() -> jinja2.Environment:
     environment = jinja2.Environment(undefined=jinja2.StrictUndefined)
     environment.filters["bool"] = bool  # Ansible's filter
+    environment.filters["regex_search"] = lambda v, p: (m := re.search(p, v)) and m.group(0)  # Ansible's filter
     return environment
 
 
@@ -138,6 +140,7 @@ def test_the_address_follows_the_scrape_topology(loopback: bool, variables: dict
     defaults = _yaml(_MON / "defaults" / "main.yml")
     variables = {"groups": {}, "hostvars": {}, "monitoring_local_host": "localhost", **variables}
     variables["slm_loopback_ipv4"] = "loopback-address"
+    variables["unspecified_host_pattern"] = _yaml(_ALL_VARS)["unspecified_host_pattern"]
     address = (
         _environment()
         .from_string(defaults["alertmanager_webhook_url"])
