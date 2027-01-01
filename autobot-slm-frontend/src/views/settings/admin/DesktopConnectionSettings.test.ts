@@ -82,4 +82,24 @@ describe('DesktopConnectionSettings (#17813)', () => {
     expect(at('connection-load-failed').exists()).toBe(false)
     expect(at('preset-high').exists()).toBe(true)
   })
+
+  it('a connection status that cannot be read stays an error until a read succeeds', async () => {
+    let reply: () => Promise<unknown> = async () => {
+      throw HttpError.withDetail(503, 'Error', 'no status')
+    }
+    backendClient.get.mockImplementation((path: string) =>
+      path === '/vnc/connection/settings' ? Promise.resolve(stored()) : reply())
+    await open()
+    expect(at('metrics-failed').text()).toContain('no status')
+    expect(at('connection-metrics').exists()).toBe(false)
+    let answer: (value: unknown) => void = () => undefined
+    reply = () => new Promise((resolve) => (answer = resolve))
+    await at('metrics-retry').trigger('click')
+    await flushPromises()
+    expect(at('metrics-failed').exists()).toBe(true)
+    answer({ vnc_running: true, latency_ms: 12 })
+    await flushPromises()
+    expect(at('metrics-failed').exists()).toBe(false)
+    expect(at('connection-metrics').exists()).toBe(true)
+  })
 })

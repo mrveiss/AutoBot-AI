@@ -123,7 +123,7 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "text-green-200": 2,
     "text-green-400": 11,  # #22179 chat stream restyled onto tokens (12 -> 11)
     "text-green-500": 4,  # #22349 chat panels onto tokens (13 -> 4)
-    "text-green-600": 13,  # #22179 chat stream restyled onto tokens (16 -> 14)
+    "text-green-600": 12,  # #22179 chat stream onto tokens (16 -> 14); #17813 connection panel left (13 -> 12)
     "text-green-700": 4,  # #16253 SystemStatusNotification severities onto theme tokens (5 -> 4)
     "text-green-800": 2,
     "text-green-900": 1,  # #16253 SystemStatusNotification severities onto theme tokens (2 -> 1)

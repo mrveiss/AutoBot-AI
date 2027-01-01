@@ -50,6 +50,8 @@ const state = useLatestLoad()
 
 const settings = ref<DesktopConnectionConfig | null>(null)
 const metrics = ref<DesktopConnectionMetrics | null>(null)
+// kept until a read succeeds: `state` clears its error at every poll, which would make the alert blink
+const metricsError = ref('')
 const saving = ref(false)
 const saveError = ref('')
 
@@ -69,10 +71,13 @@ const load = () =>
   })
 
 const loadMetrics = () =>
-  state.load(api.getMetrics, (data) => (metrics.value = data), (err) => {
+  state.load(api.getMetrics, (data) => {
+    metrics.value = data
+    metricsError.value = ''
+  }, (err) => {
     metrics.value = null
     logger.error('Failed to load the desktop connection state', err)
-    return autobotApiErrorMessage(err, t(`${NS}.metricsFailed`))
+    return (metricsError.value = autobotApiErrorMessage(err, t(`${NS}.metricsFailed`)))
   })
 
 const poller = useDashboardPoller(async () => {
@@ -172,7 +177,7 @@ onMounted(() => {
           :retry-label="$t('common.polling.retry')"
           @retry="poller.start('')"
         />
-        <BaseAlert v-if="state.error.value" variant="error" :message="state.error.value" data-testid="metrics-failed">
+        <BaseAlert v-if="metricsError" variant="error" :message="metricsError" data-testid="metrics-failed">
           <template #actions>
             <BaseButton size="sm" variant="secondary" data-testid="metrics-retry" @click="loadMetrics">
               {{ $t('common.polling.retry') }}

@@ -58,6 +58,13 @@ describe('ProviderKeysSettings (#17813)', () => {
     expect(backendClient.post).not.toHaveBeenCalled()
   })
 
+  it('an answer without a list of secrets is unknown, not missing', async () => {
+    backendClient.get.mockResolvedValue({})
+    await open()
+    expect(row('HF_TOKEN')).toContain(L.statusUnknown)
+    expect(row('HF_TOKEN')).not.toContain(L.statusMissing)
+  })
+
   it('an optional key in neither store is skipped, not missing', async () => {
     await open()
     expect(row('ANTHROPIC_API_KEY')).toContain(L.statusSkipped)

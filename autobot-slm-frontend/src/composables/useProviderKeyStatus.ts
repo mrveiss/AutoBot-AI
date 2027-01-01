@@ -31,9 +31,14 @@ export function useProviderKeyStatus() {
 
   const readFiles = (failureText: string) =>
     fileStore.load<SecretNames>(
-      () => client.get('/secrets/'),
+      async () => {
+        const body: SecretNames = await client.get('/secrets/')
+        // an answer without a list (a proxy's page, for one) is not an empty store
+        if (!Array.isArray(body.secrets)) throw new Error('the answer holds no list of secrets')
+        return body
+      },
       (body) => {
-        inFiles.value = new Set((body.secrets ?? []).map((secret) => secret.name ?? ''))
+        inFiles.value = new Set(body.secrets?.map((secret) => secret.name ?? ''))
       },
       (err) => {
         inFiles.value = null
