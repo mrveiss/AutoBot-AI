@@ -1710,13 +1710,16 @@ class ToolHandlerMixin(InterpretationTurnMixin, ModuleToolMixin):
             Tuple of (exec_result, additional_text) as final item
         """
         approval_result = None
-        async for approval_msg in self._handle_pending_approval(
-            session_id, command, result, terminal_session_id, description
-        ):
-            if isinstance(approval_msg, dict):
-                approval_result = approval_msg
-            else:
-                yield approval_msg
+        try:
+            async for approval_msg in self._handle_pending_approval(
+                session_id, command, result, terminal_session_id, description
+            ):
+                if isinstance(approval_msg, dict):
+                    approval_result = approval_msg
+                else:
+                    yield approval_msg
+        finally:  # a request that failed before the wait began must not leave the turn unreplaceable (#16805)
+            mark_turn("awaiting_approval", False)
 
         if approval_result and approval_result.get("status") == "success":
             async for msg in self._handle_approved_command(
