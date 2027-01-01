@@ -23,10 +23,13 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.principal import resolve_audit_actor_id
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.store_authority import system_of_record
 from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
 logger = get_logger(__name__)
+
+SYSTEM_OF_RECORD = system_of_record("plugin_capability_approval")
 
 SYSTEM_ACTOR = "system"
 APPROVAL_REMAINS = "; its stored approval could not be removed and remains"

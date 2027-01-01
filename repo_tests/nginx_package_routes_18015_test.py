@@ -11,6 +11,8 @@ import re
 import pytest
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_lines
+
 _FRONTEND = "autobot-slm-backend/ansible/roles/frontend/templates/nginx-frontend.conf.j2"
 _DOCKER = "docker/nginx/nginx-locations.conf"
 
@@ -19,7 +21,7 @@ def _directives(rel: str, header: str) -> list[str]:
     """The directives of the location that starts with *header*, comments left out."""
     text = (repo_root() / rel).read_text(encoding="utf-8")
     body = re.search(rf"^([ \t]*){re.escape(header)} \{{\n(.*?)\n\1\}}", text, re.M | re.S).group(2)
-    return [line.strip() for line in body.splitlines() if line.strip() and not line.strip().startswith("#")]
+    return [line.text.strip() for line in code_lines(body, name=rel) if line.text.strip()]
 
 
 @pytest.mark.parametrize("rel", [_FRONTEND, _DOCKER])

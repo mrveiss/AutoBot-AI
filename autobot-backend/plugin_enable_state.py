@@ -45,6 +45,7 @@ from autobot_shared.store_authority import system_of_record
 from plugin_approvals import approved_capabilities
 from plugin_content_checksum import checksum_async
 from plugin_refusals import (
+    SHUTDOWN_FAILED,
     PluginDiscoverResponse,
     discovery_listing,
     enable_claim_fault,
@@ -508,6 +509,4 @@ def plugin_decision_message(plugin_name: str, enabled: bool, loaded: bool, clean
         parent = running[plugin_name].manifest.extends
         return f"Plugin {plugin_name} enabled; it stays off here until its parent '{parent}' is loaded and enabled"
     message = f"Plugin {plugin_name} {verb}; other workers apply it within {PLUGIN_ENABLE_CACHE_TTL_S:g} seconds"
-    if clean:
-        return message
-    return f"{message}; its own shutdown step failed; restart the backend to release what it holds"
+    return message if clean else message + SHUTDOWN_FAILED

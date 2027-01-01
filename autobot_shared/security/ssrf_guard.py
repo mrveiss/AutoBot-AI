@@ -23,13 +23,14 @@ Public API
   callers (``web_fetch``, ``media/link/pipeline``, #13019) that genuinely
   need redirect-following and cannot accept ``allow_redirects=False``
 
-Dependencies: stdlib + aiohttp only (no autobot-* imports).
+Dependencies: stdlib, aiohttp and autobot_shared only.
 """
 
 from __future__ import annotations
 
 import socket
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any, AsyncIterator, Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
@@ -37,7 +38,11 @@ import aiohttp
 import aiohttp.abc
 
 from autobot_shared.http_egress_guard import external_apis_disabled
+from autobot_shared.plugin_attribution import require_capability
 from autobot_shared.url_safety import resolve_safe_ip_async
+
+#: As in ``http_client_manager``: a package's code needs ``network:outbound``, the base always may (#17459).
+_require_outbound = partial(require_capability, "network:outbound", "send outbound HTTP")
 
 
 class SSRFError(ValueError):
@@ -59,7 +64,10 @@ async def resolve_safe_ip(host: str) -> str:
         ``AUTOBOT_DISABLE_EXTERNAL_APIS`` on (#19822), always: this guard only ever
         connects to a public address, so every guarded fetch is external. It runs
         per hop (:func:`pinned_connector`), so a redirect is refused too.
+    PermissionError
+        If a package's code asks and it is not granted ``network:outbound``.
     """
+    _require_outbound()
     if external_apis_disabled():
         raise SSRFError(f"Refusing outbound request to external host {host!r}: AUTOBOT_DISABLE_EXTERNAL_APIS is on.")
     try:
@@ -258,6 +266,7 @@ async def _open_hop_session(
     if hop_check is not None:
         await hop_check(url)
     if internal_start and await _is_trusted_internal(url):
+        _require_outbound()  # a pinned hop is checked where its host is resolved
         return aiohttp.ClientSession(timeout=timeout)
     return aiohttp.ClientSession(connector=await pinned_connector(url), timeout=timeout)
 

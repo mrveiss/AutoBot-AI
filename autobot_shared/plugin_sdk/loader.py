@@ -282,6 +282,9 @@ class PluginLoader:
             # Import plugin module — pass on-disk directory for file-path fallback (#10294)
             plugin_dir = self._manifest_dirs.get(manifest.name)
             await grant_on_load(manifest, plugin_dir, self.trusted_roots)  # before any of its code runs (#17459)
+            if self.registry.get_plugin(manifest.name):  # loaded while the approval was read
+                logger.warning("Plugin %s was loaded meanwhile; not loading it again", manifest.name)
+                return None
             # Module-scope and constructor registrations are attributed to the plugin (#19302).
             with registering_for_plugin(manifest.name):
                 plugin_class = self._import_plugin_class(manifest.entry_point, plugin_dir)

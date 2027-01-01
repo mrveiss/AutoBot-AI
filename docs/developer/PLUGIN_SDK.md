@@ -131,8 +131,9 @@ A package lists in `capabilities` what it needs. A value the base does not know 
 | receives a workflow hook | `workflow:read` |
 | receives `on_config_change`, or the credential resolver (only shipped plugins are given one) | `system:env` |
 | calls the model service (`LLMService` chat, stream, chat_optimized) | `llm:call` |
+| changes what every caller of the model service shares: the provider switch, a conversation's provider, the response cache | `agent:admin` |
 | runs a tool it registered | `agent:execute` |
-| sends outbound HTTP through the base's client, or allows an internal origin | `network:outbound` |
+| sends outbound HTTP through the base's client or its guarded fetch, or allows an internal origin | `network:outbound` |
 | registers a model provider or a model-call observer | `llm:call` |
 | registers a file type | `kb:write` |
 | registers an approval handler or review | `agent:admin` |
@@ -142,9 +143,10 @@ A package lists in `capabilities` what it needs. A value the base does not know 
 what an administrator approves (`POST /api/plugins/{name}/approve-capabilities`); the approval is kept across
 restarts and a plain disable (an off switch), and deleted when the package is unloaded or installed again. It holds
 for the declaration it was made against: a package that declares anything else is granted nothing until it is
-approved again. Approving and deleting are each written to the audit trail. A refused use fails for that package
-only, is logged with its name and appears in `GET /api/plugins/audit`, which counts uses per package, capability and
-interval. A worker re-reads approvals when it dispatches a hook or runs a tool (or otherwise asks which packages are
+approved again. An unload answered 404, by a worker that does not hold the package, changes nothing. An unload
+whose `shutdown()` raised still removes the package, and with it the approval. Approving and deleting are each
+written to the audit trail. A refused use fails for that package only, is logged with its name and appears in
+`GET /api/plugins/audit`, which counts uses per package, capability and interval. A worker re-reads approvals when it dispatches a hook or runs a tool (or otherwise asks which packages are
 running), so a package that only works in the background keeps a revoked grant in another worker until that worker's
 next such dispatch or a restart.
 

@@ -16,7 +16,9 @@ import plugin_refusals
 from autobot_shared.egress_allowlist import register_internal_origin_provider
 from autobot_shared.file_types_contract import TEXT_CATEGORIES, FileType
 from autobot_shared.plugin_attribution import registering_for_plugin
+from autobot_shared.plugin_sdk.base import BasePlugin, PluginManifest, PluginRegistry
 from autobot_shared.plugin_sdk.capabilities import CapabilityChecker, CapabilityError, PluginCapability
+from autobot_shared.plugin_sdk.loader import PluginLoader
 from file_type_registry import file_types
 from llm_shared.observability import registry as observers
 
@@ -46,6 +48,7 @@ def redis(monkeypatch):
     monkeypatch.setattr(plugin_approvals, "audit_log", AsyncMock(return_value=True))
     CapabilityChecker().clear()
     yield held
+    PluginRegistry().unregister(_NAME)
     CapabilityChecker().clear()
 
 
@@ -147,6 +150,45 @@ async def test_a_failing_store_does_not_block_unload(redis, monkeypatch) -> None
     answer = await plugin_manager.unload_plugin(_NAME, admin_check=True, user=_ADMIN)
 
     assert answer["message"].endswith(plugin_approvals.APPROVAL_REMAINS)
+    assert CapabilityChecker().get_granted_capabilities(_NAME) == []
+
+
+class _FailsToShutDown(BasePlugin):
+    async def initialize(self) -> None:
+        pass
+
+    async def shutdown(self) -> None:
+        raise RuntimeError("no")
+
+
+@pytest.mark.asyncio
+async def test_an_unload_by_a_worker_without_the_package_changes_nothing(redis, monkeypatch) -> None:
+    monkeypatch.setattr(plugin_manager, "get_plugin_loader", lambda: PluginLoader([]))
+    await _approve()
+    await CapabilityChecker().admit(_NAME, [PluginCapability.KB_READ], trusted=True)
+
+    with pytest.raises(HTTPException) as refused:
+        await plugin_manager.unload_plugin(_NAME, admin_check=True, user=_ADMIN)
+
+    assert refused.value.status_code == 404
+    assert await _held() == ["kb:read"]
+    assert CapabilityChecker().get_granted_capabilities(_NAME) == [PluginCapability.KB_READ]
+    assert [call.args[0].value for call in plugin_approvals.audit_log.mock_calls] == ["plugin.approve"]
+
+
+@pytest.mark.asyncio
+async def test_a_package_whose_shutdown_fails_is_unloaded_and_loses_its_approval(redis, monkeypatch) -> None:
+    monkeypatch.setattr(plugin_manager, "get_plugin_loader", lambda: PluginLoader([]))
+    fields = dict(version="1.0.0", display_name="x", description="x", author="a", entry_point="cap_host.main")
+    PluginRegistry().register(_FailsToShutDown(PluginManifest(name=_NAME, capabilities=["kb:read"], **fields)))
+    await _approve()
+    await CapabilityChecker().admit(_NAME, [PluginCapability.KB_READ], trusted=True)
+
+    answer = await plugin_manager.unload_plugin(_NAME, admin_check=True, user=_ADMIN)
+
+    assert answer["message"].endswith(plugin_refusals.SHUTDOWN_FAILED)
+    assert PluginRegistry().get_plugin(_NAME) is None
+    assert await _held() == []
     assert CapabilityChecker().get_granted_capabilities(_NAME) == []
 
 

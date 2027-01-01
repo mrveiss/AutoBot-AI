@@ -24,6 +24,7 @@ from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableEr
 from autobot_shared.plugin_sdk.hooks import HOOK_CAPABILITIES, HOOK_REGISTRY, Hook, HookRegistry
 from autobot_shared.plugin_sdk.loader import PluginLoader
 from autobot_shared.plugin_sdk.package_grants import gated_resolver
+from autobot_shared.security import ssrf_guard
 from autobot_shared.tool_sdk.registry import get_tool_registry
 
 _MODULE = """
@@ -224,6 +225,47 @@ def test_outbound_http_is_refused_before_anything_is_sent(tmp_path) -> None:
 
     with pytest.raises(CapabilityError):
         asyncio.run(scenario())
+
+
+def test_the_guarded_fetch_needs_network_outbound_of_a_package_and_nothing_of_the_base(tmp_path, monkeypatch) -> None:
+    async def internal(url) -> bool:
+        return True
+
+    monkeypatch.setattr(ssrf_guard, "_is_trusted_internal", internal)
+
+    async def scenario():
+        await _load(tmp_path, "cap_nofetch", [])
+        with registering_for_plugin("cap_nofetch"):
+            with pytest.raises(CapabilityError):
+                await ssrf_guard.fetch_safe_url("https://example.invalid/")
+            with pytest.raises(CapabilityError):  # a hop to an internal origin resolves no host
+                await ssrf_guard._open_hop_session("https://example.invalid/", None, None, True)
+        with pytest.raises(ssrf_guard.SSRFError):  # the base gets as far as the address check
+            await ssrf_guard.fetch_safe_url("http://127.0.0.1/")
+
+    asyncio.run(scenario())
+
+
+def test_two_loads_at_once_build_the_package_once(tmp_path) -> None:
+    counting = _MODULE.replace(
+        "    seen = 0\n",
+        "    seen = 0\n    built = []\n\n    def __init__(self, *args):\n"
+        "        super().__init__(*args)\n        self.built.append(1)\n",
+    )
+
+    async def slow(name: str, declared: list[str]) -> list[str]:
+        await asyncio.sleep(0)
+        return declared
+
+    async def scenario():
+        set_grant_source(slow)
+        loader = PluginLoader([_write_package(tmp_path, "cap_twice", ["agent:read"], counting)])
+        manifest = loader.discover_plugins()[0]
+        return await asyncio.gather(loader.load_plugin(manifest), loader.load_plugin(manifest))
+
+    loaded = [plugin for plugin in asyncio.run(scenario()) if plugin is not None]
+
+    assert len(loaded) == 1 and loaded[0].built == [1]
 
 
 def test_the_credential_resolver_answers_only_with_system_env(tmp_path) -> None:
