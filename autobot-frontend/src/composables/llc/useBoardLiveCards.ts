@@ -60,9 +60,8 @@ export function useBoardLiveCards({ boardId, items, isMoving, onLiveMove }: Boar
       if (isMoving(id) || items.value !== list) return readSoon(id)
       apply(id, item)
     } catch (err) {
-      // Gone, or out of this viewer's reach: the card stays as it was.
+      // Gone, or out of this viewer's reach: the card stays as it was. `arriving` stays too, for a read that waits.
       logger.warn('Failed to read a changed card again', err)
-      arriving.delete(id)
     } finally {
       if (latest.get(id) === mine) reading.delete(id)
     }

@@ -102,6 +102,21 @@ describe('useBoardLiveCards (#24503)', () => {
     expect(items.value.map(i => [i.id, i.column_id])).toEqual([['wi-1', 'col-a']])
   })
 
+  it('brings the card although the first read of it failed while another event was waiting', async () => {
+    const { items } = host()
+    const failures: Array<(reason: Error) => void> = []
+    get.mockImplementationOnce(() => new Promise((_resolve, reject) => failures.push(reject)))
+    get.mockResolvedValue({ ...answer('Back'), id: 'wi-9', identifier: 'WI-9' })
+    event('col-b', 'wi-9')
+    await wait()
+    event('col-c', 'wi-9')
+    failures[0](new Error('gone'))
+    await flushPromises()
+    await wait()
+
+    expect(items.value.at(-1)).toMatchObject({ id: 'wi-9', column_id: 'col-c' })
+  })
+
   it('does not bring a card back from a read that a null column overtook', async () => {
     const { items, moving } = host()
     const reads = heldReads()
