@@ -31,6 +31,7 @@ import re
 from pathlib import Path
 
 import pytest
+from repo_tests._infra_backend_names import tracked_py
 from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
@@ -199,20 +200,36 @@ def _select(locations: list[Location], path: str) -> Location | None:
     return best
 
 
+def _mounted_at(entry: ast.Tuple, imported: dict[str, str]) -> tuple[str, str] | None:
+    """(module, prefix) of a registry entry, in any of its forms: the module's name or the imported router first,
+    and the prefix after it or after the router's attribute name. Empty is a prefix too."""
+    head, *rest = entry.elts
+    module = imported.get(head.id) if isinstance(head, ast.Name) else getattr(head, "value", None)
+    texts = [e.value for e in rest[:2] if isinstance(e, ast.Constant) and isinstance(e.value, str)]
+    prefix = next((text for text in texts if not text or text.startswith("/")), None)
+    return (module, prefix) if isinstance(module, str) and prefix is not None else None
+
+
 def _registry_prefixes() -> dict[str, str]:
-    """Map ``api.<module>`` -> mount prefix from the router registry tuples."""
+    """Map ``api.<module>`` -> mount prefix from the router registry tuples (#24486: every form of them)."""
     prefixes: dict[str, str] = {}
     for path in sorted(REGISTRY_DIR.glob("*.py")):
-        tree = parse_cache.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Tuple) or len(node.elts) < 2:
-                continue
-            head, prefix = node.elts[0], node.elts[1]
-            if not (isinstance(head, ast.Constant) and isinstance(prefix, ast.Constant)):
-                continue
-            if isinstance(head.value, str) and str(prefix.value).startswith("/"):
-                prefixes.setdefault(head.value, prefix.value)
+        nodes = list(ast.walk(parse_cache.parse(path.read_text(encoding="utf-8"))))
+        imports = [node for node in nodes if isinstance(node, ast.ImportFrom)]
+        imported = {a.asname or a.name: node.module for node in imports for a in node.names if a.name == "router"}
+        for node in nodes:
+            if isinstance(node, ast.Tuple) and len(node.elts) >= 4 and (mounted := _mounted_at(node, imported)):
+                prefixes.setdefault(*mounted)
     return prefixes
+
+
+def _own_prefix(source: Path) -> str:
+    """The prefix ``router = APIRouter(prefix=...)`` gives every route of *source*; empty when it gives none."""
+    for node in parse_cache.parse(source.read_text(encoding="utf-8")).body:
+        named = isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "router"
+        if named and isinstance(node.value, ast.Call):
+            return next((ast.literal_eval(k.value) for k in node.value.keywords if k.arg == "prefix"), "")
+    return ""
 
 
 def _websocket_routes() -> list[tuple[str, str]]:
@@ -224,7 +241,7 @@ def _websocket_routes() -> list[tuple[str, str]]:
         if not source.exists():
             continue
         for lineno, sub in _websocket_decorators(source):
-            full = f"{API_MOUNT}{prefix}{sub}".replace("//", "/")
+            full = f"{API_MOUNT}{prefix}{_own_prefix(source)}{sub}".replace("//", "/")
             routes.append((f"{source.relative_to(REPO_ROOT)}:{lineno}", full))
     return routes
 
@@ -236,6 +253,13 @@ def _websocket_decorators(source: Path) -> list[tuple[int, str]]:
         lineno = source.read_text(encoding="utf-8")[: match.start()].count("\n") + 1
         found.append((lineno, match.group(1)))
     return found
+
+
+def _closed_routes(locations: list[Location]) -> list[str]:
+    """The WebSocket routes that one of *locations* serves without passing the handshake on."""
+    chosen = [(ref, path, _select(locations, path)) for ref, path in _websocket_routes()]
+    served = [(ref, path, loc) for ref, path, loc in chosen if loc is not None and loc.proxies]
+    return [f"{path} -> {loc!r} (declared at {ref})" for ref, path, loc in served if not loc.sets_upgrade]
 
 
 def _locations_for(template: str) -> list[Location]:
@@ -272,17 +296,8 @@ def test_every_websocket_route_lands_in_an_upgrading_block(template: str) -> Non
     location, so a route can be shadowed by a block that was never meant to
     handle WebSockets at all.
     """
-    locations = _locations_for(template)
-    routes = _websocket_routes()
-    assert routes, "no @router.websocket routes discovered — the parser is broken"
-
-    broken = []
-    for ref, path in routes:
-        chosen = _select(locations, path)
-        if chosen is None or not chosen.proxies:
-            continue  # not served by this vhost
-        if not chosen.sets_upgrade:
-            broken.append(f"{path} -> {chosen!r} (declared at {ref})")
+    assert _websocket_routes(), "no @router.websocket routes discovered — the parser is broken"
+    broken = _closed_routes(_locations_for(template))
     assert not broken, (
         f"{template}: these WebSocket routes resolve to a block that strips the "
         f"upgrade, so their handshake returns 404: {broken}"
@@ -296,6 +311,37 @@ def test_the_route_parser_finds_the_route_from_the_original_report() -> None:
         "expected /api/quality/ws (api/analytics_quality.py, mounted at /quality) — "
         f"parser returned {len(paths)} routes"
     )
+
+
+def test_every_module_with_a_websocket_route_is_read() -> None:
+    """#24486: routers registered as objects, with an empty prefix or by attribute name were left out unnoticed."""
+    prefixes, unread = _registry_prefixes(), []
+    for rel in tracked_py(REPO_ROOT, BACKEND.name):
+        source = REPO_ROOT / rel
+        declared = len(re.findall(r"^@\w+\.websocket\(", source.read_text(encoding="utf-8"), re.MULTILINE))
+        module = rel.removeprefix(f"{BACKEND.name}/").removesuffix(".py").replace("/", ".")
+        if declared and not rel.endswith("_test.py"):
+            if module not in prefixes or len(_websocket_decorators(source)) != declared:
+                unread.append(rel)
+    assert not unread, f"the guard does not know where these WebSocket routes are mounted: {unread}"
+
+
+@pytest.mark.parametrize(
+    "path", [VOICE_SOCKET, "/api/ws", "/api/monitoring/realtime", "/api/workspace/tasks/{task_id}/shell"]
+)
+def test_a_route_of_each_registered_form_is_found(path: str) -> None:
+    assert path in {found for _, found in _websocket_routes()}
+
+
+def test_contrast_a_location_that_closes_off_the_voice_socket_is_reported() -> None:
+    def _server(voice_header: str) -> list[Location]:
+        general = "location /api/ { proxy_pass http://b; proxy_set_header Upgrade $http_upgrade; }"
+        voice = f"location {VOICE_SOCKET} {{ proxy_pass http://b; proxy_set_header {voice_header}; }}"
+        return _parse_locations(f"server {{ {general} {voice} }}")
+
+    assert _closed_routes(_server("Upgrade $http_upgrade")) == []
+    closed = _closed_routes(_server("Host $host"))
+    assert len(closed) == 1 and closed[0].startswith(f"{VOICE_SOCKET} -> ")
 
 
 def _docker_file(name: str) -> str:
@@ -376,7 +422,7 @@ def test_every_websocket_route_can_be_opened_through_docker(config: str) -> None
 
 @pytest.mark.parametrize("config", DOCKER_FULL_STACK)
 def test_docker_upgrades_the_socket_at_the_bare_api_ws_path(config: str) -> None:
-    # Named here: api.websockets is registered as a router object, which _websocket_routes() does not read.
+    # Named here: without an exact location, nginx answers this path with a 301 to /api/ws/.
     assert '@router.websocket("/ws")' in (BACKEND / "api" / "websockets.py").read_text(encoding="utf-8")
     chosen = _select(_parse_locations(_expand(config)), "/api/ws")
     assert chosen.proxies and not _absent(chosen, ANY_CONNECTION), f"{config}: /api/ws -> {chosen!r}"
