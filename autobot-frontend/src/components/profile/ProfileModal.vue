@@ -108,7 +108,7 @@
               :class="{ active: voiceDisplayMode === 'modal' }"
               type="button"
             >
-              <Icon name="expand-alt" class="mr-1" />
+              <Icon name="expand" class="mr-1" />
               {{ $t('profile.fullScreen') }}
             </button>
             <button
@@ -225,7 +225,7 @@ const tabs = computed<{ key: TabKey; label: string; icon: IconName }[]>(() => [
   { key: 'appearance', label: t('profile.tabAppearance'), icon: 'palette' },
   { key: 'language', label: t('profile.tabLanguage'), icon: 'globe' },
   { key: 'security', label: t('profile.tabSecurity'), icon: 'shield-alt' },
-  { key: 'devices', label: t('profile.tabDevices'), icon: 'smartphone' }
+  { key: 'devices', label: t('profile.tabDevices'), icon: 'mobile' }
 ])
 
 const userStore = useUserStore()

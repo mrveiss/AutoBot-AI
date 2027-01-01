@@ -31,7 +31,7 @@
           class="action-btn"
           :title="$t('knowledge.graph.fitGraphToView')"
         >
-          <Icon name="expand" />
+          <Icon name="fit-view" />
           {{ $t('knowledge.graph.fit') }}
         </button>
         <button
@@ -144,7 +144,7 @@
     <!-- Loading State -->
     <div v-if="isLoading" class="loading-state">
       <div class="spinner">
-        <Icon name="circle-notch" class="animate-spin" />
+        <Icon name="spinner" class="animate-spin" />
       </div>
       <p>{{ $t('knowledge.graph.loadingGraph') }}</p>
     </div>
@@ -219,11 +219,11 @@
           <Icon name="minus" />
         </button>
         <button @click="fitGraph" :title="$t('knowledge.graph.fitToView')">
-          <Icon name="expand" />
+          <Icon name="fit-view" />
         </button>
         <span class="control-separator">|</span>
         <button @click="toggleFullscreen" :title="isFullscreen ? $t('knowledge.graph.exitFullscreen') : $t('knowledge.graph.fullscreen')">
-          <Icon :name="isFullscreen ? 'compress' : 'expand-arrows-alt'" />
+          <Icon :name="isFullscreen ? 'compress' : 'expand'" />
         </button>
       </div>
     </div>
@@ -318,7 +318,7 @@
               {{ $t('knowledge.graph.focus') }}
             </button>
             <button @click="highlightNeighbors(selectedEntity)" class="action-btn">
-              <Icon name="expand-arrows-alt" />
+              <Icon name="share-alt" />
               {{ $t('knowledge.graph.neighbors') }}
             </button>
           </div>

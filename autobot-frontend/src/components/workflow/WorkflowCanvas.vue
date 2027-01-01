@@ -127,7 +127,7 @@
         <div class="dropdown-container">
           <button class="tool-btn" @click="showVisionDropdown = !showVisionDropdown" :title="$t('workflow.canvas.addVisionNode')">
             <Icon name="eye" /> {{ $t('workflow.canvas.vision') }}
-            <Icon name="caret-down" />
+            <Icon name="chevron-down" />
           </button>
           <div v-if="showVisionDropdown" class="dropdown-menu" @mouseleave="showVisionDropdown = false">
             <button @click="addVisionNode('vision-capture')"><Icon name="camera" /> {{ $t('workflow.canvas.visionCapture') }}</button>
@@ -140,7 +140,7 @@
         </div>
         <div class="toolbar-divider"></div>
         <button class="tool-btn" @click="clearCanvas" :title="$t('workflow.canvas.clear')" :aria-label="$t('workflow.canvas.clear')">
-          <Icon name="trash-alt" />
+          <Icon name="trash" />
         </button>
         <button class="tool-btn" @click="autoLayout" :title="$t('workflow.canvas.autoLayout')" :aria-label="$t('workflow.canvas.autoLayout')">
           <Icon name="magic" />
@@ -150,10 +150,10 @@
       <div class="toolbar-right">
         <button class="tool-btn" @click="zoomIn" :aria-label="$t('common.zoomIn')"><Icon name="search-plus" /></button>
         <button class="tool-btn" @click="zoomOut" :aria-label="$t('common.zoomOut')"><Icon name="search-minus" /></button>
-        <button class="tool-btn" @click="resetZoom" :aria-label="$t('common.fitToView')"><Icon name="compress-arrows-alt" /></button>
+        <button class="tool-btn" @click="resetZoom" :aria-label="$t('common.fitToView')"><Icon name="fit-view" /></button>
         <!-- #14611: "fit to selection or filter" — a *second* control, the
              fixed-reset button above stays exactly as it was. -->
-        <button class="tool-btn" @click="fitToSelectionOrView" :aria-label="$t('workflow.canvas.fitToSelection')" data-testid="canvas-fit-view"><Icon name="expand-arrows-alt" /></button>
+        <button class="tool-btn" @click="fitToSelectionOrView" :aria-label="$t('workflow.canvas.fitToSelection')" data-testid="canvas-fit-view"><Icon name="crosshairs" /></button>
         <div class="toolbar-divider"></div>
         <!-- #14612: undo/redo — never gated on `readonly` (same reasoning as
              zoom/fit above it): the disabled state IS the scope statement —

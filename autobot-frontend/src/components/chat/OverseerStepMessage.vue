@@ -186,7 +186,7 @@ const statusIcon = computed(() => {
     completed: 'check-circle',
     failed: 'times-circle'
   }
-  return icons[props.step.status] || 'question'
+  return icons[props.step.status] || 'question-circle'
 })
 
 const statusText = computed(() => {

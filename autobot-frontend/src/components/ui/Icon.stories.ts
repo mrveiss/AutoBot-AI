@@ -13,7 +13,7 @@ const meta = {
         'chevron-down', 'chevron-up', 'chevron-left', 'chevron-right', 'sort',
         'times', 'times-circle', 'check', 'plus', 'plus-circle', 'minus',
         'redo', 'undo', 'refresh', 'edit', 'save', 'download', 'ban',
-        'trash', 'filter', 'expand', 'expand-alt', 'compress-alt',
+        'trash', 'filter', 'expand', 'compress', 'fit-view', 'arrows-alt',
         'check-circle', 'exclamation-circle', 'exclamation-triangle',
         'info-circle', 'question-circle', 'spinner',
         'play', 'pause', 'play-circle',
@@ -26,7 +26,7 @@ const meta = {
         'chart-bar', 'chart-line', 'chart-pie', 'chart-area', 'signal',
         'robot', 'cube', 'file-code', 'file-import',
         'dollar-sign', 'piggy-bank', 'briefcase', 'tachometer-alt',
-        'cog', 'cogs', 'tools', 'magic', 'wand-magic-sparkles',
+        'cog', 'cogs', 'tools', 'magic',
         'lightbulb', 'clipboard-check', 'list-alt', 'list-ol', 'tasks',
         'chess', 'columns', 'stream', 'random', 'layer-group',
         'gamepad', 'puzzle-piece', 'bolt', 'camera',
@@ -36,7 +36,7 @@ const meta = {
         'plug', 'database', 'wifi', 'globe', 'window-restore',
         'project-diagram', 'sitemap', 'code-branch',
         'code', 'bug', 'clone',
-        'leaf', 'sparkles', 'rocket',
+        'leaf', 'rocket',
         'users-cog', 'shield-alt', 'language', 'brain',
       ],
       description: 'Icon name from the ICONS registry',
@@ -143,7 +143,7 @@ export const ActionIcons: Story = {
     'times', 'times-circle', 'check', 'plus', 'plus-circle', 'minus',
     'edit', 'save', 'download', 'trash', 'ban', 'filter',
     'redo', 'undo', 'refresh', 'sync-alt',
-    'expand', 'expand-alt', 'compress-alt',
+    'expand', 'compress', 'fit-view', 'arrows-alt',
   ]),
 };
 
@@ -182,7 +182,7 @@ export const DataAnalyticsIcons: Story = {
 
 export const ToolsSettingsIcons: Story = {
   render: () => renderGroup([
-    'cog', 'cogs', 'tools', 'magic', 'wand-magic-sparkles',
+    'cog', 'cogs', 'tools', 'magic',
     'lightbulb', 'clipboard-check', 'list-alt', 'list-ol', 'tasks',
     'sliders-h', 'columns', 'stream', 'random', 'layer-group',
     'th', 'th-large',
@@ -216,6 +216,6 @@ export const FinanceIcons: Story = {
 export const MiscIcons: Story = {
   render: () => renderGroup([
     'inbox', 'font', 'gamepad', 'puzzle-piece', 'bolt', 'chess',
-    'leaf', 'sparkles', 'rocket', 'language', 'brain',
+    'leaf', 'rocket', 'language', 'brain',
   ]),
 };

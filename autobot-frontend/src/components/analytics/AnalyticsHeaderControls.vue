@@ -58,7 +58,7 @@
             {{ exportingReport ? $t('analytics.codebase.buttons.exporting') : $t('analytics.codebase.buttons.exportReport') }}
           </button>
           <button @click="emit('clear-cache')" :disabled="clearingCache" class="btn-debug">
-            <Icon :name="clearingCache ? 'spinner' : 'trash-alt'" :spin="clearingCache" />
+            <Icon :name="clearingCache ? 'spinner' : 'trash'" :spin="clearingCache" />
             {{ clearingCache ? $t('analytics.codebase.buttons.clearing') : $t('analytics.codebase.buttons.clearCache') }}
           </button>
         </div>

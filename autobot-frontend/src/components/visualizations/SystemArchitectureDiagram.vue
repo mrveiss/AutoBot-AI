@@ -65,7 +65,7 @@
 
     <!-- Loading State -->
     <div v-if="isLoading" class="loading-state">
-      <div class="spinner"><Icon name="circle-notch" class="animate-spin" /></div>
+      <div class="spinner"><Icon name="spinner" class="animate-spin" /></div>
       <p>{{ t('visualizations.systemArchitecture.loadingArchitecture') }}</p>
     </div>
 
@@ -324,7 +324,7 @@
           <Icon name="minus" />
         </button>
         <button @click="resetView" :title="t('visualizations.systemArchitecture.resetView')">
-          <Icon name="expand" />
+          <Icon name="fit-view" />
         </button>
         <button @click="showGrid = !showGrid" :title="t('visualizations.systemArchitecture.toggleGrid')" :class="{ active: showGrid }">
           <Icon name="th" />
@@ -447,7 +447,7 @@
               {{ t('visualizations.systemArchitecture.focus') }}
             </button>
             <button @click="expandConnections(selectedComponent)" class="action-btn">
-              <Icon name="expand-arrows-alt" />
+              <Icon name="share-alt" />
               {{ t('visualizations.systemArchitecture.expand') }}
             </button>
           </div>

@@ -7,10 +7,10 @@
       <h3><Icon name="folder" /> {{ $t('fileBrowser.treeView.title') }}</h3>
       <div class="tree-controls">
         <BaseButton variant="ghost" size="sm" :aria-label="$t('fileBrowser.treeView.expandAll')" data-testid="tree-expand-all" @click="$emit('expand-all')">
-          <Icon name="expand-alt" />
+          <Icon name="plus-circle" />
         </BaseButton>
         <BaseButton variant="ghost" size="sm" :aria-label="$t('fileBrowser.treeView.collapseAll')" data-testid="tree-collapse-all" @click="$emit('collapse-all')">
-          <Icon name="compress-alt" />
+          <Icon name="minus-circle" />
         </BaseButton>
       </div>
     </div>

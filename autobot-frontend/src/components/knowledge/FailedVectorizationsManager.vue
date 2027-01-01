@@ -25,7 +25,7 @@
           :disabled="loading"
           class="btn-clear-all"
         >
-          <Icon name="trash-alt" />
+          <Icon name="trash" />
           {{ $t('knowledge.failedVectorizations.clearAll') }}
         </BaseButton>
       </div>

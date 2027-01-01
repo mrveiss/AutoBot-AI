@@ -283,7 +283,7 @@ const getTypeIcon = (elementType: string): IconName => {
     image: 'image',
     link: 'link',
     checkbox: 'check-square',
-    dropdown: 'caret-down',
+    dropdown: 'chevron-down',
     menu: 'bars',
     // #9724: 'icons' is not an SVG IconName (rendered empty)
     icon: 'th-large',
@@ -302,7 +302,7 @@ const getInteractionIcon = (interactionType: string): IconName => {
     type: 'keyboard',
     scroll: 'sort',
     hover: 'hand-paper',
-    drag: 'expand-arrows-alt',
+    drag: 'arrows-alt',
     select: 'check',
   };
   return icons[interactionType.toLowerCase()] || 'hand-paper';

@@ -5,7 +5,7 @@
     :class="{ 'with-tooltip': showTooltip }"
     :title="tooltipText"
   >
-    <Icon name="help-circle" class="abstention-icon" />
+    <Icon name="question-circle" class="abstention-icon" />
     <span class="abstention-label">{{ label }}</span>
   </div>
 </template>

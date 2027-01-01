@@ -6,7 +6,7 @@
   <div class="device-management-panel">
     <!-- Empty State -->
     <div v-if="devices.length === 0 && !isLoading" class="empty-state">
-      <Icon name="smartphone" class="empty-icon" />
+      <Icon name="mobile" class="empty-icon" />
       <h3>{{ $t('devices.noDevices', 'No paired devices') }}</h3>
       <p>{{ $t('devices.pairFirst', 'Pair your mobile device to receive push notifications') }}</p>
       <button @click="showPairDialog = true" class="btn btn-primary">
@@ -140,11 +140,11 @@ async function deleteDevice(deviceId: string) {
 // SVGs through <Icon :name>. Use device-shaped registry icons instead.
 function getPlatformIcon(platform: string): IconName {
   const icons: Record<string, IconName> = {
-    ios: 'mobile-alt',
+    ios: 'mobile',
     android: 'mobile',
     pwa: 'globe'
   }
-  return icons[platform] || 'smartphone'
+  return icons[platform] || 'mobile'
 }
 
 function formatPlatform(platform: string): string {

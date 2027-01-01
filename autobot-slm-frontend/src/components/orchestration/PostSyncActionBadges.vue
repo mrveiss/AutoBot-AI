@@ -47,7 +47,7 @@ const CATEGORY_STYLES: Record<
   schema: {
     bg: 'bg-autobot-illus-2-tint',
     text: 'text-autobot-text-primary',
-    icon: 'M4 7v10c0 2 1 3 3 3h10c2 0 3-1 3-3V7M9 11h6M9 15h4',
+    icon: 'M4 7c0-1.657 3.582-3 8-3s8 1.343 8 3M4 7v5c0 1.657 3.582 3 8 3s8-1.343 8-3V7M4 7c0 1.657 3.582 3 8 3s8-1.343 8-3m-16 5v5c0 1.657 3.582 3 8 3s8-1.343 8-3v-5',
     hoverBg: 'hover:bg-autobot-illus-2-tint',
   },
   build: {

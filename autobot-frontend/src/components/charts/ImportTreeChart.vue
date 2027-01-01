@@ -97,14 +97,14 @@
               <Icon name="minus" />
             </button>
             <button @click="fitGraph" :title="$t('charts.importTree.controls.fitToView')" :aria-label="$t('charts.importTree.controls.fitToView')">
-              <Icon name="expand" />
+              <Icon name="fit-view" />
             </button>
             <button @click="toggleLayout" :title="$t('charts.importTree.controls.toggleLayout')" :aria-label="$t('charts.importTree.controls.toggleLayout')">
               <Icon name="th" />
             </button>
             <span class="control-separator">|</span>
             <button @click="toggleFullscreen" :title="isFullscreen ? $t('charts.importTree.controls.exitFullscreen') : $t('charts.importTree.controls.fullscreen')" :aria-label="isFullscreen ? $t('charts.importTree.controls.exitFullscreen') : $t('charts.importTree.controls.fullscreen')">
-              <Icon :name="isFullscreen ? 'compress' : 'expand-arrows-alt'" />
+              <Icon :name="isFullscreen ? 'compress' : 'expand'" />
             </button>
           </div>
 

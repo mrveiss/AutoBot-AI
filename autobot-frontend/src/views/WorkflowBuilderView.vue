@@ -493,7 +493,7 @@
                   @click="createFromNaturalLanguage"
                   :disabled="!naturalLanguageInput.trim() || executingWorkflow"
                 >
-                  <Icon name="wand-magic-sparkles" />
+                  <Icon name="magic" />
                   {{ executingWorkflow ? $t('workflow.views.creating') : $t('workflow.views.createWorkflow') }}
                 </BaseButton>
               </div>

@@ -147,7 +147,7 @@
                 @click="deleteSource(source)"
                 :title="$t('analytics.sources.deleteTitle')"
               >
-                <Icon :name="deletingId === source.id ? 'spinner' : 'trash-alt'" :spin="deletingId === source.id" />
+                <Icon :name="deletingId === source.id ? 'spinner' : 'trash'" :spin="deletingId === source.id" />
               </button>
             </div>
           </div>

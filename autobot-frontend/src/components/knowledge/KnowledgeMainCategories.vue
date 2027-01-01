@@ -62,7 +62,7 @@
                 :aria-describedby="describedby"
                 @click="$emit('edit', mainCat)"
               >
-                <Icon name="pencil-alt" />
+                <Icon name="pencil" />
               </BaseButton>
             </template>
           </BaseTooltip>

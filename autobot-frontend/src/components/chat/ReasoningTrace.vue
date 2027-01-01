@@ -13,7 +13,7 @@
       @click="expanded = !expanded"
     >
       <span class="reasoning-trace__icon" aria-hidden="true">
-        <Icon name="circle-notch" class="reasoning-trace__spin-icon" v-if="isActive" />
+        <Icon name="spinner" class="reasoning-trace__spin-icon" v-if="isActive" />
         <Icon name="brain" v-else />
       </span>
       <span class="reasoning-trace__title">{{ $t('reasoningTrace.title') }}</span>
@@ -95,7 +95,7 @@ function iconForKind(kind: TraceEntryKind): IconName {
     step_complete: 'check-circle',
     tool_call: 'wrench',
     tool_result: 'reply',
-    llm_chunk: 'comment-dots',
+    llm_chunk: 'comment',
     plan: 'list-ol',
   }
   return map[kind] ?? 'circle'

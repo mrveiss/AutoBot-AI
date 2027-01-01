@@ -284,7 +284,7 @@
                     :disabled="loading"
                     @click="onTerminateStreaming(session.session_id)"
                   >
-                    <Icon name="trash-alt" />
+                    <Icon name="trash" />
                   </button>
                 </td>
               </tr>

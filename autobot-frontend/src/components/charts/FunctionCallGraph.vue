@@ -124,14 +124,14 @@
             <Icon name="minus" />
           </button>
           <button @click="fitGraph" :title="$t('charts.callGraph.controls.fitToView')" :aria-label="$t('charts.callGraph.controls.fitToView')">
-            <Icon name="expand" />
+            <Icon name="fit-view" />
           </button>
           <button @click="toggleLayout" :title="$t('charts.callGraph.controls.toggleLayout')" :aria-label="$t('charts.callGraph.controls.toggleLayout')">
             <Icon name="th" />
           </button>
           <span class="control-separator">|</span>
           <button @click="toggleFullscreen" :title="isFullscreen ? $t('charts.callGraph.controls.exitFullscreen') : $t('charts.callGraph.controls.fullscreen')" :aria-label="isFullscreen ? $t('charts.callGraph.controls.exitFullscreen') : $t('charts.callGraph.controls.fullscreen')">
-            <Icon :name="isFullscreen ? 'compress' : 'expand-arrows-alt'" />
+            <Icon :name="isFullscreen ? 'compress' : 'expand'" />
           </button>
         </div>
 
@@ -274,7 +274,7 @@
             <Icon name="minus" />
           </button>
           <button @click="fitClusterGraph" :title="$t('charts.callGraph.controls.fitToView')" :aria-label="$t('charts.callGraph.controls.fitToView')">
-            <Icon name="expand" />
+            <Icon name="fit-view" />
           </button>
           <button @click="toggleClusterLayout" :title="$t('charts.callGraph.controls.toggleLayout')" :aria-label="$t('charts.callGraph.controls.toggleLayout')">
             <Icon name="th" />

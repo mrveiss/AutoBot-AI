@@ -42,7 +42,7 @@
             {{ $t('knowledge.upload.filesSelected', { count: files.selectedFiles.value.length }, files.selectedFiles.value.length) }}
           </h5>
           <BaseButton variant="ghost" size="sm" class="clear-all-btn" :title="$t('knowledge.upload.clearAllTitle')" @click="files.clearAllFiles">
-            <Icon name="trash-alt" aria-hidden="true" />{{ $t('knowledge.upload.clearAll') }}
+            <Icon name="trash" aria-hidden="true" />{{ $t('knowledge.upload.clearAll') }}
           </BaseButton>
         </div>
         <ul class="m-0 flex list-none flex-col gap-2 p-0" :aria-label="$t('knowledge.upload.filesAria')">

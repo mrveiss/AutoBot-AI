@@ -118,7 +118,7 @@
     </div>
     <EmptyState
       v-else-if="!loading"
-      icon="sparkles"
+      icon="magic"
       :message="$t('analytics.codeSmells.emptyMessage')"
       variant="info"
     />

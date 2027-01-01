@@ -243,7 +243,7 @@
           </div>
           <EmptyState
             v-else
-            icon="sparkles"
+            icon="magic"
             :message="$t('analytics.bi.noInsights')"
           />
         </div>

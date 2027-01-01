@@ -100,7 +100,7 @@
         ref="lightboxRef"
       >
         <button class="lightbox-close" @click="closeLightbox" :aria-label="$t('common.close', 'Close')">
-          <Icon name="x" />
+          <Icon name="times" />
         </button>
         <div class="lightbox-content">
           <img

@@ -27,8 +27,9 @@ const DEFINED_GROUPS: Array<{ title: string; names: string[] }> = [
       'trash',
       'filter',
       'expand',
-      'expand-alt',
-      'compress-alt',
+      'compress',
+      'fit-view',
+      'arrows-alt',
     ],
   },
   {
@@ -105,7 +106,6 @@ const DEFINED_GROUPS: Array<{ title: string; names: string[] }> = [
       'cogs',
       'tools',
       'magic',
-      'wand-magic-sparkles',
       'lightbulb',
       'clipboard-check',
       'list-alt',
@@ -156,7 +156,7 @@ const DEFINED_GROUPS: Array<{ title: string; names: string[] }> = [
   },
   {
     title: 'Nature / Environment',
-    names: ['leaf', 'sparkles', 'rocket'],
+    names: ['leaf', 'rocket'],
   },
   {
     title: 'Language / i18n',

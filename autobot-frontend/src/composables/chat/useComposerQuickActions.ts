@@ -40,7 +40,7 @@ export function useComposerQuickActions(messageText: Ref<string>, messageInput: 
 
   const quickActions = computed<QuickAction[]>(() => [
     { id: 'help', label: t('chat.input.help'), icon: 'question-circle', description: t('chat.input.helpDesc') },
-    { id: 'summarize', label: t('chat.input.summarize'), icon: 'compress', description: t('chat.input.summarizeDesc') },
+    { id: 'summarize', label: t('chat.input.summarize'), icon: 'stream', description: t('chat.input.summarizeDesc') },
     { id: 'translate', label: t('agent.translate'), icon: 'language', description: t('chat.input.translateDesc') },
     { id: 'explain', label: t('chat.input.explain'), icon: 'lightbulb', description: t('chat.input.explainDesc') },
   ])

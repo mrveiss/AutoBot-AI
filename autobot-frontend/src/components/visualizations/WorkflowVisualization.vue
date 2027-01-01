@@ -24,7 +24,7 @@
           <Icon :name="layoutMode === 'horizontal' ? 'arrows-alt-v' : 'arrows-alt-h'" />
         </button>
         <button @click="fitToView" class="fit-btn" :title="t('visualizations.workflowViz.fitToView')">
-          <Icon name="expand" />
+          <Icon name="fit-view" />
         </button>
       </div>
     </div>

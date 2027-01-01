@@ -89,7 +89,7 @@
                   @click="removeEntity(access)"
                   :aria-label="$t('knowledge.share.removeAccess')"
                 >
-                  <Icon name="trash-alt" />
+                  <Icon name="trash" />
                 </button>
               </div>
             </div>

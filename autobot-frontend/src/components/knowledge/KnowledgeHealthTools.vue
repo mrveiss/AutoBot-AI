@@ -70,7 +70,7 @@
       <div class="danger-card">
         <div class="danger-content">
           <div class="danger-icon">
-            <Icon name="trash-alt" />
+            <Icon name="trash" />
           </div>
           <div class="danger-text">
             <h4>{{ $t('knowledge.advanced.clearAllKnowledge') }}</h4>

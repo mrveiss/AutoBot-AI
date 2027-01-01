@@ -226,7 +226,7 @@ function handleClickOutside(event: MouseEvent): void {
           @click="emit('delete')"
           class="action-btn danger"
         >
-          <Icon name="trash-alt" />
+          <Icon name="trash" />
           {{ $t('knowledge.bulkActions.delete') }}
         </BaseButton>
       </div>

@@ -148,7 +148,7 @@
         :class="session.id === currentSessionId ? 'bg-[var(--surface2)] font-semibold text-[var(--aui-color-text)]' : 'text-[var(--text2)]'"
         @click="$emit('session-click', session.id)"
       >
-        <Icon name="comment-dots" class="text-xs shrink-0 opacity-60" />
+        <Icon name="comment" class="text-xs shrink-0 opacity-60" />
         <span class="truncate flex-1">{{ session.title }}</span>
       </div>
     </div>

@@ -74,11 +74,11 @@
             <span>{{ t('visualizations.agentActivity.idle') }}</span>
           </div>
           <div v-else-if="agent.status === 'abstained'" class="activity-abstained">
-            <Icon name="help-circle" />
+            <Icon name="question-circle" />
             <span>{{ t('visualizations.agentActivity.abstained') }}</span>
           </div>
           <div v-else-if="agent.status == null" class="activity-idle">
-            <Icon name="help-circle" />
+            <Icon name="question-circle" />
             <span>{{ t('visualizations.agentActivity.statusNotReported') }}</span>
           </div>
           <div v-else-if="agent.status === 'error'" class="activity-error">

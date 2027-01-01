@@ -700,7 +700,7 @@
     >
       <div class="delete-content">
         <div class="delete-icon">
-          <Icon name="trash-alt" />
+          <Icon name="trash" />
         </div>
         <h4>{{ $t('security.secretsManager.deleteConfirmName', { name: deletingSecret?.name }) }}</h4>
         <p>{{ $t('security.secretsManager.deleteConfirmMessage') }}</p>

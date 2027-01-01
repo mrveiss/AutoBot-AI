@@ -168,7 +168,7 @@ const statusIcon = computed(() => {
     case 'failed':
       return 'times-circle'
     case 'abstained':
-      return 'help-circle'
+      return 'question-circle'
     case 'running':
       return 'spinner'
     case 'pending':

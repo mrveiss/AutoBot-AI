@@ -333,7 +333,7 @@ const getElementIcon = (elementType: string): IconName => {
     image: 'image',
     link: 'link',
     checkbox: 'check-square',
-    dropdown: 'caret-down',
+    dropdown: 'chevron-down',
     menu: 'bars',
     // #9724: 'icons' is not an SVG IconName (rendered empty)
     icon: 'th-large',

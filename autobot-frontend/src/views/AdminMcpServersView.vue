@@ -262,7 +262,7 @@ onMounted(load)
                 </td>
                 <td class="cell-actions">
                   <button class="btn-icon-action" :title="t('common.edit')" @click="openEdit(server)">
-                    <Icon name="pencil-alt" />
+                    <Icon name="pencil" />
                   </button>
                   <button
                     class="btn-icon-action"
@@ -270,7 +270,7 @@ onMounted(load)
                     :title="t('common.delete')"
                     @click="confirmDelete(server)"
                   >
-                    <Icon name="trash-alt" />
+                    <Icon name="trash" />
                   </button>
                 </td>
               </tr>

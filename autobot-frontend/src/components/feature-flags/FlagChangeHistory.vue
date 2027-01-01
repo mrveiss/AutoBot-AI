@@ -119,7 +119,7 @@ const getModeIcon = (mode: EnforcementMode): IconName => {
     log_only: 'clipboard-list',
     enforced: 'shield-alt',
   };
-  return icons[mode] || 'question';
+  return icons[mode] || 'question-circle';
 };
 
 const getActionText = (mode: EnforcementMode) => {

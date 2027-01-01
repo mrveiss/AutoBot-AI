@@ -97,7 +97,7 @@
                 <span>{{ $t('analytics.patterns.locations', { count: dup.locations?.length || 0 }) }}</span>
               </div>
               <div class="detail-row">
-                <Icon name="compress-alt" />
+                <Icon name="compress" />
                 <span>{{ $t('analytics.patterns.linesSaveable', { count: dup.code_reduction_potential }) }}</span>
               </div>
             </div>
@@ -230,7 +230,7 @@
         <Icon name="database" />
         {{ $t('analytics.patterns.patternsInChromaDB', { count: storageStats.total_patterns }) }}
         <button @click="clearStorage" class="clear-btn" :title="$t('analytics.patterns.clearStoredPatterns')">
-          <Icon name="trash-alt" />
+          <Icon name="trash" />
         </button>
       </div>
 

@@ -146,7 +146,7 @@
             class="btn-action btn-danger"
             @click="folder.folder_id && handleDelete(folder.folder_id)"
           >
-            <Icon name="trash-alt" class="btn-icon" />
+            <Icon name="trash" class="btn-icon" />
             {{ $t('common.delete') }}
           </button>
         </div>
