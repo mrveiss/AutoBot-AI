@@ -72,7 +72,6 @@ KNOWN_UNCONVERTED_SEVERITY_LITERAL_FILES = {
     "autobot-backend/api/analytics_quality.py",
     "autobot-backend/api/codebase_analytics/analyzers.py",
     "autobot-backend/api/codebase_analytics/codebase_stats_endpoint_test.py",
-    "autobot-backend/api/codebase_analytics/endpoints/dependencies.py",
     "autobot-backend/api/codebase_analytics/technical_debt_detection_test.py",
     "autobot-backend/api/knowledge_grounding_conflicts_decode_test.py",
     "autobot-backend/api/monitoring.py",

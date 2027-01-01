@@ -329,7 +329,8 @@ class ConnectorScheduler:
             async with connector_sync_lease(connector_id):
                 result = await connector.sync(incremental=True)
             logger.info(
-                "Scheduled sync complete: connector=%s status=%s added=%d updated=%d deleted=%d left_out=%d errors=%d",
+                "Scheduled sync complete: connector=%s status=%s added=%d updated=%d deleted=%d "
+                "left_out=%d errors=%d warnings=%d",
                 connector_id,
                 result.status,
                 result.added,
@@ -337,6 +338,7 @@ class ConnectorScheduler:
                 result.deleted,
                 result.sources_left_out,
                 len(result.errors),
+                len(result.warnings),
             )
         except ConnectorSyncBusy:
             logger.info("Scheduled sync skipped: connector %s already has a sync running", connector_id)
