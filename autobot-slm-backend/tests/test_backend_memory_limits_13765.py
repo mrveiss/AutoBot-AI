@@ -347,14 +347,28 @@ def test_the_disk_playbook_grows_to_the_size_asked_for_and_never_shrinks(volume,
     assert result == expected * gib
 
 
-@pytest.mark.parametrize(("volume", "filled"), [(24, False), (50, True), (80, True)])
-def test_a_volume_that_is_large_enough_still_gets_its_filesystem_filled(volume, filled):
-    """A run that extended the volume and failed on the filesystem left the rest unused for good."""
-    task = _disk_tasks()["Let the filesystem fill a volume that is already large enough"]
-    when = jinja2.Environment().compile_expression(task["when"])
+@pytest.mark.parametrize(
+    ("output", "changed"),
+    [
+        ("The filesystem on /dev/vg/lv is now 8912896 (4k) blocks long.", True),
+        ("data blocks changed from 6291456 to 8912896", True),
+        ("", False),  # nothing to do
+    ],
+)
+def test_the_filesystem_fills_its_volume_whatever_size_the_volume_is(output, changed):
+    """A run that extended the volume and failed on the filesystem left the rest unused for good.
 
-    assert task["command"]["argv"][:2] == ["fsadm", "resize"]
-    assert bool(when(lv_bytes=volume * 1024**3, target_bytes=50 * 1024**3)) is filled
+    That volume may still be short of its target, with no free space left: so the resize takes no condition.
+    """
+    tasks = _disk_tasks()
+    grow = tasks["Grow the root volume to the size asked for, never beyond it and never smaller"]
+    task = tasks["Let the filesystem fill the root volume"]
+    names = [t["name"] for t in grow["block"]]
+    says_changed = jinja2.Environment().compile_expression(task["changed_when"])
+
+    assert task["command"]["argv"][:2] == ["fsadm", "resize"] and "when" not in task
+    assert names.index("Grow the smaller root volume") < names.index(task["name"])
+    assert bool(says_changed(root_fs_fill={"stdout": output})) is changed
 
 
 def test_the_playbook_that_renders_the_unit_outside_the_role_checks_memory_first():
@@ -365,3 +379,7 @@ def test_the_playbook_that_renders_the_unit_outside_the_role_checks_memory_first
     render = next(i for i, t in enumerate(tasks) if _TEMPLATE in str(t.get("ansible.builtin.template")))
 
     assert check < render
+    # A tag on any of these could skip the check while the render still runs.
+    guard = yaml.safe_load((_ROLE_DIR / "tasks" / "memory_limits.yml").read_text(encoding="utf-8"))
+    assert not [t for t in [*guard, tasks[check], tasks[render]] if "tags" in t]
+    assert guard[0]["ansible.builtin.import_tasks"].endswith("host_memory_mb.yml")

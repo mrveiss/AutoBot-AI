@@ -45,7 +45,7 @@ def _task(prefix: str) -> dict:
 
 def _pin_read_from(constraints: str) -> str:
     """What the role's own pattern takes from *constraints*; empty when it takes nothing."""
-    expression = _task("TTS Worker | Read the pinned torch")["ansible.builtin.set_fact"]["_tts_torch_pin"]
+    expression = _task("TTS Worker | Read the pinned torch from")["ansible.builtin.set_fact"]["_tts_torch_pin"]
     pattern = re.search(r"regex_search\('([^']+)'", expression).group(1)
     match = re.search(pattern, constraints, re.MULTILINE)
     return match.group(0) if match else ""
