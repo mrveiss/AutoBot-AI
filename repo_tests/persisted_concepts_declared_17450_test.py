@@ -66,15 +66,19 @@ def _not_moves(grown: list[str], removed: set[str], found: set[str], there: Call
     same file name or one replacing a file that is gone (*there* says whether a path still exists).
     """
     spare = [m for m in (_PLACED.fullmatch(e) for e in sorted(removed - found)) if m]
-    left = []
-    for entry in grown:
-        new = _PLACED.fullmatch(entry)
-        paid = next((old for old in spare if new and _is_move(old, new, there)), None)
-        if paid:
-            spare.remove(paid)
-        else:
-            left.append(entry)
-    return left
+    paid: dict[int, re.Match[str]] = {}  # index in spare -> the new entry it pays for
+
+    def pay(new: re.Match[str], seen: set[int]) -> bool:
+        """Give *new* a removed entry, moving earlier payments over to others where that frees one."""
+        for index, old in enumerate(spare):
+            if index not in seen and _is_move(old, new, there):
+                seen.add(index)
+                if index not in paid or pay(paid[index], seen):
+                    paid[index] = new
+                    return True
+        return False
+
+    return [entry for entry in grown if not ((new := _PLACED.fullmatch(entry)) and pay(new, set()))]
 
 
 def test_every_undeclared_concept_is_on_the_backlog() -> None:
@@ -154,6 +158,12 @@ def test_only_an_evident_move_pays_for_a_new_entry(
     grown: list[str], removed: set[str], found: set[str], gone: bool, left: list[str]
 ) -> None:
     assert _not_moves(grown, removed, found, lambda _: not gone) == left
+
+
+def test_an_early_payment_gives_way_so_that_both_moves_are_paid() -> None:
+    grown = ["process c/z.py:T._x", "process d/t.py:T._x"]
+    removed = {"process a/t.py:T._x", "process b/z.py:T._x"}
+    assert _not_moves(grown, removed, set(), lambda path: path != "a/t.py") == []
 
 
 @pytest.mark.parametrize(
@@ -277,6 +287,27 @@ def test_the_two_concepts_of_the_issue_are_findings_without_their_declarations(m
             "def f(redis):\n    async def g(pipe):\n        pipe.set('jobs:a', 1)\n    redis.hset(k(), 1)\n",
             {"redis jobs:a", "redis ?m.py"},
         ),
+        (
+            "from redis import Redis\nclient: Redis = get_client()\ndef f():\n    client.set('jobs:new', 1)\n",
+            {"redis jobs:new"},
+        ),
+        (
+            "def f(redis):\n    key = 'orders:pending'\n    redis.set(key, 1)\n"
+            "    key = 'jobs:queue'\n    redis.set(key, 1)\n",
+            {"redis orders:pending", "redis jobs:queue"},
+        ),
+        ("if True:\n    _seen = {}\ndef f(k):\n    _seen[k] = 1\n", {"process m.py:_seen"}),
+        (
+            "try:\n    import x\nexcept ImportError:\n    _seen = {}\ndef f(k):\n    _seen[k] = 1\n",
+            {"process m.py:_seen"},
+        ),
+        ("class S:\n    seen = {}\ndef f(k):\n    S.seen[k] = 1\n", {"process m.py:S.seen"}),
+        (
+            "class A:\n    items = set()\n    def f(self, t):\n        self.items.add(t)\n"
+            "        t.add_done_callback(self.items.discard)\n"
+            "class B:\n    items = {}\n    def f(self, k):\n        self.items[k] = 1\n",
+            {"process m.py:B.items"},
+        ),
         ("def f(redis, ns):\n    redis.set(f\"{ns or 'default'}:x\", 1)\n", {"redis ?m.py"}),
         ("ns = 'jobs'\ndef f(redis, ns):\n    redis.set(f'{ns}:x', 1)\n", {"redis ?m.py"}),
     ],
@@ -301,6 +332,12 @@ def test_the_two_concepts_of_the_issue_are_findings_without_their_declarations(m
         "environment-default",
         "own-class-constant",
         "nested-function",
+        "annotated-client",
+        "reused-key-name",
+        "dict-under-if",
+        "dict-under-except",
+        "class-store-written-outside",
+        "another-class-task-set-name",
         "runtime-or-default",
         "parameter-over-constant",
     ],
