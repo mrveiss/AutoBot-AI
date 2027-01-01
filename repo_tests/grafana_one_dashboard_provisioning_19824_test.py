@@ -102,15 +102,67 @@ def _written(installed: str) -> dict:
     return yaml.safe_load(env.from_string(task["ansible.builtin.copy"]["content"]).render(**names))
 
 
+def _installed(*providers: tuple[str, str]) -> str:
+    """A provider file on a host: ``(name, scan path)`` for each provider, deletion and edits open."""
+    return yaml.safe_dump(
+        {
+            "apiVersion": 1,
+            "providers": [
+                {"name": name, "disableDeletion": False, "allowUiUpdates": True, "options": {"path": path}}
+                for name, path in providers
+            ],
+        }
+    )
+
+
+_SCANNED = "/var/lib/grafana/dashboards"
+_THEIRS = ("Operator", "/srv/operator-dashboards")
+
+
 @pytest.mark.parametrize(
     ("installed", "name"),
     [
         ("", "AutoBot Dashboards"),
-        ("providers:\n  - name: default\n    disableDeletion: false\n", "default"),
-        ("providers:\n  - name: AutoBot\n    allowUiUpdates: true\n", "AutoBot"),
+        ("apiVersion: 1\n", "AutoBot Dashboards"),
+        ("apiVersion: 1\nproviders: []\n", "AutoBot Dashboards"),
+        ("apiVersion: 1\nproviders:\n", "AutoBot Dashboards"),
+        (_installed(("default", _SCANNED)), "default"),
+        (_installed(("AutoBot", _SCANNED)), "AutoBot"),
+        (_installed(("AutoBot Dashboards", "/srv/moved")), "AutoBot Dashboards"),
     ],
+    ids=["empty-file", "no-providers-key", "empty-list", "null-list", "default", "autobot", "path-moved"],
 )
 def test_a_host_gets_the_source_policy_and_keeps_its_provider_name(installed: str, name: str) -> None:
     expected = _yaml(_SOURCE)
     expected["providers"][0]["name"] = name
     assert _written(installed) == expected
+
+
+@pytest.mark.parametrize(
+    ("providers", "ours"),
+    [
+        ([("default", _SCANNED), _THEIRS], "default"),
+        ([_THEIRS, ("AutoBot", _SCANNED)], "AutoBot"),
+        ([_THEIRS], "AutoBot Dashboards"),
+    ],
+    ids=["ours-first", "ours-second", "theirs-only"],
+)
+def test_a_provider_an_operator_added_survives(providers: list, ours: str) -> None:
+    written = _written(_installed(*providers))["providers"]
+    assert [p["name"] for p in written] == [ours, _THEIRS[0]]
+    assert written[0]["disableDeletion"] is True
+    assert written[1] == yaml.safe_load(_installed(_THEIRS))["providers"][0]
+
+
+def test_a_provider_without_options_is_kept() -> None:
+    written = _written("providers:\n  - name: Bare\n")["providers"]
+    assert [p["name"] for p in written] == ["AutoBot Dashboards", "Bare"]
+
+
+def test_the_manager_role_restarts_grafana_by_its_own_handler() -> None:
+    role = f"{_ANSIBLE}/roles/slm_manager"
+    task = named(load_tasks(_ROOT / f"{role}/tasks/grafana.yml"), "Configure dashboard provisioning")
+    handler = task["vars"]["grafana_restart_handler"]
+    assert handler in {h["name"] for h in load_tasks(_ROOT / f"{role}/handlers/main.yml")}
+    block = named(load_tasks(_ROOT / _HOME), "Provision dashboards from the one source")["block"]
+    assert "grafana_restart_handler" in named(block, "Write the dashboard provider")["notify"]

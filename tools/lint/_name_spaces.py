@@ -115,15 +115,18 @@ def constant_names(tree: ast.Module) -> set[str]:
 def constant_collisions(
     rels: Iterable[str], root: Path, parse: Callable[[str], ast.Module] = ast.parse
 ) -> tuple[dict[str, list[str]], int]:
-    """``(collisions, files parsed)`` over the ``.py`` *rels* that are in the fork population."""
+    """``(collisions, files parsed)`` over the ``.py`` *rels* that are in the fork population.
+
+    A file that does not parse raises: skipped, its constants would go uncounted without a word.
+    """
     found, parsed = [], 0
     for rel in rels:
         if not rel.endswith(".py") or not fork_in_population(Path(rel)):
             continue
         try:
             tree = parse((root / rel).read_text(encoding="utf-8"))
-        except (SyntaxError, OSError, ValueError):
-            continue
+        except (SyntaxError, ValueError) as error:
+            raise ValueError(f"{rel} does not parse, so its constants cannot be counted: {error}") from error
         parsed += 1
         found += [(name, rel) for name in constant_names(tree)]
     return _collisions(found), parsed

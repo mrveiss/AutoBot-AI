@@ -6,8 +6,8 @@
 # Ansible Monitoring Role - Grafana dashboard provider (#19824)
 #
 # One source: autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml. Docker mounts it; this
-# writes it to a host, with the same deletion and edit policy. Only the provider NAME is kept from a file
-# already on the host: Grafana removes the dashboards of a provider name that is gone from its files.
+# writes it to a host, with the same deletion and edit policy. Of our provider on the host only the NAME is
+# kept: Grafana removes the dashboards of a provider name that is gone from its files. Every other provider stays.
 ---
 
 - name: "Grafana | Look for an installed dashboard provider (#19824)"
@@ -40,13 +40,19 @@
         dest: /etc/grafana/provisioning/dashboards/default.yml
         content: |
           # Written by Ansible from autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml
-          {{ _grafana_provider_source | combine({'providers': [provider]}) | to_nice_yaml }}
+          {{ _grafana_provider_source | combine({'providers': [provider] + others}) | to_nice_yaml }}
         owner: root
         group: grafana
         mode: "0640"
       vars:
         installed: "{{ (_grafana_installed_provider.content | default('') | b64decode | from_yaml) or {} }}"
-        installed_name: "{{ (installed.providers | default([{}]) | first).name | default('') }}"
+        installed_providers: "{{ installed.providers | default([], true) }}"
         source_provider: "{{ _grafana_provider_source.providers | first }}"
-        provider: "{{ source_provider | combine({'name': installed_name or source_provider.name}) }}"
-      notify: Restart grafana
+        # Ours on the host scans our path, or else carries our name. Never another by its position.
+        same_path: "{{ installed_providers | selectattr('options', 'defined') | selectattr('options.path', 'defined') | selectattr('options.path', 'equalto', source_provider.options.path) | list }}"
+        same_name: "{{ installed_providers | selectattr('name', 'defined') | selectattr('name', 'equalto', source_provider.name) | list }}"
+        ours: "{{ (same_path + same_name) | first | default({}) }}"
+        provider: "{{ source_provider | combine({'name': ours.name | default(source_provider.name, true)}) }}"
+        others: "{{ installed_providers | reject('equalto', ours) | list }}"
+      # A role with its own handler of this restart names it, so that one play restarts once.
+      notify: "{{ grafana_restart_handler | default('Restart grafana') }}"

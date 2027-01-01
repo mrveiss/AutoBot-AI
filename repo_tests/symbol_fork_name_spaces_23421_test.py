@@ -133,6 +133,12 @@ def test_a_planted_constant_collision_fails(tmp_path: Path) -> None:
     assert _problems(found, [])[0].startswith("NEW collision 'LIMIT'")
 
 
+def test_a_file_that_does_not_parse_fails_the_count(tmp_path: Path) -> None:
+    rels = _write(tmp_path, {"tools/broken.py": "LIMIT = (\n"})
+    with pytest.raises(ValueError, match="tools/broken.py does not parse"):
+        spaces.constant_collisions(rels, tmp_path)
+
+
 def test_a_planted_frontend_basename_collision_fails(tmp_path: Path) -> None:
     body = "export const a = 1\n"
     rels = _write(

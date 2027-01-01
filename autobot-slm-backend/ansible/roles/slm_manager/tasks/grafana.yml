@@ -117,6 +117,8 @@
     apply:
       become: true
       tags: ['grafana', 'dashboards']
+  vars:
+    grafana_restart_handler: restart grafana  # this role's handler, which its other Grafana tasks notify
   when: grafana_deploy_dashboards | bool
   tags: ['grafana', 'dashboards']
 
