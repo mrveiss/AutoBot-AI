@@ -495,14 +495,15 @@ it and this entry be removed.
 | `autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` (TLS switch) | the image has no `autobot_shared` |
 | `autobot-infrastructure/shared/docker/ai-stack/ai_api_server.py` (TLS switch) | the image has no `autobot_shared` |
 | `autobot-npu-worker/resources/windows-npu-worker/app/npu_worker.py` (`ALLOW_MOCK_INFERENCE`, TLS switch) | the standalone worker has no `autobot_shared` on disk |
+| `autobot-slm-backend/ansible/roles/tts-worker/files/tts_device.py` (`card_refusal`) | deployed beside the speech worker on its node, which has no `autobot_shared` |
 | `autobot-slm-backend/venv_provenance.py` (`allow_unverified_removal`) | runs on its own on nodes where `autobot_shared` may not import |
 | `autobot-slm-backend/services/pending_role_provisioning.py` | copies Ansible's own boolean rules, which decide what the playbook does |
 | `autobot_shared/chat_model_context.py` (`chat_num_gpu`) | not a flag: the value is a number or the word `off` |
 | `autobot_shared/paths.py` (`_refuse_a_foreign_checkout`) | a test-fixture marker that only the exact value `1` opens; more spellings would widen it |
 
-The first three rows accept only `true` (any case), so `1`, `yes` and `on` leave the switch off.
+The first four rows accept only `true` (any case), so `1`, `yes` and `on` leave the switch off.
 
-**Revisit when:** those images or the Windows worker ship `autobot_shared`.
+**Revisit when:** those images, the Windows worker or the speech node ship `autobot_shared`.
 
 **Grep check:** `grep -n "autobot_shared" autobot-infrastructure/autobot-npu-worker/docker/npu_inference_server.py` — an
 import there means the first row is obsolete. `repo_tests/one_shared_authority_callers_17855_test.py` fails on a new

@@ -90,6 +90,7 @@ ansible-role-facts-test:
   - 'repo_tests/postgresql_fleet_address_gathers_its_facts_19944_test.py'
   - 'repo_tests/gpu_detection_finds_wsl2_19731_test.py'
   - 'repo_tests/gpu_torch_update_23757_test.py'
+  - 'repo_tests/tts_restart_19930_test.py'
   - 'repo_tests/backend_role_tasks.py'
   - '.github/workflows/ansible-role-facts-test.yml'
 clean-install:
