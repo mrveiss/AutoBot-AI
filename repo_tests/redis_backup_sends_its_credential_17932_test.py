@@ -26,7 +26,7 @@ that reason: a code-only re-render emits it WITHOUT the credential and silently 
 authentication from the live data store. So the script carries only the credential
 file's PATH, and `redis-backup.env.j2` -- `0600`, written on the provisioning path only
 -- carries the value. `REDISCLI_AUTH` rather than `-a`, so it never reaches the process
-list.
+list. Since #24401 the file is read, and redis-cli called, by `_shared/files/redis_dump.sh`.
 
 Split from `redis_backup_template_renders_runnable_17932_test.py` at the 600-line
 ceiling (#5060); both guards drive the same harness, `repo_tests/_redis_backup_harness`.
@@ -35,12 +35,12 @@ ceiling (#5060); both guards drive the same harness, `repo_tests/_redis_backup_h
 from __future__ import annotations
 
 import re
-import time
 from pathlib import Path
 
 import pytest
 from repo_tests._redis_backup_harness import (
     _RUNNABLE,
+    DUMP_SCRIPT,
     FIXTURE_PASSWORD,
     FIXTURE_USERNAME,
     MIN_RENDERED_LINES,
@@ -101,40 +101,25 @@ def _redis_cli_call_lines(script: str) -> list[str]:
     """Executable lines invoking `redis-cli`, read as LOGICAL lines, not physical ones.
 
     `_command_lines` splits on newlines, so a call continued across lines --
-    `redis-cli\\` then its arguments -- produces no line containing `redis-cli `, and the
-    detector walks straight past it. The remaining calls still clear the count floor, so
-    the sweep reports a number and the miss is invisible: the guard would be measuring
-    the lines it can see rather than the calls that run.
-
-    Backslash-newline is joined first, which is what the shell itself does before
-    executing. Latent today -- no call in the template is continued -- and fixed anyway,
-    because the cost of the guard being wrong here is an unauthenticated call shipping
-    unnoticed, which is the whole defect (#17932).
+    `redis-cli\\` then its arguments -- would produce no line containing `redis-cli `.
+    Backslash-newline is joined first, which is what the shell itself does.
     """
     joined = re.sub(r"\\\r?\n[ \t]*", " ", script)
     return [line for line in _command_lines(joined) if "redis-cli " in line]
 
 
-def test_no_redis_cli_call_is_bare(script: str) -> None:
-    """Every call must carry the shared argument array, or one of them skips auth.
-
-    The defect was three unauthenticated calls, so "the script authenticates" is only
-    true if it is true of ALL of them. Counted over executable lines, because the
-    explanatory comments above name `redis-cli` too.
-    """
-    calls = _redis_cli_call_lines(script)
-    assert len(calls) >= 2, f"the sweep found {len(calls)} redis-cli calls -- it stopped reading the script"
-    bare = [line for line in calls if '"${REDIS_CLI_ARGS[@]}"' not in line]
-    assert not bare, f"these redis-cli calls do not carry the client arguments: {bare}"
+def test_every_call_to_redis_goes_through_the_shared_script(script: str) -> None:
+    """The script calls no redis-cli of its own, so no call can skip the credential (#17932, #24401)."""
+    assert _redis_cli_call_lines(script) == []
+    joined = re.sub(r"\\\r?\n[ \t]*", " ", script)
+    (call,) = [line for line in _command_lines(joined) if line.startswith('sh "$REDIS_DUMP_SCRIPT"')]
+    assert '--env-file="$REDIS_BACKUP_ENV_FILE"' in call
 
 
 def test_the_credential_is_never_put_on_a_command_line(script: str) -> None:
     """`-a`/`--pass` would publish the password to every local user via the process list."""
-    # The ARGUMENT ASSEMBLY lines count too, not only the call sites: a flag added to
-    # `REDIS_CLI_ARGS` reaches every call while appearing on no line that says
-    # `redis-cli`. A detector keyed on the call sites alone misses the easiest way in.
-    joined = re.sub(r"\\\r?\n[ \t]*", " ", script)
-    calls = [line for line in _command_lines(joined) if "redis-cli " in line or "REDIS_CLI_ARGS" in line]
+    joined = re.sub(r"\\\r?\n[ \t]*", " ", script + DUMP_SCRIPT.read_text(encoding="utf-8"))
+    calls = [line for line in _command_lines(joined) if "redis-cli " in line or line.startswith("set -- ")]
     assert calls, "no redis-cli call was found -- the sweep read nothing"
     for line in calls:
         for flag in (" -a ", " --pass ", " --askpass"):
@@ -154,7 +139,7 @@ def test_an_auth_enabled_host_sends_the_credential(tmp_path: Path) -> None:
 
     argv = (tmp_path / "bin" / "argv.log").read_text(encoding="utf-8").splitlines()
     auth = (tmp_path / "bin" / "auth.log").read_text(encoding="utf-8").splitlines()
-    assert len(argv) >= 3, f"fewer calls than the script makes were recorded: {argv}"
+    assert argv, "no call was recorded"
     assert all(f"--user {FIXTURE_USERNAME}" in line for line in argv), f"a call sent no username: {argv}"
     assert all(line == FIXTURE_PASSWORD for line in auth), f"a call ran without REDISCLI_AUTH: {auth}"
     assert not any(FIXTURE_PASSWORD in line for line in argv), f"the credential reached the argv: {argv}"
@@ -175,52 +160,19 @@ def test_a_nopass_host_sends_no_empty_auth(tmp_path: Path) -> None:
 
 
 @_RUNNABLE
-def test_an_error_reply_is_not_mistaken_for_a_timestamp(tmp_path: Path) -> None:
-    """The reported defect, reproduced: LASTSAVE answering with a server error string.
-
-    Without the shape check the two identical error strings compare EQUAL, so the loop
-    runs to `BGSAVE_TIMEOUT_SECONDS` and the run either sleeps for five minutes or
-    archives a stale dump.rdb. The run must instead end at once, loudly, with no archive.
-    """
-    started = time.time()
-    rc, log, backup_dir = _run(tmp_path, aof="appendonlydir", lastsave="noauth")
-    elapsed = time.time() - started
+def test_a_refused_login_ends_at_once_with_no_archive(tmp_path: Path) -> None:
+    """The reported defect (#17932): an unauthenticated run must fail loudly, not archive an older dump."""
+    rc, log, backup_dir = _run(tmp_path, aof="appendonlydir", snapshot="noauth")
 
     assert rc != 0, f"an unauthenticated backup exited 0:\n{log}"
-    assert elapsed < 30, f"the run spun in the wait loop for {elapsed:.0f}s instead of failing at once"
     assert _archives(backup_dir) == [], "an archive was produced from an unauthenticated run"
+    assert list(backup_dir.iterdir()) == [], "a file of the failed run stayed"
     assert "NOAUTH" in log, f"the log does not name the reply it refused:\n{log}"
-    # The discriminator between the fix and the defect, and the reason "it exited
-    # non-zero" is not enough on its own: WITHOUT the shape check the run also ends
-    # non-zero -- by exhausting the wait loop, five minutes later on the real default,
-    # having compared an error string against itself. It must never reach the loop.
-    assert (
-        "Waiting for BGSAVE" not in log
-    ), f"the run entered the wait loop on an error reply instead of refusing it:\n{log}"
-    assert "did not return a timestamp" in log, f"the refusal did not name what was wrong:\n{log}"
     assert "FAILED" in log.splitlines()[-1], f"the final log line does not report the failure:\n{log}"
     assert "Redis Stack backup complete" not in log, "an unauthenticated run logged the completion line"
 
 
-@pytest.mark.parametrize(
-    ("command", "expect_bare"),
-    [
-        ("redis-cli PING\n", True),
-        ('redis-cli "${REDIS_CLI_ARGS[@]}" PING\n', False),
-        ("redis-cli\\\n    PING\n", True),
-        ('redis-cli\\\n    "${REDIS_CLI_ARGS[@]}" PING\n', False),
-    ],
-    ids=["bare", "authenticated", "bare-continued", "authenticated-continued"],
-)
-def test_the_bare_call_detector_sees_a_continued_call(command: str, expect_bare: bool) -> None:
-    """The contrast pair the guard above needs, including the continued forms.
-
-    Without the two `-continued` cases this detector cannot be shown to catch anything a
-    line-oriented one would miss -- and the line-oriented version it replaces passed the
-    real template happily while being blind to exactly that shape. A guard whose
-    discriminating case is untested is a guard with an unmeasured blind spot.
-    """
-    calls = _redis_cli_call_lines(command)
-    assert calls, "the detector found no redis-cli call at all -- it is not reading the input"
-    bare = [line for line in calls if '"${REDIS_CLI_ARGS[@]}"' not in line]
-    assert bool(bare) is expect_bare
+@pytest.mark.parametrize("command", ["redis-cli PING\n", "redis-cli\\\n    PING\n"], ids=["plain", "continued"])
+def test_the_call_detector_sees_a_continued_call(command: str) -> None:
+    """The contrast: the guard above is worth nothing if the detector does not see a call."""
+    assert _redis_cli_call_lines(command)

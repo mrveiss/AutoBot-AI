@@ -250,6 +250,8 @@
   import_playbook: data-migration.yml
   vars:
     deployment_phase: "data-migration"
+    # A fresh install has no container to migrate from: go on, and leave the database host untouched (#24401).
+    migration_redis_optional: true
     phase_description: "Migrate data from Docker containers"
 
 # Phase 8: Service Integration

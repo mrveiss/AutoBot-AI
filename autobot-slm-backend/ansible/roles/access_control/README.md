@@ -95,7 +95,10 @@ alert_threshold: 10  # violations per minute
 
 ## Tags
 
-- `backup` - Redis backup
+- `backup` - Redis backup: before any change, a new snapshot of the data into `backups/redis/` on the Redis host,
+  readable by the service user only (`_shared/files/redis_dump.sh`, #24401). The run stops when it cannot be taken.
+  Snapshots older than `redis_backup_retention_days` are removed after the new one is complete. Off with
+  `redis_backup_before_changes: false`
 - `policies` - Policy configuration
 - `audit` - Audit logging
 - `sessions` - Session ownership

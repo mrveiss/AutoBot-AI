@@ -12,13 +12,18 @@
 
 - name: "AutoBot Data Migration - Docker to VM"
   hosts: localhost
-  gather_facts: false
+  gather_facts: true  # the migration ID is the time of the run
   vars:
     migration_timestamp: "{{ ansible_facts['date_time'].iso8601_basic_short }}"
     migration_backup_dir: "/tmp/autobot-migration-{{ migration_timestamp }}"
     docker_compose_file: "{{ playbook_dir }}/../docker-compose.yml"
 
   pre_tasks:
+    # The later plays read it through hostvars, which holds facts and not a play's vars.
+    - name: Keep the migration ID for the later plays
+      set_fact:
+        migration_timestamp: "{{ migration_timestamp }}"
+
     - name: Display migration information
       debug:
         msg:
@@ -28,11 +33,13 @@
           - "Migration ID: {{ migration_timestamp }}"
           - "Backup Directory: {{ migration_backup_dir }}"
 
+    # It holds the data and the keys of the deployment: only the user who runs this may look inside (#24401).
     - name: Create migration backup directory
       file:
         path: "{{ migration_backup_dir }}"
         state: directory
-        mode: '0755'
+        owner: "{{ lookup('env', 'USER') | default(omit, true) }}"
+        mode: '0700'
 
   tasks:
     # ==========================================
@@ -58,36 +65,48 @@
           changed_when: false
           failed_when: false
 
-        - name: Create Redis dump if container exists
-          command: docker exec autobot-redis redis-cli BGSAVE
+        # No rescue: a Redis that was not exported must not be imported, or be reported as migrated.
+        - name: Fail when there is no Redis to export
+          fail:
+            msg: >-
+              No autobot-redis container, so there is no Redis data to migrate:
+              {{ redis_container_check.stderr | default('') }} Pass -e migration_redis_optional=true to go on without it.
+          when: redis_container_check.rc != 0 and not (migration_redis_optional | default(false) | bool)
+
+        # The one way a dump is taken (#24401), run inside the container. A password is read from a file of the
+        # nightly backup's form on this machine and reaches the script on stdin: never an argument or a variable
+        # of the task. Pass -e redis_backup_env_file=<file> when it is elsewhere.
+        - name: Take a new Redis snapshot
+          shell: |
+            set -eu
+            umask 077
+            out="{{ migration_backup_dir }}/redis-dump.rdb"
+            auth="{{ redis_backup_env_file | default('/etc/autobot/redis-backup.env') }}"
+            [ -r "$auth" ] || auth=/dev/null
+            trap 'rm -f "$out.partial"' EXIT
+            docker exec -i autobot-redis \
+              sh -c "$(cat "{{ playbook_dir }}/../_shared/files/redis_dump.sh")" redis_dump \
+              --env-file=/dev/stdin --timeout={{ redis_dump_timeout_s | default('') }} --out=- \
+              < "$auth" > "$out.partial"
+            mv "$out.partial" "$out"
           when: redis_container_check.rc == 0
-          register: redis_dump_result
 
-        - name: Wait for Redis dump to complete
-          pause:
-            seconds: 5
-          when: redis_dump_result is succeeded
+        - name: Keep the snapshot readable by the user who transfers it
+          file:
+            path: "{{ migration_backup_dir }}/redis-dump.rdb"
+            owner: "{{ lookup('env', 'USER') | default(omit, true) }}"
+            mode: '0600'
+          when: redis_container_check.rc == 0
 
-        - name: Copy Redis dump from container
-          command: docker cp autobot-redis:/data/dump.rdb "{{ migration_backup_dir }}/redis-dump.rdb"
+        - name: Note that there is a Redis dump to import
+          set_fact:
+            migration_redis_dump_taken: true
           when: redis_container_check.rc == 0
 
         - name: Copy Redis AOF from container
           command: docker cp autobot-redis:/data/appendonly.aof "{{ migration_backup_dir }}/redis-appendonly.aof"
           when: redis_container_check.rc == 0
           failed_when: false  # AOF may not exist
-
-        - name: Export all Redis databases
-          shell: |
-            for db in {0..15}; do
-              docker exec autobot-redis redis-cli -n $db --rdb "{{ migration_backup_dir }}/redis-db-${db}.rdb" || true
-            done
-          when: redis_container_check.rc == 0
-
-      rescue:
-        - name: Redis export failed
-          debug:
-            msg: "Redis data export failed or container not found. Proceeding with other data."
 
     - name: Export model files from Docker
       block:
@@ -209,81 +228,44 @@
     migration_backup_dir: "/tmp/autobot-migration-{{ hostvars['localhost']['migration_timestamp'] }}"
 
   tasks:
-    - name: Create temporary migration directory on database VM
-      file:
-        path: "/tmp/autobot-migration"
-        state: directory
-        owner: "{{ autobot.user }}"
-        group: "{{ autobot.group }}"
-        mode: '0755'
+    # The import replaces what this host's Redis holds, so everything it depends on is asked before Redis is
+    # stopped (#24401). A run that may go on without Redis (migration_redis_optional, set by deploy-full.yml) skips
+    # the import and says so in the summary; any other run fails. Neither stops Redis.
+    - name: Import the Redis data
+      when: hostvars['localhost']['migration_redis_dump_taken'] | default(false) | bool
+      block:
+        - name: Create temporary migration directory on database VM
+          file:
+            path: "/tmp/autobot-migration"
+            state: directory
+            owner: "{{ autobot.user }}"
+            group: "{{ autobot.group }}"
+            mode: '0700'
 
-    - name: Transfer Redis data to database VM
-      synchronize:
-        src: "{{ hostvars['localhost']['migration_backup_dir'] }}/redis-dump.rdb"
-        dest: "/tmp/autobot-migration/"
-        owner: false
-        group: false
-      delegate_to: localhost
-      failed_when: false
+        # Fails before Redis is stopped when the dump did not arrive.
+        - name: Transfer Redis data to database VM
+          synchronize:
+            src: "{{ hostvars['localhost']['migration_backup_dir'] }}/redis-dump.rdb"
+            dest: "/tmp/autobot-migration/"
+            owner: false
+            group: false
+          delegate_to: localhost
 
-    - name: Transfer Redis AOF to database VM
-      synchronize:
-        src: "{{ hostvars['localhost']['migration_backup_dir'] }}/redis-appendonly.aof"
-        dest: "/tmp/autobot-migration/"
-        owner: false
-        group: false
-      delegate_to: localhost
-      failed_when: false
+        # Kept for the operator and not put into Redis's directory: the import is refused with an append-only file.
+        - name: Transfer Redis AOF to database VM
+          synchronize:
+            src: "{{ hostvars['localhost']['migration_backup_dir'] }}/redis-appendonly.aof"
+            dest: "/tmp/autobot-migration/"
+            owner: false
+            group: false
+          delegate_to: localhost
+          failed_when: false
 
-    - name: Stop Redis service for data import
-      systemd:
-        name: redis-stack-server
-        state: stopped
-
-    - name: Backup existing Redis data
-      command: >
-        mv /var/lib/redis-stack/dump.rdb /var/lib/redis-stack/dump.rdb.backup-{{ ansible_facts['date_time'].epoch }}
-      failed_when: false
-
-    - name: Import Redis dump
-      copy:
-        src: "/tmp/autobot-migration/redis-dump.rdb"
-        dest: "/var/lib/redis-stack/dump.rdb"
-        owner: autobot
-        group: autobot
-        mode: '0640'
-        remote_src: true
-      failed_when: false
-
-    - name: Import Redis AOF
-      copy:
-        src: "/tmp/autobot-migration/redis-appendonly.aof"
-        dest: "/var/lib/redis-stack/appendonly.aof"
-        owner: autobot
-        group: autobot
-        mode: '0640'
-        remote_src: true
-      failed_when: false
-
-    - name: Start Redis service
-      systemd:
-        name: redis-stack-server
-        state: started
-
-    - name: Wait for Redis to be ready
-      wait_for:
-        host: "0.0.0.0"
-        port: "{{ redis_port }}"
-        timeout: 60
-
-    - name: Verify Redis data import
-      command: redis-cli -h localhost -p {{ redis_port }} dbsize
-      register: redis_dbsize
-      changed_when: false
-
-    - name: Display Redis import results
-      debug:
-        msg: "Redis data imported successfully. Total keys: {{ redis_dbsize.stdout }}"
+        - name: Ask the Redis here, and import when nothing speaks against it
+          include_tasks: ../_shared/tasks/import_redis_dump.yml
+          vars:
+            migration_received_dump: "/tmp/autobot-migration/redis-dump.rdb"
+            migration_redis_wait_s: 60
 
 - name: "Transfer Models to AI/ML VM"
   hosts: aiml
@@ -465,7 +447,7 @@
           Target: one or more hosts (co-located or distributed)
 
           Migrated Components:
-          - Redis Database: {{ 'Yes' if hostvars[groups['database'][0]]['redis_dbsize'] is defined else 'No' }}
+          - Redis Database: {{ hostvars[groups['database'][0]]['migration_redis_result'] | default('No dump to import') }}
           - Model Files: {{ 'Yes' if hostvars[groups['aiml'][0]]['migrated_models'] is defined else 'No' }}
           - Configuration: {{ 'Yes' if hostvars[groups['backend'][0]]['config_files'] is defined else 'No' }}
           - Application Data: Yes
@@ -487,6 +469,7 @@
           - "=================================="
           - ""
           - "✅ Migration successful from Docker containers to target hosts/VMs"
+          - "Redis: {{ hostvars[groups['database'][0]]['migration_redis_result'] | default('No dump to import') }}"
           - "📁 Backup preserved at: {{ migration_backup_dir }}"
           - "📝 Summary available at: {{ migration_backup_dir }}/migration-summary.txt"
           - ""

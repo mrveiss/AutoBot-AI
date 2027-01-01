@@ -218,9 +218,8 @@ install and are never hardcoded):
 
 1. **Export from Docker**:
    ```bash
-   # Redis data export
-   docker exec autobot-redis redis-cli BGSAVE
-   docker cp autobot-redis:/data/dump.rdb ./backup/
+   # Redis data export: a new snapshot, or an error (see "How a Redis dump is taken" below)
+   (umask 077; docker exec -i autobot-redis sh -s -- --out=- < _shared/files/redis_dump.sh > ./backup/dump.rdb)
 
    # Model files export
    docker cp autobot-ai-stack:/app/models ./backup/
@@ -315,6 +314,44 @@ databases. They are in two folders: the data folder, read from the backend's `.e
 code. The keys in them (`service-keys/`, `secrets.key`) are left out on purpose, so this data alone never opens the
 stored secrets. Keep a copy of `secrets.key` somewhere else: without it the secrets in a restored backup cannot be read.
 `--full` and `--configs` also copy `/etc/autobot/`, which holds keys of the services: keep those backups safe.
+
+#### How a Redis dump is taken
+
+`utils/backup.sh`, `backup-node-data.yml`, `playbooks/data-migration.yml`, the access control role, the redis role's
+nightly `redis-backup.sh` and `deploy-hybrid.sh` all use `_shared/files/redis_dump.sh` (#24401). The redis role
+installs it as `/usr/local/bin/redis_dump.sh`, before the backup script that runs it. `redis-cli --rdb` has Redis make a snapshot for that run, so no file of Redis is
+read and no pause is guessed. The step fails, and says why, when Redis is not there, refuses the credential, cannot
+finish the save or takes longer than the limit; a file of the snapshot's name exists only when it is complete, and only
+its owner can read it.
+
+- **Password.** Read from `/etc/autobot/redis-backup.env` on the machine that takes the dump (the redis role writes it),
+  with `sudo -n` when the user may not read it. The data migration reads that file on the machine it runs on. Set
+  `redis_backup_env_file` for another file of the same form.
+- **Time limit.** 300 seconds. Set `redis_dump_timeout_s` for a playbook, `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S` for
+  `utils/backup.sh` and `deploy-hybrid.sh`, `REDIS_BACKUP_BGSAVE_TIMEOUT_SECONDS` for the nightly backup.
+- **`deploy-hybrid.sh --migrate`** only exports, and ends with an error: nothing is imported.
+
+#### When the data migration imports Redis data
+
+The migration stops when there is no `autobot-redis` container. Before it stops the database host's Redis it asks it,
+and it imports only when all of these hold:
+
+| Asked | Otherwise |
+|---|---|
+| It answers, and has finished loading | Not imported: treated as holding data |
+| No database holds a key | Not imported, unless `-e migration_replace_target_data=true` |
+| `appendonly` is `no` | Not imported: Redis would load its append-only file and ignore `dump.rdb` (#17933) |
+| It is no replica | Not imported: it takes its master's data again |
+| It says its `dir` and `dbfilename` | Not imported |
+
+- A run that does not import fails, and Redis is not stopped. With `-e migration_redis_optional=true` (set by
+  `deploy-full.yml`, which never sets `migration_replace_target_data`) it goes on, and the summary says why nothing was
+  imported. That variable also lets a run go on without a container.
+- With data replaced on request, a snapshot of it is taken first (`.before-migration-<time>`), and the old `dump.rdb`
+  is copied (`.backup-<time>`). Nothing removes either.
+- After the import the number of keys is compared with what `redis-check-rdb` counts in the dump. The summary says when
+  it was not compared.
+- The old append-only file is copied to the database host's migration folder and is not put into Redis's directory.
 
 ### Recovery Procedures
 

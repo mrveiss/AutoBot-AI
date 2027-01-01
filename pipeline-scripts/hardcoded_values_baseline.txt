@@ -795,7 +795,6 @@
 1|other|autobot-slm-backend/ansible/deploy-autobot-native.sh|"/tmp/autobot-deployment
 1|other|autobot-slm-backend/ansible/deploy-autobot-native.sh|"/tmp/autobot-native-deploy.log
 1|other|autobot-slm-backend/ansible/deploy-hybrid.sh|"/tmp/autobot-deployment
-1|other|autobot-slm-backend/ansible/deploy-hybrid.sh|"/tmp/autobot-migration
 1|other|autobot-slm-backend/ansible/deploy-native.sh|"/tmp/autobot-native-deployment
 1|other|autobot-slm-backend/ansible/deploy.sh|"/tmp/autobot-deployment
 1|ssot|autobot-slm-backend/ansible/enable-tls.yml|:8443
@@ -841,7 +840,6 @@
 3|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration-{{ hostvars[
 2|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration-{{ migration_timestamp }}
 2|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/
-1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/redis-appendonly.aof
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/redis-dump.rdb
 4|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/
@@ -851,7 +849,6 @@
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/vision
 2|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot/data
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot/data/
-1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|60
 1|other|autobot-slm-backend/ansible/playbooks/deploy-aiml.yml|120
 1|other|autobot-slm-backend/ansible/playbooks/deploy-aiml.yml|60
 1|other|autobot-slm-backend/ansible/playbooks/deploy-backend-env.yml|60

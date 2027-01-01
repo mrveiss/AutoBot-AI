@@ -70,56 +70,55 @@ create_backup_dir() {
     echo "$backup_dir"
 }
 
-# Backup Redis database
+# The one way a Redis dump is taken, shared with the playbooks (#24401).
+REDIS_DUMP_SCRIPT="$ANSIBLE_DIR/_shared/files/redis_dump.sh"
+
+# Run the shared script on the Redis host. The arguments reach a remote shell: fixed words and numbers only,
+# never a credential. The script reads that on the host.
+redis_on_node() {
+    ssh "autobot@$DATABASE_HOST" "sh -s -- --port=${AUTOBOT_REDIS_PORT} $*" < "$REDIS_DUMP_SCRIPT"
+}
+
+# Copy the append-only data if it exists, from where Redis says its data is.
+#
+# Redis 7 keeps it in a DIRECTORY -- `appenddirname` defaults to `appendonlydir`
+# -- holding the manifest plus the base and incr files; Redis 6 and earlier keep
+# a single `appendonly.aof` at the data root. Asking only for the pre-7 file
+# matched nothing on a Redis 7 host and the `2>/dev/null` turned that into a
+# warning nobody reads. Same defect as the nightly template's (#17932).
+backup_redis_aof() {
+    local backup_dir="$1"
+    local dir
+    dir=$(redis_on_node "CONFIG GET dir" | sed -n '2p' | tr -d '\r') || dir=""
+    if [[ "$dir" != /* ]]; then
+        log "WARN" "⚠️ Redis did not say where its data is; no AOF copied"
+    elif scp -r "autobot@$DATABASE_HOST:$dir/appendonlydir" "$backup_dir/redis-appendonlydir" 2>/dev/null; then
+        log "INFO" "✅ Redis AOF backup completed (appendonlydir)"
+    elif scp "autobot@$DATABASE_HOST:$dir/appendonly.aof" "$backup_dir/redis-appendonly.aof" 2>/dev/null; then
+        log "INFO" "✅ Redis AOF backup completed (appendonly.aof)"
+    else
+        log "WARN" "⚠️ Redis AOF data not found or not accessible"
+    fi
+}
+
+# Backup Redis database. One snapshot holds all the databases.
 backup_redis() {
     local backup_dir="$1"
+    local dump="$backup_dir/redis-dump.rdb"
 
     log "INFO" "🗄️ Backing up Redis database..."
 
-    # Create Redis backup using BGSAVE
-    if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} BGSAVE"; then
-        # Wait for backup to complete
-        sleep 10
-
-        # Copy RDB file
-        if scp "autobot@$DATABASE_HOST:/var/lib/redis-stack/dump.rdb" "$backup_dir/redis-dump.rdb"; then
-            log "INFO" "✅ Redis RDB backup completed"
-        else
-            log "ERROR" "❌ Failed to copy Redis RDB file"
-            return 1
-        fi
-
-        # Copy the AOF data if it exists.
-        #
-        # Redis 7 keeps it in a DIRECTORY -- `appenddirname` defaults to `appendonlydir`
-        # -- holding the manifest plus the base and incr files; Redis 6 and earlier keep
-        # a single `appendonly.aof` at the data root. Asking only for the pre-7 file
-        # matched nothing on a Redis 7 host and the `2>/dev/null` turned that into a
-        # warning nobody reads. Same defect as the nightly template's (#17932).
-        if scp -r "autobot@$DATABASE_HOST:/var/lib/redis-stack/appendonlydir" "$backup_dir/redis-appendonlydir" 2>/dev/null; then
-            log "INFO" "✅ Redis AOF backup completed (appendonlydir)"
-        elif scp "autobot@$DATABASE_HOST:/var/lib/redis-stack/appendonly.aof" "$backup_dir/redis-appendonly.aof" 2>/dev/null; then
-            log "INFO" "✅ Redis AOF backup completed (appendonly.aof)"
-        else
-            log "WARN" "⚠️ Redis AOF data not found or not accessible"
-        fi
-
-        # Export individual databases
-        for db in {0..9} 15; do
-            if ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} -n $db --rdb /tmp/redis-db-$db.rdb" >/dev/null 2>&1; then
-                scp "autobot@$DATABASE_HOST:/tmp/redis-db-$db.rdb" "$backup_dir/" 2>/dev/null || true
-                ssh "autobot@$DATABASE_HOST" "rm -f /tmp/redis-db-$db.rdb" 2>/dev/null || true
-            fi
-        done
-
-        # Get Redis info
-        ssh "autobot@$DATABASE_HOST" "redis-cli -h localhost -p ${AUTOBOT_REDIS_PORT} info" > "$backup_dir/redis-info.txt"
-
-        return 0
-    else
+    # The name redis-dump.rdb appears only once the whole snapshot arrived; why it did not is on stderr.
+    if ! (umask 077 && redis_on_node "--out=- --timeout=${AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S:-}" >"$dump.partial" 2> >(tee -a "$LOG_FILE" >&2)) ||
+        ! mv "$dump.partial" "$dump"; then
+        rm -f "$dump.partial"
         log "ERROR" "❌ Failed to create Redis backup"
         return 1
     fi
+    log "INFO" "✅ Redis RDB backup completed"
+
+    backup_redis_aof "$backup_dir"
+    redis_on_node "info" >"$backup_dir/redis-info.txt" || log "WARN" "⚠️ Redis info not saved"
 }
 
 # Backup model files

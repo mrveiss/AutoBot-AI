@@ -35,6 +35,9 @@ from tools.lint._comment_syntax import code_lines
 
 TEMPLATE = repo_root() / "autobot-slm-backend" / "ansible" / "roles" / "redis" / "templates" / "redis-backup.sh.j2"
 
+#: The script the rendered one runs (#24401).
+DUMP_SCRIPT = repo_root() / "autobot-slm-backend" / "ansible" / "_shared" / "files" / "redis_dump.sh"
+
 #: The role variables this template substitutes. Kept explicit rather than loaded from
 #: `vars/main.yml` so that a variable renamed in one place and not the other raises an
 #: undefined-name error here instead of silently rendering an empty string.
@@ -111,7 +114,7 @@ _MERGED = subprocess.STDOUT
 
 _OLD_ARCHIVE_AGE_SECONDS = 40 * 24 * 3600
 
-#: The BGSAVE wait budget the harness gives the script, well under the 120s subprocess
+#: The snapshot time budget the harness gives the script, well under the 120s subprocess
 #: timeout. The default is 300s, which a stuck run would spend before anything is learnt.
 _HARNESS_BGSAVE_TIMEOUT_SECONDS = 6
 
@@ -134,40 +137,28 @@ def _retarget(script: str, backup_dir: Path, data_dir: Path, env_file: Path | No
     return script
 
 
-def _fake_redis_cli(bin_dir: Path, *, lastsave: str = "advancing") -> None:
-    """A redis-cli stub. `lastsave="advancing"` advances once so the wait loop ends.
-
-    `lastsave="noauth"` returns the server's error TEXT on stdout and exits 0, which is
-    the behaviour this script has to survive: without `-e` redis-cli reports a server
-    error reply that way, so the string would otherwise be compared against itself in
-    the wait loop forever (#17932 review).
+def _fake_redis_cli(bin_dir: Path, *, snapshot: str = "works") -> None:
+    """A redis-cli stub for ``--rdb``: it writes a snapshot, or fails the way a refused login does.
 
     Every invocation appends its argv and the REDISCLI_AUTH it was given to two logs, so
     a test can assert what the script actually sent rather than what its source says.
     """
-    state = bin_dir / "lastsave.seen"
     reply = (
-        f'if [ -e "{state}" ]; then echo 2000; else : > "{state}"; echo 1000; fi'
-        if lastsave == "advancing"
-        else 'echo "NOAUTH Authentication required."'
+        "for last; do :; done; printf 'REDIS-fake-rdb' > \"$last\""
+        if snapshot == "works"
+        else 'echo "NOAUTH Authentication required." >&2; exit 1'
     )
     (bin_dir / "redis-cli").write_text(
         "#!/bin/bash\n"
         f'printf \'%s\\n\' "$*" >> "{bin_dir / "argv.log"}"\n'
         f'printf \'%s\\n\' "${{REDISCLI_AUTH-<unset>}}" >> "{bin_dir / "auth.log"}"\n'
-        'for arg in "$@"; do\n'
-        '  if [ "$arg" = "LASTSAVE" ]; then\n'
-        f"    {reply}\n"
-        "    exit 0\n"
-        "  fi\n"
-        "done\n"
-        'echo "Background saving started"\n',
+        f"{reply}\n",
         encoding="utf-8",
     )
     (bin_dir / "redis-cli").chmod(0o755)
 
 
-def _stage(tmp_path: Path, *, aof: str, lastsave: str = "advancing") -> tuple[Path, Path, Path]:
+def _stage(tmp_path: Path, *, aof: str, snapshot: str = "works") -> tuple[Path, Path, Path]:
     """A data dir in the requested AOF layout, an empty backup dir, and a fake bin dir."""
     data_dir = tmp_path / "data"
     data_dir.mkdir(parents=True)
@@ -183,7 +174,8 @@ def _stage(tmp_path: Path, *, aof: str, lastsave: str = "advancing") -> tuple[Pa
     backup_dir.mkdir()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    _fake_redis_cli(bin_dir, lastsave=lastsave)
+    _fake_redis_cli(bin_dir, snapshot=snapshot)
+    shutil.copy(DUMP_SCRIPT, tmp_path / DUMP_SCRIPT.name)  # the role installs it beside the script
     return data_dir, backup_dir, bin_dir
 
 
@@ -193,10 +185,10 @@ def _run(
     aof: str,
     break_tar: bool = False,
     env_file: Path | None = None,
-    lastsave: str = "advancing",
+    snapshot: str = "works",
 ) -> tuple[int, str, Path]:
     """Execute the rendered script against the staged fake host; return rc, log, backups."""
-    data_dir, backup_dir, bin_dir = _stage(tmp_path, aof=aof, lastsave=lastsave)
+    data_dir, backup_dir, bin_dir = _stage(tmp_path, aof=aof, snapshot=snapshot)
     if break_tar:
         (bin_dir / "tar").write_text('#!/bin/bash\necho "tar: fake failure" >&2\nexit 2\n', encoding="utf-8")
         (bin_dir / "tar").chmod(0o755)

@@ -344,6 +344,10 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
   what it said. A Redis backup is taken only from a save that began after the backup did: a save that is already
   running is waited for, then Redis is asked for another. `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S` (default 300) is the time
   for each of the two. Raise it for a large dataset: a backup whose save takes longer is failed.
+- The scripts and playbooks outside the SLM (`utils/backup.sh`, `backup-node-data.yml`, the data migration and the
+  access control role), the redis role's nightly backup and `deploy-hybrid.sh` take a Redis dump with one script,
+  `ansible/_shared/files/redis_dump.sh` (#24401): a new snapshot for that run or an error. See the Ansible README, "How
+  a Redis dump is taken".
 - Retention (`services/backup.py` `apply_retention`): after each successful `redis` or `postgres`
   backup, older completed backups of that node and type beyond `SLM_BACKUP_RETENTION_COUNT`
   (default 10) or older than `SLM_BACKUP_RETENTION_DAYS` (default 30) are pruned. Secrets backups are

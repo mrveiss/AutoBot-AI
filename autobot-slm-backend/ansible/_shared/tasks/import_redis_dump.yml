@@ -1,0 +1,181 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Put a transferred dump into the Redis of this host, or say why not (#24401). Included by
+# playbooks/data-migration.yml, which gives migration_received_dump (the file on this host) and
+# migration_redis_wait_s. Sets migration_redis_result, which its summary shows.
+
+- name: Ask this Redis what it holds
+  ansible.builtin.script:
+    cmd: >-
+      {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+      --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+      INFO
+  args:
+    executable: /bin/sh
+  register: _redis_info
+  changed_when: false
+  failed_when: false
+
+- name: Ask this Redis how it keeps its data
+  ansible.builtin.script:
+    cmd: >-
+      {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+      --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+      CONFIG GET {{ item }}
+  args:
+    executable: /bin/sh
+  loop:
+    - appendonly
+    - dir
+    - dbfilename
+  register: _redis_settings
+  changed_when: false
+  failed_when: false
+
+# Empty only when nothing speaks against the import. A Redis that cannot be asked, or that still loads,
+# is treated as holding data.
+- name: Decide whether the dump may replace what is there
+  set_fact:
+    migration_redis_refusal: >-
+      {%- if not (_asked | bool) -%}
+      it could not be asked what it holds, so it is treated as holding data
+      ({{ _redis_info.stdout | default('') | trim }})
+      {%- elif (_holds | bool) and not (migration_replace_target_data | default(false) | bool) -%}
+      it holds data, which the import would replace. Pass -e migration_replace_target_data=true to replace it
+      {%- elif _appendonly != 'no' -%}
+      it keeps an append-only file, or did not say. At a start it loads that file and not dump.rdb, so the
+      import would change nothing
+      {%- elif 'role:master' not in _redis_info.stdout -%}
+      it is a replica, which takes its master's data again after a start
+      {%- elif _dir[:1] != '/' or not _file or '/' in _file -%}
+      it did not say where it keeps its data
+      {%- endif -%}
+    _redis_data_dir: "{{ _dir }}"
+    _redis_data_file: "{{ _dir }}/{{ _file }}"
+  vars:
+    _asked: "{{ _redis_info.rc | default(1) == 0 and '# Keyspace' in _redis_info.stdout | default('') }}"
+    _holds: "{{ _redis_info.stdout | default('') is search('db[0-9]+:keys=[1-9]|loading:1') }}"
+    _appendonly: "{{ (_redis_settings.results[0].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
+    _dir: "{{ (_redis_settings.results[1].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
+    _file: "{{ (_redis_settings.results[2].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
+
+- name: Note why nothing is imported
+  set_fact:
+    migration_redis_result: "NOT imported: {{ migration_redis_refusal }}"
+  when: migration_redis_refusal | length > 0
+
+- name: Fail a run that must not go on without the Redis data
+  fail:
+    msg: "Redis data was not imported and Redis was not stopped: {{ migration_redis_refusal }}"
+  when: migration_redis_refusal | length > 0 and not (migration_redis_optional | default(false) | bool)
+
+- name: Replace the Redis data
+  when: migration_redis_refusal | length == 0
+  block:
+    - name: Count the keys the dump holds
+      command: redis-check-rdb {{ migration_received_dump }}
+      register: _redis_dump_check
+      changed_when: false
+      failed_when: false
+
+    # Only reached with data here when the operator asked to replace it.
+    - name: Keep a snapshot of the data that is there now
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+          --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+          --out={{ _redis_data_file }}.before-migration-{{ ansible_facts['date_time'].epoch }}
+      args:
+        executable: /bin/sh
+      when: _redis_info.stdout is search('db[0-9]+:keys=[1-9]')
+
+    - name: Look at the directory of the Redis data
+      stat:
+        path: "{{ _redis_data_dir }}"
+      register: _redis_dir_stat
+
+    - name: Stop Redis service for data import
+      systemd:
+        name: redis-stack-server
+        state: stopped
+
+    - name: Replace the data of the stopped Redis
+      block:
+        # A copy, not a move: the data file stays in place until the new one is complete (the copy task
+        # below writes beside it and renames).
+        - name: Keep the existing Redis data
+          command:
+            argv:
+              - cp
+              - -p
+              - "{{ _redis_data_file }}"
+              - "{{ _redis_data_file }}.backup-{{ ansible_facts['date_time'].epoch }}"
+            removes: "{{ _redis_data_file }}"
+
+        - name: Import Redis dump
+          copy:
+            src: "{{ migration_received_dump }}"
+            dest: "{{ _redis_data_file }}"
+            owner: "{{ _redis_dir_stat.stat.pw_name }}"
+            group: "{{ _redis_dir_stat.stat.gr_name }}"
+            mode: '0640'
+            remote_src: true
+
+      always:
+        - name: Start Redis service
+          systemd:
+            name: redis-stack-server
+            state: started
+
+    - name: Wait for Redis to be ready
+      wait_for:
+        host: "0.0.0.0"
+        port: "{{ redis_port }}"
+        timeout: "{{ migration_redis_wait_s }}"
+
+    - name: Wait until Redis has loaded the data
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+          --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+          INFO
+      args:
+        executable: /bin/sh
+      register: _redis_loaded
+      until: "'loading:0' in _redis_loaded.stdout"
+      retries: 60
+      delay: 5
+      changed_when: false
+
+    # Keys with an expiry may be gone by now, so they bound the count from below.
+    - name: Compare the number of keys with the dump
+      set_fact:
+        migration_redis_result: >-
+          {%- if _redis_dump_check.rc | default(1) != 0 or not _read or not _expires or not _expired -%}
+          imported, {{ _keys }} keys now. NOT compared with the dump: redis-check-rdb did not count its keys
+          {%- elif _keys | int >= _read[0] | int - _expires[0] | int
+          and _keys | int <= _read[0] | int - _expired[0] | int -%}
+          imported, {{ _keys }} keys, which fits the {{ _read[0] }} the dump holds
+          {%- else -%}
+          MISMATCH: {{ _keys }} keys after the import, the dump holds {{ _read[0] }},
+          {{ _expires[0] }} of them with an expiry
+          {%- endif -%}
+      vars:
+        _read: "{{ _redis_dump_check.stdout | default('') | regex_findall('([0-9]+) keys read') }}"
+        _expires: "{{ _redis_dump_check.stdout | default('') | regex_findall('([0-9]+) expires') }}"
+        _expired: "{{ _redis_dump_check.stdout | default('') | regex_findall('([0-9]+) already expired') }}"
+        _keys: "{{ _redis_loaded.stdout | regex_findall('db[0-9]+:keys=([0-9]+)') | map('int') | sum }}"
+
+    - name: Display Redis import results
+      debug:
+        msg: "Redis data {{ migration_redis_result }}"
+
+    - name: Fail when the keys do not fit the dump
+      fail:
+        msg: >-
+          {{ migration_redis_result }}. The data from before is beside {{ _redis_data_file }}
+          as .backup-* (and .before-migration-* when it held data).
+      when: migration_redis_result.startswith('MISMATCH')

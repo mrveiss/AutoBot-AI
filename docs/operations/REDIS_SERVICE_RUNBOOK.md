@@ -998,25 +998,13 @@ redis-check-rdb backups/redis/daily/latest/dump.rdb
 
 #### Manual Backup Procedure
 
+The redis role installs `redis_dump.sh` on the node. It has Redis make a new snapshot and ends with an error when it
+does not get all of it. Do not copy `dump.rdb` after a `BGSAVE` and a pause: the file can be the one of an earlier save.
+
 ```bash
-# Create on-demand backup
-ssh -i ~/.ssh/autobot_key autobot@<database-ip> << 'EOF'
-  # Trigger save
-  redis-cli BGSAVE
-
-  # Wait for save to complete
-  while redis-cli LASTSAVE | grep -q "$(date +%s)"; do
-    sleep 1
-  done
-
-  # Copy backup
-  sudo cp /var/lib/redis/dump.rdb "/tmp/dump-$(date +%Y%m%d_%H%M%S).rdb"
-EOF
-
-# Download backup
-scp -i ~/.ssh/autobot_key \
-  autobot@<database-ip>:/tmp/dump-*.rdb \
-  backups/redis/manual/
+# Create an on-demand backup and receive it here, readable by you only
+(umask 077; ssh -i ~/.ssh/autobot_key autobot@<database-ip> "sudo /usr/local/bin/redis_dump.sh --out=-" \
+  > backups/redis/manual/dump-$(date +%Y%m%d_%H%M%S).rdb) || echo "BACKUP FAILED: delete the empty file"
 ```
 
 ### Recovery Procedures
@@ -1212,8 +1200,8 @@ scp -i ~/.ssh/autobot_key \
 
 1. **Backup everything:**
    ```bash
-   # Data backup
-   ssh autobot@<database-ip> "redis-cli BGSAVE"
+   # Data backup: go on only when this succeeds
+   (umask 077; ssh autobot@<database-ip> "sudo /usr/local/bin/redis_dump.sh --out=-" > dump-pre-upgrade.rdb)
 
    # Config backup
    ssh autobot@<database-ip> \

@@ -205,8 +205,8 @@ deploy:
 ### Data Backup
 ```bash
 # Backup Redis data
-docker exec autobot-redis redis-cli BGSAVE
-docker cp autobot-redis:/data/dump.rdb ./backup/
+(umask 077; docker exec -i autobot-redis sh -s -- --out=- \
+  < autobot-slm-backend/ansible/_shared/files/redis_dump.sh > ./backup/dump.rdb)  # an error means no backup
 
 # Backup knowledge base vectors
 docker cp autobot-knowledge-base:/app/vector_store ./backup/

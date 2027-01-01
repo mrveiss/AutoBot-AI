@@ -6,7 +6,8 @@
 
 ``pg_dumpall | gzip`` ends the way ``gzip`` does unless ``pipefail`` is set, and ``gzip`` packs an empty or cut-off
 input too. Both places outside the SLM's own code that dump a cluster are run here for real, rendered, with
-stand-ins for ``su`` and ``redis-cli``: the nightly script of the postgresql role, and the node backup playbook.
+stand-ins for ``su``: the nightly script of the postgresql role, and the node backup playbook. The playbook's Redis
+step is run in ``redis_dump_is_taken_one_way_24401_test.py``.
 """
 
 from __future__ import annotations
@@ -121,7 +122,7 @@ def _block(name: str) -> dict:
 def _shell_step(block: str, step: str, programs: Path, backup_path: Path, **names: object):
     """Run one shell step of the playbook the way Ansible would: with the shell it names, sh when it names none."""
     task = named(_block(block)["block"], step)
-    names = {"backup_path": backup_path, "postgres_user": "postgres", "redis_port": 6390, **names}
+    names = {"backup_path": backup_path, "postgres_user": "postgres", **names}
     script = _render(task["ansible.builtin.shell"], **names)
     return _run(script, programs, shell=task.get("args", {}).get("executable", "/bin/sh"))
 
@@ -133,34 +134,6 @@ def test_the_postgresql_step_ends_the_way_the_dump_does(programs, tmp_path, pg_d
     done = _shell_step("Backup PostgreSQL databases", "Create PostgreSQL backup", programs, tmp_path)
 
     assert (done.returncode == 0) is works, done.stderr
-
-
-@pytest.mark.parametrize("exit_code", [0, 1])
-def test_the_redis_step_ends_the_way_the_snapshot_does(programs, tmp_path, exit_code):
-    _program(programs, "redis-cli", f'echo "$*" > "{tmp_path}/asked"; exit {exit_code}')
-
-    done = _shell_step(
-        "Backup Redis data", "Take a new Redis snapshot", programs, tmp_path, redis_backup_env_file=tmp_path / "none"
-    )
-
-    assert done.returncode == exit_code, done.stderr
-    assert (tmp_path / "asked").read_text(encoding="utf-8").strip() == f"-p 6390 --rdb {tmp_path}/dump.rdb"
-
-
-def test_the_redis_step_sends_the_credential_of_the_node_and_not_in_its_arguments(programs, tmp_path):
-    sample = "only-a-sample"
-    env_file = tmp_path / "redis-backup.env"
-    env_file.write_text(f"REDISCLI_AUTH={sample}\nREDIS_USERNAME=default\n", encoding="utf-8")
-    _program(programs, "redis-cli", f'echo "$REDISCLI_AUTH|$*" > "{tmp_path}/asked"')
-
-    done = _shell_step(
-        "Backup Redis data", "Take a new Redis snapshot", programs, tmp_path, redis_backup_env_file=env_file
-    )
-
-    assert done.returncode == 0, done.stderr
-    credential, _, arguments = (tmp_path / "asked").read_text(encoding="utf-8").strip().partition("|")
-    assert credential == sample
-    assert arguments == f"-p 6390 --user default --rdb {tmp_path}/dump.rdb"
 
 
 def test_no_step_of_the_dumps_hides_its_failure():
