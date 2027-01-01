@@ -255,7 +255,7 @@ def _running_record(monkeypatch, now: datetime, saved_ago: timedelta) -> None:
     """A run older than 35 minutes whose task record was saved ``saved_ago`` before ``now``."""
     started = (now - timedelta(hours=1)).isoformat()
     record = {"latest_run_id": "r", "latest_status": "running", "latest_started_at": started}
-    monkeypatch.setattr(run_status, "get_code_collection_async", AsyncMock(return_value=object()))
+    monkeypatch.setattr(run_status, "get_run_collection_async", AsyncMock(return_value=object()))
     monkeypatch.setattr(run_status, "_read", AsyncMock(return_value=record))
     monkeypatch.setattr(run_status, "_write", AsyncMock())
     task = {"status": "running", "updated_at": (now - saved_ago).isoformat()}

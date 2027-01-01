@@ -65,6 +65,7 @@ import { ref } from 'vue'
 import Icon from '@/components/ui/Icon.vue'
 import { formatDuration } from '@/utils/formatHelpers'
 import type { TraceEntry, TraceEntryKind } from '@/composables/useReasoningTrace'
+import { ownValue } from '@autobot/ui'
 
 // ---------------------------------------------------------------------------
 // Props
@@ -98,7 +99,7 @@ function iconForKind(kind: TraceEntryKind): IconName {
     llm_chunk: 'comment-dots',
     plan: 'list-ol',
   }
-  return map[kind] ?? 'circle'
+  return ownValue(map, kind, 'circle')
 }
 
 const DURATION_OPTIONS = { style: 'msSeconds1dp' } as const
