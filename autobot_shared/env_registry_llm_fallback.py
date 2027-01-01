@@ -21,3 +21,83 @@ register_env_var(
         component="llm",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_PROVIDER",
+        type=str,
+        default="ollama",
+        description="Default LLM provider.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_FAILSAFE_MODEL",
+        type=str,
+        default=None,
+        description="First model of the failsafe. Unset: taken from the tier table.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_FAILSAFE_SECONDARY_MODEL",
+        type=str,
+        default=None,
+        description="Stand-in failsafe model; must differ from the first. Unset: taken from the tier table.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_HEADROOM_FLOOR",
+        type=float,
+        default=0.05,
+        description="Share of a provider's rate limit below which headroom routing avoids it.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_HEADROOM_MAX_AGE_SECONDS",
+        type=float,
+        default=120.0,
+        description="Age after which a headroom reading is ignored.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_ROUTING_STRATEGY",
+        type=str,
+        default="complexity",
+        description="Tiered routing strategy: complexity, cost or latency. Unset: the configured strategy.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CLASSIFICATION_CACHE_TTL",
+        type=int,
+        default=300,
+        description="Seconds a request classification is cached.",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONTEXT_OVERFLOW_MODE",
+        type=str,
+        default="auto",
+        description="What happens when a chat nears its context limit.",
+        component="backend",
+    )
+)
