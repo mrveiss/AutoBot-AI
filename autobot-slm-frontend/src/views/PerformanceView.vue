@@ -19,13 +19,14 @@ import { useI18n } from 'vue-i18n'
 import TabbedRouteLayout from '@/components/common/TabbedRouteLayout.vue'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import { providePerformanceMonitoring } from '@/composables/monitoringPollContext'
+import { MONITORING_POLL_INTERVAL_MS, complianceLevel, errorRateLevel, latencyLevel } from '@/constants/monitoring'
 
 const { t } = useI18n()
 
 // #19851: this layout owns the route's one performance poll; child routes read it
 const performance = usePerformanceMonitoring({
   autoFetch: true,
-  pollInterval: 30000,
+  pollInterval: MONITORING_POLL_INTERVAL_MS,
 })
 providePerformanceMonitoring(performance)
 const { overview, loading, poller } = performance
@@ -64,11 +65,17 @@ const avgLatency = computed(() => measured.value?.avg_latency_ms ?? null)
 const errorRate = computed(() => measured.value?.error_rate_percent ?? null)
 const sloCompliance = computed(() => overview.value?.slo_compliance_percent ?? null)
 
+const LEVEL_TEXT_CLASS = { critical: 'text-autobot-error', warn: 'text-autobot-warning', ok: 'text-autobot-success' } as const
+
+function latencyColor(): string {
+  const ms = avgLatency.value
+  return ms === null ? 'text-autobot-text-secondary' : LEVEL_TEXT_CLASS[latencyLevel(ms)]
+}
+
 function errorRateColor(): string {
   const pct = errorRate.value
   if (pct === null) return 'text-autobot-text-secondary'
-  if (pct > 5) return 'text-autobot-error'
-  return pct > 1 ? 'text-autobot-warning' : 'text-autobot-success'
+  return LEVEL_TEXT_CLASS[errorRateLevel(pct)]
 }
 
 /**
@@ -77,9 +84,7 @@ function errorRateColor(): string {
 function complianceColor(): string {
   const pct = sloCompliance.value
   if (pct === null) return 'text-autobot-text-secondary'
-  if (pct >= 99) return 'text-autobot-success'
-  if (pct >= 95) return 'text-autobot-warning'
-  return 'text-autobot-error'
+  return LEVEL_TEXT_CLASS[complianceLevel(pct)]
 }
 </script>
 
@@ -97,7 +102,7 @@ function complianceColor(): string {
       <div class="flex items-center gap-6 text-sm" role="status" :aria-label="$t('performanceView.performanceSummary')">
         <div class="flex items-center gap-2 text-autobot-text-secondary">
           <span class="text-autobot-text-tertiary">{{ $t('performanceView.avgLatency') }}</span>
-          <span class="font-semibold">
+          <span :class="['font-semibold', latencyColor()]">
             {{ avgLatency === null ? $t('performanceView.noData') : `${avgLatency.toFixed(1)}ms` }}
           </span>
         </div>

@@ -12,10 +12,12 @@
  */
 
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoles, type DecommissionPreflight } from '@/composables/useRoles'
 import { BaseModal, BaseButton, createLogger } from '@autobot/ui'
 
 const logger = createLogger('DecommissionModal')
+const { t } = useI18n()
 
 const props = defineProps<{
   node: { node_id: string; hostname: string; ip_address: string }
@@ -54,7 +56,7 @@ const canDecommission = computed(() => {
 onMounted(async () => {
   const result = await decommissionPreflight(props.node.node_id)
   if (!result) {
-    errorMessage.value = 'Failed to fetch preflight data'
+    errorMessage.value = t('fleet.decommissionModal.preflightFailed')
     state.value = 'failed'
     return
   }
@@ -97,7 +99,7 @@ async function handleDecommission() {
     logger.info('Node decommissioned:', props.node.node_id)
   } else {
     errorMessage.value =
-      result.message || 'Decommission failed unexpectedly'
+      result.message || t('fleet.decommissionModal.decommissionFailed')
     state.value = 'failed'
     logger.warn('Decommission failed:', errorMessage.value)
   }

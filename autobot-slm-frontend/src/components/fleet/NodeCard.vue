@@ -15,6 +15,7 @@ import { useI18n } from 'vue-i18n'
 import type { SLMNode } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
 import { BaseAlert, createRecencyFormatter, DEFAULT_SSH_PORT } from '@autobot/ui'
+import { usageLevel } from '@/constants/monitoring'
 
 const props = defineProps<{
   node: SLMNode
@@ -28,6 +29,9 @@ const { t, locale } = useI18n()
 const formatHeartbeatAge = createRecencyFormatter({ locale: () => locale.value, style: 'narrow', maxUnit: 'hour' })
 const fleetStore = useFleetStore()
 const showMenu = ref(false)
+
+const USAGE_BAR_CLASS = { critical: 'bg-autobot-dot-bad', warn: 'bg-autobot-dot-warn', ok: 'bg-autobot-dot-ok' } as const
+const usageBarClass = (value: number): string => USAGE_BAR_CLASS[usageLevel(value)]
 
 const statusClass = computed(() => {
   switch (props.node.status) {
@@ -332,7 +336,7 @@ const hasFailedServices = computed(() => (serviceSummary.value?.failed ?? 0) > 0
         <span class="w-12 text-autobot-text-tertiary" :id="`cpu-label-${node.node_id}`">{{ $t('fleet.nodeCard.cpu') }}</span>
         <div class="flex-1 h-2 bg-autobot-bg-active rounded-full overflow-hidden" role="progressbar" :aria-valuenow="node.health.cpu_percent" aria-valuemin="0" aria-valuemax="100" :aria-labelledby="`cpu-label-${node.node_id}`">
           <div
-            :class="['h-full rounded-full transition-all', node.health.cpu_percent > 80 ? 'bg-autobot-dot-bad' : node.health.cpu_percent > 60 ? 'bg-autobot-dot-warn' : 'bg-autobot-dot-ok']"
+            :class="['h-full rounded-full transition-all', usageBarClass(node.health.cpu_percent)]"
             :style="{ width: `${node.health.cpu_percent}%` }"
           ></div>
         </div>
@@ -344,7 +348,7 @@ const hasFailedServices = computed(() => (serviceSummary.value?.failed ?? 0) > 0
         <span class="w-12 text-autobot-text-tertiary" :id="`mem-label-${node.node_id}`">{{ $t('fleet.nodeCard.memory') }}</span>
         <div class="flex-1 h-2 bg-autobot-bg-active rounded-full overflow-hidden" role="progressbar" :aria-valuenow="node.health.memory_percent" aria-valuemin="0" aria-valuemax="100" :aria-labelledby="`mem-label-${node.node_id}`">
           <div
-            :class="['h-full rounded-full transition-all', node.health.memory_percent > 80 ? 'bg-autobot-dot-bad' : node.health.memory_percent > 60 ? 'bg-autobot-dot-warn' : 'bg-autobot-dot-ok']"
+            :class="['h-full rounded-full transition-all', usageBarClass(node.health.memory_percent)]"
             :style="{ width: `${node.health.memory_percent}%` }"
           ></div>
         </div>
@@ -356,7 +360,7 @@ const hasFailedServices = computed(() => (serviceSummary.value?.failed ?? 0) > 0
         <span class="w-12 text-autobot-text-tertiary" :id="`disk-label-${node.node_id}`">{{ $t('fleet.nodeCard.disk') }}</span>
         <div class="flex-1 h-2 bg-autobot-bg-active rounded-full overflow-hidden" role="progressbar" :aria-valuenow="node.health.disk_percent" aria-valuemin="0" aria-valuemax="100" :aria-labelledby="`disk-label-${node.node_id}`">
           <div
-            :class="['h-full rounded-full transition-all', node.health.disk_percent > 80 ? 'bg-autobot-dot-bad' : node.health.disk_percent > 60 ? 'bg-autobot-dot-warn' : 'bg-autobot-dot-ok']"
+            :class="['h-full rounded-full transition-all', usageBarClass(node.health.disk_percent)]"
             :style="{ width: `${node.health.disk_percent}%` }"
           ></div>
         </div>

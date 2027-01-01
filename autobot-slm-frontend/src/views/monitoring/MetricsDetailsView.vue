@@ -8,7 +8,7 @@
  * Issue #896 - SLM Metrics Dashboard
  */
 
-import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
+import { MONITORING_POLL_INTERVAL_MS, errorRateLevel } from '@/constants/monitoring'
 import { formatFleetTime } from '@/composables/useTimezone'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -37,6 +37,9 @@ const { t } = useI18n()
 const shown = useFigureText()
 
 const showNPUMetrics = ref(false)
+const ERROR_RATE_CLASS = { critical: 'text-autobot-error', warn: 'text-autobot-warning', ok: 'text-autobot-success' } as const
+const errorRateClass = (percent: number): string => ERROR_RATE_CLASS[errorRateLevel(percent)]
+
 const REFRESH_INTERVAL_MS = MONITORING_POLL_INTERVAL_MS
 
 async function loadMetrics() {
@@ -165,8 +168,7 @@ onMounted(() => metricsPoller.start(''))
           <div
             :class="[
               'text-3xl font-bold',
-              performanceOverview.error_rate > 5 ? 'text-autobot-error' :
-              performanceOverview.error_rate > 1 ? 'text-autobot-warning' : 'text-autobot-success'
+              errorRateClass(performanceOverview.error_rate)
             ]"
           >
             {{ performanceOverview.error_rate.toFixed(2) }}%

@@ -172,7 +172,7 @@ async function refreshAllData(): Promise<boolean> {
     ])
     return results.some(Boolean)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to load data'
+    error.value = e instanceof Error ? e.message : t('monitoring.admin.adminMonitoringView.loadFailed')
     return false
   } finally {
     loading.value = false

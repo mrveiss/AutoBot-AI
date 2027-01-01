@@ -781,7 +781,9 @@
       "thisWillPermanentlyRemove": "This will permanently remove all AutoBot software\n              and data from this node.",
       "times": "×",
       "toConfirm": "to confirm",
-      "type": "Type"
+      "type": "Type",
+      "preflightFailed": "Failed to fetch preflight data",
+      "decommissionFailed": "Decommission failed unexpectedly"
     },
     "errors": {
       "nodeNotFound": "Node {nodeId} was not found in the fleet."
@@ -849,7 +851,8 @@
       "highUtilizationSpread": "High utilization spread ({spread}%). Consider switching to \"least-loaded\" strategy.",
       "moderateUtilizationSpread": "Moderate utilization spread ({spread}%). Current strategy may be adequate.",
       "loadWellDistributed": "Load is well distributed. No action needed.",
-      "utilizationNotReported": "Fewer than two workers report their utilization, so their load cannot be compared."
+      "utilizationNotReported": "Fewer than two workers report their utilization, so their load cannot be compared.",
+      "needTwoWorkers": "Need at least 2 workers for rebalancing."
     },
     "nPUDetailsPanel": {
       "alertOnly": "Alert Only",
@@ -943,7 +946,8 @@
       "noNPUWorkers": "No NPU Workers",
       "refresh": "Refresh",
       "refreshing": "Refreshing...",
-      "totalModels": "Total Models"
+      "totalModels": "Total Models",
+      "refreshFailed": "Failed to refresh NPU status"
     },
     "nodeCard": {
       "a2aAgentCardAria": "A2A Agent Card: {count} skill{plural}",
@@ -1051,7 +1055,8 @@
       "value0ErrorContext": "{value0} error context",
       "value0Services": "{value0} - Services",
       "viewLogs": "View Logs",
-      "yes": "Yes"
+      "yes": "Yes",
+      "loadFailed": "Failed to load services"
     },
     "serviceLogsModal": {
       "close": "Close",
@@ -1298,7 +1303,8 @@
         "services": "Services",
         "systemStatusValue0": "System Status: {value0}",
         "totalErrors24h": "Total Errors (24h)",
-        "uptimeValue0": "Uptime: {value0}"
+        "uptimeValue0": "Uptime: {value0}",
+        "loadFailed": "Failed to load data"
       }
     },
     "alertsMonitor": {
@@ -1364,7 +1370,8 @@
       "time": "Time",
       "loadFailed": "The errors could not be loaded",
       "refreshFailed": "The errors could not be loaded again, so what you see may be out of date",
-      "loading": "Loading..."
+      "loading": "Loading...",
+      "confirmClearOld": "Clear errors older than {days} days?"
     },
     "fleetMetricsCard": {
       "acrossValue0Nodes": "Across {value0} nodes",
@@ -1994,6 +2001,14 @@
         "tooOld": "The node does not know this request (404). Update the node.",
         "badPayload": "The node answered with something this page cannot read. Its version may differ from the SLM's."
       }
+    },
+    "fetchErrors": {
+      "dashboard": "Failed to fetch dashboard",
+      "fleetMetrics": "Failed to fetch fleet metrics",
+      "nodeMetrics": "Failed to fetch node metrics",
+      "performanceOverview": "Failed to fetch performance overview",
+      "npuFleetMetrics": "Failed to fetch NPU fleet metrics",
+      "prometheus": "Failed to fetch Prometheus export"
     }
   },
   "monitoringView": {
@@ -2300,6 +2315,17 @@
       "tableAria": "Traces",
       "loadingTraces": "Loading traces...",
       "showSpansOf": "Spans of {name}, {time}"
+    },
+    "fetchErrors": {
+      "overview": "Failed to fetch overview",
+      "traces": "Failed to fetch traces",
+      "slos": "Failed to fetch SLOs",
+      "createSlo": "Failed to create SLO",
+      "deleteSlo": "Failed to delete SLO",
+      "alertRules": "Failed to fetch alert rules",
+      "createAlertRule": "Failed to create alert rule",
+      "updateAlertRule": "Failed to update alert rule",
+      "deleteAlertRule": "Failed to delete alert rule"
     }
   },
   "performanceView": {

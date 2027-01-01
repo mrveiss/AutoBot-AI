@@ -23,6 +23,7 @@ import type {
 import { getTimezoneOption } from '@/composables/useTimezone'
 import i18n from '@/i18n'
 import ErrorTable from './ErrorTable.vue'
+import { ERROR_BREAKDOWN_WINDOW_HOURS, ERROR_CLEAR_AGE_DAYS, ERROR_LIST_POLL_INTERVAL_MS, ERROR_PAGE_SIZE, ERROR_PREVIEW_COUNT } from '@/constants/monitoring'
 
 const logger = createLogger('ErrorMonitor')
 const api = useSlmApi()
@@ -61,7 +62,7 @@ const {
   itemsPerPage: perPage,
   goToPage,
 } = usePagination<RecentError>(errors, {
-  itemsPerPage: 20,
+  itemsPerPage: ERROR_PAGE_SIZE,
   serverTotalItems: totalErrors,
   onPageChange: async () => { await fetchData() },
 })
@@ -80,7 +81,7 @@ const filteredErrors = computed(() => {
 
 // Top errors by unresolved status
 const topErrors = computed(() => {
-  return [...errors.value].filter((e) => !e.resolved).slice(0, 5)
+  return [...errors.value].filter((e) => !e.resolved).slice(0, ERROR_PREVIEW_COUNT)
 })
 
 function getStatusClass(resolved: boolean): string {
@@ -155,8 +156,8 @@ async function fetchData(): Promise<boolean> {
           severity: severityFilter,
           resolved: resolvedFilter,
         }),
-        api.getErrorCategories(24),
-        api.getErrorComponents(24),
+        api.getErrorCategories(ERROR_BREAKDOWN_WINDOW_HOURS),
+        api.getErrorComponents(ERROR_BREAKDOWN_WINDOW_HOURS),
       ])
 
     if (!requests.isCurrent(token)) return true
@@ -206,9 +207,9 @@ async function createTestError() {
 }
 
 async function clearOldErrors() {
-  if (!confirm('Clear errors older than 7 days?')) return
+  if (!confirm(i18n.global.t('monitoring.errorMonitor.confirmClearOld', { days: ERROR_CLEAR_AGE_DAYS }))) return
   try {
-    const result = await api.clearErrors({ older_than_hours: 168 })
+    const result = await api.clearErrors({ older_than_hours: ERROR_CLEAR_AGE_DAYS * 24 })
     logger.info('Cleared errors:', result.message)
     await fetchData()
   } catch (err) {
@@ -224,7 +225,7 @@ function onFilterChange() {
 // #19482: shared dashboard policy; fetchData() is false on a failed read, which the poller counts
 const dataPoller = useDashboardPoller(async () => {
   throwUnlessLoaded(await fetchData())
-}, 60000)
+}, ERROR_LIST_POLL_INTERVAL_MS)
 
 onMounted(() => dataPoller.start(''))
 </script>

@@ -22,6 +22,7 @@ import { useFleetStore } from '@/stores/fleet'
 import { meanOfReported } from '@/composables/fleetMetricsModel'
 import { useFigureText } from '@/composables/useFigureText'
 import NPUUsageBar from './NPUUsageBar.vue'
+import { NPU_POLL_INTERVAL_MS } from '@/constants/monitoring'
 
 const logger = createLogger('NPUWorkerMonitor')
 
@@ -29,7 +30,6 @@ const emit = defineEmits<{
   'select-node': [node: SLMNode]
 }>()
 
-const REFRESH_INTERVAL_MS = 5000
 
 const { t } = useI18n()
 const fleetStore = useFleetStore()
@@ -149,7 +149,7 @@ async function refresh(): Promise<void> {
 }
 
 // #19482: the shared dashboard policy (stop on unmount and after repeated failures, paused alert)
-const metricsPoller = useDashboardPoller(fetchMetrics, REFRESH_INTERVAL_MS)
+const metricsPoller = useDashboardPoller(fetchMetrics, NPU_POLL_INTERVAL_MS)
 
 // Each failed tick shows, as the old interval did; after the limit the paused alert takes over.
 // start() (Retry, Refresh) resets the poller error, which clears the shown one too.

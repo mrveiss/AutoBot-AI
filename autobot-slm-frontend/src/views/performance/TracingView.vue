@@ -25,6 +25,7 @@ import type {
   TraceSpan,
   TraceQueryParams,
 } from '@/composables/usePerformanceMonitoring'
+import { TRACE_DEFAULT_WINDOW_HOURS, TRACE_PAGE_SIZE } from '@/constants/monitoring'
 
 const {
   traces,
@@ -36,7 +37,7 @@ const {
 } = usePerformanceMonitoring()
 
 // Filter state
-const timeRange = ref('24')
+const timeRange = ref(String(TRACE_DEFAULT_WINDOW_HOURS))
 const statusFilter = ref('all')
 const nodeFilter = ref('')
 
@@ -50,7 +51,7 @@ const {
   totalPages,
   goToPage,
 } = usePagination<TraceItem>(traces, {
-  itemsPerPage: 50,
+  itemsPerPage: TRACE_PAGE_SIZE,
   serverTotalItems: traceTotal,
   onPageChange: () => loadTraces(),
 })

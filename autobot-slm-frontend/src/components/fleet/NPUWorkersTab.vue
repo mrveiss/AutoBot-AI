@@ -14,6 +14,7 @@ import { BaseAlert } from '@autobot/ui'
  */
 
 import { ref, computed, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useFleetStore } from '@/stores/fleet'
 import { meanOfReported } from '@/composables/fleetMetricsModel'
 import { useFigureText } from '@/composables/useFigureText'
@@ -27,6 +28,7 @@ import NPUWorkersSettings from '@/views/settings/admin/NPUWorkersSettings.vue'
 import type { SLMNode } from '@/types/slm'
 
 const fleetStore = useFleetStore()
+const { t } = useI18n()
 
 // Sub-tab navigation (Issue #590)
 type SubTab = 'overview' | 'monitor' | 'performance' | 'load-balancing' | 'worker-registry'
@@ -83,7 +85,7 @@ async function refreshAll(): Promise<void> {
     await fleetStore.fetchNpuNodes()
     await fleetStore.fetchNpuLoadBalancing()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to refresh NPU status'
+    error.value = e instanceof Error ? e.message : t('fleet.nPUWorkersTab.refreshFailed')
   } finally {
     loading.value = false
   }

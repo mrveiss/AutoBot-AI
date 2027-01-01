@@ -25,6 +25,7 @@ import { formatCompactRelativeTime } from '@/utils/dateUtils'
 import type { NodeService, ServiceStatus } from '@/types/slm'
 import i18n from '@/i18n'
 import ServiceLogsModal from '@/components/fleet/ServiceLogsModal.vue'
+import { NODE_SERVICES_PAGE_SIZE, NODE_SERVICES_POLL_INTERVAL_MS } from '@/constants/monitoring'
 
 const logger = createLogger('NodeServicesPanel')
 
@@ -37,7 +38,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   nodeName: 'Node',
-  autoRefreshInterval: 10000,
+  autoRefreshInterval: NODE_SERVICES_POLL_INTERVAL_MS,
 })
 
 // Emits
@@ -68,7 +69,7 @@ const logsServiceName = ref<string | null>(null)
 
 // Pagination
 const currentPage = ref(1)
-const pageSize = 50
+const pageSize = NODE_SERVICES_PAGE_SIZE
 
 // Issue #1019: Track expanded error contexts
 const expandedErrors = ref<Set<string>>(new Set())
@@ -179,7 +180,7 @@ async function fetchServices(): Promise<boolean> {
     return true
   } catch (error) {
     logger.error('Failed to fetch services:', error)
-    errorMessage.value = 'Failed to load services'
+    errorMessage.value = i18n.global.t('fleet.nodeServicesPanel.loadFailed')
     return false
   } finally {
     isLoading.value = false

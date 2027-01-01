@@ -15,6 +15,8 @@ import { ref, onMounted } from 'vue'
 import { HttpError, createLogger, useLatestRequest } from '@autobot/ui'
 import { throwIfFailed, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { slmApiClient } from '@/utils/ApiClient'
+import i18n from '@/i18n'
+import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 
 const logger = createLogger('usePerformanceMonitoring')
 
@@ -105,7 +107,7 @@ export function usePerformanceMonitoring(options: {
   autoFetch?: boolean
   pollInterval?: number
 } = {}) {
-  const { autoFetch = false, pollInterval = 30000 } = options
+  const { autoFetch = false, pollInterval = MONITORING_POLL_INTERVAL_MS } = options
 
   // State
   const overview = ref<PerformanceOverview | null>(null)
@@ -160,7 +162,7 @@ export function usePerformanceMonitoring(options: {
       const data = await apiRequest<PerformanceOverview>('/performance/overview')
       overview.value = data
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch overview'
+      const message = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.overview')
       logger.error('Failed to fetch performance overview:', err)
       error.value = message
     } finally {
@@ -190,7 +192,7 @@ export function usePerformanceMonitoring(options: {
       traces.value = data.traces ?? []
       traceTotal.value = data.total ?? 0
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch traces'
+      const message = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.traces')
       logger.error('Failed to fetch traces:', err)
       if (traceRequests.isCurrent(token)) error.value = message
     } finally {
@@ -214,7 +216,7 @@ export function usePerformanceMonitoring(options: {
     try {
       slos.value = await apiRequest<SLODefinition[]>('/performance/slos')
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch SLOs'
+      const message = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.slos')
       logger.error('Failed to fetch SLOs:', err)
       error.value = message
     } finally {
@@ -236,7 +238,7 @@ export function usePerformanceMonitoring(options: {
       return created
     } catch (err) {
       logger.error('Failed to create SLO:', err)
-      error.value = err instanceof Error ? err.message : 'Failed to create SLO'
+      error.value = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.createSlo')
       return null
     }
   }
@@ -248,7 +250,7 @@ export function usePerformanceMonitoring(options: {
       return true
     } catch (err) {
       logger.error(`Failed to delete SLO ${sloId}:`, err)
-      error.value = err instanceof Error ? err.message : 'Failed to delete SLO'
+      error.value = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.deleteSlo')
       return false
     }
   }
@@ -259,7 +261,7 @@ export function usePerformanceMonitoring(options: {
     try {
       alertRules.value = await apiRequest<AlertRule[]>('/performance/alerts/rules')
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch alert rules'
+      const message = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.alertRules')
       logger.error('Failed to fetch alert rules:', err)
       error.value = message
     } finally {
@@ -279,7 +281,7 @@ export function usePerformanceMonitoring(options: {
       return created
     } catch (err) {
       logger.error('Failed to create alert rule:', err)
-      error.value = err instanceof Error ? err.message : 'Failed to create alert rule'
+      error.value = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.createAlertRule')
       return null
     }
   }
@@ -297,7 +299,7 @@ export function usePerformanceMonitoring(options: {
       return updated
     } catch (err) {
       logger.error(`Failed to update alert rule ${ruleId}:`, err)
-      error.value = err instanceof Error ? err.message : 'Failed to update alert rule'
+      error.value = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.updateAlertRule')
       return null
     }
   }
@@ -309,7 +311,7 @@ export function usePerformanceMonitoring(options: {
       return true
     } catch (err) {
       logger.error(`Failed to delete alert rule ${ruleId}:`, err)
-      error.value = err instanceof Error ? err.message : 'Failed to delete alert rule'
+      error.value = err instanceof Error ? err.message : i18n.global.t('performance.fetchErrors.deleteAlertRule')
       return false
     }
   }

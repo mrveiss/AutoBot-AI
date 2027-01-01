@@ -9,6 +9,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { BaseProgress } from '@autobot/ui'
+import { usageLevel } from '@/constants/monitoring'
 
 const props = defineProps<{
   label: string
@@ -17,11 +18,8 @@ const props = defineProps<{
   percent: number | null | undefined
 }>()
 
-const variant = computed(() => {
-  const percent = props.percent ?? 0
-  if (percent >= 80) return 'error'
-  return percent >= 60 ? 'warning' : 'success'
-})
+const USAGE_VARIANT = { critical: 'error', warn: 'warning', ok: 'success' } as const
+const variant = computed(() => USAGE_VARIANT[usageLevel(props.percent ?? 0)])
 </script>
 
 <template>

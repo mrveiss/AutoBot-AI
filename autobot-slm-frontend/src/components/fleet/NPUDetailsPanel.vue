@@ -21,6 +21,7 @@ import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
 import { useFigureText } from '@/composables/useFigureText'
 import NPUUsageBar from './NPUUsageBar.vue'
+import { temperatureLevel } from '@/constants/monitoring'
 
 const props = defineProps<{
   node: SLMNode
@@ -102,12 +103,12 @@ const memoryText = computed(() =>
     : `${shown(liveMetrics.value?.memory_used_gb, 1)} / ${shown(liveMetrics.value?.memory_total_gb, 1, ' GB')}`
 )
 
+const TEMPERATURE_CLASS = { critical: 'text-autobot-error', warn: 'text-autobot-pill-warn-fg', ok: 'text-autobot-success' } as const
+
 const tempColor = computed(() => {
   const t = liveMetrics.value?.temperature_celsius
   if (t == null) return 'text-autobot-text-tertiary'
-  if (t >= 75) return 'text-autobot-error'
-  if (t >= 60) return 'text-autobot-pill-warn-fg'
-  return 'text-autobot-success'
+  return TEMPERATURE_CLASS[temperatureLevel(t)]
 })
 
 async function loadWorkerConfig(token: number): Promise<void> {

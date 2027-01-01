@@ -16,6 +16,7 @@ import { ref, computed, toValue, type MaybeRef } from 'vue'
 import i18n from '@/i18n'
 import { useSlmApi } from './useSlmApi'
 import type { ServiceActionResponse, ServiceLogsResponse } from '@/types/slm'
+import { SERVICE_LOG_DEFAULT_LINES } from '@/constants/monitoring'
 
 export interface Service {
   name: string
@@ -127,7 +128,7 @@ export function useNodeServices(nodeId: MaybeRef<string>) {
   /**
    * Get logs for a service.
    */
-  async function getLogs(serviceName: string, lines = 100): Promise<string> {
+  async function getLogs(serviceName: string, lines = SERVICE_LOG_DEFAULT_LINES): Promise<string> {
     try {
       const response: ServiceLogsResponse = await api.getServiceLogs(
         resolvedNodeId.value,

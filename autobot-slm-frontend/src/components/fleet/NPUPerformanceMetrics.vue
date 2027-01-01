@@ -21,13 +21,14 @@ import type { NPUFleetMetrics, NPUWorkerMetrics } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
 import { useFigureText } from '@/composables/useFigureText'
 import NPUUsageBar from './NPUUsageBar.vue'
+import { NPU_POLL_INTERVAL_MS, temperatureLevel, usageLevel } from '@/constants/monitoring'
 
 const fleetStore = useFleetStore()
 
 const isLoading = ref(true)
 const expandedNodes = ref<Set<string>>(new Set())
 
-const REFRESH_INTERVAL_MS = 5000
+const LEVEL_TEXT_CLASS = { critical: 'text-autobot-error', warn: 'text-autobot-pill-warn-fg', ok: 'text-autobot-success' } as const
 
 // -- Computed --
 
@@ -45,18 +46,14 @@ const shown = useFigureText()
 
 function utilizationTextColor(pct: number | null | undefined): string {
   if (pct === null || pct === undefined) return 'text-autobot-text-tertiary'
-  if (pct >= 80) return 'text-autobot-error'
-  if (pct >= 60) return 'text-autobot-pill-warn-fg'
-  return 'text-autobot-success'
+  return LEVEL_TEXT_CLASS[usageLevel(pct)]
 }
 
 // #13138: a figure is optional AND nullable in the contract, so an absent one
 // may arrive as `undefined` as well as `null`.
 function temperatureColor(temp: number | null | undefined): string {
   if (temp === null || temp === undefined) return 'text-autobot-text-tertiary'
-  if (temp > 75) return 'text-autobot-error'
-  if (temp >= 60) return 'text-autobot-pill-warn-fg'
-  return 'text-autobot-success'
+  return LEVEL_TEXT_CLASS[temperatureLevel(temp)]
 }
 
 function memoryPercent(node: NPUWorkerMetrics): number | null {
@@ -97,7 +94,7 @@ async function loadMetrics(): Promise<void> {
 }
 
 // #19482: the shared dashboard policy (stop on unmount and after repeated failures, paused alert)
-const metricsPoller = useDashboardPoller(loadMetrics, REFRESH_INTERVAL_MS)
+const metricsPoller = useDashboardPoller(loadMetrics, NPU_POLL_INTERVAL_MS)
 
 // -- Lifecycle --
 

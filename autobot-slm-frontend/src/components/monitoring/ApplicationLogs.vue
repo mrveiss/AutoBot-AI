@@ -23,12 +23,10 @@ import { formatFleetDateTime } from '@/composables/useTimezone'
 import { useFleetStore } from '@/stores/fleet'
 import type { AppLogsResponse } from '@/types/api-responses'
 import { errorText } from '@/utils/errorText'
+import { APP_LOG_DEFAULT_WINDOW_HOURS, APP_LOG_MAX_WINDOW_HOURS, APP_LOG_PAGE_SIZE } from '@/constants/monitoring'
 
 const logger = createLogger('ApplicationLogs')
 const NS = 'monitoring.logViewer.appLogs'
-const PER_PAGE = 100
-/** How far back the server reads: a week. */
-const MAX_HOURS = 168
 const CONTROL = 'px-3 py-2 text-sm border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary disabled:opacity-50'
 
 /** The levels the server finds in a log line, with their word and colour. */
@@ -48,7 +46,7 @@ const nodeId = ref('')
 const services = ref<string[]>([])
 const service = ref('')
 const severity = ref('')
-const hours = ref('1')
+const hours = ref(String(APP_LOG_DEFAULT_WINDOW_HOURS))
 const query = ref('')
 const page = ref(1)
 const log = ref<AppLogsResponse | null>(null)
@@ -58,7 +56,7 @@ const { loading: logLoading, error: logError, load: loadLog, cancel: cancelLog }
 
 const loading = computed(() => servicesLoading.value || logLoading.value)
 const total = computed(() => log.value?.total ?? 0)
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PER_PAGE)))
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / APP_LOG_PAGE_SIZE)))
 const rows = computed<TableRow[]>(() => (log.value?.entries ?? []).map((entry) => ({ ...entry })))
 const columns = computed<BaseTableColumn[]>(() => [
   { key: 'timestamp', label: t(`${NS}.time`), formatter: (value) => formatFleetDateTime(value as string | null, '—') },
@@ -84,7 +82,7 @@ function readLog(): Promise<void> {
     hours: Number(hours.value),
     q: query.value || undefined,
     page: page.value,
-    per_page: PER_PAGE,
+    per_page: APP_LOG_PAGE_SIZE,
   }
   return loadLog(() => getAppLogs(asked), showLog, (err) => {
     logger.error('Failed to fetch application logs:', err)
@@ -124,7 +122,7 @@ function chooseNode(): void {
 }
 
 function applyFilters(): void {
-  hours.value = String(Math.min(MAX_HOURS, Math.max(1, Math.trunc(Number(hours.value)) || 1)))
+  hours.value = String(Math.min(APP_LOG_MAX_WINDOW_HOURS, Math.max(1, Math.trunc(Number(hours.value)) || 1)))
   page.value = 1
   if (service.value && services.value.length > 0) void readLog()
 }
@@ -157,7 +155,7 @@ onMounted(() => { void fleetStore.fetchNodes() })
           <option v-for="level in SEVERITIES" :key="level.value" :value="level.value">{{ t(`${NS}.${level.label}`) }}</option>
         </select>
       </BaseFormField>
-      <BaseInput v-model="hours" class="mb-4 w-32" type="number" min="1" :max="MAX_HOURS" :label="t(`${NS}.hours`)" @change="applyFilters" />
+      <BaseInput v-model="hours" class="mb-4 w-32" type="number" min="1" :max="APP_LOG_MAX_WINDOW_HOURS" :label="t(`${NS}.hours`)" @change="applyFilters" />
       <BaseInput v-model="query" class="mb-4 flex-1 min-w-[200px]" type="search" :label="t(`${NS}.searchLabel`)" :placeholder="t(`${NS}.search`)" @change="applyFilters" />
       <BaseButton class="mb-4" variant="secondary" :disabled="!nodeId" @click="refresh">{{ t(`${NS}.refresh`) }}</BaseButton>
     </div>

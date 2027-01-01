@@ -22,6 +22,7 @@ import { useSlmApi } from '@/composables/useSlmApi'
 import { useFleetStore } from '@/stores/fleet'
 import { getConfig, getSlmApiBase } from '@/config/ssot-config'
 import { formatCompactRelativeTime } from '@/utils/dateUtils'
+import { NODE_EVENTS_PAGE_SIZE, NODE_EVENTS_POLL_INTERVAL_MS } from '@/constants/monitoring'
 
 const logger = createLogger('NodeLifecyclePanel')
 
@@ -80,12 +81,12 @@ interface EventFilters {
 interface Props {
   nodeId: string
   nodeName?: string
-  autoRefreshInterval?: number // in milliseconds, default 5000
+  autoRefreshInterval?: number // in milliseconds
 }
 
 const props = withDefaults(defineProps<Props>(), {
   nodeName: 'Node',
-  autoRefreshInterval: 5000,
+  autoRefreshInterval: NODE_EVENTS_POLL_INTERVAL_MS,
 })
 
 // Emits
@@ -121,7 +122,7 @@ const severityFilter = ref<string>('all')
 const autoRefresh = ref(true)
 
 // Pagination
-const pageSize = 50
+const pageSize = NODE_EVENTS_PAGE_SIZE
 const currentOffset = ref(0)
 const hasMore = computed(() => events.value.length < totalEvents.value)
 

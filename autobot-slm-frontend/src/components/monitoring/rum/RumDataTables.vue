@@ -28,7 +28,7 @@
       </p>
       <BaseTable
         :columns="eventColumns" :rows="eventRows" row-key="key" :aria-label="t(`${NS}.events.title`)"
-        :empty-title="t(`${NS}.events.empty`)" :page-size="EVENTS_PAGE_SIZE"
+        :empty-title="t(`${NS}.events.empty`)" :page-size="RUM_EVENTS_PAGE_SIZE"
         :pagination-labels="{ previous: t(`${NS}.page.previous`), next: t(`${NS}.page.next`) }"
         :pagination-label="t(`${NS}.page.label`)"
         :pagination-summary="(page: number, count: number) => t(`${NS}.page.summary`, { page, count })"
@@ -44,9 +44,9 @@ import { useI18n } from 'vue-i18n'
 import { BaseCard, BaseTable, type BaseTableColumn } from '@autobot/ui'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import type { RumExport } from '@/composables/useRumApi'
+import { RUM_EVENTS_PAGE_SIZE } from '@/constants/monitoring'
 
 const NS = 'monitoring.rum'
-const EVENTS_PAGE_SIZE = 25
 const props = defineProps<{ data: RumExport }>()
 const { t } = useI18n()
 

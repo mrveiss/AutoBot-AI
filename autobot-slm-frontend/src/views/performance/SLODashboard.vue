@@ -15,6 +15,7 @@ import { useI18n } from 'vue-i18n'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import type { SLODefinition } from '@/composables/usePerformanceMonitoring'
 import { BaseAlert, BaseModal, ownValue } from '@autobot/ui'
+import { SLO_DEFAULT_WINDOW_DAYS, sloTargetLevel } from '@/constants/monitoring'
 
 const {
   slos,
@@ -33,17 +34,22 @@ const showDeleteConfirm = ref(false)
 const deleteTarget = ref<SLODefinition | null>(null)
 
 // Form state
-const form = ref({
-  name: '',
-  description: '',
-  target_percent: 99.9,
-  metric_type: 'latency',
-  threshold_value: 500,
-  threshold_unit: 'ms',
-  window_days: 30,
-  node_id: '',
-  enabled: true,
-})
+/** The values a new SLO form opens with. */
+function defaultForm() {
+  return {
+    name: '',
+    description: '',
+    target_percent: 99.9,
+    metric_type: 'latency',
+    threshold_value: 500,
+    threshold_unit: 'ms',
+    window_days: SLO_DEFAULT_WINDOW_DAYS,
+    node_id: '',
+    enabled: true,
+  }
+}
+
+const form = ref(defaultForm())
 
 const metricTypeOptions = [
   { label: 'Latency', value: 'latency' },
@@ -86,41 +92,30 @@ function sloStatusBadge(
   if (compliance === null) {
     return { label: t('performanceView.noData'), cls: 'bg-autobot-bg-tertiary text-autobot-text-secondary' }
   }
-  if (compliance >= target) {
+  const level = sloTargetLevel(compliance, target)
+  if (level === 'ok') {
     return { label: 'Met', cls: 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg' }
   }
-  if (compliance >= target - 1) {
+  if (level === 'warn') {
     return { label: 'At Risk', cls: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg' }
   }
   return { label: 'Breached', cls: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg' }
 }
 
+const TARGET_BAR_CLASS = { critical: 'bg-autobot-dot-bad', warn: 'bg-autobot-dot-warn', ok: 'bg-autobot-dot-ok' } as const
+
 /**
  * Get compliance bar color class.
  */
 function complianceBarColor(slo: SLODefinition): string {
-  const compliance = slo.current_compliance ?? 0
-  const target = slo.target_percent
-  if (compliance >= target) return 'bg-autobot-dot-ok'
-  if (compliance >= target - 1) return 'bg-autobot-dot-warn'
-  return 'bg-autobot-dot-bad'
+  return TARGET_BAR_CLASS[sloTargetLevel(slo.current_compliance ?? 0, slo.target_percent)]
 }
 
 /**
  * Reset form to defaults.
  */
 function resetForm(): void {
-  form.value = {
-    name: '',
-    description: '',
-    target_percent: 99.9,
-    metric_type: 'latency',
-    threshold_value: 500,
-    threshold_unit: 'ms',
-    window_days: 30,
-    node_id: '',
-    enabled: true,
-  }
+  form.value = defaultForm()
 }
 
 /**

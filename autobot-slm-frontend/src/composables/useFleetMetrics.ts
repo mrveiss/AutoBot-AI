@@ -15,6 +15,7 @@
  * Issue #729 - Integrated monitoring into SLM.
  */
 
+import i18n from '@/i18n'
 import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, onMounted } from 'vue'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
@@ -163,7 +164,7 @@ export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
       error.value = null
       isConnected.value = true
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch dashboard'
+      const message = err instanceof Error ? err.message : i18n.global.t('monitoring.fetchErrors.dashboard')
       logger.error('Failed to fetch dashboard:', err)
       error.value = message
       isConnected.value = false
@@ -283,7 +284,7 @@ export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
       error.value = null
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch fleet metrics'
+      const message = err instanceof Error ? err.message : i18n.global.t('monitoring.fetchErrors.fleetMetrics')
       logger.error('Failed to fetch fleet metrics:', err)
       error.value = message
       return false
@@ -299,7 +300,7 @@ export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
       nodeMetrics.value.set(nodeId, data)
       error.value = null
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch node metrics'
+      const message = err instanceof Error ? err.message : i18n.global.t('monitoring.fetchErrors.nodeMetrics')
       logger.error(`Failed to fetch node metrics for ${nodeId}:`, err)
       error.value = message
     }
@@ -314,7 +315,7 @@ export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
       error.value = null
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch performance overview'
+      const message = err instanceof Error ? err.message : i18n.global.t('monitoring.fetchErrors.performanceOverview')
       logger.error('Failed to fetch performance overview:', err)
       error.value = message
       return false
@@ -330,7 +331,7 @@ export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
       error.value = null
       return true
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch NPU fleet metrics'
+      const message = err instanceof Error ? err.message : i18n.global.t('monitoring.fetchErrors.npuFleetMetrics')
       logger.error('Failed to fetch NPU fleet metrics:', err)
       error.value = message
       return false
@@ -352,7 +353,7 @@ export function useFleetMetrics(options: UsePrometheusMetricsOptions = {}) {
         throw new HttpError(response.status, response.statusText)
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to fetch Prometheus export'
+      const message = err instanceof Error ? err.message : i18n.global.t('monitoring.fetchErrors.prometheus')
       logger.error('Failed to fetch Prometheus export:', err)
       error.value = message
     }

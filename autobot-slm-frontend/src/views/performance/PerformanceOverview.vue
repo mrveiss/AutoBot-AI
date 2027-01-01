@@ -17,6 +17,7 @@ import { useI18n } from 'vue-i18n'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import { injectPerformanceMonitoring } from '@/composables/monitoringPollContext'
 import { formatFleetDateTime } from '@/composables/useTimezone'
+import { complianceLevel, errorRateLevel, latencyLevel } from '@/constants/monitoring'
 
 // #19851: PerformanceView owns the poll and shows the paused notice; this view only
 // polls (and shows its own notice) when rendered without that layout.
@@ -53,14 +54,15 @@ function latencyText(ms: number | null): string {
   return ms === null ? t('performanceView.noData') : formatDuration(ms, { style: 'msSeconds2dp' })
 }
 
+const LEVEL_TEXT_CLASS = { critical: 'text-autobot-error', warn: 'text-autobot-warning', ok: 'text-autobot-success' } as const
+const LEVEL_DOT_CLASS = { critical: 'bg-autobot-dot-bad', warn: 'bg-autobot-dot-warn', ok: 'bg-autobot-dot-ok' } as const
+
 /**
  * Determine color class for latency values.
  */
 function latencyColor(ms: number | null): string {
   if (ms === null) return 'text-autobot-text-secondary'
-  if (ms < 200) return 'text-autobot-success'
-  if (ms < 1000) return 'text-autobot-warning'
-  return 'text-autobot-error'
+  return LEVEL_TEXT_CLASS[latencyLevel(ms)]
 }
 
 /**
@@ -68,9 +70,7 @@ function latencyColor(ms: number | null): string {
  */
 function errorRateColor(pct: number | null): string {
   if (pct === null) return 'text-autobot-text-secondary'
-  if (pct < 1) return 'text-autobot-success'
-  if (pct < 5) return 'text-autobot-warning'
-  return 'text-autobot-error'
+  return LEVEL_TEXT_CLASS[errorRateLevel(pct)]
 }
 
 /**
@@ -78,9 +78,7 @@ function errorRateColor(pct: number | null): string {
  */
 function sloBarColor(): string {
   const pct = sloCompliance.value ?? 0
-  if (pct >= 99) return 'bg-autobot-dot-ok'
-  if (pct >= 95) return 'bg-autobot-dot-warn'
-  return 'bg-autobot-dot-bad'
+  return LEVEL_DOT_CLASS[complianceLevel(pct)]
 }
 
 /**

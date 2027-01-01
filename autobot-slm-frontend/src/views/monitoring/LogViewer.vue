@@ -9,7 +9,7 @@
  * Displays logs from all services with real-time updates and filtering.
  */
 
-import { LOG_POLL_INTERVAL_MS } from '@/constants/monitoring'
+import { LOG_POLL_INTERVAL_MS, FLEET_LOG_PAGE_SIZE } from '@/constants/monitoring'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, createLogger, createDateFormatter, ownValue } from '@autobot/ui'
@@ -115,7 +115,7 @@ const logLoadError = ref<string | null>(null)
 async function fetchLogs(): Promise<boolean> {
   isLoading.value = true
   try {
-    const data = await getMonitoringLogs({ per_page: 200 })
+    const data = await getMonitoringLogs({ per_page: FLEET_LOG_PAGE_SIZE })
     logs.value = (data.logs ?? []).map(entry => ({
       timestamp: entry.timestamp,
       level: ownValue(severityToLevel, entry.severity, 'info'),

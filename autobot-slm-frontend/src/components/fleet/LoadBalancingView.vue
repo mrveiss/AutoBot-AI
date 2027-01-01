@@ -27,6 +27,7 @@ import type {
   NPUFleetMetrics,
   NPUWorkerMetrics,
 } from '@/types/slm'
+import { LOAD_BALANCING_POLL_INTERVAL_MS, NPU_SPREAD_HIGH_PERCENT, NPU_SPREAD_MODERATE_PERCENT, QUEUE_SHARE_CRITICAL_PERCENT, QUEUE_SHARE_WARN_PERCENT } from '@/constants/monitoring'
 
 const logger = createLogger('LoadBalancingView')
 
@@ -42,7 +43,6 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref<string | null>(null)
 const autoRebalance = ref(false)
-const REFRESH_INTERVAL_MS = 10_000
 
 const selectedStrategy = ref<NPULoadBalancingConfig['strategy']>('round-robin')
 
@@ -120,8 +120,8 @@ function getWorkerConfig(nodeId: string) {
 function queueBarColor(queueDepth: number): string {
   if (maxQueueDepth.value === 0) return 'bg-autobot-dot-ok'
   const ratio = queueDepth / maxQueueDepth.value
-  if (ratio > 0.7) return 'bg-autobot-dot-bad'
-  if (ratio >= 0.3) return 'bg-autobot-dot-warn'
+  if (ratio > QUEUE_SHARE_CRITICAL_PERCENT / 100) return 'bg-autobot-dot-bad'
+  if (ratio >= QUEUE_SHARE_WARN_PERCENT / 100) return 'bg-autobot-dot-warn'
   return 'bg-autobot-dot-ok'
 }
 
@@ -226,7 +226,7 @@ async function rebalanceNow(): Promise<void> {
  */
 const autoRebalanceRecommendation = computed(() => {
   if (!autoRebalance.value) return null
-  if (workerMetrics.value.length < 2) return 'Need at least 2 workers for rebalancing.'
+  if (workerMetrics.value.length < 2) return t('fleet.loadBalancingView.needTwoWorkers')
 
   const utils = workerMetrics.value.map(w => w.utilization).filter((u): u is number => typeof u === 'number')
   if (utils.length < 2) return t('fleet.loadBalancingView.utilizationNotReported')
@@ -235,10 +235,10 @@ const autoRebalanceRecommendation = computed(() => {
   const minUtil = Math.min(...utils)
   const spread = maxUtil - minUtil
 
-  if (spread > 40) {
+  if (spread > NPU_SPREAD_HIGH_PERCENT) {
     return t('fleet.loadBalancingView.highUtilizationSpread', { spread: spread.toFixed(0) })
   }
-  if (spread > 20) {
+  if (spread > NPU_SPREAD_MODERATE_PERCENT) {
     return t('fleet.loadBalancingView.moderateUtilizationSpread', { spread: spread.toFixed(0) })
   }
   return t('fleet.loadBalancingView.loadWellDistributed')
@@ -249,7 +249,7 @@ const autoRebalanceRecommendation = computed(() => {
 // ============================================================
 
 // #19482: the shared dashboard policy (stop on unmount and after repeated failures, paused alert)
-const refreshPoller = useDashboardPoller(throwIfFailed(refreshData, error), REFRESH_INTERVAL_MS)
+const refreshPoller = useDashboardPoller(throwIfFailed(refreshData, error), LOAD_BALANCING_POLL_INTERVAL_MS)
 
 onMounted(() => refreshPoller.start(''))
 </script>

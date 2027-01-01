@@ -18,6 +18,7 @@ import { useFleetStore } from '@/stores/fleet'
 import { slmApiClient } from '@/utils/ApiClient'
 import { REMOTE_EXEC_TIMEOUT_MS } from '@/constants/api-timeouts'
 import type { components } from '@/types/generated/api'
+import { SERVICE_LOG_DEFAULT_LINES } from '@/constants/monitoring'
 
 /**
  * Both command endpoints run over SSH, so they take the long remote-exec budget, not the client's 30s default
@@ -40,7 +41,7 @@ export function useFleetTools() {
   const selectedService = ref<string>('')
   const redisCommand = ref<string>('PING')
   const shellCommand = ref<string>('uptime')
-  const logLines = ref<number>(100)
+  const logLines = ref<number>(SERVICE_LOG_DEFAULT_LINES)
 
   // Available nodes, and the one selected
   const nodes = computed(() => fleetStore.nodeList)
