@@ -18,7 +18,7 @@ from autobot_shared.eventually import eventually
 from services.knowledge import doc_index_orphans
 from services.knowledge import sync_queue_in_work as in_work
 from services.knowledge.doc_indexer import DocIndexerService
-from services.knowledge.sync_queue import DocumentSyncQueue, SyncQueueEntry, SyncReason, SyncStatus
+from services.knowledge.sync_queue import MAX_ATTEMPTS, DocumentSyncQueue, SyncQueueEntry, SyncReason, SyncStatus
 from services.knowledge.sync_queue_entry import sync_entry_key
 
 
@@ -281,3 +281,57 @@ async def test_work_whose_claim_could_not_be_confirmed_goes_back_to_the_queue(qu
     upsert.assert_not_called()
     (waiting,) = await queue.list_entries(SyncStatus.PENDING)
     assert (waiting.id, waiting.attempts) == (entry.id, entry.attempts)
+
+
+async def test_work_that_something_in_it_cancelled_counts_as_a_failed_attempt(queue) -> None:
+    """Handed back without a count, the document would come back without end."""
+
+    async def _cancelled(_: SyncQueueEntry) -> None:
+        raise asyncio.CancelledError
+
+    entry = await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+    for _ in range(MAX_ATTEMPTS):
+        await queue.process_one(_cancelled)
+
+    (parked,) = await queue.list_entries(SyncStatus.FAILED)
+    assert (parked.id, parked.attempts) == (entry.id, MAX_ATTEMPTS)
+    assert await queue.list_entries(SyncStatus.PENDING) == []
+
+
+@pytest.mark.parametrize(
+    "ended, waiting", [("in-work", [1]), ("done", [1]), ("failed", []), ("failed-later", [])], ids=str
+)
+async def test_the_run_after_a_late_write_goes_on_with_the_count(queue, monkeypatch, ended, waiting) -> None:
+    """A document that loses its worker each time is parked in the end, and a late write does not bring it back."""
+    await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+    first = await queue.claim_next_pending()
+    monkeypatch.setattr(in_work, "LEASE_S", -1)  # its time has passed
+    await in_work.extend(await queue._redis(), first)
+    assert await queue.return_abandoned() == 1
+    second = await queue.claim_next_pending()
+    if ended.startswith("failed"):
+        monkeypatch.setattr("services.knowledge.sync_queue.MAX_ATTEMPTS", 1)
+
+    if ended == "failed":
+        await queue.mark_failed(second.id, "broken", second.claim)
+    if ended == "done":
+        await queue.mark_done(second.id, claim=second.claim)
+    await queue._index_again(first)
+    if ended == "failed-later":
+        await queue.mark_failed(second.id, "broken", second.claim)
+    if ended == "in-work":
+        await queue.mark_done(second.id, claim=second.claim)
+
+    assert [entry.attempts for entry in await queue.list_entries(SyncStatus.PENDING)] == waiting
+
+
+async def test_contrast_an_edit_beside_a_late_write_starts_a_new_count(queue) -> None:
+    await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+    entry = await queue.claim_next_pending()
+    await queue.enqueue_sync("a.md", SyncReason.CONTENT_CHANGED)
+    await queue._index_again(entry)
+    for _ in range(MAX_ATTEMPTS):
+        await queue.mark_failed(entry.id, "broken")
+
+    (again,) = await queue.list_entries(SyncStatus.PENDING)
+    assert (again.id != entry.id, again.attempts) == (True, 0)

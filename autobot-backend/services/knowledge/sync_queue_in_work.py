@@ -68,7 +68,7 @@ class ClaimLost(Exception):
 
 
 class WorkStopped(Exception):
-    """The work was stopped because its claim could not be confirmed in time, and nobody has taken the entry."""
+    """A write was refused because the claim was not confirmed in time, and nobody has taken the entry."""
 
 
 def lease_end() -> float:
@@ -85,7 +85,7 @@ class _HeldEntry:
     def __init__(self, redis: Any, entry: SyncQueueEntry) -> None:
         self._redis, self._entry = redis, entry
         self.until = datetime.fromisoformat(entry.updated_at).timestamp() + LEASE_S  # as `_hold` stored it, or less
-        self.stopped = self.overran = False
+        self.stopped = self.overran = self.refused = self.lost = False
         self._write, self._asking = threading.Lock(), asyncio.Lock()
 
     async def confirm(self) -> bool:
@@ -95,10 +95,13 @@ class _HeldEntry:
             held = await extend(self._redis, self._entry)
             if held:
                 self.until = until
+            self.lost = not held
             return held
 
     async def may_be_lost(self) -> bool:
         """Whether another worker has the entry. When Redis does not say, only a write past its time speaks for it."""
+        if self.lost:
+            return True
         try:
             return not await self.confirm()
         except Exception as exc:  # noqa: BLE001 - the end of its time returns the entry
@@ -109,6 +112,7 @@ class _HeldEntry:
     def writing(self) -> Iterator[None]:
         with self._write:
             if self.stopped or time.time() >= self.until:
+                self.refused = True
                 raise asyncio.CancelledError("the claim on the sync entry is lost")
             try:
                 yield
@@ -234,7 +238,8 @@ async def run_while_held(redis: Any, entry: SyncQueueEntry, work: Callable[[], A
     """Run *work* under the entry's claim, moving its time on meanwhile.
 
     Raises :class:`ClaimLost`, with *work* cancelled and its writes ended, once the entry is no longer held under
-    the claim (#24247), and :class:`WorkStopped` when it is held, and *work* stopped because it could not know that.
+    the claim (#24247), and :class:`WorkStopped` when it is held, and a write was refused because that was not known.
+    Work that something in itself cancelled has failed like any other, or its document would come back without end.
     """
     hold, lost = _HeldEntry(redis, entry), ClaimLost(entry.id)
     token = _HELD.set(hold)
@@ -245,10 +250,13 @@ async def run_while_held(redis: Any, entry: SyncQueueEntry, work: Callable[[], A
     keeping = asyncio.create_task(_keep(hold, entry.id))
     try:
         await asyncio.wait({working, keeping}, return_when=asyncio.FIRST_COMPLETED)
-        if not working.done() or ((working.cancelled() or hold.overran) and await hold.may_be_lost()):
+        in_doubt = not working.done() or working.cancelled() or hold.refused or hold.overran
+        if in_doubt and (not working.done() or await hold.may_be_lost()):
             raise lost
-        if working.cancelled():
+        if hold.refused:
             raise WorkStopped(entry.id)
+        if working.cancelled():
+            raise RuntimeError("the work was cancelled by something in it")
         working.result()
     finally:
         working.cancel()

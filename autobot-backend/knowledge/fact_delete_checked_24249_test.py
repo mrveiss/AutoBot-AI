@@ -6,18 +6,22 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
+import fakeredis.aioredis
 import pytest
 
 import knowledge.fact_delete as delete_mod
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX
 from background_vectorization import PENDING_SET_KEY
+from knowledge import category_quarantine as cq
 from knowledge.fact_delete import FactDeleteMixin
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.facts import FactsMixin
+from knowledge.ownership import KnowledgeOwnership
 from models.knowledge_fact import KnowledgeFact
 from testkit.fake_async_session import FakeAsyncSession
 
@@ -33,7 +37,8 @@ class _KB(FactDeleteMixin):
     _track_session_fact_relationship = FactsMixin._track_session_fact_relationship
 
     def __init__(self) -> None:
-        self.vectors, self.redis_client = ["f1"], fakeredis.FakeRedis()
+        self.server = fakeredis.FakeServer()
+        self.vectors, self.redis_client = ["f1"], fakeredis.FakeRedis(server=self.server)
         self.redis_client.hset("fact:f1", mapping={"content": "old", "metadata": "{}", "timestamp": "t1"})
         self.redis_client.set("content_hash:%s" % fact_dedup_key("old"), "f1")
         self.ensure_initialized = self._schedule_bm25_refresh = MagicMock()
@@ -154,9 +159,9 @@ _TAKEN_AWAY = [
 ]
 
 
-@pytest.mark.parametrize("before_the_drop", [True, False], ids=["before", "after"])
+@pytest.mark.parametrize("before_the_drop", [True, False], ids=["before", "contrast-after"])
 async def test_a_fact_stored_again_during_the_clean_up_ends_with_all_its_projections(stored, before_the_drop) -> None:
-    """#24249: the write comes once the old hash is taken, before or after its mappings are dropped."""
+    """#24249: the write comes once the old hash is taken. After the drop it loses nothing, which was so before."""
     kb = _KB()
     kb.redis_client.hset("fact:f1", "metadata", '{"unique_key": "k"}')
     drop = kb._cleanup_fact_mappings
@@ -174,6 +179,29 @@ async def test_a_fact_stored_again_during_the_clean_up_ends_with_all_its_project
     assert [kb.redis_client.exists(key) for key in _TAKEN_AWAY] == [1, 1, 1]
     assert kb.redis_client.sismember(PENDING_SET_KEY, "f1"), "the vector may have gone with the old one"
     assert kb.redis_client.hget("fact:f1", "content") == b"old"
+
+
+async def test_a_fact_stored_again_during_the_clean_up_keeps_its_owner_and_its_category(stored, monkeypatch) -> None:
+    """#24249: both are named by the old fact and by the new one, so the clean-up takes away what the write just set."""
+    kb, owned = _KB(), {"owner_id": "u1", "organization_id": "o1"}
+    kb.ownership_manager = KnowledgeOwnership(kb.redis_client)
+    redis = fakeredis.aioredis.FakeRedis(server=kb.server)
+    kb.redis = lambda: redis
+    monkeypatch.setattr(delete_mod, "unindex_deleted_fact", cq.unindex_deleted_fact)
+    kb.redis_client.hset("fact:f1", "metadata", json.dumps(owned))
+    assert await cq.assign_to_category(redis, "f1", "c1")
+    drop = kb._cleanup_fact_mappings
+
+    async def _overtaken(*args) -> None:
+        await _written_again(kb, stored, **owned)
+        assert await cq.assign_to_category(redis, "f1", "c1")
+        await drop(*args)
+
+    kb._cleanup_fact_mappings = _overtaken
+
+    assert (await kb.delete_fact_if_unchanged("f1", _CHECKED))["status"] == "success"
+    held_by = ["user:kb:facts:u1", "org:kb:facts:o1", cq.FACTS_KEY.format("c1")]
+    assert [kb.redis_client.sismember(key, "f1") for key in held_by] == [1, 1, 1]
 
 
 async def test_a_failed_look_for_a_newer_row_does_not_undo_the_delete(stored, monkeypatch) -> None:

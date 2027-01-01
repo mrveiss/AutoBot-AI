@@ -27,17 +27,22 @@ _Ask = Callable[[Any], Awaitable[Mapping[str, Any]]]
 _Following = Callable[[Mapping[str, Any], Any], Any]
 
 _GAPS: ContextVar[List[str] | None] = ContextVar("connector_listing_gaps", default=None)
+_PASSED_OVER: ContextVar[List[str] | None] = ContextVar("connector_listing_passed_over", default=None)
 
 
 @contextmanager
-def noting_listing_gaps() -> Iterator[List[str]]:
-    """Inside the block, every listing that is cut short adds one line to the list the block receives."""
+def noting_listing_gaps(passed_over: List[str] | None = None) -> Iterator[List[str]]:
+    """Inside the block, every listing that is cut short adds one line to the list the block receives.
+
+    What :func:`listing_passes_over` names goes to *passed_over*, which is no gap.
+    """
     gaps: List[str] = []
-    token = _GAPS.set(gaps)
+    gap_token, over_token = _GAPS.set(gaps), _PASSED_OVER.set(passed_over)
     try:
         yield gaps
     finally:
-        _GAPS.reset(token)
+        _PASSED_OVER.reset(over_token)
+        _GAPS.reset(gap_token)
 
 
 def listing_cut_short(logger: logging.Logger, what: str) -> None:
@@ -47,6 +52,18 @@ def listing_cut_short(logger: logging.Logger, what: str) -> None:
     gaps = _GAPS.get()
     if gaps is not None:
         gaps.append(message)
+
+
+def listing_passes_over(logger: logging.Logger, what: str) -> None:
+    """Name a part of a listing that may be closed to this connector on purpose: a warning of the run, no gap (#24391).
+
+    A connector may list again for each source it reads, so outside the run's own listing it is a debug line only.
+    """
+    message = "listing passes over %s" % what
+    passed_over = _PASSED_OVER.get()
+    logger.log(logging.DEBUG if passed_over is None else logging.WARNING, "Connector %s", message)
+    if passed_over is not None:
+        passed_over.append(message)
 
 
 def page_fault(result: Mapping[str, Any], holds: str = "") -> str:

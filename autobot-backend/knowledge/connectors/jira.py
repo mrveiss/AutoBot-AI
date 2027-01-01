@@ -228,18 +228,17 @@ class JiraConnector(AtlassianConnector):
 
     async def _comments(self, issue_key: str, answered: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
         """Every comment; None when they cannot all be read. *answered* came with the issue and may hold a part."""
-        listed = answered.get("comments") or []
-        if len(listed) >= int(answered.get("total") or 0):
+        listed, known = answered.get("comments") or [], int(answered.get("total") or 0)
+        if len(listed) >= known:
             return listed
 
         async def _ask(start: Any) -> Dict[str, Any]:
             path = "/rest/api/3/issue/%s/comment?startAt=%d&maxResults=%d"
-            return await self._get(path % (issue_key, start or 0, _COMMENTS_PER_PAGE))
+            return await self.fetch_with_retry(lambda: self._get(path % (issue_key, start or 0, _COMMENTS_PER_PAGE)))
 
         def _next_start(body: Any, start: Any) -> Any:
             read = (start or 0) + len(body["comments"])
-            total = body.get("total")
-            if total is not None and read >= int(total):
+            if read >= int(body.get("total") or known):  # a page without a total: the issue's own count
                 return None
             return read if body["comments"] else ""
 

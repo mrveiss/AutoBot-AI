@@ -338,7 +338,7 @@ class AbstractConnector(SyncMarks, ABC):
                 )
                 result.resumed_from_checkpoint = True
 
-            with noting_listing_gaps() as gaps:
+            with noting_listing_gaps(result.warnings) as gaps:
                 changes = await self.detect_changes(since=since)
             result.errors.extend(gaps)
             result.sources_total = len(changes)

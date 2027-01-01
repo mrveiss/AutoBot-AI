@@ -46,7 +46,7 @@ belongs to that category.  The lookup is case-insensitive.
 
 | Outcome | Run status | `last_sync_at` |
 |---|---|---|
-| Every listed source was stored (also with warnings, or with sources left out on purpose) | `success` | moves |
+| Every listed source was stored (also with warnings, or with sources or closed folders left out on purpose) | `success` | moves |
 | A source could not be read or stored, or its work was cancelled | `partial` | stays |
 | A listing was not read to its end (a refused or failed page, folder or query, or an answer that is not whole) | `partial` | stays |
 | The run itself could not go on | `failed` | stays |
@@ -59,8 +59,15 @@ belongs to that category.  The lookup is case-insensitive.
   a part cannot be read (Notion blocks, Slack replies, Jira comments), is not stored: the source counts as
   failed, and the text that is stored stays.
 - `errors` names what was not read or not stored. `warnings` names sources that were stored although
-  their metadata did not match the connector's declared schema; such a source gets its checkpoint, and
-  a run with warnings only is a `success` (#24294).
+  their metadata did not match the connector's declared schema; such a source gets its checkpoint (#24294).
+  It also names the folders a listing passed over (next point). A run with warnings only is a `success`.
+- The **file server** connector names each subfolder that its account may not read as a warning (#24391). Such
+  a folder is often closed on purpose, and an error would keep the run `partial` for good. Files stored from it
+  earlier stay. Two things follow. A file in it that changed meanwhile is not read, and once the folder is open
+  again, an incremental run reads only the files that changed since the last sync: run a full refresh then.
+  A folder that is skipped or excluded in the settings is not named.
+- Any other error at a folder or a file, such as a share that does not answer, and a base folder that cannot be
+  listed, are a listing that was not read to its end.
 - A listing that is **refused for good** (no right to a folder, project or channel any more) keeps
   `last_sync_at` where it is. The error names what was refused: take it out of the connector's settings,
   or give the right back. Meanwhile what did not change is not read again: a source's mark gets another
@@ -71,8 +78,7 @@ belongs to that category.  The lookup is case-insensitive.
   or for the files of an empty repository, as far as the project's own record says so. A GitLab
   repository that is switched off is not asked for files or merge requests. When the record itself cannot
   be read, everything is asked for, and the run is `partial`: nothing says what the project has.
-- A folder that the file server connector cannot find, and a process of an external connector that ends with
-  an error code, make the run `partial` too.
+- A process of an external connector that ends with an error code makes the run `partial` too.
 - Jira Cloud is listed through `/rest/api/3/search/jql`, which refuses a query without a search
   restriction. Without project keys a full run therefore asks for `updated >= "1970-01-01"`. A `jql`
   override must carry a restriction of its own.

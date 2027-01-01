@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fakeredis.aioredis import FakeRedis
 
+from knowledge.connectors.base import RetryableError
 from knowledge.connectors.confluence import ConfluenceConnector
 from knowledge.connectors.file_server import FileServerConnector
 from knowledge.connectors.gdrive import GoogleDriveConnector
@@ -130,8 +131,6 @@ _RECORDS = {
     "jira": ("jira", "_get", "jira:c1:issue:P-1"),
     "confluence": ("confluence", "_get", "confluence:c1:page:1"),
     "notion": ("notion", "_notion_request", "p1"),
-    "gdrive": ("gdrive", "_drive_request", "gdrive:c1:file:f1"),
-    "onedrive": ("onedrive", "_graph_request", "onedrive:c1:file:f1"),
     "gitlab-issue": ("gitlab", "_gl_get", f"gitlab:{_ONE}:issue:1"),
     "gitlab-mr": ("gitlab", "_gl_get", f"gitlab:{_ONE}:mr:1"),
     "gitea-issue": ("gitea", "_gitea_get", "gitea:c1:repo:o:r:issue:1"),
@@ -147,11 +146,32 @@ async def test_a_record_without_its_fields_gives_no_text_to_store(name, request_
     assert await redis.keys("*") == [], "the source would count as read"
 
 
+_GDOC = {"mimeType": "application/vnd.google-apps.document", "modifiedTime": "v1"}
+_DRIVE_RECORDS = {
+    "a-google-doc-without-its-name": ("gdrive", "_drive_request", "gdrive:c1:file:f1", _GDOC),
+    "contrast-gdrive-empty": ("gdrive", "_drive_request", "gdrive:c1:file:f1", {}),
+    "contrast-onedrive-empty": ("onedrive", "_graph_request", "onedrive:c1:file:f1", {}),
+}
+
+
+@pytest.mark.parametrize("name, request_name, source_id, record", _DRIVE_RECORDS.values(), ids=_DRIVE_RECORDS)
+async def test_a_file_without_its_details_gives_no_text_to_store(name, request_name, source_id, record, redis) -> None:
+    """The contrast cases gave none before #24245 either: a file without a name had no type that is read."""
+    connector = _ASKS[name][0]()
+    answers = [{"status_code": 200, "body": record}, {"status_code": 200, "content": b"the text of the file"}]
+    setattr(connector, request_name, AsyncMock(side_effect=answers))
+
+    assert await connector.fetch_content(source_id) is None
+    assert await redis.keys("*") == [], "the source would count as read"
+
+
 def _comment(text: str) -> dict:
     return {"author": {"displayName": "A"}, "body": text}
 
 
-@pytest.mark.parametrize("last_total, read", [(3, True), (4, False)], ids=["all", "one-missing"])
+@pytest.mark.parametrize(
+    "last_total, read", [(3, True), (None, True), (4, False)], ids=["all", "no-total", "one-missing"]
+)
 async def test_the_comments_a_jira_issue_holds_only_in_part_are_read_to_the_end(last_total, read) -> None:
     part = {"comments": [_comment("one")], "total": 3}
     issue = {"fields": {"updated": "v1", "comment": part}}
@@ -165,6 +185,28 @@ async def test_the_comments_a_jira_issue_holds_only_in_part_are_read_to_the_end(
     if read:
         assert content.metadata["comment_count"] == 3 and "three" in content.content
     assert "startAt=2&" in connector._get.await_args_list[2].args[0]
+
+
+async def test_a_page_of_jira_comments_is_asked_for_again_when_the_server_is_busy() -> None:
+    """Else one rate limit in a long issue makes the whole source fail."""
+    issue = {"fields": {"updated": "v1", "comment": {"comments": [], "total": 1}}}
+    page = {"comments": [_comment("one")], "total": 1}
+    connector = JiraConnector(_config())
+    connector.backoff_time = lambda _attempt: 0
+    answers = [{"status_code": 200, "body": issue}, RetryableError("busy"), {"status_code": 200, "body": page}]
+    connector._get = AsyncMock(side_effect=answers)
+
+    content = await connector.fetch_content("jira:c1:issue:P-1")
+
+    assert content.metadata["comment_count"] == 1
+
+
+async def test_contrast_jira_comments_without_a_total_are_taken_as_they_are() -> None:
+    """Nothing in such an answer says that there is more, so no page is asked for."""
+    issue = {"fields": {"updated": "v1", "comment": {"comments": [_comment("one")]}}}
+    connector = _answers(JiraConnector(_config()), "_get", issue)
+
+    assert (await connector.fetch_content("jira:c1:issue:P-1")).metadata["comment_count"] == 1
 
 
 _RECORD_CASES = {
