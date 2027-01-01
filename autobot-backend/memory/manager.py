@@ -23,6 +23,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.runtime_data_paths import runtime_data_dir
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.singleton_factory import lazy_singleton
 
 from .agent_diary import AgentDiaryService
@@ -263,9 +264,9 @@ class MemoryManager:
         self._cache = cache_manager or (LRUCacheManager(max_size=cache_size) if enable_cache else None)
         self._monitor = monitor or (MemoryMonitor() if enable_monitoring else None)
 
-        # Database initialization flag and lock (thread-safe lazy initialization)
+        # Database initialization flag; concurrent first uses share one setup
         self._initialized = False
-        self._init_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[None, None] = SingleFlight()
 
         # Session-scoped short-term memory (Redis-backed, eagerly created)
         self._working_memory: WorkingMemoryService = WorkingMemoryService()
@@ -280,17 +281,9 @@ class MemoryManager:
         logger.info("Memory Manager created at %s", self.db_path)
 
     async def _ensure_initialized(self):
-        """
-        Ensure database is initialized (thread-safe lazy initialization).
-
-        Uses double-check locking to prevent race conditions when multiple
-        concurrent calls attempt to initialize the database simultaneously.
-        """
+        """Initialize the database on first use; concurrent callers share the one setup (#22597)."""
         if not self._initialized:
-            async with self._init_lock:
-                if not self._initialized:
-                    await self._init_database()
-                    self._initialized = True
+            await self._init_flight.run(None, self._init_database)
 
     async def _init_database(self):
         """Initialize database schema."""
@@ -298,6 +291,7 @@ class MemoryManager:
             self._task_storage.initialize(),
             self._general_storage.initialize(),
         )
+        self._initialized = True
 
     # ========================================================================
     # TASK-SPECIFIC API (from enhanced_memory_manager.py)
