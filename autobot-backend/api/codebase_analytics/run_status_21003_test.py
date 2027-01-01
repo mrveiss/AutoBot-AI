@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from api.codebase_analytics import run_status, subprocess_runner
+from api.codebase_analytics import progress_tracker, run_status, subprocess_runner
 from api.codebase_analytics.chromadb_storage import _delete_source_documents
 from api.codebase_analytics.progress_tracker import _mark_task_failed
 from api.codebase_analytics.run_status import (
@@ -152,8 +152,14 @@ async def test_a_different_run_id_takes_over_a_terminal_record_when_its_start_wr
     assert state["last_completed_at"] != ""  # run 1's completion is still the last complete one
 
 
+def _task_record_unreadable(monkeypatch) -> None:
+    """Leave the run's age as the only evidence: with no task record at all it would be gone sooner (#18055)."""
+    monkeypatch.setattr(progress_tracker, "load_task_from_redis", AsyncMock(return_value=None))
+
+
 @pytest.mark.asyncio
-async def test_a_run_left_running_past_its_limit_reads_as_abandoned_without_writing(collection):
+async def test_a_run_left_running_past_its_limit_reads_as_abandoned_without_writing(collection, monkeypatch):
+    _task_record_unreadable(monkeypatch)
     await record_run_started("src", "run-1")
     writes, reads = collection.writes, collection.reads
     soon = datetime.now(tz=timezone.utc) + timedelta(seconds=HARD // 2)
@@ -530,8 +536,9 @@ async def test_a_seen_run_cannot_take_over_an_overdue_running_record(collection)
 
 
 @pytest.mark.asyncio
-async def test_a_naive_now_is_read_as_utc_not_an_error(collection):
+async def test_a_naive_now_is_read_as_utc_not_an_error(collection, monkeypatch):
     """Pre-fix a naive ``now`` raised ``TypeError`` comparing against the aware start time."""
+    _task_record_unreadable(monkeypatch)
     await record_run_started("src", "run-1")
     base = datetime.now(tz=timezone.utc).replace(tzinfo=None)  # naive, in UTC
     soon = base + timedelta(seconds=HARD // 2)
