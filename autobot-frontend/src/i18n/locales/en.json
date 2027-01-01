@@ -7263,7 +7263,10 @@
     "onboarding": {
       "applying": "Applying…",
       "applyPreset": "Apply Preset",
-      "skillsRefused": "Your preset was applied, but these skills were not enabled:"
+      "skillsRefused": "Your preset was applied, but these skills were not enabled:",
+      "allSet": "You're all set!",
+      "presetApplied": "Your preset has been applied. Head to Chat to start using AutoBot.",
+      "openChat": "Open Chat"
     },
     "usage": {
       "unknownUser": "(unknown)"

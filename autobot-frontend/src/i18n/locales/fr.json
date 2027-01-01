@@ -3484,7 +3484,10 @@
     "onboarding": {
       "applying": "Application en cours…",
       "applyPreset": "Appliquer le préréglage",
-      "skillsRefused": "Votre préréglage a été appliqué, mais ces compétences n’ont pas été activées :"
+      "skillsRefused": "Votre préréglage a été appliqué, mais ces compétences n’ont pas été activées :",
+      "allSet": "Tout est prêt !",
+      "presetApplied": "Votre préréglage a été appliqué. Ouvrez le chat pour commencer à utiliser AutoBot.",
+      "openChat": "Ouvrir le chat"
     }
   },
   "auth": {

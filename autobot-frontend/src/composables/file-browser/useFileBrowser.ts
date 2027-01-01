@@ -208,7 +208,8 @@ export function useFileBrowser() {
     // Resolves to null when deleted, or to the server's question: that is not an error, so it is not logged as one.
     async (path: string, flags: DeleteFlags = {}): Promise<DeleteRefusal | null> => {
       try {
-        await apiClient.delete<unknown>(`${getApiBase()}/files/${deleteQuery(path, flags)}`)
+        const query = deleteQuery(path, flags)
+        await apiClient.call('delete', '/api/files/delete', { query })
         return null
       } catch (error) {
         const refusal = deleteRefusal(error)

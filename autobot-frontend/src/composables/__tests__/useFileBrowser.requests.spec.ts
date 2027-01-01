@@ -4,7 +4,7 @@
 // rename or create-folder rejects so the caller can report it.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const api = vi.hoisted(() => ({ get: vi.fn(), delete: vi.fn() }))
+const api = vi.hoisted(() => ({ get: vi.fn(), call: vi.fn() }))
 const fetchWithAuth = vi.hoisted(() => vi.fn())
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth }))
 vi.mock('@/utils/ApiClient', () => ({ default: api }))
@@ -26,7 +26,7 @@ const deferred = <T>() => {
 const item = (name: string) => ({ name, path: `/${name}`, is_dir: false }) as never
 
 describe('useFileBrowser request ordering (#22349)', () => {
-  beforeEach(() => { api.get.mockReset(); api.delete.mockReset(); fetchWithAuth.mockReset(); showToast.mockReset() })
+  beforeEach(() => { api.get.mockReset(); api.call.mockReset(); fetchWithAuth.mockReset(); showToast.mockReset() })
 
   it('a late list response for an earlier folder does not overwrite the newer one', async () => {
     const root = deferred<{ files: unknown[] }>()
@@ -89,7 +89,7 @@ describe('useFileBrowser request ordering (#22349)', () => {
   })
 
   it('a failed delete, rename and create-folder reject instead of resolving as success', async () => {
-    api.delete.mockRejectedValueOnce(new Error('nope'))
+    api.call.mockRejectedValueOnce(new Error('nope'))
     fetchWithAuth.mockResolvedValue(new Response('', { status: 500, statusText: 'Server Error' }))
     const browser = useFileBrowser()
     await expect(browser.deleteFileOrFolder('/a')).rejects.toThrow()
@@ -98,14 +98,14 @@ describe('useFileBrowser request ordering (#22349)', () => {
   })
 
   it.each([
-    [{}, ''],
-    [{ recursive: false, force: false }, ''],
-    [{ recursive: true }, '&recursive=true'],
-    [{ force: true }, '&force=true'],
-    [{ recursive: true, force: true }, '&recursive=true&force=true'],
-  ])('delete with %o sends only the flags that are true (#24526)', async (flags, query) => {
-    api.delete.mockResolvedValueOnce({})
+    [{}, {}],
+    [{ recursive: false, force: false }, {}],
+    [{ recursive: true }, { recursive: true }],
+    [{ force: true }, { force: true }],
+    [{ recursive: true, force: true }, { recursive: true, force: true }],
+  ])('delete with %o sends only the flags that are true (#24526)', async (flags, sent) => {
+    api.call.mockResolvedValueOnce({})
     await expect(useFileBrowser().deleteFileOrFolder('/a b', flags)).resolves.toBeNull()
-    expect(api.delete).toHaveBeenCalledWith(`/api/files/delete?path=%2Fa%20b${query}`)
+    expect(api.call).toHaveBeenCalledWith('delete', '/api/files/delete', { query: { path: '/a b', ...sent } })
   })
 })

@@ -31,7 +31,7 @@ export function deleteRefusal(error: unknown): DeleteRefusal | null {
   return { code, flag: REFUSAL_FLAGS[code], count: count ?? 0 }
 }
 
-export function deleteQuery(path: string, { recursive, force }: DeleteFlags = {}): string {
-  const flags = `${recursive ? '&recursive=true' : ''}${force ? '&force=true' : ''}`
-  return `delete?path=${encodeURIComponent(path)}${flags}`
+/** The query of both delete routes; a flag is sent only when it is true. */
+export function deleteQuery(path: string, { recursive, force }: DeleteFlags = {}): { path: string } & DeleteFlags {
+  return { path, ...(recursive ? { recursive } : {}), ...(force ? { force } : {}) }
 }

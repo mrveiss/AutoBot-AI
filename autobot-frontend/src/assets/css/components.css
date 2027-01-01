@@ -1051,11 +1051,13 @@
 .work-card[aria-busy='true'] {
   opacity: 0.6;
 }
-.board-card-moving {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
+/* #24557: the result card of the setup page (PresetApplyResult). */
+.success-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
-  padding: 0.5rem;
+  padding: 3rem;
 }
 
 /* ============================================================

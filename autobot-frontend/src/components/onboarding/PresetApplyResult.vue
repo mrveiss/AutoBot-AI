@@ -37,45 +37,21 @@ function goToChat() {
 <template>
   <div class="success-card">
     <Icon name="check-circle" class="text-green-400 text-5xl mb-4" />
-    <h2 class="text-xl font-semibold text-autobot-text-primary mb-2">You're all set!</h2>
-    <div v-if="refusedSkills.length" class="refused-skills" data-testid="refused-skills">
+    <h2 class="text-xl font-semibold text-autobot-text-primary mb-2">{{ $t('views.onboarding.allSet') }}</h2>
+    <div v-if="refusedSkills.length" class="w-full mb-6 text-sm" data-testid="refused-skills">
       <p class="text-autobot-text-primary mb-2">{{ $t('views.onboarding.skillsRefused') }}</p>
       <ul>
-        <li v-for="[name, reason] in refusedSkills" :key="name" class="refused-skills__item">
+        <li v-for="[name, reason] in refusedSkills" :key="name" class="flex flex-col py-2 border-b border-autobot-border [overflow-wrap:anywhere]">
           <span class="font-semibold text-autobot-text-primary">{{ name }}</span>
           <span dir="auto" class="text-autobot-text-muted">{{ reason }}</span>
         </li>
       </ul>
     </div>
     <p v-else class="text-autobot-text-muted mb-6">
-      Your preset has been applied. Head to Chat to start using AutoBot.
+      {{ $t('views.onboarding.presetApplied') }}
     </p>
     <BaseButton @click="goToChat">
-      <Icon name="comments" class="mr-2" />Open Chat
+      <Icon name="comments" class="mr-2" />{{ $t('views.onboarding.openChat') }}
     </BaseButton>
   </div>
 </template>
-
-<style scoped>
-.success-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 3rem;
-}
-
-.refused-skills {
-  width: 100%;
-  margin-bottom: 1.5rem;
-  font-size: var(--text-sm);
-}
-
-.refused-skills__item {
-  display: flex;
-  flex-direction: column;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid var(--border-default);
-  overflow-wrap: anywhere;
-}
-</style>

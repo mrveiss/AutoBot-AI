@@ -3994,7 +3994,10 @@
     "onboarding": {
       "applying": "Wird angewendet…",
       "applyPreset": "Voreinstellung anwenden",
-      "skillsRefused": "Ihre Voreinstellung wurde angewendet, aber diese Skills wurden nicht aktiviert:"
+      "skillsRefused": "Ihre Voreinstellung wurde angewendet, aber diese Skills wurden nicht aktiviert:",
+      "allSet": "Alles ist bereit!",
+      "presetApplied": "Ihre Voreinstellung wurde angewendet. Wechseln Sie zum Chat, um AutoBot zu verwenden.",
+      "openChat": "Chat öffnen"
     }
   },
   "auth": {

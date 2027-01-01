@@ -3933,7 +3933,10 @@
     "onboarding": {
       "applying": "Aplicando…",
       "applyPreset": "Aplicar preajuste",
-      "skillsRefused": "Se aplicó el preajuste, pero estas habilidades no se activaron:"
+      "skillsRefused": "Se aplicó el preajuste, pero estas habilidades no se activaron:",
+      "allSet": "¡Todo listo!",
+      "presetApplied": "Se aplicó el preajuste. Ve al chat para empezar a usar AutoBot.",
+      "openChat": "Abrir chat"
     }
   },
   "auth": {

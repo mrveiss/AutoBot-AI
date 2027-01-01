@@ -129,7 +129,8 @@ export function useFileSandbox() {
     error.value = null
     return wrap(async () => {
       try {
-        await api.delete<void>(`${API}/${deleteQuery(path, flags)}`)
+        const query = deleteQuery(path, flags)
+        await api.call('delete', '/api/sandbox/files/delete', { query })
         await getTree()
         return true
       } catch (err: unknown) {

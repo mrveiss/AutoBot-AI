@@ -3130,7 +3130,10 @@
     "onboarding": {
       "applying": "Stosowanie…",
       "applyPreset": "Zastosuj zestaw ustawień",
-      "skillsRefused": "Zestaw ustawień został zastosowany, ale te umiejętności nie zostały włączone:"
+      "skillsRefused": "Zestaw ustawień został zastosowany, ale te umiejętności nie zostały włączone:",
+      "allSet": "Wszystko gotowe!",
+      "presetApplied": "Zestaw ustawień został zastosowany. Przejdź do czatu, aby zacząć korzystać z AutoBot.",
+      "openChat": "Otwórz czat"
     }
   },
   "auth": {

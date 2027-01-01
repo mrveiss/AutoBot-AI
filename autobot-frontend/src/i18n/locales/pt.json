@@ -3138,7 +3138,10 @@
     "onboarding": {
       "applying": "A aplicar…",
       "applyPreset": "Aplicar predefinição",
-      "skillsRefused": "A predefinição foi aplicada, mas estas competências não foram ativadas:"
+      "skillsRefused": "A predefinição foi aplicada, mas estas competências não foram ativadas:",
+      "allSet": "Está tudo pronto!",
+      "presetApplied": "A predefinição foi aplicada. Abra o chat para começar a usar o AutoBot.",
+      "openChat": "Abrir chat"
     }
   },
   "auth": {

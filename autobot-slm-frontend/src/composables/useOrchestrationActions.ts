@@ -28,6 +28,7 @@ import type {
 import type {
   RestartAllServicesRequest,
   RestartAllServicesResponse,
+  RestartServiceResult,
 } from '@/types/api-responses'
 
 const logger = createLogger('useOrchestrationActions')
@@ -77,7 +78,9 @@ function bulkRefusal(data: BulkActionResponse): string | null {
 /** Every service of one node. */
 function nodeRefusal(data: RestartAllServicesResponse, nodeId: string): string | null {
   if (data.success) return null
-  const names = (data.results ?? []).filter((r) => !r.success).map((r) => r.service_name)
+  // Typed here: on the response type's own intersection, `map` would give `unknown[]`.
+  const results: RestartServiceResult[] = data.results ?? []
+  const names = results.filter((r) => !r.success).map((r) => r.service_name)
   return names.length
     ? failedServices(names, data.total_services)
     : data.message || refusedText(nodeId)
@@ -115,22 +118,34 @@ function useActionRunner() {
 
 type Run = ReturnType<typeof useActionRunner>['run']
 
+// Each caller writes its own literal path: the API contract guard reads the route from it (#22613).
 function serviceActions(run: Run) {
-  function serviceAction(name: string, verb: string, body: object) {
-    return run(
-      name,
-      () => client.post<ServiceActionResponse>(`/orchestration/services/${name}/${verb}`, body),
-      (data) => serviceRefusal(data, name)
-    )
-  }
+  const serviceAction = (name: string, send: () => Promise<{ data: ServiceActionResponse }>) =>
+    run(name, send, (data) => serviceRefusal(data, name))
 
-  function fleetAction(name: string, verb: string) {
-    return run(
-      name,
-      () => client.post<ServiceActionResponse>(`/fleet/services/${name}/${verb}`),
-      (data) => fleetRefusal(data, name)
-    )
+  return {
+    startService: (name: string, options?: ServiceActionRequest) =>
+      serviceAction(name, () =>
+        client.post<ServiceActionResponse>(`/orchestration/services/${name}/start`, options || {})
+      ),
+    stopService: (name: string, options?: ServiceActionRequest) =>
+      serviceAction(name, () =>
+        client.post<ServiceActionResponse>(`/orchestration/services/${name}/stop`, options || {})
+      ),
+    restartService: (name: string, options?: ServiceActionRequest) =>
+      serviceAction(name, () =>
+        client.post<ServiceActionResponse>(`/orchestration/services/${name}/restart`, options || {})
+      ),
+    migrateService: (name: string, request: ServiceMigrateRequest) =>
+      serviceAction(name, () =>
+        client.post<ServiceActionResponse>(`/orchestration/services/${name}/migrate`, request)
+      ),
   }
+}
+
+function fleetActions(run: Run) {
+  const fleetAction = (name: string, send: () => Promise<{ data: ServiceActionResponse }>) =>
+    run(name, send, (data) => fleetRefusal(data, name))
 
   async function updateServiceCategory(name: string, category: 'autobot' | 'system'): Promise<boolean> {
     const body = { category } as ServiceCategoryUpdate
@@ -138,31 +153,25 @@ function serviceActions(run: Run) {
   }
 
   return {
-    startService: (name: string, options?: ServiceActionRequest) =>
-      serviceAction(name, 'start', options || {}),
-    stopService: (name: string, options?: ServiceActionRequest) =>
-      serviceAction(name, 'stop', options || {}),
-    restartService: (name: string, options?: ServiceActionRequest) =>
-      serviceAction(name, 'restart', options || {}),
-    migrateService: (name: string, request: ServiceMigrateRequest) =>
-      serviceAction(name, 'migrate', request),
-    startFleetService: (name: string) => fleetAction(name, 'start'),
-    stopFleetService: (name: string) => fleetAction(name, 'stop'),
-    restartFleetService: (name: string) => fleetAction(name, 'restart'),
+    startFleetService: (name: string) =>
+      fleetAction(name, () => client.post<ServiceActionResponse>(`/fleet/services/${name}/start`)),
+    stopFleetService: (name: string) =>
+      fleetAction(name, () => client.post<ServiceActionResponse>(`/fleet/services/${name}/stop`)),
+    restartFleetService: (name: string) =>
+      fleetAction(name, () => client.post<ServiceActionResponse>(`/fleet/services/${name}/restart`)),
     updateServiceCategory,
   }
 }
 
 function bulkActions(run: Run, loading: Ref<boolean>, reloadStatus: () => Promise<unknown>) {
   async function bulkAction(
-    verb: string,
-    options?: BulkActionRequest
+    send: () => Promise<{ data: BulkActionResponse }>
   ): Promise<BulkActionResponse | null> {
     loading.value = true
     try {
       const data = await run(
         i18n.global.t('orchestrationView.allServices'),
-        () => client.post<BulkActionResponse>(`/orchestration/${verb}-all`, options || {}),
+        send,
         bulkRefusal
       )
       if (data) await reloadStatus()
@@ -183,14 +192,22 @@ function bulkActions(run: Run, loading: Ref<boolean>, reloadStatus: () => Promis
   }
 
   return {
-    startAllServices: (options?: BulkActionRequest) => bulkAction('start', options),
-    stopAllServices: (options?: BulkActionRequest) => bulkAction('stop', options),
-    restartAllServices: (options?: BulkActionRequest) => bulkAction('restart', options),
+    startAllServices: (options?: BulkActionRequest) =>
+      bulkAction(() => client.post<BulkActionResponse>('/orchestration/start-all', options || {})),
+    stopAllServices: (options?: BulkActionRequest) =>
+      bulkAction(() => client.post<BulkActionResponse>('/orchestration/stop-all', options || {})),
+    restartAllServices: (options?: BulkActionRequest) =>
+      bulkAction(() => client.post<BulkActionResponse>('/orchestration/restart-all', options || {})),
     restartAllNodeServices,
   }
 }
 
 export function useOrchestrationActions(loading: Ref<boolean>, reloadStatus: () => Promise<unknown>) {
   const { actionError, run } = useActionRunner()
-  return { actionError, ...serviceActions(run), ...bulkActions(run, loading, reloadStatus) }
+  return {
+    actionError,
+    ...serviceActions(run),
+    ...fleetActions(run),
+    ...bulkActions(run, loading, reloadStatus),
+  }
 }

@@ -72,7 +72,7 @@
                 @click="openDetail(item)"
               >
                 <KanbanCard :item="item" />
-                <span v-if="isMoving(item.id)" class="board-card-moving" role="status">{{ $t('llc.kanban.moving') }}</span>
+                <span v-if="isMoving(item.id)" class="text-xs text-autobot-text-secondary text-center p-2" role="status">{{ $t('llc.kanban.moving') }}</span>
               </div>
               <div v-if="humanItems(col.id).length === 0" class="lane-empty">—</div>
             </div>
@@ -98,7 +98,7 @@
                 @click="openDetail(item)"
               >
                 <KanbanCard :item="item" />
-                <span v-if="isMoving(item.id)" class="board-card-moving" role="status">{{ $t('llc.kanban.moving') }}</span>
+                <span v-if="isMoving(item.id)" class="text-xs text-autobot-text-secondary text-center p-2" role="status">{{ $t('llc.kanban.moving') }}</span>
               </div>
               <div v-if="agentItems(col.id).length === 0" class="lane-empty">—</div>
             </div>
@@ -117,7 +117,7 @@
               @click="openDetail(item)"
             >
               <KanbanCard :item="item" />
-              <span v-if="isMoving(item.id)" class="board-card-moving" role="status">{{ $t('llc.kanban.moving') }}</span>
+              <span v-if="isMoving(item.id)" class="text-xs text-autobot-text-secondary text-center p-2" role="status">{{ $t('llc.kanban.moving') }}</span>
             </div>
             <div v-if="itemsByColumn(col.id).length === 0" class="column-empty">
               {{ $t('llc.kanban.dropHere') }}

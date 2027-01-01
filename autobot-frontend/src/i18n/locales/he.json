@@ -943,7 +943,10 @@
     "onboarding": {
       "applying": "מחיל…",
       "applyPreset": "החלת התבנית",
-      "skillsRefused": "התבנית הוחלה, אך המיומנויות הבאות לא הופעלו:"
+      "skillsRefused": "התבנית הוחלה, אך המיומנויות הבאות לא הופעלו:",
+      "allSet": "הכול מוכן!",
+      "presetApplied": "התבנית הוחלה. עברו לצ'אט כדי להתחיל להשתמש ב-AutoBot.",
+      "openChat": "פתיחת הצ'אט"
     }
   },
   "settings": {

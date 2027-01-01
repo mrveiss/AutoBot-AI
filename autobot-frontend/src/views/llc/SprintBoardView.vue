@@ -87,7 +87,7 @@
                 <span v-if="item.story_points" class="card-points">{{ item.story_points }}</span>
                 <BaseAvatar v-if="item.assignee_name" class="card-assignee" :name="item.assignee_name" size="xs" variant="primary" />
               </div>
-              <span v-if="isMoving(item.id)" class="board-card-moving" role="status">{{ $t('llc.kanban.moving') }}</span>
+              <span v-if="isMoving(item.id)" class="text-xs text-autobot-text-secondary text-center p-2" role="status">{{ $t('llc.kanban.moving') }}</span>
             </div>
             <div v-if="itemsByColumn(col.id).length === 0" class="column-empty">
               {{ $t('llc.sprint.dropHere') }}
@@ -213,7 +213,7 @@ async function loadSprint({ sprint_id: sprintId }: BoardResponse) {
 }
 
 const {
-  columns, itemsByColumn, items, loadError, moveError, isLoading, fetchBoard,
+  columns, itemsByColumn, loadError, moveError, isLoading, fetchBoard,
   detailItem, detailLoading, detailError, openDetail, onItemUpdated,
   reviewDialog, isMoving, onDragStart, onDrop,
 } = useWorkBoard(companyId, boardId, loadSprint)
