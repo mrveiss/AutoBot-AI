@@ -17,7 +17,6 @@ from __future__ import annotations
 BASELINE: dict[str, int] = {
     "autobot-backend/agents/ac_criteria.py": 2,
     "autobot-backend/api/codebase_analytics/endpoints/sources.py": 3,
-    "autobot-backend/api/sandbox_files.py": 1,
     "autobot-backend/code_analysis/src/ownership_analyzer.py": 1,
     "autobot-backend/llc/services/workspace_disposal.py": 1,
     "autobot-backend/skills/external_importer.py": 2,

@@ -105739,6 +105739,8 @@ export interface operations {
         parameters: {
             query: {
                 path: string;
+                recursive?: boolean;
+                force?: boolean;
             };
             header?: never;
             path?: never;

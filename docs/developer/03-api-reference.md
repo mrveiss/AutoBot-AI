@@ -283,14 +283,17 @@ Authentication is currently disabled by default. The system includes a security 
 ```
 
 ### DELETE `/api/files/delete`
-**Description**: Delete file or directory
-**Request Body**:
-```json
-{
-  "path": "relative/path/to/file"
-}
-```
-**Response**: `{"message": "File deleted successfully"}`
+**Description**: Delete a file or folder. `DELETE /api/sandbox/files/delete` follows the same rule.
+**Query Parameters**: `path`, `recursive` (default `false`), `force` (default `false`)
+**Response**: `{"message": "File 'a.txt' deleted successfully"}`
+**Refusals**: `{"detail": {"code": "...", "message": "...", "count": 3}}`
+
+| Status | `code` | Meaning |
+|---|---|---|
+| 409 | `folder_not_empty` | The folder has content: needs `recursive=true`. `count` is the number of entries |
+| 409 | `uncommitted_work` | Needs `force=true` as well. `count` is the number of uncommitted changes |
+| 409 | `uncommitted_work_unknown` | Git failed or did not answer in time: needs `force=true` as well |
+| 400 | `root_protected` | The root folder cannot be deleted (or renamed) |
 
 ### POST `/api/files/create_directory`
 **Description**: Create new directory
