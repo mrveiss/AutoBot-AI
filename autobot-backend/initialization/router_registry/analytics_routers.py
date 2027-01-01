@@ -180,6 +180,12 @@ ANALYTICS_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         "analytics_cost",
     ),
     (
+        "api.analytics_speech_usage",
+        "/analytics/cost",
+        ["analytics", "cost"],
+        "analytics_speech_usage",
+    ),
+    (
         "api.analytics_export",
         "/analytics/export",
         ["analytics", "export"],

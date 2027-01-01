@@ -18420,6 +18420,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/analytics/cost/speech": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_speech_usage_report_api_analytics_cost_speech_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/analytics/export/export/csv/costs": {
         parameters: {
             query?: never;
@@ -75720,6 +75736,52 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SpeechUsageResponse */
+        SpeechUsageResponse: {
+            /** Rows */
+            rows: components["schemas"]["SpeechUsageRow"][];
+            /** Requests */
+            requests: number;
+            /** Failed */
+            failed: number;
+            /** Known Cost Usd */
+            known_cost_usd: number;
+            /** Unknown Cost Requests */
+            unknown_cost_requests: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeechUsageRow */
+        SpeechUsageRow: {
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "recognition" | "output";
+            /** Provider */
+            provider: string;
+            /** Model */
+            model: string;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "seconds" | "characters";
+            /** Amount */
+            amount: number;
+            /** Amount Unknown Requests */
+            amount_unknown_requests: number;
+            /** Requests */
+            requests: number;
+            /** Failed */
+            failed: number;
+            /** Known Cost Usd */
+            known_cost_usd: number;
+            /** Unknown Cost Requests */
+            unknown_cost_requests: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** SprintBoardRequest */
         SprintBoardRequest: {
             /** Company Id */
@@ -79779,8 +79841,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** UsageSummaryResponse */
-        UsageSummaryResponse: {
+        /** UsageSummaryTokens */
+        UsageSummaryTokens: {
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+            /** Total */
+            total: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** UsageSummaryWithSpeech */
+        UsageSummaryWithSpeech: {
             period: components["schemas"]["UsageSummaryPeriod"];
             tokens: components["schemas"]["UsageSummaryTokens"];
             /** Cost Usd */
@@ -79797,17 +79870,7 @@ export interface components {
             };
             /** Active Users */
             active_users: number;
-        } & {
-            [key: string]: unknown;
-        };
-        /** UsageSummaryTokens */
-        UsageSummaryTokens: {
-            /** Input */
-            input: number;
-            /** Output */
-            output: number;
-            /** Total */
-            total: number;
+            speech?: components["schemas"]["SpeechUsageResponse"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -86974,7 +87037,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["UsageSummaryResponse"];
+                    "application/json": components["schemas"]["UsageSummaryWithSpeech"];
                 };
             };
             422: {
@@ -117878,6 +117941,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentBudgetSetResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_speech_usage_report_api_analytics_cost_speech_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeechUsageResponse"];
                 };
             };
             422: {

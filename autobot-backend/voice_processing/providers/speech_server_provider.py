@@ -13,18 +13,17 @@ import asyncio
 import json
 import math
 import os
-import wave
 from functools import partial
 from pathlib import Path
 from typing import Callable, List, Optional
 
 import aiohttp
 
-from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.http_egress_guard import EGRESS_POLICY, EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.supported_languages import SUPPORTED_LANGUAGES
+from services import speech_usage
 from voice_processing import speech_server
 from voice_processing.providers import AUTO_LANGUAGE, ProviderFailed, ProviderUnavailable, TranscriptSegment
 from voice_processing.providers.cloud.base import _DEFAULT_TIMEOUT, CloudSpeechProvider
@@ -45,17 +44,6 @@ _CODES_BY_NAME = {name.lower(): code for code, name in SUPPORTED_LANGUAGES.items
 
 class _Refused(ProviderFailed):
     """HTTP 400 or 422: what a server that does not take ``verbose_json`` answers."""
-
-
-def _seconds_of(audio_path: str) -> float:
-    """The length of the WAV at *audio_path*, 0.0 when it cannot be measured. BLOCKING."""
-    from media.audio.wav_reader import open_wav  # loads the audio package
-
-    try:
-        with open_wav(audio_path) as wav:
-            return wav_duration_seconds(wav, file_bytes=os.path.getsize(audio_path))
-    except (wave.Error, EOFError, OSError):
-        return 0.0
 
 
 def _read_audio(audio_path: str) -> bytes:
@@ -152,13 +140,16 @@ class SpeechServerProvider(CloudSpeechProvider):
         server = await asyncio.to_thread(speech_server.read_server)
         if server is None:
             raise ProviderUnavailable(f"{_NAME}: no address and model are configured")
+        speech_usage.used_model(server.model_id)
         checked = await self._reachable_safely(server)
         audio = await asyncio.to_thread(_read_audio, audio_path)
         key = await asyncio.to_thread(self._resolve_key)
         code = None if language in (None, AUTO_LANGUAGE) else language.split("-")[0]
         code = "lv" if code == "lat" else code
         answer = await self._ask(server, audio, code, key, checked)
-        seconds = await asyncio.to_thread(_seconds_of, audio_path)
+        from voice_processing.long_audio import wav_seconds  # loads the audio package
+
+        seconds = await asyncio.to_thread(wav_seconds, audio_path) or 0.0
         try:
             heard = code or _language_of(answer)
             return _segments(answer, float(answer.get("duration") or seconds), heard)

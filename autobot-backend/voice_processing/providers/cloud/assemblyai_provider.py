@@ -43,6 +43,7 @@ class AssemblyAIProvider(CloudSpeechProvider):
 
     _api_key_env = "ASSEMBLYAI_API_KEY"
     detects_language = True
+    sends_per_request = 2  # the upload, then the job that names it
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Upload, submit, poll AssemblyAI; return diarized segments."""

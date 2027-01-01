@@ -350,6 +350,16 @@ STORE_AUTHORITY: dict[str, Concept] = {
         note="Deliberate exception (#23730). One operator override shared by every worker, kept until cleared; "
         "the configured providers it chooses between live in settings.",
     ),
+    "speech_usage": Concept(
+        name="speech_usage",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/speech_usage.py",),
+        rebuilt_by="Nothing to rebuild: a lost count is not recovered.",
+        note="Deliberate exception (#24516). Kept where the cost tracker keeps all usage, so there is one store of "
+        "usage: a list of their own, at most 100,000 long, and daily counters that expire after 90 days. A report of "
+        "spend, not a billing ledger.",
+    ),
     "agent_work_claims": Concept(
         name="agent_work_claims",
         system_of_record=Store.REDIS,

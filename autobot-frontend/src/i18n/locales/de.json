@@ -864,6 +864,30 @@
     }
   },
   "analytics": {
+    "speechUsage": {
+      "title": "Externe Sprachdienste",
+      "note": "Die Summen der Sprachmodelle und die Budgets enthalten keine Sprachdienste.",
+      "loadFailed": "Die Nutzung der Sprachdienste konnte nicht geladen werden.",
+      "empty": "In diesem Zeitraum wurde nichts an einen externen Sprachanbieter gesendet.",
+      "total": "Kosten der Sprachdienste: {cost}",
+      "direction": "Richtung",
+      "provider": "Anbieter",
+      "model": "Modell",
+      "amount": "Menge",
+      "requests": "Anfragen",
+      "failed": "Fehlgeschlagen",
+      "cost": "Kosten",
+      "defaultModel": "Standard",
+      "unknown": "unbekannt",
+      "knownAndUnknown": "{cost} + {count} unbekannt",
+      "directions": {
+        "recognition": "Spracherkennung",
+        "output": "Sprachausgabe"
+      },
+      "units": {
+        "characters": "{amount} Zeichen"
+      }
+    },
     "title": "Analytik",
     "dashboard": "Armaturenbrett",
     "codebase": {

@@ -861,6 +861,30 @@
     }
   },
   "analytics": {
+    "speechUsage": {
+      "title": "Voix externe",
+      "note": "Les totaux des modèles de langage et les budgets n'incluent pas la voix.",
+      "loadFailed": "Impossible de charger l'utilisation vocale.",
+      "empty": "Rien n'a été envoyé à un fournisseur vocal externe sur cette période.",
+      "total": "Coût vocal : {cost}",
+      "direction": "Sens",
+      "provider": "Fournisseur",
+      "model": "Modèle",
+      "amount": "Quantité",
+      "requests": "Requêtes",
+      "failed": "Échecs",
+      "cost": "Coût",
+      "defaultModel": "Par défaut",
+      "unknown": "inconnu",
+      "knownAndUnknown": "{cost} + {count} inconnus",
+      "directions": {
+        "recognition": "Reconnaissance",
+        "output": "Synthèse vocale"
+      },
+      "units": {
+        "characters": "{amount} caractères"
+      }
+    },
     "title": "Analytique",
     "dashboard": "Tableau de bord",
     "codebase": {

@@ -1399,6 +1399,31 @@
     }
   },
   "analytics": {
+    "speechUsage": {
+      "title": "External speech",
+      "note": "Language-model totals and budgets do not include speech.",
+      "loadFailed": "Speech usage could not be loaded.",
+      "empty": "Nothing has been sent to an external speech provider in this period.",
+      "total": "Speech cost: {cost}",
+      "direction": "Direction",
+      "provider": "Provider",
+      "model": "Model",
+      "amount": "Amount",
+      "requests": "Requests",
+      "failed": "Failed",
+      "cost": "Cost",
+      "defaultModel": "Default",
+      "unknown": "unknown",
+      "knownAndUnknown": "{cost} + {count} unknown",
+      "directions": {
+        "recognition": "Recognition",
+        "output": "Speech output"
+      },
+      "units": {
+        "seconds": "{amount} s",
+        "characters": "{amount} characters"
+      }
+    },
     "title": "Analytics",
     "dashboard": "Dashboard",
     "codebase": {

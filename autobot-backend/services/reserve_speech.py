@@ -18,6 +18,7 @@ from typing import Any
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from constants.speech_constants import GOOGLE_TRANSLATE_TTS_URL
+from services import speech_usage
 
 logger = get_logger(__name__)
 
@@ -61,7 +62,9 @@ def _gtts_blocking(text: str, language: str) -> bytes:
         raise ReserveSpeechUnavailable("gTTS is not available: install the gtts package") from exc
     with tempfile.TemporaryDirectory() as work_dir:
         path = os.path.join(work_dir, "speech.mp3")
-        gTTS(text=text, lang=language).save(path)
+        speech = gTTS(text=text, lang=language)
+        speech_usage.sent()
+        speech.save(path)
         with open(path, "rb") as fh:
             return fh.read()
 
@@ -72,4 +75,5 @@ async def gtts_mp3(text: str, language: str) -> bytes:
     Raises ``EgressBlockedError`` before anything is sent when the egress policy refuses the destination.
     """
     await assert_egress_policy(GOOGLE_TRANSLATE_TTS_URL)
-    return await asyncio.to_thread(_gtts_blocking, text, language)
+    with speech_usage.metered(speech_usage.SpeechCall(speech_usage.OUTPUT, "gTTS", characters=len(text))):
+        return await asyncio.to_thread(_gtts_blocking, text, language)

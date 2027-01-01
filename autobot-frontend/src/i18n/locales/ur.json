@@ -221,6 +221,31 @@
     "scope": "Knowledge Root K-Z (20 components)"
   },
   "analytics": {
+    "speechUsage": {
+      "title": "بیرونی گفتار خدمات",
+      "note": "زبان کے ماڈلز کے مجموعوں اور بجٹ میں گفتار شامل نہیں۔",
+      "loadFailed": "گفتار کا استعمال لوڈ نہیں ہو سکا۔",
+      "empty": "اس مدت میں کسی بیرونی گفتار فراہم کنندہ کو کچھ نہیں بھیجا گیا۔",
+      "total": "گفتار کی لاگت: {cost}",
+      "direction": "سمت",
+      "provider": "فراہم کنندہ",
+      "model": "ماڈل",
+      "amount": "مقدار",
+      "requests": "درخواستیں",
+      "failed": "ناکام",
+      "cost": "لاگت",
+      "defaultModel": "طے شدہ",
+      "unknown": "نامعلوم",
+      "knownAndUnknown": "{cost} + {count} نامعلوم",
+      "directions": {
+        "recognition": "گفتار کی شناخت",
+        "output": "گفتار کا اخراج"
+      },
+      "units": {
+        "seconds": "{amount} سیکنڈ",
+        "characters": "{amount} حروف"
+      }
+    },
     "codebase": {
       "environment": {
         "modelHint": "ماڈل: {model}",

@@ -875,6 +875,29 @@
     }
   },
   "analytics": {
+    "speechUsage": {
+      "title": "Zewnętrzne usługi mowy",
+      "note": "Sumy modeli językowych i budżety nie obejmują usług mowy.",
+      "loadFailed": "Nie udało się wczytać użycia usług mowy.",
+      "empty": "W tym okresie nic nie wysłano do zewnętrznego dostawcy usług mowy.",
+      "total": "Koszt usług mowy: {cost}",
+      "direction": "Kierunek",
+      "provider": "Dostawca",
+      "amount": "Ilość",
+      "requests": "Żądania",
+      "failed": "Nieudane",
+      "cost": "Koszt",
+      "defaultModel": "Domyślny",
+      "unknown": "nieznany",
+      "knownAndUnknown": "{cost} + {count} nieznanych",
+      "directions": {
+        "recognition": "Rozpoznawanie",
+        "output": "Synteza mowy"
+      },
+      "units": {
+        "characters": "{amount} znaków"
+      }
+    },
     "title": "Analityka",
     "dashboard": "Panel",
     "codebase": {

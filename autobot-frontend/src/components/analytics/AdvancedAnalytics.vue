@@ -91,6 +91,8 @@
         </table>
         <EmptyState v-else icon="chart-bar" :message="$t('analytics.advanced.noCostData')" />
       </BaseCard>
+      <!-- External speech (#24516); remounted by Refresh, which loads it again -->
+      <SpeechUsagePanel :key="refreshes" class="mt-4" />
     </div>
 
     <!-- Agent Performance Tab -->
@@ -320,13 +322,13 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton, BaseCard, httpErrorFrom, saveBlob } from '@autobot/ui'
+import { BaseButton, BaseCard, EmptyState, httpErrorFrom, saveBlob } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import { formatDuration } from '@/utils/formatHelpers'
 import Icon from '@/components/ui/Icon.vue'
+import SpeechUsagePanel from '@/components/analytics/SpeechUsagePanel.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import EmptyState from '@/components/ui/EmptyState.vue'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -440,6 +442,7 @@ interface UsageHeatmap {
 const loading = ref(false)
 const activeTab = ref('cost')
 const showExportModal = ref(false)
+const refreshes = ref(0)
 
 // Data
 const costSummary = ref<CostSummary | null>(null)
@@ -501,8 +504,6 @@ const getSeverityIcon = (severity: string): IconName => {
 
 const fetchCostData = async () => {
   try {
-    // Issue #552: Fixed missing /api prefix in analytics endpoints
-    // Issue #701: Added type assertions for Promise.all results
     const [summaryRes, trendsRes, modelsRes] = await Promise.all([
       apiClient.call('get', '/api/analytics/cost/summary'),
       apiClient.call('get', '/api/analytics/cost/trends'),
@@ -593,6 +594,7 @@ const downloadExport = async (path: string) => {
 
 const refreshAll = async () => {
   loading.value = true
+  refreshes.value += 1
   try {
     await Promise.all([
       fetchCostData(),
@@ -606,9 +608,7 @@ const refreshAll = async () => {
 }
 
 // Lifecycle
-onMounted(() => {
-  refreshAll()
-})
+onMounted(refreshAll)
 </script>
 
 <style scoped>

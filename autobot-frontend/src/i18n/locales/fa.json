@@ -221,6 +221,31 @@
     "scope": "Knowledge Root K-Z (20 components)"
   },
   "analytics": {
+    "speechUsage": {
+      "title": "سرویس‌های گفتار بیرونی",
+      "note": "مجموع مدل‌های زبانی و بودجه‌ها گفتار را شامل نمی‌شوند.",
+      "loadFailed": "بارگیری میزان استفاده از گفتار ممکن نشد.",
+      "empty": "در این بازه چیزی به ارائه‌دهندهٔ گفتار بیرونی فرستاده نشده است.",
+      "total": "هزینهٔ گفتار: {cost}",
+      "direction": "جهت",
+      "provider": "ارائه‌دهنده",
+      "model": "مدل",
+      "amount": "مقدار",
+      "requests": "درخواست‌ها",
+      "failed": "ناموفق",
+      "cost": "هزینه",
+      "defaultModel": "پیش‌فرض",
+      "unknown": "نامشخص",
+      "knownAndUnknown": "{cost} + {count} نامشخص",
+      "directions": {
+        "recognition": "بازشناسی گفتار",
+        "output": "خروجی گفتار"
+      },
+      "units": {
+        "seconds": "{amount} ثانیه",
+        "characters": "{amount} نویسه"
+      }
+    },
     "codebase": {
       "environment": {
         "modelHint": "مدل: {model}",

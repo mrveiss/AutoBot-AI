@@ -20,6 +20,7 @@ from typing import Callable, Dict, Iterator, List, Optional
 from autobot_shared.http_client_manager import checked_before_send
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
+from services import speech_usage
 from voice_processing.providers.unnamed_language import SPEECH_LANGUAGE_SETTING, configured_speech_language
 
 logger = get_logger(__name__)
@@ -66,6 +67,8 @@ class SpeechProvider(ABC):
     max_audio_seconds: Optional[float] = None
     #: True when it detects the language of audio sent without one, so AUTO_LANGUAGE may be given to it (#24187).
     detects_language: bool = False
+    #: The bodies one transcription sends to an external provider, for the usage record (#24516).
+    sends_per_request: int = 1
 
     def is_available(self) -> bool:
         """Whether the provider can transcribe right now (default: yes).
@@ -232,6 +235,7 @@ def confirm_still_chosen(name: str) -> None:
     withdrawn = _SENDING.get()
     if withdrawn is not None and withdrawn():
         raise ProviderFailed(f"{name} is no longer the chosen provider; no audio was sent")
+    speech_usage.sent()
 
 
 class SpeechProviderRegistry:

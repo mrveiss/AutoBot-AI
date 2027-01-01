@@ -881,6 +881,30 @@
     }
   },
   "analytics": {
+    "speechUsage": {
+      "title": "Ārējie runas pakalpojumi",
+      "note": "Valodas modeļu kopsummās un budžetos runas pakalpojumi nav iekļauti.",
+      "loadFailed": "Neizdevās ielādēt runas pakalpojumu lietojumu.",
+      "empty": "Šajā periodā ārējam runas pakalpojumu sniedzējam nekas nav nosūtīts.",
+      "total": "Runas pakalpojumu izmaksas: {cost}",
+      "direction": "Virziens",
+      "provider": "Nodrošinātājs",
+      "model": "Modelis",
+      "amount": "Apjoms",
+      "requests": "Pieprasījumi",
+      "failed": "Neizdevušies",
+      "cost": "Izmaksas",
+      "defaultModel": "Noklusējuma",
+      "unknown": "nezināmas",
+      "knownAndUnknown": "{cost} + {count} nezināmi",
+      "directions": {
+        "recognition": "Atpazīšana",
+        "output": "Runas izvade"
+      },
+      "units": {
+        "characters": "{amount} rakstzīmes"
+      }
+    },
     "dashboard": "Informācijas panelis",
     "codebase": {
       "title": "Reāllaika koda bāzes analīze",

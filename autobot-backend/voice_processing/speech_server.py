@@ -41,6 +41,7 @@ from autobot_shared.generated_file_output import exclusive_file_lock, write_atom
 from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.url_safety import browser_target_allowed, resolve_egress_addresses, resolve_url_addresses_async
+from services import speech_usage
 
 logger = get_logger(__name__)
 _Saved = TypeVar("_Saved")
@@ -203,6 +204,7 @@ async def at_checked_addresses(
         try:
             return await _at_address(server, address, path, headers, attempt)
         except (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError):  # never a total or read timeout
+            speech_usage.not_sent()
             continue
     return await _at_address(server, last, path, headers, attempt)
 

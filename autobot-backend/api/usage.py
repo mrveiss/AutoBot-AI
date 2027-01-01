@@ -27,9 +27,9 @@ from api.schemas_analytics import (
     UsageByUserSingleResponse,
     UsageMyUsageResponse,
     UsageRecordEndpointRequest,
-    UsageSummaryResponse,
 )
 from api.schemas_common import UsageRecordResponse
+from api.schemas_speech_usage import UsageSummaryWithSpeech
 from api.usage_principal import named_user_principal
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.auth.permissions import is_admin_role
@@ -40,6 +40,7 @@ from autobot_shared.time_utils import now_utc, utc_timestamp
 from llm_shared.run_credentials import llm_principal_scope, llm_principal_scope_for
 from services.chat_budget_gate import record_tenant_spend
 from services.llm_cost_tracker import get_cost_tracker
+from services.speech_usage import SPEECH_CSV_FIELDS, get_speech_usage, speech_csv_rows
 
 logger = get_logger(__name__)
 # Mount prefix is supplied by the router registry (core_routers.py: ``/usage``); a prefix here
@@ -53,7 +54,7 @@ router = APIRouter(tags=["usage", "analytics"])
 # ============================================================================
 
 
-@router.get("/summary", response_model=UsageSummaryResponse)
+@router.get("/summary", response_model=UsageSummaryWithSpeech)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_usage_summary",
@@ -98,6 +99,8 @@ async def get_usage_summary(
         "daily_costs": cost_summary.get("daily_costs", {}),
         "by_model": cost_summary.get("by_model", {}),
         "active_users": len(all_users),
+        # #24516: external speech, beside the language models and not added into the figures above
+        "speech": await get_speech_usage(start_date, end_date),
     }
 
 
@@ -288,14 +291,14 @@ async def export_usage_csv(
 
     Downloads a CSV file containing all usage records for the given period.
     Columns: timestamp, provider, model, user_id, session_id, input_tokens,
-             output_tokens, cost_usd, latency_ms, success.
+             output_tokens, cost_usd, latency_ms, success, direction, characters, seconds.
 
     Issue #1807: CSV export for billing/reporting.
     """
     tracker = get_cost_tracker()
     cutoff = now_utc() - timedelta(days=days)
 
-    records = await tracker.get_recent_usage(limit=10000)
+    records = await tracker.get_recent_usage(limit=10000) + await speech_csv_rows(limit=10000)
     filtered = [r for r in records if r.get("timestamp", "") >= cutoff.strftime("%Y-%m-%dT")]
 
     output = io.StringIO()
@@ -313,6 +316,7 @@ async def export_usage_csv(
             "cost_usd",
             "latency_ms",
             "success",
+            *SPEECH_CSV_FIELDS,
         ],
         extrasaction="ignore",
     )

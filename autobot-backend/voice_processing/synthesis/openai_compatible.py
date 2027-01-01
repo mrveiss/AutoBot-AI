@@ -29,7 +29,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_client_manager import checked_before_send
 from autobot_shared.http_egress_guard import EGRESS_POLICY, EgressBlockedError
 from autobot_shared.logging_manager import get_logger
-from services import speech_output
+from services import speech_output, speech_usage
 from services.synthetic_audio import UnmarkableAudio, mark_wav_synthetic
 from services.tts_client import TTSWorkerUnavailable
 from voice_processing import speech_output_server, speech_server
@@ -114,6 +114,12 @@ def _timeout() -> aiohttp.ClientTimeout:
     )
 
 
+def _confirm_send(server: speech_output_server.SpeechOutputServer) -> None:
+    """The last check before a body leaves; passing it counts one request (#24516). BLOCKING."""
+    _still_chosen(server)
+    speech_usage.sent()
+
+
 async def _post(server: speech_output_server.SpeechOutputServer, body: dict, key: str | None) -> bytes:
     """One request through the shared client under the egress policy; no redirect is followed."""
 
@@ -133,7 +139,7 @@ async def _post(server: speech_output_server.SpeechOutputServer, body: dict, key
         checked = await speech_server.checked_server(server.base_url)
         if checked is None:
             raise _refused("the address is not on this host or a private network, so it needs https")
-        with checked_before_send(partial(_still_chosen, server)):
+        with checked_before_send(partial(_confirm_send, server)):
             return await speech_server.at_checked_addresses(checked, "/v1/audio/speech", headers, attempt)
     except EgressBlockedError:
         raise _refused("the address is not allowed") from None
@@ -176,7 +182,11 @@ class OpenAICompatibleSynthesis(SynthesisProvider):
             "response_format": "wav",
         }
         key = await asyncio.to_thread(vault_key, _KEY_NAME, type(self).__name__)
-        return _as_wav(await _post(server, body, key))
+        call = speech_usage.SpeechCall(
+            speech_usage.OUTPUT, "OpenAI-compatible speech server", server.model_id, characters=len(body["input"])
+        )
+        with speech_usage.metered(call):
+            return _as_wav(await _post(server, body, key))
 
     async def stream_or_synthesize(self, text: str, voice_id: str = "", language: str = "") -> AsyncIterator[bytes]:
         yield await self.synthesize(text, voice_id=voice_id, language=language)

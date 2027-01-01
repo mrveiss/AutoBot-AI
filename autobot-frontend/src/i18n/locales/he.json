@@ -221,6 +221,31 @@
     "scope": "Knowledge Root K-Z (20 components)"
   },
   "analytics": {
+    "speechUsage": {
+      "title": "שירותי דיבור חיצוניים",
+      "note": "סיכומי מודלי השפה והתקציבים אינם כוללים דיבור.",
+      "loadFailed": "לא ניתן לטעון את השימוש בדיבור.",
+      "empty": "בתקופה זו לא נשלח דבר לספק דיבור חיצוני.",
+      "total": "עלות דיבור: {cost}",
+      "direction": "כיוון",
+      "provider": "ספק",
+      "model": "מודל",
+      "amount": "כמות",
+      "requests": "בקשות",
+      "failed": "נכשלו",
+      "cost": "עלות",
+      "defaultModel": "ברירת מחדל",
+      "unknown": "לא ידוע",
+      "knownAndUnknown": "{cost} + {count} לא ידועים",
+      "directions": {
+        "recognition": "זיהוי דיבור",
+        "output": "פלט דיבור"
+      },
+      "units": {
+        "seconds": "{amount} שנ׳",
+        "characters": "{amount} תווים"
+      }
+    },
     "codebase": {
       "environment": {
         "modelHint": "מודל: {model}",

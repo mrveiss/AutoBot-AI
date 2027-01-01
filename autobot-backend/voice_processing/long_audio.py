@@ -17,6 +17,7 @@ from media.audio.chunked_transcription import holds_speech, plan_pieces
 from media.audio.recording_energy import measure_wav_levels
 from media.audio.wav_reader import open_wav
 from media.audio.wav_slices import turn_slice
+from services import speech_usage
 
 
 def spans_to_send(wav_path: str, limit: float) -> list[tuple[float, float]] | None:
@@ -71,6 +72,30 @@ def _at_file_times(heard: list, start: float, end: float) -> list:
     return placed
 
 
+def wav_seconds(wav_path: str) -> float | None:
+    """The length the WAV's header states; None when it cannot be read from it. BLOCKING."""
+    try:
+        with open_wav(wav_path) as wav:
+            return wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path)) or None
+    except Exception:
+        return None  # unknown, not 0; measuring never stops a transcription
+
+
+async def _ask(provider, path: str, language: str | None) -> list:
+    """One call of *provider*; what an external one is sent is recorded (#24516)."""
+    if getattr(provider, "is_external", False) is not True:
+        return await provider.transcribe(path, language) or []
+    steps = getattr(provider, "sends_per_request", 1)  # a stand-in provider need not declare it
+    call = speech_usage.SpeechCall(
+        speech_usage.RECOGNITION,
+        provider.provider_name,
+        seconds=await asyncio.to_thread(wav_seconds, path),
+        sends_per_request=steps if isinstance(steps, int) else 1,
+    )
+    with speech_usage.metered(call):
+        return await provider.transcribe(path, language) or []
+
+
 async def transcribe_within_limit(provider, audio_path: str, language: str | None) -> list:
     """``provider.transcribe``, in pieces when the file is longer than one call of it takes.
 
@@ -78,16 +103,16 @@ async def transcribe_within_limit(provider, audio_path: str, language: str | Non
     """
     limit = getattr(provider, "max_audio_seconds", None)
     if not isinstance(limit, (int, float)):
-        return await provider.transcribe(audio_path, language) or []
+        return await _ask(provider, audio_path, language)
     spans = await asyncio.to_thread(spans_to_send, audio_path, limit)
     if spans is None:
-        return await provider.transcribe(audio_path, language) or []
+        return await _ask(provider, audio_path, language)
     segments = []
     for start, end in spans:
         piece = turn_slice(audio_path, start, end)
         path, _rms = await asyncio.to_thread(piece.__enter__)
         try:
-            heard = await provider.transcribe(path, language) or []
+            heard = await _ask(provider, path, language)
         finally:
             await asyncio.to_thread(piece.__exit__, None, None, None)
         segments.extend(_at_file_times(heard, start, end))

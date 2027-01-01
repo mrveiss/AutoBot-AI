@@ -31,6 +31,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from services.agent_analytics import get_agent_analytics
 from services.llm_cost_tracker import get_cost_tracker
+from services.speech_usage import SPEECH_CSV_FIELDS, get_speech_usage, prometheus_lines, speech_csv_rows
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/export", tags=["analytics", "export"])
@@ -156,42 +157,15 @@ async def export_usage_csv(
     Issue #744: Requires admin authentication.
     """
     tracker = get_cost_tracker()
-    records = await tracker.get_recent_usage(limit)
+    records = await tracker.get_recent_usage(limit) + await speech_csv_rows(limit)  # speech has its own list
 
     # Create CSV
     output = io.StringIO()
-    writer = csv.writer(output)
-
-    # Header
-    writer.writerow(
-        [
-            "timestamp",
-            "provider",
-            "model",
-            "input_tokens",
-            "output_tokens",
-            "cost_usd",
-            "session_id",
-            "success",
-            "latency_ms",
-        ]
-    )
-
-    # Data rows
-    for r in records:
-        writer.writerow(
-            [
-                r.get("timestamp", ""),
-                r.get("provider", ""),
-                r.get("model", ""),
-                r.get("input_tokens", 0),
-                r.get("output_tokens", 0),
-                r.get("cost_usd", 0),
-                r.get("session_id", ""),
-                r.get("success", True),
-                r.get("latency_ms", ""),
-            ]
-        )
+    fields = "timestamp,provider,model,input_tokens,output_tokens,cost_usd,session_id,success,latency_ms"
+    # the last three are what a speech record holds (#24516)
+    writer = csv.DictWriter(output, fieldnames=[*fields.split(","), *SPEECH_CSV_FIELDS], extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(records)
 
     csv_content = output.getvalue()
 
@@ -231,8 +205,9 @@ async def export_full_json(
     start_date = end_date - timedelta(days=days)
 
     # Issue #379: Concurrent data collection with asyncio.gather
-    cost_summary, cost_trends, agent_metrics, agent_comparison = await asyncio.gather(
+    cost_summary, speech_usage, cost_trends, agent_metrics, agent_comparison = await asyncio.gather(
         tracker.get_cost_summary(start_date, end_date),
+        get_speech_usage(start_date, end_date),
         tracker.get_cost_trends(days),
         analytics.get_all_agents_metrics(),
         analytics.compare_agents(),
@@ -249,6 +224,7 @@ async def export_full_json(
         "cost_analytics": {
             "summary": cost_summary,
             "trends": cost_trends,
+            "speech": speech_usage,
         },
         "agent_analytics": {
             "metrics": [m.to_dict() for m in agent_metrics],
@@ -385,9 +361,9 @@ async def export_prometheus(
         analytics.get_all_agents_metrics(),
     )
 
-    # Build metrics using helper functions (Issue #620)
     lines = _build_cost_metrics_lines(cost_summary)
     lines.extend(_build_agent_metrics_lines(agent_metrics))
+    lines.extend(prometheus_lines(await get_speech_usage(now_utc() - timedelta(days=30), now_utc())))
 
     prometheus_output = "\n".join(lines) + "\n"
 

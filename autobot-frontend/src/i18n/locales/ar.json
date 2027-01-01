@@ -547,6 +547,31 @@
     }
   },
   "analytics": {
+    "speechUsage": {
+      "title": "خدمات الكلام الخارجية",
+      "note": "لا تشمل إجماليات نماذج اللغة ولا الميزانيات خدمات الكلام.",
+      "loadFailed": "تعذّر تحميل استخدام خدمات الكلام.",
+      "empty": "لم يُرسل شيء إلى مزوّد كلام خارجي خلال هذه الفترة.",
+      "total": "تكلفة الكلام: {cost}",
+      "direction": "الاتجاه",
+      "provider": "المزوّد",
+      "model": "النموذج",
+      "amount": "الكمية",
+      "requests": "الطلبات",
+      "failed": "الفاشلة",
+      "cost": "التكلفة",
+      "defaultModel": "الافتراضي",
+      "unknown": "غير معروفة",
+      "knownAndUnknown": "{cost} + {count} غير معروفة",
+      "directions": {
+        "recognition": "التعرّف على الكلام",
+        "output": "إخراج الكلام"
+      },
+      "units": {
+        "seconds": "{amount} ث",
+        "characters": "{amount} حرفًا"
+      }
+    },
     "title": "التحليلات",
     "dashboard": "لوحة التحكم",
     "codebase": {
