@@ -28,6 +28,7 @@ from repo_tests._ratchet_headroom import (
     classify,
     evaluate,
     failing,
+    import_failure_rows,
     render,
 )
 from repo_tests._reach import REGISTRY, Reach, staleness_enforced
@@ -120,15 +121,21 @@ def test_classify_reads_the_base_only_past_the_ceiling() -> None:
     assert classify(6, 5, lambda: 9) == (Verdict.ALREADY_BREACHING, 9)
 
 
+def test_a_guard_module_that_did_not_import_is_named_as_not_evaluated() -> None:
+    (row,) = import_failure_rows({"repo_tests.broken_guard": "ImportError: x"})
+    assert row.verdict is Verdict.NOT_EVALUATED and "ImportError: x" in row.reason
+    assert "- `module repo_tests.broken_guard`: guard module failed to import" in render([row])
+
+
 @pytest.mark.reach_floor
 def test_every_absolute_ratchet_has_headroom_on_the_tree_that_lands() -> None:
     from repo_tests._paths import repo_root  # noqa: PLC0415
     from repo_tests._reach_base import base_population  # noqa: PLC0415
 
-    import_every_guard()
+    import_failures = import_every_guard()
     declared = [r for r in REGISTRY.values() if not r.name.startswith("self-check::") and r.module]
     assert len(declared) >= 100, f"the population (registered declarations) reads as empty: {len(declared)}"
-    rows = [evaluate(reach, repo_root(), base_population) for reach in declared]
+    rows = [evaluate(reach, repo_root(), base_population) for reach in declared] + import_failure_rows(import_failures)
     assert any(r.verdict is not Verdict.NOT_EVALUATED for r in rows), "no absolute declaration was evaluated"
     report = render(rows)
     print(report)

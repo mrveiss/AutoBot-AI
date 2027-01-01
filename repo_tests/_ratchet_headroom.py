@@ -102,6 +102,14 @@ def evaluate_all(reaches: Iterable[Any], root: Path, base_population: Callable[[
     return [evaluate(reach, root, base_population) for reach in reaches]
 
 
+def import_failure_rows(failures: dict[str, str]) -> list[Headroom]:
+    """One NOT_EVALUATED row per guard module that did not import: its declarations are not in the registry."""
+    return [
+        Headroom(f"module {module}", Verdict.NOT_EVALUATED, reason=f"guard module failed to import: {error}")
+        for module, error in sorted(failures.items())
+    ]
+
+
 def failing(rows: Iterable[Headroom]) -> list[Headroom]:
     """What the landing run fails on: a ceiling this tree crosses. An inherited breach is reported, not failed."""
     return [row for row in rows if row.verdict is Verdict.WOULD_BREACH]
