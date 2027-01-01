@@ -14,6 +14,7 @@ Covers:
 """
 
 import asyncio
+import json
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,6 +23,7 @@ import pytest
 from agents.base_agent_types import AgentRequest
 from agents.npu_code_search_agent import NPUCodeSearchAgent, NpuCodeSearchResult, SearchStats
 from agents.npu_code_search_scan import ScanPattern, scan_patterns
+from constants.ttl_constants import TTL_24_HOURS
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -139,7 +141,10 @@ async def test_fallback_word_matching_marks_npu_not_used():
     """_fallback_word_matching must set npu_acceleration_used=False."""
     agent = _make_agent(npu_available=True)
     agent.stats.npu_acceleration_used = True  # pretend it was set earlier
-    agent.redis_async_client = _AsyncView(_FakeRedis())  # no indexed files
+    agent.redis_client = _FakeRedis()  # a folder indexed and holding no files
+    record = json.dumps({"key_format": 2, "indexed_files": 0})
+    agent.redis_client.setex(agent._get_index_key("/repo", "src"), TTL_24_HOURS, record)
+    agent.redis_async_client = _AsyncView(agent.redis_client)
 
     results = await agent._fallback_word_matching("auth", None, 10, "src")
 
@@ -280,6 +285,9 @@ class _FakeRedis:
 
     def scard(self, key):
         return len(self.data.get(key, ()))
+
+    def smembers(self, key):
+        return set(self.data.get(key, ()))
 
     def delete(self, key):
         self.data.pop(key, None)

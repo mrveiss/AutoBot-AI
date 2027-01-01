@@ -37,10 +37,14 @@ class _Finding:
     size_lines: int
     signature: str
     preview: str = ""  # read only for a finding that is shown
+    sizes: List[int] | None = None  # lines per place, where places differ (a function's comments)
+
+    def size_at(self, number: int) -> int:
+        return self.sizes[number] if self.sizes else self.size_lines
 
     @property
     def saved_lines(self) -> int:
-        return self.size_lines * (len(self.places) - 1)
+        return sum(self.size_at(number) for number in range(1, len(self.places)))
 
     def to_dict(self) -> Dict[str, Any]:
         long = len(self.preview) > _PREVIEW_CHARS
@@ -112,7 +116,10 @@ def _merge_windows(blocks: Dict[bytes, List[Place]], size: int) -> List[_Finding
 
 
 def _drop_contained(findings: List[_Finding]) -> List[_Finding]:
-    """Without the findings whose every place already lies inside one other, larger finding."""
+    """Without the findings whose every place already lies inside one other, larger finding.
+
+    So a repetition inside such a finding is not reported on its own.
+    """
     measured = [(finding, _covered(finding.places, finding.size_lines)) for finding in findings]
     measured.sort(key=lambda m: sum(end - start for ranges in m[1].values() for start, end in ranges), reverse=True)
     kept: List[Tuple[_Finding, Dict[str, list]]] = []
@@ -143,8 +150,8 @@ def _redundant_lines(findings: List[_Finding]) -> int:
     """Lines that repeat an earlier place of some finding, each counted once."""
     copies: Dict[str, list] = defaultdict(list)
     for finding in findings:
-        for path, line in finding.places[1:]:
-            copies[path].append((line, line + finding.size_lines))
+        for number, (path, line) in enumerate(finding.places[1:], start=1):
+            copies[path].append((line, line + finding.size_at(number)))
     return sum(end - start for ranges in copies.values() for start, end in _union(ranges))
 
 
@@ -178,7 +185,7 @@ class _Collector:
         self.block_lines = block_lines
         self.blocks: Dict[bytes, List[Place]] = defaultdict(list)
         self.functions: Dict[bytes, List[Place]] = defaultdict(list)
-        self.function_lines: Dict[bytes, int] = {}
+        self.function_lines: Dict[Place, int] = {}
 
     def add_file(self, path: str) -> None:
         content = _read(path)
@@ -209,15 +216,15 @@ class _Collector:
             source = "\n".join(lines[node.lineno - 1 : node.end_lineno])
             digest = hashlib.sha256(_normalize(source).encode()).digest()
             self.functions[digest].append((path, node.lineno))
-            self.function_lines.setdefault(digest, node.end_lineno - node.lineno + 1)
+            self.function_lines[(path, node.lineno)] = node.end_lineno - node.lineno + 1
 
     def report(self, files: FileCounts) -> Dict[str, Any]:
         blocks = _drop_contained(_merge_windows(self.blocks, self.block_lines))
-        functions = [
-            _Finding(places, self.function_lines[digest], f"func_{digest.hex()}")
-            for digest, places in self.functions.items()
-            if len(places) > 1
-        ]
+        functions = []
+        for digest, places in self.functions.items():
+            if len(places) > 1:
+                sizes = [self.function_lines[place] for place in places]
+                functions.append(_Finding(places, sizes[0], f"func_{digest.hex()}", sizes=sizes))
         found = blocks + functions
         for findings in (blocks, functions):
             findings.sort(key=lambda f: f.saved_lines, reverse=True)

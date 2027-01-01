@@ -19,7 +19,15 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Set, Tuple
 
-from agents.npu_code_search_store import CodeIndexError, current_record, file_key_pattern, from_store
+from agents.npu_code_search_store import (
+    INDEX_TO_BE_REBUILT,
+    NOT_INDEXED,
+    CodeIndexError,
+    CodeIndexStale,
+    current_record,
+    file_key_pattern,
+    from_store,
+)
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_scan import REDIS_SCAN_COUNT, scan_keys
@@ -139,6 +147,33 @@ async def indexed_entries(agent: Any, source_id: str | None) -> AsyncIterator[Di
                 yield json.loads(raw)
             except ValueError as exc:
                 logger.error("Skipping a malformed code index entry: %s", exc)
+
+
+async def require_index(agent: Any, source_id: str | None) -> None:
+    """Before "no matches" is answered: the source must hold an index in the current form (#24409)."""
+    scope = agent._scope(source_id)
+    client = await _async_client(agent)
+    if await from_store(scan_keys(client, file_key_pattern(scope))):
+        return
+    if await from_store(scan_keys(client, f"{scope}file:*")):  # entries, all of the older form
+        raise CodeIndexStale(INDEX_TO_BE_REBUILT)
+    records = await from_store(scan_keys(client, f"{scope}meta:*"))
+    if not records:
+        raise CodeIndexStale(NOT_INDEXED)
+    for key in records:  # a current record without entries is a folder that holds nothing
+        if await from_store(asyncio.to_thread(current_record, agent.redis_client, key)):
+            return
+    raise CodeIndexStale(INDEX_TO_BE_REBUILT)
+
+
+async def searchable_entries(agent: Any, source_id: str | None) -> AsyncIterator[Dict[str, Any]]:
+    """``indexed_entries`` for a search: a source with nothing to search fails unless it was indexed."""
+    found = False
+    async for entry in indexed_entries(agent, source_id):
+        found = True
+        yield entry
+    if not found:
+        await require_index(agent, source_id)
 
 
 async def delete_matching(agent: Any, pattern: str) -> int:
@@ -296,12 +331,13 @@ async def indexed_files(
     A folder recorded as indexed whose entries are all gone is indexed again, once.
     """
     root = os.path.realpath(root) if root else None
+    before = await _index_marker(agent, source_id, root)  # read before the pass, to know if it was replaced
     for attempt in (1, 2):
         async for found in _files_under(agent, source_id, root, counts, wanted):
             yield found
-        if attempt == 2 or counts.seen or not (await _index_marker(agent, source_id, root)).get("indexed_files"):
+        if attempt == 2 or counts.seen or not before.get("indexed_files"):
             break
-        await agent.index_codebase(root, True, source_id=source_id)
+        await agent.index_codebase(root, source_id=source_id, replacing=before.get("timestamp"))
     await _check_counts(agent, source_id, root, counts)
 
 

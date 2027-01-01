@@ -21,6 +21,7 @@ from agents.npu_code_search_agent import (
     search_codebase,
 )
 from agents.npu_code_search_scan import REGEX_NOT_OFFERED, index_failed
+from agents.npu_code_search_store import CodeIndexStale
 from api.code_search_declarations import analyze_all_declarations, build_declarations_summary
 from api.code_search_duplicates import build_duplicate_candidate, build_duplicates_response
 from api.code_search_examples import SEARCH_EXAMPLES_DATA
@@ -204,6 +205,8 @@ async def search_code(request: CodeSearchRequest, user=Depends(get_current_user)
             },
         )
 
+    except CodeIndexStale as e:
+        raise HTTPException(status_code=409, detail=str(e))  # its text holds no path
     except Exception as e:
         reraise_http_or_refusal(e)  # 400 stays 400; a refused query space is a 503 with its reason (#18185)
         logger.error("Search endpoint error: %s", e)
@@ -505,6 +508,8 @@ async def get_codebase_statistics(source_id: SourceIdQuery, user=Depends(get_cur
         # Get current index status
         index_status = await _get_code_search_agent().get_index_status(source_id)
 
+        if index_status.get("status") == "error":  # a store failure is not "nothing indexed"
+            raise HTTPException(status_code=500, detail="Statistics failed")
         if not index_status.get("total_files_indexed", 0) > 0:
             raise HTTPException(
                 status_code=404,
