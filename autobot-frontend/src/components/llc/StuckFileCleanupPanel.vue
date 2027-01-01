@@ -9,7 +9,7 @@
       </template>
     </BaseAlert>
     <BaseAlert v-if="reloadNeeded" variant="warning" class="mb-3" :message="$t('approvals.version.reload')" data-testid="approval-reload" />
-    <section v-if="pending.length > 0" class="p-3 mb-3 border rounded-md" data-testid="removal-proposals">
+    <section v-if="isAdmin && pending.length > 0" class="p-3 mb-3 border rounded-md" data-testid="removal-proposals">
       <p class="font-semibold">{{ $t('llc.approvals.removals.title', { count: pending.length }) }}</p>
       <p class="text-sm text-secondary mb-2">{{ $t('llc.approvals.removals.hint') }}</p>
       <ul>

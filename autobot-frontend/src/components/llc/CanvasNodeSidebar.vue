@@ -52,7 +52,7 @@ const props = defineProps<{
   node: OrgNode
   companyId: string
   terminating: boolean
-  /** Whether the viewer may pause/resume/terminate: the server refuses all but a company owner/admin (#21001). */
+  /** Whether the viewer may pause/resume/terminate/set the heartbeat: the server refuses all but a company owner/admin (#21001). */
   canControl?: boolean
 }>()
 
@@ -501,6 +501,7 @@ const formatTime = createDateFormatter({ emptyText: () => t('llc.orgChart.never'
         :company-id="companyId"
         :agent-id="node.id"
         :enabled="node.heartbeat_enabled ?? false"
+        :read-only="!canControl"
         @changed="(on: boolean) => emit('heartbeat', node, on)"
       />
       <button

@@ -117,3 +117,36 @@ describe('useApprovalGatesStore (#20917)', () => {
     expect(store.count).toBe(0)
   })
 })
+
+describe('useApprovalGatesStore overlapping reads (#20988)', () => {
+  function held() {
+    let resolve: (rows: unknown[]) => void = () => {}
+    let reject: (err: Error) => void = () => {}
+    const promise = new Promise<unknown[]>((ok, no) => { resolve = ok; reject = no })
+    return { promise, resolve, reject }
+  }
+
+  it.each(['answer', 'error'])('drops the late %s of an older read', async (kind) => {
+    const old = held()
+    get.mockReturnValueOnce(old.promise).mockResolvedValueOnce([])
+    const store = useApprovalGatesStore()
+    const first = store.load()
+    await store.load()
+    if (kind === 'answer') old.resolve([ROW])
+    else old.reject(new Error('HTTP 503'))
+    await first
+    expect(store.pending).toEqual([])
+    expect(store.loadFailed).toBe(false)
+  })
+
+  it('a read in flight at stop() does not refill the list', async () => {
+    const late = held()
+    get.mockReturnValueOnce(late.promise)
+    const store = useApprovalGatesStore()
+    const running = store.start()
+    store.stop()
+    late.resolve([ROW])
+    await running
+    expect(store.pending).toEqual([])
+  })
+})

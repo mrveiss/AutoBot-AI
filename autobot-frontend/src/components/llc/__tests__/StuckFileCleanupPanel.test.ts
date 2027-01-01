@@ -24,6 +24,7 @@ vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }))
 
+import { useApprovalGatesStore } from '@/stores/useApprovalGatesStore'
 import Panel from '../StuckFileCleanupPanel.vue'
 import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
 
@@ -187,6 +188,14 @@ describe('StuckFileCleanupPanel on the shared approvals store (#20988)', () => {
 
     expect(page.text().split(PROPOSALS[0].title)).toHaveLength(2)
     expect(page.get('[data-testid="waiting-for-you"]').text()).toContain('Something else')
+  })
+
+  it('offers no decision while the status read has not shown the viewer to be an admin', async () => {
+    await useApprovalGatesStore().start() // the nav badge has already read the list
+    get.mockRejectedValue(new HttpError(500, 'boom'))
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
   })
 
   it('says so when the pending list cannot be read', async () => {

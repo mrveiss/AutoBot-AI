@@ -68,6 +68,9 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
   const viewerRole = ref<string | null>(null)
   const viewerIsCompanyAdmin = computed(() => viewerRole.value === 'owner' || viewerRole.value === 'admin')
   const standingKnown = ref(false)
+  // The last answer was a failure, until a load succeeds: a retry keeps its notice on screen while it runs.
+  const standingFailed = ref(false)
+  const standingLoading = ref(false)
   const isLoading = ref(false)
   const errorMessage = ref('')
   const pendingUserId = ref<string | null>(null)
@@ -87,6 +90,7 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
     // A reload keeps the table on screen; only the first load of a company shows the loading state.
     isLoading.value = members.value.length === 0
     errorMessage.value = ''
+    standingLoading.value = true
     try {
       const res = await api.get<MembersResponse>(base(id))
       if (!current()) return
@@ -97,14 +101,16 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
       viewerCanManage.value = res.viewer_can_manage
       viewerRole.value = res.viewer_role ?? null
       standingKnown.value = true
+      standingFailed.value = false
     } catch (err) {
       logger.error('Failed to load members', err)
       if (!current()) return
       errorMessage.value = t('llcMembers.loadError')
+      standingFailed.value = true
       // A failed RELOAD keeps the last rows (stale, controls withheld); a failed first load has none to keep.
       resetStanding(members.value.length > 0)
     } finally {
-      if (current()) isLoading.value = false
+      if (current()) isLoading.value = standingLoading.value = false
     }
   }
 
@@ -170,11 +176,12 @@ export function useCompanyMembers(api: MembersApi, companyId: () => string) {
   watch(companyId, () => {
     generation += 1
     resetStanding()
+    standingFailed.value = standingLoading.value = false
     errorMessage.value = ''
     pendingUserId.value = null
     isLoading.value = false
     void load()
   })
 
-  return { members, grantableRoles, viewerCanManage, viewerIsCompanyAdmin, standingKnown, isLoading, errorMessage, pendingUserId, load, changeRole, removeMember }
+  return { members, grantableRoles, viewerCanManage, viewerIsCompanyAdmin, standingKnown, standingFailed, standingLoading, isLoading, errorMessage, pendingUserId, load, changeRole, removeMember }
 }

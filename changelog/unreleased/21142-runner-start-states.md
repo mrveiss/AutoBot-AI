@@ -4,3 +4,4 @@ scope: frontend
 issue: 21142
 ---
 The workflow runner shows a workflow that has not been started as pending instead of with a spinner. After the server accepts a start whose status cannot be read, Cancel is offered and Start is not, the notice is about the workflow that was started, and Refresh re-reads the selected workflow as well as the list.
+Run again is treated like Start: one notice, and no second Start for an accepted one.

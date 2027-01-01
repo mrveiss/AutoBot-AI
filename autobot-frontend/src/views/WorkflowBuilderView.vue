@@ -1177,8 +1177,7 @@ async function handleReRunWorkflow(workflowId: string): Promise<void> {
   };
   const newId = await createWorkflowFromTemplate(template, `session_${Date.now()}`);
   if (newId) {
-    await startWorkflow(newId);
-    showToast(t('workflow.builder.rerunning', { name: existing.name }), 'success');
+    await handleStartWorkflow(newId, t('workflow.builder.rerunning', { name: existing.name })); // one toast, by outcome
     navigateTo('runner');
   } else {
     showToast(t('workflow.builder.rerunFailed'), 'error');

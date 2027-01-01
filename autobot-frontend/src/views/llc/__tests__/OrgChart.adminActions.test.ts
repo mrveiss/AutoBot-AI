@@ -89,6 +89,7 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     expect(wrapper.findComponent(CanvasNodeSidebar).exists()).toBe(true)
     expect(wrapper.find('[data-testid="org-drawer-pause"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-heartbeat-control"] [role="switch"]').exists()).toBe(true)
   })
 
   it.each(['member', 'lead', 'guest', null, 'fail'])('hides pause and terminate from viewer role %s', async (role) => {
@@ -98,6 +99,9 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     expect(wrapper.findComponent(CanvasNodeSidebar).exists()).toBe(true)
     expect(wrapper.find('[data-testid="org-drawer-pause"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(false)
+    // The heartbeat state stays readable; only its switch is a board write.
+    expect(wrapper.find('[data-testid="agent-heartbeat-state"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-heartbeat-control"] [role="switch"]').exists()).toBe(false)
   })
 
   async function peopleList(role: string | null | 'fail', canManage?: boolean) {
@@ -131,5 +135,7 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     await openDrawer(wrapper)
     expect(wrapper.find('[data-testid="org-drawer-pause"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-heartbeat-state"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-heartbeat-control"] [role="switch"]').exists()).toBe(false)
   })
 })

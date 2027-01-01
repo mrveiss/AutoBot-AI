@@ -79,27 +79,37 @@ export function useCompanyPeople(companyId: string) {
   // #15945: an empty list after a failed load is not an empty company; a picker must tell them apart.
   const loadFailed = ref(false)
 
+  // Of overlapping loads only the newest writes, so an older answer cannot leave `loadFailed` or its rows behind.
+  let loadSeq = 0
+
   /** One request of the load: a failure costs its own half only, and marks the load failed. */
-  async function part(request: () => Promise<void>): Promise<void> {
+  async function part(mine: number, read: () => Promise<() => void>): Promise<void> {
     try {
-      await request()
+      const apply = await read()
+      if (mine === loadSeq) apply()
     } catch (err) {
       logger.error('Failed to load company people', err)
-      loadFailed.value = true
+      if (mine === loadSeq) loadFailed.value = true
     }
   }
 
-  async function loadAgents(): Promise<void> {
+  async function readAgents(): Promise<() => void> {
     const org = await useApiClient().get<{ nodes: OrgNode[] }>(`/api/llc/companies/${companyId}/org-chart`)
     const flat: AgentOption[] = []
     flattenAgents(org?.nodes ?? [], flat)
-    agents.value = flat
+    return () => {
+      agents.value = flat
+    }
   }
 
-  async function loadMembers(): Promise<void> {
+  async function readMembers(): Promise<() => void> {
     const members = await useApiClient().get<MembersResponse>(`/api/llc/companies/${companyId}/members`)
     // #21096: a reply without the envelope (a legacy array) is a failed load, not an empty company.
     if (!isMembersEnvelope(members)) throw new Error('members response is not the envelope')
+    return () => applyMembers(members)
+  }
+
+  function applyMembers(members: MembersResponse): void {
     // #14939: `display_name` is never null -- `list_members` resolves the whole ladder server-side.
     // #21096: the verdict is the response's own, so a company with no rows still carries it.
     const rows = members.members
@@ -120,6 +130,7 @@ export function useCompanyPeople(companyId: string) {
   }
 
   async function load(): Promise<void> {
+    const mine = ++loadSeq
     isLoading.value = true
     loadFailed.value = false
     // A failed half must not keep an earlier load's answer.
@@ -127,8 +138,8 @@ export function useCompanyPeople(companyId: string) {
     humans.value = []
     inactiveHumans.value = []
     viewerCanManage.value = false
-    await Promise.all([part(loadAgents), part(loadMembers)])
-    isLoading.value = false
+    await Promise.all([part(mine, readAgents), part(mine, readMembers)])
+    if (mine === loadSeq) isLoading.value = false
   }
 
   return { agents, optionText, humans, inactiveHumans, viewerCanManage, isLoading, loadFailed, load }

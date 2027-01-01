@@ -155,6 +155,25 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     expect(startWorkflow).toHaveBeenCalledTimes(1)
   })
 
+  // #21142: Re-run starts through the same handler as Start: one toast, and an accepted start is remembered.
+  it.each([
+    ['confirmed', 'success'],
+    ['unconfirmed', 'warning'],
+    ['failed', 'error'],
+  ] as const)('a re-run whose start is %s shows one %s toast', async (outcome, type) => {
+    route.params.section = 'history'
+    startWorkflow.mockResolvedValue(outcome)
+    getWorkflowStatus.mockResolvedValue({ ...SAVED, workflow_id: 'wf-old', name: 'Old flow' })
+    const w = runner()
+    w.findComponent({ name: 'WorkflowHistory' }).vm.$emit('re-run', 'wf-old')
+    await flushPromises()
+    expect(startWorkflow).toHaveBeenCalledTimes(1)
+    expect(showToast.mock.calls.map((c) => c[1])).toEqual([type])
+    if (outcome === 'confirmed') expect(toasts('success')[0]).toContain('Old flow')
+    const accepted = w.findComponent({ name: 'WorkflowRunner' }).props('acceptedStarts') as Set<string>
+    expect(accepted.has('wf-new')).toBe(outcome !== 'failed')
+  })
+
   // #21142: outside the runner tab the cards sit above the loading / error / content switch.
   it.each([
     ['waiting', false, null, '.content-body'],

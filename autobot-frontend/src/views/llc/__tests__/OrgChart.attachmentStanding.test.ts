@@ -127,6 +127,20 @@ describe('OrgChart attachment controls follow the server owner/admin check (#206
     for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(true)
   })
 
+  it('keeps the notice, with its button disabled, while the retry is out (#21143)', async () => {
+    respond(() => Promise.reject(new Error('HTTP 503')))
+    const wrapper = await canvasWrapper()
+    let answer: (value: unknown) => void = () => {}
+    const pending = new Promise((r) => { answer = r })
+    respond(() => pending)
+    await wrapper.get('[data-testid="org-standing-retry"]').trigger('click')
+    expect(wrapper.get('[data-testid="org-standing-unavailable"]').attributes('role')).toBe('status')
+    expect(wrapper.get('[data-testid="org-standing-retry"]').attributes('disabled')).toBeDefined()
+    answer(member('owner'))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="org-standing-unavailable"]').exists()).toBe(false)
+  })
+
   it('offers a retry on the standing notice that brings the controls back (#21143)', async () => {
     respond(() => Promise.reject(new Error('HTTP 503')))
     const wrapper = await canvasWrapper()

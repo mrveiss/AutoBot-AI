@@ -41,11 +41,24 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   const count = computed(() => pending.value.length)
   let unsubscribe: (() => void) | null = null
 
-  async function load(): Promise<void> {
+  // Only the newest read writes; `stop` revokes the one in flight, so a late answer cannot refill a signed-out list.
+  let loadSeq = 0
+  let latest: Promise<void> = Promise.resolve()
+
+  /** Resolves when the newest read has settled, so a superseded caller still sees a current list. */
+  function load(): Promise<void> {
+    latest = read(++loadSeq)
+    return latest
+  }
+
+  async function read(mine: number): Promise<void> {
     try {
-      pending.value = await useApiClient().get<PendingApproval[]>(PENDING_ENDPOINT)
+      const rows = await useApiClient().get<PendingApproval[]>(PENDING_ENDPOINT)
+      if (mine !== loadSeq) return latest
+      pending.value = rows
       loadFailed.value = false
     } catch (err) {
+      if (mine !== loadSeq) return latest
       loadFailed.value = true
       logger.error('Failed to load pending approvals', err)
     }
@@ -89,7 +102,10 @@ export const useApprovalGatesStore = defineStore('approvalGates', () => {
   function stop(): void {
     unsubscribe?.()
     unsubscribe = null
+    loadSeq++
+    latest = Promise.resolve()
     pending.value = []
+    loadFailed.value = false
   }
 
   return { pending, count, loadFailed, deciding, load, decide, start, stop }

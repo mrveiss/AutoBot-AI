@@ -79,7 +79,7 @@ const route = useRoute() as ReturnType<typeof useRoute> | undefined
 const { companyId, resolveCompanyId } = useLlcCompanyContext()
 // #20682/#21143: hidden until the members response says who. Attach/detach follow `viewer_can_manage`; contact delete and
 // agent controls need an owner/admin membership (no platform-admin pass on the server), so they follow the role.
-const { viewerCanManage: canManageCompany, viewerIsCompanyAdmin: isCompanyAdmin, errorMessage: standingError, load: loadViewerStanding } = useCompanyMembers(api, () => companyId.value ?? '')
+const { viewerCanManage: canManageCompany, viewerIsCompanyAdmin: isCompanyAdmin, standingFailed, standingLoading, load: loadViewerStanding } = useCompanyMembers(api, () => companyId.value ?? '')
 
 const tree = ref<OrgNode[]>([])
 const isLoading = ref(false)
@@ -1039,7 +1039,7 @@ onMounted(() => {
       />
     </div>
 
-    <p v-if="standingError" class="mb-2 text-xs text-autobot-text-muted" data-testid="org-standing-unavailable">{{ t('llc.orgChart.standingUnavailable') }} <button type="button" class="ml-2 underline" data-testid="org-standing-retry" @click="loadViewerStanding">{{ t('llc.orgChart.retry') }}</button></p>
+    <p v-if="standingFailed" role="status" class="mb-2 text-xs text-autobot-text-muted" data-testid="org-standing-unavailable">{{ t('llc.orgChart.standingUnavailable') }} <button type="button" class="ml-2 underline" data-testid="org-standing-retry" :disabled="standingLoading" @click="loadViewerStanding">{{ t('llc.orgChart.retry') }}</button></p>
     <div v-if="error && viewMode !== 'planner'" class="rounded-lg bg-autobot-error-bg border border-autobot-error p-4 text-autobot-error text-sm mb-4">
       {{ error }}
       <button class="ml-4 underline" @click="fetchTree">{{ t('llc.orgChart.retry') }}</button>

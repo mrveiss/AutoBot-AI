@@ -313,7 +313,7 @@ const isAssigning = ref(false)
 
 function openAssign() {
   showAssign.value = true
-  if (people.agents.value.length === 0 && people.humans.value.length === 0) void people.load()
+  if (people.loadFailed.value || (people.agents.value.length === 0 && people.humans.value.length === 0)) void people.load()
 }
 
 async function onAssignSelect(value: string) {

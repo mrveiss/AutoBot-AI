@@ -9,7 +9,7 @@
  * second Start while one is in flight is ignored. The calls themselves stay in `useWorkflowBuilder`;
  * this only decides what the user is told.
  */
-import { reactive, type Ref } from 'vue';
+import { reactive, watch, type Ref } from 'vue';
 import type { ActiveWorkflow } from '@/composables/useWorkflowBuilder';
 
 type Toast = (message: string, type: 'success' | 'error' | 'warning' | 'info') => unknown;
@@ -44,6 +44,11 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
   let inFlight = 0;
   // Starts the server accepted. A stale or unread status must not offer Start for one of these again.
   const acceptedStarts = reactive(new Set<string>());
+  // A newer snapshot of the `committed` workflow (started, re-read) replaces it while it is still on screen:
+  // a superseded lookup may write another workflow over it, and restores `committed` after that.
+  watch(deps.currentWorkflow, (shown) => {
+    if (shown && shown.workflow_id === committed?.workflow_id) committed = shown;
+  }, { flush: 'sync' });
 
   function selectionFailed(): false {
     deps.showToast(deps.t('workflow.builder.selectFailed'), 'error');
@@ -89,33 +94,45 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
     return selectWorkflow(workflowId);
   }
 
-  async function handleStartWorkflow(workflowId: string): Promise<void> {
-    if (deps.executingWorkflow.value || acceptedStarts.has(workflowId)) return;
-    if (deps.companyAgrees && !deps.companyAgrees()) return;
+  /**
+   * Start *workflowId* and tell the user once, by what came of it; *startedMessage* is the confirmed start's
+   * text. Null: nothing was sent (a start in flight or already accepted, or the company is still switching).
+   */
+  async function handleStartWorkflow(workflowId: string, startedMessage?: string): Promise<StartOutcome | null> {
+    if (deps.executingWorkflow.value || acceptedStarts.has(workflowId)) return null;
+    if (deps.companyAgrees && !deps.companyAgrees()) return null;
     let outcome: StartOutcome;
     try {
       outcome = await deps.startWorkflow(workflowId);
     } catch {
       // No answer to the start itself: it is not known to have failed.
       deps.showToast(deps.t('workflow.builder.startUnconfirmed'), 'warning');
-      return;
+      return 'unconfirmed';
     }
     if (outcome === 'failed') {
       deps.showToast(deps.t('workflow.builder.startFailed'), 'error');
-      return;
+      return outcome;
     }
     acceptedStarts.add(workflowId);
-    if (outcome === 'confirmed') deps.showToast(deps.t('workflow.builder.started'), 'success');
+    if (outcome === 'confirmed') deps.showToast(startedMessage ?? deps.t('workflow.builder.started'), 'success');
     else deps.showToast(deps.t('workflow.builder.startUnconfirmed'), 'warning');
+    return outcome;
   }
 
-  /** The runner's Refresh: the active list, and the selected workflow, which is a separate ref. */
+  /** The runner's Refresh: the selected workflow, which is a separate ref, then the active list. */
   async function handleRefresh(): Promise<void> {
-    const reloading = deps.reloadActive?.();
-    const shown = deps.currentWorkflow.value?.workflow_id;
-    // Not through `fetchStatus`: a refresh is not a select, and must not hold back `committed`.
-    if (shown && !(await deps.getWorkflowStatus(shown).catch(() => null))) selectionFailed();
-    await reloading;
+    const before = deps.currentWorkflow.value;
+    const selection = selectSeq;
+    if (before) {
+      // Not through `fetchStatus`: a refresh is not a select, and must not hold back `committed`.
+      const status = await deps.getWorkflowStatus(before.workflow_id).catch(() => null);
+      // A superseded read also answers null. It is no failure: a newer one, or another selection, owns the view.
+      if (!status && selection === selectSeq && deps.currentWorkflow.value === before) {
+        deps.showToast(deps.t('workflow.builder.refreshFailed'), 'warning');
+      }
+    }
+    // After the read: the list reload forgets a workflow that left the list, which would supersede it.
+    await deps.reloadActive?.();
   }
 
   /**
