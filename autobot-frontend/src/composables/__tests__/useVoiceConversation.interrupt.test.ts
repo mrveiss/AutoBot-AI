@@ -292,7 +292,7 @@ describe('useVoiceConversation: speaking over a reply', () => {
     m.browser = true
     const { voice } = await speakingReply()
     m.voice(true)
-    const asking = FakeRecognition.made.at(-1)!
+    const asking = FakeRecognition.made[FakeRecognition.made.length - 1]
 
     voice.toggleListening()
 
