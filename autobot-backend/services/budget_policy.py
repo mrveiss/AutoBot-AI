@@ -16,7 +16,7 @@ from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
@@ -24,7 +24,14 @@ from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from constants.ttl_constants import TTL_24_HOURS
-from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, new_control_id
+from models.heartbeat import (
+    BUDGET_PAUSER,
+    AgentRuntimeState,
+    AgentWakeupRequest,
+    HeartbeatStatus,
+    new_control_id,
+    status_before_stop,
+)
 
 logger = get_logger(__name__)
 
@@ -47,7 +54,7 @@ _session_factory: Optional[async_sessionmaker] = None
 
 
 def configure_session_factory(factory: async_sessionmaker) -> None:
-    """Inject DB session factory for pause/resume operations (GH#6470)."""
+    """Inject DB session factory for the pause (GH#6470)."""
     global _session_factory
     _session_factory = factory
 
@@ -330,7 +337,7 @@ async def apply_action(result: PolicyEvalResult, agent_id: str) -> None:
             f"(${result.current_spend_usd:.4f} / ${result.policy.threshold_usd:.2f} "
             f"for {result.policy.period} {result.policy.scope} scope)"
         )
-        await pause_agent(agent_id, reason=reason, paused_by=f"budget_policy:{result.policy.id}")
+        await pause_agent(agent_id, reason=reason, paused_by=f"{BUDGET_PAUSER}:{result.policy.id}")
     elif result.is_warning:
         logger.warning(
             "Budget warning: agent=%s %.1f%% of %s %s cap ($%.4f / $%.2f)",
@@ -372,11 +379,30 @@ async def _emit_breach_audit(result: PolicyEvalResult, agent_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pause / resume
+# Pause (the way out is the heartbeat control, ``api.heartbeat_controls.apply_resume``)
 # ---------------------------------------------------------------------------
 
 
-async def pause_agent(agent_id: str, reason: str, paused_by: str = "budget_policy") -> None:
+def _write_pause(session: AsyncSession, state: AgentRuntimeState | None, agent_id: str, reason: str, by: str) -> bool:
+    """Put the agent under this pause; False when nothing changed: *by* already paused it, so that pause and the
+    approval asked for it stay valid (#8734), or the agent is terminated."""
+    if state is not None and state.status == HeartbeatStatus.TERMINATED.value:
+        return False
+    if state is not None and state.status == HeartbeatStatus.PAUSED.value and state.paused_by == by:
+        return False
+    if state is None:
+        state = AgentRuntimeState(id=uuid.uuid4(), agent_id=agent_id, status=HeartbeatStatus.DISABLED.value)
+        session.add(state)
+    state.pre_pause_status = status_before_stop(state)
+    state.status = HeartbeatStatus.PAUSED.value
+    state.paused_reason = reason
+    state.paused_at = now_utc()
+    state.paused_by = by
+    state.control_id = new_control_id()
+    return True
+
+
+async def pause_agent(agent_id: str, reason: str, paused_by: str = BUDGET_PAUSER) -> None:
     """
     Pause an agent: set AgentRuntimeState.status='paused', drain wakeup queue,
     and emit governance audit event (GH#6470).
@@ -388,27 +414,9 @@ async def pause_agent(agent_id: str, reason: str, paused_by: str = "budget_polic
     try:
         async with _session_factory() as session:
             state_result = await session.execute(
-                select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id)
+                select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id).with_for_update()
             )
-            state = state_result.scalar_one_or_none()
-
-            if state is None:
-                state = AgentRuntimeState(
-                    id=uuid.uuid4(),
-                    agent_id=agent_id,
-                    status="paused",
-                    paused_reason=reason,
-                    paused_at=now_utc(),
-                    paused_by=paused_by,
-                    control_id=new_control_id(),
-                )
-                session.add(state)
-            else:
-                state.status = "paused"
-                state.paused_reason = reason
-                state.paused_at = now_utc()
-                state.paused_by = paused_by
-                state.control_id = new_control_id()
+            paused_now = _write_pause(session, state_result.scalar_one_or_none(), agent_id, reason, paused_by)
 
             # Drain un-consumed wakeup requests so the agent doesn't wake immediately
             await session.execute(
@@ -419,6 +427,8 @@ async def pause_agent(agent_id: str, reason: str, paused_by: str = "budget_polic
             )
             await session.commit()
 
+        if not paused_now:
+            return
         logger.warning("Agent %s PAUSED — %s", agent_id, reason)
 
         try:
@@ -440,59 +450,6 @@ async def pause_agent(agent_id: str, reason: str, paused_by: str = "budget_polic
 
     except Exception:
         logger.exception("pause_agent failed for agent=%s", agent_id)
-
-
-async def resume_agent(agent_id: str, approved_by: str) -> bool:
-    """
-    Resume a budget-paused agent.
-
-    Callers must verify human authorization before calling.
-    Returns True if the agent was paused and is now active.
-    """
-    if _session_factory is None:
-        logger.error("resume_agent called before configure_session_factory; cannot resume agent=%s", agent_id)
-        return False
-
-    try:
-        async with _session_factory() as session:
-            state_result = await session.execute(
-                select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id)
-            )
-            state = state_result.scalar_one_or_none()
-            if state is None or state.status != "paused":
-                return False
-
-            state.status = "active"
-            state.paused_reason = None
-            state.paused_at = None
-            state.paused_by = None
-            state.control_id = new_control_id()
-            await session.commit()
-
-        logger.info("Agent %s RESUMED by %s", agent_id, approved_by)
-
-        try:
-            from services.audit.audit import AuditCategory, AuditEvent
-            from services.audit.audit import record as record_unified_event
-
-            await record_unified_event(
-                AuditEvent(
-                    category=AuditCategory.GOVERNANCE,
-                    action="agent.budget_resumed",
-                    actor_id=approved_by,
-                    resource_type="agent",
-                    resource_id=agent_id,
-                    metadata={"approved_by": approved_by},
-                )
-            )
-        except Exception:
-            logger.exception("Failed to emit agent.budget_resumed audit for agent=%s", agent_id)
-
-        return True
-
-    except Exception:
-        logger.exception("resume_agent failed for agent=%s", agent_id)
-        return False
 
 
 # ---------------------------------------------------------------------------

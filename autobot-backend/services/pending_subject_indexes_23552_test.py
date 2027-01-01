@@ -8,10 +8,7 @@ The real proposers, helper and approval services run on a SQLite ``approvals`` t
 the migration builds. "Two sessions" is made by hiding the first proposal from the second one's duplicate read.
 """
 
-import importlib.util
-import re
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -28,6 +25,7 @@ from migrations.baseline import INDEX_MARKERS
 from migrations.pending_unique import pending_where
 from models import approval as model
 from models.approval import Approval, ApprovalComment, ApprovalStatus, ApprovalType, TaskApprovalLink
+from testkit.pending_index_upgrade import load_revision, run_upgrade
 
 _NAME = "20270101_145_approvals_pending_per_subject_unique.py"
 _COMPANY = uuid.UUID(int=7)
@@ -50,37 +48,7 @@ def _jsonb_as_json(element, compiler, **kw):
 
 
 def _migration():
-    path = Path(__file__).resolve().parent.parent / "migrations" / "versions" / _NAME
-    spec = importlib.util.spec_from_file_location("mig_pending_per_subject_test", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def _sqlite_sql(sql: str) -> str:
-    """This SQLite predates ``->>`` and ``::``; the same path and column in its own spelling."""
-    return re.sub(r"context ->> '(\w+)'", r"json_extract(context, '$.\1')", sql).replace(
-        "company_id::text", "company_id"
-    )
-
-
-def _upgrade(conn, patch: pytest.MonkeyPatch) -> None:
-    def execute(statement):
-        sql = str(statement)
-        return None if sql.startswith("LOCK TABLE") else conn.execute(text(_sqlite_sql(sql)))
-
-    def create_index(name, table, columns, *, unique, postgresql_where):
-        keys = ", ".join(_sqlite_sql(str(column)) for column in columns)
-        where = _sqlite_sql(str(postgresql_where))
-        conn.execute(text(f"CREATE UNIQUE INDEX {name} ON {table} ({keys}) WHERE {where}"))
-
-    mod = _migration()
-    bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), execute=execute)
-    patch.setattr(mod.op, "get_bind", lambda: bind)
-    patch.setattr(mod.op, "create_index", create_index)
-    patch.setattr(mod, "has_table", lambda _t: True)
-    patch.setattr(mod, "has_index", lambda _t, _i: False)
-    mod.upgrade()
+    return load_revision(_NAME)
 
 
 @pytest_asyncio.fixture
@@ -89,7 +57,7 @@ async def sessions(tmp_path, monkeypatch):
     async with engine.begin() as conn:
         for table in (Approval, ApprovalComment, TaskApprovalLink):
             await conn.run_sync(table.__table__.create)
-        await conn.run_sync(_upgrade, monkeypatch)
+        await conn.run_sync(lambda sync: run_upgrade(_migration(), sync, monkeypatch))
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: factory)
     monkeypatch.setattr("events.bus.publish_event", AsyncMock())
@@ -127,7 +95,7 @@ def _full_context(index: str, context: dict) -> dict:
 
 def test_the_revision_is_chained_and_each_index_is_a_baseline_marker() -> None:
     mod = _migration()
-    assert (mod.revision, mod.down_revision) == ("20270101_145", "20261228_142")
+    assert (mod.revision, mod.down_revision) == ("20270101_145", "20270101_144")
     assert INDEX_MARKERS["20270101_145"] == tuple(("approvals", name) for name, *_ in mod._INDEXES)
     assert {name for name, *_ in mod._INDEXES} == set(_SUBJECTS)
 

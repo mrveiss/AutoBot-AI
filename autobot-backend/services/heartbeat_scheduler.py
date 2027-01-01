@@ -44,6 +44,8 @@ logger = get_logger(__name__)
 
 _MIN_INTERVAL_SECONDS = 10
 _DEFAULT_MAX_DURATION_SECONDS = 600
+#: What the caller of a manual run is told (#21992).
+NOT_ACTIVE = "Agent is not active, so it cannot be run now"
 
 
 class HeartbeatScheduler:
@@ -171,6 +173,15 @@ class HeartbeatScheduler:
                 name=f"hb-adhoc-{agent_id}",
             )
         return req_id
+
+    async def trigger_now(self, agent_id: str) -> str | None:
+        """Start one manual run; the reason when the agent may not run, and nothing is started (#21992, #22511)."""
+        if await self._should_skip_heartbeat(agent_id):
+            return NOT_ACTIVE
+        if (refusal := await self._company_os_block_reason(agent_id)) is not None:
+            return f"Cannot run: {refusal}"
+        fire_and_forget(self._run_once(agent_id, WakeupTrigger.MANUAL), name=f"hb-manual-{agent_id}")
+        return None
 
     def _spawn_task(self, agent_id: str, interval_seconds: int) -> None:
         """Create and register an asyncio heartbeat task for agent_id (#1407)."""
@@ -458,10 +469,15 @@ class HeartbeatScheduler:
         return {}
 
 
-async def _find_state(session: AsyncSession, agent_id: str, *, for_update: bool = False) -> AgentRuntimeState | None:
-    """Return the agent's AgentRuntimeState, or None when it has none; never writes (#21992)."""
+async def _find_state(
+    session: AsyncSession, agent_id: str, *, for_update: bool = False, skip_locked: bool = False
+) -> AgentRuntimeState | None:
+    """Return the agent's AgentRuntimeState, or None when it has none; never writes (#21992).
+
+    With *skip_locked* a *for_update* read does not wait: a row that another transaction holds is None too.
+    """
     stmt = select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id)
-    result = await session.execute(stmt.with_for_update() if for_update else stmt)
+    result = await session.execute(stmt.with_for_update(skip_locked=skip_locked) if for_update else stmt)
     return result.scalar_one_or_none()
 
 
@@ -480,22 +496,27 @@ async def _get_or_create_state(session: AsyncSession, agent_id: str, *, for_upda
     return state
 
 
-async def _consume_top_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
-    """
-    Fetch and mark-consumed the highest-priority pending wakeup request (#1407).
-
-    Returns the request or None if queue is empty.
-    """
+async def _next_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
+    """The pending wakeup request whose turn it is, or None: the highest priority, then the oldest."""
     result = await session.execute(
         select(AgentWakeupRequest)
         .where(
             AgentWakeupRequest.agent_id == agent_id,
             AgentWakeupRequest.consumed_at.is_(None),
         )
-        .order_by(AgentWakeupRequest.priority.desc())
+        .order_by(AgentWakeupRequest.priority.desc(), AgentWakeupRequest.created_at)
         .limit(1)
     )
-    req = result.scalar_one_or_none()
+    return result.scalar_one_or_none()
+
+
+async def _consume_top_wakeup(session: AsyncSession, agent_id: str) -> AgentWakeupRequest | None:
+    """
+    Fetch and mark-consumed the next pending wakeup request (#1407).
+
+    Returns the request or None if queue is empty.
+    """
+    req = await _next_wakeup(session, agent_id)
     if req is not None:
         req.consumed_at = now_utc()
         await session.flush()

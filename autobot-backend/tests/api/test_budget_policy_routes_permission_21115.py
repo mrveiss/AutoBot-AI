@@ -79,7 +79,6 @@ def client(real_auth_middleware, monkeypatch):
     monkeypatch.setattr(bp, "list_all_policies", _policies)
     monkeypatch.setattr(bp, "list_policies_for_scope", _policies)
     monkeypatch.setattr(bp, "delete_policy", _true)
-    monkeypatch.setattr(bp, "resume_agent", _true)
 
     async def _session():
         return FakeAsyncSession(default_result=FakeResult([]))
@@ -88,6 +87,7 @@ def client(real_auth_middleware, monkeypatch):
     app.include_router(bp.router, prefix="/api")
     app.dependency_overrides[_stub_auth.check_admin_permission] = real_auth_middleware.check_admin_permission
     app.dependency_overrides[get_db_session] = _session
+    app.dependency_overrides[bp._get_scheduler] = lambda: None  # no agent is found, so none is started
     return TestClient(app), identity
 
 

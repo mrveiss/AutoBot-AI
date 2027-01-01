@@ -7,7 +7,7 @@
 Each proposer reads for an open proposal and then creates one, so two requests can both create. A partial unique
 index makes the second insert fail, which the proposer answers as "already proposed".
 
-Chain: descends from ``20261228_142``. A single head is required, so this one is re-parented if another revision
+Chain: descends from ``20270101_144``. A single head is required, so this one is re-parented if another revision
 lands first.
 
 ``NO DATA REWRITE``: rows that are already duplicated are left exactly as they are, and nothing is deleted. An index
@@ -24,7 +24,7 @@ from migrations.guards import has_index, has_table
 from migrations.pending_unique import create_over_duplicates
 
 revision: str = "20270101_145"
-down_revision: Union[str, None] = "20261228_142"
+down_revision: Union[str, None] = "20270101_144"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

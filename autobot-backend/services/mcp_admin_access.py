@@ -58,6 +58,19 @@ async def current_role_of(user_id: str) -> Optional[str]:
         return None
 
 
+async def administrator_now(user_id: Optional[str]) -> bool:
+    """Whether the account *user_id* is an administrator at this moment: what ``check_admin_permission`` asks.
+
+    With authentication off there are no accounts to read, and every caller is one.
+    """
+    from auth_middleware import get_auth_middleware  # noqa: PLC0415  (imports this module)
+
+    if not get_auth_middleware().enable_auth:
+        return True
+    current = await current_role_of(user_id) if user_id else None
+    return current is not None and is_admin_role(current)
+
+
 async def role_for_dispatch(user_id: Optional[str], role: str, bridge: str, tool: str) -> str:
     """The role a chat tool call to an admin-only bridge is judged by; it never exceeds the turn's *role*.
 
@@ -71,10 +84,7 @@ async def role_for_dispatch(user_id: Optional[str], role: str, bridge: str, tool
         return ""
     if not get_auth_middleware().enable_auth:
         return role
-    if not user_id or not is_admin_role(role):
-        return ""
-    current = await current_role_of(user_id)
-    return role if current is not None and is_admin_role(current) else ""
+    return role if is_admin_role(role) and await administrator_now(user_id) else ""
 
 
 async def refusal_at_send(user_id: Optional[str], role: str, bridge: str, tool: str) -> Optional[dict]:
