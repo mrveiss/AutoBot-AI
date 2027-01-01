@@ -10,7 +10,9 @@ import SpeechTermsPanel from '../SpeechTermsPanel.vue'
 const get = vi.fn()
 const put = vi.fn()
 vi.mock('@/utils/ApiClient', () => ({
-  default: { get: (url: string) => get(url), put: (url: string, body: unknown) => put(url, body) },
+  default: {
+    call: (method: 'get' | 'put', path: string, init?: { body?: unknown }) => ({ get, put })[method](path, init?.body),
+  },
 }))
 
 const LIMITS = { max_terms: 50, max_chars: 40 }
@@ -41,7 +43,7 @@ describe('SpeechTermsPanel', () => {
     await panel.find('input').setValue('  Bbb ')
     await panel.find('form').trigger('submit')
     await flushPromises()
-    expect(put).toHaveBeenCalledWith(expect.stringMatching(/\/users\/me\/speech-terms$/), { terms: ['Aaa', 'Bbb'] })
+    expect(put).toHaveBeenCalledWith('/api/users/me/speech-terms', { terms: ['Aaa', 'Bbb'] })
     expect(panel.text()).toContain('Bbb')
   })
 

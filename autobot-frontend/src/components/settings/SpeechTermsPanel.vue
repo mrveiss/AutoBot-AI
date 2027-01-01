@@ -8,7 +8,7 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId } from 'vue'
-import { getApiBase } from '@/config/ssot-config'
+import type { components } from '@/types/generated/api'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -16,11 +16,7 @@ const logger = createLogger('SpeechTermsPanel')
 const inputId = `speech-term-${useId()}`
 const hintId = `speech-terms-hint-${useId()}`
 
-interface SpeechTerms {
-  terms: string[]
-  max_terms: number
-  max_chars: number
-}
+type SpeechTerms = components['schemas']['SpeechTermsResponse']
 const stored = ref<SpeechTerms | null>(null)
 const external = ref(false)
 const draft = ref('')
@@ -31,12 +27,10 @@ const input = ref<HTMLInputElement | null>(null)
 const full = computed(() => !!stored.value && stored.value.terms.length >= stored.value.max_terms)
 const canAdd = computed(() => !!stored.value && !saving.value && !full.value && !!draft.value.trim())
 
-const url = () => `${getApiBase()}/users/me/speech-terms`
-
 async function load(): Promise<void> {
   errorKey.value = ''
   try {
-    stored.value = await apiClient.get<SpeechTerms>(url())
+    stored.value = await apiClient.call('get', '/api/users/me/speech-terms')
   } catch (error) {
     errorKey.value = 'speechTerms.loadFailed'
     logger.warn('Could not read the speech terms', error)
@@ -45,7 +39,7 @@ async function load(): Promise<void> {
 
 async function readProvider(): Promise<void> {
   try {
-    const setup = await apiClient.get<{ external?: boolean }>(`${getApiBase()}/voice/speech-setup/status`)
+    const setup = await apiClient.call('get', '/api/voice/speech-setup/status')
     external.value = !!setup?.external
   } catch (error) {
     logger.warn('Could not read which speech recognition is used', error)
@@ -56,7 +50,7 @@ async function save(terms: string[]): Promise<boolean> {
   saving.value = true
   errorKey.value = ''
   try {
-    stored.value = await apiClient.put<SpeechTerms>(url(), { terms })
+    stored.value = await apiClient.call('put', '/api/users/me/speech-terms', { body: { terms } })
     return true
   } catch {
     errorKey.value = 'speechTerms.saveFailed'
