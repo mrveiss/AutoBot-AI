@@ -40,6 +40,7 @@ class SkillStateSync:
         self._registry = registry
         self._redis_client = redis_client
         self._lock = asyncio.Lock()  # single flight: one read of the store serves all callers
+        self._write_lock = asyncio.Lock()  # held by every local write, and by the read that must not miss one
         self._read_at: float | None = None
         self._generation = 0  # bumped by every local write, so an older read is never applied
         self._unreadable = False
@@ -66,23 +67,30 @@ class SkillStateSync:
         async with self._lock:
             if self._fresh():
                 return
-            generation, started = self._generation, time.monotonic()
-            names = [info["name"] for info in self._registry.list_skills()]
-            try:
-                stored = await asyncio.wait_for(self._read(names), SKILL_STATE_READ_TIMEOUT_S)
-            except Exception as exc:  # noqa: BLE001 -- includes the timeout; the last known state stays
-                self._read_at = started
-                if not self._unreadable:
-                    logger.warning("Skill state unreadable, keeping the last known state: %s", type(exc).__name__)
-                self._unreadable = True
-                return
-            if generation != self._generation:
-                return  # written while reading: the next use reads again
+            if not await self._follow():  # written while reading
+                async with self._write_lock:  # no local write can overlap this read
+                    await self._follow()
+
+    async def _follow(self) -> bool:
+        """Read the store once and apply it; False when a local write made the read stale."""
+        generation, started = self._generation, time.monotonic()
+        names = [info["name"] for info in self._registry.list_skills()]
+        try:
+            stored = await asyncio.wait_for(self._read(names), SKILL_STATE_READ_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 -- includes the timeout; the last known state stays
             self._read_at = started
-            if self._unreadable:
-                logger.info("Skill state is readable again")
-                self._unreadable = False
-            self._apply(stored)
+            if not self._unreadable:
+                logger.warning("Skill state unreadable, keeping the last known state: %s", type(exc).__name__)
+            self._unreadable = True
+            return True
+        if generation != self._generation:
+            return False
+        self._read_at = started
+        if self._unreadable:
+            logger.info("Skill state is readable again")
+            self._unreadable = False
+        self._apply(stored)
+        return True
 
     async def _client(self) -> Any:
         client = await self._redis_client()
@@ -105,12 +113,23 @@ class SkillStateSync:
 
     async def write(self, key: str, name: str, value: Any) -> bool:
         """Store *value* for skill *name*; False when it could not be stored."""
-        self.invalidate(name)
-        try:
-            client = await self._redis_client()
-            return bool(client) and await RedisCache(client).set_json(key, value)
-        finally:
+        async with self._write_lock:
             self.invalidate(name)
+            try:
+                client = await self._redis_client()
+                return bool(client) and await RedisCache(client).set_json(key, value)
+            finally:
+                self.invalidate(name)
+
+    async def create_enabled(self, name: str) -> bool:
+        """Record *name* as enabled only when no flag is recorded; False when one is. Raises when unwritable."""
+        async with self._write_lock:
+            self.invalidate(name)
+            try:
+                client = await self._client()
+                return bool(await client.set(f"{REDIS_SKILL_ENABLED_PREFIX}{name}", json.dumps(True), nx=True))
+            finally:
+                self.invalidate(name)
 
     def _apply(self, stored: Stored) -> None:
         wanted: Dict[str, tuple[BaseSkill, bool]] = {}

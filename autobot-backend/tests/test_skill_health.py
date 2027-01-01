@@ -17,6 +17,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from services.skill_management.skill_feedback import SkillFeedbackAnalyzer
 from services.skill_management.skill_health_scheduler import SkillHealthScheduler
 from services.skill_management.skill_metrics import SkillMetrics
+from skills.manager import SkillManager
 
 
 def _scan_iter_of(keys):
@@ -370,7 +371,11 @@ async def test_health_scheduler_check_all_skills():
                         }
                         mock_stale.return_value = []
 
-                        results = await scheduler.check_all_skills()
+                        with patch(
+                            "services.skill_management.skill_health_scheduler.get_skill_manager",
+                            return_value=MagicMock(spec=SkillManager),
+                        ):
+                            results = await scheduler.check_all_skills()
 
                         assert results["checked"] == 2
                         assert results["healthy"] >= 0
@@ -380,6 +385,8 @@ async def test_health_scheduler_check_all_skills():
 async def test_health_scheduler_auto_disable():
     """Test auto-disabling unhealthy skills."""
     scheduler = SkillHealthScheduler()
+    manager = MagicMock(spec=SkillManager)
+    manager.persist_skill_enabled.return_value = True
 
     with patch("services.skill_management.skill_health_scheduler.get_skill_registry") as mock_registry:
         mock_skill_registry = MagicMock()
@@ -399,9 +406,14 @@ async def test_health_scheduler_auto_disable():
                         }
                         mock_stale.return_value = []
 
-                        results = await scheduler.check_all_skills()
+                        with patch(
+                            "services.skill_management.skill_health_scheduler.get_skill_manager",
+                            return_value=manager,
+                        ):
+                            results = await scheduler.check_all_skills()
 
-                        assert results["disabled"] >= 0
+                        assert results["disabled"] == 1
+                        manager.persist_skill_enabled.assert_awaited_once_with("bad-skill", False)
 
 
 if __name__ == "__main__":

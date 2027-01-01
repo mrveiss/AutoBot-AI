@@ -172,31 +172,48 @@ class SkillManager:
         await self._state.refresh()
 
     async def set_enabled(self, skill_name: str, enabled: bool) -> Dict[str, Any]:
-        """Enable or disable a skill here and in the store; a change the store does not take is undone.
+        """Enable or disable a skill here and in the store; a change the store does not take does not stand.
 
         The one write path of the flag. A refusal for a failed save carries ``not_saved``.
         """
         await self.refresh_state()
+        if enabled:  # switched on only after the store took it
+            result = self._registry.check_enable(skill_name)
+            if not result["success"]:
+                return result
+            if not await self.persist_skill_enabled(skill_name, True):
+                return _not_saved()
+            return self._registry.enable_skill(skill_name)
         skill = self._registry.get(skill_name)
         was_enabled = bool(skill and skill.enabled)
-        switch = self._registry.enable_skill if enabled else self._registry.disable_skill
-        result = switch(skill_name)
-        if not result["success"] or await self.persist_skill_enabled(skill_name, enabled):
+        result = self._registry.disable_skill(skill_name)
+        if not result["success"] or await self.persist_skill_enabled(skill_name, False):
             return result
-        if was_enabled != enabled:
-            (self._registry.enable_skill if was_enabled else self._registry.disable_skill)(skill_name)
-        return {"success": False, "error": STATE_NOT_SAVED, "not_saved": True}
+        if was_enabled:
+            self._registry.enable_skill(skill_name)
+        return _not_saved()
 
     async def auto_enable(self, skill_name: str) -> Dict[str, Any]:
-        """Enable a skill without an admin asking: a recorded disable stands (#24534)."""
+        """Enable a skill without an admin asking: a recorded disable stands (#24534).
+
+        A flag is written only when none is recorded, and never over one that appeared in the meantime.
+        """
+        await self.refresh_state()
         try:
             recorded = await self._state.recorded_enabled(skill_name)
+            if recorded is None:
+                result = self._registry.check_enable(skill_name)
+                if not result["success"]:
+                    return result
+                if await self._state.create_enabled(skill_name):
+                    return self._registry.enable_skill(skill_name)
+                recorded = await self._state.recorded_enabled(skill_name)
         except Exception as exc:  # unknown is not "allowed"
             logger.warning("Cannot tell whether skill %s is disabled: %s", skill_name, type(exc).__name__)
-            return {"success": False, "error": STATE_NOT_SAVED, "not_saved": True}
-        if recorded is False:
+            return _not_saved()
+        if not recorded:
             return {"success": False, "error": f"Skill '{skill_name}' was disabled and stays disabled"}
-        return await self.set_enabled(skill_name, True)
+        return self._registry.enable_skill(skill_name)
 
     async def set_config(self, skill_name: str, config: Dict[str, Any]) -> Dict[str, Any]:
         """Apply and store a skill's configuration; a config the store does not take is undone."""
@@ -208,7 +225,7 @@ class SkillManager:
             return result
         if skill:
             skill.apply_config(previous)
-        return {"success": False, "error": STATE_NOT_SAVED, "not_saved": True}
+        return _not_saved()
 
     async def persist_skill_config(self, skill_name: str, config: Dict[str, Any]) -> bool:
         """Persist a skill's configuration to Redis."""
@@ -339,6 +356,11 @@ class SkillManager:
                 logger.debug("SkillMetrics not available")
                 return None
         return self._metrics
+
+
+def _not_saved() -> Dict[str, Any]:
+    """The refusal for a change the store did not take."""
+    return {"success": False, "error": STATE_NOT_SAVED, "not_saved": True}
 
 
 def _matches_query(skill_info: Dict[str, Any], query: str) -> bool:

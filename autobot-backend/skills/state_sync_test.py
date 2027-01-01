@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Every worker follows the stored skill state (#24534): two managers over one store."""
 
+import asyncio
 import logging
 
 import pytest
@@ -31,9 +32,12 @@ class _Store:
         self._check()
         return self.data.get(key)
 
-    async def set(self, key, value, ex=None):
+    async def set(self, key, value, ex=None, nx=False):
         self._check()
+        if nx and key in self.data:
+            return None
         self.data[key] = value
+        return True
 
     async def mget(self, keys):
         self._check()
@@ -201,3 +205,80 @@ async def test_the_api_answers_from_the_stored_state(store, monkeypatch):
         skills_api._changed(await second.set_enabled("alpha", False))
     assert refused.value.status_code == 503
     assert _enabled(second, "alpha")
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_never_ends_with_a_known_stale_state(store, monkeypatch):
+    manager = _worker(("alpha", []), ("beta", []))
+    store.data["skills:enabled:alpha"] = "true"  # another worker's change
+    read, writes = store.mget, []
+
+    async def _write_lands_during_every_read(keys):
+        values = await read(keys)
+        writes.append(asyncio.create_task(manager.persist_skill_config("beta", {"depth": 2})))
+        await asyncio.sleep(0)
+        return values
+
+    monkeypatch.setattr(store, "mget", _write_lands_during_every_read)
+
+    await manager.refresh_state()
+
+    assert _enabled(manager, "alpha")
+    assert store.reads == 2
+    await asyncio.gather(*writes)
+
+
+@pytest.mark.asyncio
+async def test_an_automatic_enable_of_a_recorded_enabled_skill_writes_nothing(store, monkeypatch):
+    first, second = _worker(), _worker()
+    await first.set_enabled("alpha", True)
+    generation = second._state._generation
+
+    async def _no_write(*_args, **_kwargs):
+        raise AssertionError("a recorded flag was written again")
+
+    monkeypatch.setattr(store, "set", _no_write)
+
+    result = await second.auto_enable("alpha")
+
+    assert result["success"]
+    assert _enabled(second, "alpha")
+    assert second._state._generation == generation
+
+
+@pytest.mark.asyncio
+async def test_a_disable_landing_during_an_automatic_enable_stands(store, monkeypatch):
+    manager = _worker()
+    read = store.get
+
+    async def _disabled_right_after_the_first_read(key):
+        value = await read(key)
+        store.data[key] = "false"
+        return value
+
+    monkeypatch.setattr(store, "get", _disabled_right_after_the_first_read)
+
+    result = await manager.auto_enable("alpha")
+
+    assert not result["success"]
+    assert store.data["skills:enabled:alpha"] == "false"
+    assert not _enabled(manager, "alpha")
+
+
+@pytest.mark.asyncio
+async def test_a_skill_is_switched_on_only_after_the_store_took_it(store, monkeypatch):
+    manager = _worker()
+    skill = manager.registry.get("alpha")
+    status, seen = skill.status, []
+
+    async def _refusing_set(*_args, **_kwargs):
+        seen.append(skill.enabled)
+        raise ConnectionError("read only")
+
+    monkeypatch.setattr(store, "set", _refusing_set)
+
+    result = await manager.set_enabled("alpha", True)
+
+    assert result["not_saved"]
+    assert seen == [False]
+    assert skill.status == status
