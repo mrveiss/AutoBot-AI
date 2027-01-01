@@ -7,6 +7,8 @@
 # instead of restated here (#18127: a hand-copied floor drifted when a dependabot bump moved the
 # manifest). One declaration, the manifest. Included by watermark_packages.yml
 # (the watermark packages, from the provision and from the settings Apply), so both install the same values.
+# huggingface_hub's range stands in constraints/shared.txt, so that file is read first and the manifest's bare
+# name is never taken for it (#19908).
 # torch is not read here: the manifest lists it bare, and packages.yml takes its pin from constraints/shared.txt (#19930).
 #
 # Read from the CONTROLLER via role_path, whose depth is fixed (#20509), the same anchor
@@ -20,7 +22,8 @@
   ansible.builtin.set_fact:
     _tts_manifest_requirements: >-
       {{ _tts_manifest_requirements | default({}) | combine({
-           item: lookup('file', role_path ~ '/../../../../autobot-tts-worker/requirements.txt')
+           item: (lookup('file', role_path ~ '/../../../../constraints/shared.txt') ~ '\n'
+                  ~ lookup('file', role_path ~ '/../../../../autobot-tts-worker/requirements.txt'))
                  | regex_search('^' ~ item ~ '(?![A-Za-z0-9_.-])[^\s#]*', multiline=True)
          }) }}
   loop:
@@ -36,8 +39,9 @@
     that:
       - _tts_manifest_requirements[item] is string
       - _tts_manifest_requirements[item].startswith(item)
+      - _tts_manifest_requirements[item] != item
     fail_msg: >-
-      Could not read a {{ item }} requirement from autobot-tts-worker/requirements.txt
+      Could not read a versioned {{ item }} requirement from autobot-tts-worker/requirements.txt or constraints/shared.txt
       (got {{ _tts_manifest_requirements[item] | default('<undefined>') }}). This role takes
       the version from that manifest (#18127).
   loop: "{{ _tts_manifest_requirements | list }}"

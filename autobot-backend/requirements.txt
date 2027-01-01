@@ -80,7 +80,7 @@ protobuf  # cap/floor rationale lives in ../requirements.txt (#15070, #4061); th
 sentence-transformers
 # Whisper and Wav2Vec2 in multimodal_processor/processors/{voice,vision}.py, which raise without it. Declared
 # here, not in the optional media file, because speech recognition needs it on every host (#19863).
-transformers==5.27.1  # the version CI tests (requirements-ci/ai-ml.txt); raise both together
+transformers  # version from constraints/shared.txt
 torch  # version from constraints/shared.txt (#19330); embeddings/transcriber/multimodal; installed CPU-only in the default image (#10251). GPU build via requirements-gpu-torch.txt (#15162)
 torchvision  # version from constraints/shared.txt, paired with torch (#19330); CPU-only by default (#10251)
 # torchaudio is not listed here: speaker separation brings it in (requirements-media.txt), at the version
@@ -153,7 +153,6 @@ watchdog
 aiohttp  # Async HTTP client - SECURITY UPDATE
 httpx  # Issue #4412: hub registry fetches (async HTTP)
 httpx2  # starlette TestClient uses it; without it starlette warns and falls back to deprecated httpx (#22933)
-pywebpush>=2.5.0        # VAPID/RFC8291 browser push delivery (GH#4459)
 beautifulsoup4  # HTML parsing for link pipeline
 # pillow is built from the immutable upstream commit carrying the CVE-2026-137940 fix (PR 10641, tree 13.1.0.dev0) until the
 # 13.1.0 release; switch back to the PyPI release `pillow>=13.1.0` then (#23594). Audited by the OSV pass of the

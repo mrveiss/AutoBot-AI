@@ -64,6 +64,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]
@@ -184,6 +188,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]
@@ -488,6 +496,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]
@@ -564,6 +576,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]
@@ -629,6 +645,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]
@@ -861,6 +881,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]
@@ -920,6 +944,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]
@@ -1073,6 +1101,10 @@ updates:
         patterns:
           - "*"
     ignore:
+      - dependency-name: "tokenizers"
+        # #19908: tokenizers lives in constraints/shared.txt, which this block reaches; 0.24.0 is the first
+        # release transformers cannot take (#17838).
+        versions: [">=0.24"]
       - dependency-name: "anthropic"
         # #21472 (maintainer decision 2026-11-16): held at main's line; anthropic 2 is a deliberate bump, not a grouped one.
         versions: [">=2.0.0"]

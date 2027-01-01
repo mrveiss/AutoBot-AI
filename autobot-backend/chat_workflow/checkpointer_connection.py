@@ -17,6 +17,7 @@ redisvl) and this deployment's RediSearch only operates on logical db 0
 
 from typing import Any
 
+from autobot_shared.redis_management.pool_params import RESP_PROTOCOL
 from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.secret_redaction import redact_content, redact_url_userinfo
 from autobot_shared.ssot_config import config as ssot
@@ -29,12 +30,12 @@ CHECKPOINTER_DB_NAME = "memory"
 def get_checkpointer_connection() -> tuple[str, dict[str, Any]]:
     """Return ``(redis_url, connection_args)`` for ``AsyncRedisSaver``.
 
-    The URL is built only by ``get_redis_url_for_db``; ``connection_args`` is
-    empty unless Redis TLS is enabled.
+    The URL is built only by ``get_redis_url_for_db``; ``connection_args`` holds
+    the reply protocol of the shared pools, and the TLS material when Redis TLS is enabled.
     """
     url = ssot.get_redis_url_for_db(DATABASE_MAPPING[CHECKPOINTER_DB_NAME])
-    args = redis_ssl_connection_kwargs() if ssot.tls.redis_tls_enabled else {}
-    return url, args
+    tls_args = redis_ssl_connection_kwargs() if ssot.tls.redis_tls_enabled else {}
+    return url, {"protocol": RESP_PROTOCOL, **tls_args}
 
 
 def describe_connection(url: str) -> str:

@@ -65,7 +65,7 @@ def test_tls_off_uses_redis_scheme_with_ssot_credentials_and_db(plain) -> None:
     assert parts.port == plain.port.redis
     assert parts.path == f"/{DATABASE_MAPPING[cc.CHECKPOINTER_DB_NAME]}"
     assert url == plain.get_redis_url_for_db(DATABASE_MAPPING[cc.CHECKPOINTER_DB_NAME])
-    assert args == {}
+    assert args == {"protocol": 2}
 
 
 def test_tls_on_uses_rediss_scheme_tls_port_and_ssl_args(secure, monkeypatch) -> None:
@@ -78,6 +78,7 @@ def test_tls_on_uses_rediss_scheme_tls_port_and_ssl_args(secure, monkeypatch) ->
     assert parts.port == secure.tls.redis_tls_port
     assert unquote(parts.username) == _USER
     assert unquote(parts.password) == _PASSWORD
+    assert args["protocol"] == 2
     assert set(args) >= {"ssl_ca_certs", "ssl_certfile", "ssl_keyfile"}
     assert args["ssl_cert_reqs"] == "required"
     assert args["ssl_check_hostname"] is True
@@ -97,7 +98,8 @@ def test_ssl_args_mirror_the_shared_context_policy(secure, monkeypatch, verify_m
 
 
 def test_tls_off_has_no_ssl_args(plain) -> None:
-    assert cc.get_checkpointer_connection()[1] == {}
+    """Only the reply protocol of the shared pools is passed (#21282)."""
+    assert cc.get_checkpointer_connection()[1] == {"protocol": 2}
 
 
 def test_skip_verify_opt_out_is_mirrored_not_hardcoded(secure, monkeypatch) -> None:

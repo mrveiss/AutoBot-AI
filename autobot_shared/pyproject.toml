@@ -17,7 +17,7 @@ authors = [{ name = "mrveiss" }]
 license = { text = "Apache-2.0" }
 dependencies = [
     # Floors for everything below that is bare come from constraints/shared.txt (#18060, #20092).
-    "redis>=7.4.0",
+    "redis",
     "pyyaml",
     "pydantic",
     "pydantic-settings",           # ssot_config.py
@@ -33,8 +33,8 @@ dependencies = [
     "opentelemetry-sdk",
     "opentelemetry-exporter-otlp",
     "opentelemetry-instrumentation-fastapi",
-    "opentelemetry-instrumentation-redis>=0.63b1",
-    "opentelemetry-instrumentation-aiohttp-client>=0.63b1",
+    "opentelemetry-instrumentation-redis",
+    "opentelemetry-instrumentation-aiohttp-client",
 ]
 
 [project.optional-dependencies]

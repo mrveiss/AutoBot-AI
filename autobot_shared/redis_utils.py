@@ -34,8 +34,8 @@ def decode_redis_list(value: Any) -> Any:
     scalar or a hash, so ``decode_redis_value`` alone only handles one leaf.
     Lists are walked recursively and every leaf goes through
     ``decode_redis_value``, so leaf ``bytes`` are decoded at any depth. Only
-    ``list`` is walked: RESP2 returns arrays as lists, and the repo pins no
-    ``protocol=3``, so tuples/dicts do not occur here and pass through as-is.
+    ``list`` is walked: RESP2 returns arrays as lists, and the shared pools ask
+    for ``protocol=2``, so tuples/dicts do not occur here and pass through as-is.
     """
     if isinstance(value, list):
         return [decode_redis_list(item) for item in value]

@@ -350,15 +350,6 @@ class TestOpenVINOIntegration:
         except ImportError:
             pytest.skip("LangChain OpenVINO reranker not installed")
 
-    def test_optimum_openvino_available(self):
-        """Test Optimum OpenVINO integration available"""
-        try:
-            import optimum.intel
-
-            assert optimum.intel is not None
-        except ImportError:
-            pytest.skip("Optimum Intel not installed")
-
 
 class TestOpenVINOErrorHandling:
     """Test error handling and edge cases"""

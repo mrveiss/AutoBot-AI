@@ -27,6 +27,11 @@ from autobot_shared.redis_management.config import PoolConfig, RedisDbConfig
 
 logger = logging.getLogger(__name__)
 
+#: redis-py 8 asks the server for RESP3 unless told otherwise, and a raw ``execute_command`` then gets maps where
+#: RESP2 sends arrays. The ``FT.SEARCH`` and ``FT.INFO`` readers in the backend read arrays (#21282).
+#: The chat checkpoint saver builds its own client and passes the same value.
+RESP_PROTOCOL = 2
+
 
 class PoolParamsMixin:
     """Builds sync and async pool arguments from a ``RedisDbConfig``."""
@@ -88,6 +93,7 @@ class PoolParamsMixin:
             "host": config.host,
             "port": config.port,
             "db": config.db,
+            "protocol": RESP_PROTOCOL,
             "password": config.password,
             "username": config.username,
             "decode_responses": self._effective_decode(config, decode_responses),
@@ -156,6 +162,7 @@ class PoolParamsMixin:
             "host": config.host,
             "port": config.port,
             "db": config.db,
+            "protocol": RESP_PROTOCOL,
             "password": config.password,
             "username": config.username,
             "decode_responses": self._effective_decode(config, decode_responses),

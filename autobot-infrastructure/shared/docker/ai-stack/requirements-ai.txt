@@ -16,17 +16,9 @@ chromadb                         # version from constraints/shared.txt (#19478)
 sentence-transformers
 
 # Model and Tokenization
-transformers>=5.26.0
-tokenizers>=0.23.1,<0.24  # #17838: every transformers this file can resolve to (>=5.16.0) declares
-                          # `tokenizers<0.24.0,>=0.23.1` (PyPI requires_dist), so the honest floor is
-                          # 0.23.1. The older `<=0.23.0` cap (#10331) ended with transformers 5.15.1.
-                          # scripts/tokenizers_transformers_range_test.py derives the range from the
-                          # transformers requirement in this file and fails on a floor above its cap.
-# The same range as autobot-tts-worker/requirements.txt (#24497). transformers 5.26+ requires hub>=2.4,
-# sentence-transformers 6.3.0 accepts >=1.3,<3, and tokenizers accepts hub 2.x from 0.23.3, which the
-# tokenizers range above admits. scripts/tokenizers_transformers_range_test.py fails when this range
-# excludes what transformers declares.
-huggingface-hub>=2.6.0,<3.0
+transformers  # version from constraints/shared.txt
+tokenizers  # version from constraints/shared.txt
+huggingface-hub  # version from constraints/shared.txt
 tiktoken
 
 # Tensor Operations
@@ -104,7 +96,7 @@ sqlalchemy
 aiosqlite
 
 # Redis client (for communication with host Redis)
-redis>=8.2.0
+redis  # version from constraints/shared.txt
 
 # Optional: ONNX Runtime for model optimization
 onnxruntime>=1.32.0

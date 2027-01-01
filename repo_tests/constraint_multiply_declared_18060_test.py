@@ -105,7 +105,7 @@ def test_the_population_counted_a_second_way_is_the_same_set(guard):
 
 def _raised(line: str) -> str:
     """A line of the shared file with its floor or exact pin moved to 9999; the upper bound goes, or nothing fits."""
-    return re.sub(r"^([A-Za-z0-9][\w.-]*(?:\[[^\]]*\])?)(==|>=)[^#\s]+", r"\g<1>\g<2>9999", line)
+    return re.sub(r"^([A-Za-z0-9][\w.-]*(?:\[[^\]]*\])?)(==|>=)[^#\s;]+", r"\g<1>\g<2>9999", line)
 
 
 def test_raising_versions_in_the_shared_file_alone_leaves_the_tree_consistent(guard, tmp_path, monkeypatch):
@@ -379,3 +379,37 @@ def test_a_direct_url_that_differs_from_its_siblings_is_a_re_pin(guard, tmp_path
     found = _violations(guard, tmp_path, {"a.txt": _URL, "c.txt": other}, {"gone-pkg"})
     assert any("a.txt:1" in v for v in found) and any("c.txt:1" in v for v in found), found  # two revisions
     assert _violations(guard, tmp_path, {"a.txt": _URL, "d.txt": _URL}, {"gone-pkg"}) == []  # contrast: identical
+
+
+_WINDOWS = "autobot-npu-worker/resources/windows-npu-worker/requirements.txt"
+_MARKED = 'planted-pkg==2.0; sys_platform != "win32"\n'
+
+
+def _platform_case(guard, tmp_path, monkeypatch, shared: str, name: str, line: str) -> list[str]:
+    """What the guard says of *line* in file *name*, with *shared* as the constraints file."""
+    (tmp_path / "shared.txt").write_text(shared, encoding="utf-8")
+    monkeypatch.setattr(guard, "CONSTRAINTS", tmp_path / "shared.txt")
+    monkeypatch.setattr(guard, "PLATFORM_PINS", {(_WINDOWS, "planted-pkg"): "reason"})
+    monkeypatch.setattr(guard, "EXEMPT", {})
+    monkeypatch.setattr(guard, "DIRECT_URL_PINS", {})
+    decls = {"planted-pkg": [(Path(name), 1, line, True)]}
+    return guard.find_violations(decls, {"planted-pkg"}) + guard.stale_platform_pins(decls)
+
+
+def test_a_recorded_platform_pin_is_permitted_beside_a_marked_shared_line(guard, tmp_path, monkeypatch):
+    assert _platform_case(guard, tmp_path, monkeypatch, _MARKED, _WINDOWS, "planted-pkg==1.0  # why") == []
+
+
+@pytest.mark.parametrize(
+    "shared,name,line",
+    [
+        ("planted-pkg==2.0\n", _WINDOWS, "planted-pkg==1.0"),
+        (_MARKED, "other/requirements.txt", "planted-pkg==1.0"),
+        (_MARKED, _WINDOWS, "planted-pkg>=1.0"),
+    ],
+    ids=["shared-line-without-marker", "another-file", "a-floor-not-a-pin"],
+)
+def test_a_platform_pin_outside_its_record_is_named(guard, tmp_path, monkeypatch, shared, name, line):
+    found = _platform_case(guard, tmp_path, monkeypatch, shared, name, line)
+    assert any("re-pins a constrained package" in v for v in found), found
+    assert any("stale PLATFORM_PINS" in v for v in found), found

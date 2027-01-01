@@ -61,8 +61,8 @@ opentelemetry-proto
 opentelemetry-instrumentation-fastapi
 opentelemetry-propagator-b3
 # Issue #697: Additional instrumentation for comprehensive tracing
-opentelemetry-instrumentation-redis>=0.66b2
-opentelemetry-instrumentation-aiohttp-client>=0.66b2
+opentelemetry-instrumentation-redis
+opentelemetry-instrumentation-aiohttp-client
 
 # FAISS - Vector Similarity Search (Issue #387, #856)
 # Provides efficient vector similarity search operations. This is the

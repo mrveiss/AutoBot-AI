@@ -26,15 +26,15 @@ as though it had been considered.
 
 The rule below is deliberately about the *intersection*, not about a literal
 string. The transformers version is never restated here (#17838): it is read
-from each guarded file's own ``transformers`` requirement, and the tokenizers
+from the ``transformers`` requirement each install applies, and the tokenizers
 range that version declares comes from ``_TOKENIZERS_BY_TRANSFORMERS``. A
 transformers bump therefore moves the guard with it; only a *new* transformers
 series whose ``requires_dist`` changes needs a row added to that table.
 
 The same rule holds ``huggingface-hub`` (#24497): the ai-stack and npu-worker
 images asked for ``transformers>=5.26.0`` and ``huggingface-hub<2.0``, which
-exclude each other. Its files are not listed here; every tracked requirements
-file that names both packages is checked.
+exclude each other. Every tracked requirements file that names both packages is
+checked. Both ranges now stand in ``constraints/shared.txt`` (#19908).
 """
 
 from __future__ import annotations
@@ -74,33 +74,25 @@ _HUB_BY_TRANSFORMERS = (
 # last row must not be assumed to apply.
 _VERIFIED_THROUGH = (5, 27, 1)
 
-_REQUIREMENT_FILES = (
-    "autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt",
-    "autobot-infrastructure/autobot-npu-worker/docker/requirements-npu.txt",
-    # #14562: this one was excluded below as "an old, independent stack nothing
-    # deploys", which was true of the deploy roles and irrelevant to the risk.
-    # It pins `transformers>=4.36.0` with no cap, so pip resolves transformers
-    # to 5.x and inherits the same tokenizers<=0.23.0 cap the two above face —
-    # and the directory is now inside dependabot's reach, so a grouped bump can
-    # move the pin. Guarded rather than exempted.
-    "autobot-npu-worker/resources/windows-npu-worker/requirements.txt",
-)
-
-_SKIP_PARTS = {"venv", ".venv", "node_modules", ".worktrees", ".claude", "__pycache__"}
+_SHARED = "constraints/shared.txt"
+_WINDOWS = "autobot-npu-worker/resources/windows-npu-worker/requirements.txt"
+_NOT_FOR_WINDOWS = 'sys_platform != "win32"'
+#: The two installs: everything else takes both lines from the shared file; the Windows NPU worker takes tokenizers
+#: from there and keeps its own transformers pin (#19908).
+_INSTALLS = (_SHARED, _WINDOWS)
 
 
-def _outside_excluded_dirs(path: Path, root: Path = _REPO_ROOT) -> bool:
-    """True when no part of `path` RELATIVE to `root` is an excluded directory.
+def _install_text(install: str, root: Path = _REPO_ROOT) -> str:
+    """The transformers and tokenizers lines pip applies to `install`."""
+    shared = (root / _SHARED).read_text(encoding="utf-8")
+    if install == _SHARED:
+        return shared
+    # The shared lines go first: the file lists tokenizers bare, and its transformers pin is then the only one.
+    kept = [line for line in shared.splitlines() if _NOT_FOR_WINDOWS not in line]
+    return "\n".join(kept) + "\n" + (root / install).read_text(encoding="utf-8")
 
-    Relative, never a substring of the absolute path (#15121): this repo runs
-    from `.worktrees/<branch>/` checkouts, where an absolute match hits the repo
-    root itself, skips every requirements file, and leaves the assertion below
-    comparing an empty set against the expected one.
-    """
-    return not any(part in _SKIP_PARTS for part in path.relative_to(root).parts)
 
-
-_TOKENIZERS_LINE = re.compile(r"^tokenizers\s*(?P<spec>[^#\n]*)", re.M)
+_TOKENIZERS_LINE = re.compile(r"^tokenizers[ \t]*[<>=~!]", re.M)
 _SPEC = re.compile(r"(?P<op>>=|<=|==|<|>)\s*(?P<version>\d+(?:\.\d+)*)")
 
 
@@ -116,10 +108,6 @@ def _requirement_specs(text: str, name: str) -> list[tuple[str, tuple[int, ...]]
     match = re.search(rf"^{name}\s*(?P<spec>[^#\n]*)", text, re.M)
     assert match, f"no {name} requirement found — this test names the wrong file"
     return _parse_specs(match.group("spec"))
-
-
-def _specifiers(path: Path) -> list[tuple[str, tuple[int, ...]]]:
-    return _requirement_specs(path.read_text(encoding="utf-8"), "tokenizers")
 
 
 def _transformers_floor(text: str) -> tuple[int, ...]:
@@ -189,58 +177,58 @@ def _render(specs) -> str:
     return ",".join(f"{op}{'.'.join(map(str, b))}" for op, b in specs)
 
 
-@pytest.mark.parametrize("relative", _REQUIREMENT_FILES)
-def test_the_tokenizers_range_intersects_what_transformers_allows(relative):
+@pytest.mark.parametrize("install", _INSTALLS)
+def test_the_tokenizers_range_intersects_what_transformers_allows(install):
     """The intersection must be non-empty, or pip cannot resolve anything.
 
     Checked by asking whether the declared range admits a version transformers
     also admits — not by matching the specifier text, which is what let the
     same two values come back a second time under a different diff.
     """
-    text = (_REPO_ROOT / relative).read_text(encoding="utf-8")
+    text = _install_text(install)
     specs = _requirement_specs(text, "tokenizers")
-    assert specs, f"{relative}: tokenizers is declared with no version specifier at all"
+    assert specs, f"{install}: tokenizers is declared with no version specifier at all"
     declared = _declared_by_transformers(text)
 
     assert _intersects(specs, declared), (
-        f"{relative}: tokenizers{_render(specs)} excludes every version transformers accepts "
+        f"{install}: tokenizers{_render(specs)} excludes every version transformers accepts "
         f"(transformers declares tokenizers{_render(declared)}). pip will fail to resolve the whole file. See #10331."
     )
 
 
-@pytest.mark.parametrize("relative", _REQUIREMENT_FILES)
-def test_the_floor_does_not_exceed_the_cap(relative):
+@pytest.mark.parametrize("install", _INSTALLS)
+def test_the_floor_does_not_exceed_the_cap(install):
     """The specific shape both regressions took.
 
     Stated separately from the intersection rule because it is the one a
     dependency bump produces, and naming it makes the failure message point at
     the cause rather than at arithmetic.
     """
-    text = (_REPO_ROOT / relative).read_text(encoding="utf-8")
+    text = _install_text(install)
     specs = _requirement_specs(text, "tokenizers")
     declared = _declared_by_transformers(text)
 
     assert not _floor_above_cap(specs, declared), (
-        f"{relative}: tokenizers{_render(specs)} has a floor above what transformers accepts "
+        f"{install}: tokenizers{_render(specs)} has a floor above what transformers accepts "
         f"(tokenizers{_render(declared)}) — unsatisfiable (#10331, #10416)"
     )
 
 
-@pytest.mark.parametrize("relative", _REQUIREMENT_FILES)
-def test_the_floor_is_not_below_what_transformers_requires(relative):
+@pytest.mark.parametrize("install", _INSTALLS)
+def test_the_floor_is_not_below_what_transformers_requires(install):
     """#17838: a range wider than transformers' own is a claim pip can never use.
 
     transformers >=5.16 needs ``tokenizers>=0.23.1``, so a ``>=0.22.2`` floor
     described a constraint that no longer applies while the old guard passed it.
     """
-    text = (_REPO_ROOT / relative).read_text(encoding="utf-8")
+    text = _install_text(install)
     specs = _requirement_specs(text, "tokenizers")
     declared = _declared_by_transformers(text)
     tf_floor = max(b for op, b in declared if op in (">=", ">"))
     file_floor = max(b for op, b in specs if op in (">=", ">"))
 
     assert _pad(file_floor, tf_floor)[0] >= _pad(file_floor, tf_floor)[1], (
-        f"{relative}: tokenizers floor {_render([('>=', file_floor)])} is below the "
+        f"{install}: tokenizers floor {_render([('>=', file_floor)])} is below the "
         f"{_render([('>=', tf_floor)])} that transformers itself requires"
     )
 
@@ -280,31 +268,11 @@ def test_a_floor_at_the_verified_bound_passes():
     assert _declared_by_transformers(at_bound) == _parse_specs("<0.24.0,>=0.23.1")
 
 
-def test_every_file_declaring_tokenizers_is_covered():
-    """The parametrised rules are worth exactly what this list covers.
-
-    A third requirements file picking up the same pin would otherwise be
-    unguarded, which is how the npu-worker copy went unnoticed while only the
-    ai-stack one was being discussed.
-    """
-    # Both manifest shapes, as in repo_tests/declared_distributions.py (#15518):
-    # a requirements file is not always *named* `requirements*` — every
-    # `requirements-ci/*.txt` is one, and a filename-only glob never sees them.
-    candidates = set(_REPO_ROOT.rglob("requirements*.txt")) | set(_REPO_ROOT.rglob("requirements*/*.txt"))
-    declaring = {
-        str(p.relative_to(_REPO_ROOT))
-        for p in sorted(candidates)
-        if _outside_excluded_dirs(p) and _TOKENIZERS_LINE.search(p.read_text(encoding="utf-8", errors="replace"))
-    }
-    # No subtraction any more (#14562). The windows npu-worker resource file was
-    # excluded here for being "an old, independent stack nothing deploys" — a
-    # statement about deploy roles, not about whether the pin can go
-    # unsatisfiable. It is in _REQUIREMENT_FILES now, so this set comparison is
-    # a plain equality with nothing carved out of it.
-    assert declaring, "the rglob matched no requirements file at all — FIX THE SWEEP, every rule above is vacuous"
-    assert declaring == set(
-        _REQUIREMENT_FILES
-    ), f"unguarded tokenizers pins: {sorted(declaring - set(_REQUIREMENT_FILES))}"
+def test_no_requirements_file_states_a_tokenizers_range_of_its_own():
+    """The rules above read the shared line. A range stated anywhere else would go unread."""
+    texts = _requirement_texts()
+    assert any(re.search(r"^tokenizers\b", text, re.M) for text in texts.values()), "FIX THE SWEEP: none names it"
+    assert sorted(path for path, text in texts.items() if _TOKENIZERS_LINE.search(text)) == []
 
 
 @pytest.mark.parametrize(
@@ -340,15 +308,6 @@ def test_version_comparison_is_length_normalised(spec, version, expected):
     assert _admits(specs, version) is expected
 
 
-def test_a_checkout_under_worktrees_is_still_scanned(tmp_path):
-    """#15121: the sweep must see a tree rooted inside `.worktrees/`."""
-    root = tmp_path / ".worktrees" / "issue-9999"
-    (root / "venv").mkdir(parents=True)
-
-    assert _outside_excluded_dirs(root / "requirements.txt", root)
-    assert not _outside_excluded_dirs(root / "venv" / "requirements.txt", root)
-
-
 _HUB_LINE = re.compile(r"^huggingface[-_.]hub(?![\w.-])(?:\[[^\]]*\])?(?P<spec>[^#;\n]*)", re.M | re.I)
 _TRANSFORMERS_LINE = re.compile(r"^transformers(?![\w.-])(?:\[[^\]]*\])?(?P<spec>[^#;\n]*)", re.M | re.I)
 _SHARED_INCLUDE_LINE = re.compile(r"^-c\s+\S*constraints/shared\.txt", re.M)
@@ -370,12 +329,20 @@ def _hub_specs(text: str, shared: str) -> list[tuple[str, tuple[int, ...]]]:
     return _parse_specs(",".join(lines))
 
 
+def _transformers_specs(text: str, shared: str) -> list[tuple[str, tuple[int, ...]]]:
+    """The transformers bounds of `text`: its own, else the shared constraint's when it includes that."""
+    own = _parse_specs(",".join(m.group("spec") for m in _TRANSFORMERS_LINE.finditer(text)))
+    if own or not _SHARED_INCLUDE_LINE.search(text):
+        return own
+    return _parse_specs(",".join(m.group("spec") for m in _TRANSFORMERS_LINE.finditer(shared)))
+
+
 def _hub_is_excluded(text: str, shared: str) -> bool:
     """Whether no hub version satisfies both the file and what its transformers declares."""
     wanted = _hub_specs(text, shared)
-    specs = _parse_specs(",".join(m.group("spec") for m in _TRANSFORMERS_LINE.finditer(text)))
+    specs = _transformers_specs(text, shared)
     if any(op in (">=", "==", ">") for op, _ in specs):
-        ranges = [_declared_by_transformers(text.lower(), _HUB_BY_TRANSFORMERS)]
+        ranges = [_declared_by_transformers(f"transformers{_render(specs)}", _HUB_BY_TRANSFORMERS)]
     else:  # no floor: pip may pick any transformers, so any row will do
         ranges = [_parse_specs(spec) for _, spec in _HUB_BY_TRANSFORMERS]
     return bool(wanted) and not any(_intersects(wanted, declared) for declared in ranges)
@@ -413,6 +380,13 @@ def test_the_hub_rule_tells_an_excluding_range_from_an_admitted_one(hub_line, sh
     texts = {"requirements.txt": f"transformers>=5.26.0\n{hub_line}\n"}
 
     assert _check_hub_ranges(texts, shared) == (["requirements.txt"] if excluded else [])
+
+
+def test_the_hub_rule_reads_the_shared_transformers_line_for_a_bare_name():
+    texts = {"requirements.txt": "-c ../constraints/shared.txt\ntransformers\nhuggingface-hub\n"}
+    shared = 'transformers==5.27.1; sys_platform != "win32"\nhuggingface_hub>=1.33.0,<2.0\n'
+
+    assert _check_hub_ranges(texts, shared) == ["requirements.txt"]
 
 
 def test_the_hub_rule_fails_when_it_examined_no_file():

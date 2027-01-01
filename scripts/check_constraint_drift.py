@@ -14,8 +14,8 @@ library that the constraints file already pins. Components must reference the
 constraint (``-c <rel>/constraints/shared.txt``) and list the package bare (``numpy``).
 
 A package declared in two or more requirements files must also sit in the constraints file
-(#18060), otherwise each file carries its own spec and they drift apart. EXEMPT lists the few
-that cannot yet share one range.
+(#18060), otherwise each file carries its own spec and they drift apart. EXEMPT lists the ones that cannot yet
+share one range (none today); PLATFORM_PINS the exact pins one platform keeps.
 
 The CI plane (requirements-ci/*, requirements-ci-test.txt) is held to the same rule (#21471): it lists a
 constrained package bare and takes the version through its own ``-c`` line, and any file listing a constrained
@@ -75,14 +75,17 @@ _NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?:[=<
 _EXCLUDE_TOP = ("repo_tests",)
 # Packages declared in 2+ files that CANNOT share one pin yet. Each entry is a recorded conflict
 # between planes; an entry leaves when the conflict is resolved, and a stale one is an error.
-EXEMPT = {
-    "huggingface-hub": "one range in three files; roles/tts-worker reads its own by name, so it stays per file",
-    "transformers": "the Windows NPU worker is exact-pinned to the vetted release (#15298); others float",
-    "tokenizers": "declared beside the transformers requirement it follows, where "
-    "scripts/tokenizers_transformers_range_test.py reads it",
-    "redis": "declared >=8.1 in six manifests but the backend has no spec and a transitive redisvl "
-    "(via langgraph-checkpoint-redis) that requires redis<8.0 -- a shared >=8.1 would major-bump the backend",
+EXEMPT: dict[str, str] = {}
+# (requirements file, package) that keeps an exact pin of its own, because one platform needs another release. It
+# holds only while the shared line for the package carries ``sys_platform != "win32"``: without the marker pip
+# would get two versions. An entry leaves with its reason, and a stale one is an error.
+PLATFORM_PINS = {
+    ("autobot-npu-worker/resources/windows-npu-worker/requirements.txt", "transformers"): (
+        "the release vetted for the Windows NPU host (#15298); ends when the shared release is proven there (#19908)"
+    ),
 }
+_NOT_FOR_WINDOWS = re.compile(r"""^([A-Za-z0-9][A-Za-z0-9._-]*)[^;#]*;\s*sys_platform\s*!=\s*["']win32["']""")
+_EXACT_LINE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\s*==\s*[0-9][0-9A-Za-z.]*\s*(?:#.*)?$")
 # Constrained packages whose requirement files carry a direct URL on purpose: pip rejects a direct URL in a
 # ``-c`` constraints file, so the URL cannot live in constraints/shared.txt (which keeps the compatible range).
 # Only ``pkg @ git+https://...@<full 40-hex commit>`` is allowed (an immutable revision, never a branch or HEAD), and
@@ -250,7 +253,7 @@ def constraint_specs() -> dict[str, str]:
     """Package -> its specifier text in constraints/shared.txt."""
     specs = {}
     for line in (ROOT / CONSTRAINTS).read_text(encoding="utf-8").splitlines():
-        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*((?:==|>=|<)[^#\s]*)", line.strip())
+        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*((?:==|>=|<)[^#\s;]*)", line.strip())
         if m:
             specs[_norm(m.group(1))] = m.group(2)
     return specs
@@ -271,6 +274,28 @@ def _is_permitted_direct_url(pkg: str, raw: str, sites: list) -> bool:
     return pkg in DIRECT_URL_PINS and url is not None and {_direct_url(r) for _, _, r, _ in sites} == {url}
 
 
+def _left_out_of_windows() -> set[str]:
+    """Packages whose shared line says it does not apply on Windows."""
+    lines = (ROOT / CONSTRAINTS).read_text(encoding="utf-8").splitlines()
+    return {_norm(m.group(1)) for m in map(_NOT_FOR_WINDOWS.match, lines) if m}
+
+
+def _is_platform_pin(pkg: str, f: pathlib.Path, raw: str) -> bool:
+    """The recorded exact pin of a file for a platform the shared line leaves out."""
+    if (f.as_posix(), pkg) not in PLATFORM_PINS or not _EXACT_LINE.match(raw):
+        return False
+    return pkg in _left_out_of_windows()
+
+
+def stale_platform_pins(decls) -> list[str]:
+    """PLATFORM_PINS entries with no exact pin, or no marker on the shared line, left to permit."""
+    return [
+        f"{path}: stale PLATFORM_PINS entry for {pkg} -- remove it"
+        for path, pkg in sorted(PLATFORM_PINS)
+        if not any(f.as_posix() == path and _is_platform_pin(pkg, f, raw) for f, _, raw, _ in decls.get(pkg, []))
+    ]
+
+
 def find_violations(decls, pinned: set[str]) -> list[str]:
     """Re-pins of a constrained package in ANY requirements file (the CI plane included, #21471), and
     multiply-declared packages outside the constraints."""
@@ -280,7 +305,7 @@ def find_violations(decls, pinned: set[str]) -> list[str]:
             out += [
                 f"{f}:{n}: '{raw}' re-pins a constrained package"
                 for f, n, raw, spec in sites
-                if spec and not _is_permitted_direct_url(pkg, raw, sites)
+                if spec and not (_is_permitted_direct_url(pkg, raw, sites) or _is_platform_pin(pkg, f, raw))
             ]
         elif pkg not in EXEMPT and len({f for f, *_ in sites}) >= 2 and any(s for *_, s in sites):
             where = ", ".join(sorted({str(f) for f, *_ in sites}))
@@ -336,7 +361,8 @@ def main() -> int:
     pinned = constrained_packages()
     specs = constraint_specs()
     files = requirement_files()
-    violations = find_violations(_declarations(files), pinned)
+    decls = _declarations(files)
+    violations = find_violations(decls, pinned) + stale_platform_pins(decls)
     violations += unconstrained_bare_names(files, pinned)
     violations += manifest_violations(manifest_files(), specs)
     violations += installer_violations(installer_files(), pinned)
