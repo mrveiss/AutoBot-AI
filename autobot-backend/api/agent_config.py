@@ -681,7 +681,7 @@ async def list_agents(admin_check: bool = Depends(check_admin_permission)):
     from config import config_manager
 
     llm_config = config_manager.get_llm_config()
-    provider_type = llm_config.get("provider_type", "local")
+    provider_type = (llm_config.get("unified") or {}).get("provider_type") or "local"  # #18216
 
     agents = []
     for agent_id, agent_cfg in DEFAULT_AGENT_CONFIGS.items():

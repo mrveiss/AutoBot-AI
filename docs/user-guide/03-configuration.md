@@ -40,7 +40,7 @@ Admin-only sections need an admin account.
 2. On **Providers**, add or select a provider and set its model, endpoint and API key. Use **Server Settings** for the local Ollama server and **Models** for the model list.
 3. Open **LLM Fallbacks** to set what AutoBot tries when the active provider fails.
 
-Ollama is the shipped default provider (`default_provider` and `active_provider` in `autobot-backend/config.yaml`). Cloud providers need only an API key. To run Ollama inside the Docker stack, see [INSTALL.md - Profiles](../../INSTALL.md#profiles).
+Ollama is the shipped default provider. Cloud providers need only an API key. To run Ollama inside the Docker stack, see [INSTALL.md - Profiles](../../INSTALL.md#profiles).
 
 How AutoBot picks a model per request: [Model Selection Guide](../user/guides/model-selection.md). Fallback behavior: [LLM Model Fallback](../developer/llm-fallback.md).
 

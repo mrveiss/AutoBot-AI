@@ -1028,7 +1028,8 @@ Update LLM configuration.
 
 ### GET /llm/status
 
-Get LLM provider connection status.
+Get the saved LLM selection. The provider is not contacted, so `status` is `configured` or `disconnected` (no model
+chosen); `GET /llm/health/providers` checks the providers.
 
 **Headers:** `Authorization: Bearer <token>`
 
@@ -1036,11 +1037,10 @@ Get LLM provider connection status.
 
 ```json
 {
-  "success": true,
-  "providers": {
-    "openai": {"status": "connected", "latency_ms": 120},
-    "anthropic": {"status": "connected", "latency_ms": 95}
-  }
+  "status": "configured",
+  "provider_type": "cloud",
+  "model": "<selected model>",
+  "timestamp": "2026-12-28T10:00:00Z"
 }
 ```
 

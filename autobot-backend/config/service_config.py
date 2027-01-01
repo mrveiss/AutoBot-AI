@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from autobot_shared.ollama_urls import ollama_base_url
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_constants import RetryConfig
+from config.model_config import resolve_active_llm
 from config.registry import ConfigRegistry
 from constants.network_constants import NetworkConstants
 from constants.path_constants import PATH
@@ -399,11 +400,5 @@ class ServiceConfigMixin:
         return self.get_nested(f"backend.llm.cloud.providers.{provider}.api_key", "")
 
     def get_active_provider(self) -> str:
-        """Get the currently active LLM provider (#536).
-
-        Priority: env AUTOBOT_LLM_PROVIDER > config > 'ollama'.
-        """
-        env_provider = ssot_config.llm_provider
-        if env_provider:
-            return env_provider
-        return self.get_nested("backend.llm.active_provider", "ollama")
+        """The provider the Settings panel has active (#536): ``resolve_active_llm`` decides (#18216)."""
+        return resolve_active_llm(self.get_llm_config())[0]

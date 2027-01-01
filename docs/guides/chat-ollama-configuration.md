@@ -1518,7 +1518,7 @@ ls -la autobot-backend/data/conversation_transcripts/ | head -5
 | Selected model | `backend.llm.ollama.selected_model` | `AUTOBOT_DEFAULT_LLM_MODEL` | `qwen3.5:9b` |
 | GPU endpoint | `backend.llm.ollama.gpu_endpoint` | -- | (none) |
 | GPU models | `backend.llm.ollama.gpu_models` | -- | `[]` |
-| LLM provider | `backend.llm.active_provider` | `AUTOBOT_LLM_PROVIDER` | `ollama` |
+| LLM provider (Settings panel) | `backend.llm.provider_type`, then `backend.llm.local.provider` or `backend.llm.cloud.provider` | -- | `ollama` |
 | LLM timeout | -- | `AUTOBOT_LLM_TIMEOUT` | `30` (seconds) |
 | LLM temperature | -- | `AUTOBOT_LLM_TEMPERATURE` | `0.7` |
 | LLM top_p | -- | `AUTOBOT_LLM_TOP_P` | `0.9` |

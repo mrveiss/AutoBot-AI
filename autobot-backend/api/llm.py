@@ -10,6 +10,7 @@ GET/POST routes for querying available language models, reading current LLM conf
 
 import asyncio
 from typing import Callable
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -210,20 +211,13 @@ def _update_cloud_provider(cloud_provider: str, cloud_model: str) -> None:
 
 def _build_llm_update_response() -> dict:
     """Build LLM provider update response. Issue #620."""
-    current_llm_config = config.get("llm", {})
+    llm_config = ConfigService.get_llm_config()
     return {
         "status": "success",
         "message": "LLM provider configuration updated successfully using unified config system",
         "current_config": {
-            "provider_type": current_llm_config.get("unified", {}).get("provider_type", "local"),
-            "selected_model": (
-                current_llm_config.get("unified", {})
-                .get("local", {})
-                .get("providers", {})
-                .get("ollama", {})
-                .get("selected_model")
-                or current_llm_config.get("ollama", {}).get("model", "unknown")
-            ),
+            "provider_type": (llm_config.get("unified") or {}).get("provider_type", "local"),
+            "selected_model": resolve_active_llm(llm_config)[1] or "unknown",
             "streaming": config.get_nested("backend.streaming", False),
         },
     }
@@ -304,6 +298,19 @@ async def update_embedding_model(
     )
 
 
+def _endpoint_address(endpoint: str) -> str:
+    """Scheme, host and port of a saved endpoint: every other part of the address can hold a credential (#18216)."""
+    try:
+        parts = urlsplit(endpoint)
+        host, port = parts.hostname, parts.port
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    if parts.scheme not in ("http", "https") or not host:
+        return ""
+    host = f"[{host}]" if ":" in host else host
+    return f"{parts.scheme}://{host}" + (f":{port}" if port else "")
+
+
 def _build_local_provider_status(local_config: dict, ollama_url: str) -> dict:
     """
     Build status dictionary for local LLM providers.
@@ -324,13 +331,13 @@ def _build_local_provider_status(local_config: dict, ollama_url: str) -> dict:
             "configured": bool(providers.get("ollama", {}).get("selected_model")),
             "status": "connected",  # Assume connected for now
             "model": providers.get("ollama", {}).get("selected_model", ""),
-            "endpoint": providers.get("ollama", {}).get("host", ollama_url),
+            "endpoint": _endpoint_address(providers.get("ollama", {}).get("host", ollama_url)),
         },
         "lmstudio": {
             "configured": bool(providers.get("lmstudio", {}).get("selected_model")),
             "status": "disconnected",  # Typically not running
             "model": providers.get("lmstudio", {}).get("selected_model", ""),
-            "endpoint": providers.get("lmstudio", {}).get("endpoint", f"{ollama_url}/v1"),
+            "endpoint": _endpoint_address(providers.get("lmstudio", {}).get("endpoint", ollama_url)),
         },
     }
 
@@ -345,7 +352,7 @@ def _cloud_provider_entry(provider_config: dict, resolve_key: Callable[[], str],
         "configured": present,
         "status": "connected" if present else "disconnected",
         "model": provider_config.get("selected_model", ""),
-        "endpoint": provider_config.get("endpoint", endpoint),
+        "endpoint": _endpoint_address(provider_config.get("endpoint", endpoint)),
     }
 
 
@@ -366,34 +373,10 @@ def _build_cloud_provider_status(cloud_config: dict) -> dict:
     }
 
 
-def _build_active_provider_info(provider_type: str, local_config: dict, cloud_config: dict) -> dict:
-    """
-    Build active provider information dictionary.
-
-    Issue #281: Extracted helper for active provider info building.
-
-    Args:
-        provider_type: Current provider type (local or cloud)
-        local_config: Local provider configuration
-        cloud_config: Cloud provider configuration
-
-    Returns:
-        Dictionary with active provider type, name, and model
-    """
-    if provider_type == "local":
-        return {
-            "type": provider_type,
-            "name": local_config.get("provider", "ollama"),
-            "model": (local_config.get("providers", {}).get("ollama", {}).get("selected_model", "")),
-        }
-
-    # Cloud provider
-    cloud_provider = cloud_config.get("provider", "openai")
-    return {
-        "type": provider_type,
-        "name": cloud_provider,
-        "model": (cloud_config.get("providers", {}).get(cloud_provider, {}).get("selected_model", "")),
-    }
+def _build_active_provider_info(provider_type: str, llm_config: dict) -> dict:
+    """The active provider and model, as ``resolve_active_llm`` decides them (#18216)."""
+    name, model = resolve_active_llm(llm_config)
+    return {"type": provider_type, "name": name, "model": model}
 
 
 @router.get("/status/comprehensive", response_model=DataResponse[LLMComprehensiveStatusData])
@@ -413,13 +396,12 @@ async def get_comprehensive_llm_status(
     Issue #744: Requires authenticated user.
     """
     try:
-        # Use unified configuration system for all values
-        llm_config = config.get("llm", {})
-        provider_type = llm_config.get("provider_type", "local")
-
-        # Get provider-specific configurations
-        local_config = llm_config.get("local", {})
-        cloud_config = llm_config.get("cloud", {})
+        # The tree the Settings panel saves (backend.llm), the one resolve_active_llm reads (#18216)
+        llm_config = ConfigService.get_llm_config()
+        unified = llm_config.get("unified") or {}
+        provider_type = unified.get("provider_type", "local")
+        local_config = unified.get("local") or {}
+        cloud_config = unified.get("cloud") or {}
         ollama_url = ssot_config.ollama_url
 
         # Build comprehensive status using extracted helpers (Issue #281)
@@ -429,15 +411,16 @@ async def get_comprehensive_llm_status(
                 "local": _build_local_provider_status(local_config, ollama_url),
                 "cloud": _build_cloud_provider_status(cloud_config),
             },
-            "active_provider": _build_active_provider_info(provider_type, local_config, cloud_config),
+            "active_provider": _build_active_provider_info(provider_type, llm_config),
             "settings": {
-                "streaming": llm_config.get("streaming", False),
-                "timeout": llm_config.get("timeout", int(ssot_config.timeout.llm_request)),
-                "max_retries": llm_config.get("max_retries", ModelConfig.MAX_RETRIES),
+                "streaming": unified.get("streaming", False),
+                "timeout": unified.get("timeout", int(ssot_config.timeout.llm_request)),
+                "max_retries": unified.get("max_retries", ModelConfig.MAX_RETRIES),
             },
         }
 
-        return JSONResponse(status_code=200, content=status)
+        # Any signed-in user reads this: endpoints are cut to their host above, the rest is masked (#18193)
+        return JSONResponse(status_code=200, content=redact_nested(status))
 
     except Exception as e:
         logger.error("Failed to get comprehensive LLM status: %s", e)
@@ -461,49 +444,9 @@ async def get_llm_status(
 
 
 def _get_model_from_llm_config(llm_config: dict) -> tuple[str, str]:
-    """
-    Extract model and provider type from LLM config with fallbacks.
-
-    Issue #620: Extracted from get_quick_llm_status for readability.
-
-    Returns:
-        Tuple of (model, provider_type)
-    """
-    # First, try direct ollama config path (most common)
-    ollama_config = llm_config.get("ollama", {})
-    if ollama_config.get("selected_model"):
-        return ollama_config.get("selected_model", ""), "local"
-
-    # Fall back to unified config structure
-    unified_config = llm_config.get("unified", {})
-    provider_type = unified_config.get("provider_type", "local")
-
-    if provider_type == "local":
-        model = _get_model_from_local_config(unified_config)
-    else:
-        model = _get_model_from_cloud_config(unified_config)
-
-    return model, provider_type
-
-
-def _get_model_from_local_config(unified_config: dict) -> str:
-    """Extract model from local/ollama config paths. Issue #620."""
-    local_config = unified_config.get("local", {})
-    model = local_config.get("providers", {}).get("ollama", {}).get("selected_model", "")
-    if not model:
-        nested_local = unified_config.get("unified", {}).get("local", {})
-        model = nested_local.get("providers", {}).get("ollama", {}).get("selected_model", "")
-    return model
-
-
-def _get_model_from_cloud_config(unified_config: dict) -> str:
-    """Extract model from cloud provider config. Issue #620."""
-    cloud_config = unified_config.get("cloud", {})
-    provider = cloud_config.get("provider", "openai")
-    provider_config = cloud_config.get("providers", {}).get(provider, {})
-    api_key = provider_config.get("api_key", "")
-    model = provider_config.get("selected_model", "")
-    return model if (api_key and model) else ""
+    """``(model, provider_type)`` of the saved selection, as ``resolve_active_llm`` decides it (#18216)."""
+    provider_type = (llm_config.get("unified") or {}).get("provider_type", "local")
+    return resolve_active_llm(llm_config)[1], provider_type
 
 
 @router.get("/status/quick", response_model=DataResponse[LLMQuickStatusData])
@@ -525,7 +468,8 @@ async def get_quick_llm_status(
     try:
         llm_config = ConfigService.get_llm_config()
         model, provider_type = _get_model_from_llm_config(llm_config)
-        status = "connected" if model else "disconnected"
+        # Nothing here contacts a provider, so a saved selection is "configured", never "connected"
+        status = "configured" if model else "disconnected"
 
         return JSONResponse(
             status_code=200,
