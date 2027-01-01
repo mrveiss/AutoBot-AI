@@ -7,7 +7,8 @@
 An administrator proposes it (``api/mcp_token_admin.py``). Once approved, every token that is in the older form at
 that moment is moved, each in one transaction. A run that stops part-way leaves the rest in the older form, where
 they keep working; a new proposal picks them up, and a token that was moved is not touched again. One audit row is
-written before the first change and one after the last, with token ids and counts, never a secret.
+written before the first change and one after the last, or when the run stops. The second names the ids of the tokens
+by outcome, so a run that stops says which ones were moved; neither holds a secret.
 """
 
 from __future__ import annotations
@@ -40,14 +41,12 @@ PROPOSED_BY = "api.mcp_token_admin"
 RESOURCE = "MCP client tokens"
 
 
-async def _rekey_all() -> dict[str, list[str]]:
-    """Move every token that is in the older form now; the ids by outcome."""
+async def _rekey_all(done: dict[str, list[str]]) -> None:
+    """Move every token that is in the older form now; each id goes into *done* under its outcome at once."""
     if (redis := await get_async_redis_client(database="main")) is None:
         raise ConnectionError("Redis is unavailable")
-    done: dict[str, list[str]] = {"rekeyed": [], "unchanged": [], "busy": []}
     for token_id in await older_form_ids(redis):
         done[await rekey_token(redis, token_id)].append(token_id)
-    return done
 
 
 async def execute_mcp_token_rekey(approval: "Approval", session: "AsyncSession") -> None:
@@ -62,10 +61,11 @@ async def execute_mcp_token_rekey(approval: "Approval", session: "AsyncSession")
     )
     if attempt is None:
         raise RuntimeError("the audit row could not be written; no token was changed")
+    done: dict[str, list[str]] = {"rekeyed": [], "unchanged": [], "busy": []}
     try:
-        done = await _rekey_all()
+        await _rekey_all(done)
     except Exception as exc:
-        await record_control_outcome(attempt, FAILED, type(exc).__name__)
+        await record_control_outcome(attempt, FAILED, type(exc).__name__, {"ids": done})
         raise
     left = len(done["busy"])
     await record_control_outcome(attempt, FAILED if left else SUCCESS, "partial" if left else None, {"ids": done})

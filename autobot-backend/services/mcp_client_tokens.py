@@ -14,16 +14,19 @@ A token in the older form has its record under ``mcp:token:by_secret:{secret}`` 
 no ``minted_by``. It keeps working as it is. Nothing here changes its form except :func:`rekey_token`, which only
 the approved action calls (``services/mcp_token_rekey_action.py``, #17038).
 
-Every function takes the caller's Redis client and raises what it raises: a caller that cannot read refuses.
+Every function takes the caller's Redis client and raises the class of error it raises: a caller that cannot read
+refuses.
 """
 
 from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Literal
 
-from redis.exceptions import WatchError
+from redis.exceptions import RedisError, WatchError
 
 from autobot_shared.content_digest import content_digest
 from autobot_shared.redis_utils import decode_redis_value
@@ -47,6 +50,16 @@ def _id_key(token_id: str) -> str:
     return f"mcp:token:id:{token_id}"
 
 
+@contextmanager
+def _no_command_in_errors() -> Iterator[None]:
+    """A Redis error keeps its class and loses its text, which can quote the command and so an older record key."""
+    try:
+        yield
+    except RedisError as exc:
+        exc.args = (f"the MCP client token store answered with {type(exc).__name__}",)
+        raise exc from None
+
+
 async def store_token(redis: Any, secret: str, record: dict[str, Any]) -> None:
     """Store the *record* of a new token under the digest of its *secret*; the secret itself is not stored."""
     digest = content_digest(secret)
@@ -64,13 +77,14 @@ async def use_token(redis: Any, secret: str) -> dict[str, Any] | None:
     steps. The stamp writes over a record, never a new one, so a token removed meanwhile is refused (#24080).
     """
     key = _digest_record_key(content_digest(secret))
-    for candidate in (key, _old_record_key(secret), key):
-        if (raw := await redis.get(candidate)) is None:
-            continue
-        record = json.loads(decode_redis_value(raw))
-        record["last_used"] = time.time()
-        if await redis.set(candidate, json.dumps(record, ensure_ascii=False), xx=True):
-            return record
+    with _no_command_in_errors():
+        for candidate in (key, _old_record_key(secret), key):
+            if (raw := await redis.get(candidate)) is None:
+                continue
+            record = json.loads(decode_redis_value(raw))
+            record["last_used"] = time.time()
+            if await redis.set(candidate, json.dumps(record, ensure_ascii=False), xx=True):
+                return record
     return None
 
 
@@ -99,22 +113,25 @@ async def _token_ids(redis: Any) -> list[str]:
 async def list_tokens(redis: Any) -> list[dict[str, Any]]:
     """The record of every token; an id whose record is gone is left out."""
     records = []
-    for token_id in await _token_ids(redis):
-        for key in await _record_keys(redis, token_id):
-            if (raw := await redis.get(key)) is not None:
-                records.append(json.loads(decode_redis_value(raw)))
-                break
+    with _no_command_in_errors():
+        for token_id in await _token_ids(redis):
+            for key in await _record_keys(redis, token_id):
+                if (raw := await redis.get(key)) is not None:
+                    records.append(json.loads(decode_redis_value(raw)))
+                    break
     return records
 
 
 async def remove_token(redis: Any, token_id: str) -> bool:
     """Remove a token in every form it can have; False when there is no such token."""
-    if not (keys := await _record_keys(redis, token_id)):
-        return False
-    pipe = redis.pipeline()
-    pipe.delete(*keys, _id_key(token_id))
-    pipe.srem(_INDEX_KEY, token_id)
-    await pipe.execute()
+    with _no_command_in_errors():
+        if not (keys := await _record_keys(redis, token_id)):
+            return False
+        pipe = redis.pipeline()
+        pipe.srem(_INDEX_KEY, token_id)  # first: a refused transaction is reported for its first command
+        pipe.delete(_id_key(token_id))
+        pipe.delete(*keys)
+        await pipe.execute()
     return True
 
 
@@ -148,12 +165,13 @@ async def rekey_token(redis: Any, token_id: str) -> Literal["rekeyed", "unchange
     One transaction, so the token works before and after it and there is no state in between. A use or a revoke at
     the same moment makes it try again; ``busy`` means it is still in the older form and still works.
     """
-    async with redis.pipeline(transaction=True) as pipe:
-        for _ in range(_REKEY_TRIES):
-            try:
-                return "rekeyed" if await _move_record(pipe, token_id) else "unchanged"
-            except WatchError:
-                await pipe.reset()
+    with _no_command_in_errors():
+        async with redis.pipeline(transaction=True) as pipe:
+            for _ in range(_REKEY_TRIES):
+                try:
+                    return "rekeyed" if await _move_record(pipe, token_id) else "unchanged"
+                except WatchError:
+                    await pipe.reset()
     return "busy"
 
 

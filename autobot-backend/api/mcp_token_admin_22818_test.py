@@ -5,6 +5,8 @@
 """The token routes store a digest and the minter, and propose the re-key of older tokens (#22818, #22437)."""
 
 import json
+import logging
+import traceback
 import uuid
 from unittest.mock import MagicMock
 
@@ -13,11 +15,14 @@ import fakeredis.aioredis
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.asyncio.client import Pipeline
+from redis.exceptions import ResponseError
 
 import api.mcp_token_admin as route
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
 from models.approval import Approval
+from services import mcp_client_tokens as tokens
 from services.approval_gate_service import ApprovalGateService
 from testkit.canonical_gate import real_admin_gate
 from testkit.fake_async_session import FakeAsyncSession
@@ -87,7 +92,7 @@ def test_a_new_token_is_stored_without_its_secret_and_names_the_account(store):
 @pytest.mark.parametrize("scope", ["kb", "code"])
 def test_a_caller_without_an_account_mints_nothing_and_is_told_to_sign_in(store, scope):
     made = _client({"username": "renamed", "sub": "renamed", "role": "admin"}).post(TOKENS, json={"scopes": [scope]})
-    assert made.status_code == 401
+    assert made.status_code == 403
     assert "Sign in to AutoBot to mint a token" in made.text
     assert _dump(store) == {}
 
@@ -132,3 +137,57 @@ def test_the_proposal_is_one_pending_request_that_changes_nothing_and_names_no_s
     assert [operation for operation, _ in audited] == ["mcp.tokens_rekey_proposed"]
     assert OLD_RAW not in approval.title + approval.description + made.text + repr(audited)
     assert _dump(store) == before
+
+
+@pytest.fixture
+def refused_writes(monkeypatch):
+    """Redis refuses every transaction; the error quotes the command that names the older record, as redis-py does."""
+    refused = []
+
+    async def _refuse(self, raise_on_error=True):
+        commands = [args for args, _options in self.command_stack]
+        refused.append(commands)
+        number, naming = next((n, c) for n, c in enumerate(commands, start=1) if OLD_RAW in " ".join(map(str, c)))
+        error = ResponseError("MISCONF writes are refused")
+        self.annotate_exception(error, number, naming)
+        assert OLD_RAW in str(error), "the stand-in must quote the command"
+        raise error
+
+    monkeypatch.setattr(Pipeline, "execute", _refuse)
+    return refused
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step", [tokens.remove_token, tokens.rekey_token], ids=["remove", "rekey"])
+async def test_a_refused_write_raises_without_the_secret(store, refused_writes, step):
+    _plant_old(store)
+    before = _dump(store)
+
+    with pytest.raises(ResponseError) as raised:
+        await step(await route._get_redis(), "old-1")
+
+    assert OLD_RAW not in "".join(traceback.format_exception(raised.value))
+    assert refused_writes and _dump(store) == before
+
+
+@pytest.mark.asyncio
+async def test_a_revoke_names_the_record_keys_last(store, refused_writes):
+    """Redis reports a refused transaction for its first command."""
+    _plant_old(store)
+    with pytest.raises(ResponseError):
+        await tokens.remove_token(await route._get_redis(), "old-1")
+    [commands] = refused_writes
+    assert [tuple(command[:2]) for command in commands] == [
+        ("SREM", "mcp:tokens:index"),
+        ("DEL", "mcp:token:id:old-1"),
+        ("DEL", f"mcp:token:by_secret:{OLD_RAW}"),
+    ]
+
+
+def test_a_refused_revoke_puts_no_secret_into_the_answer_or_the_log(store, refused_writes, caplog):
+    _plant_old(store)
+    with caplog.at_level(logging.DEBUG):
+        answer = _client().delete(f"{TOKENS}/old-1")
+    assert answer.status_code >= 500 and refused_writes
+    assert "ResponseError" in caplog.text
+    assert OLD_RAW not in answer.text + caplog.text

@@ -122,7 +122,8 @@ async def test_a_run_that_stops_leaves_every_token_working_and_the_next_one_fini
         with pytest.raises(ConnectionError):
             await action.execute_mcp_token_rekey(_approved(), FakeAsyncSession())
 
-    assert audit.outcome.await_args.args == (ATTEMPT, FAILED, "ConnectionError")
+    moved = {"ids": {"rekeyed": ["tok-1"], "unchanged": [], "busy": []}}
+    assert audit.outcome.await_args.args == (ATTEMPT, FAILED, "ConnectionError", moved)
     assert _old_forms(store) == {"tok-2"}
     assert all([await _working(raw) for raw in RAWS.values()])
 

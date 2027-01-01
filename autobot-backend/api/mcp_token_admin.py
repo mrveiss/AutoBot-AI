@@ -122,10 +122,13 @@ async def _get_redis():
 
 
 def _minter_id(current_user: dict) -> str:
-    """The account id to record as the minter; 401 without one. ``sub`` is left out: it can hold the login name."""
+    """The account id to record as the minter; 403 without one, as the web client ends a session on a 401.
+
+    ``sub`` is left out: it can hold the login name.
+    """
     account_id = resolve_principal_id({claim: current_user.get(claim) for claim in ("id", "user_id")})
     if not account_id:
-        raise HTTPException(status_code=401, detail=_NO_ACCOUNT)
+        raise HTTPException(status_code=403, detail=_NO_ACCOUNT)
     return account_id
 
 
