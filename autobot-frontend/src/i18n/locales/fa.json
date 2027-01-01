@@ -2547,5 +2547,24 @@
     "requester": {
       "named": "{id} (خود را چنین می‌نامد: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "صدای امن",
+      "voice_extended": "صدای گسترده",
+      "voice_admin": "صدای مدیر"
+    },
+    "option": "{name} (تا {count} ابزار)",
+    "listFailed": "فهرست بسته‌های صوتی بارگیری نشد.",
+    "loading": "در حال بارگیری مجموعه ابزار…",
+    "activeToolset": "مجموعه ابزار فعال",
+    "toolCount": "(ابزارها: {count})",
+    "source": "منبع:",
+    "resolution": {
+      "user_override": "تعیین‌شده توسط مدیر",
+      "role_default": "پیش‌فرض نقش",
+      "global_env": "پیش‌فرض سامانه"
+    },
+    "none": "هیچ بسته صوتی اختصاص داده نشده است"
   }
 }

@@ -6525,5 +6525,24 @@
     "requester": {
       "named": "{id} (se identifica como: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "Voz segura",
+      "voice_extended": "Voz ampliada",
+      "voice_admin": "Voz de administrador"
+    },
+    "option": "{name} (hasta {count} herramientas)",
+    "listFailed": "No se pudo cargar la lista de paquetes de voz.",
+    "loading": "Cargando herramientas…",
+    "activeToolset": "Herramientas activas",
+    "toolCount": "(herramientas: {count})",
+    "source": "Origen:",
+    "resolution": {
+      "user_override": "Asignado por un administrador",
+      "role_default": "Predeterminado del rol",
+      "global_env": "Predeterminado del sistema"
+    },
+    "none": "No hay ningún paquete de voz asignado"
   }
 }

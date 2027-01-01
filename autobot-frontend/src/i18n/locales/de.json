@@ -6516,5 +6516,24 @@
     "requester": {
       "named": "{id} (nennt sich: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "Sprache Sicher",
+      "voice_extended": "Sprache Erweitert",
+      "voice_admin": "Sprache Admin"
+    },
+    "option": "{name} (bis zu {count} Werkzeuge)",
+    "listFailed": "Die Liste der Sprachpakete konnte nicht geladen werden.",
+    "loading": "Werkzeugsatz wird geladen…",
+    "activeToolset": "Aktiver Werkzeugsatz",
+    "toolCount": "(Werkzeuge: {count})",
+    "source": "Quelle:",
+    "resolution": {
+      "user_override": "Vom Admin festgelegt",
+      "role_default": "Rollenstandard",
+      "global_env": "Systemstandard"
+    },
+    "none": "Kein Sprachpaket zugewiesen"
   }
 }

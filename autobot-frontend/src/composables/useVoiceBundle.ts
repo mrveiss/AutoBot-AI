@@ -12,19 +12,21 @@
 
 import { ref } from 'vue'
 import type { InjectionKey, Ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { HttpError } from '@autobot/ui'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('useVoiceBundle')
 
-export const VOICE_BUNDLE_NAMES = ['voice_safe', 'voice_extended', 'voice_admin'] as const
-export type VoiceBundleName = (typeof VOICE_BUNDLE_NAMES)[number]
+export type VoiceBundleName = 'voice_safe' | 'voice_extended' | 'voice_admin'
 
-export const VOICE_BUNDLE_LABELS: Record<VoiceBundleName, string> = {
-  voice_safe: 'Voice Safe',
-  voice_extended: 'Voice Extended',
-  voice_admin: 'Voice Admin',
+/** One entry of GET /api/voice/bundles; `tool_count` is what the caller would get. */
+export interface VoiceBundleOption {
+  name: VoiceBundleName
+  label: string
+  description: string
+  tool_count: number
 }
 
 export interface UserBundleInfo {
@@ -46,6 +48,15 @@ export interface VoiceBundleInjectedState {
 
 export const VOICE_BUNDLE_STATE_KEY: InjectionKey<VoiceBundleInjectedState> =
   Symbol('VoiceBundleInfo.state')
+
+/** The bundle's translated name; the server's label, then the name, for one with no translation. */
+export function useVoiceBundleLabel() {
+  const { t, te } = useI18n()
+  return (name: string, serverLabel?: string): string => {
+    const key = `voiceBundle.names.${name}`
+    return te(key) ? t(key) : (serverLabel ?? name)
+  }
+}
 
 export function useVoiceBundle() {
   const bundleInfo = ref<UserBundleInfo | null>(null)
@@ -113,5 +124,16 @@ export function useAdminVoiceBundle() {
     }
   }
 
-  return { saving, saveError, assignBundle, getUserBundle }
+  async function listBundles(): Promise<VoiceBundleOption[] | null> {
+    try {
+      const res = await apiClient.rawRequest(`/api/voice/bundles`)
+      if (!res.ok) return null
+      return (await res.json()) as VoiceBundleOption[]
+    } catch (err) {
+      logger.error('Failed to list voice bundles:', err)
+      return null
+    }
+  }
+
+  return { saving, saveError, assignBundle, getUserBundle, listBundles }
 }

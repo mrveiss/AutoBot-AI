@@ -9,7 +9,7 @@
   <div class="voice-bundle-info">
     <div v-if="loading" class="vbi-loading">
       <Icon name="sync-alt" :spin="true" />
-      <span>Loading toolset…</span>
+      <span>{{ t('voiceBundle.loading') }}</span>
     </div>
 
     <div v-else-if="error" class="vbi-error">
@@ -18,41 +18,39 @@
     </div>
 
     <div v-else-if="bundleInfo" class="vbi-content">
-      <div class="vbi-label">Active toolset</div>
+      <div class="vbi-label">{{ t('voiceBundle.activeToolset') }}</div>
       <div class="vbi-value">
-        <span class="vbi-bundle-name">{{ VOICE_BUNDLE_LABELS[bundleInfo.bundle_name] }}</span>
-        <span class="vbi-tool-count">({{ bundleInfo.tool_count }} tools)</span>
+        <span class="vbi-bundle-name">{{ bundleLabel(bundleInfo.bundle_name) }}</span>
+        <span class="vbi-tool-count">{{ t('voiceBundle.toolCount', { count: bundleInfo.tool_count }) }}</span>
       </div>
       <div class="vbi-resolution">
-        Source:
+        {{ t('voiceBundle.source') }}
         <span class="vbi-resolution-tag" :class="`vbi-res--${bundleInfo.resolution}`">
-          {{ RESOLUTION_LABELS[bundleInfo.resolution] }}
+          {{ t(`voiceBundle.resolution.${bundleInfo.resolution}`) }}
         </span>
       </div>
     </div>
 
     <div v-else class="vbi-empty">
       <Icon name="microphone" />
-      <span>No voice bundle assigned</span>
+      <span>{{ t('voiceBundle.none') }}</span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { inject, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import Icon from '@/components/ui/Icon.vue'
 import {
   useVoiceBundle,
-  VOICE_BUNDLE_LABELS,
+  useVoiceBundleLabel,
   VOICE_BUNDLE_STATE_KEY,
 } from '@/composables/useVoiceBundle'
 import type { VoiceBundleInjectedState } from '@/composables/useVoiceBundle'
 
-const RESOLUTION_LABELS = {
-  user_override: 'Admin override',
-  role_default: 'Role default',
-  global_env: 'System default',
-} as const
+const { t } = useI18n()
+const bundleLabel = useVoiceBundleLabel()
 
 const injected = inject<VoiceBundleInjectedState | null>(VOICE_BUNDLE_STATE_KEY, null)
 const composable = injected === null ? useVoiceBundle() : null

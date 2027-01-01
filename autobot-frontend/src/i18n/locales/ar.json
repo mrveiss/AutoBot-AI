@@ -3313,5 +3313,24 @@
     "requester": {
       "named": "{id} (يسمّي نفسه: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "الصوت الآمن",
+      "voice_extended": "الصوت الموسّع",
+      "voice_admin": "صوت المسؤول"
+    },
+    "option": "{name} (حتى {count} من الأدوات)",
+    "listFailed": "تعذّر تحميل قائمة حزم الصوت.",
+    "loading": "جارٍ تحميل مجموعة الأدوات…",
+    "activeToolset": "مجموعة الأدوات النشطة",
+    "toolCount": "(الأدوات: {count})",
+    "source": "المصدر:",
+    "resolution": {
+      "user_override": "تعيين المسؤول",
+      "role_default": "الافتراضي للدور",
+      "global_env": "الافتراضي للنظام"
+    },
+    "none": "لم تُعيَّن حزمة صوت"
   }
 }
