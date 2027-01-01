@@ -7,7 +7,18 @@
 // widen it to anything off-site.
 
 import { describe, it, expect } from 'vitest'
-import { safeRedirectTarget } from '../redirectTarget'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { loginRoute, loginUrl, safeRedirectTarget, safeReturnTarget } from '../redirectTarget'
+
+const page = { render: () => null }
+const router = createRouter({
+  history: createMemoryHistory(),
+  routes: [
+    ...['/login', '/chat', '/settings/:tab?', '/llc/companies/:companyId/backlog', '/shared/:token'],
+    '/preferences/oauth/callback',
+    '/:pathMatch(.*)*',
+  ].map((path) => ({ path, component: page })),
+})
 
 describe('safeRedirectTarget accepts in-app destinations (#13996)', () => {
   it.each([
@@ -56,5 +67,66 @@ describe('safeRedirectTarget rejects everything else (#13996)', () => {
     ['a repeated query param', ['/automation', 'https://evil.example']],
   ])('rejects %s', (_label, raw) => {
     expect(safeRedirectTarget(raw)).toBeNull()
+  })
+})
+
+describe('safeReturnTarget: where a person is taken after signing in (#14080)', () => {
+  it.each([
+    '/chat',
+    '/chat?view=list#message-3',
+    '/settings/general',
+    '/llc/companies/c%201/backlog?tab=done',
+  ])('accepts %s', (address) => {
+    expect(safeReturnTarget(address, router)).toBe(address)
+  })
+
+  it.each([
+    ['nothing', undefined],
+    ['a repeated query param', ['/chat', '/chat']],
+    ['an absolute URL', 'https://evil.example/chat'],
+    ['a scheme', 'javascript:alert(1)'],
+    ['a scheme-relative URL', '//evil.example/chat'],
+    ['a backslash host', '/\\evil.example'],
+    ['a backslash further in', '/settings\\..\\chat'],
+    ['a relative path', 'chat'],
+    ['a tab-obfuscated host', '/\t/evil.example'],
+    ['a dot segment', '/settings/../chat'],
+    ['an encoded dot segment', '/settings/%2e%2e'],
+    ['a half-encoded dot segment', '/settings/.%2E'],
+    ['an encoded slash', '/%2F%2Fevil.example'],
+    ['a twice-encoded slash', '/settings/%252F%252Fevil.example'],
+    ['an encoded backslash', '/%5Cevil.example'],
+    ['an encoded line break', '/settings/%0a'],
+    ['a page that is no route of the app', '/nowhere'],
+    ['the login page', '/login'],
+    ['the login page in another spelling', '/LOGIN/?redirect=%2Fchat'],
+    ['the provider sign-in callback', '/preferences/oauth/callback?code=c&state=s'],
+    ['a shared conversation', '/shared/abc'],
+  ])('rejects %s', (_label, raw) => {
+    expect(safeReturnTarget(raw, router)).toBeNull()
+  })
+})
+
+describe('nothing secret travels in the login address (#14080)', () => {
+  it.each([
+    ['/chat?token=x', '/chat'],
+    ['/chat?tab=a&access_token=x', '/chat'],
+    ['/chat?api_key=x#top', '/chat'],
+    ['/chat#access_token=x&expires=1', '/chat'],
+    ['/chat?code=x&state=y', '/chat'],
+    ['/chat?tab=a#step-3', '/chat?tab=a#step-3'],
+  ])('keeps of %s only %s', (from, kept) => {
+    expect(loginRoute(from)).toEqual({ name: 'login', query: { redirect: kept } })
+  })
+
+  it('names no page for a shared conversation, whose path is the secret', () => {
+    expect(loginRoute('/shared/abc')).toEqual({ name: 'login' })
+    expect(loginUrl({ pathname: '/shared/abc', search: '', hash: '' })).toBe('/login')
+  })
+
+  it('carries path, query and hash through a full page load', () => {
+    expect(loginUrl({ pathname: '/chat', search: '?view=list', hash: '#m3' })).toBe(
+      '/login?redirect=%2Fchat%3Fview%3Dlist%23m3',
+    )
   })
 })

@@ -101,9 +101,10 @@ describe('Agent Activity Monitor, when the agents could not be read', () => {
     const user = useUserStore()
     user.login({ id: 'u', username: 'u', displayName: 'U', role: 'user' } as UserProfile, { token: 't' })
     await render(new HttpError(401, 'Unauthorized'))
-    await widget.get('a[href="/login"]').trigger('click')
+    await widget.get('a[href^="/login"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/') // the page the widget is on (#14080)
   })
 
   it('says that the service is unavailable and tries again, each time after a longer pause', async () => {

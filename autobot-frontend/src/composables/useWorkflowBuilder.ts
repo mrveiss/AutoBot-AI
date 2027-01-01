@@ -1118,9 +1118,8 @@ export function useWorkflowBuilder() {
     const step = workflow.steps.find((s) => s.step_id === stepId);
     if (!step) return;
     step.status =
-      payload.event_type === 'workflow_step_completed'
-        ? 'completed'
-        : 'executing';
+      payload.event_type === 'workflow_step_completed' ? 'completed'
+        : payload.event_type === 'workflow_approval_required' ? 'waiting_approval' : 'executing';
   }
 
   /** Tell the user, then refresh the workflow the step belongs to (#17677). */

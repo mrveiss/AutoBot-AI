@@ -278,6 +278,22 @@ describe('useWorkflowBuilder progress index base (#21171)', () => {
     expect(getWorkflowStepDisplay(b.activeWorkflows.value[0])).toMatchObject({ current: 1, total: 2 });
   });
 
+  // #17477: the entry patched by an event reads as the one a refetch would have brought.
+  it.each([
+    ['workflow_step_started', 'executing'],
+    ['workflow_step_completed', 'completed'],
+    ['workflow_approval_required', 'waiting_approval'],
+  ])('after %s the step status and the counter match the status answer', async (eventType, status) => {
+    const entry = (current_step: number, stepStatus: string) => ({
+      ...started, current_step, steps: [{ step_id: 's1', status: stepStatus }],
+    });
+    const b = await setup(entry(0, 'pending'));
+    b.applyWorkflowProgress({ ...legacy(0), event_type: eventType, step_id: 's1' });
+    const patched = b.activeWorkflows.value[0];
+    const answer = entry(1, status); // what the server answers at that moment
+    expect([patched.current_step, patched.steps[0].status]).toEqual([answer.current_step, answer.steps[0].status]);
+  });
+
   it('the last legacy step (index 1 of 2) shows 2 / 2 and progress is 50', async () => {
     const b = await setup(started);
     b.applyWorkflowProgress(legacy(1));
