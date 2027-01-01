@@ -19,6 +19,8 @@ const apiPut = vi.fn()
 
 vi.mock('@/utils/ApiClient', () => ({
   default: {
+    call: (method: string, path: string, args?: { body?: unknown }) =>
+      method === 'get' ? apiGet(path) : apiPatch(path, args?.body),
     get: (...args: unknown[]) => apiGet(...args),
     put: (...args: unknown[]) => apiPut(...args),
     patch: (...args: unknown[]) => apiPatch(...args),
@@ -126,6 +128,29 @@ describe('another person in the same browser', () => {
     expect((await signIn('ann', false)).prefs.language.value).toBe('de')
     expect((await signIn('bob')).prefs.language.value).toBe('fr')
     expect(saved()).toEqual([])
+  })
+})
+
+describe('a tab left open while another one signs a second person in', () => {
+  it('does not write the first person\'s language back, by a save or by a choice', async () => {
+    apiGet.mockResolvedValue(answer('de'))
+    const { prefs } = await signIn('ann')
+    // The other tab, signing bob in, writes the shared storage.
+    localStorage.setItem('autobot-language-owner', 'bob')
+    localStorage.setItem('autobot-language', 'lv')
+    localStorage.setItem('autobot-preferences', JSON.stringify({ language: 'lv' }))
+
+    prefs.setFontSize('large')
+    await flushPromises()
+    const preferences = () => JSON.parse(localStorage.getItem('autobot-preferences') ?? '{}')
+    expect(preferences()).toMatchObject({ fontSize: 'large', language: 'lv' })
+
+    await prefs.setLanguage('fr')
+    await flushPromises()
+    expect(preferences().language).toBe('lv')
+    expect(storedKey()).toBe('lv')
+    expect(localStorage.getItem('autobot-language-owner')).toBe('bob')
+    expect(saved()).not.toContainEqual({ ui_language: 'fr' })
   })
 })
 

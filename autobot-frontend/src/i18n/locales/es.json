@@ -674,10 +674,10 @@
     "reset": "Restablecer los valores predeterminados",
     "appearanceDesc": "Personalice la apariencia de su espacio de trabajo",
     "voiceDesc": "Configurar voz de texto a voz y perfiles de voz",
-    "languageDesc": "Elija su idioma preferido para la interfaz y las respuestas de IA",
+    "languageDesc": "Elija su idioma preferido para la interfaz y las conversaciones de voz",
     "languageTitle": "Preferencias de idioma",
     "languageSelect": "Idioma de la interfaz",
-    "languageHint": "Seleccione su idioma preferido. La interfaz cambiará inmediatamente si hay traducciones disponibles. Las respuestas de la IA también utilizarán este lenguaje.",
+    "languageHint": "Seleccione su idioma preferido. La interfaz cambia de inmediato y la elección se guarda en su cuenta. En las conversaciones de voz, excepto en el modo en tiempo real, se pide al asistente que responda en este idioma. El chat escrito sigue el idioma definido en la personalidad del asistente.",
     "languageChanged": "Idioma actualizado exitosamente",
     "languageChangeFailed": "No se pudo actualizar el idioma",
     "apiKeys": {

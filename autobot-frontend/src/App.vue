@@ -193,7 +193,8 @@ export default {
             const freshSignIn = userStore.signInCount > handledSignIns;
             handledSignIns = userStore.signInCount;
             // The username is what both sign-in and session restore report.
-            if (username) await prefs.loadLanguageFromAccount(username, { freshSignIn });
+            // Not awaited: a slow language read must not hold back theme and density.
+            if (username) void prefs.loadLanguageFromAccount(username, { freshSignIn });
             // Cross-device appearance sync: pull stored theme/accent/density (#8988)
             await prefs.loadAppearanceFromBackend({ freshSignIn });
           }

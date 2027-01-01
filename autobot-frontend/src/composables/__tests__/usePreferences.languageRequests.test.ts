@@ -18,7 +18,10 @@ const apiPatch = vi.fn()
 vi.mock('@/i18n/localeFiles', () => import('./heldLocaleFiles'))
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: () => Promise.resolve({ success: true, data: { user_id: 'ann', preferences: { ui_language: null } } }),
+    call: (method: string, path: string, args?: { body?: unknown }) =>
+      method === 'get'
+        ? Promise.resolve({ success: true, data: { user_id: 'ann', preferences: { ui_language: null } } })
+        : apiPatch(path, args?.body),
     patch: (...args: unknown[]) => apiPatch(...args),
   },
 }))
