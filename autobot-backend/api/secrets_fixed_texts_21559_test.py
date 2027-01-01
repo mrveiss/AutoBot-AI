@@ -20,7 +20,7 @@ _LEAK = "LEAK-21559-update-marker"
 )
 def test_update_answers_with_a_fixed_text(error, status, text, client_and_vault) -> None:
     client, _vault = client_and_vault()
-    secrets_module.secrets_manager.update_secret.side_effect = error
+    secrets_module.get_secrets_manager().update_secret.side_effect = error
 
     response = client.put(f"/api/secrets/{_SECRET_ID}", json={"description": "x"})
 

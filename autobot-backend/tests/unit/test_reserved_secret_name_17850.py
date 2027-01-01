@@ -12,6 +12,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
+import api.secrets as secrets_api
 from api import envelope_secrets
 from api.secrets_delete_outcome import CREATE_REFUSALS, checked_secret_name, error_for
 from autobot_shared.secrets_vault import VaultKind, VaultRef
@@ -23,6 +24,12 @@ from services.secrets_coordinator import SecretsCoordinator
 _NAME = connector_secret_name("c1")
 _USER = uuid.uuid4()
 _TYPE = "api_key"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_secrets_manager():
+    yield
+    secrets_api.get_secrets_manager.reset()
 
 
 @pytest.mark.parametrize(
@@ -215,7 +222,7 @@ async def test_create_route_answers_a_reserved_name_with_the_fixed_409_and_audit
     writer, audit = MagicMock(), AsyncMock()
     monkeypatch.setattr(secrets_api, "check_rate_limit", AsyncMock())
     monkeypatch.setattr(secrets_api, "get_auth_middleware", lambda: MagicMock(get_user_from_request=lambda _r: {}))
-    monkeypatch.setattr(secrets_api.secrets_manager, "create_secret", writer)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "create_secret", writer)
     monkeypatch.setattr(secrets_api, "audit_secret_op", audit)
     with pytest.raises(HTTPException) as caught:
         await secrets_api.create_secret(request, MagicMock(), True)

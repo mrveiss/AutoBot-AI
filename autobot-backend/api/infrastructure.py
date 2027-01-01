@@ -34,9 +34,9 @@ router = APIRouter(tags=["infrastructure"])
 def _load_secrets_hosts() -> List[Dict[str, Any]]:
     """Load infrastructure_host secrets and convert to host dicts."""
     try:
-        from api.secrets import secrets_manager
+        from api.secrets import get_secrets_manager
 
-        secrets = secrets_manager.list_secrets()
+        secrets = get_secrets_manager().list_secrets()
         hosts = []
         for s in secrets:
             if s.get("type") != "infrastructure_host":
@@ -135,9 +135,9 @@ async def delete_infrastructure_host(
     if not any(h["id"] == host_id for h in _load_secrets_hosts()):
         raise HTTPException(status_code=404, detail="Infrastructure host not found")
 
-    from api.secrets import secrets_manager
+    from api.secrets import get_secrets_manager
 
-    if not secrets_manager.delete_secret(host_id):
+    if not get_secrets_manager().delete_secret(host_id):
         raise HTTPException(status_code=404, detail="Infrastructure host not found")
 
     return {"status": "success", "id": host_id}

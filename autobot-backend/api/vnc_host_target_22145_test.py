@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
+import api.secrets as secrets_api
 from api import infrastructure as infra
 from api.infrastructure_host_rules import missing_host_fields, refuse_incomplete_host
 from api.schemas_system import MouseClickRequest
@@ -35,6 +36,12 @@ SECRETS_HOST = {
     "capabilities": ["ssh", "vnc"],
 }
 FLEET_NODE_ID = "fleet-node-7"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_secrets_manager():
+    yield
+    secrets_api.get_secrets_manager.reset()
 
 
 @pytest.fixture
@@ -229,7 +236,7 @@ class TestE7NoDefaultUserOrCapabilities:
         import api.secrets as secrets_module
 
         monkeypatch.setattr(
-            secrets_module.secrets_manager,
+            secrets_module.get_secrets_manager(),
             "list_secrets",
             lambda *a, **k: [{"id": "s", "type": "infrastructure_host", "name": "n", "metadata": {"host": "h"}}],
         )
@@ -268,7 +275,7 @@ class TestVncPasswordLookup:
             {"id": "b", "type": "password", "metadata": {VNC_COMPANION_HOST_KEY: "other"}},
             {"id": "c", "type": "password", "metadata": {VNC_COMPANION_HOST_KEY: "h1"}},
         ]
-        mgr = secrets_module.secrets_manager
+        mgr = secrets_module.get_secrets_manager()
         monkeypatch.setattr(mgr, "list_secrets", lambda *a, **k: entries)
         monkeypatch.setattr(mgr, "get_secret", lambda sid, *a, **k: {"value": f"pw-{sid}"})
         assert await _vnc_password_for("h1") == b"pw-c"
@@ -278,7 +285,7 @@ class TestVncPasswordLookup:
         import api.secrets as secrets_module
         from api.vnc_host_target import VNC_AUTH_MISSING, _vnc_password_for
 
-        monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: [])
+        monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", lambda *a, **k: [])
         with pytest.raises(HTTPException) as exc:
             await _vnc_password_for("h1")
         assert exc.value.status_code == 422 and exc.value.detail["code"] == VNC_AUTH_MISSING

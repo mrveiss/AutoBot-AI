@@ -51,6 +51,12 @@ _ROUTES: Dict[str, Tuple[str, str]] = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _fresh_secrets_manager():
+    yield
+    secrets_api.get_secrets_manager.reset()
+
+
 def _app() -> FastAPI:
     app = FastAPI()
     app.include_router(infrastructure_api.router, prefix="/api/infrastructure")
@@ -98,7 +104,7 @@ def test_an_admin_lists_hosts(client) -> None:
 def test_an_admin_deletes_a_host(client, monkeypatch) -> None:
     test_client, identity = client
     identity.user = dict(_ADMIN_USER)
-    monkeypatch.setattr(secrets_api.secrets_manager, "delete_secret", lambda _host_id: True)
+    monkeypatch.setattr(secrets_api.get_secrets_manager(), "delete_secret", lambda _host_id: True)
 
     response = test_client.delete("/api/infrastructure/hosts/host-1")
 

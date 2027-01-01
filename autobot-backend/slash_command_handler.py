@@ -932,14 +932,14 @@ class SecretsCommand(Command):
 
     def _get_subcommand_handlers(self, sub_args: str | None) -> dict:
         """Get subcommand handler mapping. Issue #620."""
-        from api.secrets import secrets_manager
+        from api.secrets import get_secrets_manager
 
         return {
-            "list": lambda: SecretsListSubcommand(secrets_manager, self.chat_id).execute(),
-            "add": lambda: SecretsAddSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
-            "show": lambda: SecretsShowSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
-            "delete": lambda: SecretsDeleteSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
-            "transfer": lambda: SecretsTransferSubcommand(secrets_manager, sub_args, self.chat_id).execute(),
+            "list": lambda: SecretsListSubcommand(get_secrets_manager(), self.chat_id).execute(),
+            "add": lambda: SecretsAddSubcommand(get_secrets_manager(), sub_args, self.chat_id).execute(),
+            "show": lambda: SecretsShowSubcommand(get_secrets_manager(), sub_args, self.chat_id).execute(),
+            "delete": lambda: SecretsDeleteSubcommand(get_secrets_manager(), sub_args, self.chat_id).execute(),
+            "transfer": lambda: SecretsTransferSubcommand(get_secrets_manager(), sub_args, self.chat_id).execute(),
             "types": lambda: SecretsTypesSubcommand().execute(),
         }
 

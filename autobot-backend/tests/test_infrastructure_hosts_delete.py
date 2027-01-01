@@ -12,6 +12,13 @@ The FE (useSecretsInfraApi.deleteInfraHost) DELETEs
 import pytest
 
 import api.infrastructure as infra
+import api.secrets as secrets_api
+
+
+@pytest.fixture(autouse=True)
+def _fresh_secrets_manager():
+    yield
+    secrets_api.get_secrets_manager.reset()
 
 
 @pytest.fixture
@@ -25,7 +32,7 @@ async def test_delete_infrastructure_host_removes_matching_secret(_hosts, monkey
 
     calls = []
     monkeypatch.setattr(
-        secrets_mod.secrets_manager,
+        secrets_mod.get_secrets_manager(),
         "delete_secret",
         lambda sid, *a, **k: calls.append(sid) or True,
     )
@@ -50,7 +57,7 @@ async def test_delete_404_when_secret_delete_reports_missing(_hosts, monkeypatch
 
     import api.secrets as secrets_mod
 
-    monkeypatch.setattr(secrets_mod.secrets_manager, "delete_secret", lambda sid, *a, **k: False)
+    monkeypatch.setattr(secrets_mod.get_secrets_manager(), "delete_secret", lambda sid, *a, **k: False)
 
     with pytest.raises(HTTPException) as exc:
         await infra.delete_infrastructure_host(host_id="h9", admin_check=True)

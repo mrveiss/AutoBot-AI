@@ -122,7 +122,7 @@ async def test_list_failure_logs_message_and_never_the_value(tmp_path, monkeypat
         raise TypeError("Object of type datetime is not JSON serializable")
 
     monkeypatch.setattr(manager, "list_secrets", boom)
-    monkeypatch.setattr(secrets_module, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_module, "get_secrets_manager", lambda: manager)
 
     async def _noop(*_a, **_k):
         return None
@@ -176,7 +176,7 @@ def test_post_then_get_over_http_lists_the_owned_secret(tmp_path) -> None:
         patch("api.secrets._mirror_llm_provider_key", AsyncMock(return_value=None)),
         patch("api.secrets.audit_record", MagicMock()),
         patch("api.secrets.audit_secret_op", AsyncMock(return_value=None)),
-        patch("api.secrets.secrets_manager", _manager(tmp_path)),
+        patch("api.secrets.get_secrets_manager", return_value=_manager(tmp_path)),
         TestClient(app, raise_server_exceptions=False) as client,
     ):
         body = {

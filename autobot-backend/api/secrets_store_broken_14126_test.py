@@ -42,7 +42,14 @@ from typing import Any
 
 import pytest
 
+import api.secrets as secrets_api
 from autobot_shared.fake_credentials import openai_api_key
+
+
+@pytest.fixture(autouse=True)
+def _fresh_secrets_manager():
+    yield
+    secrets_api.get_secrets_manager.reset()
 
 
 class _BrokenStore(RuntimeError):
@@ -64,7 +71,7 @@ def test_the_hosts_loader_raises_rather_than_returning_an_empty_list(monkeypatch
     import api.secrets as secrets_module
     from security.secrets_store_errors import SecretsStoreUnavailable
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", _exploding)
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", _exploding)
 
     with pytest.raises(SecretsStoreUnavailable) as excinfo:
         infra._load_secrets_hosts()
@@ -83,7 +90,7 @@ def test_a_healthy_but_empty_store_still_returns_an_empty_list(monkeypatch) -> N
     import api.infrastructure as infra
     import api.secrets as secrets_module
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: [])
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", lambda *a, **k: [])
 
     assert infra._load_secrets_hosts() == []
 
@@ -95,7 +102,7 @@ def test_only_infrastructure_host_secrets_become_hosts(monkeypatch) -> None:
     import api.secrets as secrets_module
 
     monkeypatch.setattr(
-        secrets_module.secrets_manager,
+        secrets_module.get_secrets_manager(),
         "list_secrets",
         lambda *a, **k: [
             {"id": "s1", "type": "api_key", "name": "not a host"},
@@ -118,7 +125,7 @@ def test_a_clone_needing_a_token_fails_rather_than_going_anonymous(monkeypatch) 
     from api.codebase_analytics.endpoints import sources
     from security.secrets_store_errors import SecretsStoreUnavailable
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "get_secret", _exploding)
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "get_secret", _exploding)
 
     with pytest.raises(SecretsStoreUnavailable):
         asyncio.run(sources._resolve_token("some-credential"))
@@ -134,7 +141,7 @@ def test_a_missing_credential_is_still_a_token_less_clone(monkeypatch) -> None:
     import api.secrets as secrets_module
     from api.codebase_analytics.endpoints import sources
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "get_secret", lambda *a, **k: None)
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "get_secret", lambda *a, **k: None)
 
     assert asyncio.run(sources._resolve_token("never-configured")) is None
 
@@ -157,7 +164,7 @@ def test_the_health_probe_reports_degraded_when_the_store_is_unreadable(monkeypa
     import api.secrets as secrets_module
     from api.secrets_store_health import _secrets_store_health_probe
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", _exploding)
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", _exploding)
 
     component = asyncio.run(_secrets_store_health_probe(None))
 
@@ -176,7 +183,7 @@ def test_the_probe_detail_leaks_no_store_internals(monkeypatch) -> None:
     def _leaky(*_a: Any, **_k: Any) -> Any:
         raise _BrokenStore("cannot decrypt /some/internal/path/secrets.enc with key kid-4718")
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", _leaky)
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", _leaky)
 
     detail = asyncio.run(_secrets_store_health_probe(None)).detail or ""
 
@@ -189,7 +196,7 @@ def test_the_probe_reports_ok_for_a_readable_store(monkeypatch) -> None:
     import api.secrets as secrets_module
     from api.secrets_store_health import _secrets_store_health_probe
 
-    monkeypatch.setattr(secrets_module.secrets_manager, "list_secrets", lambda *a, **k: [])
+    monkeypatch.setattr(secrets_module.get_secrets_manager(), "list_secrets", lambda *a, **k: [])
 
     assert asyncio.run(_secrets_store_health_probe(None)).status == "ok"
 
@@ -288,7 +295,7 @@ def test_the_probe_reports_degraded_for_a_corrupted_store(tmp_path, monkeypatch)
     from api.secrets_store_health import _secrets_store_health_probe
 
     manager, _ = _manager_on(tmp_path, "not json at all")
-    monkeypatch.setattr(secrets_module, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_module, "get_secrets_manager", lambda: manager)
 
     assert asyncio.run(_secrets_store_health_probe(None)).status == "degraded"
 
@@ -299,7 +306,7 @@ def test_the_hosts_route_refuses_a_corrupted_store(tmp_path, monkeypatch) -> Non
     from security.secrets_store_errors import SecretsStoreUnavailable
 
     manager, _ = _manager_on(tmp_path, "not json at all")
-    monkeypatch.setattr(secrets_module, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_module, "get_secrets_manager", lambda: manager)
 
     with pytest.raises(SecretsStoreUnavailable):
         infra._load_secrets_hosts()

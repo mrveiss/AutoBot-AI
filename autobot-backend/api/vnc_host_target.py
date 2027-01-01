@@ -54,14 +54,14 @@ class VncTarget:
 
 def _read_vnc_password(host_id: str) -> bytes | None:
     """Blocking: the stored VNC password of *host_id* (a ``password`` secret linked by metadata), or None."""
-    from api.secrets import secrets_manager
+    from api.secrets import get_secrets_manager
 
-    for entry in secrets_manager.list_secrets():
+    for entry in get_secrets_manager().list_secrets():
         if entry.get("type") != "password":
             continue
         if (entry.get("metadata") or {}).get(VNC_COMPANION_HOST_KEY) != host_id:
             continue
-        secret = secrets_manager.get_secret(entry["id"])
+        secret = get_secrets_manager().get_secret(entry["id"])
         if secret and secret.get("value"):
             return str(secret["value"]).encode("utf-8")
     return None
