@@ -164,7 +164,7 @@ async def _attempt(pipe: Any, key: str, ttl: int, parse: Any, total: UsageDelta,
             return current
         finish = getattr(finish, "refresh", None)  # another worker ended it: keep its stamp, add our usage
     record = usage_view(current, total, finish)
-    if finish is None and current.ended_at:  # a late report: the stored cost no longer matches the usage
+    if finish is None:  # every report: a call may never end (page closed), and one may arrive after its end
         refresh_cost(record)
     pipe.multi()
     pipe.set(key, json.dumps(record.to_dict()), ex=ttl)

@@ -227,6 +227,13 @@
     recurse: true
   tags: ['tts', 'venv']
 
+- name: "TTS Worker | Check the pip time limits (#19930)"
+  ansible.builtin.include_tasks:
+    file: pip_limits.yml
+    apply:
+      tags: [tts, venv]
+  tags: ['tts', 'venv']
+
 - name: "TTS Worker | Upgrade pip in venv"
   ansible.builtin.pip:
     name: pip
