@@ -69,9 +69,9 @@ class _FakeKB(BulkOperationsMixin):
         self._tags = [t for t in self._tags if t["tag"] != tag]
         return {"success": True}
 
-    async def bulk_delete(self, fact_ids: list[str]) -> dict:
-        self._deleted.extend(fact_ids)
-        return {"status": "success", "deleted_ids": list(fact_ids), "not_found_ids": [], "failed_ids": []}
+    async def bulk_delete(self, listed: dict[str, str]) -> dict:
+        self._deleted.extend(listed)
+        return {"status": "success", "deleted_ids": list(listed), "left_ids": [], "failed_ids": []}
 
     async def serve_what_is_stored(self, fact_id: str) -> None:
         self._updated.append(fact_id)
@@ -100,6 +100,7 @@ class _FakeKB(BulkOperationsMixin):
 
         self.redis_client.pipeline.side_effect = _pipeline
         self.redis_client.hget.return_value = "{}"
+        self.redis_client.scard.side_effect = counts.get
 
 
 @pytest.fixture(autouse=True)
@@ -117,7 +118,7 @@ def durable_rows(monkeypatch):
 
 
 #: Everything the fake knowledge bases below can offer, so each apply test sees its own entry approved.
-_APPROVED = {"empty_facts": ["empty1"], "malformed_metadata": ["bad-meta"], "orphaned_tags": ["dead-tag"]}
+_APPROVED = {"empty_facts": {"empty1": "print"}, "malformed_metadata": ["bad-meta"], "orphaned_tags": ["dead-tag"]}
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +255,7 @@ async def test_applying_without_an_approved_list_changes_nothing():
 async def test_applying_touches_only_the_approved_entries():
     kb = _make_kb(facts=[{"key": f"fact:{i}", "content": "", "metadata_raw": "{}"} for i in ("seen", "new")])
 
-    result = await kb.cleanup(dry_run=False, approved={"empty_facts": ["seen", "gone"]})
+    result = await kb.cleanup(dry_run=False, approved={"empty_facts": {"seen": "print", "gone": "print"}})
 
     assert kb._deleted == ["seen"]
     assert result["fixes_applied"]["empty_facts_removed"] == 1

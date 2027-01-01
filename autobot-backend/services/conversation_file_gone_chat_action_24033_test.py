@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import conversation_file_gone_chat as gone_chat
+from chat_history import gone_chats
 from conversation_file_manager import ConversationFileManager
 from models.approval import Approval, ApprovalComment
 from services import conversation_file_cleanup_scheduler as scheduler
@@ -78,7 +79,7 @@ class _Chats:
 def _transcript_folder(tmp_path, monkeypatch) -> Path:
     folder = tmp_path / "transcripts"
     folder.mkdir()
-    for module in ("conversation_file_gone_chat", "chat_history.legacy_transcripts"):
+    for module in ("conversation_file_gone_chat", "chat_history.gone_chats", "chat_history.legacy_transcripts"):
         monkeypatch.setattr(f"{module}.legacy_conversation_transcripts_dir", lambda: folder)
     return folder
 
@@ -217,7 +218,7 @@ async def test_a_chat_id_that_cannot_be_looked_up_keeps_its_files(world):
 
 async def test_a_chat_with_only_a_legacy_transcript_keeps_its_files(world, monkeypatch):
     await _left_behind(world)
-    monkeypatch.setattr(gone_chat, "legacy_transcript_file", lambda session_id: Path(session_id))
+    monkeypatch.setattr(gone_chats, "legacy_transcript_file", lambda session_id: Path(session_id))
     assert await action.propose_gone_chat_files(world.manager) is None
 
 
@@ -319,7 +320,7 @@ async def test_a_folder_that_cannot_be_read_removes_nothing(world, monkeypatch):
     def unreadable(_directory):
         raise PermissionError("folder")
 
-    monkeypatch.setattr(gone_chat, "_names", unreadable)
+    monkeypatch.setattr(gone_chats, "_names", unreadable)
     with pytest.raises(PermissionError):
         await gone_chat.gone_chat_files(world.manager, lambda: world.chats)
     await _decide(world, "approve")
@@ -423,8 +424,8 @@ async def test_a_server_without_a_transcript_folder_says_so_and_can_still_remove
 async def test_the_folders_are_listed_once_for_a_run(world, monkeypatch):
     await _left_behind(world)
     await action.propose_gone_chat_files(world.manager)
-    listed = Mock(side_effect=gone_chat._names)
-    monkeypatch.setattr(gone_chat, "_names", listed)
+    listed = Mock(side_effect=gone_chats._names)
+    monkeypatch.setattr(gone_chats, "_names", listed)
     await _decide(world, "approve")
     assert listed.call_count == 2, "the chat folder and the transcript folder"
 

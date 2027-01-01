@@ -14,9 +14,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from autobot_shared.content_digest import content_digest
-from chat_history.gone_chats import chat_is_gone, judging_chat_manager
-from knowledge.maintenance_cleanup import read_in_batches
+from chat_history.gone_chats import readable_chats
+from knowledge.maintenance_cleanup import fact_fingerprint, read_in_batches
 from services.knowledge.maintenance_scans import (
     NOT_CHECKED,
     find_duplicates_in_groups,
@@ -55,7 +54,7 @@ async def _fingerprints(kb: Any, fact_ids: list[str]) -> dict[str, str]:
     pairs = await read_in_batches(
         kb.redis_client, fact_ids, lambda pipe, fact_id: pipe.hmget(f"fact:{fact_id}", "content", "metadata")
     )
-    return {i: content_digest(repr(pair)) for i, pair in zip(fact_ids, pairs) if any(v is not None for v in pair)}
+    return {i: fact_fingerprint(pair) for i, pair in zip(fact_ids, pairs) if any(v is not None for v in pair)}
 
 
 async def _fact_entries(kb: Any, kind: str, fact_ids: list[str]) -> list[list[str]]:
@@ -68,9 +67,9 @@ async def find_session_orphans(kb: Any) -> tuple[int, int, list[dict]]:
 
     The one judgement of "gone", for the report, the proposal and its execution alike (#21383).
     """
-    manager = await judging_chat_manager()
+    chats = await readable_chats()
     checked, with_session, tracked, _ = await asyncio.to_thread(scan_redis_for_session_orphans, kb.redis_client, set())
-    gone = {sid for sid in {f["session_id"] for f in tracked} if await chat_is_gone(manager, sid)}
+    gone = {sid for sid in {f["session_id"] for f in tracked} if await chats.is_gone(sid)}
     return checked, with_session, [f for f in tracked if f["session_id"] in gone]
 
 

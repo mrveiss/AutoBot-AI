@@ -52,7 +52,7 @@ from api.schemas_common import DataResponse
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from chat_history.gone_chats import chat_is_gone, judging_chat_manager
+from chat_history.gone_chats import readable_chats
 from utils.chat_utils import get_chat_history_manager
 
 logger = get_logger(__name__)
@@ -125,11 +125,11 @@ async def _orphaned_context_ids(request: Request, manager) -> list:
     if chat_history_manager is None:
         raise HTTPException(status_code=503, detail="Chat history service not available")
     try:
-        chats = await judging_chat_manager(chat_history_manager)
+        chats = await readable_chats(chat_history_manager)
     except RuntimeError as exc:
         logger.warning("No chat-knowledge context was judged: %s", exc)
         raise HTTPException(status_code=503, detail="Chats cannot be read; no context was judged") from exc
-    return [chat_id for chat_id in list(manager.chat_contexts) if await chat_is_gone(chats, chat_id)]
+    return [chat_id for chat_id in list(manager.chat_contexts) if await chats.is_gone(chat_id)]
 
 
 @router.delete("/context/{chat_id}", response_model=DataResponse[Dict[str, Any]])

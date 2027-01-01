@@ -16,6 +16,7 @@ import csv
 import json
 import os
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from io import StringIO
 from typing import TYPE_CHECKING, Any, Dict, List
@@ -1100,25 +1101,26 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
         except Exception:
             return 0.0
 
-    async def bulk_delete(self, fact_ids: List[str]) -> Dict[str, Any]:
+    async def bulk_delete(self, listed: Mapping[str, str]) -> Dict[str, Any]:
         """
-        Delete multiple facts in bulk using parallel processing.
+        Delete multiple facts in bulk using parallel processing, each only while it is still as listed (#21383).
 
         Args:
-            fact_ids: List of fact IDs to delete
+            listed: The fact IDs to delete, each with the ``fact_fingerprint`` it had when it was listed
 
         Returns:
-            Dict with status and counts
+            Dict with status, counts and the ids deleted, left and failed
         """
+        fact_ids = list(listed)
         try:
-            # Process all deletions in parallel with bounded concurrency
-            semaphore = asyncio.Semaphore(50)
+            # Few at a time: each delete keeps a database connection while it holds its row (#21383)
+            semaphore = asyncio.Semaphore(5)
 
             async def bounded_delete(fact_id: str) -> Dict[str, Any]:
                 """Delete fact with concurrency limit."""
                 async with semaphore:
                     try:
-                        return await self.delete_fact(fact_id, _skip_bm25_refresh=True)
+                        return await self.delete_fact_as_listed(fact_id, listed[fact_id])
                     except Exception:
                         return {"status": "error", "message": "Bulk operation failed"}
 
@@ -1127,7 +1129,7 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
                 return_exceptions=True,
             )
 
-            deleted_ids, not_found_ids, failed_ids = self._sorted_deletes(fact_ids, results)
+            deleted_ids, left_ids, failed_ids = self._sorted_deletes(fact_ids, results)
             deleted = len(deleted_ids)
 
             # Single BM25 refresh after all deletions (#2079)
@@ -1143,7 +1145,7 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
                 "errors": len(failed_ids),
                 "total": len(fact_ids),
                 "deleted_ids": deleted_ids,
-                "not_found_ids": not_found_ids,
+                "left_ids": left_ids,
                 "failed_ids": failed_ids,
             }
 
@@ -1153,17 +1155,18 @@ class BulkOperationsMixin(MaintenanceCleanupMixin):
 
     @staticmethod
     def _sorted_deletes(fact_ids: List[str], results: List[Any]) -> tuple[List[str], List[str], List[str]]:
-        """The ids deleted, already gone and failed: one that someone else deleted first is not a failure (#21383)."""
+        """The ids deleted, left and failed: one that changed or that someone else deleted first is left (#21383)."""
         deleted: List[str] = []
-        gone: List[str] = []
+        left: List[str] = []
         failed: List[str] = []
         for fact_id, result in zip(fact_ids, results):
             answer = {} if isinstance(result, BaseException) else result
             if answer.get("status") == "success":
                 deleted.append(fact_id)
             else:
-                (gone if answer.get("message") == FACT_NOT_FOUND else failed).append(fact_id)
-        return deleted, gone, failed
+                kept = answer.get("status") == "changed" or answer.get("message") == FACT_NOT_FOUND
+                (left if kept else failed).append(fact_id)
+        return deleted, left, failed
 
     @staticmethod
     def _failed_updates(fact_ids: List[str], results: List[Any]) -> List[str]:

@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, NamedTuple
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir
-from chat_history.legacy_transcripts import legacy_transcript_file
+from chat_history.gone_chats import ChatFolders, chat_exists, is_chat_file, read_chat_folders
 from conversation_file_cleanup import content_differs
 
 logger = get_logger(__name__)
@@ -78,49 +78,6 @@ def _chats_of(row) -> set[str]:
     return {row["session_id"], *json.loads(row["linked"])}
 
 
-class _Folders(NamedTuple):
-    """The file names in the two folders a chat can be in; no transcripts when that folder does not exist."""
-
-    chats: frozenset[str]
-    transcripts: frozenset[str] | None
-
-
-def _names(directory: str) -> frozenset[str] | None:
-    """What the folder holds, None when there is no such folder. Every other error is raised."""
-    try:
-        return frozenset(os.listdir(directory))
-    except FileNotFoundError:
-        return None
-
-
-def _is_chat_file(name: str) -> bool:
-    """Either of the two names a chat file can have: ``<id>_chat.json``, or the older ``chat_<id>.json``."""
-    return name.endswith("_chat.json") or (name.startswith("chat_") and name.endswith(".json"))
-
-
-def _read_folders(directory: str) -> _Folders | None:
-    """Both folders, or None when there is not one chat file. Raises ``OSError`` for a folder that cannot be read."""
-    chats = _names(directory) or frozenset()
-    if not any(map(_is_chat_file, chats)):
-        return None
-    return _Folders(chats, _names(str(legacy_conversation_transcripts_dir())))
-
-
-async def _chat_exists(chats, folders: _Folders, session_id: str) -> bool:
-    """Whether the chat has a chat file or a transcript; also True for an id that cannot be looked up."""
-    try:
-        if await chats.session_exists(session_id):
-            return True
-        if await asyncio.to_thread(legacy_transcript_file, session_id) is not None:
-            return True
-    except ValueError:
-        logger.warning("The id %r of a chat with attachments cannot be looked up; its files stay", session_id)
-        return True
-    # Both lookups also say no for a file they cannot look at. Its name in the folder says that it is there.
-    chat_files = {f"{session_id}_chat.json", f"chat_{session_id}.json"}
-    return bool(folders.chats & chat_files) or f"{session_id}.json" in (folders.transcripts or ())
-
-
 async def gone_chat_files(manager, open_chats: Callable[[], Any]) -> GoneChatFiles:
     """The files in use whose chats are all gone. Read only.
 
@@ -135,12 +92,12 @@ async def gone_chat_files(manager, open_chats: Callable[[], Any]) -> GoneChatFil
     if not rows:
         return GoneChatFiles([])
     chats = await asyncio.to_thread(open_chats)
-    folders = await asyncio.to_thread(_read_folders, chats.chats_directory())
+    folders = await asyncio.to_thread(read_chat_folders, chats.chats_directory())
     if folders is None:
         logger.warning("No chat file was found, so no attachment is reported as left behind")
         return GoneChatFiles([])
     used = {session_id for row in rows for session_id in _chats_of(row)}
-    there = {session_id for session_id in used if await _chat_exists(chats, folders, session_id)}
+    there = {session_id for session_id in used if await chat_exists(chats, folders, session_id)}
     gone = [row for row in rows if not _chats_of(row) & there]
     files = [{key: row[key] for key in ("file_id", "name", "size", "hash", "session_id")} for row in gone]
     transcripts = TRANSCRIPTS_MISSING if folders.transcripts is None else TRANSCRIPTS_PRESENT
@@ -150,14 +107,14 @@ async def gone_chat_files(manager, open_chats: Callable[[], Any]) -> GoneChatFil
 class RunLook(NamedTuple):
     """The folders, listed once for an approval run; *reason* says why nothing is removed in this run."""
 
-    folders: _Folders | None
+    folders: ChatFolders | None
     reason: str | None = None
 
 
 async def look_for_run(chats, approved_transcripts: str) -> RunLook:
     """List both folders for a run; *approved_transcripts* is what the request said about the older ones."""
     try:
-        folders = await asyncio.to_thread(_read_folders, chats.chats_directory())
+        folders = await asyncio.to_thread(read_chat_folders, chats.chats_directory())
     except OSError as exc:
         logger.warning("The chats cannot be looked up, so no attachment is removed: %s", type(exc).__name__)
         return RunLook(None, "the chats cannot be looked up at the moment")
@@ -168,9 +125,9 @@ async def look_for_run(chats, approved_transcripts: str) -> RunLook:
     return RunLook(folders)
 
 
-def _folder_gone(directory: str, folders: _Folders) -> str | None:
+def _folder_gone(directory: str, folders: ChatFolders) -> str | None:
     """Why the listing of the run cannot be relied on any more: a folder it was read from is not there."""
-    names = filter(_is_chat_file, folders.chats)
+    names = filter(is_chat_file, folders.chats)
     if not any(os.path.exists(os.path.join(directory, name)) for name in names):
         return "no chat file can be found at the moment"
     if folders.transcripts is not None and not os.path.isdir(legacy_conversation_transcripts_dir()):
@@ -195,7 +152,7 @@ async def _reason_to_keep(manager, chats, look: RunLook, row, approved_hash: str
     if reason := await asyncio.to_thread(_folder_gone, chats.chats_directory(), look.folders):
         return reason
     for session_id in sorted(_chats_of(row)):
-        if await _chat_exists(chats, look.folders, session_id):
+        if await chat_exists(chats, look.folders, session_id):
             return "a chat uses it"
     return None
 

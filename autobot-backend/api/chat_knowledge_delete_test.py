@@ -71,7 +71,7 @@ class _StubChatHistoryManager:
     def __init__(self, existing_ids):
         self._existing_ids = existing_ids
 
-    def _get_chats_directory(self):
+    def chats_directory(self):
         return self.directory
 
     async def session_exists(self, chat_id):

@@ -158,6 +158,7 @@ def test_no_stale_fact_delete_site():
     "body",
     [
         "await kb.delete_fact(fact_id)",
+        "await kb.delete_fact_if_unchanged(fact_id, checked)",
         "await asyncio.to_thread(kb.redis_client.delete, *batch)",
         "await kb.redis().delete(key)",
         "r.delete(f'fact:{fact_id}')",

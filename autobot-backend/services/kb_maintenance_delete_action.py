@@ -7,8 +7,9 @@
 ``DELETE /orphans``, ``DELETE /session-orphans``, ``POST /deduplicate`` and ``POST /cleanup`` propose here. The
 proposal lists every entry with a fingerprint. After a person approves it, each entry is judged again with the same
 scan (``services.kb_maintenance_candidates``): one that changed or is no longer a candidate is left and reported.
-Nothing that was not proposed is touched. The knowledge base's own ``bulk_delete`` and ``cleanup`` do the work,
-and the paper trail is the shared one (``services.kb_approved_delete``).
+The delete looks once more, so a fact written in between is left as well. Nothing that was not proposed is touched.
+The knowledge base's own ``bulk_delete`` and ``cleanup`` do the work, and the paper trail is the shared one
+(``services.kb_approved_delete``).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from services.audit.taxonomy import AuditAction
 from services.audit_logger import AuditResult, audit_log
 from services.kb_approved_delete import (
     audit_failure,
+    no_proposal_while,
     pending_approval,
     require_approved,
     run_audited_delete,
@@ -33,6 +35,7 @@ from services.kb_approved_delete import (
 from services.kb_maintenance_candidates import (
     CLEANUP,
     EMPTY_FACT,
+    FACT,
     MALFORMED,
     SELECTOR_OPTIONS,
     TAG,
@@ -66,6 +69,15 @@ _TITLES = {
 }
 
 
+#: What the approver has to know about one operation, beside the count.
+_NOTES = {
+    "session_orphans": (
+        " A chat counts as deleted when neither its file nor an older transcript of it is found. If chats are missing "
+        "that should be there, refuse this and look at the chat folders first."
+    ),
+}
+
+
 def build_maintenance_plan(selector: dict, entries: list[list[str]]) -> dict:
     """What the approver sees and the executor is bound to: at most :data:`PROPOSAL_MAX` entries."""
     listed = entries[:PROPOSAL_MAX]
@@ -83,6 +95,7 @@ def _description(plan: dict) -> str:
     return (
         f"{_TITLES[plan['selector']['operation']]}: {plan['total']} entries ({_named(ids)}). Each is checked again "
         f"when the approval runs; one that changed or no longer qualifies is left.{rest}"
+        f"{_NOTES.get(plan['selector']['operation'], '')}"
     )
 
 
@@ -150,6 +163,11 @@ def _ids(entries: list[list[str]], kind: str) -> list[str]:
     return [ident for k, ident, _ in entries if k == kind]
 
 
+def _prints(entries: list[list[str]], kind: str) -> dict[str, str]:
+    """The ids of one kind, each with the fingerprint it was approved with."""
+    return {ident: fingerprint for k, ident, fingerprint in entries if k == kind}
+
+
 def _label(kind: str, ident: str) -> str:
     return f"tag:{ident}" if kind == TAG else ident
 
@@ -166,7 +184,8 @@ async def _apply_cleanup(kb: Any, selector: dict, eligible: list[list[str]], out
 
     What went through lands in *outcome* even when the clean-up raises part way.
     """
-    approved = {name: _ids(eligible, kind) for name, kind in _CLEANUP_ENTRIES.items()}
+    approved: dict[str, Any] = {name: _ids(eligible, kind) for name, kind in _CLEANUP_ENTRIES.items()}
+    approved["empty_facts"] = _prints(eligible, EMPTY_FACT)
     options = {name: selector[name] for name in SELECTOR_OPTIONS[CLEANUP]}
     done: dict[str, list[str]] = {}
     try:
@@ -181,7 +200,7 @@ async def _apply_cleanup(kb: Any, selector: dict, eligible: list[list[str]], out
 async def _apply(kb: Any, selector: dict, eligible: list[list[str]], outcome: dict) -> None:
     """Delete (or repair) the eligible entries; raises when any of them failed (#21945).
 
-    One that someone else removed in the meantime is neither: it is reported as gone.
+    One that someone else changed or removed in the meantime is neither: it stays as it is and is reported as left.
     """
     if not eligible:
         return
@@ -189,17 +208,17 @@ async def _apply(kb: Any, selector: dict, eligible: list[list[str]], outcome: di
     if selector["operation"] == CLEANUP:
         failed = await _apply_cleanup(kb, selector, eligible, outcome)
     else:
-        result = await kb.bulk_delete(wanted)
+        result = await kb.bulk_delete(_prints(eligible, FACT))
         outcome["done"], failed = result.get("deleted_ids", []), result.get("failed_ids", wanted)
     done = outcome["done"]
     accounted = {*done, *failed}
-    outcome.update(failed=failed, gone=[label for label in wanted if label not in accounted])
+    outcome.update(failed=failed, left=[label for label in wanted if label not in accounted])
     if failed:
         raise RuntimeError(f"only {len(done)} of {len(eligible)} approved entries went through")
 
 
 def _report(outcome: dict, skipped: list[dict], self_approval: bool) -> str:
-    named = [s["id"] for s in skipped] + outcome["gone"]
+    named = [s["id"] for s in skipped] + outcome["left"]
     left = f" Left as they are: {len(named)} ({_named(named)})." if named else ""
     suffix = " (self-approved by the only admin)" if self_approval else ""
     return f"Knowledge maintenance: {len(outcome['done'])} entries removed or repaired{suffix}.{left}"
@@ -244,15 +263,12 @@ def _touched_collections(kb: Any, eligible: list[list[str]]) -> list[str]:
     return [kb.chromadb_collection] if any(kind != TAG for kind, _, _ in eligible) else []
 
 
-async def execute_maintenance_delete(approval: "Approval", session: "AsyncSession") -> None:
+async def _delete_judged(
+    approval: "Approval", self_approval: bool, selector: dict, approved: list[list[str]]
+) -> tuple[dict, list[dict]]:
     """Judge the approved entries again, then delete: intent entry first, then the outcome."""
-    require_approved(approval, ACTION, "the deletion")
-    if verified_decider(approval) is None:
-        raise ActionRefused(f"approval {approval.id} has no verified decider; the deletion is refused")
-    self_approval = await review_kb_proposal(approval, session, _WHAT)
-    selector, approved = _check_plan(approval)
     kb, eligible, skipped = await _judge_again(approval, self_approval, selector, approved)
-    outcome: dict = {"done": [], "failed": [], "gone": []}
+    outcome: dict = {"done": [], "failed": [], "left": []}
 
     async def _delete() -> None:
         await _apply(kb, selector, eligible, outcome)
@@ -273,6 +289,18 @@ async def execute_maintenance_delete(approval: "Approval", session: "AsyncSessio
         cancelled=_fields,
         collections=_touched_collections(kb, eligible),
     )
+    return outcome, skipped
+
+
+async def execute_maintenance_delete(approval: "Approval", session: "AsyncSession") -> None:
+    """Delete what an approved proposal lists and is still so, and say on the approval what was left."""
+    require_approved(approval, ACTION, "the deletion")
+    if verified_decider(approval) is None:
+        raise ActionRefused(f"approval {approval.id} has no verified decider; the deletion is refused")
+    self_approval = await review_kb_proposal(approval, session, _WHAT)
+    selector, approved = _check_plan(approval)
+    async with no_proposal_while(ACTION):  # one run at a time: two at once could each remove the copy the other keeps
+        outcome, skipped = await _delete_judged(approval, self_approval, selector, approved)
     body = _report(outcome, skipped, self_approval)
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()

@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, Dict, List
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Dict
 
+from autobot_shared.content_digest import content_digest
 from autobot_shared.fact_key_families import fact_keys_only
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.fact_aggregate import invalidate_fact_rows
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import FACT_KEY_PATTERN, FACT_SCAN_BATCH_SIZE
 
 logger = get_logger(__name__)
@@ -27,6 +29,8 @@ logger = get_logger(__name__)
 CLEANUP_KINDS = ("empty_facts", "malformed_metadata", "orphaned_tags")
 _RECORD_HOLDS_TEXT = "empty in Redis only: the durable record still holds its text"
 _NO_RECORD = "broken metadata and no durable record to rebuild it from"
+#: The metadata that decides whether maintenance may remove a fact.
+_JUDGED_BY = ("file_path", "source_session_id", "important", "preserve")
 
 
 async def read_in_batches(redis_client: Any, items: Sequence[str], queue: Callable[[Any, str], Any]) -> list:
@@ -54,19 +58,61 @@ def _is_broken_json(raw: str) -> bool:
     return False
 
 
+def fact_fingerprint(stored: Sequence[Any]) -> str:
+    """A digest of the ``content`` and ``metadata`` a fact's hash holds, to tell later whether it is still the same."""
+    return content_digest(repr(list(stored)))
+
+
+def _row_agrees(row: Dict[str, Any] | None, stored: Sequence[Any]) -> bool:
+    """Whether the durable *row* says the same as the hash in what decides about a removal; also without a row."""
+    if row is None:
+        return True
+    content, raw = (decode_redis_value(value) if value else "" for value in stored)
+    if (row["content"] or "").strip() != content.strip():
+        return False
+    try:
+        shown = json.loads(raw)
+    except ValueError:
+        return True  # unreadable metadata decides nothing
+    return not isinstance(shown, dict) or all(
+        (row["metadata"].get(key) or None) == (shown.get(key) or None) for key in _JUDGED_BY
+    )
+
+
 class MaintenanceCleanupMixin:
     """``cleanup()`` for the composed knowledge base."""
 
     if TYPE_CHECKING:
         redis_client: Any
 
-        async def bulk_delete(self, fact_ids: List[str]) -> Dict[str, Any]: ...
+        async def bulk_delete(self, listed: Mapping[str, str]) -> Dict[str, Any]: ...
+
+        async def delete_fact_if_unchanged(
+            self, fact_id: str, checked: Dict[str, Any] | None, *, _skip_bm25_refresh: bool = False
+        ) -> dict: ...
 
         async def delete_tag_globally(self, tag: str) -> Dict[str, Any]: ...
 
         async def serve_what_is_stored(self, fact_id: str) -> None: ...
 
         def redis(self) -> Any: ...
+
+    async def delete_fact_as_listed(self, fact_id: str, fingerprint: str) -> dict:
+        """Delete the fact only while it is still the one that was listed (#21383).
+
+        A write stores its row before its hash, so the row is read first and has to agree with the hash. The delete
+        then names that row, so a write that comes after this look keeps the fact too.
+        """
+        # Lazy: fact_store brings the database layer with it.
+        from knowledge import fact_store
+
+        row = await fact_store.load_fact(fact_id)
+        stored = await asyncio.to_thread(self.redis_client.hmget, f"fact:{fact_id}", ["content", "metadata"])
+        if all(value is None for value in stored):
+            return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
+        if fact_fingerprint(stored) != fingerprint or not _row_agrees(row, stored):
+            return {"status": "changed", "fact_id": fact_id}
+        return await self.delete_fact_if_unchanged(fact_id, row, _skip_bm25_refresh=True)
 
     async def _strict_keys(self, pattern: str) -> list[str]:
         """Every key matching *pattern*, once. Unlike ``_scan_redis_keys_async``, a Redis failure raises."""
@@ -157,21 +203,23 @@ class MaintenanceCleanupMixin:
         return True
 
     async def _apply_cleanup(
-        self, empty_ids: list[str], malformed_ids: list[str], tags: list[str], done: dict[str, list[str]]
+        self, empty: Mapping[str, str], malformed_ids: list[str], tags: list[str], done: dict[str, list[str]]
     ) -> dict[str, list[str]]:
         """Apply the fixes to exactly these entries; returns what failed, by kind.
 
         What went through is added to *done* as it happens, so the caller can name it even if a later step raises.
         """
         failed: dict[str, list[str]] = {kind: [] for kind in CLEANUP_KINDS}
-        if empty_ids:
-            result = await self.bulk_delete(empty_ids)
+        if empty:
+            result = await self.bulk_delete(empty)
             done["empty_facts"].extend(result.get("deleted_ids", []))
-            failed["empty_facts"] = result.get("failed_ids", list(empty_ids))
+            failed["empty_facts"] = result.get("failed_ids", list(empty))
         for fact_id in malformed_ids:
             if (rebuilt := await self._rebuild_from_record(fact_id)) is not None:
                 (done if rebuilt else failed)["malformed_metadata"].append(fact_id)
         for tag in tags:
+            if await asyncio.to_thread(self.redis_client.scard, f"tag:{tag}"):
+                continue  # a fact uses it again
             if (await self.delete_tag_globally(tag)).get("success"):
                 done["orphaned_tags"].append(tag)
             elif await asyncio.to_thread(self.redis_client.exists, f"tag:{tag}"):
@@ -181,7 +229,7 @@ class MaintenanceCleanupMixin:
     async def _apply_approved(
         self,
         found: tuple[list[str], list[str], list[str]],
-        approved: Dict[str, List[str]],
+        approved: Mapping[str, Any],
         done: dict[str, list[str]],
     ) -> Dict[str, Any]:
         """The fixes for what is both found now and approved, with their counts and names."""
@@ -189,7 +237,8 @@ class MaintenanceCleanupMixin:
         for kind in CLEANUP_KINDS:
             done.setdefault(kind, [])
         empty, malformed, tags = chosen
-        failed = await self._apply_cleanup(empty, malformed, tags, done)
+        listed = {i: approved["empty_facts"][i] for i in empty}
+        failed = await self._apply_cleanup(listed, malformed, tags, done)
         fixes = {
             "empty_facts_removed": len(done["empty_facts"]),
             "orphaned_tags_removed": len(done["orphaned_tags"]),
@@ -203,7 +252,7 @@ class MaintenanceCleanupMixin:
         remove_orphaned_tags: bool = True,
         fix_metadata: bool = True,
         dry_run: bool = True,
-        approved: Dict[str, List[str]] | None = None,
+        approved: Mapping[str, Any] | None = None,
         done: dict[str, list[str]] | None = None,
         # Legacy kwargs — previously accepted; kept for backward compatibility
         remove_orphaned_vectors: bool = True,
@@ -213,8 +262,9 @@ class MaintenanceCleanupMixin:
 
         Removes empty-content facts and orphaned tags, and rebuilds broken metadata from the durable record
         (``POST /knowledge-maintenance/cleanup``). With ``dry_run`` it only counts. Otherwise ``approved`` is
-        required, keyed by :data:`CLEANUP_KINDS`, and nothing outside it is touched (#21383); ``done``, when given,
-        is filled with what went through as it happens. The two legacy kwargs are accepted and unused.
+        required, keyed by :data:`CLEANUP_KINDS` (the empty facts with the fingerprint of each), and nothing outside
+        it is touched (#21383); ``done``, when given, is filled with what went through as it happens. The two
+        legacy kwargs are accepted and unused.
         """
         try:
             if not dry_run and approved is None:

@@ -99,7 +99,16 @@ def kinds_in(source: str, filename: str) -> set[str]:
 
 
 _FACT_VERBS = frozenset(
-    {"delete_fact", "bulk_delete", "delete_selected_facts", "delete_facts_by_session", "_durable_delete"}
+    {
+        "delete_fact",
+        "delete_fact_if_unchanged",
+        "delete_fact_as_checked",
+        "delete_fact_as_listed",
+        "bulk_delete",
+        "delete_selected_facts",
+        "delete_facts_by_session",
+        "_durable_delete",
+    }
 )
 _DELETE_ATTRS = frozenset({"delete", "unlink"})
 _KB_NAMES = frozenset({"kb", "_kb", "kb_instance", "knowledge_base", "_knowledge_base"})
