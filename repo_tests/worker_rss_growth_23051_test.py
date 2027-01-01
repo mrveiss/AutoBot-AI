@@ -58,9 +58,9 @@ def test_the_dump_is_what_the_report_reads_and_ranks_the_biggest_grower_first(tm
     low, high = _tracker((0, 0), (100, 100)), _tracker((0, 0), (9000, 9500))
     low.test_started("small_test.py::t")
     low.finish()
+    high.worker = "gw1"
     high.test_started("big_test.py::t")
     high.finish()
-    high.worker = "gw1"
     low.dump(tmp_path)
     high.dump(tmp_path)
     text = report.render(report.load(tmp_path), top=1, label="shard 3")
