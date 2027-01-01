@@ -184,6 +184,9 @@ DURABLE_CONCEPTS: dict[str, Concept] = {
             # #21003: the per-source run record (type run_status), under `owner_source`
             # so the per-source delete in chromadb_storage leaves it alone.
             "autobot-backend/api/codebase_analytics/run_status.py",
+            # #24434: run records and live pointers (autobot_code_runs), and the switch between generations.
+            "autobot-backend/knowledge/code_generations.py",
+            "autobot-backend/api/codebase_analytics/collection_retirement.py",
         ),
         rebuilt_by="Every findings row is derived from the repository by re-running the analysis. "
         "The run record is not: it is the only account of how a run ended and when the last "

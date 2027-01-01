@@ -177,7 +177,7 @@ async def _load_import_tree_from_index(
     can fall back to the live filesystem walk instead of returning an empty
     tree for a source that simply hasn't been indexed yet.
     """
-    code_collection = await asyncio.to_thread(get_code_collection)
+    code_collection = await asyncio.to_thread(get_code_collection, source_id)
     if not code_collection:
         return None
 

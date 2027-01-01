@@ -191,4 +191,14 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "index entry expires after AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS (7 days by default) and the streams are "
         "trimmed (#23255, #23256). Nothing durable reads these back; the in-memory manager is the test double.",
     ),
+    "slm_backup_job_holds": Concept(
+        name="slm_backup_job_holds",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-slm-backend/services/backup_jobs.py",),
+        rebuilt_by="Nothing rebuilds it. A restart empties the set together with the asyncio tasks it "
+        "tracks; startup reconciliation then marks a pending backup that no job holds as failed.",
+        note="Which backups and nodes a backup or restore job of this process is working on (#24267, #24367). "
+        "Process-local because the jobs are tasks of this process; a second worker would not see the holds.",
+    ),
 }
