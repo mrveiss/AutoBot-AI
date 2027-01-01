@@ -3,18 +3,35 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// Full-duplex's own microphone, watched by an AudioWorklet for a voice over the reply (#1031). It reports sound,
-// not words: what a sound was is for the caller to find out.
+// The conversation's own microphone, watched by an AudioWorklet: for a voice over the reply (#1031), which is sound
+// and not words, and for the audio itself, sent to the server's live channel (#22986).
 
+import { getEnvPositiveInt } from '@autobot/ui'
 import { openMicStream } from '@/composables/micCapture'
+
+// One frame of audio; the server takes no binary message over one second.
+const FRAME_MS = Math.min(1000, getEnvPositiveInt(import.meta.env, 'VITE_VOICE_PCM_FRAME_MS', 100))
+const PCM_FRAME_SAMPLES = (16000 * FRAME_MS) / 1000 // at the 16 kHz the worklet gives
 
 let _context: AudioContext | null = null
 let _node: AudioWorkletNode | null = null
 let _stream: MediaStream | null = null
 let _opening: Promise<void> | null = null
 let _run = 0 // counts closes, so a microphone that opens after one is closed again
+let _pcmSink: PcmSink | null = null // takes the audio while somebody listens to it
 
 type OffsetFrames = (sampleRate: number) => number
+type PcmSink = (frame: ArrayBuffer) => void
+
+function _askForPcm(): void {
+  _node?.port.postMessage({ type: 'pcm', on: _pcmSink !== null, frameSamples: PCM_FRAME_SAMPLES })
+}
+
+/** Hand each frame of the open microphone to *sink*, or stop doing so. Opening and closing stay the caller's. */
+export function listenPcm(sink: PcmSink | null): void {
+  _pcmSink = sink
+  _askForPcm()
+}
 
 async function _open(offsetFrames: OffsetFrames, onVoice: (speaking: boolean) => void): Promise<void> {
   const run = _run
@@ -32,8 +49,13 @@ async function _open(offsetFrames: OffsetFrames, onVoice: (speaking: boolean) =>
     _node = new AudioWorkletNode(context, 'vad-processor', {
       processorOptions: { offsetFrames: offsetFrames(context.sampleRate) },
     })
-    _node.port.onmessage = (event) => onVoice(Boolean(event.data.speaking))
+    _node.port.onmessage = (event) => {
+      if (event.data.type === 'pcm') _pcmSink?.(event.data.buffer)
+      else onVoice(Boolean(event.data.speaking))
+    }
     source.connect(_node)
+    if (_pcmSink) _askForPcm()
+    void context.resume?.() // one made long after the tap that opened the conversation may start suspended
   } catch (error) {
     if (run !== _run) return
     closeBargeInMonitor() // half open is not open: the next call starts again
@@ -54,6 +76,7 @@ export function openBargeInMonitor(offsetFrames: OffsetFrames, onVoice: (speakin
 
 export function closeBargeInMonitor(): void {
   _run++
+  _pcmSink = null
   _opening = null
   _node?.disconnect()
   _node = null

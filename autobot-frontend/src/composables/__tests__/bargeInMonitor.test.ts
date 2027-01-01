@@ -5,10 +5,15 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-const m = vi.hoisted(() => ({ open: vi.fn(), addModule: vi.fn() }))
+const m = vi.hoisted(() => ({
+  open: vi.fn(),
+  addModule: vi.fn(),
+  port: null as { onmessage: ((event: { data: unknown }) => void) | null; postMessage: (message: unknown) => void } | null,
+  asked: vi.fn(),
+}))
 vi.mock('@/composables/micCapture', () => ({ openMicStream: m.open }))
 
-import { closeBargeInMonitor, openBargeInMonitor } from '../bargeInMonitor'
+import { closeBargeInMonitor, listenPcm, openBargeInMonitor } from '../bargeInMonitor'
 
 const track = { stop: vi.fn() }
 const open = () => openBargeInMonitor(() => 300, () => undefined)
@@ -26,7 +31,8 @@ describe('bargeInMonitor', () => {
       close = () => Promise.resolve()
     })
     vi.stubGlobal('AudioWorkletNode', class {
-      port = { onmessage: null }
+      port = { onmessage: null, postMessage: m.asked }
+      constructor() { m.port = this.port }
       disconnect = () => undefined
     })
   })
@@ -45,5 +51,31 @@ describe('bargeInMonitor', () => {
     await open()
 
     expect(m.open).toHaveBeenCalledTimes(2)
+  })
+
+  it('hands audio to who listens for it, and never reads a frame as a voice event (#22986)', async () => {
+    const onVoice = vi.fn()
+    const sink = vi.fn()
+    const buffer = new ArrayBuffer(2)
+    await openBargeInMonitor(() => 300, onVoice)
+    listenPcm(sink)
+    expect(m.asked).toHaveBeenLastCalledWith({ type: 'pcm', on: true, frameSamples: 1600 })
+
+    m.port!.onmessage!({ data: { type: 'pcm', buffer } })
+    expect(sink).toHaveBeenCalledWith(buffer)
+    expect(onVoice).not.toHaveBeenCalled()
+    m.port!.onmessage!({ data: { type: 'vad', speaking: true } })
+    expect(onVoice).toHaveBeenCalledWith(true)
+
+    listenPcm(null)
+    expect(m.asked).toHaveBeenLastCalledWith({ type: 'pcm', on: false, frameSamples: 1600 })
+  })
+
+  it('asks the worklet for audio when somebody was listening before it opened (#22986)', async () => {
+    listenPcm(vi.fn())
+
+    await open()
+
+    expect(m.asked).toHaveBeenLastCalledWith({ type: 'pcm', on: true, frameSamples: 1600 })
   })
 })

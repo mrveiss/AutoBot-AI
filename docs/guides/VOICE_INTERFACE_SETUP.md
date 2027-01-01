@@ -133,6 +133,13 @@ If the browser's recognition has no network, AutoBot's own takes over; the other
 AutoBot's own recognition records through the browser's microphone access, which needs a trusted HTTPS certificate.
 One recording is ended after `VITE_VOICE_MAX_UTTERANCE_MS` (300000, five minutes), a build setting of the frontend.
 
+In hands-free and full-duplex the page sends the microphone to AutoBot as it is heard, and the server finds where each
+utterance ends. Where that live channel cannot be used, the page records each utterance and uploads it to the same
+configured recognition, and says so once. Build settings of the frontend: `VITE_VOICE_PCM_FRAME_MS` (100, the audio in
+one message), `VITE_VOICE_AUDIO_READY_TIMEOUT_MS` (15000), `VITE_VOICE_AUDIO_PING_MS` (20000),
+`VITE_VOICE_AUDIO_RETRIES` (3, before the page records instead) and `VITE_VOICE_AUDIO_RETRY_MS` (500, doubled at each
+retry).
+
 In hands-free and full-duplex, a sentence that stops on a word such as "to" or "and" is not sent at once: it waits for
 the rest. The words are sent as they are `VITE_VOICE_TURN_HOLD_MS` (4000) after the last of them, and never later than
 `VITE_VOICE_TURN_HOLD_MAX_MS` (15000) after they were first held. Both are build settings of the frontend. Only

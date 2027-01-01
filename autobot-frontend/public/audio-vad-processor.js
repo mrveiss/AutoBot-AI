@@ -9,7 +9,13 @@
  *
  * Messages sent to main thread:
  *   {type: 'vad', speaking: boolean, rms: number}
+ *   {type: 'pcm', buffer: ArrayBuffer}   - only when asked for (#22986): mono 16-bit PCM at 16 kHz, one frame
+ * Message taken from main thread:
+ *   {type: 'pcm', on: boolean, frameSamples: number}
  */
+
+// The rate the server's live audio channel takes (#22986).
+const PCM_RATE = 16000
 
 // RMS threshold for speech detection (0.0-1.0 range for float32 samples)
 const SPEECH_THRESHOLD = 0.015
@@ -33,6 +39,45 @@ class VadProcessor extends AudioWorkletProcessor {
       opts && typeof opts.offsetFrames === 'number' && opts.offsetFrames > 0
         ? opts.offsetFrames
         : DEFAULT_OFFSET_FRAMES
+    this._pcm = null
+    this.port.onmessage = (event) => this._takeRequest(event.data)
+  }
+
+  _takeRequest(request) {
+    if (!request || request.type !== 'pcm') return
+    // phase, sum and count carry the downsampling across render blocks.
+    this._pcm = request.on
+      ? { frame: new Int16Array(request.frameSamples), filled: 0, phase: 0, sum: 0, count: 0 }
+      : null
+  }
+
+  // Each output sample is the average of the input samples it spans: a plain low-pass, then the rate change.
+  // `sampleRate` is the context's own, a global of the worklet scope.
+  _collect(samples) {
+    const pcm = this._pcm
+    for (let i = 0; i < samples.length; i++) {
+      pcm.sum += samples[i]
+      pcm.count++
+      pcm.phase += PCM_RATE
+      if (pcm.phase < sampleRate) continue
+      const value = Math.max(-1, Math.min(1, pcm.sum / pcm.count))
+      pcm.sum = 0
+      pcm.count = 0
+      while (pcm.phase >= sampleRate) {
+        pcm.phase -= sampleRate
+        this._push(Math.round(value * 32767))
+      }
+    }
+  }
+
+  _push(value) {
+    const pcm = this._pcm
+    pcm.frame[pcm.filled++] = value
+    if (pcm.filled < pcm.frame.length) return
+    const buffer = pcm.frame.buffer
+    pcm.frame = new Int16Array(pcm.filled)
+    pcm.filled = 0
+    this.port.postMessage({ type: 'pcm', buffer }, [buffer])
   }
 
   process(inputs) {
@@ -40,6 +85,7 @@ class VadProcessor extends AudioWorkletProcessor {
     if (!input || !input[0]) return true
 
     const samples = input[0]
+    if (this._pcm) this._collect(samples)
     let sum = 0
     for (let i = 0; i < samples.length; i++) {
       sum += samples[i] * samples[i]
