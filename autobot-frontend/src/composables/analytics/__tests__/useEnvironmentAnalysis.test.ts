@@ -88,3 +88,22 @@ describe('useEnvironmentAnalysis AI filter model (#15502)', () => {
     expect(a.aiFilteringModelUnavailable.value).toBe(false)
   })
 })
+
+describe('useEnvironmentAnalysis failures reach the screen (#17629)', () => {
+  beforeEach(() => { fetchWithAuth.mockReset() })
+
+  const REASON = 'Environment analysis is not available: it failed to start with TypeError. See the backend log.'
+
+  it.each([
+    ['a 503 refusal', { ok: false, status: 503, json: async () => ({ status: 'error', message: REASON }) }],
+    ['a failure answered as 200', ok({ status: 'error', message: REASON })],
+  ])('shows the stated reason for %s, not an empty result', async (_name, response) => {
+    fetchWithAuth.mockImplementation(async (url: string) =>
+      String(url).includes(DEFAULT_MODEL_PATH) ? ok({ model: SERVED }) : response,
+    )
+    const a = useEnvironmentAnalysis(deps())
+    await a.loadEnvironmentAnalysis()
+    expect(a.envAnalysisError.value).toBe(REASON)
+    expect(a.environmentAnalysis.value).toBeNull()
+  })
+})
