@@ -19,6 +19,8 @@ entirely when the underlying maturity/capability data is empty, and still
 injects it when there is real, non-empty data.
 """
 
+from pathlib import Path
+
 import pytest
 
 from llm_self_awareness import LLMSelfAwareness
@@ -133,7 +135,7 @@ class TestInjectAwarenessContext:
         monkeypatch.setattr(awareness, "get_system_context", _fake_get_system_context)
 
         prompt = "How do I get to the city centre?"
-        result = await awareness.inject_awareness_context(prompt)
+        result = await awareness.inject_awareness_context(prompt, context_level="detailed")
 
         assert result == prompt
         assert "SYSTEM CONTEXT" not in result
@@ -148,7 +150,7 @@ class TestInjectAwarenessContext:
         monkeypatch.setattr(awareness, "get_system_context", _fake_get_system_context)
 
         prompt = "How do I get to the city centre?"
-        result = await awareness.inject_awareness_context(prompt)
+        result = await awareness.inject_awareness_context(prompt, context_level="detailed")
 
         assert "[SYSTEM CONTEXT - AutoBot Self-Awareness]" in result
         assert "System Maturity: 40%" in result
@@ -164,7 +166,7 @@ class TestInjectAwarenessContext:
         monkeypatch.setattr(awareness, "get_system_context", _fake_get_system_context)
 
         prompt = "hello"
-        result = await awareness.inject_awareness_context(prompt)
+        result = await awareness.inject_awareness_context(prompt, context_level="detailed")
 
         assert result == prompt
 
@@ -172,8 +174,6 @@ class TestInjectAwarenessContext:
 @pytest.mark.asyncio
 async def test_block_renders_collected_data_and_omits_route_list(monkeypatch: pytest.MonkeyPatch) -> None:
     """#22268: the block carries only collected fields; routes are not inlined."""
-    import llm_self_awareness_render as render
-
     context = {
         **REAL_DATA_CONTEXT,
         "contextual_information": {"api_endpoints_available": ["/api/secret-route-xyz"]},
@@ -184,16 +184,37 @@ async def test_block_renders_collected_data_and_omits_route_list(monkeypatch: py
         return context
 
     monkeypatch.setattr(awareness, "get_system_context", _fake)
-    monkeypatch.setattr(render, "SELF_MODEL_QUERY_TOOL_NAME", None)
-    block = await awareness.inject_awareness_context("q")
+    block = await awareness.inject_awareness_context("q", context_level="detailed")
 
     assert "Phase: Phase 3: LLM Integration" in block
     assert "Core: basic_api" in block and "Ai: llm_interface" in block
     assert "Completed Phases: 2/10" in block
     assert "/api/secret-route-xyz" not in block
-    assert "omits endpoint" in block
+    assert "call the query_self_model tool" in block
 
-    from tools.tool_records import SELF_MODEL_QUERY_TOOL_NAME as catalogued  # #22278: the real default
 
-    monkeypatch.setattr(render, "SELF_MODEL_QUERY_TOOL_NAME", catalogued)
-    assert "call the query_self_model tool" in await awareness.inject_awareness_context("q")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prompt", ["What can you do?", "Tell me your status."])
+async def test_a_turn_about_autobot_gets_a_pointer_and_no_state(prompt: str) -> None:
+    """#22278: the default block names the tool and carries no phase, capability, metric or status."""
+    block = await _make_awareness().inject_awareness_context(prompt)  # no collaborators: no state is read
+
+    assert block.endswith(prompt) and "call the query_self_model tool" in block
+    for inlined in ("Phase", "Capabilities", "Maturity", "Metrics", "Status:"):
+        assert inlined not in block
+
+
+@pytest.mark.asyncio
+async def test_an_ordinary_turn_gets_no_block() -> None:
+    prompt = "How do I get to the city centre?"
+
+    assert await _make_awareness().inject_awareness_context(prompt) == prompt
+
+
+def test_the_chat_system_prompt_offers_the_tool_the_pointer_names() -> None:
+    """A pointer is of use only where the chat model is told how to call the tool."""
+    from tools.tool_records import SELF_MODEL_QUERY_TOOL_NAME
+
+    prompt = Path(__file__).parent / "resources" / "prompts" / "chat" / "system_prompt_simple.md"
+
+    assert f'<TOOL_CALL name="{SELF_MODEL_QUERY_TOOL_NAME}"' in prompt.read_text(encoding="utf-8")

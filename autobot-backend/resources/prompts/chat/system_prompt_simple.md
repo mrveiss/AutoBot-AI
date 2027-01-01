@@ -97,6 +97,10 @@ To read a command's manual before using it (usage, options), call `command_manua
 
 <TOOL_CALL name="command_manual" params='{"command":"ping"}'>Read the ping manual</TOOL_CALL>
 
+Before you say what AutoBot runs, can do or has working, ask `query_self_model` (filters: `kind`, `name`, `node_id`, `status`):
+
+<TOOL_CALL name="query_self_model" params='{"kind":"service"}'>List services and their status</TOOL_CALL>
+
 ### Browser Tools (Web Browsing)
 
 {{ browser_tools_section }}

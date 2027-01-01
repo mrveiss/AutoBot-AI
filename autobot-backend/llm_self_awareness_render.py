@@ -2,19 +2,28 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Per-turn self-awareness block renderer, split out of ``llm_self_awareness.py`` (#22268).
+"""Self-awareness block renderers, split out of ``llm_self_awareness.py`` (#22268).
 
-The block renders exactly the fields it carries: phase, maturity, capability names,
-metrics and operational status. The route list is not inlined; the owner decision on
-#12542 serves it on demand through the self-model query tool (#22278).
+The owner decision on #12542: a chat turn gets a pointer to the self-model query tool (#22278),
+not the data, and only when the turn asks about AutoBot itself. The full block is for a caller that
+asks for detailed context.
 """
 
 from typing import Any, Dict, List
 
-from tools.tool_records import SELF_MODEL_QUERY_TOOL_NAME as _QUERY_TOOL
+from tools.tool_records import SELF_MODEL_QUERY_TOOL_NAME
 
-# On-demand self-model query tool name (#22278), from the tool catalogue.
-SELF_MODEL_QUERY_TOOL_NAME: str | None = _QUERY_TOOL
+_BEGIN = "[SYSTEM CONTEXT - AutoBot Self-Awareness]\n"
+_END = "[END SYSTEM CONTEXT]\n\n"
+#: Wording of a turn that asks about AutoBot itself; only such a turn gets the pointer.
+SELF_QUESTIONS = (
+    "your capabilit",
+    "your feature",
+    "your status",
+    "your phase",
+    "what can you do",
+    "what are you running",
+)
 
 
 def render_capability_lines(categories: Dict[str, List[str]]) -> str:
@@ -27,20 +36,23 @@ def render_capability_lines(categories: Dict[str, List[str]]) -> str:
     return "\n".join(lines) + "\n" if lines else ""
 
 
-def render_on_demand_pointer() -> str:
-    """Truthful note on what the block omits; names the tool once it is set."""
-    if SELF_MODEL_QUERY_TOOL_NAME is None:
-        return "This summary omits endpoint and per-capability detail.\n"
-    return f"For endpoint and per-capability detail, call the {SELF_MODEL_QUERY_TOOL_NAME} tool.\n"
+def with_awareness_pointer(prompt: str) -> str:
+    """*prompt*, prefixed with where to look when it asks about AutoBot itself; it carries no state."""
+    if not any(phrase in prompt.lower() for phrase in SELF_QUESTIONS):
+        return prompt
+    return (
+        f"{_BEGIN}You are AutoBot. For what you run and whether it works, "
+        f"call the {SELF_MODEL_QUERY_TOOL_NAME} tool.\n{_END}{prompt}"
+    )
 
 
 def render_awareness_block(context: Dict[str, Any]) -> str:
-    """Render the self-awareness block from a ``get_system_context`` result."""
+    """Render the detailed block from a ``get_system_context`` result."""
     identity, caps = context["system_identity"], context["current_capabilities"]
     phases, ops, metrics = context["phase_information"], context["operational_status"], context["system_metrics"]
     auto = "Enabled" if ops["auto_progression_enabled"] else "Disabled"
     return (
-        "[SYSTEM CONTEXT - AutoBot Self-Awareness]\n"
+        f"{_BEGIN}"
         "You are AutoBot, an advanced AI-powered automation and development assistant.\n\n"
         "Current System State:\n"
         f"- Phase: {identity['current_phase']}\n"
@@ -55,6 +67,6 @@ def render_awareness_block(context: Dict[str, Any]) -> str:
         "Operational Status:\n"
         f"- Auto-progression: {auto}\n"
         f"- Milestones Achieved: {ops['milestones_achieved']}\n\n"
-        f"{render_on_demand_pointer()}"
-        "[END SYSTEM CONTEXT]\n\n"
+        f"For endpoint and per-capability detail, call the {SELF_MODEL_QUERY_TOOL_NAME} tool.\n"
+        f"{_END}"
     )

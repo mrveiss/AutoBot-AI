@@ -21,7 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import TTL_5_MINUTES
-from llm_self_awareness_render import render_awareness_block
+from llm_self_awareness_render import render_awareness_block, with_awareness_pointer
 from phase_progression_manager import get_progression_manager
 from project_state_manager import get_project_state_manager
 from project_state_tracker import get_state_tracker
@@ -455,14 +455,13 @@ class LLMSelfAwareness:
         return bool(identity.get("system_maturity") or capabilities.get("count") or phase_info.get("completed_phases"))
 
     async def inject_awareness_context(self, prompt: str, context_level: str = "basic") -> str:
-        """Inject system awareness context into a prompt.
+        """Prefix *prompt* with self-awareness context, when there is a reason to (#12542).
 
-        Issue #12509: omits the block entirely when the underlying
-        maturity/capability data is empty (zero-state), instead of
-        asserting a broken "0% maturity / 0 capabilities" state.
+        A detailed level asks for the data, omitted while it is empty (#12509); any other turn gets at most a pointer.
         """
-        include_detailed = context_level in DETAILED_CONTEXT_LEVELS  # O(1) lookup (Issue #326)
-        context = await self.get_system_context(include_detailed=include_detailed)
+        if context_level not in DETAILED_CONTEXT_LEVELS:  # O(1) lookup (Issue #326)
+            return with_awareness_pointer(prompt)
+        context = await self.get_system_context(include_detailed=True)
 
         if not self._has_meaningful_awareness_data(context):
             logger.debug(
