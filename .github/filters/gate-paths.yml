@@ -182,9 +182,9 @@ types:
   - 'scripts/audit_api_wiring.py'
   - 'scripts/audit_api_wiring_args.py'
   - 'scripts/regen-generated-api-types.sh'  # #22926: the recipe, its libs and its pins
-  - 'scripts/lib/hook-python.sh'
-  - 'scripts/lib/hook-node.sh'
-  - 'constraints/shared.txt'
+  - 'scripts/lib/hook-python.sh'  # #22926
+  - 'scripts/lib/hook-node.sh'  # #22926
+  - 'constraints/shared.txt'  # #22926
   - '**/requirements*.txt'
   # retired #18208: '.github/workflows/verify-generated-types.yml'
 
@@ -198,9 +198,9 @@ slm_types:
   - 'scripts/audit_api_wiring.py'
   - 'scripts/audit_api_wiring_args.py'
   - 'scripts/regen-generated-api-types.sh'  # #22926: the recipe, its libs and its pins
-  - 'scripts/lib/hook-python.sh'
-  - 'scripts/lib/hook-node.sh'
-  - 'constraints/shared.txt'
+  - 'scripts/lib/hook-python.sh'  # #22926
+  - 'scripts/lib/hook-node.sh'  # #22926
+  - 'constraints/shared.txt'  # #22926
   - '**/requirements*.txt'
   # retired #18208: '.github/workflows/verify-generated-types.yml'
 
