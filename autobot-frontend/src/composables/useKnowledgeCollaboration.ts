@@ -7,7 +7,7 @@
  */
 
 import { ref, computed } from 'vue'
-import { ApiClient } from '@/utils/ApiClient'
+import apiClient from '@/utils/ApiClient'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { CATEGORY_DEFAULTS, getApiBase } from '@/config/ssot-config'
@@ -68,8 +68,6 @@ export interface ScopedSearchResult {
 export function useKnowledgeCollaboration() {
   const { isLoading: loading, wrap } = useLoadingState()
   const error = ref<string | null>(null)
-
-  const apiClient = new ApiClient()
 
   const getFactsByScope = async (
     scope?: string,

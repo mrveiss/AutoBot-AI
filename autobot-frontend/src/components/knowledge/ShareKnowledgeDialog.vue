@@ -12,6 +12,11 @@
       </span>
     </template>
 
+        <p class="mt-0 text-sm text-[var(--text-secondary)]">
+          {{ $t('knowledge.share.visibleTo', { scope: $t(scopeLabel) }) }}
+        </p>
+        <BaseAlert v-if="!addable" variant="info" :message="$t('knowledge.share.wideScope')" />
+        <template v-else>
         <!-- Search for users/groups -->
         <div class="search-section">
           <label for="share-search">{{ $t('knowledge.share.shareWith') }}</label>
@@ -19,6 +24,7 @@
             <Icon name="search" class="search-icon" />
             <input
               id="share-search"
+              ref="searchInput"
               v-model="searchQuery"
               type="text"
               :placeholder="$t('knowledge.share.searchPlaceholder')"
@@ -28,11 +34,8 @@
           </div>
         </div>
 
-        <!-- Search results -->
-        <div
-          v-if="searching || searchError || searchResults.length > 0 || showNoResults"
-          class="search-results"
-        >
+        <!-- Search results; the status region stays, so a change in it is announced -->
+        <div role="status">
           <div v-if="searching" class="search-status">
             <Icon name="spinner" class="animate-spin" />
             {{ $t('knowledge.share.searching') }}
@@ -44,9 +47,13 @@
           <div v-else-if="showNoResults" class="search-status">
             {{ $t('knowledge.share.noResults') }}
           </div>
+          <span v-else-if="searchResults.length > 0" class="sr-only">
+            {{ $t('knowledge.share.resultCount', { count: searchResults.length }, searchResults.length) }}
+          </span>
+        </div>
+        <div v-if="searchResults.length > 0" class="search-results">
           <button
             v-for="result in searchResults"
-            v-else
             :key="`${result.type}-${result.id}`"
             type="button"
             class="search-result-item w-full border-0 bg-transparent text-start"
@@ -80,7 +87,7 @@
                   type="button"
                   class="remove-button"
                   @click="removeEntity(access)"
-                  :aria-label="$t('knowledge.share.removeAccess')"
+                  :aria-label="$t('knowledge.share.removeAccessFor', { name: access.name })"
                 >
                   <Icon name="trash-alt" />
                 </button>
@@ -88,6 +95,7 @@
             </div>
           </div>
         </div>
+        </template>
 
         <BaseAlert v-if="saveFailed" variant="error" :message="$t('knowledge.share.saveFailed')" />
 
@@ -96,6 +104,7 @@
           {{ $t('knowledge.share.cancel') }}
         </BaseButton>
         <BaseButton
+          v-if="addable"
           @click="saveChanges"
           :disabled="saving || !hasChanges"
         >
@@ -109,11 +118,12 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
-import { BaseAlert, BaseModal, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseButton, ownValue } from '@autobot/ui'
 import { ref, computed, watch } from 'vue'
 import { displayNameOf } from '@/utils/displayName'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -143,6 +153,8 @@ interface Props {
   factTitle: string
   currentUsers?: string[]
   currentGroups?: string[]
+  /** Who can see the entry now, as the access route answers it. */
+  visibility?: string
   /** The parent is writing the change to the server. */
   saving?: boolean
   /** The last write was refused or failed; the list shows what the server holds. */
@@ -152,6 +164,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   currentUsers: () => [],
   currentGroups: () => [],
+  visibility: 'private',
   saving: false,
   saveFailed: false,
 })
@@ -171,13 +184,28 @@ const searching = ref(false)
 const searchError = ref<string | null>(null)
 const showNoResults = ref(false)
 
+const searchInput = ref<HTMLInputElement | null>(null)
+const names = useLatestRequest()
+
 // Cache for user/group lookups to avoid repeated API calls
 const entityCache = new Map<string, ShareEntity>()
 
 // Computed
-const hasChanges = computed(() => {
-  return JSON.stringify(currentAccess.value) !== JSON.stringify(originalAccess.value)
-})
+/** Only who is listed counts: a name that arrives later is no change. */
+const listKey = (list: ShareEntity[]) => list.map((a) => `${a.type}:${a.id}`).sort().join()
+const hasChanges = computed(() => listKey(currentAccess.value) !== listKey(originalAccess.value))
+
+// Naming someone changes nothing on a wider entry (`share_fact`, #24137).
+const addable = computed(() => ['private', 'shared', 'group'].includes(props.visibility))
+const SCOPE_LABELS: Record<string, string> = {
+  private: 'knowledge.share.scope.private',
+  shared: 'knowledge.share.scope.shared',
+  group: 'knowledge.share.scope.group',
+  organization: 'knowledge.share.scope.organization',
+  system: 'knowledge.share.scope.system',
+  public: 'knowledge.share.scope.system',
+}
+const scopeLabel = computed(() => ownValue(SCOPE_LABELS, props.visibility, 'knowledge.share.scope.private'))
 
 // Methods
 /** Names from the organisation search: reading one user by id is for that user or an admin only. */
@@ -224,37 +252,35 @@ const fetchEntityName = async (id: string, type: 'user' | 'group'): Promise<stri
   }
 }
 
-const initializeAccessList = async () => {
-  const accessList: ShareEntity[] = []
+const listed = (ids: string[], type: ShareEntity['type']): ShareEntity[] =>
+  ids.map((id) => ({ id, type, name: entityCache.get(`${type}:${id}`)?.name ?? id }))
+
+/** Names only: the lists are already there, and a newer opening drops these results. */
+const resolveNames = async (mine: number) => {
   if (props.currentUsers.length > 0) await cacheOrganisationNames()
-
-  // Add users with fetched names
-  for (const userId of props.currentUsers) {
-    const name = await fetchEntityName(userId, 'user')
-    accessList.push({
-      id: userId,
-      name,
-      type: 'user',
-    })
+  for (const { id, type } of [...originalAccess.value]) {
+    const name = await fetchEntityName(id, type)
+    if (!names.isCurrent(mine)) return
+    for (const entry of currentAccess.value) {
+      if (entry.id === id && entry.type === type) entry.name = name
+    }
   }
-
-  // Add groups with fetched names
-  for (const groupId of props.currentGroups) {
-    const name = await fetchEntityName(groupId, 'group')
-    accessList.push({
-      id: groupId,
-      name,
-      type: 'group',
-    })
-  }
-
-  currentAccess.value = accessList
-  originalAccess.value = JSON.parse(JSON.stringify(accessList))
 }
 
-// Initialize access list from props. Declared AFTER initializeAccessList: `immediate`
-// runs the callback during setup, and a dialog mounted open used to reach the const
-// before its initialisation (ReferenceError, #18694).
+// The lists are filled from the ids at once: a save before the names arrive must not read as "remove everyone".
+const initializeAccessList = () => {
+  const list = [...listed(props.currentUsers, 'user'), ...listed(props.currentGroups, 'group')]
+  currentAccess.value = list
+  originalAccess.value = list.map((entry) => ({ ...entry }))
+  searchQuery.value = ''
+  searchResults.value = []
+  searchError.value = null
+  showNoResults.value = false
+  void resolveNames(names.begin())
+}
+
+// Declared AFTER initializeAccessList: `immediate` runs the callback during setup, and a dialog mounted
+// open used to reach the const before its initialisation (ReferenceError, #18694).
 watch(
   () => [props.currentUsers, props.currentGroups, props.isOpen],
   () => {
@@ -285,7 +311,7 @@ const handleSearch = async () => {
     })) as { users: ShareEntity[]; available: boolean; message?: string }
 
     if (!response.available) {
-      searchError.value = response.message || t('knowledge.share.searchUnavailable')
+      searchError.value = t('knowledge.share.searchUnavailable')
       logger.debug('User search not available: %s', response.message)
       return
     }
@@ -315,12 +341,14 @@ const addEntity = (entity: ShareEntity) => {
   searchResults.value = []
   searchError.value = null
   showNoResults.value = false
+  searchInput.value?.focus()
 }
 
 const removeEntity = (entity: ShareEntity) => {
   currentAccess.value = currentAccess.value.filter(
     (a) => !(a.id === entity.id && a.type === entity.type)
   )
+  searchInput.value?.focus()
 }
 
 const saveChanges = () => {

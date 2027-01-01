@@ -18,10 +18,12 @@ const user = { isAdmin: false }
 vi.mock('@/composables/useKnowledgeCollaboration', () => ({ useKnowledgeCollaboration: () => api }))
 vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => user }))
 
-const info = (canShare: boolean) => ({ fact_id: 'f1', can_share: canShare, shared_with: ['u1'], group_ids: ['g1'] })
+const info = (canShare: boolean, visibility = 'shared') => ({
+  fact_id: 'f1', can_share: canShare, visibility, shared_with: ['u1'], group_ids: ['g1'],
+})
 
-async function shown(canShare: boolean) {
-  api.getAccessInfo.mockResolvedValue(info(canShare))
+async function shown(canShare: boolean, visibility?: string) {
+  api.getAccessInfo.mockResolvedValue(info(canShare, visibility))
   const id = ref<string | null>(null)
   const share = useKnowledgeShare(() => id.value)
   id.value = 'f1'
@@ -44,11 +46,46 @@ describe('useKnowledgeShare', () => {
   })
 
   it('says so, and offers nothing, when the access cannot be read', async () => {
-    const share = await shown(true)
     api.getAccessInfo.mockRejectedValue(new Error('503'))
-    await share.load()
+    const id = ref<string | null>(null)
+    const share = useKnowledgeShare(() => id.value)
+    id.value = 'f1'
+    await nextTick()
+    await flushPromises()
     expect(share.accessUnread.value).toBe(true)
     expect(share.mayShare.value).toBe(false)
+  })
+
+  it('keeps the dialog and its message when a failed save cannot be read back', async () => {
+    const share = await shown(true)
+    share.isOpen.value = true
+    api.shareKnowledge.mockRejectedValue(new Error('500'))
+    api.getAccessInfo.mockRejectedValue(new Error('503'))
+    await share.save(['u1', 'u2'], ['g1'])
+    expect(share.access.value?.fact_id).toBe('f1')
+    expect([share.isOpen.value, share.saveFailed.value]).toEqual([true, true])
+  })
+
+  it('holds only the lists the visibility puts in force', async () => {
+    expect((await shown(true, 'group')).access.value).toMatchObject({ shared_with: [], group_ids: ['g1'] })
+    expect((await shown(true, 'organization')).access.value).toMatchObject({ shared_with: [], group_ids: [] })
+  })
+
+  it('does not carry the outcome of a save over to another entry', async () => {
+    api.getAccessInfo.mockResolvedValue(info(true))
+    const id = ref<string | null>(null)
+    const share = useKnowledgeShare(() => id.value)
+    id.value = 'f1'
+    await nextTick()
+    await flushPromises()
+    let refuse: (error: Error) => void = () => {}
+    api.shareKnowledge.mockReturnValue(new Promise((_, reject) => (refuse = reject)))
+    const saving = share.save(['u1', 'u2'], ['g1'])
+    id.value = 'f2'
+    await nextTick()
+    refuse(new Error('403'))
+    await saving
+    expect([share.saving.value, share.saveFailed.value]).toEqual([false, false])
   })
 
   it('shares the added names and unshares the removed ones', async () => {

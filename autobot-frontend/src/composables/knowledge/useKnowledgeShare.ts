@@ -15,6 +15,13 @@ const logger = createLogger('useKnowledgeShare')
 
 type Api = ReturnType<typeof useKnowledgeCollaboration>
 
+/** The same answer with only the lists the visibility puts in force (`lists_not_in_force`, #24137). */
+function inForce(info: AccessInfo): AccessInfo {
+  const people = info.visibility === 'shared'
+  const teams = people || info.visibility === 'group'
+  return { ...info, shared_with: people ? info.shared_with : [], group_ids: teams ? info.group_ids : [] }
+}
+
 /** Write the difference between what the server holds and the chosen lists. */
 async function writeAccess(api: Api, before: AccessInfo, users: string[], groups: string[]): Promise<void> {
   const added = {
@@ -35,6 +42,7 @@ export function useKnowledgeShare(factId: () => string | null) {
   const api = useKnowledgeCollaboration()
   const userStore = useUserStore()
   const request = useLatestRequest()
+  const writes = useLatestRequest()
   const access = ref<AccessInfo | null>(null)
   const accessUnread = ref(false)
   const isOpen = ref(false)
@@ -50,11 +58,12 @@ export function useKnowledgeShare(factId: () => string | null) {
     if (!id) return
     try {
       const info = await api.getAccessInfo(id)
-      if (request.isCurrent(mine)) access.value = info
+      if (request.isCurrent(mine)) access.value = inForce(info)
     } catch (error) {
       logger.error('Failed to read who may see the entry:', error)
       if (!request.isCurrent(mine)) return
-      access.value = null
+      // After a failed save the dialog and its message stay, on what was last read.
+      if (!saveFailed.value) access.value = null
       accessUnread.value = true
     }
   }
@@ -62,23 +71,30 @@ export function useKnowledgeShare(factId: () => string | null) {
   async function save(users: string[], groups: string[]): Promise<void> {
     const before = access.value
     if (!before || saving.value) return
+    const mine = writes.begin()
     saving.value = true
     saveFailed.value = false
+    let failed = false
     try {
       await writeAccess(api, before, users, groups)
-      isOpen.value = false
     } catch (error) {
       logger.error('Failed to change who may see the entry:', error)
-      saveFailed.value = true
-    } finally {
+      failed = true
+    }
+    // The state belongs to the entry the write began with; another one may be on screen now.
+    if (writes.isCurrent(mine)) {
       saving.value = false
+      saveFailed.value = failed
+      if (!failed) isOpen.value = false
     }
     // Read again after a failure too: a write may have been applied in part.
     await load()
   }
 
   watch(factId, () => {
+    writes.invalidate()
     isOpen.value = false
+    saving.value = false
     saveFailed.value = false
     void load()
   })

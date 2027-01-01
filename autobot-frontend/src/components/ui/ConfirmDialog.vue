@@ -1,5 +1,7 @@
 <template>
+  <!-- Mounted when asked: dialogs share one layer, so the later teleport is on top (#22023). -->
   <BaseModal
+    v-if="dialogVisible"
     :model-value="dialogVisible"
     :title="dialogOptions?.title ?? ''"
     role="alertdialog"

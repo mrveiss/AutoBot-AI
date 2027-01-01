@@ -4663,7 +4663,7 @@
       "currentAccess": "Current Access",
       "noAccess": "No one else has access yet",
       "noResults": "No results found",
-      "removeAccess": "Remove access",
+      "removeAccessFor": "Remove access for {name}",
       "saveChanges": "Save changes",
       "saving": "Saving...",
       "searchPlaceholder": "Search users or teams...",
@@ -4677,7 +4677,17 @@
       "unsavedConfirm": "You have unsaved changes. Are you sure you want to close?",
       "shareBtn": "Share",
       "accessUnread": "Who may see this entry could not be read, so it cannot be shared from here.",
-      "saveFailed": "The sharing could not be saved in full. The list shows what is stored now."
+      "saveFailed": "The sharing could not be saved in full. Check the list before trying again.",
+      "visibleTo": "Who can see it now: {scope}",
+      "wideScope": "This entry is already visible beyond named people and teams, so adding them here would change nothing.",
+      "resultCount": "{count} result | {count} results",
+      "scope": {
+        "private": "only the owner and administrators",
+        "shared": "the people and teams listed below",
+        "group": "the teams listed below",
+        "organization": "everyone in the organization",
+        "system": "every signed-in user"
+      }
     },
     "systemDocs": {
       "copied": "Copied",
@@ -6441,10 +6451,6 @@
   "knowledge.share.team": "Team",
   "knowledge.share.currentAccess": "Current Access",
   "knowledge.share.noAccess": "Not shared with anyone yet",
-  "knowledge.share.read": "Read",
-  "knowledge.share.write": "Write",
-  "knowledge.share.admin": "Admin",
-  "knowledge.share.removeAccess": "Remove access",
   "knowledge.share.cancel": "Cancel",
   "knowledge.share.saving": "Saving...",
   "knowledge.share.saveChanges": "Save Changes",

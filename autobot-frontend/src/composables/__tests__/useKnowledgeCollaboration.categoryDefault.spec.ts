@@ -13,12 +13,7 @@ import { CATEGORY_DEFAULTS } from '@/config/ssot-config'
 const mockPost = vi.fn()
 
 vi.mock('@/utils/ApiClient', () => ({
-  ApiClient: class {
-    post = mockPost
-    get = vi.fn()
-    put = vi.fn()
-    delete = vi.fn()
-  },
+  default: { post: (...args: unknown[]) => mockPost(...args), get: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
 
 vi.mock('@/config/ssot-config', () => ({

@@ -275,13 +275,6 @@
   "040192b7",
   "0a99a953"
  ],
- "autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue": [
-  "5ba49200",
-  "8198a23b",
-  "8d61de85",
-  "a9673fc9",
-  "b4218162"
- ],
  "autobot-frontend/src/components/desktop/DesktopContextPanel.vue": [
   "9a47f891"
  ],
