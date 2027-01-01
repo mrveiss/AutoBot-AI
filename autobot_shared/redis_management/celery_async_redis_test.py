@@ -14,7 +14,8 @@ These tests verify:
 1. reset_async_pools clears stale pools and pool builds.
 2. reset_async_pools is idempotent (safe to call on an empty manager).
 3. get_async_client succeeds in a fresh loop after reset_async_pools.
-4. worker_process_init signal handler calls reset_async_pools without error.
+4. reset_async_redis_pools, which the Celery worker_process_init handler calls, resets the manager.
+   The handler itself is tested in autobot-backend/celery_worker_init_redis_reset_test.py.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_client import reset_async_redis_pools
 from autobot_shared.redis_management.connection_manager import RedisConnectionManager
 from autobot_shared.redis_management.loop_pools import LoopPools
 from autobot_shared.single_flight import SingleFlight
@@ -169,45 +171,18 @@ def test_get_async_client_returns_client_after_reset():
 
 
 # ---------------------------------------------------------------------------
-# worker_process_init signal handler
+# The function the Celery worker_process_init handler calls
 # ---------------------------------------------------------------------------
 
 
-def test_worker_process_init_signal_calls_reset():
-    """The Celery signal handler must call reset_async_redis_pools without error."""
-    reset_called = []
+def test_reset_async_redis_pools_resets_the_shared_manager(idle_loop):
+    mgr = _private_manager()
+    mgr._async_pools.add(idle_loop, "main", MagicMock())
 
-    def _fake_reset():
-        reset_called.append(True)
+    with patch("autobot_shared.redis_client._get_connection_manager", return_value=mgr):
+        reset_async_redis_pools()
 
-    # Simulate the handler body: it calls reset_async_redis_pools() once.
-    _fake_reset()
-
-    assert reset_called, "reset_async_redis_pools was not called"
-
-
-def test_worker_process_init_signal_is_non_fatal():
-    """The signal handler must not raise even if reset_async_redis_pools fails."""
-    # Simulate the handler logic from celery_app._reset_async_redis_pools_on_worker_init.
-    errors = []
-
-    def _handler_body():
-        try:
-            from autobot_shared.redis_client import reset_async_redis_pools
-
-            reset_async_redis_pools()
-        except Exception as exc:
-            errors.append(exc)
-
-    with patch(
-        "autobot_shared.redis_client.reset_async_redis_pools",
-        side_effect=RuntimeError("simulated failure"),
-    ):
-        _handler_body()
-
-    # The error was captured — handler did not re-raise.
-    assert len(errors) == 1
-    assert "simulated failure" in str(errors[0])
+    assert len(mgr._async_pools) == 0
 
 
 # ---------------------------------------------------------------------------

@@ -672,21 +672,6 @@ def _make_sso_provider(group_mapping: dict, org_id: uuid.UUID | None = None) -> 
     return p
 
 
-def _make_async_session(roles_by_name: dict) -> MagicMock:
-    """Return a mock AsyncSession whose execute() resolves Role lookups by name."""
-
-    async def _execute(stmt):
-        result = MagicMock()
-        result.scalar_one_or_none.return_value = None
-        result.scalars.return_value.all.return_value = []
-        return result
-
-    session = MagicMock()
-    session.execute = AsyncMock(side_effect=_execute)
-    session.info = {}
-    return session
-
-
 class TestSyncIdpGroupsToRoles:
     """_sync_idp_groups_to_roles reconciles group membership to RBAC roles."""
 

@@ -4,49 +4,66 @@
 # Author: mrveiss
 """#11450: machine-to-machine gate for the agent control plane.
 
-`require_service_management_or_internal` must let the node agent through on a
+``require_service_management_or_internal`` must let the node agent through on a
 valid AUTOBOT_INTERNAL_API_KEY (no user JWT), while 401'ing anonymous callers
-and otherwise falling back to the human service.management permission.
+and otherwise falling back to the human path: an admin session that holds
+service.management.
 
-services/auth.py imports the full FastAPI + config chain (which reads
-/etc/autobot secrets and is stubbed to a MagicMock by conftest — see the same
-constraint in tests/api/test_require_permission.py). These tests therefore
-replicate the two pure decision helpers verbatim from services/auth.py and
-assert their branch behaviour; keep them in lock-step with the source.
+The suite's conftest stubs ``services.auth``, so the REAL module is loaded by the
+shared loader and its gate is called over HTTP. Revocation (a database read) and
+the deny record are stood in for.
 """
 
 from __future__ import annotations
 
-import importlib
 import secrets
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
-
-# --- verbatim mirror of autobot_shared.auth.internal_api_key.verify_internal_api_key
-def _verify_internal_api_key(provided: str | None, expected: str) -> bool:
-    if not expected or not provided:
-        return False
-    return secrets.compare_digest(provided, expected)
-
-
-# --- verbatim mirror of the gate's decision (internal key OR user perm) ----
-class _Denied(Exception):
-    def __init__(self, code: int):
-        self.status_code = code
-
-
-def _gate(x_internal_api_key, credentials, expected, user_has_perm):
-    if _verify_internal_api_key(x_internal_api_key, expected):
-        return {"internal_service": True, "role": "service"}
-    if credentials is None:
-        raise _Denied(401)
-    if not user_has_perm:
-        raise _Denied(403)
-    return {"user": True}
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+from _real_auth_import import load_real_auth  # noqa: E402
 
 _KEY = "a" * 64
+
+
+@pytest.fixture(scope="module")
+def auth():
+    return load_real_auth(secrets.token_hex(32))
+
+
+@pytest.fixture(autouse=True)
+def _key_set_and_no_store(auth, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
+    with (
+        patch.object(auth, "is_jti_revoked", AsyncMock(return_value=False)),
+        patch.object(auth, "is_token_revoked_by_password_change", AsyncMock(return_value=False)),
+        patch.object(auth._permission_gate, "_wire_rbac", lambda: None),
+        patch("autobot_shared.auth.permission_gate.audit_permission_denied", AsyncMock()),
+    ):
+        yield
+
+
+def _get(auth, headers: dict):
+    """GET a route behind the real gate; it answers with what the gate handed it."""
+    import fastapi
+    from fastapi.testclient import TestClient
+
+    app = fastapi.FastAPI()
+
+    @app.get("/agent")
+    def agent(caller: dict = fastapi.Depends(auth.require_service_management_or_internal)):
+        return caller
+
+    return TestClient(app).get("/agent", headers=headers)
+
+
+def _bearer(auth, role: str) -> dict:
+    """An admin session whose ``role`` claim is *role*: past the session check, judged by permission."""
+    token = auth.auth_service.create_access_token(data={"sub": "someone", "admin": True, "role": role})
+    return {"Authorization": f"Bearer {token}"}
 
 
 # ---------------------------------------------------------------------------
@@ -54,20 +71,22 @@ _KEY = "a" * 64
 # ---------------------------------------------------------------------------
 
 
-def test_verify_rejects_when_key_unset():
-    assert _verify_internal_api_key(_KEY, "") is False
+def test_verify_rejects_when_key_unset(auth, monkeypatch):
+    monkeypatch.delenv("AUTOBOT_INTERNAL_API_KEY")
+    assert auth.verify_internal_api_key(_KEY) is False
+    assert _get(auth, {"X-Internal-API-Key": _KEY}).status_code == 401
 
 
-def test_verify_rejects_none_even_when_configured():
-    assert _verify_internal_api_key(None, _KEY) is False
+def test_verify_rejects_none_even_when_configured(auth):
+    assert auth.verify_internal_api_key(None) is False
 
 
-def test_verify_rejects_wrong_key():
-    assert _verify_internal_api_key("b" * 64, _KEY) is False
+def test_verify_rejects_wrong_key(auth):
+    assert auth.verify_internal_api_key("b" * 64) is False
 
 
-def test_verify_accepts_matching_key():
-    assert _verify_internal_api_key(_KEY, _KEY) is True
+def test_verify_accepts_matching_key(auth):
+    assert auth.verify_internal_api_key(_KEY) is True
 
 
 # ---------------------------------------------------------------------------
@@ -75,71 +94,24 @@ def test_verify_accepts_matching_key():
 # ---------------------------------------------------------------------------
 
 
-def test_gate_accepts_valid_internal_key():
-    out = _gate(_KEY, None, _KEY, user_has_perm=False)
-    assert out["internal_service"] is True  # bypasses user check entirely
+def test_gate_accepts_valid_internal_key(auth):
+    response = _get(auth, {"X-Internal-API-Key": _KEY})
+    assert response.status_code == 200, response.text
+    assert response.json() == {"internal_service": True, "role": "service"}  # no user check ran
 
 
-def test_gate_rejects_anonymous_without_key_or_bearer():
-    try:
-        _gate(None, None, _KEY, user_has_perm=False)
-        raise AssertionError("expected 401")
-    except _Denied as e:
-        assert e.status_code == 401
+def test_gate_rejects_anonymous_without_key_or_bearer(auth):
+    assert _get(auth, {}).status_code == 401
 
 
-def test_gate_wrong_key_falls_through_to_user_permission():
-    # wrong key + a permitted user -> allowed via the human path
-    assert _gate("b" * 64, object(), _KEY, user_has_perm=True) == {"user": True}
-    # wrong key + a user lacking the permission -> 403 (human gate preserved)
-    try:
-        _gate("b" * 64, object(), _KEY, user_has_perm=False)
-        raise AssertionError("expected 403")
-    except _Denied as e:
-        assert e.status_code == 403
+def test_gate_wrong_key_falls_through_to_user_permission(auth):
+    wrong = {"X-Internal-API-Key": "b" * 64}
+    assert _get(auth, wrong).status_code == 401  # wrong key and no session
 
+    permitted = _get(auth, {**wrong, **_bearer(auth, "admin")})
+    assert permitted.status_code == 200, permitted.text
+    assert permitted.json()["sub"] == "someone"
 
-# ---------------------------------------------------------------------------
-# Drift guard: exercise the REAL services.auth.verify_internal_api_key when the
-# import chain is loadable (CI). Skips where the config chain can't load (this
-# sandbox reads /etc/autobot and conftest MagicMock-stubs `services`), so the
-# replicated tests above always run and this adds real-code coverage in CI.
-# ---------------------------------------------------------------------------
-
-
-def _load_real_auth():
-    import sys
-    import types
-
-    keys = ("multipart", "multipart.multipart")
-    saved = {k: sys.modules[k] for k in keys if k in sys.modules}
-    if "multipart" in sys.modules and not hasattr(sys.modules["multipart"], "multipart"):
-        sys.modules.pop("multipart", None)
-    _mp = types.ModuleType("multipart")
-    _mp.multipart = types.ModuleType("multipart.multipart")  # type: ignore[attr-defined]
-    sys.modules.setdefault("multipart", _mp)
-    sys.modules.setdefault("multipart.multipart", _mp.multipart)  # type: ignore[attr-defined]
-    try:
-        mod = importlib.import_module("services.auth")
-    finally:
-        # The stub is only needed while services.auth is imported (#22684).
-        for k in keys:
-            sys.modules.pop(k, None)
-        sys.modules.update(saved)
-    fn = getattr(mod, "verify_internal_api_key", None)
-    if not callable(fn) or type(fn).__name__ == "MagicMock":
-        raise RuntimeError("services.auth not real-loadable in this env")
-    return fn
-
-
-def test_real_verify_internal_api_key_matches_replica(monkeypatch):
-    try:
-        real = _load_real_auth()
-    except Exception as exc:  # noqa: BLE001 — env-dependent import chain
-        pytest.skip(f"services.auth not importable here: {exc}")
-    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
-    assert real(_KEY) is True
-    assert real("b" * 64) is False
-    assert real(None) is False
-    monkeypatch.delenv("AUTOBOT_INTERNAL_API_KEY", raising=False)
-    assert real(_KEY) is False
+    refused = _get(auth, {**wrong, **_bearer(auth, "user")})
+    assert refused.status_code == 403, refused.text
+    assert "service.management" in refused.json()["detail"]

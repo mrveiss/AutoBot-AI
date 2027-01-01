@@ -199,11 +199,6 @@ def _make_redis(get_return=None):
     return r
 
 
-async def _async_keys(*keys):
-    for k in keys:
-        yield k
-
-
 # ---------------------------------------------------------------------------
 # Fixtures — reset module-level state between tests
 # ---------------------------------------------------------------------------

@@ -20,13 +20,17 @@ would otherwise resolve into the restored MagicMock stubs.
 import importlib
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
 from _real_orm_import import build_real_modules, real_modules_swapped  # noqa: E402
 
-_REAL_MODULES = build_real_modules(("models.database", "models.schemas"))
+from testkit.fake_async_session import FakeAsyncSession  # noqa: E402
+
+_REAL_MODULES = build_real_modules(("models.database", "models.schemas", "services.code_status"))
 _real_md = _REAL_MODULES["models.database"]
 _real_ms = _REAL_MODULES["models.schemas"]
 
@@ -196,92 +200,80 @@ class TestHeartbeatSchemas:
         assert response.update_url == "https://github.com/mrveiss/AutoBot-AI/releases/tag/v1.2.3"
 
 
+@pytest.fixture(scope="module")
+def nodes_module():
+    """The real ``api.nodes``, bound to the real models, without leaving it in ``sys.modules``."""
+    previous = sys.modules.get("api.nodes")
+    with real_modules_swapped(_REAL_MODULES):
+        sys.modules.pop("api.nodes", None)
+        sys.modules.pop("services.node_events", None)
+        try:
+            return importlib.import_module("api.nodes")
+        finally:
+            sys.modules.pop("services.node_events", None)  # do not leak real-model binding (#17856)
+            if previous is not None:
+                sys.modules["api.nodes"] = previous
+            else:
+                sys.modules.pop("api.nodes", None)
+
+
+def _heartbeat(nodes, code_version: str | None, latest_version: str) -> tuple[SimpleNamespace, dict]:
+    """POST one heartbeat to the real route; return the node row it stamped and the answer."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    node = SimpleNamespace(node_id="test-node", ansible_name="test-node", code_version=code_version, code_status=None)
+    setting = SimpleNamespace(value=latest_version)
+    session = FakeAsyncSession(default_result=[setting], rows={"node": node})
+    app = FastAPI()
+    app.include_router(nodes.router, prefix="/api")
+    app.dependency_overrides[nodes.get_db] = lambda: session
+    reconciler = SimpleNamespace(update_node_heartbeat=AsyncMock(return_value=node))
+    with (
+        patch.object(nodes, "reconciler_service", reconciler),
+        patch.object(nodes, "acknowledged_inventory_hash", AsyncMock(return_value=None)),
+    ):
+        response = TestClient(app).post(
+            "/api/nodes/test-node/heartbeat",
+            json={"cpu_percent": 1.0, "memory_percent": 1.0, "disk_percent": 1.0},
+        )
+    assert response.status_code == 200, response.text
+    return node, response.json()
+
+
 class TestHeartbeatVersionTracking:
     """Tests for heartbeat version tracking (Issue #741)."""
 
-    def test_version_comparison_logic_up_to_date(self):
-        """Test version comparison marks node UP_TO_DATE when versions match."""
-        node_version = "abc123"
-        latest_version = "abc123"
+    def test_version_comparison_logic_up_to_date(self, nodes_module):
+        """The route marks a node UP_TO_DATE when versions match."""
+        node, _ = _heartbeat(nodes_module, "abc123", "abc123")
+        assert node.code_status == CodeStatus.UP_TO_DATE.value
 
-        # This is the logic we expect the endpoint to implement
-        if node_version == latest_version:
-            code_status = CodeStatus.UP_TO_DATE.value
-        elif node_version and node_version != latest_version:
-            code_status = CodeStatus.OUTDATED.value
-        else:
-            code_status = CodeStatus.UNKNOWN.value
+    def test_version_comparison_logic_outdated(self, nodes_module):
+        """The route marks a node OUTDATED when versions differ."""
+        node, _ = _heartbeat(nodes_module, "abc123", "def456")
+        assert node.code_status == CodeStatus.OUTDATED.value
 
-        assert code_status == CodeStatus.UP_TO_DATE.value
+    def test_version_comparison_logic_unknown_no_version(self, nodes_module):
+        """The route marks a node UNKNOWN when it has no recorded version."""
+        node, _ = _heartbeat(nodes_module, None, "def456")
+        assert node.code_status == CodeStatus.UNKNOWN.value
 
-    def test_version_comparison_logic_outdated(self):
-        """Test version comparison marks node OUTDATED when versions differ."""
-        node_version = "abc123"
-        latest_version = "def456"
+    def test_heartbeat_response_update_available_true(self, nodes_module):
+        """An outdated node is told an update is available."""
+        _, answer = _heartbeat(nodes_module, "abc123", "def456")
 
-        # This is the logic we expect the endpoint to implement
-        if node_version == latest_version:
-            code_status = CodeStatus.UP_TO_DATE.value
-        elif node_version and node_version != latest_version:
-            code_status = CodeStatus.OUTDATED.value
-        else:
-            code_status = CodeStatus.UNKNOWN.value
+        assert answer["update_available"] is True
+        assert answer["latest_version"] == "def456"
+        assert answer["update_url"].endswith("/nodes/test-node/package")
 
-        assert code_status == CodeStatus.OUTDATED.value
+    def test_heartbeat_response_update_available_false(self, nodes_module):
+        """An up-to-date node is told nothing."""
+        _, answer = _heartbeat(nodes_module, "abc123", "abc123")
 
-    def test_version_comparison_logic_unknown_no_version(self):
-        """Test version comparison marks node UNKNOWN when no version provided."""
-        node_version = None
-        latest_version = "def456"
-
-        # This is the logic we expect the endpoint to implement
-        if node_version and node_version == latest_version:
-            code_status = CodeStatus.UP_TO_DATE.value
-        elif node_version and node_version != latest_version:
-            code_status = CodeStatus.OUTDATED.value
-        else:
-            code_status = CodeStatus.UNKNOWN.value
-
-        assert code_status == CodeStatus.UNKNOWN.value
-
-    def test_heartbeat_response_update_available_true(self):
-        """Test HeartbeatResponse when update is available."""
-        # Simulate outdated node
-        code_status = CodeStatus.OUTDATED.value
-        latest_version = "def456"
-        node_id = "test-node"
-
-        update_available = code_status == CodeStatus.OUTDATED.value and latest_version is not None
-
-        response = HeartbeatResponse(
-            status="ok",
-            update_available=update_available,
-            latest_version=latest_version if update_available else None,
-            update_url=(f"/api/nodes/{node_id}/code-package" if update_available else None),
-        )
-
-        assert response.update_available is True
-        assert response.latest_version == "def456"
-        assert response.update_url == f"/api/nodes/{node_id}/code-package"
-
-    def test_heartbeat_response_update_available_false(self):
-        """Test HeartbeatResponse when no update is available."""
-        # Simulate up-to-date node
-        code_status = CodeStatus.UP_TO_DATE.value
-        latest_version = "abc123"
-
-        update_available = code_status == CodeStatus.OUTDATED.value and latest_version is not None
-
-        response = HeartbeatResponse(
-            status="ok",
-            update_available=update_available,
-            latest_version=latest_version if update_available else None,
-            update_url=(None if not update_available else "/api/nodes/test-node/code-package"),
-        )
-
-        assert response.update_available is False
-        assert response.latest_version is None
-        assert response.update_url is None
+        assert answer["update_available"] is False
+        assert answer["latest_version"] is None
+        assert answer["update_url"] is None
 
 
 class TestHasFailedAutobotService:

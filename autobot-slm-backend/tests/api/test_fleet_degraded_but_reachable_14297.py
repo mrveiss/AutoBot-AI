@@ -33,6 +33,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _code_sync_import import import_code_sync
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
@@ -50,6 +51,7 @@ def _load_ansible_utils():
 
 
 _au = _load_ansible_utils()
+_code_sync = import_code_sync()
 
 _UNREACHABLE_OUTPUT = """
 PLAY [Update fleet node] *******************************************************
@@ -111,18 +113,8 @@ def test_each_host_is_reported_once_in_order():
 
 
 def _was_unreachable(node, output: str) -> bool:
-    """Mirror of ``code_sync._node_was_unreachable`` over the shared parser.
-
-    Reimplemented rather than imported because ``api/code_sync.py`` pulls in
-    the whole backend; the identity-matching rule is what is under test and it
-    is three lines. ``test_the_production_helper_matches_this_rule`` below pins
-    the two together so this cannot drift into testing itself.
-    """
-    unreachable = _au.parse_unreachable_hosts(output or "")
-    if not unreachable:
-        return False
-    identities = {node.node_id, node.hostname, node.ip_address} - {None, ""}
-    return bool(identities & set(unreachable))
+    """The real ``code_sync._node_was_unreachable`` on a playbook result carrying *output*."""
+    return _code_sync._node_was_unreachable(node, {"output": output})
 
 
 @pytest.mark.parametrize("attr", ["node_id", "hostname", "ip_address"])
@@ -151,12 +143,7 @@ def test_a_failure_is_not_treated_as_unreachable():
 
 
 def test_the_production_helper_matches_this_rule():
-    """Pin the mirror above to the real implementation.
-
-    Read as source because importing ``api/code_sync.py`` pulls in the backend;
-    the check is that the real helper consults the shared parser and matches on
-    all three identities, which is what the mirror encodes.
-    """
+    """The shared parser and all three identities stay in the helper's source."""
     source = (_BACKEND_ROOT / "api" / "code_sync.py").read_text(encoding="utf-8")
     start = source.index("def _node_was_unreachable(")
     body = source[start : source.index("\ndef ", start + 1)]
