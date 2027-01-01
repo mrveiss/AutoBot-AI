@@ -49,6 +49,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from skills.caller import calling_as
 from skills.manager import SkillManager, get_skill_manager
 from skills.registry import get_skill_registry
 
@@ -447,11 +448,16 @@ async def update_config(
     error_code_prefix="SKILLS",
 )
 async def execute_skill(
-    name: str, body: SkillActionRequest, _: None = Depends(check_admin_permission)
+    name: str,
+    body: SkillActionRequest,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    _: None = Depends(check_admin_permission),
 ) -> Dict[str, Any]:
     """Execute a specific action on a skill."""
     manager = _get_manager()
-    result = await manager.execute_skill(name, body.action, body.params)
+    with calling_as(request, current_user):  # a skill reads files only for a known person (#14483)
+        result = await manager.execute_skill(name, body.action, body.params)
     if not result.get("success", False):
         raise HTTPException(
             status_code=400,

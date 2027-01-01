@@ -39,7 +39,7 @@ def test_every_point_is_filled_while_the_modules_are_installed() -> None:
 def test_the_shipped_declaration_files_are_valid_and_complete() -> None:
     root = Path(module_connections.__file__).resolve().parent
     declared: list[str] = []
-    for package in ("llc", "api/codebase_analytics"):
+    for package in ("llc", "api/codebase_analytics", "voice_processing"):
         declared += json.loads((root / package / DECLARATION_FILE).read_text(encoding="utf-8"))
 
     assert sorted(declared) == POINTS  # each point is offered once; the test above resolves every one

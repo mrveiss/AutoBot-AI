@@ -51,7 +51,7 @@ EMITTED_TRIGGERS: frozenset[str] = frozenset(
 #: #14483; entries leave this dict only when a real emitter lands, at which
 #: point the name moves into ``EMITTED_TRIGGERS`` above.
 PENDING_EMITTER_TRIGGERS: Dict[str, str] = {
-    "audio_received": "#14483 — ingest points exist but VoiceTranscriptionSkill._transcribe queues nothing",
+    "audio_received": "#14483 — no upload path emits it yet; an emitter must name the caller (skills/caller.py)",
     "video_received": "#14483 — no video ingest door; media/video/pipeline.py has no production caller",
     "note_requested": "#14483 — no general note API and no note intent",
     "schedule_requested": "#14483 — no calendar API exists",

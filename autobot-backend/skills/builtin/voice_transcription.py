@@ -5,43 +5,38 @@
 """
 Voice Transcription Skill (Issue #731)
 
-Transcribe audio and video files to text using Whisper-compatible models.
+Transcribe audio, or the audio track of a video, from a file of the file manager (#14483).
+
+The work is the base's, asked for through the ``skill.transcribe_file`` connection point: the recogniser the
+administrator chose on the SLM, and the transcriber's background run for a long recording. The skill has no
+model or language setting of its own; a caller may name the language.
 """
 
 from typing import Any, Dict
 
-from autobot_shared.logging_manager import get_logger
-from skills.base_skill import BaseSkill, SkillConfigField, SkillManifest
+from module_connections import SKILL_TRANSCRIBE_FILE, connections
+from skills.base_skill import BaseSkill, SkillManifest
 
-logger = get_logger(__name__)
+_MEDIA_TYPES = {"transcribe_audio": "audio", "transcribe_video": "video"}
 
 
 class VoiceTranscriptionSkill(BaseSkill):
-    """Transcribe audio/video to text using Whisper."""
+    """Transcribe an audio or video file to text."""
 
     @staticmethod
     def get_manifest() -> SkillManifest:
         """Return voice transcription manifest."""
         return SkillManifest(
             name="voice-transcription",
-            version="1.0.0",
-            description="Transcribe audio/video to text using Whisper",
+            version="2.0.0",
+            description=(
+                "Transcribe an audio file, or a video file's audio track, from the file manager (file_path; "
+                "language optional). A long recording is queued in the transcriber. Nothing emits the "
+                "audio_received or video_received events yet, so it runs only when called."
+            ),
             author="mrveiss",
             category="audio",
             dependencies=[],
-            config={
-                "model": SkillConfigField(
-                    type="string",
-                    default="base",
-                    description="Whisper model size",
-                    choices=["tiny", "base", "small", "medium", "large"],
-                ),
-                "language": SkillConfigField(
-                    type="string",
-                    default="en",
-                    description="Target language code",
-                ),
-            },
             tools=["transcribe_audio", "transcribe_video"],
             triggers=["audio_received", "video_received"],
             tags=["audio", "transcription", "whisper", "speech-to-text"],
@@ -55,39 +50,15 @@ class VoiceTranscriptionSkill(BaseSkill):
         }
 
     async def execute(self, action: str, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Execute transcription action."""
-        if action == "transcribe_audio":
-            return await self._transcribe(params, media_type="audio")
-        if action == "transcribe_video":
-            return await self._transcribe(params, media_type="video")
-        return {"success": False, "error": f"Unknown action: {action}"}
-
-    async def _transcribe(self, params: Dict[str, Any], media_type: str) -> Dict[str, Any]:
-        """Transcribe a media file.
-
-        Helper for execute (Issue #731).
-        """
+        """Execute a transcription action."""
+        media_type = _MEDIA_TYPES.get(action)
+        if media_type is None:
+            return {"success": False, "error": f"Unknown action: {action}"}
         file_path = params.get("file_path")
-        if not file_path:
+        if not isinstance(file_path, str) or not file_path:
             return {"success": False, "error": "file_path is required"}
-
-        model = self._config.get("model", "base")
-        language = self._config.get("language", "en")
-
-        logger.info(
-            "Transcribing %s: %s (model=%s, lang=%s)",
-            media_type,
-            file_path,
-            model,
-            language,
-        )
-
-        return {
-            "success": True,
-            "file_path": file_path,
-            "media_type": media_type,
-            "model": model,
-            "language": language,
-            "status": "queued",
-            "message": (f"Transcription queued for {file_path} " f"using {model} model"),
-        }
+        transcribe = connections.provider(SKILL_TRANSCRIBE_FILE)
+        if transcribe is None:
+            return {"success": False, "error": "Transcription is not available on this installation"}
+        result = await transcribe(file_path, params.get("language"))
+        return {**result, "media_type": media_type}

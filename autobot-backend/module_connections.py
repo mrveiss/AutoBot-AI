@@ -41,3 +41,5 @@ KNOWLEDGE_CODE_COUNT = "knowledge.graph_code_count"
 KNOWLEDGE_CODE_NODES = "knowledge.graph_code_nodes"
 #: ``async (the caller's organization id, the named one)``: whether the caller may add knowledge for the named one.
 KNOWLEDGE_ORGANIZATION_WRITE = "knowledge.organization_write"
+#: ``async (file_path, language)``: the answer of the voice transcription skill, for the caller in ``skills.caller``.
+SKILL_TRANSCRIBE_FILE = "skill.transcribe_file"
