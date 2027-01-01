@@ -164,7 +164,8 @@ async def create_run(
 
 def _matches_filters(run: dict, model: Optional[str], prompt_type: Optional[str], since: Optional[str]) -> bool:
     """Apply list filters to a single run document."""
-    if model and model not in run.get("models", []):
+    # A run stores 'provider/model' specs (#23844); the filter may name the spec or the model alone.
+    if model and not any(model in (spec, spec.partition("/")[2]) for spec in run.get("models", [])):
         return False
     if prompt_type and run.get("promptType") != prompt_type:
         return False

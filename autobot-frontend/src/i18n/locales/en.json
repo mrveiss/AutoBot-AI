@@ -384,7 +384,9 @@
       "send": "Compare",
       "streaming": "Streaming…",
       "done": "Done",
-      "error": "Error"
+      "error": "Error",
+      "unavailable": "unavailable",
+      "modelFromProvider": "{model} ({provider})"
     },
     "input": {
       "retryUpload": "Retry upload",
@@ -7257,6 +7259,7 @@
       "reload": "Reload",
       "unload": "Unload",
       "discoveringPlugins": "Discovering plugins...",
+      "refusedTitle": "Packages that cannot be used",
       "noNewPlugins": "No new plugins found",
       "noNewPluginsHint": "All discovered plugins are already installed, or no plugin directories are configured.",
       "available": "available",
