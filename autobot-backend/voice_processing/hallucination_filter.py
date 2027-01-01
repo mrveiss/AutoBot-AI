@@ -49,9 +49,11 @@ If you are about to add a word a person could reasonably say out loud, it goes
 in the outro tier at most — or the gate thresholds want tuning instead.
 """
 
+import contextlib
 import re
 import string
-from typing import Dict, FrozenSet, Optional, Sequence, Set
+from contextvars import ContextVar
+from typing import Dict, FrozenSet, Iterator, Optional, Sequence, Set
 
 import numpy as np
 
@@ -228,6 +230,27 @@ def is_audio_tag(transcript: str) -> bool:
     return bool(transcript.strip()) and bool(_AUDIO_TAG_RE.match(transcript))
 
 
+#: What a log line writes in place of a transcript whose caller asked for no text.
+WITHHELD_TEXT = "<withheld>"
+
+_TEXT_WITHHELD: ContextVar[bool] = ContextVar("transcript_text_withheld", default=False)
+
+
+@contextlib.contextmanager
+def transcript_text_withheld() -> Iterator[None]:
+    """Within the block, worker threads started from it included, no discarded transcript's text is logged (#22986)."""
+    token = _TEXT_WITHHELD.set(True)
+    try:
+        yield
+    finally:
+        _TEXT_WITHHELD.reset(token)
+
+
+def text_for_log(transcript: str) -> str:
+    """*transcript* as a log line may carry it."""
+    return WITHHELD_TEXT if _TEXT_WITHHELD.get() else transcript
+
+
 def _discard_reason(
     transcript: str,
     language: Optional[str],
@@ -264,7 +287,8 @@ def is_silence_hallucination(
     """Return True when *transcript* must be discarded instead of becoming a turn.
 
     Logs at INFO with the discarded text whenever it returns True — no transcript
-    is ever dropped without a diagnosable trace.
+    is ever dropped without a diagnosable trace. Inside :func:`transcript_text_withheld`
+    the line says why and leaves the text out.
 
     Args:
         transcript: Text returned by the STT backend.
@@ -281,7 +305,7 @@ def is_silence_hallucination(
 
     logger.info(
         "STT silence filter discarded transcript %r (language=%s): %s",
-        transcript,
+        text_for_log(transcript),
         language or "unknown",
         reason,
     )

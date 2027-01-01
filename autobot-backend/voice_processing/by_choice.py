@@ -48,10 +48,15 @@ _AUDIO_NOT_READ = "The audio could not be read"
 class RecognitionRefused(HTTPException):
     """Nothing was recognised, and nothing else will be tried; ``status_code`` and ``detail`` reach the caller."""
 
+    #: The recognition code of ``voice_processing.providers``; "" when the audio itself was refused (#22986).
+    code: str = ""
+
 
 def _refusal_for(code: str) -> RecognitionRefused:
     status, detail = _RECOGNITION_ANSWERS[code]
-    return RecognitionRefused(status_code=status, detail=detail)
+    refusal = RecognitionRefused(status_code=status, detail=detail)
+    refusal.code = code
+    return refusal
 
 
 async def chosen_provider() -> Optional[str]:

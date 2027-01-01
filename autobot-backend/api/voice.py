@@ -167,7 +167,7 @@ async def voice_clone_api(
 # Audio transcription via Whisper (#1030)
 # ------------------------------------------------------------------
 
-from voice_processing.hallucination_filter import is_silence_hallucination  # noqa: E402
+from voice_processing.hallucination_filter import is_silence_hallucination, text_for_log  # noqa: E402
 
 
 def _drop_silence_hallucination(text: str, detected_lang: str, requested_lang: str) -> str:
@@ -187,7 +187,7 @@ def _drop_silence_hallucination(text: str, detected_lang: str, requested_lang: s
 
     logger.info(
         "Discarded silence hallucination from /voice/transcribe: %r (language=%s)",
-        text,
+        text_for_log(text),
         filter_lang or "unknown",
     )
     return ""
@@ -297,6 +297,22 @@ async def _recognised(audio_bytes: bytes, mime: str, language: str, hint: str, p
     return {**result, **turn.fields()} if turn else result
 
 
+async def recognise_clip(
+    audio_bytes: bytes,
+    content_type: str,
+    language: str,
+    language_hint: str,
+    user_id: str | None,
+    previous_language: str | None = None,
+) -> dict:
+    """The one recognition entry point of ``/transcribe`` and the live audio channel (#22986).
+
+    *previous_language* is None except for a voice turn. *user_id* says whose speech this is: a caller's own speech
+    terms (#20099) are put around the recognition here, and nowhere else.
+    """
+    return await _recognised(audio_bytes, content_type, language, language_hint, previous_language)
+
+
 @router.post(
     "/transcribe",
     response_model=VoiceTranscribeResponse,
@@ -343,7 +359,8 @@ async def voice_transcribe_api(
         return queued
     previous = previous_language if voice_turn is True else None
     try:
-        result = await _recognised(audio_bytes, judged_mime(audio), language, language_hint, previous)
+        speaker = current_user.get("user_id") or current_user.get("username")
+        result = await recognise_clip(audio_bytes, judged_mime(audio), language, language_hint, speaker, previous)
     except TranscriptionFailed as exc:
         security_layer.audit_log("voice_transcribe", user_role, "failure", {"reason": str(exc)})
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
