@@ -50,6 +50,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List
 from urllib.parse import urljoin
 
+from autobot_shared.http_body import read_limited
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
@@ -83,7 +84,6 @@ _JINA_TIMEOUT = aiohttp.ClientTimeout(total=5) if _AIOHTTP_AVAILABLE else None
 # read — previously declared but never applied, so an oversized/slow-drip
 # response could be read unbounded into memory.
 _MAX_CONTENT_LENGTH = config.link_pipeline_max_content_bytes
-_READ_CHUNK_SIZE = 65536
 _USER_AGENT = "AutoBot/1.0 (media-pipeline)"
 _JINA_BASE_URL = config.feature.third_party_reader_base_url
 
@@ -114,26 +114,19 @@ _jina_failures_in_window: List[float] = []
 
 
 async def _read_bounded_content(response: Any, url: str) -> bytes | None:
-    """Stream *response*'s body in chunks, refusing it once it exceeds
-    ``_MAX_CONTENT_LENGTH`` instead of reading it fully into memory (#13021).
+    """*response*'s body, or ``None`` (never partial bytes) once it exceeds ``_MAX_CONTENT_LENGTH`` (#13021).
 
-    Mirrors ``web_fetch/fetcher.py._fetch_bs4``'s chunked-read guard. Returns
-    ``None`` (never partial bytes) the moment the cap is crossed — the
-    remaining chunks are never requested from the transport, so an oversized
-    or slow-drip response is cut off mid-stream rather than read to
-    completion and discarded after the fact.
+    An oversized or slow-drip response is cut off mid-stream; the rest is never asked for.
     """
-    content = b""
-    async for chunk in response.content.iter_chunked(_READ_CHUNK_SIZE):
-        content += chunk
-        if len(content) > _MAX_CONTENT_LENGTH:
-            logger.warning(
-                "Link pipeline fallback fetch REJECTED %s: body exceeded max_content_length=%d bytes "
-                "(distinct from a fetch/connection failure)",
-                url,
-                _MAX_CONTENT_LENGTH,
-            )
-            return None
+    content, longer = await read_limited(response, _MAX_CONTENT_LENGTH)
+    if longer:
+        logger.warning(
+            "Link pipeline fetch REJECTED %s: body exceeded max_content_length=%d bytes "
+            "(distinct from a fetch/connection failure)",
+            url,
+            _MAX_CONTENT_LENGTH,
+        )
+        return None
     return content
 
 
@@ -232,9 +225,9 @@ class LinkPipeline(BasePipeline):
         async with _get_jina_session() as session:
             async with session.get(jina_url, allow_redirects=False, timeout=_JINA_TIMEOUT) as response:
                 if response.status == 200:
-                    text = await response.text(encoding="utf-8", errors="replace")
-                    _record_jina_success()
-                    return text
+                    raw = await _read_bounded_content(response, jina_url)
+                    _record_jina_success()  # the reader answered, also when its answer is refused for size
+                    return None if raw is None else raw.decode("utf-8", errors="replace")
                 # Non-200 counts as a failure for circuit-breaker purposes.
                 _record_jina_failure()
         return None

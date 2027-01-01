@@ -15,6 +15,7 @@ import pytest
 
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.ssot_config import config
+from autobot_shared.testkit.http_responses import streamed_content
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +29,7 @@ async def test_fetch_jina_impl_passes_egress_policy_and_no_redirects():
 
     seen = {}
     resp = MagicMock(status=200)
-    resp.text = AsyncMock(return_value="body")
+    resp.content = streamed_content(b"bo", b"dy")
 
     @asynccontextmanager
     async def tracked_request(method, url, **kwargs):
