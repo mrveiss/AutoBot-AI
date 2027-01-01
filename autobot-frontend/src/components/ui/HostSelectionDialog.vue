@@ -166,7 +166,6 @@ import { secretsApiClient } from '@/utils/SecretsApiClient';
 import { getBackendUrl } from '@/config/ssot-config';
 import { fetchWithAuth } from '@/utils/fetchWithAuth';
 import { createLogger } from '@/utils/debugUtils';
-import { rememberedHostId } from '@/utils/rememberedHost';
 import Icon, { type IconName } from '@/components/ui/Icon.vue';
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue';
 import { BaseButton, BaseModal, DEFAULT_SSH_PORT } from '@autobot/ui';
@@ -324,7 +323,8 @@ const loadHosts = async () => {
 
     hosts.value = Array.from(hostMap.values());
 
-    const savedDefault = rememberedHostId(localStorage, 'autobot_default_ssh_host');
+    // Load default host from localStorage
+    const savedDefault = localStorage.getItem('autobot_default_ssh_host');
     if (savedDefault && hosts.value.some(h => h.id === savedDefault)) {
       defaultHostId.value = savedDefault;
       selectedHostId.value = savedDefault;

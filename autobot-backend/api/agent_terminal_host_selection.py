@@ -21,7 +21,8 @@ need a person signed in interactively (#17042).
 
 The answer is a host id and nothing more: address, port and user name are the
 stored host's (#24472), looked up for the signed-in caller in the chat of the
-agent session.
+agent session. The answer carries the host's details for an administrator;
+otherwise status and id.
 """
 
 import asyncio
@@ -46,6 +47,7 @@ from auth_middleware import get_current_user
 from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 from security.secrets_store_errors import SecretsStoreUnavailable
 
 logger = get_logger(__name__)
@@ -60,6 +62,8 @@ _pending_host_selections_lock = asyncio.Lock()
 
 ERR_HOST_NOT_AVAILABLE = "This host is not available to you. Pick one of the hosts in Secrets."
 ERR_HOST_WITHOUT_USERNAME = "This host has no user name. Add one to the host in Secrets, then pick it again."
+ERR_HOST_WITHOUT_ADDRESS = "This host has no address. Add one to the host in Secrets, then pick it again."
+ERR_HOST_WITHOUT_SSH = "This host does not offer SSH. Add the ssh capability to it in Secrets, or pick another host."
 ERR_HOSTS_UNREADABLE = "The stored hosts could not be read. Try again."
 
 
@@ -82,8 +86,24 @@ def _pending_selection(request_id: str, user: dict) -> Dict:
     return selection
 
 
+def _is_blank(value: object) -> bool:
+    """True for anything that is not a string with something in it."""
+    return not isinstance(value, str) or not value.strip()
+
+
+def _lacking_for_ssh(host: Dict) -> str | None:
+    """What the stored host lacks for an SSH command, as the sentence to answer with; None when nothing."""
+    if _is_blank(host["username"]):
+        return ERR_HOST_WITHOUT_USERNAME
+    if _is_blank(host["host"]):
+        return ERR_HOST_WITHOUT_ADDRESS
+    if not isinstance(host["capabilities"], list) or "ssh" not in host["capabilities"]:
+        return ERR_HOST_WITHOUT_SSH
+    return None
+
+
 async def _usable_host(user: dict, host_id: str, chat_id: str | None) -> Dict:
-    """The stored host *host_id*, when *user* can use it from *chat_id* and it names a user to sign in as.
+    """The stored host *host_id*, when *user* can use it from *chat_id* and it can take an SSH command.
 
     Stored hosts are an administrator's to use, as on the other host routes. An unknown host and one the
     caller cannot use get the same 404.
@@ -96,8 +116,9 @@ async def _usable_host(user: dict, host_id: str, chat_id: str | None) -> Dict:
             raise HTTPException(status_code=503, detail=ERR_HOSTS_UNREADABLE) from None
     if host is None:
         raise HTTPException(status_code=404, detail=ERR_HOST_NOT_AVAILABLE)
-    if not host["username"].strip():
-        raise HTTPException(status_code=422, detail=ERR_HOST_WITHOUT_USERNAME)
+    lacking = _lacking_for_ssh(host)
+    if lacking:
+        raise HTTPException(status_code=422, detail=lacking)
     return host
 
 
@@ -179,17 +200,19 @@ async def get_host_selection(
 
     Returns:
     - status: "pending_selection", "selected", or "cancelled"
-    - If selected: includes host details and connection info
+    - If selected: the host id, and for an administrator the host's name and connection info
     """
     async with _pending_host_selections_lock:
         selection = dict(_visible_selection(request_id, current_user))
 
+    # #24472: stored hosts are an administrator's, so their details are too.
+    is_admin = is_admin_role(current_user.get("role"))
     return {
         "request_id": selection["request_id"],
         "status": selection["status"],
         "selected_host_id": selection["selected_host_id"],
-        "selected_host_name": selection["selected_host_name"],
-        "connection_info": selection["connection_info"],
+        "selected_host_name": selection["selected_host_name"] if is_admin else None,
+        "connection_info": selection["connection_info"] if is_admin else None,
         "created_at": selection["created_at"],
         "updated_at": selection["updated_at"],
     }
@@ -224,7 +247,11 @@ async def submit_host_selection(
         chat_id = _pending_selection(request_id, current_user).get("chat_id")
 
     host = await _usable_host(current_user, host_id, chat_id)
-    connection_info = {"host": host["host"], "ssh_port": host["ssh_port"], "username": host["username"]}
+    connection_info = {
+        "host": host["host"],
+        "ssh_port": host["ssh_port"] or DEFAULT_SSH_PORT,
+        "username": host["username"],
+    }
 
     async with _pending_host_selections_lock:
         # Checked again: the request may have been answered or cancelled while the store was read.

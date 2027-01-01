@@ -31,7 +31,6 @@
 import { DEFAULT_SSH_PORT } from '@autobot/ui';
 import { ref, computed, readonly } from 'vue';
 import { createLogger } from '@/utils/debugUtils';
-import { rememberedHostId } from '@/utils/rememberedHost';
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint';
 import type { HostConfig } from '@/composables/useTerminalStore';
 
@@ -192,13 +191,13 @@ const loadTerminalHosts = async (): Promise<HostConfig[]> => {
  */
 const initialize = () => {
   // Load default host from localStorage
-  const savedDefault = rememberedHostId(localStorage, 'autobot_default_ssh_host');
+  const savedDefault = localStorage.getItem('autobot_default_ssh_host');
   if (savedDefault) {
     defaultHostId.value = savedDefault;
   }
 
   // Load session host from sessionStorage
-  const savedSession = rememberedHostId(sessionStorage, 'autobot_session_ssh_host');
+  const savedSession = sessionStorage.getItem('autobot_session_ssh_host');
   if (savedSession) {
     sessionHostId.value = savedSession;
   }

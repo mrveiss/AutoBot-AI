@@ -17,8 +17,9 @@ from fastapi.testclient import TestClient
 import api.agent_terminal_access as access
 import api.agent_terminal_host_selection as host_selection
 import api.secrets as secrets_api
-from api.schemas_system import ChatSecretScope, SecretCreateRequest
+from api.schemas_system import ChatSecretScope, SecretCreateRequest, SecretUpdateRequest
 from api.secrets_defects_20557_test import _manager
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 
 _ADMIN = {"username": "admin", "role": "admin", "auth_method": "session"}
 _NON_ADMIN = {"username": "viewer", "role": "user", "auth_method": "session"}
@@ -27,28 +28,40 @@ _BASE = "/api/agent-terminal/host-selection"
 _BROWSER_DETAILS = {"host_name": "typed", "host": "typed.example.test", "ssh_port": 2200, "username": "typed-user"}
 
 
-def _add(manager, name: str, chat_id: str | None = None, **metadata) -> str:
+def _metadata(name: str) -> dict:
+    """A complete host, as the store demands one at creation."""
+    return {"host": f"{name}.example.test", "ssh_port": 2222, "username": "deploy", "capabilities": ["ssh"]}
+
+
+def _add(manager, name: str, chat_id: str | None = None) -> str:
     request = SecretCreateRequest(
         name=name,
         type="infrastructure_host",
         scope=ChatSecretScope.CHAT if chat_id else ChatSecretScope.GENERAL,
         chat_id=chat_id,
         value="x" * 12,
-        metadata={"host": f"{name}.example.test", "ssh_port": 2222, **metadata},
+        metadata=_metadata(name),
     )
     return manager.create_secret(request).id
 
 
+def _stored_as(manager, host_id: str, **changes) -> str:
+    """Rewrite a stored host's metadata; an update does not run the completeness check of creation."""
+    metadata = {**_metadata("changed-box"), **changes}
+    manager.update_secret(host_id, SecretUpdateRequest(metadata=metadata))
+    return host_id
+
+
 @pytest.fixture
 def hosts(tmp_path, monkeypatch):
-    """A real store: a general host, one of chat ``chat-a``, one of chat ``chat-b`` and one with no user name."""
+    """A real store: a general host, one of chat ``chat-a`` and one of chat ``chat-b``."""
     manager = _manager(tmp_path)
     monkeypatch.setattr(secrets_api, "secrets_manager", manager)
     return SimpleNamespace(
-        general=_add(manager, "general-box", username="deploy"),
-        own_chat=_add(manager, "own-box", "chat-a", username="deploy"),
-        other_chat=_add(manager, "other-box", "chat-b", username="deploy"),
-        nameless=_add(manager, "nameless-box"),
+        manager=manager,
+        general=_add(manager, "general-box"),
+        own_chat=_add(manager, "own-box", "chat-a"),
+        other_chat=_add(manager, "other-box", "chat-b"),
     )
 
 
@@ -119,16 +132,52 @@ def test_an_unknown_host_and_one_the_caller_cannot_use_get_the_same_answer(hosts
     assert _record(request_id)["connection_info"] is None
 
 
-def test_a_host_without_a_user_name_is_refused_and_says_so(hosts, client) -> None:
+@pytest.mark.parametrize(
+    ("changes", "sentence"),
+    [
+        ({"username": None}, host_selection.ERR_HOST_WITHOUT_USERNAME),
+        ({"username": "  "}, host_selection.ERR_HOST_WITHOUT_USERNAME),
+        ({"username": 7}, host_selection.ERR_HOST_WITHOUT_USERNAME),
+        ({"host": ""}, host_selection.ERR_HOST_WITHOUT_ADDRESS),
+        ({"capabilities": ["vnc"]}, host_selection.ERR_HOST_WITHOUT_SSH),
+        ({"capabilities": None}, host_selection.ERR_HOST_WITHOUT_SSH),
+    ],
+    ids=["no-user-name", "blank-user-name", "user-name-no-string", "no-address", "vnc-only", "no-capabilities"],
+)
+def test_a_host_that_lacks_something_is_refused_and_says_what(hosts, client, changes, sentence) -> None:
+    host_id = _stored_as(hosts.manager, hosts.general, **changes)
     request_id = _pending(client)
 
-    response = _select(client, request_id, hosts.nameless, username="root")
+    response = _select(client, request_id, host_id, username="root", host="typed.example.test")
 
     assert response.status_code == 422, response.text
-    assert response.json()["detail"] == host_selection.ERR_HOST_WITHOUT_USERNAME
-    assert "user name" in response.json()["detail"]
+    assert response.json()["detail"] == sentence
     assert _record(request_id)["status"] == "pending_selection"
     assert _record(request_id)["connection_info"] is None
+
+
+def test_a_host_stored_with_no_port_gets_the_default_one(hosts, client) -> None:
+    host_id = _stored_as(hosts.manager, hosts.general, ssh_port=None)
+
+    response = _select(client, _pending(client), host_id)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["connection_info"]["ssh_port"] == DEFAULT_SSH_PORT
+
+
+def test_the_hosts_details_are_read_back_by_an_administrator_only(hosts, client, identity) -> None:
+    request_id = _pending(client)
+    assert _select(client, request_id, hosts.general).status_code == 200
+
+    as_admin = client.get(f"{_BASE}/{request_id}").json()
+    identity.update(_NON_ADMIN)  # the session's owner
+    as_owner = client.get(f"{_BASE}/{request_id}").json()
+
+    assert as_admin["selected_host_name"] == "general-box"
+    assert as_admin["connection_info"]["host"] == "general-box.example.test"
+    assert (as_owner["status"], as_owner["selected_host_id"]) == ("selected", hosts.general)
+    assert as_owner["selected_host_name"] is None
+    assert as_owner["connection_info"] is None
 
 
 def test_a_remembered_choice_keeps_nothing_the_browser_sent_but_the_id(hosts, client) -> None:

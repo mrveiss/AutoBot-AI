@@ -45,7 +45,7 @@ ADMIN = {"username": "root", "role": "admin", "auth_method": "session"}
 SERVICE_KEY = {"username": "service:slm", "role": "admin", "service": True}
 
 #: What the stored-host lookup answers here; agent_terminal_host_selection_24472_test.py covers the lookup itself.
-STORED_HOST = {"name": "target", "host": "target-host", "ssh_port": 22, "username": "deploy"}
+STORED_HOST = {"name": "target", "host": "target-host", "ssh_port": 22, "username": "deploy", "capabilities": ["ssh"]}
 
 #: Route -> (method, url, body, the service method that runs only if the caller got through).
 SESSION_ROUTES = {
