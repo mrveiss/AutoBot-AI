@@ -9,8 +9,8 @@
 import { getEnvPositiveInt } from '@autobot/ui'
 import { openMicStream } from '@/composables/micCapture'
 
-// One frame of audio; the server takes no binary message over one second.
-const FRAME_MS = Math.min(1000, getEnvPositiveInt(import.meta.env, 'VITE_VOICE_PCM_FRAME_MS', 100))
+// One frame of audio. The server takes no binary message over one second, and no more than 50 messages a second.
+const FRAME_MS = Math.min(1000, Math.max(40, getEnvPositiveInt(import.meta.env, 'VITE_VOICE_PCM_FRAME_MS', 100)))
 const PCM_FRAME_SAMPLES = (16000 * FRAME_MS) / 1000 // at the 16 kHz the worklet gives
 
 let _context: AudioContext | null = null

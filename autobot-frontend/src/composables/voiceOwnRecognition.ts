@@ -3,8 +3,9 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 //
-// The voice conversation's own recognition, as opposed to the browser's (#1030): Silero VAD finds each utterance of
-// hands-free and full-duplex, and each is transcribed by AutoBot. Walkie-talkie hands its recording in here too.
+// The voice conversation's own recognition, as opposed to the browser's (#1030). Hands-free and full-duplex send the
+// microphone to the server's live channel, which finds each utterance (#22986). Where that cannot be used, Silero VAD
+// finds them in the page and each is uploaded. Walkie-talkie hands its recording in here too.
 
 import type { Ref } from 'vue'
 import { openMicStream } from '@/composables/micCapture'
@@ -17,6 +18,7 @@ import type { createTurnHold } from '@/composables/turnHold'
 import type { createReplySlot } from '@/composables/voiceReply'
 import type { ConversationMode, ConversationState } from '@/composables/useVoiceConversation'
 import type { createSpokenMemory } from '@/utils/echoText'
+import { createStreamRecognition } from '@/composables/voiceStreamRecognition'
 import type { TurnLanguage } from '@/utils/turnLanguage'
 import { hasEndWords } from '@/utils/turnEnd'
 import { createLogger } from '@/utils/debugUtils'
@@ -34,6 +36,10 @@ export interface OwnRecognitionHooks {
   errorMessage: Ref<string>
   audioLevel: Ref<number>
   silenceThreshold: Ref<number>
+  /** What is shown of speech that is not sent yet. */
+  currentTranscript: Ref<string>
+  /** A voice over the reply began or ended, in full-duplex (#1031). */
+  onVoice: (speaking: boolean) => void
   micAccessAvailable: Ref<boolean>
   transcriptionNotices: Ref<TranscriptionNotice[]>
   hold: ReturnType<typeof createTurnHold>
@@ -80,12 +86,14 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
 
   /** Let a reply that was spoken over go on, unless the person is still talking or more of their speech waits. */
   function goOn(): void {
-    if (!inSpeech && !transcribing && !hold.waiting) replies.noise()
+    const about = inSpeech || transcribing || stream.speaking || stream.awaiting || hold.waiting
+    if (!about) replies.noise()
   }
 
-  /** A turn that produced nothing to send: with a detector running, listening goes on. */
+  /** A turn that produced nothing to send: while something still listens, listening goes on. */
   function awaitNextSpeech(): void {
-    state.value = isActive.value && (sileroVad || hooks.recogniserOpen()) ? 'listening' : 'idle'
+    const listening = sileroVad || stream.active || hooks.recogniserOpen()
+    state.value = isActive.value && listening ? 'listening' : 'idle'
   }
 
   /** No words: a reply that was spoken over goes on, else listening does. */
@@ -204,20 +212,25 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     state.value = 'idle'
   }
 
-  /** Start Silero VAD, which finds each utterance for hands-free and full-duplex (#1030). */
+  const micMode = (): MicMode => (hooks.mode.value === 'full-duplex' ? 'fullDuplex' : 'handsFree')
+
+  /** Listen for each utterance of hands-free and full-duplex: on the server, else with the page's detector. */
   async function start(): Promise<void> {
-    if (sileroVad) {
+    if (sileroVad || stream.active) {
       state.value = 'listening'
       return
     }
-
-    const modeKey: MicMode = hooks.mode.value === 'full-duplex' ? 'fullDuplex' : 'handsFree'
     if (!hooks.micAccessAvailable.value) {
-      errorMessage.value = hooks.micContextError(modeKey)
+      errorMessage.value = hooks.micContextError(micMode())
       state.value = 'idle'
       return
     }
+    return stream.available ? stream.start() : startDetector()
+  }
 
+  /** Start Silero VAD, which finds each utterance in the page (#1030). */
+  async function startDetector(): Promise<void> {
+    const modeKey = micMode()
     const run = ++detectorRun
     state.value = 'listening'
     try {
@@ -237,7 +250,17 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     }
   }
 
+  /** The live channel cannot be used: the detector takes over, and a reply being spoken goes on. */
+  function fallBack(): void {
+    const spoken = state.value === 'speaking' || replies.following ? state.value : null
+    void startDetector()
+    if (spoken) state.value = spoken
+  }
+
+  const stream = createStreamRecognition({ ...hooks, heard, nothingHeard, goOn, awaitNextSpeech, fallBack })
+
   function stop(): void {
+    stream.stop()
     detectorRun++
     if (sileroVad) {
       try { sileroVad.destroy() } catch { /* ignore */ }
@@ -255,9 +278,16 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
     giveUp(): void {
       turn++
       transcribing = false
+      stream.forget()
     },
+    /** The chat's language or the silence tolerance may have changed. */
+    remembered: stream.sync,
+    /** A new conversation, or another mode, tries the live channel again. */
+    retryChannel: stream.retryChannel,
     /** Test-only: forget everything without touching the detector. */
     reset(): void {
+      stream.stop()
+      stream.retryChannel()
       inSpeech = false
       transcribing = false
       sileroVad = null
@@ -265,13 +295,13 @@ export function createOwnRecognition(hooks: OwnRecognitionHooks) {
       controller = null
     },
     get inSpeech(): boolean {
-      return inSpeech
+      return inSpeech || stream.speaking
     },
     get transcribing(): boolean {
-      return transcribing
+      return transcribing || stream.awaiting
     },
     get detecting(): boolean {
-      return sileroVad !== null
+      return sileroVad !== null || stream.active
     },
   }
 }

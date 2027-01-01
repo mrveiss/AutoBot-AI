@@ -84,6 +84,11 @@ export function notifyHeldWordsDropped(words: string): void {
   useToast().showToast(i18n.global.t('voice.heldWordsDropped', { words }), 'warning')
 }
 
+/** #22986: the live audio channel cannot be used, so each utterance is recorded and uploaded instead. */
+export function notifyLiveAudioUnavailable(): void {
+  useToast().showToast(i18n.global.t('voice.liveAudioUnavailable'), 'warning')
+}
+
 /** #24385: the voice connection refused this person; the caller asks no more, so this is said once. */
 export function notifySpeechNotPermitted(): void {
   useToast().showToast(i18n.global.t('voice.speechNotPermitted'), 'warning')

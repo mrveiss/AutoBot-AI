@@ -8,7 +8,8 @@
  * Manages walkie-talkie, hands-free, and full-duplex voice conversation modes.
  * Every mode but realtime recognises speech with AutoBot's own model; walkie-talkie and full-duplex use the
  * browser's recogniser instead only when the user has chosen it (#20094).
- * Hands-free and full-duplex find each utterance with Silero VAD (#1030).
+ * Hands-free and full-duplex send the microphone to the server, which finds each utterance (#22986); where that
+ * cannot be used, Silero VAD finds them in the page (#1030).
  * Full-duplex adds WebSocket signaling + AudioWorklet VAD for barge-in (#1031).
  */
 
@@ -215,14 +216,9 @@ async function _initVad(): Promise<void> {
 // ─── Own recognition: speech detector and transcription (#1030) ───
 
 const _own = createOwnRecognition({
-  state,
-  mode,
-  isActive,
-  errorMessage,
-  audioLevel,
-  silenceThreshold,
-  micAccessAvailable,
-  transcriptionNotices,
+  state, mode, isActive, errorMessage, currentTranscript,
+  audioLevel, silenceThreshold, micAccessAvailable, transcriptionNotices,
+  onVoice: (speaking) => _onVoice(speaking),
   hold: _hold,
   replies: _replies,
   spoken: _spoken,
@@ -495,6 +491,7 @@ function _dispatchTranscript(text: string): void {
   const said = turnOptions()
   controller.sendMessage(text, { use_knowledge: false, language: shortLanguage(), ...said }, (chatId, sent) => {
     rememberTurn(chatId, said.turn_language)
+    _own.remembered() // the next utterance is recognised with this turn's language as the previous one
     reply.sent(chatId, sent)
   }).then(() => reply.finish()).catch((err) => {
     logger.error('Failed to send voice transcript:', err)
@@ -605,6 +602,7 @@ export function useVoiceConversation() {
     shortLanguage()
     languageNotice.value = null
     unlockAudio()
+    _own.retryChannel()
 
     _subscribeVoice()
     if (mode.value === 'full-duplex') {
@@ -702,6 +700,7 @@ export function useVoiceConversation() {
     }
 
     mode.value = newMode
+    _own.retryChannel()
 
     if (wasActive && newMode === 'full-duplex') {
       _subscribeVoice()

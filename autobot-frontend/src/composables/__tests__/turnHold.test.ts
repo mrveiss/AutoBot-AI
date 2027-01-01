@@ -76,3 +76,34 @@ describe('createTurnHold (#13105)', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('createTurnHold: words still to come from the server (#22986)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+    chat = 'c1'
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('waits for them, and sends the whole', () => {
+    const hold = held()
+    hold.expecting(true)
+    expect(hold.take('set it to.', 'en')).toBe('')
+    vi.advanceTimersByTime(200)
+    expect(send).not.toHaveBeenCalled()
+
+    hold.expecting(false)
+    expect(hold.take('250', 'en')).toBe('set it to. 250')
+  })
+
+  it('sends what it holds once no more is coming', () => {
+    const hold = held()
+    hold.expecting(true)
+    hold.take('Turn it up.', 'en')
+
+    hold.expecting(false)
+    vi.advanceTimersByTime(0)
+
+    expect(send).toHaveBeenCalledWith('Turn it up.')
+  })
+})

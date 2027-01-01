@@ -6,7 +6,7 @@
 // Keeps a half-finished sentence back until the rest of it arrives (#13105). The hold starts after the silence
 // tolerance has already passed. The words are sent as they are `holdMs` after the last of them, and never later
 // than `maxMs` after they were first held, however long the person seems to be talking. While they talk, or words
-// of theirs are still being transcribed, the shorter wait does not run. Held words that are not sent are handed to
+// of theirs are still being transcribed or awaited from the server, the shorter wait does not run. Held words that are not sent are handed to
 // `dropped`, never silently forgotten.
 
 import { getEnvPositiveInt } from '@autobot/ui'
@@ -30,6 +30,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
   let latest = 0
   let talking = false
   let transcribing = false
+  let expected = false // words of theirs are still to come from the server (#22986)
   const deferred: Blob[] = [] // speech that ended while earlier speech was being transcribed
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -54,7 +55,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
   const arm = (): void => {
     if (!pending) return
     clearTimeout(timer)
-    const until = talking || transcribing || deferred.length > 0 ? latest : due
+    const until = talking || transcribing || expected || deferred.length > 0 ? latest : due
     timer = setTimeout(send, Math.max(0, until - Date.now()))
   }
   const now = (nowTalking: boolean, nowTranscribing: boolean): void => {
@@ -66,6 +67,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
     deferred.length = 0
     talking = false
     transcribing = false
+    expected = false
   }
 
   return {
@@ -75,7 +77,7 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
       const kept = pending
       const whole = kept ? `${kept} ${text}` : text
       const unfinished = endsUnfinished(whole, language)
-      const more = (talking || deferred.length > 0) && hasEndWords(language)
+      const more = (talking || expected || deferred.length > 0) && hasEndWords(language)
       transcribing = false
       clear()
       if (!unfinished && !more) return whole
@@ -93,6 +95,11 @@ export function createTurnHold(hooks: TurnHoldHooks, holdMs: number = TURN_HOLD_
     transcribing: (): void => now(false, true),
     /** The transcription brought no words. */
     nothing: (): void => now(talking, false),
+    /** Whether words of speech that has already ended are still to come. */
+    expecting(more: boolean): void {
+      expected = more
+      arm()
+    },
     /** Speech to transcribe after the one in hand, when it is to be kept. */
     defer(audio: Blob, keep: boolean): void {
       if (keep) deferred.push(audio)

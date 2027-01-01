@@ -1,0 +1,159 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+//
+// The utterances the server's live channel reports (#22986), by their numbers: which of them are waited for, what the
+// turn hold (#13105) is told of each, and whether one was spoken over a reply or is its echo (#16805, #1371).
+// A partial is shown as provisional text and goes nowhere else.
+
+import type { Ref } from 'vue'
+import type { ChannelMessage } from '@/composables/voiceAudioSocket'
+import { spokenIn } from '@/composables/voiceTurnLanguage'
+import type { createTurnHold } from '@/composables/turnHold'
+import type { createReplySlot } from '@/composables/voiceReply'
+import type { ConversationState } from '@/composables/useVoiceConversation'
+import { answeredLanguage, type TurnLanguage } from '@/utils/turnLanguage'
+import { hasEndWords } from '@/utils/turnEnd'
+
+export interface UtteranceHooks {
+  state: Ref<ConversationState>
+  isActive: Ref<boolean>
+  errorMessage: Ref<string>
+  currentTranscript: Ref<string>
+  hold: ReturnType<typeof createTurnHold>
+  replies: ReturnType<typeof createReplySlot>
+  preferred: () => string
+  coolingDown: () => boolean
+  say: (key: string) => string
+  /** What an utterance was heard to say; '' for no words. */
+  heard: (text: string, language: TurnLanguage | null, overReply: boolean, heardAt: number) => void
+  nothingHeard: () => void
+  /** Let a reply that was spoken over go on, unless more of the person's speech is about. */
+  goOn: () => void
+  awaitNextSpeech: () => void
+}
+
+interface Begun {
+  overReply: boolean
+  /** It began during a reply or its echo cooldown, with nothing heard over the reply. */
+  ignored: boolean
+  /** It is the rest of an utterance the server cut at its longest. */
+  continues: boolean
+}
+
+export function createStreamUtterances(hooks: UtteranceHooks) {
+  const { state, replies, hold, currentTranscript } = hooks
+  const begun = new Map<number, Begun>() // being spoken
+  const awaited = new Map<number, { overReply: boolean; heardAt: number }>() // ended, their words not yet here
+  let cut = false // the last one that ended was cut short, so the next one goes on with it
+
+  function started(utterance: number): void {
+    const ignored =
+      !replies.overheard && (hooks.coolingDown() || (state.value !== 'listening' && awaited.size === 0))
+    begun.set(utterance, { overReply: replies.overheard, ignored, continues: cut })
+    cut = false
+    hold.speaking()
+  }
+
+  function calledOff(utterance: number): void {
+    begun.delete(utterance)
+    currentTranscript.value = ''
+    hold.quiet()
+    hooks.goOn()
+  }
+
+  /** Whether the words of an utterance that has just ended are wanted. */
+  function wanted(began: Begun | undefined): boolean {
+    if (!hooks.isActive.value) return false
+    if (replies.overheard) return true // words over a reply decide whether it is interrupted
+    if (began?.ignored) return false
+    if (began?.overReply || began?.continues) return true
+    // Speech that ended while the one before is still awaited counts only as the rest of a sentence (#13105).
+    if (awaited.size > 0) return hasEndWords(spokenIn(hooks.preferred()))
+    return state.value === 'listening' && !hooks.coolingDown()
+  }
+
+  function ended(utterance: number, cutShort: boolean): void {
+    const began = begun.get(utterance)
+    begun.delete(utterance)
+    if (!wanted(began)) {
+      currentTranscript.value = ''
+      return hold.quiet()
+    }
+    const overReply = replies.overheard || !!began?.overReply
+    cut = cutShort
+    awaited.set(utterance, { overReply, heardAt: performance.now() })
+    hold.transcribing()
+    if (!replies.overheard) state.value = 'processing' // over a reply, only words change the state
+  }
+
+  /** Take *utterance* off the list, and tell the hold whether more words are still to come. */
+  function settle(utterance: number): { overReply: boolean; heardAt: number } | undefined {
+    const waiting = awaited.get(utterance)
+    if (!waiting) return undefined
+    awaited.delete(utterance)
+    hold.expecting(awaited.size > 0)
+    currentTranscript.value = ''
+    return waiting
+  }
+
+  function answered(utterance: number, message: ChannelMessage): void {
+    const waiting = settle(utterance)
+    if (!waiting) return
+    const text = (message.text ?? '').trim()
+    hooks.heard(text, answeredLanguage(message), waiting.overReply, waiting.heardAt)
+  }
+
+  /** An error of one utterance: it brought no words. */
+  function refused(utterance: number, code: string): void {
+    if (!settle(utterance)) return
+    const key = code === 'voice.recognition_behind' ? 'recognitionBehind' : 'transcriptionFailed'
+    hooks.errorMessage.value = hooks.say(key)
+    hooks.nothingHeard()
+  }
+
+  /** A guess at what is being said: shown, never sent. */
+  function guessed(utterance: number, text: string): void {
+    const began = begun.get(utterance)
+    if (hooks.isActive.value && (awaited.has(utterance) || (began && !began.ignored))) currentTranscript.value = text
+  }
+
+  function forget(): void {
+    begun.clear()
+    awaited.clear()
+    cut = false
+    hold.expecting(false)
+  }
+
+  return {
+    take(message: ChannelMessage): void {
+      const utterance = message.utterance
+      if (utterance === undefined) return
+      if (message.type === 'speech_start') started(utterance)
+      else if (message.type === 'speech_cancel') calledOff(utterance)
+      else if (message.type === 'speech_end') ended(utterance, message.cut === true)
+      else if (message.type === 'final') answered(utterance, message)
+      else if (message.type === 'partial') guessed(utterance, message.text ?? '')
+      else if (message.type === 'error') refused(utterance, message.code ?? '')
+    },
+    forget,
+    /** The connection went, and with it what was being said or recognised; held words stay with the hold. */
+    lost(): void {
+      const midway = begun.size > 0 || awaited.size > 0
+      forget()
+      hold.quiet()
+      if (!midway) return
+      currentTranscript.value = ''
+      hooks.errorMessage.value = hooks.say('utteranceLost')
+      hooks.goOn()
+      if (state.value === 'processing' && !replies.following) hooks.awaitNextSpeech()
+    },
+    get speaking(): boolean {
+      return begun.size > 0
+    },
+    get awaiting(): boolean {
+      return awaited.size > 0
+    },
+  }
+}
