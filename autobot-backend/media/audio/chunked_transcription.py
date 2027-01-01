@@ -23,7 +23,7 @@ import numpy as np
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from media.audio import pipeline
+from media.audio import model_idle, pipeline
 from media.audio.model_load import load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
 from media.audio.speech_input import read_wav
@@ -213,17 +213,18 @@ async def transcribe_in_pieces(
 
     given = model_language if not language and is_own_model(pipe, model_language) else ""
     texts, gaps = [], []
-    for first, last in plan_pieces(energy):
-        span = (first * energy.window_seconds, last * energy.window_seconds)
-        text = ""
-        if holds_speech(energy.levels[first:last]):
-            heard, rms = await _bounded_piece(pipe, wav_path, span, language or given, piece_timeout)
-            text = keep(heard.strip(), rms)
-        if text:
-            texts.append(text)
-        else:
-            logger.info("No speech found between %.1fs and %.1fs", *span)
-            _add_gap(gaps, span)
+    with model_idle.in_use(pipe):  # not released between two pieces (#20097)
+        for first, last in plan_pieces(energy):
+            span = (first * energy.window_seconds, last * energy.window_seconds)
+            text = ""
+            if holds_speech(energy.levels[first:last]):
+                heard, rms = await _bounded_piece(pipe, wav_path, span, language or given, piece_timeout)
+                text = keep(heard.strip(), rms)
+            if text:
+                texts.append(text)
+            else:
+                logger.info("No speech found between %.1fs and %.1fs", *span)
+                _add_gap(gaps, span)
     return PieceTranscript(" ".join(texts), tuple(gaps), given)
 
 

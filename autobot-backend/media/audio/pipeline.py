@@ -29,7 +29,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
-from media.audio import cpu_fallback, model_load, model_use
+from media.audio import cpu_fallback, model_idle, model_load, model_use
 from media.audio.container import identify_bytes
 from media.audio.decode import UNDECODABLE_MESSAGE, NotPcmWavError, UndecodableAudioError, decode_audio_bytes
 from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  (re-exported)
@@ -180,8 +180,8 @@ def whisper_device_kwargs() -> dict:
 
 def whisper_device() -> str:
     """Where Whisper actually runs: the loaded pipeline's device, else what a load would use."""
-    if _whisper_pipeline is not None:
-        return str(getattr(_whisper_pipeline, "device", "cpu"))
+    if (pipe := _whisper_pipeline) is not None:  # read once: it may be released meanwhile (#20097)
+        return str(getattr(pipe, "device", "cpu"))
     return cpu_fallback.load_kwargs(whisper_device_kwargs)["device"]
 
 
@@ -235,8 +235,8 @@ def get_whisper_pipeline() -> Any | None:
     """
     if not _TRANSFORMERS_AVAILABLE or not may_load():
         return None
-    if _whisper_pipeline is not None:
-        return _whisper_pipeline
+    if (pipe := model_idle.taken(WHISPER_MODEL, loaded_whisper_pipeline)) is not None:
+        return pipe
     global _whisper_integrity_error  # noqa: PLW0603
     model_load.needs(WHISPER_MODEL)
     with _whisper_pipeline_lock:
@@ -296,7 +296,7 @@ def _on_engine(pipe: Any, seconds: float | None, call: Callable[[Any], Any]) -> 
         # how long moving a model takes does not follow from the length of the audio
         _holder_deadline = time.monotonic() + inference_budget_seconds(None if moving else seconds)
 
-    with _inference(seconds):
+    with model_idle.in_use(pipe), _inference(seconds):
         return cpu_fallback.retry_on_cpu(pipe, call, renew)
 
 
@@ -308,7 +308,7 @@ def _attempt_load() -> None:
         from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
         from media.audio import recorded_model  # it imports this module
 
-        with model_use.holding(WHISPER_MODEL, from_files=True):  # not removed under the load (#24022)
+        with model_idle.timed(WHISPER_MODEL), model_use.holding(WHISPER_MODEL, from_files=True):  # not removed (#24022)
             (_whisper_pipeline,) = load_verified(
                 WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
             )
@@ -386,8 +386,9 @@ def transcribe_path(
         inputs = {"raw": samples, "sampling_rate": STT_SAMPLE_RATE}
         return _call_pipe(pipe, inputs, timestamps=wanted, generate_kwargs=generate_kwargs, before=before)
 
-    heard = pcm_for_model(path, long=lambda wav_path: in_pieces(wav_path, hear))
-    return heard if isinstance(heard, WhisperTranscription) else hear(heard)
+    with model_idle.in_use(pipe):  # kept while the file is decoded and between its pieces (#20097)
+        heard = pcm_for_model(path, long=lambda wav_path: in_pieces(wav_path, hear))
+        return heard if isinstance(heard, WhisperTranscription) else hear(heard)
 
 
 def transcribe_array(

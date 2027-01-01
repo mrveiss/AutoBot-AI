@@ -7,7 +7,7 @@
 Recorded files may be configured to use a larger model. A language with a model of its own
 (``ssot_hf_models.LANGUAGE_SPEECH_MODELS``) uses it when it is installed and fits in memory, for live speech on a
 host without a graphics card only when that is switched on; otherwise the model that would have run transcribes, and
-the choice carries a note saying why. A model, once loaded, stays in memory (#20097).
+the choice carries a note saying why. A model not used for a while is released (``model_idle``, #20097).
 
 Live speech does not wait out such a model's load: :func:`run_live_inference` waits a limited time without holding
 a thread, while one loader thread per model loads it.
@@ -24,6 +24,7 @@ import time
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Iterator
 
 from autobot_shared.env_registry import env
@@ -38,7 +39,7 @@ from autobot_shared.pinned_model_registry import (
 )
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, LanguageSpeechModel, language_speech_model
 from llm_shared.torch_loader import lazy_torch
-from media.audio import cpu_fallback, model_load, model_use, pipeline
+from media.audio import cpu_fallback, model_idle, model_load, model_use, pipeline
 from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
@@ -74,12 +75,45 @@ def _swap(pipe: Any, fresh: Any) -> None:
 cpu_fallback.on_unusable(_swap)
 
 
+def _all_loaded() -> dict[str, Any]:
+    pipes = dict(_loaded)
+    if (live := pipeline._whisper_pipeline) is not None:
+        pipes[WHISPER_MODEL] = live
+    return pipes
+
+
 def loaded_devices() -> dict[str, str]:
     """The device each loaded speech model is on, for the status (#20095)."""
-    pipes = dict(_loaded)
-    if pipeline._whisper_pipeline is not None:
-        pipes[WHISPER_MODEL] = pipeline._whisper_pipeline
-    return {model_id: str(getattr(pipe, "device", "cpu")) for model_id, pipe in pipes.items()}
+    return {model_id: str(getattr(pipe, "device", "cpu")) for model_id, pipe in _all_loaded().items()}
+
+
+def _release(model_id: str) -> None:
+    """Drop every reference this process's caches hold to *model_id*'s pipeline (#20097)."""
+    if model_id == WHISPER_MODEL:
+        pipe, pipeline._whisper_pipeline = pipeline._whisper_pipeline, None
+        model_use.no_longer_loaded(model_id)
+    else:
+        pipe = _loaded.pop(model_id, None)
+        _live_loads.pop(model_id, None)  # its result is the pipeline
+    model_use.forget_pipeline(pipe)
+
+
+def _take_back(model_id: str, pipe: Any) -> bool:
+    """Put a released *pipe* that is still alive back; False when a load has to read the files instead."""
+    if model_id == WHISPER_MODEL:
+        if pipeline._whisper_pipeline is not None:
+            return False
+        try:
+            model_use.stays_loaded(model_id)
+        except model_use.BeingRemoved:
+            return False
+        pipeline._whisper_pipeline = pipe
+    elif model_id in _loaded or (stamp := _file_stamp(model_id)) is None or _file_stamps.get(model_id) != stamp:
+        return False  # loaded again already, or its files were removed or replaced
+    else:
+        _loaded[model_id] = pipe
+    model_use.register_pipeline(pipe, model_id)
+    return True
 
 
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
@@ -146,7 +180,7 @@ def load_recorded(model_id: str, needed_mb: int, *, local: bool = False) -> tupl
         return None, NOTE_LOAD_FAILED
     if model_id in _integrity_errors:
         raise _integrity_errors[model_id]
-    if (loaded := _loaded.get(model_id)) is not None:
+    if (loaded := model_idle.taken(model_id, lambda: _loaded.get(model_id))) is not None:
         return loaded, None  # no lock: another model's stalled load must not hold this one up
     model_load.needs(model_id)
     with _locks.setdefault(model_id, threading.Lock()):
@@ -180,7 +214,9 @@ def _load_if_it_fits(model_id: str, needed_mb: int, local: bool) -> tuple[Any | 
         with model_load.loading(model_id, local=local), model_use.holding(model_id, from_files=True):
             if local and not installed(model_id):  # removed since it was asked for; nothing can remove it now
                 return None, NOTE_NOT_INSTALLED
-            (_loaded[model_id],) = load_verified(model_id, lambda revision: build_speech_pipeline(model_id, revision))
+            with model_idle.timed(model_id):
+                build = partial(build_speech_pipeline, model_id)
+                (_loaded[model_id],) = load_verified(model_id, build)
         logger.info("Speech model loaded: %s on %s", model_id, getattr(_loaded[model_id], "device", "cpu"))
         model_use.register_pipeline(_loaded[model_id], model_id)
     except model_use.BeingRemoved:
@@ -205,7 +241,7 @@ def stalled_fallback(language: str = "") -> tuple[Any, ModelChoice] | None:
     wanted = {env("AUTOBOT_TRANSCRIBER_RECORDED_MODEL"), own.model_id if own else ""} - {"", WHISPER_MODEL}
     if not model_load.stalled(wanted):
         return None
-    live = loaded_whisper_pipeline()
+    live = model_idle.taken(WHISPER_MODEL, loaded_whisper_pipeline)
     return None if live is None else (live, _choice(WHISPER_MODEL, NOTE_LOAD_FAILED))
 
 
@@ -292,6 +328,9 @@ def _forget_if_changed(model_id: str) -> None:
         remembered.pop(model_id, None)
 
 
+model_idle.owned_by(_all_loaded, _release, _take_back)
+
+
 def _refusal(model: LanguageSpeechModel, recording: bool) -> str | None:
     """Why a language's own model is not asked for at all; None when it may be."""
     model_id = model.model_id
@@ -344,7 +383,9 @@ async def wait_for_live_model(language: str) -> None:
     """Before live speech in *language*: start its own model loading and wait for a limited time from
     the start of the load, holding no thread."""
     own = language_speech_model(language)
-    if own is None or for_recording() or own.model_id in _loaded:
+    if own is None or for_recording():
+        return
+    if model_idle.taken(own.model_id, lambda: _loaded.get(own.model_id)) is not None:  # a use (#20097)
         return
     load = asyncio.wrap_future(_background_load(own, restart=True))
     load.add_done_callback(lambda ended: ended.cancelled() or ended.exception())
@@ -367,7 +408,8 @@ def _language_pipeline(model: LanguageSpeechModel, recording: bool) -> tuple[Any
     """
     if why := _refusal(model, recording):
         return None, why
-    if recording or model.model_id in _loaded or model.model_id in _integrity_errors:
+    loaded = model_idle.taken(model.model_id, lambda: _loaded.get(model.model_id))  # not released before its use
+    if recording or loaded is not None or model.model_id in _integrity_errors:
         return _load_language_model(model)
     load = _background_load(model, restart=False)
     return load.result() if load.done() else (None, NOTE_LOADING)

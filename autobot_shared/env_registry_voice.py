@@ -324,3 +324,17 @@ register_env_var(
         range=(10, 3600),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STT_MODEL_IDLE_SECONDS",
+        type=int,
+        default=1800,
+        description=(
+            "Seconds without use after which a loaded local speech recognition model is released from memory; the "
+            "next use loads it again. 0 never releases one (#20097)."
+        ),
+        component="voice",
+        range=(0, 86400),
+    )
+)

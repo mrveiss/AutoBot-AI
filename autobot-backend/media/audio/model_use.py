@@ -6,7 +6,7 @@
 
 A shared file lock while the work runs, and a mark in Redis that outlasts it for a while and expires by
 itself, so a process that dies leaves nothing behind. Removal is refused while either is there. The default
-model stays in memory once loaded and is not looked at again, so its shared lock is kept as long as that.
+model keeps its shared lock as long as it is in memory: until it is released as unused (#20097).
 """
 
 from __future__ import annotations
@@ -41,6 +41,11 @@ def register_pipeline(pipe: Any, model_id: str) -> None:
 
 def forget_pipeline(pipe: Any) -> None:
     _model_of_pipe.pop(id(pipe), None)
+
+
+def model_of(pipe: Any) -> str | None:
+    """The model a registered pipeline runs; None for any other object."""
+    return _model_of_pipe.get(id(pipe))
 
 
 def stays_loaded(model_id: str) -> None:
@@ -143,4 +148,4 @@ def holding(model_id: str | None, *, from_files: bool = False) -> Iterator[None]
 
 
 def transcribing(pipe: Any) -> contextlib.AbstractContextManager[None]:
-    return holding(_model_of_pipe.get(id(pipe)))
+    return holding(model_of(pipe))

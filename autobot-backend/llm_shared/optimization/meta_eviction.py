@@ -26,6 +26,7 @@ import gc
 from dataclasses import dataclass
 from typing import Any, Set
 
+from autobot_shared.free_heap import return_free_heap
 from autobot_shared.logging_manager import get_logger
 
 from .accelerate_loader import lazy_accelerate
@@ -74,13 +75,7 @@ def clean_memory() -> None:
     logger.debug("gc.collect() reclaimed %d objects", collected)
 
     # Issue #3165: return freed heap memory to the OS (Linux only).
-    try:
-        import ctypes
-
-        ctypes.CDLL("libc.so.6").malloc_trim(0)
-        logger.debug("malloc_trim(0) completed")
-    except Exception:  # noqa: BLE001
-        pass
+    return_free_heap()
 
 
 def get_gpu_memory_allocated() -> int:
