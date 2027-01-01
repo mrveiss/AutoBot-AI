@@ -87,7 +87,9 @@ switched on or resumed.
   2 seconds, doubled each time, at most 10 minutes. An explicit trigger does not wait.
 - A run that a stopped process left `queued` is interrupted after
   `AUTOBOT_LLC_QUEUED_RUN_GRACE_SECONDS` (`llc/scheduler/session_checkpointer.py`). Its
-  request is still pending, so it gets a new run.
+  request is still pending, so it gets a new run. One that is unchanged for longer than
+  `LLC_RUN_STALL_TIMEOUT_SECONDS` is not recovered and does not put its agent on the schedule:
+  the stalled-run sweep (`llc/scheduler/stalled_run_sweep.py`) closes it with its reason.
 - A budget pause deletes the requests that are pending at that moment
   (`services/budget_policy.py::pause_agent`). Requests made during the pause stay.
 
