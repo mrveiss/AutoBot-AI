@@ -395,3 +395,53 @@ def test_an_empty_require_list_is_safe_under_set_u(tmp_path: Path) -> None:
         env={**isolated_git_env(), "PATH": _no_python_path(tmp_path), "VIRTUAL_ENV": ""},
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_a_missing_interpreter_names_every_place_searched_and_the_fix(tmp_path: Path) -> None:
+    """#18029 AC2: the message says where it looked and what to do."""
+    root = _root_with_floor(tmp_path, "99.0")
+    active = tmp_path / "active"
+    done = _resolve(root, path=_no_python_path(tmp_path), virtual_env=str(active))
+    assert done.returncode == 1 and done.stdout == ""
+    searched = next(line for line in done.stderr.splitlines() if "Searched:" in line)
+    for place in (
+        f"{active}/bin/python",
+        f"{root}/venv/bin/python",
+        f"{root}/.venv/bin/python",
+        "python99.0",
+        "python3",
+    ):
+        assert place in searched, place
+    assert "Fix: put python99.0 on PATH" in done.stderr
+    unset = _resolve(root, path=_no_python_path(tmp_path)).stderr
+    assert "$VIRTUAL_ENV is not set" in unset
+
+
+def _pre_push_resolution() -> str:
+    """The pre-push hook's own interpreter block, so the shipped lines are the ones run."""
+    source = (_ROOT / "tools/git-hooks/pre-push").read_text(encoding="utf-8")
+    block = re.search(r'(?ms)^if PYTEST_PYTHON="\$\(resolve_repo_python .*?^fi$', source)
+    assert block, "the hook no longer resolves PYTEST_PYTHON in this shape; move this test with it"
+    return block.group(0)
+
+
+@pytest.mark.parametrize("has_pytest", [True, False], ids=["with-pytest", "floor-only"])
+def test_the_pre_push_hook_prints_its_interpreter_exactly_once(tmp_path: Path, has_pytest: bool) -> None:
+    """#18029 AC3: both the preferred and the floor-only choice name the interpreter and its version."""
+    root = _root_with_floor(tmp_path, "3.0")
+    refuse = "" if has_pytest else 'case "$2" in "import pytest") exit 1 ;; esac\n'
+    venv_python = _wrapper(root / "venv" / "bin" / "python", f'{refuse}exec "{sys.executable}" "$@"\n')
+    for name in ("python3", "python"):  # a system one with pytest must not outrank the venv in the floor-only case
+        _wrapper(tmp_path / "refusing" / name, "exit 1\n")
+    path = f"{tmp_path / 'refusing'}:{_no_python_path(tmp_path)}"
+    script = f'set -uo pipefail; . "{_ROOT / _RESOLVER}"; _PY_ROOT="$1"\n{_pre_push_resolution()}\n'
+    done = subprocess.run(  # nosec B603 B607
+        ["bash", "-c", script + 'printf %s "$PYTEST_PYTHON"', "x", str(root)],
+        capture_output=True,
+        text=True,
+        env={**isolated_git_env(), "PATH": path, "VIRTUAL_ENV": ""},
+    )
+    lines = [line for line in done.stderr.splitlines() if "[hook-python]" in line]
+    assert done.returncode == 0 and done.stdout == str(venv_python), done.stderr
+    assert len(lines) == 1 and re.search(r"\(Python \d+\.\d+\.\d+\)", lines[0]), done.stderr
+    assert str(venv_python) in lines[0]

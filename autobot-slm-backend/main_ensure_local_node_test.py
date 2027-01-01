@@ -9,6 +9,7 @@ a stale IP when SLM_EXTERNAL_URL has been corrected, without importing the
 full FastAPI application stack.
 """
 
+import ast
 import contextlib
 import os
 import sys
@@ -98,7 +99,6 @@ async def _ctx(session: AsyncMock):
 # ---------------------------------------------------------------------------
 _MAIN_STUBS = {
     "fastapi": MagicMock(),
-    "fastapi.middleware.cors": MagicMock(),
     # main.py imports grown since this list was written (#11798):
     "fastapi.responses": MagicMock(),
     "api": MagicMock(),
@@ -109,7 +109,6 @@ _MAIN_STUBS = {
     "api.code_sync": MagicMock(),
     "api.performance": MagicMock(),
     "api.personality_proxy": MagicMock(),
-    "api.roles": MagicMock(),
     "api.voice_proxy": MagicMock(),
     "autobot_shared.integrity_manifest": MagicMock(),
     "config": MagicMock(),
@@ -124,6 +123,63 @@ _MAIN_STUBS = {
     "services.schedule_executor": MagicMock(),
     "services.security_posture_auditor": MagicMock(),
 }
+
+
+def _imports_at_load(node: ast.AST) -> set[str]:
+    """Modules imported when *node*'s file is executed: every import that is not inside a function."""
+    found: set[str] = set()
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Import):
+            found.update(alias.name for alias in child.names)
+        elif isinstance(child, ast.ImportFrom) and child.module and not child.level:
+            found.add(child.module)
+        elif not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found |= _imports_at_load(child)
+    return found
+
+
+def _unstubbed(imports: set[str], stubs: dict) -> list[str]:
+    """Imports below a stubbed package that have no stub of their own.
+
+    A ``MagicMock`` has no ``__path__``, so Python cannot import anything below it: these are the imports that
+    cannot load without a stub. Every other import resolves as usual and needs none.
+    """
+    return sorted(
+        name
+        for name in imports
+        if name not in stubs
+        and any(isinstance(stubs.get(name.rsplit(".", depth)[0]), MagicMock) for depth in range(1, name.count(".") + 1))
+    )
+
+
+#: Stubs main.py does not import itself, each with the real module that imports it while main.py loads.
+_INDIRECT_STUBS = {"api.code_sync": "services.local_admin_socket"}
+
+
+def _main_load_imports(relative: str) -> set[str]:
+    return _imports_at_load(ast.parse((_SLM_ROOT / relative).read_text(encoding="utf-8")))
+
+
+def test_the_stub_list_covers_the_imports_of_main():
+    """#19013: a new import in main.py under a stubbed package is named here, not as ``'api' is not a package``."""
+    imports = _main_load_imports("main.py")
+    assert "api.code_source" in imports, "the reader no longer sees main.py's imports"
+    missing = _unstubbed(imports, _MAIN_STUBS)
+    assert not missing, f"main.py imports {missing}: add each to _MAIN_STUBS in {Path(__file__).name}"
+
+
+def test_the_stub_list_holds_nothing_main_does_not_need():
+    """#19013: every stub is an import of main.py, or a named import of a real module that main.py loads."""
+    imports = _main_load_imports("main.py")
+    assert set(_MAIN_STUBS) - imports == set(_INDIRECT_STUBS), "a stale stub, or a name missing from _INDIRECT_STUBS"
+    for stub, importer in _INDIRECT_STUBS.items():
+        assert importer in imports, f"main.py no longer imports {importer}"
+        assert stub in _main_load_imports(f"{importer.replace('.', '/')}.py"), f"{importer} no longer imports {stub}"
+
+
+def test_only_an_import_under_a_stubbed_package_needs_a_stub():
+    source = "import api.new_one\nfrom services.fresh import x\ndef f():\n    import api.lazy\n"
+    assert _unstubbed(_imports_at_load(ast.parse(source)), {"api": MagicMock()}) == ["api.new_one"]
 
 
 @pytest.fixture(autouse=True)
@@ -235,6 +291,31 @@ class TestEnsureLocalNode:
         args = heal.await_args.args
         assert args[0] is session and args[1] is existing and args[2] == _NODE_ID
         assert "slm-database" in args[3], "the SLM's own roles are what gets declared"
+
+    @pytest.mark.asyncio
+    async def test_existing_node_missing_a_role_gets_it_declared_and_keeps_the_others(self):
+        """#19201: self-registration with the real heal declares ``slm-database`` and removes no role."""
+        seeder = load_module_stubbed(
+            "isolated_node_seeder",
+            _SLM_ROOT / "services" / "node_seeder.py",
+            {"models.database": MagicMock(), "sqlalchemy.ext.asyncio": MagicMock()},
+        )
+        current_ip = "192.168.1.50"
+        existing = _make_mock_node(ip=current_ip)
+        existing.roles, existing.detected_roles = ["slm-backend", "custom"], []
+        session = _make_session(existing_node=existing)
+        mock_db = MagicMock()
+        mock_db.session = MagicMock(return_value=_ctx(session))
+
+        with (
+            _patched_seams(self._mod, mock_db),
+            patch.object(self._mod, "heal_existing_slm_node_roles", seeder.heal_existing_slm_node_roles),
+            patch.object(seeder, "sync_slm_node_roles", AsyncMock()),
+            patch.dict(os.environ, {"SLM_EXTERNAL_URL": f"https://{current_ip}"}),
+        ):
+            await self._fn()
+
+        assert existing.roles == ["slm-backend", "custom", "slm-frontend", "slm-database", "slm-monitoring"]
 
     # ------------------------------------------------------------------
     # Node present, IP stale — updates IP field only

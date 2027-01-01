@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 
 from repo_tests._paths import repo_root
 
@@ -150,3 +151,43 @@ def test_the_hook_no_longer_runs_one_pytest_over_every_changed_test() -> None:
         "the hook runs one pytest invocation over every changed test again, which "
         f"pytest.ini forbids for the two backends (#13084, #16069): {offenders}"
     )
+
+
+#: Two of the cheapest tests that import ``api``; each names a module only its own backend has.
+_BACKEND_API_TEST = "autobot-backend/api/pricing_health_test.py"
+_SLM_API_TEST = "autobot-slm-backend/api/setup_wizard_sanitize_test.py"
+
+
+def _collect_only_session(paths: list[str]) -> subprocess.CompletedProcess[str]:
+    """One real pytest session over *paths*, collecting only, on this interpreter as the hook uses one."""
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *paths],
+        cwd=repo_root(),
+        capture_output=True,
+        text=True,
+        timeout=240,
+        check=False,
+    )
+
+
+def test_each_group_the_hook_makes_collects_its_api_cleanly() -> None:
+    """#18475: a backend test and an SLM test that both import ``api``, split by the hook's own filters."""
+    groups = _split([_BACKEND_API_TEST, _SLM_API_TEST])
+    assert groups == {"other_py_tests": [_BACKEND_API_TEST], "slm_py_tests": [_SLM_API_TEST]}
+
+    for paths in groups.values():
+        done = _collect_only_session(paths)
+        assert done.returncode == 0, f"{paths} did not collect:\n{done.stdout}\n{done.stderr}"
+
+
+def test_the_same_two_in_one_session_still_collide() -> None:
+    """The contrast: the SLM conftest refuses to share a session that already holds a backend package.
+
+    It stops at start-up, before anything is collected, and pytest reports that on stderr. Which name it
+    claims first is not fixed here. The single-group sessions above never load both conftests.
+    """
+    done = _collect_only_session([_BACKEND_API_TEST, _SLM_API_TEST])
+    output = done.stdout + done.stderr
+    assert done.returncode != 0, f"one session now collects both backends:\n{output}"
+    assert "autobot-slm-backend/conftest.py needs to install" in output, output
+    assert "but a foreign module already holds it" in output, output

@@ -500,11 +500,11 @@ _PY_ROOT="$REPO_ROOT"
 # run on the floor interpreter alone, and every stage that runs pytest re-checks `import pytest`
 # and stops the push through could_not_run (AUTOBOT_PREPUSH_ALLOW_UNRUNNABLE=1 accepts it).
 # Requiring it up front would block pushes that select no tests. The floor is never relaxed.
-if ! PYTEST_PYTHON="$(resolve_repo_python --root "$_PY_ROOT" --require pytest 2>/dev/null)"; then
-    if ! PYTEST_PYTHON="$(resolve_repo_python --root "$_PY_ROOT")"; then
-        echo "[pre-push FAIL] Push BLOCKED: no interpreter that meets .python-version (see above)." >&2
-        exit 1
-    fi
+if PYTEST_PYTHON="$(resolve_repo_python --root "$_PY_ROOT" --require pytest 2>/dev/null)"; then
+    _hook_python_announce "$PYTEST_PYTHON"  # #18029: the quiet try dropped the resolver's own line
+elif ! PYTEST_PYTHON="$(resolve_repo_python --root "$_PY_ROOT")"; then
+    echo "[pre-push FAIL] Push BLOCKED: no interpreter that meets .python-version (see above)." >&2
+    exit 1
 fi
 
 # #17451: the pytest budget follows the SELECTED work, not the changeset. A hub file
