@@ -10,7 +10,7 @@
 #   source "<repo>/scripts/lib/hook-node.sh"
 #
 # Provides:
-# - resolve_openapi_typescript ROOT FRONTEND_DIR PYTHON
+# - resolve_openapi_typescript ROOT FRONTEND_DIR PYTHON [--no-install]
 #     prints the absolute path of openapi-typescript. The one in ROOT/FRONTEND_DIR/node_modules is used when its
 #     version is the lockfile's. Otherwise `npm ci --ignore-scripts` runs from copies of the frontend's manifest,
 #     lockfile and linked packages' manifests in <cache>/autobot/hook-node/<hash of those files>, built
@@ -19,6 +19,7 @@
 #     not serialised (the build stays atomic, but a broken entry may be moved while another replaces it).
 #     That first run installs the frontend's whole dependency tree, so it needs network access to the npm
 #     registry and takes as long as a fresh `npm ci`. The checkout's own node_modules is never written.
+#     With --no-install (CI, #22926) only the checkout's own, matching tool is accepted; nothing is installed.
 
 # shellcheck source=hook-python.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hook-python.sh"
@@ -107,10 +108,14 @@ _hook_node_publish() (
 )
 
 resolve_openapi_typescript() {
-    local root="$1" dir="$2" py="$3" tool="node_modules/.bin/openapi-typescript" list inputs=() key cache
+    local root="$1" dir="$2" py="$3" no_install="${4:-}" tool="node_modules/.bin/openapi-typescript" list inputs=() key cache
     if [ -x "$root/$dir/$tool" ] && _hook_node_version_matches "$root/$dir" "$py"; then
         printf '%s' "$root/$dir/$tool"
         return 0
+    fi
+    if [ "$no_install" = --no-install ]; then
+        echo "hook-node: $dir/$tool is missing or not the lockfile's version; --no-install installs nothing" >&2
+        return 1
     fi
     list="$(cd "$root" && _hook_node_inputs "$dir" "$py")" || return 1
     mapfile -t inputs <<< "$list"

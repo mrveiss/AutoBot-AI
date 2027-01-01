@@ -44,8 +44,8 @@
     "lint:fix:eslint": "eslint . --fix",
     "lint:fix": "run-s lint:fix:oxlint lint:fix:eslint",
     "format": "prettier --write src/",
-    "gen:types:openapi": "python3 ../scripts/audit_api_wiring.py --dump-openapi openapi.json --no-websocket-paths",
-    "gen:types": "npm run gen:types:openapi && openapi-typescript openapi.json -o src/types/generated/api.ts --additional-properties",
+    "gen:types:openapi": "bash ../scripts/regen-generated-api-types.sh --schema-only main",
+    "gen:types": "bash ../scripts/regen-generated-api-types.sh main",
     "verify:types": "git diff --exit-code src/types/generated/api.ts",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build"

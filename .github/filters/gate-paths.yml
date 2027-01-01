@@ -181,6 +181,10 @@ types:
   - 'autobot-frontend/package-lock.json'
   - 'scripts/audit_api_wiring.py'
   - 'scripts/audit_api_wiring_args.py'
+  - 'scripts/regen-generated-api-types.sh'  # #22926: the recipe, its libs and its pins
+  - 'scripts/lib/hook-python.sh'
+  - 'scripts/lib/hook-node.sh'
+  - 'constraints/shared.txt'
   - '**/requirements*.txt'
   # retired #18208: '.github/workflows/verify-generated-types.yml'
 
@@ -193,6 +197,10 @@ slm_types:
   - 'autobot-slm-frontend/package-lock.json'
   - 'scripts/audit_api_wiring.py'
   - 'scripts/audit_api_wiring_args.py'
+  - 'scripts/regen-generated-api-types.sh'  # #22926: the recipe, its libs and its pins
+  - 'scripts/lib/hook-python.sh'
+  - 'scripts/lib/hook-node.sh'
+  - 'constraints/shared.txt'
   - '**/requirements*.txt'
   # retired #18208: '.github/workflows/verify-generated-types.yml'
 

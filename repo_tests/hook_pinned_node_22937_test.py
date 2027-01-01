@@ -94,6 +94,15 @@ def test_the_checkouts_tool_at_another_version_is_not_used(env: dict[str, str]) 
     assert len(_installs(env)) == 1
 
 
+def test_no_install_refuses_another_version_and_installs_nothing(env: dict[str, str]) -> None:
+    """CI passes --no-install (#22926): only the job's own node_modules is accepted."""
+    _checkout_tool(env, "6.0.0")
+    cmd = f'. "{_RESOLVER}"; resolve_openapi_typescript "$ROOT" front "$PY" --no-install'
+    done = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env=env, check=False)  # nosec B603 B607
+    assert done.returncode == 1 and done.stdout == "" and "--no-install" in done.stderr, done.stderr
+    assert not _installs(env)
+
+
 def test_a_missing_tool_is_installed_once_outside_the_checkout(env: dict[str, str]) -> None:
     first = _resolve(env)
     assert first.returncode == 0, first.stderr

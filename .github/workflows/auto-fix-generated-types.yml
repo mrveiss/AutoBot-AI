@@ -11,10 +11,9 @@
 # `verify-generated-types-slm`, the SLM sibling of the required gate above)
 # but had no auto-fix, so an SLM schema change simply reddened and the author
 # had to regenerate by hand — which needs a locally-running SLM app, something
-# contributors and agents cannot do in this repo. The steps below reuse the
-# EXACT recipe `verify-generated-types-slm` runs (scripts/audit_api_wiring.py
-# --dump-slm-openapi against autobot-slm-backend/main.py's `app`), so the two
-# cannot drift apart. They stay in this one job, not a second parallel one:
+# contributors and agents cannot do in this repo. The steps run the same
+# script as `verify-generated-types-slm` (scripts/regen-generated-api-types.sh,
+# #22926), so the two cannot drift apart. They stay in this one job, not a second parallel one:
 # one push, one commit, one `approve-parked-runs` follow-up, matching the
 # backend shape exactly instead of forking a second push/approve pair.
 

@@ -4,15 +4,15 @@
 # Author: mrveiss
 """A staged router or schema change regenerates api.ts before push (#21728).
 
-``scripts/regen-generated-api-types.sh`` runs the generated-types gate's own recipe offline, and two
-pre-commit hooks run it when a file that shapes the main or SLM schema is staged. These tests pin the
-three things that can drift apart: the hooks exist and call the script, the script runs the same dump
-and openapi-typescript commands as the gate, and the hooks' file filters reach real router files while
-leaving tests out.
+``scripts/regen-generated-api-types.sh`` is the one recipe (#22926), and two pre-commit hooks run it
+when a file that shapes the main or SLM schema is staged. These tests pin the three things that can drift
+apart: the hooks exist and call the script; the gate, its autofix and both ``gen:types`` npm scripts call it
+and carry no copy of the recipe; and the hooks' file filters reach real router files while leaving tests out.
 """
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -24,13 +24,15 @@ _SCRIPT = "scripts/regen-generated-api-types.sh"
 _GATE = ".github/workflows/_gate-generated-types.yml"
 _AUTOFIX = ".github/actions/generated-types-autofix/action.yml"
 _HOOKS = {"regen-generated-api-types-main": "main", "regen-generated-api-types-slm": "slm"}
-# Each recipe fragment must appear in both the gate and the script, or the hook and CI disagree.
+# The recipe's own commands: present in the script, absent from every caller.
 _RECIPE = (
     "scripts/audit_api_wiring.py --dump-openapi",
     "--dump-slm-openapi autobot-slm-frontend/openapi.json --no-websocket-paths",
     "openapi-typescript",
     "-o src/types/generated/api.ts --additional-properties",
 )
+_RUNS = re.compile(r"(?m)^\s*(?:run: )?(?:VIRTUAL_ENV=\S+ )?scripts/regen-generated-api-types\.sh (.+)$")
+_FRONTENDS = {"autobot-frontend": "main", "autobot-slm-frontend": "slm"}
 
 
 def _hooks() -> dict[str, dict]:
@@ -49,20 +51,50 @@ def test_both_hooks_run_the_script_for_their_target() -> None:
 
 
 @pytest.mark.parametrize("fragment", _RECIPE)
-def test_the_script_runs_the_gates_recipe(fragment: str) -> None:
-    gate = (_ROOT / _GATE).read_text(encoding="utf-8")
-    script = (_ROOT / _SCRIPT).read_text(encoding="utf-8")
-    assert fragment in gate, f"the gate no longer runs {fragment!r}; update {_SCRIPT} to match it"
-    assert fragment in script, f"{_SCRIPT} does not run the gate's {fragment!r}"
+def test_the_script_holds_the_recipe(fragment: str) -> None:
+    assert fragment in (_ROOT / _SCRIPT).read_text(encoding="utf-8"), f"{_SCRIPT} does not run {fragment!r}"
 
 
-@pytest.mark.parametrize("path", [_SCRIPT, _GATE, _AUTOFIX])
-def test_only_the_dumper_drops_the_websocket_paths(path: str) -> None:
+def _run_blocks(path: str) -> str:
+    doc = yaml.safe_load((_ROOT / path).read_text(encoding="utf-8"))
+    jobs = doc.get("jobs") or {"action": doc.get("runs")}
+    return "\n".join(step.get("run", "") for job in jobs.values() for step in job["steps"])
+
+
+@pytest.mark.parametrize(
+    ("path", "calls"),
+    [
+        (_GATE, ["--no-install --schema-out openapi.json main", "--no-install slm"]),
+        (_AUTOFIX, ["--no-install main", "--no-install slm"]),
+    ],
+)
+def test_ci_calls_the_script_and_carries_no_copy(path: str, calls: list[str]) -> None:
+    runs = _run_blocks(path)
+    assert _RUNS.findall(runs) == calls, path
+    for copy in ("audit_api_wiring.py", "npx ", "dump_openapi.py", "-o src/types/generated/api.ts"):
+        assert copy not in runs, f"{path} runs its own copy of the recipe: {copy!r}"
+
+
+@pytest.mark.parametrize(("frontend", "target"), sorted(_FRONTENDS.items()))
+def test_both_gen_types_npm_scripts_call_the_script(frontend: str, target: str) -> None:
+    scripts = json.loads((_ROOT / frontend / "package.json").read_text(encoding="utf-8"))["scripts"]
+    assert scripts["gen:types"] == f"bash ../{_SCRIPT} {target}"
+    assert scripts["gen:types:openapi"] == f"bash ../{_SCRIPT} --schema-only {target}"
+
+
+def test_only_the_dumper_drops_the_websocket_paths() -> None:
     """#21050: each place used to strip the key itself; every dump now asks the dumper to leave it out."""
-    text = (_ROOT / path).read_text(encoding="utf-8")
-    assert "pop(" not in text, f"{path} edits the schema after the dump; use --no-websocket-paths"
+    text = (_ROOT / _SCRIPT).read_text(encoding="utf-8")
+    assert "pop(" not in text, f"{_SCRIPT} edits the schema after the dump; use --no-websocket-paths"
     dumps = len(re.findall(r"--dump-(?:slm-)?openapi \S+", text))
-    assert dumps == len(re.findall(r"--dump-(?:slm-)?openapi \S+ --no-websocket-paths", text)) == 2, path
+    assert dumps == len(re.findall(r"--dump-(?:slm-)?openapi \S+ --no-websocket-paths", text)) == 2
+
+
+@pytest.mark.parametrize("filter_key", ["types", "slm_types"])
+def test_a_change_of_the_recipe_runs_the_gate(filter_key: str) -> None:
+    filters = yaml.safe_load((_ROOT / ".github/filters/gate-paths.yml").read_text(encoding="utf-8"))
+    recipe = {_SCRIPT, "scripts/lib/hook-python.sh", "scripts/lib/hook-node.sh", "constraints/shared.txt"}
+    assert recipe <= set(filters[filter_key]), f"{filter_key} lacks {recipe - set(filters[filter_key])}"
 
 
 @pytest.mark.parametrize(

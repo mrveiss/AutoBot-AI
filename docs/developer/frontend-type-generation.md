@@ -52,21 +52,37 @@ application code (repositories, components, composables)
 
 ## How to run locally
 
-**No running server is needed (#12363).** The schema is dumped offline from the backend's own app factory,
-exactly as the `verify-generated-types` CI job does, then fed to `openapi-typescript`:
+**No running server is needed (#12363).** One script is the recipe (#22926). It dumps the schema offline from
+the app and feeds it to `openapi-typescript`; `npm run gen:types`, the pre-commit hooks, the
+`verify-generated-types` CI job and its autofix all call it:
 
 ```bash
-cd autobot-frontend
-npm run gen:types           # runs gen:types:openapi first (a fresh schema, never a stale or missing openapi.json), then:
-                            #   python3 ../scripts/audit_api_wiring.py --dump-openapi openapi.json --no-websocket-paths
-                            #   openapi-typescript openapi.json -o src/types/generated/api.ts --additional-properties
+scripts/regen-generated-api-types.sh        # both apps
+scripts/regen-generated-api-types.sh main   # or: cd autobot-frontend && npm run gen:types
+scripts/regen-generated-api-types.sh slm    # or: cd autobot-slm-frontend && npm run gen:types
 ```
 
-`--no-websocket-paths` omits the audit-only `x-websocket-paths` key, so `openapi.json` is exactly the schema a
-live server serves. `scripts/audit_api_wiring.py` is the one dumper (the SLM app has its own,
-`autobot-slm-backend/scripts/dump_openapi.py`); there is no second one, and CI no longer carries an inline
-python step. The backend must import in the environment you run it in (the repo's Python test environment
-does). `openapi.json` is git-ignored for both apps (the SLM one since #22745): regenerate, never commit it.
+`npm run gen:types:openapi` (the script's `--schema-only`) stops after writing `openapi.json`. That file is
+git-ignored for both apps: regenerate, never commit it. `scripts/audit_api_wiring.py` is the dumper, and
+`--no-websocket-paths` omits the audit-only `x-websocket-paths` key, so the dump is the schema a live server
+serves.
+
+### The pin check
+
+`fastapi`, `pydantic`, `pydantic-core` and `starlette` change the generated text, so the script only dumps with
+an interpreter carrying their exact `constraints/shared.txt` pins. It takes the first of these that meets the
+Python version floor: an active venv, the repository's `venv/` or `.venv/`, then `python3.x` on PATH. If that one
+has the pins it is used as it is; otherwise the script builds a pinned venv once, in
+`~/.cache/autobot/hook-venvs/`, and reuses it. `openapi-typescript` comes from the
+frontend's `node_modules` when it is the lockfile's version, else from a cached `npm ci`. Both first runs need
+network access. CI passes `--no-install`: the job prepares both, and a mismatch fails instead.
+
+### The pre-commit hook
+
+`regen-generated-api-types-main` and `-slm` run the script when a staged backend file defines a router, a route
+or a pydantic model. If the regenerated `api.ts` differs, the commit fails: stage the file and commit again.
+CI's pre-commit sweep skips both hooks, because `verify-generated-types` is the gate. A commit whose only
+schema change is deleting a router is caught by the gate, not by the hook.
 
 This overwrites `src/types/generated/api.ts` in place. Commit the result
 together with the backend change that motivated regeneration.
@@ -77,14 +93,11 @@ shows up as a compile error at its callers (see `FRONTEND_API_CLIENTS.md`).
 
 ## CI enforcement
 
-The `verify:types` script performs `git diff --exit-code` against
-`src/types/generated/api.ts`. If the committed file drifts from what the
-backend would produce, CI fails.
+`verify-generated-types` (`.github/workflows/_gate-generated-types.yml`) regenerates both `api.ts` files with
+the script and fails on any `git diff`. The contract is:
 
-See `.github/workflows/frontend-test.yml` for the wired step. The contract is:
-
-> **If CI says "generated types are out of date", run `npm run gen:types`, commit
-> the diff, and push.**
+> **If CI says the generated types are stale, run `scripts/regen-generated-api-types.sh`, commit the diff, and
+> push.**
 
 This guarantees the repo always reflects the backend's real schema at HEAD.
 
@@ -95,7 +108,7 @@ merge or rebase conflicts on one, git keeps your copy with **no conflict markers
 so it cannot be committed by accident. Resolve it by regenerating, not editing:
 
 ```bash
-cd autobot-frontend   # or autobot-slm-frontend (run `npm run gen:types:openapi` first there)
+cd autobot-frontend   # or autobot-slm-frontend
 npm run gen:types
 git add src/types/generated/api.ts
 ```

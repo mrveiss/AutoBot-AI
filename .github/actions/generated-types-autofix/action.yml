@@ -26,17 +26,6 @@ runs:
       with:
         system-packages: 'false'
 
-    - name: Dump authoritative OpenAPI schema
-      shell: bash
-      run: |
-        set -o pipefail
-        export PYTHONPATH="$PWD:$PWD/autobot-backend:${PYTHONPATH:-}"
-        mkdir -p data logs static config
-        if ! python scripts/audit_api_wiring.py --dump-openapi openapi.json --no-websocket-paths; then
-          echo "::error::Backend app.openapi() build failed — cannot regenerate types (see startup-import-smoke)."
-          exit 1
-        fi
-
     - name: Set up Node.js
       uses: actions/setup-node@v7
       with:
@@ -56,10 +45,10 @@ runs:
         CYPRESS_INSTALL_BINARY: '0'
       run: npm ci
 
+    # #22926: the one recipe, on the suite venv ($VIRTUAL_ENV) and the node_modules installed above.
     - name: Regenerate api.ts from authoritative schema
       shell: bash
-      working-directory: autobot-frontend
-      run: npx --no-install openapi-typescript ../openapi.json -o src/types/generated/api.ts --additional-properties
+      run: scripts/regen-generated-api-types.sh --no-install main
 
     - name: Regenerate workflow.ts from its Python sources (#16568)
       shell: bash
@@ -87,19 +76,6 @@ runs:
         .venv-slm/bin/python -m pip install --upgrade pip setuptools wheel
         .venv-slm/bin/python -m pip install -r autobot-slm-backend/requirements.txt --prefer-binary
 
-    - name: Dump authoritative SLM OpenAPI schema
-      shell: bash
-      run: |
-        set -o pipefail
-        mkdir -p data logs static config autobot-slm-backend/data
-        export PYTHONPATH="$PWD:$PWD/autobot-slm-backend:${PYTHONPATH:-}"
-        # The dumper writes the file `npm run gen:types:openapi` produces locally, so the two cannot disagree.
-        if ! .venv-slm/bin/python scripts/audit_api_wiring.py \
-          --dump-slm-openapi autobot-slm-frontend/openapi.json --no-websocket-paths; then
-          echo "::error::SLM backend app.openapi() build failed — cannot regenerate types (see startup-import-smoke)."
-          exit 1
-        fi
-
     - name: Install SLM frontend dependencies
       shell: bash
       working-directory: autobot-slm-frontend
@@ -107,13 +83,11 @@ runs:
 
     - name: Regenerate SLM api.ts from authoritative schema
       shell: bash
-      working-directory: autobot-slm-frontend
-      run: npx --no-install openapi-typescript openapi.json -o src/types/generated/api.ts --additional-properties
+      run: VIRTUAL_ENV="$PWD/.venv-slm" scripts/regen-generated-api-types.sh --no-install slm
 
     - name: Report drift with the command that fixes it (#15362)
       shell: bash
       run: |
-        rm -f openapi.json
         rm -rf .venv-slm
         GENERATED="autobot-frontend/src/types/generated/api.ts
           autobot-frontend/src/types/_generated/workflow.ts
