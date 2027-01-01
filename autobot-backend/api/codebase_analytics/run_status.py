@@ -27,8 +27,8 @@ stored and are served marked partial (:func:`run_response_fields`).  Nothing
 here deletes or rewrites findings.
 
 ``abandoned`` is never stored.  A record still ``running`` long after the hard
-timeout is *presented* as ``abandoned`` when read (:func:`describe_run_state`);
-a read does not write.
+timeout, whose task record has stopped being saved, is *presented* as ``abandoned``
+when read (:func:`describe_run_state`); a read does not write.
 
 Terminal precedence (:func:`record_run_finished`).  A report names a run id and
 meets a record whose newest run is the same id, or another one:
@@ -81,7 +81,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import parse_utc_iso
 
-from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT
+from .indexing_executor import _SUBPROCESS_HARD_TIMEOUT, _SUBPROCESS_PROGRESS_TIMEOUT
 from .storage import get_code_collection_async
 
 logger = get_logger(__name__)
@@ -314,14 +314,30 @@ def ordered_at(meta: dict) -> str:
     return _UNORDERED.isoformat()
 
 
-def _present(meta: dict, hard_timeout: float, now: datetime) -> dict:
-    """The record as readers see it.  A run still ``running`` past its limit reads as ``abandoned``."""
+async def _worker_still_reports(run_id: str, now: datetime) -> bool:
+    """Whether the run's task record says it is running and was saved within the progress window (#18055).
+
+    A run with much to write outlasts the hard timeout, so its age alone does not say it is gone.
+    """
+    from .progress_tracker import load_task_from_redis  # noqa: PLC0415 - progress_tracker imports this module
+
+    task = await load_task_from_redis(run_id) or {}
+    try:
+        age = now - parse_utc_iso(task["updated_at"])
+    except (KeyError, ValueError, TypeError):
+        return False
+    window = timedelta(seconds=_SUBPROCESS_PROGRESS_TIMEOUT + ABANDON_GRACE_SECONDS)
+    return task.get("status") == STATUS_RUNNING and age <= window
+
+
+def _present(meta: dict, hard_timeout: float, now: datetime, alive: bool = False) -> dict:
+    """The record as readers see it.  A run still ``running`` past its limit reads as ``abandoned`` unless alive."""
     status, reason, finished = (
         meta.get("latest_status", ""),
         meta.get("latest_reason", ""),
         meta.get("latest_finished_at", ""),
     )
-    if _is_overdue(meta, hard_timeout, now):
+    if not alive and _is_overdue(meta, hard_timeout, now):
         status, reason, finished = STATUS_ABANDONED, "no completion reported within the limit", ""
     return {
         "run_id": meta.get("latest_run_id", ""),
@@ -359,7 +375,9 @@ async def describe_run_state(
     meta = await _read(collection, source_id)
     if not meta or not _belongs_to(meta, source_id):
         return None
-    return _present(meta, hard_timeout, _as_utc(now) if now else _now())
+    at = _as_utc(now) if now else _now()
+    alive = _is_overdue(meta, hard_timeout, at) and await _worker_still_reports(meta.get("latest_run_id", ""), at)
+    return _present(meta, hard_timeout, at, alive)
 
 
 def _belongs_to(meta: dict, source_id: str) -> bool:

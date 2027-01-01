@@ -82,7 +82,7 @@ register_env_var(
         name="AUTOBOT_INDEXING_HARD_TIMEOUT",
         type=int,
         default=1800,
-        description="Seconds a codebase indexing subprocess may run in total before it is killed.",
+        description="Seconds an indexing subprocess may run, besides the time its writes need, before it is killed.",
         component="analytics",
         range=(60, 86400),
     )
@@ -107,6 +107,20 @@ register_env_var(
         description="Seconds between the indexing watchdog's progress checks.",
         component="analytics",
         range=(1, 300),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_INDEXING_MIN_WRITE_RATE",
+        type=int,
+        default=5,
+        description=(
+            "Slowest vector-store write speed, in items per second, an indexing run is sized for: it bounds one "
+            "write and how far the hard timeout follows the amount of work (#18055)."
+        ),
+        component="analytics",
+        range=(1, 10000),
     )
 )
 

@@ -55,6 +55,10 @@ _SUBPROCESS_WATCHDOG_INTERVAL = _bounded_seconds(
     1,
     min(300, _SUBPROCESS_PROGRESS_TIMEOUT),
 )
+# #18055: sizes one vector-store write and the time a run's writes may add to the hard timeout (items per second).
+_SUBPROCESS_MIN_WRITE_RATE = _bounded_seconds(
+    "AUTOBOT_INDEXING_MIN_WRITE_RATE", config.misc.indexing_min_write_rate, 5, 1, 10000
+)
 
 # ---------------------------------------------------------------------------
 # Dedicated Indexing Thread Pool (#2364: Prevent thread starvation on large repos)
