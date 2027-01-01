@@ -47,7 +47,7 @@ from knowledge.schemas.vectorization import (
     VectorizeFactsResponse,
     VectorizeJobStatusResponse,
 )
-from knowledge.vector_membership import vectorized_ids
+from knowledge.vector_membership import vectorized_flags, vectorized_ids
 from knowledge.vectorization_jobs import (
     clear_failed_jobs,
     delete_job,
@@ -80,14 +80,6 @@ async def _vectorized_ids_from_vector_store(kb_instance, fact_ids: List[str]) ->
     indicator and the repair loop drifted apart in the first place.
     """
     return await vectorized_ids(kb_instance, fact_ids)
-
-
-async def _execute_pipeline_exists_check(kb_instance, vector_keys: List[str]) -> list:
-    """One Redis EXISTS per key, in one pipeline (#620)."""
-    pipeline = kb_instance.redis_client.pipeline()
-    for vector_key in vector_keys:
-        pipeline.exists(vector_key)
-    return await asyncio.to_thread(pipeline.execute)
 
 
 def _build_status_map(
@@ -155,20 +147,10 @@ async def _check_vectorization_batch_internal(
         Dict with statuses and summary statistics
     """
     start_time = time.time()
-    vector_keys = [f"llama_index/vector_{fact_id}" for fact_id in fact_ids]
 
     try:
-        # #12733: prefer the vector store's own membership over the Redis-side
-        # flag, so the indicator cannot drift from reality.
-        # #15663: named ``in_vector_store`` rather than ``vectorized_ids``, which
-        # would shadow the imported helper of that name for the rest of the scope.
-        in_vector_store = await _vectorized_ids_from_vector_store(kb_instance, fact_ids)
-        if in_vector_store is None:
-            # Vector store unreachable — fall back to the legacy Redis flags
-            # rather than claiming nothing is vectorized.
-            results = await _execute_pipeline_exists_check(kb_instance, vector_keys)
-        else:
-            results = [fact_id in in_vector_store for fact_id in fact_ids]
+        # #12733: the vector store's own membership, so the indicator cannot drift from reality.
+        results = await vectorized_flags(kb_instance, fact_ids, ask=_vectorized_ids_from_vector_store)
 
         # Build status map (Issue #620: uses helper)
         statuses, vectorized_count = _build_status_map(fact_ids, results, include_dimensions, kb_instance)

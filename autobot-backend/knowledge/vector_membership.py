@@ -25,7 +25,7 @@ re-embed the entire knowledge base.
 from __future__ import annotations
 
 import asyncio
-from typing import Iterable, Set
+from typing import Iterable, List, Set
 
 from autobot_shared.logging_manager import get_logger
 
@@ -62,3 +62,18 @@ async def vectorized_ids(kb_instance, fact_ids: Iterable[str]) -> Set[str] | Non
     except Exception as exc:  # noqa: BLE001 - status must degrade, never fail the caller
         logger.warning("Vector-store membership check unavailable: %s", exc)
         return None
+
+
+async def vectorized_flags(kb_instance, fact_ids: List[str], ask=None) -> list:
+    """Whether each of *fact_ids* is vectorized, in order; the one answer of the status route and the job's skip.
+
+    The vector store decides. Only when it cannot be reached does the Redis flag answer, rather than
+    claiming nothing is vectorized. *ask* replaces :func:`vectorized_ids` for a caller that wraps it.
+    """
+    found = await (ask or vectorized_ids)(kb_instance, fact_ids)
+    if found is not None:
+        return [fact_id in found for fact_id in fact_ids]
+    pipeline = kb_instance.redis_client.pipeline()
+    for fact_id in fact_ids:
+        pipeline.exists(f"llama_index/vector_{fact_id}")
+    return await asyncio.to_thread(pipeline.execute)

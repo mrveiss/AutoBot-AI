@@ -19,6 +19,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from constants.ttl_constants import TTL_1_HOUR
 from knowledge.search_filters import parse_fact_metadata
+from knowledge.vector_membership import vectorized_flags
 from task_execution_tracker import get_task_tracker
 
 logger = get_logger(__name__)
@@ -98,7 +99,10 @@ async def clear_failed_jobs() -> int:
 
 
 async def flush_pending_vectors(kb_instance) -> None:
-    """Put buffered vectors into the store, so a status request after a finished job sees them (#24215)."""
+    """Put buffered vectors into the store, so a status request after a finished job sees them (#24215).
+
+    The flush replaces the KB epoch once for the whole batch, so cached status answers go with it.
+    """
     buffer = getattr(kb_instance, "_write_buffer", None)
     if buffer is not None and buffer.stopped is False:
         await buffer.flush_now()
@@ -125,7 +129,7 @@ async def _get_fact_content(kb_instance, fact_id: str) -> tuple:
 
 
 async def _check_already_vectorized(kb_instance, fact_id: str) -> bool:
-    return await asyncio.to_thread(kb_instance.redis_client.exists, f"llama_index/vector_{fact_id}")
+    return bool((await vectorized_flags(kb_instance, [fact_id]))[0])  # what the status route answers, uncached
 
 
 async def _resolve_retried(job: Job) -> None:

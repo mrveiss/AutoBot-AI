@@ -22,12 +22,11 @@ from fastapi.testclient import TestClient
 import api.knowledge as kn
 from api import knowledge_categories, knowledge_search, knowledge_vectorization
 from auth_middleware import check_admin_permission, get_current_user
-from knowledge._composed import KnowledgeBase
+from knowledge import retrieval_invalidation, vector_membership
 from knowledge.ownership import KnowledgeOwnership
-from knowledge.retrieval_invalidation import invalidates_retrieval_caches
 from knowledge.search import SearchMixin
 from knowledge.vector_search_engine import VectorSearchResult
-from knowledge.write_buffer import VectorWriteBuffer
+from knowledge.write_buffer import VectorWriteBuffer, make_chromadb_flush_fn
 from testkit.fake_redis_pipeline import FakeAsyncPipeline, FakePipeline
 from testkit.progress_store import use_fake_progress_store
 
@@ -161,7 +160,8 @@ def kb(monkeypatch, tracker):
     async def held(kb_instance, fact_ids):
         return kb_instance.vectors.intersection(fact_ids)
 
-    monkeypatch.setattr(knowledge_vectorization, "vectorized_ids", held)
+    for module in (knowledge_vectorization, vector_membership):
+        monkeypatch.setattr(module, "vectorized_ids", held)
     monkeypatch.setattr(
         "knowledge.search_components.basic_vector_search.get_vector_search_engine",
         AsyncMock(return_value=_VectorEngine()),
@@ -306,25 +306,10 @@ def _cached_status(client, fact_id: str) -> bool:
     return response.json()["statuses"][fact_id]["vectorized"]
 
 
-def test_a_cached_status_does_not_outlive_the_vectorization(client, kb):
-    # wrapped as the composed KnowledgeBase wraps its own
-    kb.vectorize_existing_fact = invalidates_retrieval_caches("fact_vectorized")(kb.vectorize_existing_fact)
-    assert _cached_status(client, "t1") is False
-
-    client.post(f"{BASE}/vectorize_fact/t1")
-
-    assert _cached_status(client, "t1") is True
-
-
-def test_the_knowledge_base_drops_cached_answers_when_it_vectorizes_a_fact():
-    assert hasattr(KnowledgeBase.vectorize_existing_fact, "__wrapped__")
-
-
-def test_a_buffered_vector_is_in_the_store_when_its_job_has_completed(client, kb):
-    async def flush(batch):
-        kb.vectors.update(write.id for write in batch)
-
-    buffer = VectorWriteBuffer(flush)
+def _buffer_writes(kb) -> None:
+    """Vectorize through the real write buffer and flush function; a vector is searchable once flushed."""
+    store = SimpleNamespace(add=lambda nodes: kb.vectors.update(node.node_id for node in nodes))
+    buffer = VectorWriteBuffer(make_chromadb_flush_fn(store))
 
     async def buffered(fact_id):
         await buffer.write(fact_id, [0.1], "text")
@@ -332,8 +317,38 @@ def test_a_buffered_vector_is_in_the_store_when_its_job_has_completed(client, kb
 
     kb._write_buffer, kb.vectorize_existing_fact = buffer, buffered
 
+
+def test_a_cached_status_does_not_outlive_the_vectorization(client, kb):
+    _buffer_writes(kb)
+    assert _cached_status(client, "t1") is False
+
     client.post(f"{BASE}/vectorize_fact/t1")
 
+    assert _cached_status(client, "t1") is True
+
+
+def test_a_batch_replaces_the_epoch_once_not_once_per_fact(client, kb, monkeypatch):
+    _buffer_writes(kb)
+    bump = AsyncMock()
+    monkeypatch.setattr(retrieval_invalidation, "bump_acl_epoch_async", bump)
+
+    response = client.post(f"{BASE}/vectorize_documents", json={"document_ids": ["t1", "t2"]})
+
+    assert response.json()["succeeded"] == 2
+    assert kb.vectors == {"t1", "t2"}
+    assert bump.await_count == 1
+
+
+@pytest.mark.parametrize("in_store, flagged", [(False, True), (True, False)], ids=["flag-only", "store-only"])
+def test_the_vector_store_decides_whether_a_job_has_anything_to_do(client, kb, in_store, flagged):
+    if in_store:
+        kb.vectors.add("t1")
+    if flagged:
+        kb.redis_client.strings["llama_index/vector_t1"] = "stored"
+
+    job_id = client.post(f"{BASE}/vectorize_fact/t1").json()["job_id"]
+
+    assert (_job(client, job_id)["result"].get("status") == "skipped") is in_store
     assert _status(client, "t1") is True
 
 
