@@ -222,6 +222,23 @@ async def publish_result(source_id: str, task_id: str) -> bool:
     return False
 
 
+def _outcome_key(source_id: str) -> str:
+    return f"{source_scoped_prefix(RESULT_PREFIX, source_id)}last_outcome"
+
+
+async def note_run_outcome(source_id: str, succeeded: bool) -> None:
+    """Note how *source_id*'s last run ended, for the report (#24520). A failure to note it is logged."""
+    try:
+        await (await _redis()).set(_outcome_key(source_id), "completed" if succeeded else "failed", ex=TTL_24_HOURS)
+    except Exception as exc:
+        logger.warning("Cross-language outcome not noted: %s", type(exc).__name__)
+
+
+async def last_run_failed(source_id: str) -> bool:
+    """True when the last run that ended did not succeed. A killed worker notes nothing."""
+    return decode_redis_value(await (await _redis()).get(_outcome_key(source_id))) == "failed"
+
+
 async def latest_analysis(source_id: str) -> "Dict[str, Any] | None":
     """The ``to_dict()`` of the last successful analysis of *source_id*, or None."""
     latest = await get_latest_task_result(source_scoped_prefix(RESULT_PREFIX, source_id))

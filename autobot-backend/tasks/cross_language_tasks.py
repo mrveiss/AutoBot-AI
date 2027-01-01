@@ -31,8 +31,8 @@ _HARD_LIMIT_SECONDS = _SOFT_LIMIT_SECONDS + 60
 async def _finish_run(source_id: str, task_id: str, succeeded: bool) -> None:
     """Publish a successful run's stored result, then give the source's claim back."""
     try:
-        if succeeded:
-            await runs.publish_result(source_id, task_id)
+        published = succeeded and await runs.publish_result(source_id, task_id)
+        await runs.note_run_outcome(source_id, published)
     finally:
         await runs.release_analysis(source_id, task_id)
 

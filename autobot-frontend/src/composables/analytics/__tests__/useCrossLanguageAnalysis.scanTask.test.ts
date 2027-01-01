@@ -116,6 +116,19 @@ describe('useCrossLanguageAnalysis scan task (#22612)', () => {
     expect(api.loadingCrossLanguage.value).toBe(true)
   })
 
+  it('drops a failed scan once another source is read, and keeps it for its own', async () => {
+    const { api } = mount()
+    const run = api.runCrossLanguageAnalysis()
+    status = 'failed'
+    await vi.advanceTimersByTimeAsync(2000)
+    await run
+    await api.getCrossLanguageAnalysis()
+    expect(api.crossLanguageError.value).not.toBe('')
+    source = 's2'
+    await api.getCrossLanguageAnalysis()
+    expect(api.crossLanguageError.value).toBe('')
+  })
+
   it('follows a run that was already going when the page opened', async () => {
     const { api } = mount()
     runningTaskId = 't1'

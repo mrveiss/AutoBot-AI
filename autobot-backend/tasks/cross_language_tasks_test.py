@@ -23,7 +23,7 @@ _RAW_CAUSE = "boom /srv/private/tree"
 def claim(monkeypatch):
     """The run store, recorded; and a source that resolves."""
     store = MagicMock()
-    for name in ("hold_analysis", "release_analysis", "publish_result"):
+    for name in ("hold_analysis", "release_analysis", "publish_result", "note_run_outcome"):
         mock = AsyncMock(return_value=True)
         monkeypatch.setattr(runs, name, mock)
         setattr(store, name, mock)
@@ -48,6 +48,7 @@ def test_a_finished_run_publishes_and_releases(claim, monkeypatch):
 
     assert result.result["result"] == {"analysis_id": "cla_1"}
     claim.publish_result.assert_awaited_once_with("A", "t1")
+    claim.note_run_outcome.assert_awaited_once_with("A", True)
     claim.release_analysis.assert_awaited_once_with("A", "t1")
 
 
@@ -65,6 +66,7 @@ def test_errors_the_detector_swallowed_are_a_failure_without_their_text(claim, m
 
     assert result.result == {"status": "error", "message": runs.FAILED_MESSAGE}
     claim.publish_result.assert_not_awaited()
+    claim.note_run_outcome.assert_awaited_once_with("A", False)
     claim.release_analysis.assert_awaited_once_with("A", "t1")
 
 

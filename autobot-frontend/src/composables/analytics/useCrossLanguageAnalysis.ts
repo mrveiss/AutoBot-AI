@@ -196,6 +196,8 @@ export function useCrossLanguageAnalysis(deps: UseCodeIntelAnalysisDeps) {
   const getCrossLanguageAnalysis = () =>
     runTimed(
       async () => {
+        // A failed scan belongs to the source it ran for, not to the one read now.
+        if (tracking?.source !== withSourceId('')) scanError.value = ''
         await summaryEndpoint.load()
         if (summaryEndpoint.error.value) {
           throw new Error(summaryEndpoint.error.value)
