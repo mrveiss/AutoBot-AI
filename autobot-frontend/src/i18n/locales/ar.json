@@ -488,6 +488,8 @@
     "loadingVoices": "جارٍ تحميل الأصوات...",
     "confirmDeleteVoiceTitle": "حذف ملف الصوت",
     "voiceNotOffered": "هذا الصوت غير متاح لك، لذا يُستخدم الصوت الافتراضي.",
+    "textTooLong": "جزء من النص أطول مما ينطقه الخادم في طلب واحد، لذلك لم يُنطق.",
+    "replyShortened": "الرد طويل، لذلك يُنطق أوله فقط.",
     "speechNotPermitted": "حسابك غير مصرح له باستخدام الكلام.",
     "tapToEnableAudio": "انقر في أي مكان لتمكين تشغيل الصوت",
     "speech": {

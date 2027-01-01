@@ -821,6 +821,8 @@
     "languageVoicesActive": "Vozes específicas do idioma {count} configuradas",
     "confirmDeleteVoiceTitle": "Excluir perfil de voz",
     "voiceNotOffered": "Essa voz não está disponível para si, por isso é usada a voz predefinida.",
+    "textTooLong": "Parte do texto é mais longa do que o servidor lê num só pedido, por isso não foi lida.",
+    "replyShortened": "A resposta é longa, por isso só o início é lido.",
     "speechNotPermitted": "A sua conta não tem permissão para usar a fala.",
     "tapToEnableAudio": "Toque em qualquer lugar para ativar a reprodução de áudio",
     "speech": {

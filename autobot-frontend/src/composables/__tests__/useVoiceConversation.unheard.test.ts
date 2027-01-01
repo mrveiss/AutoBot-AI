@@ -204,6 +204,18 @@ describe('useVoiceConversation: a reply without audio (#24406)', () => {
     expect(listened).toHaveBeenCalledTimes(1)
   })
 
+  it('listens again when the sentence is refused as too long, and does not ask for it again (#24405)', async () => {
+    const { voice, listened } = await repliedTurn()
+
+    say('error', { code: 'voice.text_too_long' })
+    say('tts_end')
+
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+    await settle()
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+    expect(listened).toHaveBeenCalledTimes(1)
+  })
+
   it('waits for a retry that is still running', async () => {
     let answer: (response: Response) => void = () => undefined
     vi.mocked(fetchWithAuth).mockReturnValue(new Promise((resolve) => { answer = resolve }))

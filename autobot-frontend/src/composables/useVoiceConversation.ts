@@ -26,12 +26,13 @@ import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { browserLanguageTag, browserRecogniser, browserSpeechChosen, browserSpeechOffline, type Recognition } from '@/composables/browserSpeech'
 import { canRecord, isMicRefusal, maxUtteranceMinutes, recordUtterance, transcribeSpeech, type UtteranceRecording } from '@/composables/localSpeech'
 import { type TranscriptionNotice, linked, withNotice } from '@/composables/transcriber/queuedTranscription'
-import { shapeForSpeech } from '@/utils/ttsSentences'
+import { replyForSpeech } from '@/composables/voiceReplyText'
 import i18n from '@/i18n'
 import { float32ToWav } from '@/utils/float32ToWav'
-import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
 
 const logger = createLogger('useVoiceConversation')
+
+export { _sanitizeForSpeech } from '@/composables/voiceReplyText'
 
 export type ConversationMode = 'walkie-talkie' | 'hands-free' | 'full-duplex' | 'realtime-webrtc'
 export type ConversationState =
@@ -103,9 +104,6 @@ const _TTS_COOLDOWN_MARGIN_MS = 350
 // Response message types that should be spoken (skip thoughts/planning/debug)
 const _SPEAKABLE_TYPES = new Set(['response', 'message'])
 
-// Max chars to send to TTS — Pocket TTS at ~200ms/chunk (#1054)
-const _MAX_SPEECH_CHARS = 2000
-
 // AudioWorklet render quantum is fixed at 128 samples (#1031); one VAD
 // silence "frame" therefore lasts 128/sampleRate seconds.
 const _WORKLET_FRAME_SAMPLES = 128
@@ -148,33 +146,6 @@ export function _getMicContextError(modeKey: MicMode): string {
   const mode = i18n.global.t(`chat.voice.${modeKey}`)
   if (canOpenMic()) return i18n.global.t('chat.voice.micRequired', { mode })
   return i18n.global.t('chat.voice.micUnavailable', { mode, origin: window.location.origin })
-}
-
-/** Strip tool-call markup, shape for speech, and truncate to a TTS-safe length. */
-export function _sanitizeForSpeech(text: string): string {
-  // #18065: markup goes by PARSING — every regex form was defeatable and
-  // `/<[^>]+>/g` ate prose (`a < b and c > d` -> `a  d`). Raw-text containers
-  // (`textarea`, `xmp`, `iframe`, `noembed`, `noframes`) hold their contents as
-  // TEXT, so a `<script>` inside one is no ELEMENT and was spoken literally.
-  const withoutMarkers = stripProtocolTagsForSpeech(text)
-  const parsed = new DOMParser().parseFromString(withoutMarkers, 'text/html')
-  parsed
-    .querySelectorAll('script, style, noscript, template, textarea, xmp, iframe, noembed, noframes')
-    .forEach((el) => el.remove())
-  let clean = parsed.body?.textContent ?? ''
-  // #13102: markdown, URLs, paths and fenced code are shaped for speech
-  clean = shapeForSpeech(clean, {
-    url: i18n.global.t('voice.speech.url'),
-    path: i18n.global.t('voice.speech.path'),
-  })
-  if (clean.length <= _MAX_SPEECH_CHARS) return clean
-  const truncated = clean.slice(0, _MAX_SPEECH_CHARS)
-  const lastBreak = Math.max(
-    truncated.lastIndexOf('. '),
-    truncated.lastIndexOf('! '),
-    truncated.lastIndexOf('? '),
-  )
-  return lastBreak > 50 ? truncated.slice(0, lastBreak + 1) : truncated
 }
 
 // ─── Voice WS (#6788: shared with useVoiceOutput, single owner) ──────────
@@ -509,7 +480,7 @@ function _dispatchTranscript(text: string): void {
   controller.sendMessage(text, {
     use_knowledge: false,
     language: lang,
-  }).then(() => {
+  }).then(async () => {
     const session = store.sessions.find(
       (s) => s.id === store.currentSessionId,
     )
@@ -535,8 +506,8 @@ function _dispatchTranscript(text: string): void {
       timestamp: Date.now(),
     })
 
-    const speechText = _sanitizeForSpeech(response)
-    if (!speechText) {
+    const speechText = await replyForSpeech(response)
+    if (!speechText || !isActive.value) {
       _resumeAutoListening()
       return
     }

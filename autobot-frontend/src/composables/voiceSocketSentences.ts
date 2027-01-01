@@ -10,11 +10,15 @@
 import { notifySpeechUnavailable, notifyVoiceNotOffered } from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
+import { textRefused } from '@/composables/voiceTextLimit'
 
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
 /** The backend's code for a named voice this person is not offered (#24385). */
 export const VOICE_NOT_OFFERED_CODE = 'voice.not_offered'
+
+/** The backend's code for a text longer than one request may speak (#24405). */
+export const TEXT_TOO_LONG_CODE = 'voice.text_too_long'
 
 /** Stop asking for a refused voice: the chosen one is let go, and the personality's is read again. */
 export function dropRefusedVoice(voiceId: string): void {
@@ -140,6 +144,11 @@ export function handleSentenceError(
     return
   }
   if (replaced) return
+  if (msg.code === TEXT_TOO_LONG_CODE) {
+    _awaited.splice(at, 1) // refused, and it would be refused again: not waited for and not said again
+    textRefused()
+    return
+  }
   if (msg.code === 'sentence_queue_full') {
     sayAgain(_awaited.splice(at, 1)[0]) // refused: nothing will end it, and none of it was heard
     return

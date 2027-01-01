@@ -822,6 +822,8 @@
     "languageVoicesActive": "{count} valodai konfigurēta balss(-es).",
     "confirmDeleteVoiceTitle": "Dzēst balss profilu",
     "voiceNotOffered": "Šī balss jums nav pieejama, tāpēc tiek izmantota noklusējuma balss.",
+    "textTooLong": "Daļa teksta ir garāka, nekā serveris izrunā vienā pieprasījumā, tāpēc tā netika izrunāta.",
+    "replyShortened": "Atbilde ir gara, tāpēc tiek izrunāts tikai tās sākums.",
     "speechNotPermitted": "Jūsu kontam nav atļauts izmantot runu.",
     "tapToEnableAudio": "Pieskarieties jebkur, lai iespējotu audio atskaņošanu",
     "speech": {

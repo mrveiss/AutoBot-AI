@@ -18,8 +18,12 @@ import {
 } from '@/composables/voiceOutputNotices'
 import { closeReplyOnAudio, preparingReply, reportIfUnheard } from '@/composables/voiceReplyEnd'
 import { SPEECH_NOT_PERMITTED_CLOSE, refuseSpeech, requestSpeech, speechRefused } from '@/composables/voiceSpeechRequest'
+import { FRAMING_HEADER, FRAMING_VALUE, playFramedAudio } from '@/composables/voiceFramedAudio'
+import { speechTextLimit } from '@/composables/voiceTextLimit'
+import { splitForSpeech } from '@/utils/ttsSentences'
 import {
   SPEECH_UNAVAILABLE_CODE,
+  TEXT_TOO_LONG_CODE,
   VOICE_NOT_OFFERED_CODE,
   forgetSentences,
   forgetSocketAudio,
@@ -43,14 +47,6 @@ import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUr
 const logger = createLogger('useVoiceOutput')
 
 const STORAGE_KEY = 'autobot-voice-output-enabled'
-
-// #13215: chunked TTS wire format. The backend answers /voice/synthesize with
-// `[4-byte big-endian length][WAV]` frames when `stream=true` is sent, marked
-// by this header, so the first ~250ms can play while the rest is still being
-// synthesized. Must stay in step with api/voice.py's AUDIO_STREAM_FRAMING*.
-const FRAMING_HEADER = 'X-Audio-Framing'
-const FRAMING_VALUE = 'length-prefixed-wav'
-const FRAME_HEADER_BYTES = 4
 
 // Module-level singletons so state is shared across component instances
 const voiceOutputEnabled = ref<boolean>(
@@ -774,7 +770,7 @@ function _connectTtsWs(): Promise<WebSocket> {
         _drainWhenFree() // a refused sentence has no tts_end
       }
       // #13299: a failed or refused sentence is dealt with above; no "server error" banner beside its retry or notice.
-      if (msg.type === 'error' && [SPEECH_UNAVAILABLE_CODE, VOICE_NOT_OFFERED_CODE, 'sentence_queue_full'].includes(msg.code)) return
+      if (msg.type === 'error' && [SPEECH_UNAVAILABLE_CODE, TEXT_TOO_LONG_CODE, VOICE_NOT_OFFERED_CODE, 'sentence_queue_full'].includes(msg.code)) return
       // Fan-out to external subscribers (state machine, transcripts, etc.)
       for (const handler of _voiceSubscribers) {
         try { handler(msg) } catch (e) { logger.warn('voice subscriber error:', e) }
@@ -784,69 +780,6 @@ function _connectTtsWs(): Promise<WebSocket> {
   _ttsWsConnecting = connecting
   connecting.catch(() => { if (_ttsWsConnecting === connecting) _ttsWsConnecting = null }) // the next one starts anew
   return connecting
-}
-
-/**
- * Read the backend's `[4-byte big-endian length][WAV]` framing, scheduling each
- * mini-WAV the instant it arrives (#13215).
- *
- * The chunks are separate, independently-decodable WAV files — concatenating
- * them and handing the result to decodeAudioData would only ever decode the
- * first one, so they must be split here and scheduled individually on the same
- * gapless timeline the WebSocket path uses. Returns true when some or all of the audio was lost.
- */
-async function _playFramedAudioStream(body: ReadableStream<Uint8Array>, signal: AbortSignal): Promise<boolean> {
-  const reader = body.getReader()
-  let buffer = new Uint8Array(0)
-  let played = 0
-  let lost = false
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (value?.length) {
-        const merged = new Uint8Array(buffer.length + value.length)
-        merged.set(buffer)
-        merged.set(value, buffer.length)
-        buffer = merged
-      }
-      // Drain every complete frame currently buffered before reading again.
-      for (;;) {
-        if (buffer.length < FRAME_HEADER_BYTES) break
-        const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength)
-        const size = view.getUint32(0, false)
-        if (buffer.length < FRAME_HEADER_BYTES + size) break
-        // A zero-length frame is reachable: readexactly(0) returns b'' without
-        // raising, so a 0 header from the worker propagates an empty chunk.
-        // decodeAudioData rejects on it, which would abandon every remaining
-        // frame of the utterance — skip it instead.
-        if (size === 0) {
-          buffer = buffer.slice(FRAME_HEADER_BYTES)
-          continue
-        }
-        const wav = buffer.slice(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + size)
-        buffer = buffer.slice(FRAME_HEADER_BYTES + size)
-        // One undecodable frame must not silence the rest of the reply — the
-        // WebSocket path already guards per-chunk this way.
-        if (signal.aborted) return false // frames already buffered belong to a stopped reply
-        try {
-          await _scheduleGaplessChunk(wav.buffer as ArrayBuffer)
-          played++
-        } catch (error) {
-          lost = true
-          logger.warn('TTS frame decode failed; skipping frame', error)
-        }
-      }
-      if (done) break
-    }
-  } finally {
-    // Releases the response body on an abort or a throw; without this the
-    // stream stays locked and the connection is never cancelled.
-    reader.cancel().catch(() => {})
-  }
-  if (buffer.length > 0) {
-    logger.warn('TTS stream ended mid-frame; dropped', buffer.length, 'trailing bytes')
-  }
-  return lost || buffer.length > 0 || played === 0
 }
 
 /**
@@ -874,7 +807,7 @@ async function _synthesizeAndPlay(sentence: Sentence, signal: AbortSignal): Prom
     // still flush whatever was held rather than swallow it.
     _beginUtterance(text)
     try {
-      return await _playFramedAudioStream(response.body, signal)
+      return await playFramedAudio(response.body, signal, _scheduleGaplessChunk)
     } finally {
       if (stopSeq === _stopSeq) _endUtterance() // after a stop, what is held is a newer reply's
     }
@@ -937,6 +870,24 @@ function _drainWhenFree(): void {
   else void reportIfUnheard(_toCome)
 }
 
+/** Ask the voice socket for *sentence*, behind one that waits to be said again, never into the middle of it (#13299). */
+function _sayOnSocket(ws: WebSocket, sentence: Sentence): void {
+  if (_speakDraining || _speakQueue.length > 0) return _enqueueFallbackSpeak(sentence)
+  const id = nextSentenceId()
+  ws.send(JSON.stringify({
+    type: 'speak_sentence',
+    text: sentence.text,
+    voice_id: sentence.voiceId,
+    language: sentence.language,
+    sentence_id: id,
+  }))
+  sentenceSent(id, sentence)
+}
+
+/** Whether there is a voice to speak with (#9999), and the longest text one request takes (#24405). */
+const _readyToSpeak = (): Promise<[boolean, number | null]> =>
+  Promise.all([hasVoicesAvailable(refuseSpeech), speechTextLimit()])
+
 /**
  * Enqueue a sentence for sequential HTTP playback (#12502). Used by the
  * speakStreaming() fallback so per-sentence calls never abort each other.
@@ -974,13 +925,15 @@ export function useVoiceOutput() {
     if (isSpeaking.value || _preroll.holding) _stopCurrentAudio()
     const stopSeq = _stopSeq // a stop from here on means this is not to be said
 
-    // #9999: surface a clear message instead of failing silently when the
-    // deployment has no TTS voices installed.
-    if (!(await hasVoicesAvailable(refuseSpeech)) || stopSeq !== _stopSeq) return
+    const [voices, limit] = await _readyToSpeak()
+    if (!voices || stopSeq !== _stopSeq) return
 
     _speakController?.abort()
     _speakController = new AbortController()
-    await _sayOverHttp(asChosen(text), _speakController.signal)
+    const { signal } = _speakController
+    for (const part of splitForSpeech(text, limit)) { // #24405: a long text is read in parts
+      if (signal.aborted || !(await _sayOverHttp(asChosen(part), signal))) return
+    }
   }
 
   /** Queue a base64-encoded WAV chunk for sequential playback (#1031). */
@@ -1000,30 +953,19 @@ export function useVoiceOutput() {
   async function _sendSentence(text: string): Promise<void> {
     if (!text.trim() || speechRefused()) return
     const stopSeq = _stopSeq
-    // #9999: surface a clear message instead of failing silently when the
-    // deployment has no TTS voices installed.
-    if (!(await hasVoicesAvailable(refuseSpeech)) || stopSeq !== _stopSeq) return
-    const sentence = asChosen(text.trim())
+    const [voices, limit] = await _readyToSpeak()
+    if (!voices || stopSeq !== _stopSeq) return
+    const sentences = splitForSpeech(text.trim(), limit).map(asChosen) // #24405
     try {
       const ws = await _connectTtsWs()
       if (stopSeq !== _stopSeq) return
-      // #13299: behind a sentence that waits to be said again, never into the middle of it.
-      if (_speakDraining || _speakQueue.length > 0) return _enqueueFallbackSpeak(sentence)
-      const id = nextSentenceId()
-      ws.send(JSON.stringify({
-        type: 'speak_sentence',
-        text: sentence.text,
-        voice_id: sentence.voiceId,
-        language: sentence.language,
-        sentence_id: id,
-      }))
-      sentenceSent(id, sentence)
+      for (const sentence of sentences) _sayOnSocket(ws, sentence)
     } catch {
       if (stopSeq !== _stopSeq || speechRefused()) return
       // #12502: enqueue for sequential playback — calling speak() per sentence
       // aborted the in-flight utterance, so only the last sentence was heard.
       logger.warn('TTS WS unavailable, falling back to queued HTTP synthesis')
-      _enqueueFallbackSpeak(sentence)
+      sentences.forEach(_enqueueFallbackSpeak)
     }
   }
 

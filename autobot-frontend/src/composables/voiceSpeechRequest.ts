@@ -8,6 +8,7 @@
 
 import { notifyNoVoices, notifySpeechNotPermitted, notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
 import { VOICE_NOT_OFFERED_CODE, dropRefusedVoice, forgetSentences, type Sentence } from '@/composables/voiceSocketSentences'
+import { textRefused } from '@/composables/voiceTextLimit'
 import { getApiBase } from '@/config/ssot-config'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { createLogger } from '@/utils/debugUtils'
@@ -63,6 +64,7 @@ export async function requestSpeech(sentence: Sentence, signal: AbortSignal): Pr
   // 503: unreachable (#24149). 404: no voices (#9999), unless it names one (#19866) or cannot be read.
   const missing = response.status === 404 ? await response.text().catch(() => null) : null
   if (response.status === 503) notifySpeechUnavailable()
+  else if (response.status === 413) textRefused() // #24405
   else if (missing !== null && !missing.includes('voice.not_found')) notifyNoVoices()
   else return true // failed, and nothing was said
   return false
