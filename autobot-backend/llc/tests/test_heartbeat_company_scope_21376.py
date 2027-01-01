@@ -126,6 +126,7 @@ def harness(session_factory, monkeypatch):  # noqa: ANN001
         disable_agent=AsyncMock(),
         enable_agent=AsyncMock(),
         wakeup=AsyncMock(),
+        wakeup_refusal=AsyncMock(return_value=None),
         trigger_now=AsyncMock(return_value=None),
     )
     app = FastAPI()

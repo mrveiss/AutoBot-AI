@@ -44,7 +44,7 @@ class ControlledRunner:
         return await active_run(session, agent_id) is not None
 
     async def backs_off(self, session: AsyncSession, agent_id: str) -> bool:
-        """Whether the agent's runs keep failing before they start, and the wait after the last one is not over."""
+        """Whether the agent has to wait, after runs that failed before they started or a rate limit."""
         return await claims_back_off(session, agent_id)
 
 

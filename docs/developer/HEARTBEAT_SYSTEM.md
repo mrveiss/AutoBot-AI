@@ -84,7 +84,12 @@ switched on or resumed.
   the same transaction. If the run loses the claim to another run, or never starts, the
   request stays pending. Cancelling a run that has not started uses up its request.
 - While an agent's runs fail before they are claimed, the poll waits longer after each one:
-  2 seconds, doubled each time, at most 10 minutes. An explicit trigger does not wait.
+  2 seconds, doubled each time, at most 10 minutes. After a rate limit it waits until the
+  `retry_after` of that run. An explicit trigger does not wait.
+- The claim reads the stop again: a run whose agent was paused, put in error or terminated
+  after the run was made is closed as `skipped`, and its request stays pending.
+- A wakeup that would never be run answers 409: the agent is terminated, or Company OS does
+  not know it.
 - A run that a stopped process left `queued` is interrupted after
   `AUTOBOT_LLC_QUEUED_RUN_GRACE_SECONDS` (`llc/scheduler/session_checkpointer.py`). Its
   request is still pending, so it gets a new run. One that is unchanged for longer than
