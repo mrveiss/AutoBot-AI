@@ -15,6 +15,12 @@ is on, nor follow ``module.router``; both are needed to know a route's dependenc
 ``(file, router variable)``, and ``platform_surface_in_user_app_17812_test`` holds it to every mount the shared
 resolver finds.
 
+Two other readers cannot give a route's dependencies today either. ``autobot_shared.api_routing.mount_graph`` has
+routers and include edges, but no router's own prefix, no registry prefix, no route decorators or ``Depends``, and it
+reads a ``dependencies=`` list only where it is written out, not as a named constant.
+``repo_tests._route_order`` composes served paths, following ``module.router`` and mount helpers, but carries no
+dependencies. Folding the readers into one is its own piece of work.
+
 WHAT THIS CANNOT SEE: routes added by a call (``add_api_route``), a mount or prefix computed at run time, and a check
 made inside a handler's body or inside a dependency of another name. A router it cannot place is in ``unplaced``.
 """
@@ -36,6 +42,8 @@ BACKEND = "autobot-backend"
 REGISTRY = f"{BACKEND}/initialization/router_registry"
 APP_FACTORY = f"{BACKEND}/app_factory.py"
 VERBS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
+#: Functions that build a gate from their arguments: the whole call is its name, as the arguments say whom it admits.
+_GATE_FACTORIES = frozenset({"require_permission", "require_role"})
 
 #: A router: the file that builds it and the variable it is bound to.
 Router = tuple[str, str]
@@ -62,12 +70,20 @@ class _File(NamedTuple):
     includes: list[_Include]
     imports: dict[str, tuple[str, str]]  # bound name -> (path of the module imported from, name taken)
     constants: dict[str, set[str]]  # module-level name -> the names its value mentions
+    lists: set[str]  # the module-level names bound to a list or tuple: expanded, never a gate of their own
 
 
 def _names(node: ast.AST) -> set[str]:
-    return {
-        getattr(n, "id", getattr(n, "attr", "")) for n in ast.walk(node) if isinstance(n, (ast.Name, ast.Attribute))
-    }
+    """Every name *node* mentions; a gate factory call counts as the call as written, not as its parts."""
+    if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in _GATE_FACTORIES:
+        return {ast.unparse(node)}
+    found = {getattr(node, "id", getattr(node, "attr", ""))} if isinstance(node, (ast.Name, ast.Attribute)) else set()
+    return found.union(*(_names(child) for child in ast.iter_child_nodes(node)))
+
+
+def _expanded(names: set[str], constants: dict[str, set[str]], lists: set[str]) -> frozenset[str]:
+    """*names* with each module-level constant followed; a list gives way to what it holds."""
+    return frozenset((names - lists).union(*(constants.get(name, set()) for name in names)))
 
 
 def _assignments(module: ast.Module) -> dict[str, ast.expr]:
@@ -92,11 +108,10 @@ def _literal(node: ast.expr | None, missing: str | None = "") -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def _declared(call: ast.Call, constants: dict[str, set[str]]) -> frozenset[str]:
+def _declared(call: ast.Call, constants: dict[str, set[str]], lists: set[str]) -> frozenset[str]:
     """Names in ``dependencies=`` of *call*, a module-level list of them followed."""
     value = _keyword(call, "dependencies")
-    names = _names(value) if value is not None else set()
-    return frozenset(names.union(*(constants.get(name, set()) for name in names)))
+    return _expanded(_names(value) if value is not None else set(), constants, lists)
 
 
 def _injected(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
@@ -105,7 +120,7 @@ def _injected(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
     places = [*spec.defaults, *(d for d in spec.kw_defaults if d)]
     places += [a.annotation for a in [*spec.args, *spec.kwonlyargs] if a.annotation is not None]
     calls = [n for place in places for n in ast.walk(place) if isinstance(n, ast.Call)]
-    return set().union(*(_names(c) for c in calls if _names(c.func) & {"Depends", "Security"}))
+    return set().union(*(_names(c) for c in calls if _names(c.func) & {"Depends", "Security"}))  # the whole call
 
 
 def _route_verbs(call: ast.expr) -> list[str]:
@@ -117,28 +132,26 @@ def _route_verbs(call: ast.expr) -> list[str]:
     return [method.upper()] if method in VERBS else []
 
 
-def _routes_of(function: ast.FunctionDef | ast.AsyncFunctionDef, constants: dict[str, set[str]]) -> list:
+def _routes_of(function: ast.FunctionDef | ast.AsyncFunctionDef, constants: dict, lists: set[str]) -> list:
     found = []
     for call in function.decorator_list:
         verbs = _route_verbs(call)
         if not verbs or not isinstance(call.func.value, ast.Name):
             continue
         path = _literal(call.args[0] if call.args else _keyword(call, "path"))
-        names = _injected(function)
-        names |= set().union(*(constants.get(name, set()) for name in names))
-        gates = frozenset(names) | _declared(call, constants)
+        gates = _expanded(_injected(function), constants, lists) | _declared(call, constants, lists)
         found += [(call.func.value.id, verb, path, gates) for verb in verbs if path is not None]
     return found
 
 
-def _include_of(call: ast.Call, constants: dict[str, set[str]]) -> _Include | None:
+def _include_of(call: ast.Call, constants: dict[str, set[str]], lists: set[str]) -> _Include | None:
     if getattr(call.func, "attr", "") != "include_router":
         return None
     child = call.args[0] if call.args else _keyword(call, "router")
     if child is None:
         return None
     prefix = _literal(_keyword(call, "prefix"))
-    return _Include(ast.unparse(call.func.value), ast.unparse(child), prefix, _declared(call, constants))
+    return _Include(ast.unparse(call.func.value), ast.unparse(child), prefix, _declared(call, constants, lists))
 
 
 def _imports_of(node: ast.ImportFrom, rel: str) -> dict[str, tuple[str, str]]:
@@ -153,19 +166,20 @@ def _read(source: str, rel: str) -> _File:
     module = parse(source)
     assigned = _assignments(module)
     constants = {name: _names(value) for name, value in assigned.items()}
+    lists = {name for name, value in assigned.items() if isinstance(value, (ast.List, ast.Tuple))}
     routers = {
-        name: (_literal(_keyword(value, "prefix")), _declared(value, constants))
+        name: (_literal(_keyword(value, "prefix")), _declared(value, constants, lists))
         for name, value in assigned.items()
         if isinstance(value, ast.Call) and "APIRouter" in _names(value.func)
     }
-    found = _File(routers, [], [], {}, constants)
+    found = _File(routers, [], [], {}, constants, lists)
     for node in ast.walk(module):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found.routes.extend(_routes_of(node, constants))
+            found.routes.extend(_routes_of(node, constants, lists))
         elif isinstance(node, ast.ImportFrom):
             found.imports.update(_imports_of(node, rel))
         elif isinstance(node, ast.Call):
-            include = _include_of(node, constants)
+            include = _include_of(node, constants, lists)
             if include:
                 found.includes.append(include)
     return found
@@ -181,7 +195,6 @@ class ServedRoutes:
         self.unplaced: set[str] = set()
         self.handlers: list[Handler] = []
         self.mounts: dict[Router, set[str]] = defaultdict(set)
-        self.constant_names: set[str] = set()
         children = self._children()
         for router, prefix in self._roots():
             self._walk(router, prefix, frozenset(), children, frozenset())
@@ -190,7 +203,6 @@ class ServedRoutes:
     def _file(self, rel: str) -> _File:
         if rel not in self._files:
             self._files[rel] = _read(self._tree.text(rel), rel)
-            self.constant_names |= set(self._files[rel].constants)
         return self._files[rel]
 
     def _module_file(self, module: str) -> str | None:

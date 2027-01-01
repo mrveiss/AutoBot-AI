@@ -19,8 +19,8 @@ ordinary user gets nothing from it but refusals. `repo_tests/_admin_only_surface
 | Rule | A surface is admin-only when |
 |---|---|
 | `route` | every route record that shows the screen requires an administrator, itself or through a parent record |
-| `panel` | it is a component of the preferences screen, it calls the backend, and every call it makes requires an administrator |
-| `backend` | the router lets everybody open the screen, or no route shows it yet, and every call of the screen, its components and the screens shown inside it requires an administrator |
+| `panel` | it is a component of the preferences screen, it calls the backend, and every call with a known route requires an administrator |
+| `backend` | the router lets everybody open the screen, or no route shows it yet, and every call with a known route, of the screen, its components and the screens shown inside it, requires an administrator |
 
 One call an ordinary user may make clears a panel or a screen, so a personal view may read a platform value.
 
@@ -42,7 +42,7 @@ Each simpler signal was measured over the 121 screens (every view and every comp
 | the translation key's group | the two groups of `SettingsView` sections | another name, and the Telegram section, added since, is in neither group |
 | the screen reaches a write that the backend gates for administrators | misses `AdminPermissionScopesView` (no calls at all) and `AdminSandboxView` (no such write) | flags 37 other screens, chat and the knowledge browser among them, and inside `SettingsView` also the `language`, `voice` and `privacy` sections; over half of the backend's routes carry an admin gate |
 | every route of the screen requires an administrator | misses `SettingsView` | kept, as the `route` rule |
-| a component whose every call requires an administrator, anywhere | misses `AdminPermissionScopesView` and `AdminSandboxView` | also flags 44 upkeep panels inside open screens; kept for the preferences, as the `panel` rule, and for a whole screen, as the `backend` rule |
+| a component whose every call with a known route requires an administrator, anywhere | misses `AdminPermissionScopesView` and `AdminSandboxView` | also flags 40 components that are not listed surfaces and are shown by a screen that is not listed, upkeep panels among them; kept for the preferences, as the `panel` rule, and for a whole screen, as the `backend` rule |
 
 Together the rules flag all six. Inside `SettingsView` they flag panels of `apikeys`, `connection`, `featureflags` and
 `telegram`, and the API key wizard, which stands outside the sections. They flag nothing in `appearance`, `language`,
@@ -75,6 +75,7 @@ refuses an ordinary user every call, so who each is for needs a decision.
 - **An admin-only panel inside an open screen other than the preferences.** The upkeep tools in the knowledge screens
   are examples.
 - **A section written directly in `SettingsView`.** Only its child components are judged one by one.
+- **A client handed to a child as a prop.** The child's calls through it are not read (`KnowledgeSearchResults`).
 - **A component shown through `<component :is>` from a list in a `.ts` file.** It is not attached to a screen.
 - **A refusal that is not a named gate**: a check inside a handler, middleware, a dependency added by
   `router_registry/route_dependencies.py`, or `meta.minRole` on a route record. None of them flags a surface.

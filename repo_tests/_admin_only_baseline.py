@@ -19,7 +19,7 @@ from __future__ import annotations
 _MIXED = "#17811: a platform-wide section of the mixed SettingsView"
 _MOVE = "#17811: a platform-wide screen"
 _ADMIN_ROUTE = "its route requires an administrator"
-_REFUSED = "everybody may open it, and the backend refuses every call of an ordinary user"
+_REFUSED = "everybody may open it, and the backend refuses an ordinary user every call with a known route"
 
 #: ``{surface: why it is here}``. A panel reads ``<screen>#<component>``.
 RECORDED = {

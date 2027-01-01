@@ -25,13 +25,13 @@ GENERATED_TYPES = "autobot-frontend/src/types/generated/api.ts"
 ADMIN_GATES = frozenset(
     {
         "HUMAN_ADMIN_DEPENDENCIES",
-        "SUPERADMIN",  # the role itself: ``require_role(Role.SUPERADMIN)``
         "_require_superadmin",
         "check_admin_mcp_tool_permission",
         "check_admin_permission",
         "require_admin_role",
         "require_platform_admin",
         "require_platform_admin_claim",
+        "require_role(Role.SUPERADMIN)",  # a gate factory call counts as written, arguments and all
         "require_settings_admin",
     }
 )
@@ -56,7 +56,7 @@ def _one_parameter_form(path: str) -> str:
     return _PARAMETER.sub("{}", _QUERY_SUFFIX.sub("", path)).split("?")[0].rstrip("/") or "/"
 
 
-def _agreed(answers: set[bool]) -> bool | None:
+def _agreed(answers: set[bool | None]) -> bool | None:
     return next(iter(answers)) if len(answers) == 1 else None
 
 
@@ -73,7 +73,7 @@ class AdminGates:
             self.names_in_use |= gates
             admin_named |= {name for name in handler.gates if "admin" in name.lower()}
             answers[handler.verb, _one_parameter_form(handler.path)].add(bool(gates))
-        self.unlisted = admin_named - ADMIN_GATES - set(OPEN_ADMIN_NAMES) - self.routes.constant_names
+        self.unlisted = admin_named - ADMIN_GATES - set(OPEN_ADMIN_NAMES)
         #: ``None`` for a path whose handlers disagree.
         self.verdicts = {route: _agreed(found) for route, found in answers.items()}
         self._by_shape: dict[tuple[str, int], list[str]] = defaultdict(list)
@@ -85,21 +85,20 @@ class AdminGates:
 
         With ``ANY_VERB`` the answer is the one every verb of the path gives.
         """
-        if verb == ANY_VERB:
-            per_verb = {self.requires_admin(known.upper(), path) for known in VERBS} - {None}
-            return _agreed(per_verb)
+        verbs = [known.upper() for known in VERBS] if verb == ANY_VERB else [verb]
+        return _agreed(set().union(*(self._answers(known, path) for known in verbs)))
+
+    def _answers(self, verb: str, path: str) -> set[bool | None]:
+        """The answer of every route *verb* *path* may mean, ``None`` among them for one whose handlers disagree."""
         wanted = _one_parameter_form(path)
         if (verb, wanted) in self.verdicts:
-            return self.verdicts[verb, wanted]
+            return {self.verdicts[verb, wanted]}
         segments = wanted.split("/")
-        return _agreed(
-            {
-                self.verdicts[verb, known]
-                for known in self._by_shape.get((verb, wanted.count("/")), [])
-                if all(a == b or "{}" in a or "{}" in b for a, b in zip(segments, known.split("/")))
-            }
-            - {None}
-        )
+        return {
+            self.verdicts[verb, known]
+            for known in self._by_shape.get((verb, wanted.count("/")), [])
+            if all(a == b or "{}" in a or "{}" in b for a, b in zip(segments, known.split("/")))
+        }
 
     def unknown_routes(self, tree: Tree) -> set[str]:
         """``VERB path`` for every route of the client types, and every served one, that has no one answer; and every

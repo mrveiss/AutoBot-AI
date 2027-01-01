@@ -367,6 +367,36 @@ def test_a_router_of_another_name_is_followed_from_registry_and_include():
     assert AdminGates(Tree.of_files(files)).requires_admin("GET", "/api/side/status") is False
 
 
+def test_a_call_that_fits_an_admin_route_and_a_disputed_one_gives_no_answer():
+    entries = {"locked": "/a", "one": "/b", "two": "/b"}
+    gates = _gates_of(entries, locked=_ADMIN_STATUS, one=_ADMIN_STATUS, two=_OPEN_STATUS)
+    assert gates.requires_admin("GET", "/api/${kind}/status") is None
+    assert gates.requires_admin("*", "/api/${kind}/status") is None
+
+
+_ONE_ROUTE = 'router = APIRouter()\n\n@router.get("/x")\nasync def x(a=Depends(GATE)): ...\n'
+#: A route behind a module-level list of gates: the list's name says "admin" and is not itself a gate.
+_LISTED_ADMINS = "_ADMIN = [Depends(check_admin_permission)]\n" + _ONE_ROUTE.replace(
+    "APIRouter()", "APIRouter(dependencies=_ADMIN)"
+).replace("GATE", "get_current_user")
+
+
+@pytest.mark.parametrize(
+    ("source", "reported"),
+    [
+        (_ONE_ROUTE.replace("GATE", "require_role('admin')"), {"require_role('admin')"}),
+        ('require_tenant_admin = require_role("admin")\n' + _ONE_ROUTE.replace("GATE", "require_tenant_admin"), None),
+        (_ONE_ROUTE.replace("GATE", "require_permission(Permission.ADMIN_USERS)"), None),
+        (_LISTED_ADMINS, set()),
+        (_ONE_ROUTE.replace("GATE", "require_role('analyst')"), set()),
+    ],
+)
+def test_a_gate_built_for_administrators_is_never_silently_open(source, reported):
+    """``None``: reported under some name; a list of gates that was followed is not a gate of its own."""
+    unlisted = _gates_of({"s": ""}, s=source).unlisted
+    assert unlisted if reported is None else unlisted == reported
+
+
 def test_an_unlisted_admin_dependency_is_reported_and_a_listed_open_one_is_not():
     route = 'router = APIRouter()\n\n@router.get("/x")\nasync def x(a=Depends(NAME)): ...\n'
     assert _gates_of({"s": ""}, s=route.replace("NAME", "require_owner_admin")).unlisted == {"require_owner_admin"}

@@ -18,7 +18,7 @@ import re
 
 import pytest
 from repo_tests._paths import repo_root
-from repo_tests._ratchet_base import keys_added_over_base
+from repo_tests._ratchet_base import base_table, keys_added_over_base
 from repo_tests._unconnected_common import Tree
 from repo_tests._vue_call_graph import SOURCE, bracket_pairs, without_strings
 
@@ -57,6 +57,8 @@ _RECORDED_API_USERS = {
     "autobot-frontend/src/composables/useHostInventory.ts": "the list of hosts",
     "autobot-frontend/src/composables/useTLSCredentials.ts": "TLS certificates, after signing in to the SLM",
 }
+#: ``{new path: the recorded path it had}``, for a recorded file that was renamed; the old key leaves its table.
+_RENAMED: dict[str, str] = {}
 
 
 @functools.cache
@@ -159,7 +161,27 @@ def test_only_the_admin_link_and_the_recorded_places_lead_to_the_slm():
 def test_the_recorded_places_only_shrink(name, table):
     rel = "repo_tests/slm_boundary_19843_test.py"
     added = keys_added_over_base(repo_root(), rel, name, table)
-    assert not added, f"the main app needs no further way into the SLM than its admin link: {added}"
+    before = base_table(repo_root(), (rel,), name) if added else {}
+    new = _not_renames(added, _RENAMED, before, table)
+    assert not new, f"the main app needs no further way into the SLM than its admin link (a rename: _RENAMED): {new}"
+
+
+def _not_renames(added: list[str], renamed: dict[str, str], before: dict, now: dict) -> list[str]:
+    """The added keys that are not a recorded key under its new path."""
+    return [key for key in added if not (renamed.get(key) in before and renamed[key] not in now)]
+
+
+@pytest.mark.parametrize(
+    ("renamed", "now", "left"),
+    [
+        ({"new.ts": "old.ts"}, {"new.ts": ""}, []),
+        ({"new.ts": "old.ts"}, {"new.ts": "", "old.ts": ""}, ["new.ts"]),
+        ({"new.ts": "never.ts"}, {"new.ts": ""}, ["new.ts"]),
+        ({}, {"new.ts": ""}, ["new.ts"]),
+    ],
+)
+def test_a_recorded_place_may_be_renamed_when_the_old_one_leaves(renamed, now, left):
+    assert _not_renames(["new.ts"], renamed, {"old.ts": ""}, now) == left
 
 
 @pytest.mark.parametrize(

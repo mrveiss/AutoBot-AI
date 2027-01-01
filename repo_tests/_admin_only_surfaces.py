@@ -7,10 +7,10 @@
 A surface is admin-only when an ordinary user gets nothing from it but refusals. Three rules find them:
 
 * ``route``: every route record that shows the screen requires an administrator, itself or through a parent record.
-* ``panel``: a component of the preferences screen, which everybody may open, calls the backend and every call it
-  makes requires an administrator.
-* ``backend``: the router lets everybody open the screen, or no route shows it yet, but every call of the screen, its
-  components and the screens shown inside it requires an administrator.
+* ``panel``: a component of the preferences screen, which everybody may open, calls the backend and every call with a
+  known route requires an administrator.
+* ``backend``: the router lets everybody open the screen, or no route shows it yet, but every call with a known route,
+  of the screen, its components and the screens shown inside it, requires an administrator.
 
 One call an ordinary user may make clears a panel or a screen: a personal view may read a platform value, and a screen
 with something in it for everybody stays. The backend's own gate decides that, never a file name. The rule, the
