@@ -77,7 +77,7 @@ class ClaudeAPIConfig:
 
     max_batch_size: int = 4
     time_window: float = 1.5
-    enable_batching: bool = True
+    enable_batching: bool = False  # nothing can execute a combined request yet (#2869, #24527)
     enable_rate_limiting: bool = True
     enable_payload_optimization: bool = True
     fallback_to_individual: bool = True
@@ -394,7 +394,7 @@ class ClaudeAPIBatchManager:
             raise
 
     async def submit_todowrite(self, todos: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Optimize and submit a TodoWrite batch (folded from suite, #10796)."""
+        """Queue the todos; when none can be queued, send them as text and return the answer."""
         if self.todowrite_optimizer:
             count = 0
             for todo in todos:
@@ -411,8 +411,8 @@ class ClaudeAPIBatchManager:
 
         # Fallback: submit as plain text
         content = "\n".join(t.get("content", "") for t in todos)
-        await self.submit_request(content, context_type="todowrite")
-        return {"status": "submitted", "todos_queued": len(todos)}
+        answer = await self.submit_request(content, context_type="todowrite")
+        return {"status": "sent_as_text", "todos_queued": 0, "todos_not_queued": len(todos), "answer": answer}
 
     def _should_batch_request(self, priority: RequestPriority, context_type: str) -> bool:
         """Return True when request type is suitable for batching."""

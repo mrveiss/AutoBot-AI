@@ -186,3 +186,27 @@ async def test_a_full_pending_list_refuses_the_next_todo_and_tells_the_caller(tm
 
     assert result == {"status": "queued", "todos_queued": 2, "todos_not_queued": 1}
     assert [todo.content for todo in manager.todowrite_optimizer.pending_todos] == [t["content"] for t in todos[:2]]
+
+
+@pytest.mark.asyncio
+async def test_todos_that_cannot_be_queued_are_sent_as_text_and_the_answer_is_returned(tmp_path):
+    manager = _manager(tmp_path, send=AsyncMock(return_value="real answer"))
+    manager.todowrite_optimizer = TodoWriteOptimizer({"max_batch_size": 0})
+
+    result = await manager.submit_todowrite([{"content": "write the release notes"}])
+
+    assert result == {"status": "sent_as_text", "todos_queued": 0, "todos_not_queued": 1, "answer": "real answer"}
+
+
+@pytest.mark.asyncio
+async def test_a_batchable_request_is_sent_without_waiting_for_a_batch(tmp_path):
+    send = AsyncMock(return_value="real answer")
+    config = ClaudeAPIConfig(enable_pattern_analysis=False, enable_todowrite_optimization=False, send=send)
+    with patch("utils.degradation_cache.response_cache_dir", return_value=tmp_path):
+        manager = ClaudeAPIBatchManager(config)
+    manager.rate_limiter = None
+
+    # far below the request timeout the batch path used to wait out
+    answer = await asyncio.wait_for(manager.submit_request(QUESTION, context_type="code_analysis"), 5)
+
+    assert (answer, manager.batcher) == ("real answer", None)

@@ -53,6 +53,10 @@ _RECORDED = {
         1,
         "report_spend hook, registered at startup (#19650); asserted by _USES_SPEND_HOOK",
     ),
+    "autobot-backend/llm_shared/anthropic_send.py::send_to_anthropic": (
+        1,
+        "report_spend hook, registered at startup (#24527); asserted by _USES_SPEND_HOOK",
+    ),
     "autobot_shared/verifier_model.py::resolve_and_chat": (
         1,
         "report_spend hook, registered at startup (#19650); asserted by _USES_SPEND_HOOK",
@@ -86,6 +90,7 @@ _KNOWN_UNRECORDED_CEILING = 4
 _USES_SPEND_HOOK = (
     "autobot-backend/llm_shared/tiered_routing/complexity_router.py::ComplexityRouter.route_with_escalation",
     "autobot_shared/verifier_model.py::resolve_and_chat",
+    "autobot-backend/llm_shared/anthropic_send.py::send_to_anthropic",
 )
 
 # Raw-HTTP inference no method-name scan can see, exempt by a stated condition.

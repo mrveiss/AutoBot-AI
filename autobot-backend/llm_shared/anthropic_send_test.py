@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from llm_shared.anthropic_send import send_to_anthropic
+from llm_shared.anthropic_send import SPEND_SITE, send_to_anthropic
 from llm_shared.models import LLMResponse
 from llm_shared.providers.anthropic import ADAPTER_SUBMITTED, _apply_adapter_pre_send
 from utils.degradation_cache import NoSenderError, SendFailedError
@@ -51,3 +51,13 @@ async def test_a_provider_error_raises():
 async def test_no_provider_raises():
     with _registry(None), pytest.raises(NoSenderError):
         await send_to_anthropic("hello")
+
+
+@pytest.mark.asyncio
+async def test_the_call_reports_its_spend_once():
+    provider = _provider(content="real answer", usage={"prompt_tokens": 3, "completion_tokens": 2})
+    with _registry(provider), patch("llm_shared.anthropic_send.report_spend", new=AsyncMock()) as report:
+        await send_to_anthropic("hello")
+
+    request = provider.chat_completion.call_args.args[0]
+    report.assert_awaited_once_with(provider.chat_completion.return_value, site=SPEND_SITE, metadata=request.metadata)

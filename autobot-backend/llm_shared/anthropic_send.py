@@ -5,10 +5,14 @@
 """The Claude adapter's sender: one prompt through the registered Anthropic provider (#24527)."""
 
 from autobot_shared.category_defaults import CategoryDefaults
+from autobot_shared.spend_recording import report_spend
 from llm_shared.models import LLMRequest
 from llm_shared.provider_registry import get_provider_registry
 from llm_shared.providers.anthropic import ADAPTER_SUBMITTED, AnthropicProvider
 from utils.degradation_cache import NoSenderError, SendFailedError
+
+#: The endpoint this sender's spend is recorded under.
+SPEND_SITE = "claude_adapter_send"
 
 
 async def send_to_anthropic(content: str) -> str:
@@ -19,6 +23,7 @@ async def send_to_anthropic(content: str) -> str:
     message = {"role": CategoryDefaults.ROLE_USER, "content": content}
     request = LLMRequest(messages=[message], metadata={ADAPTER_SUBMITTED: True})
     response = await provider.chat_completion(request)
+    await report_spend(response, site=SPEND_SITE, metadata=request.metadata)  # the only record of this call
     if response.error:
         raise SendFailedError("The Anthropic provider did not answer; its log has the reason")
     return response.content
