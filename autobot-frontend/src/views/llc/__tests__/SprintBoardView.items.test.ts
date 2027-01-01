@@ -119,7 +119,7 @@ const BURNDOWN_RESPONSE = {
 
 async function mountView() {
   get.mockImplementation((url: string) => {
-    if (url.endsWith('/items')) return Promise.resolve(BOARD_ITEMS_RESPONSE)
+    if (url.endsWith('/items')) return Promise.resolve(structuredClone(BOARD_ITEMS_RESPONSE))
     if (url.endsWith('/burndown')) return Promise.resolve(BURNDOWN_RESPONSE)
     if (url.includes('/sprints/')) return Promise.resolve(SPRINT_RESPONSE)
     return Promise.resolve(BOARD_RESPONSE)
@@ -193,5 +193,58 @@ describe('SprintBoardView items wiring (GH#13993)', () => {
     const urls = get.mock.calls.map((call: unknown[]) => String(call[0]))
     expect(urls.some(u => u.includes('/sprints/'))).toBe(false)
     expect(wrapper.find('.chart-empty').exists()).toBe(true)
+  })
+})
+
+describe('SprintBoardView moves a card as the Kanban board does (#24526)', () => {
+  interface MoveVm {
+    columns: Array<Record<string, unknown>>
+    items: WorkItemLike[]
+    onDragStart(item: WorkItemLike): void
+    onDrop(col: string): Promise<void>
+  }
+
+  beforeEach(() => {
+    get.mockReset()
+    post.mockReset()
+  })
+
+  it('locks the card while its move is pending, then shows the refusal and rolls back', async () => {
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as MoveVm
+    let settle: (err: Error) => void = () => {}
+    post.mockImplementation(() => new Promise((_, reject) => { settle = reject }))
+    const card = vm.items[0]
+    vm.onDragStart(card)
+    const first = vm.onDrop('col-done')
+    await flushPromises()
+    expect(wrapper.find('.work-card[aria-busy="true"]').attributes('draggable')).toBe('false')
+    expect(wrapper.find("[role='status']").text()).toBe(en.llc.kanban.moving)
+
+    vm.onDragStart(card)
+    await vm.onDrop('col-ready')
+    expect(post).toHaveBeenCalledTimes(1)
+
+    settle(Object.assign(new Error('server wording'), { status: 403 }))
+    await first
+    await flushPromises()
+    expect(card.column_id).toBe('col-ready')
+    const alert = wrapper.find('.board-load-error[role="alert"]')
+    expect(alert.find('.board-load-error-text').text()).toBe(en.llc.board.moveFailed)
+    expect(alert.find('.board-load-error-detail').text()).toBe(en.llc.board.moveRefusedForbidden)
+    expect(wrapper.find('.work-card[aria-busy="true"]').exists()).toBe(false)
+  })
+
+  it('shows a full review column in the banner and sends no move', async () => {
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as MoveVm
+    vm.columns.push({ id: 'col-review', name: 'In Review', status_filter: ['in_review'], wip_limit: 1 })
+    vm.items.push({ ...vm.items[0], id: 'wi-9', column_id: 'col-review' })
+    vm.onDragStart(vm.items[0])
+    await vm.onDrop('col-review')
+    await flushPromises()
+
+    expect(post).not.toHaveBeenCalled()
+    expect(wrapper.find('.board-load-error-detail').text()).toBe(en.llc.board.moveRefusedWipFull)
   })
 })

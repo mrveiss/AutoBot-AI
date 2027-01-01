@@ -1047,6 +1047,16 @@
 .detail-fetch-error {
   color: var(--alert-text);
 }
+/* #24526: a board card whose move is still in flight, on both boards. */
+.work-card[aria-busy='true'] {
+  opacity: 0.6;
+}
+.board-card-moving {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  text-align: center;
+  padding: 0.5rem;
+}
 
 /* ============================================================
  * UI MODE (#18240) — Minimal hides advanced-only chrome

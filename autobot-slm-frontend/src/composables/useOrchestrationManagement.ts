@@ -7,7 +7,7 @@
  * Unified Orchestration Management Composable (Issue #850 Phase 3)
  *
  * Combines:
- * - useOrchestration (service definitions, fleet status, bulk actions)
+ * - Service definitions, fleet status and bulk actions (#838)
  * - Fleet services API (per-node service control from Phase 1)
  * - Fleet store integration
  * - WebSocket management for real-time updates
@@ -21,20 +21,12 @@ import { errorText } from '@/utils/errorText'
 import { useFleetStore } from '@/stores/fleet'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { createLogger } from '@autobot/ui'
-import type {
-  ServiceDefinition,
-  ServiceActionRequest,
-  ServiceMigrateRequest,
-  ServiceActionResponse,
-  FleetStatusResponse,
-  BulkActionRequest,
-  BulkActionResponse,
-} from '@/composables/useOrchestration'
+import {
+  extractErrorMessage,
+  useOrchestrationActions,
+} from '@/composables/useOrchestrationActions'
+import type { ServiceDefinition, FleetStatusResponse } from '@/types/orchestration'
 import type { components } from '@/types/generated/api'
-import type {
-  RestartAllServicesRequest,
-  RestartAllServicesResponse,
-} from '@/types/api-responses'
 
 const logger = createLogger('useOrchestrationManagement')
 
@@ -71,21 +63,6 @@ export interface FleetServicesResponse {
   total_services: number
 }
 
-/**
- * PATCH /api/orchestration/services/{name}/category
- * (autobot-slm-backend/api/orchestration.py:131).
- *
- * The server constrains the value with `pattern="^(autobot|system)$"`
- * (`orchestration.py:134`), but a Pydantic `pattern` is emitted as a JSON
- * Schema `pattern` and openapi-typescript can only render that as `string`.
- * The narrowing therefore restates a real server-side constraint that the
- * generated type is structurally unable to carry — sending anything else is a
- * guaranteed 422 — so it is kept rather than widened.
- */
-export type ServiceCategoryUpdate = components['schemas']['ServiceCategoryUpdate'] & {
-  category: 'autobot' | 'system'
-}
-
 // =============================================================================
 // Composable
 // =============================================================================
@@ -99,7 +76,7 @@ export function useOrchestrationManagement() {
   // Reactive State
   // ===========================================================================
 
-  // Service definitions and fleet status (from useOrchestration)
+  // Service definitions and fleet status
   const serviceDefinitions = ref<ServiceDefinition[]>([])
   const fleetStatus = ref<FleetStatusResponse | null>(null)
 
@@ -109,7 +86,7 @@ export function useOrchestrationManagement() {
 
   // Loading and error states
   const loading = ref(false)
-  const error = ref<string | null>(null)
+  const readError = ref<string | null>(null)
   const lastRefresh = ref<Date | null>(null)
 
   // Action tracking
@@ -119,6 +96,10 @@ export function useOrchestrationManagement() {
     serviceName: string
     action: string
   } | null>(null)
+
+  // Actions, and what a refused or failed one says; the reads below never clear it
+  const { actionError, ...actions } = useOrchestrationActions(loading, fetchFleetStatus)
+  const error = computed(() => actionError.value ?? readError.value)
 
   // ===========================================================================
   // Computed Properties
@@ -140,28 +121,12 @@ export function useOrchestrationManagement() {
   )
 
   // ===========================================================================
-  // Error Handling Helper
-  // ===========================================================================
-
-  function extractErrorMessage(e: unknown, fallback: string): string {
-    // `slmApiCompat` rejects with an axios-SHAPED error (`err.response.status`
-    // / `.data`) but not an axios instance, so `axios.isAxiosError` would miss
-    // it and every backend `detail` would degrade to `HTTP <n>`. Read the shape
-    // directly instead.
-    const detail = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
-    if (typeof detail === 'string' && detail.length > 0) {
-      return detail
-    }
-    return e instanceof Error ? e.message : fallback
-  }
-
-  // ===========================================================================
-  // Service Definitions API (from useOrchestration)
+  // Service Definitions API
   // ===========================================================================
 
   async function fetchServiceDefinitions(): Promise<ServiceDefinition[] | null> {
     loading.value = true
-    error.value = null
+    readError.value = null
 
     try {
       const response = await client.get<ServiceDefinition[]>('/orchestration/services')
@@ -169,7 +134,7 @@ export function useOrchestrationManagement() {
       lastRefresh.value = new Date()
       return response.data
     } catch (e) {
-      error.value = extractErrorMessage(e, 'Failed to fetch service definitions')
+      readError.value = extractErrorMessage(e, 'Failed to fetch service definitions')
       logger.error('Failed to fetch service definitions:', e)
       return null
     } finally {
@@ -186,19 +151,19 @@ export function useOrchestrationManagement() {
       )
       return response.data
     } catch (e) {
-      error.value = extractErrorMessage(e, 'Failed to fetch service definition')
+      readError.value = extractErrorMessage(e, 'Failed to fetch service definition')
       logger.error(`Failed to fetch service definition ${serviceName}:`, e)
       return null
     }
   }
 
   // ===========================================================================
-  // Fleet Status API (from useOrchestration)
+  // Fleet Status API
   // ===========================================================================
 
   async function fetchFleetStatus(): Promise<FleetStatusResponse | null> {
     loading.value = true
-    error.value = null
+    readError.value = null
 
     try {
       const response = await client.get<FleetStatusResponse>('/orchestration/status')
@@ -206,7 +171,7 @@ export function useOrchestrationManagement() {
       lastRefresh.value = new Date()
       return response.data
     } catch (e) {
-      error.value = extractErrorMessage(e, 'Failed to fetch fleet status')
+      readError.value = extractErrorMessage(e, 'Failed to fetch fleet status')
       logger.error('Failed to fetch fleet status:', e)
       return null
     } finally {
@@ -220,7 +185,7 @@ export function useOrchestrationManagement() {
 
   async function fetchFleetServices(): Promise<FleetServicesResponse | null> {
     loading.value = true
-    error.value = null
+    readError.value = null
     logger.info('Fetching fleet services from /fleet/services')
 
     try {
@@ -247,296 +212,11 @@ export function useOrchestrationManagement() {
       } else {
         logger.error('Failed to fetch fleet services:', e)
       }
-      error.value = extractErrorMessage(e, 'Failed to fetch fleet services')
+      readError.value = extractErrorMessage(e, 'Failed to fetch fleet services')
       return null
     } finally {
       loading.value = false
       logger.info('Fleet services loading complete, loading=false')
-    }
-  }
-
-  async function updateServiceCategory(
-    serviceName: string,
-    category: 'autobot' | 'system'
-  ): Promise<boolean> {
-    error.value = null
-
-    try {
-      await client.patch(`/fleet/services/${serviceName}/category`, {
-        category,
-      } as ServiceCategoryUpdate)
-      logger.info(`Updated ${serviceName} category to ${category}`)
-      return true
-    } catch (e) {
-      error.value = extractErrorMessage(e, 'Failed to update service category')
-      logger.error(`Failed to update ${serviceName} category:`, e)
-      return false
-    }
-  }
-
-  async function startFleetService(serviceName: string): Promise<ServiceActionResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<ServiceActionResponse>(
-        `/fleet/services/${serviceName}/start`
-      )
-      logger.info(`Fleet start ${serviceName}:`, response.data.message)
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to start ${serviceName} fleet-wide`)
-      logger.error(`Failed to start ${serviceName} fleet-wide:`, e)
-      return null
-    }
-  }
-
-  async function stopFleetService(serviceName: string): Promise<ServiceActionResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<ServiceActionResponse>(
-        `/fleet/services/${serviceName}/stop`
-      )
-      logger.info(`Fleet stop ${serviceName}:`, response.data.message)
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to stop ${serviceName} fleet-wide`)
-      logger.error(`Failed to stop ${serviceName} fleet-wide:`, e)
-      return null
-    }
-  }
-
-  async function restartFleetService(serviceName: string): Promise<ServiceActionResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<ServiceActionResponse>(
-        `/fleet/services/${serviceName}/restart`
-      )
-      logger.info(`Fleet restart ${serviceName}:`, response.data.message)
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to restart ${serviceName} fleet-wide`)
-      logger.error(`Failed to restart ${serviceName} fleet-wide:`, e)
-      return null
-    }
-  }
-
-  // ===========================================================================
-  // Individual Service Control (from useOrchestration)
-  // ===========================================================================
-
-  async function startService(
-    serviceName: string,
-    options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<ServiceActionResponse>(
-        `/orchestration/services/${serviceName}/start`,
-        options || {}
-      )
-      // #15224: HTTP 200 with `success: false` is a real response shape
-      // (api/orchestration.py returns `success=success` at 200). The deleted
-      // ServicesView.vue set errorMessage on exactly this branch; without it the
-      // operator clicks the button, the action fails, and nothing appears.
-      if (!response.data.success) {
-        error.value = response.data.message || `Failed to start ${serviceName}`
-        logger.error(`Start service ${serviceName} failed:`, response.data.message)
-      } else {
-        logger.info(`Start service ${serviceName}:`, response.data.message)
-      }
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to start ${serviceName}`)
-      logger.error(`Failed to start service ${serviceName}:`, e)
-      return null
-    }
-  }
-
-  async function stopService(
-    serviceName: string,
-    options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<ServiceActionResponse>(
-        `/orchestration/services/${serviceName}/stop`,
-        options || {}
-      )
-      // #15224: HTTP 200 with `success: false` is a real response shape
-      // (api/orchestration.py returns `success=success` at 200). The deleted
-      // ServicesView.vue set errorMessage on exactly this branch; without it the
-      // operator clicks the button, the action fails, and nothing appears.
-      if (!response.data.success) {
-        error.value = response.data.message || `Failed to stop ${serviceName}`
-        logger.error(`Stop service ${serviceName} failed:`, response.data.message)
-      } else {
-        logger.info(`Stop service ${serviceName}:`, response.data.message)
-      }
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to stop ${serviceName}`)
-      logger.error(`Failed to stop service ${serviceName}:`, e)
-      return null
-    }
-  }
-
-  async function restartService(
-    serviceName: string,
-    options?: ServiceActionRequest
-  ): Promise<ServiceActionResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<ServiceActionResponse>(
-        `/orchestration/services/${serviceName}/restart`,
-        options || {}
-      )
-      // #15224: HTTP 200 with `success: false` is a real response shape
-      // (api/orchestration.py returns `success=success` at 200). The deleted
-      // ServicesView.vue set errorMessage on exactly this branch; without it the
-      // operator clicks the button, the action fails, and nothing appears.
-      if (!response.data.success) {
-        error.value = response.data.message || `Failed to restart ${serviceName}`
-        logger.error(`Restart service ${serviceName} failed:`, response.data.message)
-      } else {
-        logger.info(`Restart service ${serviceName}:`, response.data.message)
-      }
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to restart ${serviceName}`)
-      logger.error(`Failed to restart service ${serviceName}:`, e)
-      return null
-    }
-  }
-
-  // ===========================================================================
-  // Service Migration (from useOrchestration)
-  // ===========================================================================
-
-  async function migrateService(
-    serviceName: string,
-    request: ServiceMigrateRequest
-  ): Promise<ServiceActionResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<ServiceActionResponse>(
-        `/orchestration/services/${serviceName}/migrate`,
-        request
-      )
-      logger.info(`Migrate service ${serviceName}:`, response.data.message)
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to migrate ${serviceName}`)
-      logger.error(`Failed to migrate service ${serviceName}:`, e)
-      return null
-    }
-  }
-
-  // ===========================================================================
-  // Bulk Actions (from useOrchestration)
-  // ===========================================================================
-
-  async function startAllServices(
-    options?: BulkActionRequest
-  ): Promise<BulkActionResponse | null> {
-    loading.value = true
-    error.value = null
-
-    try {
-      const response = await client.post<BulkActionResponse>(
-        '/orchestration/start-all',
-        options || {}
-      )
-      logger.info('Start all services:', response.data)
-      await fetchFleetStatus()
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, 'Failed to start all services')
-      logger.error('Failed to start all services:', e)
-      return null
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function stopAllServices(
-    options?: BulkActionRequest
-  ): Promise<BulkActionResponse | null> {
-    loading.value = true
-    error.value = null
-
-    try {
-      const response = await client.post<BulkActionResponse>(
-        '/orchestration/stop-all',
-        options || {}
-      )
-      logger.info('Stop all services:', response.data)
-      await fetchFleetStatus()
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, 'Failed to stop all services')
-      logger.error('Failed to stop all services:', e)
-      return null
-    } finally {
-      loading.value = false
-    }
-  }
-
-  async function restartAllServices(
-    options?: BulkActionRequest
-  ): Promise<BulkActionResponse | null> {
-    loading.value = true
-    error.value = null
-
-    try {
-      const response = await client.post<BulkActionResponse>(
-        '/orchestration/restart-all',
-        options || {}
-      )
-      logger.info('Restart all services:', response.data)
-      await fetchFleetStatus()
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, 'Failed to restart all services')
-      logger.error('Failed to restart all services:', e)
-      return null
-    } finally {
-      loading.value = false
-    }
-  }
-
-  // Restart All Services on a Node (Issue #725 parity — #15224)
-  async function restartAllNodeServices(
-    nodeId: string,
-    options?: RestartAllServicesRequest
-  ): Promise<RestartAllServicesResponse | null> {
-    error.value = null
-
-    try {
-      const response = await client.post<RestartAllServicesResponse>(
-        `/nodes/${nodeId}/services/restart-all`,
-        options || {}
-      )
-      // #15224 review: HTTP 200 with `success: false` is a real response
-      // shape (a partial restart) — ServicesView.vue set errorMessage on
-      // exactly this branch. Without it here, a partial failure was only
-      // ever logged, invisible to the operator watching the UI.
-      if (!response.data.success) {
-        error.value = response.data.message || `Restart all services on ${nodeId} partially failed`
-        logger.error(`Restart all services on ${nodeId} partially failed:`, response.data.message)
-      } else {
-        logger.info(`Restart all services on ${nodeId}:`, response.data.message)
-      }
-      return response.data
-    } catch (e) {
-      error.value = extractErrorMessage(e, `Failed to restart all services on ${nodeId}`)
-      logger.error(`Failed to restart all services on ${nodeId}:`, e)
-      return null
     }
   }
 
@@ -583,20 +263,8 @@ export function useOrchestrationManagement() {
   // ===========================================================================
 
   function clearError(): void {
-    error.value = null
-  }
-
-  /**
-   * Set the error banner text directly.
-   *
-   * #15224 review: a caller that does its own refresh after an action (e.g.
-   * OrchestrationView's restart-all confirmation) can otherwise have its
-   * failure message wiped by that refresh's own `error.value = null` before
-   * the banner ever renders it. Refresh first, then call this to restore
-   * the message the user actually needs to see.
-   */
-  function setError(message: string): void {
-    error.value = message
+    actionError.value = null
+    readError.value = null
   }
 
   function reset(): void {
@@ -605,7 +273,7 @@ export function useOrchestrationManagement() {
     fleetServices.value = []
     totalFleetServices.value = 0
     loading.value = false
-    error.value = null
+    clearError()
     lastRefresh.value = null
     actionInProgress.value = false
     activeAction.value = null
@@ -655,24 +323,9 @@ export function useOrchestrationManagement() {
 
     // Fleet services
     fetchFleetServices,
-    updateServiceCategory,
-    startFleetService,
-    stopFleetService,
-    restartFleetService,
 
-    // Individual service control
-    startService,
-    stopService,
-    restartService,
-
-    // Service migration
-    migrateService,
-
-    // Bulk actions
-    startAllServices,
-    stopAllServices,
-    restartAllServices,
-    restartAllNodeServices,
+    // Every action: service, fleet-wide, migration, category, bulk
+    ...actions,
 
     // WebSocket
     initializeWebSocket,
@@ -680,7 +333,6 @@ export function useOrchestrationManagement() {
 
     // Utilities
     clearError,
-    setError,
     reset,
     setActiveAction,
     clearActiveAction,

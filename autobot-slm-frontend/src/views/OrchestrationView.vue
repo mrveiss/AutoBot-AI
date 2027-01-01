@@ -614,19 +614,13 @@ async function applyRestartAllResult(
   if (!result) return
 
   restartAllProgress.value = { total: result.total_services, completed: result.successful_restarts }
-  // Refresh first: fetchFleetServices() resets orchestration.error itself,
-  // which would otherwise wipe a partial-failure message set below before
-  // the banner (OrchestrationView template, orchestration.error) ever shows
-  // it — a real HTTP 200 + success:false shape ServicesView.vue surfaced
-  // via errorMessage and this consolidation had silently dropped (#15224 review).
   await orchestration.fetchFleetServices()
 
   if (result.success) {
     logger.info(`Restarted all services on ${hostname}`)
   } else {
-    const message = result.message || t('orchestrationView.restartAllPartiallyFailed', { hostname })
+    const message = orchestration.error || t('orchestrationView.restartAllPartiallyFailed', { hostname })
     logger.error(`Restart all services partially failed on ${hostname}: ${result.message}`)
-    orchestration.setError(message)
     showToast(message, 'error')
   }
 }
@@ -1058,7 +1052,7 @@ onUnmounted(() => {
     >
       <template #actions>
         <button
-          @click="restartRefresh"
+          @click="orchestration.clearError(), restartRefresh()"
           class="text-sm underline"
         >
           {{ $t('orchestrationView.retry') }}
