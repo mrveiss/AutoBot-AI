@@ -48,8 +48,16 @@ from .npu_code_search_patterns import (
     language_name_for_extension,
     source_kb_filters,
 )
-from .npu_code_search_reader import cache_reader, serialize_results
+from .npu_code_search_reader import cache_reader, read_cache, write_cache
+from .npu_code_search_scan import (
+    REGEX_NOT_OFFERED,
+    CodeIndexError,
+    delete_matching,
+    require_index,
+    searchable_entries,
+)
 from .npu_code_search_status import fetch_index_status
+from .npu_code_search_store import KEY_FORMAT, current_record, element_entries, remove_file_entry, store_file_entry
 from .standardized_agent import ActionHandler, StandardizedAgent
 
 logger = get_logger(__name__)
@@ -344,7 +352,9 @@ class NPUCodeSearchAgent(StandardizedAgent):
                 continue
             relative_path = os.path.relpath(path, root_path)
             try:
-                await self._index_file(path, relative_path, root_path, source_id)
+                if await self._index_file(path, relative_path, root_path, source_id) is False:
+                    skipped += 1  # blank: it gets no index entry, so it is not counted as indexed
+                    continue
                 indexed += 1
                 if indexed % 100 == 0:
                     self.logger.info("Indexed %s files...", indexed)
@@ -365,11 +375,15 @@ class NPUCodeSearchAgent(StandardizedAgent):
         """Generate the source's index key for a root path (Issue #398: extracted)."""
         return f"{self._scope(source_id)}meta:{hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()}"
 
-    async def _store_index_metadata(self, index_key: str, root_path: str, indexed_files: int) -> None:
+    async def _store_index_metadata(
+        self, index_key: str, root_path: str, indexed_files: int, failed_files: int = 0
+    ) -> None:
         """Store indexing metadata to Redis (Issue #398: extracted)."""
         metadata = {
             "root_path": root_path,
             "indexed_files": indexed_files,
+            "failed_files": failed_files,
+            "key_format": KEY_FORMAT,
             "timestamp": time.time(),
             "npu_available": self.npu_available,
         }
@@ -383,18 +397,24 @@ class NPUCodeSearchAgent(StandardizedAgent):
             "status": "success",
             "indexed_files": indexed_files,
             "skipped_files": skipped_files,
+            "failed_files": len(errors),  # all of them; only the first ten are listed
             "errors": errors[:10],
             "execution_time": execution_time,
             "index_key": index_key,
         }
 
     async def index_codebase(
-        self, root_path: str, force_reindex: bool = False, *, source_id: str | None = None
+        self,
+        root_path: str,
+        force_reindex: bool = False,
+        *,
+        source_id: str | None = None,
+        replacing: float | None = None,
     ) -> Dict[str, Any]:
         """Index a codebase under ``source_id``'s keys (Issue #398, #20402); runs of one source are serialised."""
         scope = self._scope(source_id)  # refuse an unscoped index before touching anything
         async with self._index_lock(scope):
-            return await self._index_codebase_locked(root_path, force_reindex, source_id)
+            return await self._index_codebase_locked(root_path, force_reindex, source_id, replacing)
 
     async def _index_tree(self, root_path: str, errors: list, source_id: str | None) -> tuple:
         """Walk ``root_path`` and index every file; return (indexed, skipped) counts."""
@@ -407,7 +427,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         return indexed_files, skipped_files
 
     async def _index_codebase_locked(
-        self, root_path: str, force_reindex: bool, source_id: str | None
+        self, root_path: str, force_reindex: bool, source_id: str | None, replacing: float | None = None
     ) -> Dict[str, Any]:
         """The index run itself; callers hold the source's lock."""
         start_time = time.time()
@@ -421,13 +441,16 @@ class NPUCodeSearchAgent(StandardizedAgent):
             self.logger.info("Starting codebase indexing: %s", root_path)
             index_key = self._get_index_key(root_path, source_id)
 
-            already_indexed = await asyncio.to_thread(self.redis_client.exists, index_key)
-            if not force_reindex and already_indexed:
+            record = await asyncio.to_thread(current_record, self.redis_client, index_key)
+            # ``replacing`` is the time of a record whose entries were found gone: rebuild only if it is still that one
+            rebuild = force_reindex or (replacing is not None and record.get("timestamp") == replacing)
+            if record and not rebuild:
                 self.logger.info("Codebase already indexed, use force_reindex=True to re-index")
                 return {"status": "already_indexed", "index_key": index_key}
 
             indexed_files, skipped_files = await self._index_tree(root_path, errors, source_id)
-            await self._store_index_metadata(index_key, root_path, indexed_files)
+            if indexed_files or not errors:  # a run where every file failed is tried again (#24409)
+                await self._store_index_metadata(index_key, root_path, indexed_files, len(errors))
             execution_time = time.time() - start_time
             self.logger.info("Indexing complete: %d files in %.2fs", indexed_files, execution_time)
             return self._build_index_result(indexed_files, skipped_files, errors, execution_time, index_key)
@@ -449,32 +472,6 @@ class NPUCodeSearchAgent(StandardizedAgent):
             "elements": elements,
             "indexed_at": time.time(),
         }
-
-    def _store_file_to_redis(
-        self,
-        file_key: str,
-        language_key: str,
-        index_data_json: str,
-        relative_path: str,
-        elements: Dict[str, List],
-        scope: str,
-        root_path: str,
-    ) -> None:
-        """Store file index to Redis under the source's ``scope`` prefix (Issue #398, #20402)."""
-        self.redis_client.setex(file_key, TTL_24_HOURS, index_data_json)
-        self.redis_client.sadd(language_key, relative_path)
-        self.redis_client.expire(language_key, TTL_24_HOURS)
-        for element_type, element_list in elements.items():
-            for element in element_list:
-                element_key = f"{scope}element:{element_type}:{element['name']}"
-                element_data = {
-                    "file_path": relative_path,
-                    "root_path": root_path,
-                    "line_number": element.get("line_number", 0),
-                    "context": element.get("context", ""),
-                }
-                self.redis_client.lpush(element_key, json.dumps(element_data))
-                self.redis_client.expire(element_key, TTL_24_HOURS)
 
     def _extract_element_code(self, content: str, line_number: int, element_type: str, max_lines: int = 50) -> str:
         """Extract code for a specific element with context.
@@ -567,11 +564,14 @@ class NPUCodeSearchAgent(StandardizedAgent):
             async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                 content = await f.read()
 
-            if not content.strip():
-                return
+            language = language_name_for_extension(os.path.splitext(file_path)[1])
+            if not content.strip():  # it may have had an entry before it became blank
+                stored_as = os.path.join(root_path, relative_path)
+                await asyncio.to_thread(
+                    remove_file_entry, self.redis_client, self._scope(source_id), stored_as, language
+                )
+                return False
 
-            file_ext = os.path.splitext(file_path)[1]
-            language = language_name_for_extension(file_ext)
             elements = extract_code_elements(content, language, self.language_patterns)
 
             # the absolute path, the identity every other search returns: hybrid merges on (path, line) (#20402)
@@ -584,34 +584,12 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
             index_data = self._build_file_index_data(relative_path, language, content, elements, root_path)
 
-            await self._persist_file_index(index_data, relative_path, language, elements, root_path, source_id)
+            await asyncio.to_thread(store_file_entry, self.redis_client, self._scope(source_id), index_data)
 
         except OSError as e:
             raise OSError(f"Failed to read file {file_path}: {e}")
         except Exception as e:
             raise Exception(f"Failed to index file {file_path}: {e}")
-
-    async def _persist_file_index(
-        self,
-        index_data: Dict[str, Any],
-        relative_path: str,
-        language: str,
-        elements: Dict[str, List],
-        root_path: str,
-        source_id: str | None,
-    ) -> None:
-        """Write one file's index entry under its source's keys (#20402)."""
-        scope = self._scope(source_id)
-        await asyncio.to_thread(
-            self._store_file_to_redis,
-            f"{scope}file:{relative_path}",
-            f"{scope}lang:{language}",
-            json.dumps(index_data),
-            relative_path,
-            elements,
-            scope,
-            root_path,
-        )
 
     def _get_search_cache_key(
         self, query: str, search_type: str, language: str | None, source_id: str | None, reader: str = ""
@@ -705,13 +683,15 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
         try:
             semantic_results = await self._search_code_embeddings(query, language, max_results * 2, source_id)
-        except EmbeddingUnavailableError:
+        except (EmbeddingUnavailableError, CodeIndexError):
             raise  # never keyword-only results in place of a refused semantic half (#18185)
         except Exception as e:
             self.logger.warning("Hybrid: semantic search failed: %s", e)
 
         try:
             keyword_results = await self._search_exact(query, language, max_results * 2, source_id)
+        except CodeIndexError:
+            raise  # an index that cannot be read is a failed search (#24409)
         except Exception as e:
             self.logger.warning("Hybrid: keyword search failed: %s", e)
 
@@ -738,19 +718,17 @@ class NPUCodeSearchAgent(StandardizedAgent):
             return await self._search_elements(query, language, max_results, source_id)
         elif search_type == "exact":
             return await self._search_exact(query, language, max_results, source_id)
-        elif search_type == "regex":
-            return await self._search_regex(query, language, max_results, source_id)
         elif search_type == "hybrid":
             return await self._search_hybrid(query, language, max_results, source_id)
         return await self._search_semantic(query, language, max_results, source_id, principal)
 
     async def _cached_results(self, cache_key: str | None, start_time: float) -> List[NpuCodeSearchResult] | None:
         """Results cached under ``cache_key``, recording the hit in stats; None on a miss or with no key."""
-        cached_result = cache_key and await asyncio.to_thread(self.redis_client.get, cache_key)
-        if not cached_result:
+        cached = await read_cache(self.redis_client, cache_key) if cache_key else None
+        if cached is None:
             return None
         self.stats.redis_cache_hit = True
-        results = [NpuCodeSearchResult(**r) for r in json.loads(cached_result)]
+        results = [NpuCodeSearchResult(**r) for r in cached]
         self.stats.search_time_ms = (time.time() - start_time) * 1000
         self.stats.results_count = len(results)
         return results
@@ -758,8 +736,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
     async def _cache_and_record(self, cache_key: str | None, results: list, start_time: float) -> None:
         """Cache a search's results and record its stats (#3290: keep the npu_acceleration_used the search set)."""
         if cache_key:
-            payload = json.dumps(serialize_results(results))
-            await asyncio.to_thread(self.redis_client.setex, cache_key, self.cache_ttl, payload)
+            await write_cache(self.redis_client, cache_key, self.cache_ttl, results)
         self.stats.search_time_ms = (time.time() - start_time) * 1000
         self.stats.redis_cache_hit = False
         self.stats.results_count = len(results)
@@ -776,6 +753,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
     ) -> List[NpuCodeSearchResult]:
         """Search ONE source's indexed code; no source, no search (Issue #398, #20402)."""
         self._scope(source_id)  # outside the try below: a refusal must not read as "no matches"
+        if search_type == "regex":  # #24409: no time limit for a typed pattern; built-ins use scan_patterns
+            raise ValueError(REGEX_NOT_OFFERED)
         start_time = time.time()
 
         try:
@@ -795,6 +774,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
         except EmbeddingUnavailableError:
             raise  # a refused query space is a failed search, never "no matches" (#18185)
+        except CodeIndexError:
+            raise  # nor is an index that cannot be read (#24409)
         except Exception as e:
             self.logger.error("Code search failed: %s", e)
             return []
@@ -807,27 +788,21 @@ class NPUCodeSearchAgent(StandardizedAgent):
 
         # Search across all element types - Issue #380: Use module-level tuple
         for element_type in _CODE_ELEMENT_TYPES:
-            element_key = f"{self._scope(source_id)}element:{element_type}:{query}"
-            # Issue #361 - avoid blocking
-            element_data_list = await asyncio.to_thread(self.redis_client.lrange, element_key, 0, max_results)
-
-            for element_data in element_data_list:
+            scope = self._scope(source_id)
+            found = await element_entries(self.redis_client, scope, element_type, query, language, max_results)
+            for element in found:
                 try:
-                    result = await self._element_result(json.loads(element_data), element_type, query, language)
-                    if result is not None:
-                        results.append(result)
+                    results.append(await self._element_result(element, element_type, query))
                 except Exception as e:
                     self.logger.error("Error processing element result: %s", e)
 
+        if not results:
+            await require_index(self, source_id)
         return results[:max_results]
 
-    async def _element_result(
-        self, element: Dict[str, Any], element_type: str, query: str, language: str | None
-    ) -> NpuCodeSearchResult | None:
-        """Build the exact-match result for one indexed element; None if the language filter excludes it."""
+    async def _element_result(self, element: Dict[str, Any], element_type: str, query: str) -> NpuCodeSearchResult:
+        """Build the exact-match result for one indexed element."""
         file_path = os.path.join(element.get("root_path", ""), element["file_path"])
-        if language and not self._file_matches_language(file_path, language):
-            return None
         root_path = element.get("root_path") or ""
         content_lines = await self._get_file_context(file_path, element["line_number"], root_path=root_path)
         return NpuCodeSearchResult(
@@ -882,98 +857,11 @@ class NPUCodeSearchAgent(StandardizedAgent):
     ) -> List[NpuCodeSearchResult]:
         """Perform exact string search"""
         results = []
-        pattern = f"{self._scope(source_id)}file:*"
-        # Issue #361 - avoid blocking
-        file_keys = await asyncio.to_thread(self.redis_client.keys, pattern)
-
-        for file_key in file_keys:
-            try:
-                # Issue #361 - avoid blocking
-                file_data_raw = await asyncio.to_thread(self.redis_client.get, file_key)
-                file_data = json.loads(file_data_raw)
-                file_results = await self._search_file_exact(file_data, query, language)
-                results.extend(file_results)
-                if len(results) >= max_results:
-                    return results[:max_results]
-            except Exception as e:
-                self.logger.error("Error processing file key %s: %s", file_key, e)
-
-        return results
-
-    def _search_lines_regex(
-        self, lines: List[str], pattern, query: str, file_path: str, language: str
-    ) -> List[NpuCodeSearchResult]:
-        """Search lines with regex pattern (Issue #334 - extracted helper)."""
-        results = []
-        for i, line in enumerate(lines):
-            matches = list(pattern.finditer(line))
-            if not matches:
-                continue
-            context_lines = self._get_context_lines(lines, i, 2)
-            # Create one result per match
-            for match in matches:
-                result = NpuCodeSearchResult(
-                    file_path=file_path,
-                    content=line.strip(),
-                    line_number=i + 1,
-                    confidence=0.9,
-                    context_lines=context_lines,
-                    metadata={
-                        "search_type": "regex",
-                        "query": query,
-                        "match": match.group(),
-                        "language": language,
-                    },
-                )
-                results.append(result)
-        return results
-
-    async def _search_file_regex(
-        self, file_data: Dict[str, Any], pattern, query: str, language: str | None
-    ) -> List[NpuCodeSearchResult]:
-        """Search single file with regex (Issue #334 - extracted helper)."""
-        file_path = os.path.join(file_data.get("root_path", ""), file_data["file_path"])
-        file_language = file_data["language"]
-
-        if language and file_language != language:
-            return []
-
-        try:
-            file_path, content = await self._read_indexed(file_path, file_data.get("root_path") or "")
-            lines = content.splitlines()
-            return self._search_lines_regex(lines, pattern, query, file_path, file_language)
-        except Exception as e:
-            self.logger.error("Error processing file %s: %s", file_path, e)
-        return []
-
-    async def _search_regex(
-        self, query: str, language: str | None, max_results: int, source_id: str | None = None
-    ) -> List[NpuCodeSearchResult]:
-        """Perform regex search"""
-        import re
-
-        try:
-            safe_query = re.escape(query)
-            pattern = re.compile(safe_query, re.IGNORECASE | re.MULTILINE)
-        except re.error as e:
-            self.logger.error("Invalid regex pattern: %s, error: %s", query, e)
-            return []
-
-        results = []
-        file_keys = await asyncio.to_thread(self.redis_client.keys, f"{self._scope(source_id)}file:*")  # #361
-
-        for file_key in file_keys:
-            try:
-                file_data_raw = await asyncio.to_thread(self.redis_client.get, file_key)
-                file_data = json.loads(file_data_raw)
-                file_results = await self._search_file_regex(file_data, pattern, query, language)
-                results.extend(file_results)
-                if len(results) >= max_results:
-                    return results[:max_results]
-            except Exception as e:
-                self.logger.error("Error processing file key %s: %s", file_key, e)
-
-        return results
+        async for file_data in searchable_entries(self, source_id):
+            results.extend(await self._search_file_exact(file_data, query, language))
+            if len(results) >= max_results:
+                break
+        return results[:max_results]
 
     def _calculate_semantic_match(self, line: str, query_words: List[str]) -> tuple | None:
         """Calculate semantic match score for a line (Issue #334 - extracted helper)."""
@@ -1178,17 +1066,12 @@ class NPUCodeSearchAgent(StandardizedAgent):
         """
         results = []
         query_words = query.lower().split()
-        pattern = f"{self._scope(source_id)}file:*"
-        file_keys = await asyncio.to_thread(self.redis_client.keys, pattern)
-
-        for file_key in file_keys:
+        async for file_data in searchable_entries(self, source_id):
             try:
-                file_data_raw = await asyncio.to_thread(self.redis_client.get, file_key)
-                file_data = json.loads(file_data_raw)
                 file_results = await self._search_file_semantic(file_data, query, query_words, language)
                 results.extend(file_results)
             except Exception as file_error:
-                self.logger.error("Error processing file key %s: %s", file_key, file_error)
+                self.logger.error("Error processing indexed file %s: %s", file_data.get("file_path"), file_error)
 
         results.sort(key=lambda x: x.confidence, reverse=True)
         # Issue #3290: word-matching never uses NPU — record this accurately
@@ -1220,12 +1103,6 @@ class NPUCodeSearchAgent(StandardizedAgent):
             self.logger.warning("NPU semantic search failed: %s, using word matching", e)
 
         return await self._fallback_word_matching(query, language, max_results, source_id)
-
-    def _file_matches_language(self, file_path: str, language: str) -> bool:
-        """Check if file matches the specified language"""
-        file_ext = os.path.splitext(file_path)[1]
-        detected_language = language_name_for_extension(file_ext)
-        return detected_language == language
 
     async def _read_indexed(self, file_path: str, root_path: str | None) -> tuple[str, str]:
         """Read the file an index entry names, if it still opens within *root_path* (#12358); else ``ValueError``."""
@@ -1270,16 +1147,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
     async def clear_cache(self) -> Dict[str, Any]:
         """Clear search cache"""
         try:
-            pattern = f"{self.search_cache_prefix}*"
-
-            # Issue #361 - avoid blocking
-            def _clear_cache():
-                keys = self.redis_client.keys(pattern)
-                if keys:
-                    return self.redis_client.delete(*keys)
-                return 0
-
-            deleted = await asyncio.to_thread(_clear_cache)
+            deleted = await delete_matching(self, f"{self.search_cache_prefix}*")
             return {"status": "success", "keys_deleted": deleted}
         except Exception as e:
             logger.error("Failed to clear cache: %s", e)
@@ -1291,13 +1159,14 @@ class NPUCodeSearchAgent(StandardizedAgent):
         try:
             await self._ensure_redis()
             prefix = self._source_cache_prefix(source_id)
-            file_count, language_stats, cache_count = await fetch_index_status(self.redis_async_client, scope, prefix)
+            files, languages, cached, stale = await fetch_index_status(self.redis_async_client, scope, prefix)
 
             return {
-                "total_files_indexed": file_count,
-                "languages": language_stats,
+                "total_files_indexed": files,
+                "languages": languages,
+                "needs_rebuild": stale,
                 "npu_available": self.npu_available,
-                "cache_keys": cache_count,
+                "cache_keys": cached,
                 # Issue #3290: surface NPU utilisation so it can be monitored
                 "npu_acceleration_used": self._npu_by_source.get(source_id, False),
                 "last_search_device": ("npu" if self._npu_by_source.get(source_id) else "cpu"),
@@ -1320,7 +1189,7 @@ async def search_codebase(
     source_id: str | None = None,
     principal: KbPrincipal = SYSTEM_SCOPE,
 ) -> List[NpuCodeSearchResult]:
-    """Search ONE source's index: ``search_type`` is semantic/exact/regex/element/hybrid (#20402)."""
+    """Search ONE source's index: ``search_type`` is semantic/exact/element/hybrid (#20402)."""
     agent = get_npu_code_search()
     return await agent.search_code(query, search_type, language, max_results, source_id=source_id, principal=principal)
 
