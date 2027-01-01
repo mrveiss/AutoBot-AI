@@ -87,7 +87,7 @@ def nightly(tmp_path, programs):
     def _nightly(pg_dumpall: str):
         _program(programs, "pg_dumpall", pg_dumpall)
         done = _run(script, programs)
-        names = {path.name for path in backups.iterdir()}
+        names = set(os.listdir(backups))
         earlier = {"postgresql-all-earlier.sql.gz", "postgresql-all-earlier2.sql.gz.partial"}
         assert earlier <= names, "files of earlier runs are not this run's to remove"
         return done, sorted(backups / name for name in names - earlier)

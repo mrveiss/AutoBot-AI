@@ -78,7 +78,8 @@ def test_the_hybrid_migration_never_claims_to_have_imported(tmp_path, redis_cli,
     assert done.returncode == 1, done.stdout + done.stderr
     assert "completed" not in done.stdout
     assert ("data-migration.yml" in done.stdout) is exported
-    assert bool(list(tmp_path.glob("*/redis-dump.rdb"))) is exported
+    dumps = [name for name in os.listdir(tmp_path) if (tmp_path / name / "redis-dump.rdb").is_file()]
+    assert bool(dumps) is exported
 
 
 def test_without_a_local_container_there_is_nothing_to_migrate(tmp_path):

@@ -22,6 +22,9 @@ pytestmark = pytest.mark.skipif(_SH is None, reason="sh is required")
 _EMPTY = "# Server\nprocess_id:41\n# Persistence\nloading:0\n# Replication\nrole:master\n# Keyspace\n"
 _HOLDS = _EMPTY + "db7:keys=3,expires=0,avg_ttl=0\n"
 _SETTINGS = {"appendonly": "no", "dir": "/srv/redis", "dbfilename": "dump.rdb"}
+_UNIT = "/system.slice/redis-stack-server.service"
+#: The unit's main process is the wrapper script (40); the Redis that answers is its child (41), in the same group.
+_MAIN_PID = "40"
 
 
 def _import_tasks() -> list[dict]:
@@ -53,7 +56,13 @@ def _ask(programs, task: dict, **names: object) -> dict:
 
 
 def _refusal(
-    tmp_path, info: str | None = _EMPTY, settings: dict | None = None, unit: str = "41", conf: str = "", **names: object
+    tmp_path,
+    info: str | None = _EMPTY,
+    settings: dict | None = None,
+    cgroup: str = f"0::{_UNIT}\n",
+    unit: str = _UNIT,
+    conf: str = "",
+    **names: object,
 ) -> str:
     """The reason for not importing, for a Redis that answers with *info* and *settings*; None: it answers nothing."""
     programs = tmp_path / "bin"
@@ -76,7 +85,14 @@ def _refusal(
     argv = named(tasks, "Look for an append-only setting")["command"]["argv"]
     argv = [str(_render(part, _redis_info=registered)) for part in argv]
     names["_redis_conf"] = {"rc": _run(argv, programs).returncode}
-    names["_redis_unit"] = {"stdout": f"{unit}\n"}
+    _program(programs, "systemctl", f'case "$*" in *ControlGroup*) echo "{unit}" ;; *) echo {_MAIN_PID} ;; esac')
+    shown = _run(named(tasks, "Ask which control group the unit has")["command"].split(), programs)
+    names["_redis_unit"] = {"stdout": shown.stdout}
+    asked = named(tasks, "Ask which control group the Redis that answers is in")
+    pid = _render(asked["vars"]["_pid"], _redis_info=registered)
+    read = _render(asked["command"]["argv"][1], _pid=pid or "")
+    assert read == ("/proc/41/cgroup" if "process_id" in (info or "") else "/proc/0/cgroup")
+    names["_redis_cgroup"] = {"stdout": cgroup}
     decide = named(tasks, "Decide whether the dump may replace what is there")
     return _fact(
         decide, "migration_redis_refusal", _redis_info=registered, _redis_settings={"results": results}, **names
@@ -109,9 +125,42 @@ def test_a_redis_that_still_loads_is_refused_whatever_was_passed(tmp_path):
     assert "still loading" in _refusal(tmp_path, info=loading, migration_replace_target_data="true")
 
 
-@pytest.mark.parametrize("unit", ["7", "0", ""])
-def test_a_redis_that_is_not_the_units_process_is_refused(tmp_path, unit):
-    assert "not the process of the unit" in _refusal(tmp_path, unit=unit, migration_replace_target_data="true")
+@pytest.mark.parametrize(
+    "cgroup",
+    [
+        f"0::{_UNIT}\n",
+        f"12:memory:/system.slice\n1:name=systemd:{_UNIT}\n0::{_UNIT}\n",
+        f"11:cpu,cpuacct:/\n1:name=systemd:{_UNIT}",
+    ],
+    ids=["v2", "hybrid", "v1"],
+)
+def test_a_child_of_the_units_wrapper_is_the_units_redis(tmp_path, cgroup):
+    assert _refusal(tmp_path, cgroup=cgroup) == ""
+
+
+def test_a_unit_inside_a_container_is_compared_with_the_same_whole_path(tmp_path):
+    inside = f"/lxc/node{_UNIT}"
+
+    assert _refusal(tmp_path, unit=inside, cgroup=f"0::{inside}\n") == ""
+
+
+@pytest.mark.parametrize(
+    "cgroup",
+    [
+        "0::/system.slice/docker-1f2e.scope\n",
+        "0::/system.slice/my-redis-stack-server.service\n",
+        f"0::{_UNIT}.d\n",
+        f"0::/lxc/node{_UNIT}\n",
+        f"4:memory:{_UNIT}\n1:name=systemd:/user.slice\n",
+        "",
+    ],
+)
+def test_a_redis_outside_the_unit_is_refused(tmp_path, cgroup):
+    assert "not a process of the unit" in _refusal(tmp_path, cgroup=cgroup, migration_replace_target_data="true")
+
+
+def test_a_unit_without_a_control_group_is_refused(tmp_path):
+    assert "not a process of the unit" in _refusal(tmp_path, unit="", migration_replace_target_data="true")
 
 
 @pytest.mark.parametrize("line", ["appendonly yes\n", '  appendonly "yes"\n'])

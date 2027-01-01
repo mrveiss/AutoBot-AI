@@ -337,6 +337,9 @@ its owner can read it.
 #### What the data migration moves
 
 - `deploy-full.yml` moves nothing of an old Docker setup unless `-e migrate_docker_data=true` is passed.
+- A database and its `-wal`, `-shm` and `-journal` files are one group: any of them at the target occupies all, and
+  they move or stay together.
+- A name with a line break, and a file whose folder is taken by a file at the target, are named and left.
 - A file that is already at a target is left as it was and named. `-e migration_replace_target_files=true` replaces
   files in data, logs and models, keeping the old one as `<name>.before-migration-<run>`. Settings (`/etc/autobot`) and
   env files are never replaced.
@@ -353,7 +356,7 @@ and it imports only when all of these hold:
 |---|---|
 | It answers | Not imported: treated as holding data |
 | It has finished loading | Not imported, whatever was passed |
-| It is the process of the unit that is stopped (`process_id` = `MainPID`) | Not imported |
+| It is a process of the unit that is stopped: `/proc/<process_id>/cgroup` names the unit's `ControlGroup` | Not imported |
 | No database holds a key | Not imported, unless `-e migration_replace_target_data=true` |
 | `appendonly` is `no`, running and in its configuration file | Not imported: Redis would load its append-only file and ignore `dump.rdb` (#17933). Also checked after the start |
 | It is no replica | Not imported: it takes its master's data again |

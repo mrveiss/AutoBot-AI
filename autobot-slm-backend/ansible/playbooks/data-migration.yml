@@ -497,7 +497,7 @@
           {%- elif migration_results | select('search', 'NOT moved') | list -%}
           Migration INCOMPLETE: some parts were not moved
           {%- elif migration_results | select('search', 'left as it was|not moved') | list -%}
-          Migration finished; what was already there was left as it was
+          Migration finished; some files were left, see the lines below
           {%- else -%}
           Migration finished
           {%- endif -%}

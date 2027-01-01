@@ -35,9 +35,22 @@
   changed_when: false
   failed_when: false
 
-- name: Ask which process the unit runs
-  command: systemctl show --property=MainPID --value redis-stack-server
+# Not MainPID: the unit starts a wrapper script that runs redis-server as its child, so the Redis that answers is
+# never the main process. What they share is the unit's control group.
+- name: Ask which control group the unit has
+  command: systemctl show --property=ControlGroup --value redis-stack-server
   register: _redis_unit
+  changed_when: false
+  failed_when: false
+
+- name: Ask which control group the Redis that answers is in
+  command:
+    argv:
+      - cat
+      - "/proc/{{ _pid | default('0', true) }}/cgroup"
+  vars:
+    _pid: "{{ _redis_info.stdout | default('') | regex_findall('process_id:([0-9]+)') | join('') }}"
+  register: _redis_cgroup
   changed_when: false
   failed_when: false
 
@@ -54,7 +67,7 @@
   failed_when: false
 
 # Empty only when nothing speaks against the import. A Redis that cannot be asked, or that still loads,
-# is treated as holding data; one that still loads, or is not the unit's process, is refused whatever was passed.
+# is treated as holding data; one that still loads, or is not a process of the unit, is refused whatever was passed.
 - name: Decide whether the dump may replace what is there
   set_fact:
     migration_redis_refusal: >-
@@ -63,8 +76,8 @@
       ({{ _redis_info.stdout | default('') | trim }})
       {%- elif _loading | bool -%}
       it is still loading its data, so what it holds cannot be told. Run this again once it has loaded
-      {%- elif _pid == '' or _pid != _unit_pid -%}
-      the Redis that answers is not the process of the unit that would be stopped
+      {%- elif _unit_group == '' or _unit_group not in _own_groups -%}
+      the Redis that answers is not a process of the unit that would be stopped
       {%- elif (_holds | bool) and not (migration_replace_target_data | default(false) | bool) -%}
       it holds data, which the import would replace. Pass -e migration_replace_target_data=true to replace it
       {%- elif _appendonly != 'no' -%}
@@ -83,8 +96,10 @@
     _asked: "{{ _redis_info.rc | default(1) == 0 and '# Keyspace' in _redis_info.stdout | default('') }}"
     _loading: "{{ _redis_info.stdout | default('') is search('loading:1') }}"
     _holds: "{{ _redis_info.stdout | default('') is search('db[0-9]+:keys=[1-9]') }}"
-    _pid: "{{ _redis_info.stdout | default('') | regex_findall('process_id:([0-9]+)') | join('') }}"
-    _unit_pid: "{{ _redis_unit.stdout | default('') | trim }}"
+    _unit_group: "{{ _redis_unit.stdout | default('') | trim }}"
+    # The lines systemd places a unit by: "0::<path>" (cgroup v2), "<n>:name=systemd:<path>" (v1). Whole paths are
+    # compared, so a unit whose name merely contains this one's is another group.
+    _own_groups: "{{ _redis_cgroup.stdout | default('') | regex_findall('(?m)^(?:0:|[0-9]+:name=systemd):(.*)$') }}"
     _appendonly: "{{ (_redis_settings.results[0].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
     _dir: "{{ (_redis_settings.results[1].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
     _file: "{{ (_redis_settings.results[2].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"

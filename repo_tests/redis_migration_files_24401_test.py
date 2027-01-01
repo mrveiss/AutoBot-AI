@@ -84,6 +84,99 @@ def test_replacing_never_writes_over_an_earlier_copy(tmp_path):
     assert (tmp_path / "target" / "a.txt").read_text(encoding="utf-8") == "here"
 
 
+def _read(root) -> dict:
+    """Every file under *root* with its text. Not a tree-wide guard, so no reach to declare."""
+    found = {}
+    for entry in os.scandir(root):
+        if entry.is_dir():
+            found.update({f"{entry.name}/{name}": text for name, text in _read(root / entry.name).items()})
+        else:
+            found[entry.name] = (root / entry.name).read_text(encoding="utf-8")
+    return found
+
+
+def test_a_database_that_stays_gets_none_of_the_old_sidecars(tmp_path):
+    _tree(tmp_path / "target", {"x.db": "live"})
+    _tree(tmp_path / "arrived", {"x.db": "old", "x.db-wal": "old", "x.db-shm": "old", "x.db-journal": "old"})
+
+    done = _place(tmp_path)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _read(tmp_path / "target") == {"x.db": "live"}
+    assert "moved 0 files" in done.stdout
+
+
+@pytest.mark.parametrize("arrived", [{"x.db": "old"}, {"x.db-wal": "old"}])
+def test_a_sidecar_without_its_database_occupies_the_group(tmp_path, arrived):
+    _tree(tmp_path / "target", {"x.db-wal": "live"})
+    _tree(tmp_path / "arrived", arrived)
+
+    done = _place(tmp_path)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _read(tmp_path / "target") == {"x.db-wal": "live"}
+
+
+def test_a_replaced_database_takes_its_sidecars_with_it(tmp_path):
+    _tree(tmp_path / "target", {"x.db": "live", "x.db-wal": "live wal", "x.db-shm": "live shm"})
+    _tree(tmp_path / "arrived", {"x.db": "old", "x.db-journal": "old journal"})
+
+    done = _place(tmp_path, replace="yes")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _read(tmp_path / "target") == {
+        "x.db": "old",
+        "x.db-journal": "old journal",
+        "x.db.before-migration-run1": "live",
+        "x.db.before-migration-run1-wal": "live wal",
+        "x.db.before-migration-run1-shm": "live shm",
+    }
+
+
+def test_a_sidecar_alone_never_replaces_anything(tmp_path):
+    _tree(tmp_path / "target", {"x.db": "live", "x.db-wal": "live wal"})
+    _tree(tmp_path / "arrived", {"x.db-wal": "old"})
+
+    done = _place(tmp_path, replace="yes")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _read(tmp_path / "target") == {"x.db": "live", "x.db-wal": "live wal"}
+
+
+def test_a_database_and_its_sidecars_move_together_into_an_empty_target(tmp_path):
+    files = {"sub/x.db": "old", "sub/x.db-wal": "old wal", "sub/x.db-shm": "old shm"}
+    _tree(tmp_path / "arrived", files)
+
+    done = _place(tmp_path)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _read(tmp_path / "target") == files
+    assert "moved 3 files" in done.stdout
+
+
+def test_a_name_with_a_line_break_is_left_and_the_rest_is_moved(tmp_path):
+    _tree(tmp_path / "arrived", {"two\nlines": "old", "dir\nbroken/inside": "old", "fine": "old"})
+
+    done = _place(tmp_path)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _read(tmp_path / "target") == {"fine": "old"}
+    assert "its name has a line break" in done.stdout and "two?lines" in done.stdout
+    assert (tmp_path / "arrived" / "two\nlines").is_file()
+
+
+def test_a_file_where_a_folder_would_be_is_left_and_the_rest_is_moved(tmp_path):
+    _tree(tmp_path / "target", {"sub": "a file here"})
+    _tree(tmp_path / "arrived", {"sub/deep/inside": "old", "fine": "old"})
+
+    done = _place(tmp_path)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _read(tmp_path / "target") == {"sub": "a file here", "fine": "old"}
+    assert "a file is where its folder would be: sub/deep/inside" in done.stdout
+    assert (tmp_path / "arrived" / "sub" / "deep" / "inside").is_file()
+
+
 def _trees() -> dict:
     found = {}
     for play in load_tasks(_MIGRATION):
@@ -131,7 +224,7 @@ def test_a_refused_import_moves_nothing_else():
     hostvars = {"db": {"migration_redis_refusal": "it holds data"}}
     gates = [gate for gate in _gates() if "migration_redis_refusal" in gate]
 
-    assert len(gates) == 4, "models, settings and data, validation"
+    assert len(gates) == 3, "models, settings and data, validation"
     assert all(eval_when(gate, hostvars=hostvars, groups={"database": ["db"]}) for gate in gates)
 
 

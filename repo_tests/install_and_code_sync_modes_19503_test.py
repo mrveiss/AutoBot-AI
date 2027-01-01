@@ -36,8 +36,9 @@ _SHELL_EXEMPT = {
     "autobot-slm-backend/ansible/utils/backup-backend-data.sh": "pulls backups",
 }
 _ARCHIVE_RSYNC = re.compile(r"\brsync\s+-[a-zA-Z]*a")
-# Carries data, certificates and logs rather than the code tree.
-_NOT_CODE = {"data-migration.yml"}
+# Carries data, certificates and logs rather than the code tree. place_migrated_tree.yml brings an old setup's data,
+# settings and logs into a folder closed to others (--chmod=o-rwx, stricter than the code flag), #24401.
+_NOT_CODE = {"data-migration.yml", "place_migrated_tree.yml"}
 
 
 def _rsync_lists(source: str) -> list[list[ast.expr]]:
