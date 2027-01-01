@@ -25,7 +25,9 @@ def _population(root: Path) -> list[str]:
     return tracked_py(root)
 
 
-REACH = declare("network-constant-reads", discover=_population, what="python modules", growth=200)
+REACH = declare(
+    "network-constant-reads", discover=_population, what="tracked python modules swept for an undefined network name"
+)
 
 
 def _lazy_keys(tree: ast.Module, table: str) -> set[str]:

@@ -24,6 +24,9 @@ UNSCOPED = frozenset(
         # #22192: every tracked .py file, since an undocumented _load_module copy could be written in any
         # component; the population is the whole tree by suffix, not a set of prefixes.
         "load-module-one-home-22192",
+        # #24221: every tracked .py file, since an undefined network name can be read in any component;
+        # the population is the whole tree by suffix, not a set of prefixes.
+        "network-constant-reads",
         # #22825: every tracked .py file, since an inline bytes decode could be copied into any component;
         # the population is the whole tree by suffix, not a set of prefixes.
         "decode-redis-value-one-home",
