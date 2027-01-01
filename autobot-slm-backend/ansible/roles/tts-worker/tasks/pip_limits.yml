@@ -1,0 +1,16 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Asked before every pip step. A limit that is not a positive whole number must not reach one: `timeout 0` is no
+# limit at all, and text such as "10m" would be read as 0 (#19930).
+- name: "TTS Worker | Every pip time limit must be a positive whole number of seconds (#19930)"
+  ansible.builtin.assert:
+    that: lookup('vars', item) | string is match('^[1-9][0-9]*$')
+    fail_msg: >-
+      {{ item }} is "{{ lookup('vars', item) }}", which is not a positive whole number of seconds. Correct it, or
+      AUTOBOT_{{ item | upper }} where it comes from the environment; nothing was installed.
+    quiet: true
+  loop: [tts_pip_upgrade_timeout, tts_pip_torch_cuda_timeout, tts_pip_timeout, tts_pip_watermark_timeout]
+  tags: ['tts', 'venv', 'packages', 'deps']

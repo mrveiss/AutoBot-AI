@@ -14,6 +14,8 @@ barge-in (cancel_event) stopping mid-stream, and error propagation.
 import asyncio
 import base64
 import contextlib
+import io
+import wave
 from unittest.mock import patch
 
 import pytest
@@ -128,7 +130,57 @@ class TestStreamChunksPipelined:
 
         types = [m["type"] for m in ws.sent]
         assert types == ["tts_start", "tts_audio", "error", "tts_end"]
-        assert "worker exploded" in ws.sent[2]["message"]
+        failed = ws.sent[2]
+        assert "worker exploded" not in str(failed)
+        assert (failed["code"], failed["text"], failed["audio_sent"]) == ("voice.speech_unavailable", "hello", True)
+
+    @pytest.mark.asyncio
+    async def test_a_failure_before_any_audio_says_none_was_sent(self):
+        class _DeadClient:
+            def stream_or_synthesize(self, text, voice_id="", language=""):
+                async def _gen():
+                    raise ConnectionError("refused")
+                    yield b""
+
+                return _gen()
+
+        ws = _FakeWebSocket()
+        with patch("api.voice_stream.get_tts_client", return_value=_DeadClient()):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
+
+        assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
+        assert ws.sent[1]["audio_sent"] is False
+
+
+class TestStreamedWavIsMarked:
+    @pytest.mark.asyncio
+    async def test_each_websocket_wav_carries_the_marker_inside(self):
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(24_000)
+            out.writeframes(b"\x01\x00" * 240)
+        ws = _FakeWebSocket()
+
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([buffer.getvalue()])):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
+
+        sent = base64.b64decode(ws.sent[1]["data"])
+        assert b"X-Synthetic-Audio: ai-generated" in sent
+        with wave.open(io.BytesIO(sent), "rb") as wav:
+            assert (wav.getnframes(), wav.getframerate(), wav.readframes(240)) == (240, 24_000, b"\x01\x00" * 240)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("chunks", [[], [b""]], ids=["no-chunk", "empty-chunk"])
+    async def test_a_stream_with_no_audio_says_none_was_sent(self, chunks):
+        ws = _FakeWebSocket()
+
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient(chunks)):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event())
+
+        assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
+        assert (ws.sent[1]["text"], ws.sent[1]["audio_sent"]) == ("hello", False)
 
 
 class TestTtsQueueWorker:
@@ -225,3 +277,120 @@ class TestSentenceRejectionIsCounted:
         await _queue_sentence({"text": "two"}, ws, queue)  # full: rejected
         assert self._dropped() == before + 1
         assert ws.sent[-1]["code"] == "sentence_queue_full"
+
+
+class TestSentenceIdIsEchoed:
+    @pytest.mark.asyncio
+    async def test_every_answer_about_a_sentence_carries_its_id(self):
+        ws = _FakeWebSocket()
+
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([b"wav-1"])):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event(), ref={"sentence_id": "7"})
+        with patch("api.voice_stream.get_tts_client", return_value=_FakeTTSClient([])):
+            await _stream_chunks_pipelined(ws, "hello", asyncio.Event(), ref={"sentence_id": "8"})
+
+        assert [(m["type"], m["sentence_id"]) for m in ws.sent] == [
+            ("tts_start", "7"),
+            ("tts_audio", "7"),
+            ("tts_end", "7"),
+            ("tts_start", "8"),
+            ("error", "8"),
+            ("tts_end", "8"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_names_the_refused_sentence_and_an_unusable_id_is_not_echoed(self):
+        from api.voice_stream import _queue_sentence
+        from autobot_shared.bounded_queue import BoundedEventQueue
+
+        ws, queue = _FakeWebSocket(), BoundedEventQueue(1)
+        await _queue_sentence({"text": "one", "sentence_id": "1"}, ws, queue)
+
+        await _queue_sentence({"text": "two", "sentence_id": "2"}, ws, queue)
+        await _queue_sentence({"text": "three", "sentence_id": "x" * 65}, ws, queue)
+
+        assert ws.sent[0]["sentence_id"] == "2"
+        assert "sentence_id" not in ws.sent[1]
+
+
+class TestSpeakReplacesSpeak:
+    @pytest.mark.asyncio
+    async def test_nothing_of_the_first_reply_follows_the_start_of_the_second(self):
+        from api.voice_stream import _handle_ws_message
+
+        release = asyncio.Event()
+
+        class _HeldClient:
+            def stream_or_synthesize(self, text, voice_id="", language=""):
+                async def _gen():
+                    yield text.encode()
+                    if text == "first":
+                        await release.wait()
+                        yield b"late"
+
+                return _gen()
+
+        ws, state = _FakeWebSocket(), ["idle"]
+
+        async def set_state(new_state):
+            state[0] = new_state
+
+        ctx = {"cancel_tts": asyncio.Event(), "tts_task": None, "set_state": set_state, "get_state": lambda: state[0]}
+        with (
+            patch("api.voice_stream.get_tts_client", return_value=_HeldClient()),
+            patch("api.voice_stream.resolve_voice_id", return_value=""),
+        ):
+            first = await _handle_ws_message({"type": "speak", "text": "first", "sentence_id": "1"}, ws, ctx)
+            await eventually(lambda: any(m["type"] == "tts_audio" for m in ws.sent), watch=first)
+            ctx["tts_task"] = first
+            second = await _handle_ws_message({"type": "speak", "text": "second", "sentence_id": "2"}, ws, ctx)
+            release.set()
+            await second
+            await asyncio.wait({first})
+
+        ids = [m["sentence_id"] for m in ws.sent]
+        assert ids[ids.index("2") :] == ["2", "2", "2"]
+        assert {"type": "tts_end", "sentence_id": "1"} in ws.sent
+
+    @pytest.mark.asyncio
+    async def test_the_watcher_of_the_replaced_reply_does_not_set_idle_over_the_new_one(self):
+        from api.voice_stream import _handle_ws_message
+
+        old_end, new_audio = asyncio.Event(), asyncio.Event()
+
+        class _SlowEndSocket(_FakeWebSocket):
+            async def send_json(self, data: dict) -> None:
+                if data == {"type": "tts_end", "sentence_id": "1"}:
+                    await old_end.wait()  # the old watcher is still sending while the new reply starts
+                await super().send_json(data)
+
+        class _HeldClient:
+            def stream_or_synthesize(self, text, voice_id="", language=""):
+                async def _gen():
+                    yield text.encode()
+                    await new_audio.wait()
+
+                return _gen()
+
+        ws, state = _SlowEndSocket(), ["idle"]
+
+        async def set_state(new_state):
+            state[0] = new_state
+            await asyncio.sleep(0)  # a real one sends on the socket, and lets other tasks run
+
+        ctx = {"cancel_tts": asyncio.Event(), "tts_task": None, "set_state": set_state, "get_state": lambda: state[0]}
+        with (
+            patch("api.voice_stream.get_tts_client", return_value=_HeldClient()),
+            patch("api.voice_stream.resolve_voice_id", return_value=""),
+        ):
+            first = await _handle_ws_message({"type": "speak", "text": "first", "sentence_id": "1"}, ws, ctx)
+            await eventually(lambda: any(m["type"] == "tts_audio" for m in ws.sent), watch=first)
+            ctx["tts_task"] = first
+            second = await _handle_ws_message({"type": "speak", "text": "second", "sentence_id": "2"}, ws, ctx)
+            old_end.set()
+            await eventually(lambda: {"type": "tts_end", "sentence_id": "1"} in ws.sent, watch=second)
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert state[0] == "speaking"
+            new_audio.set()
+            await eventually(lambda: state[0] == "idle")
