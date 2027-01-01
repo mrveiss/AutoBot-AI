@@ -5,11 +5,15 @@
 # Author: mrveiss
 """Response payload builders for the multi-modal routes (split out of ``api.multimodal``, #22964)."""
 
+import contextlib
 import time
+from typing import Iterator
 
 from fastapi import HTTPException
 
+from media.audio.disk_reserve import MediaLimitError
 from media.core.pipeline import INVALID_MEDIA_TEXT, decode_base64_media
+from media.embedding_input import REFUSED_MEDIA_TEXT, RefusedMediaError
 from multimodal_processor import MultimodalResult
 
 
@@ -21,6 +25,17 @@ def uploaded_content(content: str | bytes, modality: str) -> str | bytes:
         return decode_base64_media(content)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=INVALID_MEDIA_TEXT) from exc
+
+
+@contextlib.contextmanager
+def media_refusals() -> Iterator[None]:
+    """Content that cannot be embedded is answered in fixed words, never with an exception's text (#24529)."""
+    try:
+        yield
+    except RefusedMediaError as exc:
+        raise HTTPException(status_code=400, detail=REFUSED_MEDIA_TEXT) from exc
+    except MediaLimitError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.user_message) from exc
 
 
 def serialize_search_results(results: dict) -> tuple[dict, int]:

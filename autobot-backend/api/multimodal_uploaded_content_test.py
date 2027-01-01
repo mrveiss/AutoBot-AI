@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 import base64
-from unittest.mock import AsyncMock
+import dataclasses
 
 import pytest
 
+from media.audio.disk_reserve import DiskReserveError
+from media.embedding_input import REFUSED_MEDIA_TEXT, RefusedMediaError
 from multimodal_processor import ModalityType, processor
 from tests._multimodal_behaviour_doubles import BASE, install_multimodal_doubles, multimodal_client, result
 
@@ -18,6 +20,10 @@ _IMAGE_BYTES = b"\x89PNG-uploaded"
 _AUDIO_BYTES = b"RIFF-uploaded"
 _BAD_TEXT = ["not base64!", "some/file.png", "aGVsbG8", ""]
 _MEDIA = ["image", "audio"]
+_FUSABLE = {
+    ModalityType.IMAGE: ({"clip_features": [[0.1] * 512]}, 0.8),
+    ModalityType.AUDIO: ({"audio_embedding": [0.2] * 512}, 0.6),
+}
 
 
 @pytest.fixture
@@ -30,14 +36,14 @@ def client(ns):
     return multimodal_client()
 
 
-def test_combining_fuses_what_was_computed_from_the_uploaded_bytes(client, ns, monkeypatch) -> None:
-    ns.processor.process.side_effect = lambda given: result(given.modality_type)
-    ns.processor.fuse_results = processor.fuse_results
-    fusion = []
-    monkeypatch.setattr(processor, "_combine_results", lambda results: fusion.append(results) or {"confidence": 0.4})
-    rerun = AsyncMock()
-    monkeypatch.setattr(processor.vision_processor, "process", rerun)
-    monkeypatch.setattr(processor.voice_processor, "process", rerun)
+def _with_embedding(given):
+    data, confidence = _FUSABLE[given.modality_type]
+    return dataclasses.replace(result(given.modality_type), result_data=data, confidence=confidence)
+
+
+def test_combining_fuses_what_was_computed_from_the_uploaded_bytes(client, ns) -> None:
+    ns.processor.process.side_effect = _with_embedding
+    ns.processor.fuse_results = processor.fuse_results  # the real attention fusion
 
     response = client.post(
         f"{BASE}/fusion/combine",
@@ -47,10 +53,30 @@ def test_combining_fuses_what_was_computed_from_the_uploaded_bytes(client, ns, m
         },
     )
 
-    assert (response.status_code, response.json()["fusion_confidence"]) == (200, 0.4)
+    assert response.status_code == 200
+    fused = response.json()["fusion_result"]
+    assert (fused["fusion_type"], fused["modalities_fused"]) == ("attention_based", ["image", "audio"])
+    assert all(isinstance(share, float) for share in fused["modality_contributions"].values())
+    assert response.json()["fusion_confidence"] == pytest.approx(0.7)
     assert [call.args[0].data for call in ns.processor.process.await_args_list] == [_IMAGE_BYTES, _AUDIO_BYTES]
-    assert [r.modality_type for r in fusion[0]] == [ModalityType.IMAGE, ModalityType.AUDIO]
-    assert rerun.called is False
+
+
+_REFUSED_ANSWERS = [
+    (RefusedMediaError(), 400, REFUSED_MEDIA_TEXT),
+    (DiskReserveError("internal detail"), 507, DiskReserveError.user_message),
+]
+
+
+@pytest.mark.parametrize(("error", "status", "detail"), _REFUSED_ANSWERS, ids=["content", "disk"])
+def test_refused_content_is_answered_in_fixed_words(client, ns, error, status, detail) -> None:
+    ns.embed.side_effect = ns.engine.cross_modal_search.side_effect = error
+    body = base64.b64encode(_AUDIO_BYTES).decode()
+
+    embedding = client.post(f"{BASE}/embeddings/generate", json={"content": body, "modality": "audio"})
+    search = client.post(f"{BASE}/search/cross-modal", json={"query": body, "query_modality": "audio"})
+
+    for response in (embedding, search):
+        assert (response.status_code, response.json()["detail"]) == (status, detail)
 
 
 @pytest.mark.parametrize("modality", _MEDIA)

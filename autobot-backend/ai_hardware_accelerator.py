@@ -11,7 +11,6 @@ Intelligent routing and optimization for NPU/GPU/CPU semantic processing
 from __future__ import annotations
 
 import asyncio
-import io
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -39,8 +38,8 @@ from constants.threshold_constants import (
 from knowledge.search import map_kb_result_to_dict  # Issue #10740 shared mapper
 from knowledge.search_filters import SYSTEM_SCOPE, filter_for_principal
 from llm_shared.torch_loader import LazyAttr, build_or_none, cuda_available, lazy_torch, modules_available
-from media.audio.decode import decode_audio_bytes
-from media.core.pipeline import decode_base64_media
+from media.audio.disk_reserve import MediaLimitError
+from media.embedding_input import RefusedMediaError, embedding_image, embedding_samples
 from services.npu_worker_routing import npu_worker_urls, post_inference_with_failover
 
 if TYPE_CHECKING:
@@ -52,14 +51,13 @@ CLIPModel = LazyAttr("transformers", "CLIPModel")
 CLIPProcessor = LazyAttr("transformers", "CLIPProcessor")
 Wav2Vec2Model = LazyAttr("transformers", "Wav2Vec2Model")
 Wav2Vec2Processor = LazyAttr("transformers", "Wav2Vec2Processor")
-MULTIMODAL_MODELS_AVAILABLE = modules_available("transformers", "librosa")
+MULTIMODAL_MODELS_AVAILABLE = modules_available("transformers")
 
 logger = get_llm_logger("ai_hardware_accelerator")
 
-# Issue #3016: lazy module-level imports for torch, torch.nn.functional, PIL
+# Issue #3016: lazy module-level imports for torch, torch.nn.functional
 # Issue #12714: torch loader unified onto the shared thread-safe llm_shared.torch_loader.
 _torch_F = None
-_PILImage = None
 
 
 def _get_torch():
@@ -75,16 +73,6 @@ def _get_torch_F():
 
         _torch_F = F
     return _torch_F
-
-
-def _get_pil_image():
-    """Lazy-load PIL.Image on first use. Issue #3016."""
-    global _PILImage  # noqa: PLW0603
-    if _PILImage is None:
-        from PIL import Image
-
-        _PILImage = Image
-    return _PILImage
 
 
 # Default top-k for semantic search when not specified by caller. Issue #10716.
@@ -485,11 +473,15 @@ class AIHardwareAccelerator:
         """Process an AI task using optimal hardware (Issue #315 - refactored)."""
         start_time = time.time()
         selected_device = self._select_optimal_device(task)
+        if selected_device == HardwareDevice.NPU and task.input_data.get("modality") in ("image", "audio"):
+            selected_device = self._get_fallback_device(selected_device)  # the worker takes JSON, not bytes (#24529)
         logger.info("Processing task %s on %s", task.task_id, selected_device.value)
 
         try:
             result = await self._route_to_processor(task, selected_device)
             return self._create_success_result(task, selected_device, result, start_time)
+        except (RefusedMediaError, MediaLimitError):
+            raise  # the request is at fault: no other device would read it better (#24529)
         except Exception as e:
             logger.error("Task %s failed on %s: %s", task.task_id, selected_device.value, e)
             return await self._handle_task_failure(task, selected_device, e, start_time)
@@ -679,7 +671,9 @@ class AIHardwareAccelerator:
 
         sentences = [content] if isinstance(content, str) else content
         embeddings = await chunker.embed_sentences(sentences)
-        raw_embedding = embeddings[0] if len(embeddings) > 0 else np.zeros(HardwareAcceleratorConfig.MINILM_OUTPUT_DIM)
+        raw_embedding = embeddings[0]
+        if not np.any(raw_embedding):  # the chunker answers a failed computation with zeros (#24529)
+            raise RuntimeError("Text embedding failed")
 
         if self.text_projection:
             with torch.no_grad():
@@ -689,18 +683,10 @@ class AIHardwareAccelerator:
                 return unified_embedding.cpu().numpy()
         return raw_embedding
 
-    def _generate_image_embedding(self, content: Any, device: Any) -> np.ndarray:
+    def _generate_image_embedding(self, image: Any, device: Any) -> np.ndarray:
         """Generate image embedding using CLIP (Issue #315)."""
         torch = _get_torch()
         F = _get_torch_F()
-        PILImage = _get_pil_image()
-
-        if isinstance(content, str):
-            content = decode_base64_media(content)
-        if isinstance(content, bytes):
-            image = PILImage.open(io.BytesIO(content)).convert("RGB")
-        else:
-            image = content
 
         with torch.no_grad():
             inputs = self.clip_processor(images=image, return_tensors="pt")
@@ -718,20 +704,13 @@ class AIHardwareAccelerator:
                 return unified_embedding.cpu().numpy()
             return image_features.cpu().numpy().squeeze()
 
-    def _generate_audio_embedding(self, content: Any, device: Any) -> np.ndarray:
+    def _generate_audio_embedding(self, samples: Any, device: Any) -> np.ndarray:
         """Generate audio embedding using Wav2Vec2 (Issue #315)."""
         torch = _get_torch()
         F = _get_torch_F()
 
-        if isinstance(content, str):
-            content = decode_base64_media(content)
-        if isinstance(content, bytes):
-            audio_array = decode_audio_bytes(content)  # an audio file, not raw samples
-        else:
-            audio_array = content
-
         with torch.no_grad():
-            inputs = self.wav2vec_processor(audio_array, sampling_rate=16000, return_tensors="pt")
+            inputs = self.wav2vec_processor(samples, sampling_rate=16000, return_tensors="pt")
             inputs = {k: v.to(device) for k, v in inputs.items()}
 
             if torch.cuda.is_available():
@@ -756,38 +735,29 @@ class AIHardwareAccelerator:
         content = input_data.get("content") or input_data.get("text", "")
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-        try:
-            # Dispatch table for modality handlers (Issue #315)
-            if modality == "text":
-                final_embedding = await self._generate_text_embedding(content, device)
-            elif modality == "image" and self.clip_model:
-                final_embedding = self._generate_image_embedding(content, device)
-            elif modality == "audio" and self.wav2vec_model:
-                final_embedding = self._generate_audio_embedding(content, device)
-            else:
-                raise ValueError(f"Unsupported modality: {modality}")
+        # Dispatch table for modality handlers (Issue #315). Failures are raised: no stand-in vector (#24529)
+        if modality == "text":
+            final_embedding = await self._generate_text_embedding(content, device)
+        elif modality == "image" and self.clip_model:
+            final_embedding = self._generate_image_embedding(await embedding_image(content), device)
+        elif modality == "audio" and self.wav2vec_model:
+            final_embedding = self._generate_audio_embedding(await embedding_samples(content), device)
+        elif modality in ("image", "audio"):
+            raise RuntimeError(f"No {modality} model is loaded")
+        else:
+            raise RefusedMediaError()
 
-            # Clear GPU cache
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        # Clear GPU cache
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
-            return {
-                "embeddings": final_embedding.tolist(),
-                "modality": modality,
-                "device": "GPU",
-                "dimension": len(final_embedding),
-                "unified_space": True,
-            }
-
-        except Exception as e:
-            logger.error("GPU embedding generation failed: %s", e)
-            return {
-                "embeddings": np.zeros(self.unified_dim).tolist(),
-                "modality": modality,
-                "device": "GPU",
-                "dimension": self.unified_dim,
-                "error": "GPU embedding generation failed",
-            }
+        return {
+            "embeddings": final_embedding.tolist(),
+            "modality": modality,
+            "device": "GPU",
+            "dimension": len(final_embedding),
+            "unified_space": True,
+        }
 
     async def _gpu_semantic_search(self, input_data: Dict[str, Any]) -> Dict[str, Any]:
         """Semantic search via the knowledge base, filtered for ``input_data["principal"]``. #10716, #16654.

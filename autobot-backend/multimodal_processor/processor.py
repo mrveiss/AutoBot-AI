@@ -220,7 +220,7 @@ class MultiModalProcessor:
             modality_type=input_data.modality_type,
             intent=input_data.intent,
             success=True,
-            confidence=combined_result.get("confidence", 0.5),
+            confidence=combined_result["confidence"],
             result_data=combined_result,
             processing_time=processing_time,
         )
@@ -385,7 +385,7 @@ class MultiModalProcessor:
         """Extract modality contributions from attention weights. Issue #620."""
         if attention_weights is not None:
             attn_scores = attention_weights.mean(dim=1).squeeze().cpu().numpy()
-            return dict(zip(modalities, attn_scores[: len(modalities)]))
+            return {m: float(score) for m, score in zip(modalities, attn_scores)}  # plain floats: JSON (#24529)
         return {m: 1.0 / len(modalities) for m in modalities}
 
     def _build_fusion_result(
@@ -402,6 +402,7 @@ class MultiModalProcessor:
         return {
             "fusion_type": "attention_based",
             "fused_embedding": fused_embedding.cpu().numpy().tolist(),
+            "confidence": fusion_confidence,
             "fusion_confidence": fusion_confidence,
             "modality_contributions": modality_contributions,
             "modalities_fused": modalities,

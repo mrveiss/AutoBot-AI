@@ -19,6 +19,7 @@ from api.multimodal_outcome import raise_if_failed
 from api.multimodal_payloads import (
     embedding_payload,
     fusion_payload,
+    media_refusals,
     serialize_search_results,
     stats_payload,
     uploaded_content,
@@ -271,11 +272,12 @@ async def generate_embedding(
     """
     start_time = time.time()
     device_preference = _device_preference(request.preferred_device)
-    embedding = await accelerated_embedding_generation(
-        content=uploaded_content(request.content, request.modality),
-        modality=request.modality,
-        preferred_device=device_preference,
-    )
+    with media_refusals():
+        embedding = await accelerated_embedding_generation(
+            content=uploaded_content(request.content, request.modality),
+            modality=request.modality,
+            preferred_device=device_preference,
+        )
     return embedding_payload(embedding, request.modality, device_preference, time.time() - start_time)
 
 
@@ -293,14 +295,15 @@ async def cross_modal_search(
     start_time = time.time()
 
     search_engine = await get_npu_search_engine()
-    results = await search_engine.cross_modal_search(
-        query=uploaded_content(request.query, request.query_modality),
-        query_modality=request.query_modality,
-        target_modalities=request.target_modalities,
-        limit=request.limit,
-        similarity_threshold=request.similarity_threshold,
-        principal=caller_reader(current_user),  # only what the caller may read; an admin read is audited (#16654)
-    )
+    with media_refusals():
+        results = await search_engine.cross_modal_search(
+            query=uploaded_content(request.query, request.query_modality),
+            query_modality=request.query_modality,
+            target_modalities=request.target_modalities,
+            limit=request.limit,
+            similarity_threshold=request.similarity_threshold,
+            principal=caller_reader(current_user),  # only what the caller may read; an admin read is audited (#16654)
+        )
     serialized_results, total_found = serialize_search_results(results)
     processing_time = time.time() - start_time
 
