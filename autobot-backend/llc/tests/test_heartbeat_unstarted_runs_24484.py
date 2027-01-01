@@ -1,0 +1,193 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A wakeup whose run never starts: left by a stopped process, cancelled, or failing at the claim (#24484).
+
+On the harness of ``test_heartbeat_controls_24484``: ``dispatch_run`` is a recorder, so a run stays QUEUED until the
+test claims it, which is what a process that stops right after the commit leaves behind.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import update
+from sqlalchemy.dialects import postgresql
+
+from autobot_shared.time_utils import now_utc
+from llc.api import runs as runs_api
+from llc.models.enums import LLCRunStatus
+from llc.models.heartbeat_run import LLCHeartbeatRun
+from llc.scheduler import run_status, session_checkpointer
+from llc.scheduler.run_status import RunSuperseded, mark_running
+from llc.tests import test_heartbeat_controls_24484 as _controls
+from services.delegated_heartbeat import DelegatedHeartbeat
+from testkit.fake_async_session import FakeAsyncSession
+
+ACTIVE = _controls.ACTIVE
+_agent, _requests, _runs = _controls._agent, _controls._requests, _controls._wakes._runs
+
+#: The sibling modules' fixtures: the same schema, dispatch recorder and controls.
+loop_factory, factory = _controls.loop_factory, _controls.factory
+dispatched, controls = _controls.dispatched, _controls.controls
+
+pytestmark = pytest.mark.asyncio
+
+QUEUED = LLCRunStatus.QUEUED.value
+_ORPHANED = timedelta(seconds=session_checkpointer.QUEUED_RUN_GRACE_SECONDS + 60)
+
+
+async def _change(factory, run_id: uuid.UUID, **values: object) -> None:  # noqa: ANN001
+    async with factory() as session:
+        await session.execute(update(LLCHeartbeatRun).where(LLCHeartbeatRun.id == run_id).values(**values))
+        await session.commit()
+
+
+async def _status(factory, run_id: uuid.UUID) -> str:  # noqa: ANN001
+    async with factory() as session:
+        return (await session.get(LLCHeartbeatRun, run_id)).status
+
+
+@pytest.fixture
+def poll(factory, monkeypatch):  # noqa: ANN001, ANN201
+    """One poll of the session checkpointer."""
+    monkeypatch.setattr(session_checkpointer, "get_async_session_factory", lambda: factory)
+    monkeypatch.setattr(session_checkpointer, "get_async_redis_client", AsyncMock(return_value=AsyncMock()))
+    return session_checkpointer.SessionCheckpointer()._tick
+
+
+# -- a run its process never started ------------------------------------------
+
+
+async def test_a_run_left_queued_by_a_stopped_process_frees_its_agent(
+    factory, dispatched, controls, poll  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, left, _),) = dispatched
+    await _change(factory, left, updated_at=now_utc() - _ORPHANED)
+
+    await poll()
+    assert await _status(factory, left) == LLCRunStatus.INTERRUPTED.value
+
+    await controls.start_pending()
+    (request,) = await _requests(factory, node.agent_id)
+    assert len(dispatched) == 2 and request.consumed_by_run_id == dispatched[1][1]
+
+
+@pytest.mark.parametrize("created", [timedelta(0), timedelta(days=1)], ids=["new", "resumed"])
+async def test_a_run_that_is_about_to_start_is_left_alone(
+    factory, dispatched, controls, poll, created  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, run_id, _),) = dispatched
+    await _change(factory, run_id, created_at=now_utc() - created, updated_at=now_utc())
+
+    await poll()
+
+    assert await _status(factory, run_id) == QUEUED
+    assert await mark_running(factory, run_id) == 0
+
+
+async def test_a_recovered_run_cannot_be_started_by_a_late_task(
+    factory, dispatched, controls, poll  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, late, _),) = dispatched
+    await _change(factory, late, updated_at=now_utc() - _ORPHANED)
+    await poll()
+
+    with pytest.raises(RunSuperseded):
+        await mark_running(factory, late)
+    assert await _status(factory, late) == LLCRunStatus.INTERRUPTED.value
+
+
+# -- a cancelled run -----------------------------------------------------------
+
+
+async def test_a_run_cancelled_before_it_started_is_not_started_again(
+    factory, dispatched, controls, monkeypatch  # noqa: ANN001
+) -> None:
+    monkeypatch.setattr(runs_api, "get_adapter_for_agent", AsyncMock(return_value=None))
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    ((_, run_id, _),) = dispatched
+
+    async with factory() as session:
+        tenant = SimpleNamespace(org_id=node.company_id)
+        await runs_api.cancel_run(node.agent_id, str(run_id), session, {"id": str(uuid.uuid4())}, tenant)
+
+    (request,) = await _requests(factory, node.agent_id)
+    assert request.consumed_at is not None
+    await controls.start_pending()
+    assert len(dispatched) == 1
+    with pytest.raises(RunSuperseded):  # its task had not reached the claim yet
+        await mark_running(factory, run_id)
+    assert await _status(factory, run_id) == LLCRunStatus.CANCELLED.value
+
+
+# -- a claim that fails ----------------------------------------------------------
+
+
+async def _fail_the_claim(factory, run_id: uuid.UUID) -> None:  # noqa: ANN001
+    assert await mark_running(factory, run_id) is None
+    assert await _status(factory, run_id) == LLCRunStatus.FAILED.value
+
+
+async def _ended(factory, run_id: uuid.UUID, seconds_ago: int) -> None:  # noqa: ANN001
+    await _change(factory, run_id, finished_at=now_utc() - timedelta(seconds=seconds_ago))
+
+
+async def test_the_poll_waits_longer_after_each_failed_claim(
+    factory, dispatched, controls, monkeypatch  # noqa: ANN001
+) -> None:
+    monkeypatch.setattr(run_status, "_refusal_reason", AsyncMock(side_effect=ConnectionError("db down")))
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    await _fail_the_claim(factory, dispatched[0][1])
+
+    await controls.start_pending()
+    assert len(dispatched) == 1
+    await _ended(factory, dispatched[0][1], seconds_ago=3)
+    await controls.start_pending()
+    assert len(dispatched) == 2
+
+    await _fail_the_claim(factory, dispatched[1][1])
+    await _ended(factory, dispatched[1][1], seconds_ago=3)
+    await controls.start_pending()
+    assert len(dispatched) == 2
+    await _ended(factory, dispatched[1][1], seconds_ago=5)
+    await controls.start_pending()
+    assert len(dispatched) == 3
+
+
+async def test_an_explicit_trigger_does_not_wait_after_a_failed_claim(
+    factory, dispatched, controls, monkeypatch  # noqa: ANN001
+) -> None:
+    node = await _agent(factory, ACTIVE)
+    await controls.wakeup(node.agent_id)
+    with monkeypatch.context() as broken:
+        broken.setattr(run_status, "_refusal_reason", AsyncMock(side_effect=ConnectionError("db down")))
+        await _fail_the_claim(factory, dispatched[0][1])
+
+    assert await controls.trigger_now(node.agent_id) is None
+    assert await mark_running(factory, dispatched[1][1]) == 0
+    assert len(await _runs(factory, node.agent_id)) == 2
+
+
+# -- a locked state row ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("start", "waits"), [("_start_next_pending", False), ("trigger_now", True)])
+async def test_only_an_explicit_trigger_waits_for_a_locked_state(start: str, waits: bool) -> None:
+    session = FakeAsyncSession()
+    await getattr(DelegatedHeartbeat(lambda: session, runner=None), start)("a1")
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
+    assert "FOR UPDATE" in sql and ("SKIP LOCKED" not in sql) is waits

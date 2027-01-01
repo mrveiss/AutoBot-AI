@@ -469,10 +469,15 @@ class HeartbeatScheduler:
         return {}
 
 
-async def _find_state(session: AsyncSession, agent_id: str, *, for_update: bool = False) -> AgentRuntimeState | None:
-    """Return the agent's AgentRuntimeState, or None when it has none; never writes (#21992)."""
+async def _find_state(
+    session: AsyncSession, agent_id: str, *, for_update: bool = False, skip_locked: bool = False
+) -> AgentRuntimeState | None:
+    """Return the agent's AgentRuntimeState, or None when it has none; never writes (#21992).
+
+    With *skip_locked* a *for_update* read does not wait: a row that another transaction holds is None too.
+    """
     stmt = select(AgentRuntimeState).where(AgentRuntimeState.agent_id == agent_id)
-    result = await session.execute(stmt.with_for_update() if for_update else stmt)
+    result = await session.execute(stmt.with_for_update(skip_locked=skip_locked) if for_update else stmt)
     return result.scalar_one_or_none()
 
 

@@ -82,7 +82,12 @@ switched on or resumed.
 - Only `task_id` of the request's context reaches the run.
 - A request counts as consumed when its run is claimed (`llc/scheduler/run_status.py`), in
   the same transaction. If the run loses the claim to another run, or never starts, the
-  request stays pending.
+  request stays pending. Cancelling a run that has not started uses up its request.
+- While an agent's runs fail before they are claimed, the poll waits longer after each one:
+  2 seconds, doubled each time, at most 10 minutes. An explicit trigger does not wait.
+- A run that a stopped process left `queued` is interrupted after
+  `AUTOBOT_LLC_QUEUED_RUN_GRACE_SECONDS` (`llc/scheduler/session_checkpointer.py`). Its
+  request is still pending, so it gets a new run.
 - A budget pause deletes the requests that are pending at that moment
   (`services/budget_policy.py::pause_agent`). Requests made during the pause stay.
 
