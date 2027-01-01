@@ -65,16 +65,26 @@ def test_a_snapshot_that_works_is_kept_and_only_its_owner_reads_it(programs, tmp
 
 
 @pytest.mark.parametrize("redis_cli", _FAILURES)
-def test_a_failed_save_fails_says_why_and_leaves_the_older_copy(programs, tmp_path, redis_cli):
+def test_a_failed_save_fails_says_why_and_leaves_no_file(programs, tmp_path, redis_cli):
     _program(programs, "redis-cli", redis_cli)
-    (tmp_path / "dump.rdb").write_bytes(b"REDIS of an earlier run")
 
     done = _dump(programs, tmp_path / "dump.rdb")
 
     assert done.returncode != 0
     assert "failed: " in done.stderr
-    assert (tmp_path / "dump.rdb").read_bytes() == b"REDIS of an earlier run"
+    assert not (tmp_path / "dump.rdb").exists()
     assert _no_unfinished_file(tmp_path)
+
+
+def test_a_file_that_is_there_is_refused_and_not_replaced(programs, tmp_path):
+    _program(programs, "redis-cli", _WORKS)
+    (tmp_path / "dump.rdb").write_bytes(b"REDIS of an earlier run")
+
+    done = _dump(programs, tmp_path / "dump.rdb")
+
+    assert done.returncode != 0
+    assert "not replaced" in done.stderr
+    assert (tmp_path / "dump.rdb").read_bytes() == b"REDIS of an earlier run"
 
 
 def test_a_save_that_takes_too_long_ends_at_the_time_limit(programs, tmp_path):

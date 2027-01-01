@@ -204,9 +204,10 @@ deploy:
 
 ### Data Backup
 ```bash
-# Backup Redis data
+# Backup Redis data. The partial name keeps an earlier dump.rdb until the new one is complete; an error means no backup.
 (umask 077; docker exec -i autobot-redis sh -s -- --out=- \
-  < autobot-slm-backend/ansible/_shared/files/redis_dump.sh > ./backup/dump.rdb)  # an error means no backup
+  < autobot-slm-backend/ansible/_shared/files/redis_dump.sh > ./backup/dump.rdb.partial \
+  && mv ./backup/dump.rdb.partial ./backup/dump.rdb)
 
 # Backup knowledge base vectors
 docker cp autobot-knowledge-base:/app/vector_store ./backup/

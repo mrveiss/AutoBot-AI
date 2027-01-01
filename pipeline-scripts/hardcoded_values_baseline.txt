@@ -842,13 +842,11 @@
 2|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/tmp/autobot-migration/redis-dump.rdb
 4|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models
-1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/cache
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/embeddings
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/llm
 1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot-ai/models/vision
-2|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot/data
-1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot/data/
+1|other|autobot-slm-backend/ansible/playbooks/data-migration.yml|"/var/lib/autobot/data
 1|other|autobot-slm-backend/ansible/playbooks/deploy-aiml.yml|120
 1|other|autobot-slm-backend/ansible/playbooks/deploy-aiml.yml|60
 1|other|autobot-slm-backend/ansible/playbooks/deploy-backend-env.yml|60

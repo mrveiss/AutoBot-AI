@@ -48,6 +48,9 @@ ansible-playbook -i ansible/inventory/production.yml ansible/playbooks/data-migr
 ```
 **Purpose**: Migrate data from Docker containers to role-based VM infrastructure
 
+Files and Redis data that are already at a target stay unless a replace variable is passed; see the data migration
+sections of the [Ansible README](../../autobot-slm-backend/ansible/README.md).
+
 #### Hybrid Docker Deployment
 ```bash
 ansible-playbook -i ansible/inventory/production.yml ansible/playbooks/deploy-hybrid-docker.yml

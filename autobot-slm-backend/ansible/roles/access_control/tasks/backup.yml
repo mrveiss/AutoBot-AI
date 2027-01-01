@@ -13,9 +13,10 @@
     msg: "No host in the group 'redis': there is no Redis to back up before access control changes"
   when: groups['redis'] | default([]) | length == 0
 
+# Taken now: a date from the facts is cached for a day, and a second run would replace the first one's copy.
 - name: Get current timestamp
   set_fact:
-    backup_timestamp: "{{ ansible_facts['date_time'].epoch }}"
+    backup_timestamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%S%f') }}"
 
 - name: Back up Redis on its own host
   delegate_to: "{{ groups['redis'][0] }}"
@@ -47,7 +48,7 @@
     - name: Create backup metadata
       copy:
         content: |
-          Backup created: {{ ansible_facts['date_time'].iso8601 }}
+          Backup created: {{ backup_timestamp }} (UTC)
           Data: redis_{{ backup_timestamp }}.rdb
           Purpose: Access control deployment
           Redis host: {{ groups['redis'][0] }}

@@ -9,20 +9,28 @@
 # the SLM, onto one or more hosts (co-located or distributed). Requirements are
 # a supported OS + hardware; the deployment is hypervisor-agnostic. Retained for
 # reference and legacy migrations — do not delete.
+#
+# What is already at a target stays (#24401). -e migration_replace_target_files=true replaces files of the same
+# name in data, logs and models, never settings or env files; -e migration_replace_target_data=true replaces the
+# data of a Redis that holds some. deploy-full.yml moves nothing unless -e migrate_docker_data=true.
 
 - name: "AutoBot Data Migration - Docker to VM"
   hosts: localhost
-  gather_facts: true  # the migration ID is the time of the run
+  gather_facts: false
   vars:
-    migration_timestamp: "{{ ansible_facts['date_time'].iso8601_basic_short }}"
     migration_backup_dir: "/tmp/autobot-migration-{{ migration_timestamp }}"
     docker_compose_file: "{{ playbook_dir }}/../docker-compose.yml"
 
   pre_tasks:
-    # The later plays read it through hostvars, which holds facts and not a play's vars.
-    - name: Keep the migration ID for the later plays
+    - name: Move nothing unless asked
+      meta: end_play
+      when: migration_off | default(false) | bool
+
+    # Taken now and once: a date from the facts is cached for a day, and two runs would share a folder. The later
+    # plays read it through hostvars, which holds facts and not a play's vars.
+    - name: Give this run its ID
       set_fact:
-        migration_timestamp: "{{ migration_timestamp }}"
+        migration_timestamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%S%f') }}"
 
     - name: Display migration information
       debug:
@@ -33,12 +41,28 @@
           - "Migration ID: {{ migration_timestamp }}"
           - "Backup Directory: {{ migration_backup_dir }}"
 
+    - name: Ask who runs this
+      command: id -un
+      register: _migration_user
+      become: false
+      changed_when: false
+
+    - name: Look for the migration backup directory
+      stat:
+        path: "{{ migration_backup_dir }}"
+      register: _migration_backup_stat
+
+    - name: Fail when the migration backup directory is already there
+      fail:
+        msg: "{{ migration_backup_dir }} exists already; nothing is written into it"
+      when: _migration_backup_stat.stat.exists
+
     # It holds the data and the keys of the deployment: only the user who runs this may look inside (#24401).
     - name: Create migration backup directory
       file:
         path: "{{ migration_backup_dir }}"
         state: directory
-        owner: "{{ lookup('env', 'USER') | default(omit, true) }}"
+        owner: "{{ _migration_user.stdout }}"
         mode: '0700'
 
   tasks:
@@ -94,7 +118,7 @@
         - name: Keep the snapshot readable by the user who transfers it
           file:
             path: "{{ migration_backup_dir }}/redis-dump.rdb"
-            owner: "{{ lookup('env', 'USER') | default(omit, true) }}"
+            owner: "{{ _migration_user.stdout }}"
             mode: '0600'
           when: redis_container_check.rc == 0
 
@@ -217,6 +241,15 @@
           debug:
             msg: "Application data export failed. Proceeding with migration."
 
+    # Everything here was written by this run, as root; the transfers read it as the user who runs this.
+    - name: Give the exported files to the user who transfers them
+      file:
+        path: "{{ migration_backup_dir }}"
+        state: directory
+        owner: "{{ _migration_user.stdout }}"
+        recurse: true
+        follow: false  # a link in an export must not change what it points to
+
 # ==========================================
 # DATA TRANSFER TO VMS
 # ==========================================
@@ -224,8 +257,14 @@
 - name: "Transfer Data to Database VM"
   hosts: database
   become: true
+  any_errors_fatal: true  # a Redis import that fails or is refused ends the run before anything else is moved
   vars:
     migration_backup_dir: "/tmp/autobot-migration-{{ hostvars['localhost']['migration_timestamp'] }}"
+
+  pre_tasks:
+    - name: Move nothing unless asked
+      meta: end_play
+      when: migration_off | default(false) | bool
 
   tasks:
     # The import replaces what this host's Redis holds, so everything it depends on is asked before Redis is
@@ -266,46 +305,53 @@
           vars:
             migration_received_dump: "/tmp/autobot-migration/redis-dump.rdb"
             migration_redis_wait_s: 60
+            migration_stamp: "{{ hostvars['localhost']['migration_timestamp'] }}"
 
 - name: "Transfer Models to AI/ML VM"
   hosts: aiml
   become: true
   vars:
     migration_backup_dir: "/tmp/autobot-migration-{{ hostvars['localhost']['migration_timestamp'] }}"
+    migration_stamp: "{{ hostvars['localhost']['migration_timestamp'] }}"
+
+  pre_tasks:
+    - name: Move nothing when not asked, or when the Redis import was refused
+      meta: end_play
+      when: >-
+        migration_off | default(false) | bool
+        or hostvars[groups['database'][0]]['migration_redis_refusal'] | default('') | length > 0
 
   tasks:
-    # Issue #3097: model dirs under /var/lib/autobot-ai (ai-stack owned)
-    - name: Create model directories
-      file:
+    # Issue #3097: model dirs under /var/lib/autobot-ai (ai-stack owned). Only missing ones are made, so that
+    # nothing changes the owner or mode of what is there (#24401).
+    - name: Look for the model directories
+      stat:
         path: "{{ item }}"
-        state: directory
-        owner: "{{ autobot.user }}"
-        group: "{{ autobot.group }}"
-        mode: '0755'
       loop:
         - "/var/lib/autobot-ai/models"
         - "/var/lib/autobot-ai/models/cache"
         - "/var/lib/autobot-ai/models/embeddings"
         - "/var/lib/autobot-ai/models/llm"
         - "/var/lib/autobot-ai/models/vision"
+      register: _model_dirs
 
-    - name: Transfer model files to AI/ML VM
-      synchronize:
-        src: "{{ hostvars['localhost']['migration_backup_dir'] }}/models/"
-        dest: "/var/lib/autobot-ai/models/"
-        delete: false
-        owner: false
-        group: false
-      delegate_to: localhost
-      failed_when: false
-
-    - name: Set correct permissions for model files
+    - name: Create the missing model directories
       file:
-        path: "/var/lib/autobot-ai/models"
+        path: "{{ item.item }}"
+        state: directory
         owner: "{{ autobot.user }}"
         group: "{{ autobot.group }}"
         mode: '0755'
-        recurse: true
+      loop: "{{ _model_dirs.results }}"
+      when: not item.stat.exists
+
+    - name: Move the models
+      include_tasks: ../_shared/tasks/place_migrated_tree.yml
+      vars:
+        migration_what: models
+        migration_source: "{{ migration_backup_dir }}/models"
+        migration_target: "/var/lib/autobot-ai/models"
+        migration_replace: "{{ 'yes' if migration_replace_target_files | default(false) | bool else 'no' }}"
 
     - name: Count migrated model files
       find:
@@ -316,67 +362,47 @@
 
     - name: Display model migration results
       debug:
-        msg: "Model migration completed. {{ model_files.matched }} files transferred."
+        msg: "{{ model_files.matched }} model files are on this host."
 
 - name: "Transfer Configuration and Data"
   hosts: backend
   become: true
   vars:
     migration_backup_dir: "/tmp/autobot-migration-{{ hostvars['localhost']['migration_timestamp'] }}"
+    migration_stamp: "{{ hostvars['localhost']['migration_timestamp'] }}"
+
+  pre_tasks:
+    - name: Move nothing when not asked, or when the Redis import was refused
+      meta: end_play
+      when: >-
+        migration_off | default(false) | bool
+        or hostvars[groups['database'][0]]['migration_redis_refusal'] | default('') | length > 0
 
   tasks:
-    - name: Create configuration directories
-      file:
-        path: "{{ item }}"
-        state: directory
-        owner: "{{ autobot.user }}"
-        group: "{{ autobot.group }}"
-        mode: '0755'
-      loop:
-        - "/etc/autobot"
-        - "/var/lib/autobot/data"
-        - "/var/log/autobot"
+    # Settings are never replaced, whatever is asked.
+    - name: Move the configuration
+      include_tasks: ../_shared/tasks/place_migrated_tree.yml
+      vars:
+        migration_what: configuration
+        migration_source: "{{ migration_backup_dir }}/config"
+        migration_target: "/etc/autobot"
+        migration_replace: 'no'
 
-    - name: Transfer configuration files
-      synchronize:
-        src: "{{ hostvars['localhost']['migration_backup_dir'] }}/config/"
-        dest: "/etc/autobot/"
-        delete: false
-        owner: false
-        group: false
-      delegate_to: localhost
-      failed_when: false
+    - name: Move the data
+      include_tasks: ../_shared/tasks/place_migrated_tree.yml
+      vars:
+        migration_what: data
+        migration_source: "{{ migration_backup_dir }}/data"
+        migration_target: "/var/lib/autobot/data"
+        migration_replace: "{{ 'yes' if migration_replace_target_files | default(false) | bool else 'no' }}"
 
-    - name: Transfer application data
-      synchronize:
-        src: "{{ hostvars['localhost']['migration_backup_dir'] }}/data/"
-        dest: "/var/lib/autobot/data/"
-        delete: false
-        owner: false
-        group: false
-      delegate_to: localhost
-      failed_when: false
-
-    - name: Transfer logs
-      synchronize:
-        src: "{{ hostvars['localhost']['migration_backup_dir'] }}/logs/"
-        dest: "/var/log/autobot/"
-        delete: false
-        owner: false
-        group: false
-      delegate_to: localhost
-      failed_when: false
-
-    - name: Set correct permissions
-      file:
-        path: "{{ item }}"
-        owner: "{{ autobot.user }}"
-        group: "{{ autobot.group }}"
-        recurse: true
-      loop:
-        - "/etc/autobot"
-        - "/var/lib/autobot/data"
-        - "/var/log/autobot"
+    - name: Move the logs
+      include_tasks: ../_shared/tasks/place_migrated_tree.yml
+      vars:
+        migration_what: logs
+        migration_source: "{{ migration_backup_dir }}/logs"
+        migration_target: "/var/log/autobot"
+        migration_replace: "{{ 'yes' if migration_replace_target_files | default(false) | bool else 'no' }}"
 
 # ==========================================
 # MIGRATION VALIDATION
@@ -385,6 +411,13 @@
 - name: "Validate Migration"
   hosts: all
   gather_facts: false
+
+  pre_tasks:
+    - name: Move nothing when not asked, or when the Redis import was refused
+      meta: end_play
+      when: >-
+        migration_off | default(false) | bool
+        or hostvars[groups['database'][0]]['migration_redis_refusal'] | default('') | length > 0
 
   tasks:
     - name: Check migrated data on database VM
@@ -434,24 +467,56 @@
   vars:
     migration_backup_dir: "/tmp/autobot-migration-{{ migration_timestamp }}"
 
+  pre_tasks:
+    - name: Say that nothing was moved
+      debug:
+        msg: >-
+          Nothing of an old Docker setup was exported or imported. Pass -e migrate_docker_data=true to do that.
+      when: migration_off | default(false) | bool
+
+    - name: End here when nothing was asked for
+      meta: end_play
+      when: migration_off | default(false) | bool
+
   tasks:
+    - name: Collect what happened
+      set_fact:
+        migration_results: >-
+          {{ (groups['aiml'] | default([]) + groups['backend'] | default([])) | unique
+          | map('extract', hostvars) | selectattr('migration_file_results', 'defined')
+          | map(attribute='migration_file_results') | flatten }}
+        migration_redis_summary: >-
+          {{ hostvars[groups['database'][0]]['migration_redis_result'] | default('No dump to import') }}
+
+    # The headline says what the results say.
+    - name: Decide the headline
+      set_fact:
+        migration_headline: >-
+          {%- if migration_redis_summary.startswith('NOT') -%}
+          NOT migrated: the Redis import was refused, and nothing else was moved
+          {%- elif migration_results | select('search', 'NOT moved') | list -%}
+          Migration INCOMPLETE: some parts were not moved
+          {%- elif migration_results | select('search', 'left as it was|not moved') | list -%}
+          Migration finished; what was already there was left as it was
+          {%- else -%}
+          Migration finished
+          {%- endif -%}
+
     - name: Create migration summary
       copy:
         content: |
           AutoBot Data Migration Summary
           =============================
+          {{ migration_headline }}
           Migration ID: {{ migration_timestamp }}
-          Date: {{ ansible_facts['date_time'].iso8601 }}
 
           Source: Docker Containers
           Target: one or more hosts (co-located or distributed)
 
-          Migrated Components:
-          - Redis Database: {{ hostvars[groups['database'][0]]['migration_redis_result'] | default('No dump to import') }}
-          - Model Files: {{ 'Yes' if hostvars[groups['aiml'][0]]['migrated_models'] is defined else 'No' }}
-          - Configuration: {{ 'Yes' if hostvars[groups['backend'][0]]['config_files'] is defined else 'No' }}
-          - Application Data: Yes
-          - Logs: Yes
+          Redis: {{ migration_redis_summary }}
+          {% for line in migration_results %}
+          - {{ line }}
+          {% endfor %}
 
           Next Steps:
           1. Start services: ./deploy.sh --start
@@ -465,11 +530,8 @@
     - name: Display migration completion
       debug:
         msg:
-          - "🎉 AutoBot Data Migration Completed!"
-          - "=================================="
-          - ""
-          - "✅ Migration successful from Docker containers to target hosts/VMs"
-          - "Redis: {{ hostvars[groups['database'][0]]['migration_redis_result'] | default('No dump to import') }}"
+          - "{{ migration_headline }}"
+          - "Redis: {{ migration_redis_summary }}"
           - "📁 Backup preserved at: {{ migration_backup_dir }}"
           - "📝 Summary available at: {{ migration_backup_dir }}/migration-summary.txt"
           - ""

@@ -1,0 +1,57 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# Bring one exported folder to this host without touching what is there (#24401). Included by
+# playbooks/data-migration.yml, which gives migration_what, migration_source (on the controller),
+# migration_target, migration_replace ('yes' or 'no') and migration_stamp. Adds what happened to
+# migration_file_results, which its summary shows.
+
+# A missing parent is made here without a mode, or the next task would make it as closed as its own folder.
+- name: Make sure the folder above the target is there
+  file:
+    path: "{{ migration_target | dirname }}"
+    state: directory
+
+# Beside the target, so that placing a file is a rename; closed to others while it holds the copies.
+- name: Make the folder the files arrive in
+  file:
+    path: "{{ migration_target }}.incoming-{{ migration_stamp }}"
+    state: directory
+    mode: '0700'
+
+- name: Transfer the files
+  synchronize:
+    src: "{{ migration_source }}/"
+    dest: "{{ migration_target }}.incoming-{{ migration_stamp }}/"
+    owner: false
+    group: false
+    rsync_opts:
+      - "--chmod=o-rwx"
+  delegate_to: localhost
+  register: _migration_transfer
+  failed_when: false
+
+- name: Put them in place, leaving what is there
+  ansible.builtin.script:
+    cmd: >-
+      {{ playbook_dir }}/../_shared/files/place_migrated_files.sh
+      --from={{ migration_target }}.incoming-{{ migration_stamp }} --to={{ migration_target }}
+      --owner={{ autobot.user }} --group={{ autobot.group }} --replace={{ migration_replace }}
+      --stamp={{ migration_stamp }}
+  args:
+    executable: /bin/sh
+  register: _migration_placed
+  when: _migration_transfer.rc | default(1) == 0
+
+- name: Note what happened
+  set_fact:
+    migration_file_results: >-
+      {{ migration_file_results | default([])
+      + (_migration_placed.stdout_lines | default(['NOT moved: the transfer failed'])
+      | map('trim') | select | map('regex_replace', '^', migration_what ~ ': ') | list) }}
+
+- name: Show what happened
+  debug:
+    var: migration_file_results

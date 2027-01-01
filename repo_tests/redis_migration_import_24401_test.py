@@ -19,7 +19,7 @@ from repo_tests._redis_dump_harness import _ANSIBLE, _IMPORT, _MIGRATION, _SH, _
 
 pytestmark = pytest.mark.skipif(_SH is None, reason="sh is required")
 
-_EMPTY = "# Persistence\nloading:0\n# Replication\nrole:master\n# Keyspace\n"
+_EMPTY = "# Server\nprocess_id:41\n# Persistence\nloading:0\n# Replication\nrole:master\n# Keyspace\n"
 _HOLDS = _EMPTY + "db7:keys=3,expires=0,avg_ttl=0\n"
 _SETTINGS = {"appendonly": "no", "dir": "/srv/redis", "dbfilename": "dump.rdb"}
 
@@ -52,21 +52,31 @@ def _ask(programs, task: dict, **names: object) -> dict:
     return {"rc": done.returncode, "stdout": done.stdout, "stdout_lines": done.stdout.splitlines()}
 
 
-def _refusal(tmp_path, info: str | None = _EMPTY, settings: dict | None = None, **names: object) -> str:
+def _refusal(
+    tmp_path, info: str | None = _EMPTY, settings: dict | None = None, unit: str = "41", conf: str = "", **names: object
+) -> str:
     """The reason for not importing, for a Redis that answers with *info* and *settings*; None: it answers nothing."""
     programs = tmp_path / "bin"
     programs.mkdir()
-    (programs / "info").write_text(info or "", encoding="utf-8")
+    (programs / "redis.conf").write_text(conf, encoding="utf-8")
+    server = f"config_file:{programs / 'redis.conf'}\r\n"
+    (programs / "info").write_text(server + (info or ""), encoding="utf-8")
     answers = "".join(
-        f"  *'CONFIG GET {name}'*) printf '%s\\n' {name} '{value}' ;;\n"
+        f"  *'CONFIG GET {name}'*) printf \"$reply\" {name} '{value}' ;;\n"
         for name, value in {**_SETTINGS, **(settings or {})}.items()
     )
-    cases = f'case "$*" in\n{answers}  *INFO*) cat "$HOME/info" ;;\nesac'
+    # As redis-cli does on a terminal, which Ansible's `script` has: formatted unless --raw is given.
+    terminal = """case "$*" in *--raw*) reply='%s\\n%s\\n' ;; *) reply='1) "%s"\\n2) "%s"\\n' ;; esac\n"""
+    cases = f'{terminal}case "$*" in\n{answers}  *INFO*) cat "$HOME/info" ;;\nesac'
     _program(programs, "redis-cli", "exit 1" if info is None else cases)
     tasks = _import_tasks()
     registered = _ask(programs, named(tasks, "Ask this Redis what it holds"))
     question = named(tasks, "Ask this Redis how it keeps its data")
     results = [_ask(programs, question, item=item) for item in question["loop"]]
+    argv = named(tasks, "Look for an append-only setting")["command"]["argv"]
+    argv = [str(_render(part, _redis_info=registered)) for part in argv]
+    names["_redis_conf"] = {"rc": _run(argv, programs).returncode}
+    names["_redis_unit"] = {"stdout": f"{unit}\n"}
     decide = named(tasks, "Decide whether the dump may replace what is there")
     return _fact(
         decide, "migration_redis_refusal", _redis_info=registered, _redis_settings={"results": results}, **names
@@ -93,8 +103,34 @@ def test_a_redis_that_cannot_be_asked_counts_as_holding_data(tmp_path, info):
     assert "treated as holding data" in refusal
 
 
-def test_a_redis_that_still_loads_counts_as_holding_data(tmp_path):
-    assert "holds data" in _refusal(tmp_path, info=_EMPTY.replace("loading:0", "loading:1"))
+def test_a_redis_that_still_loads_is_refused_whatever_was_passed(tmp_path):
+    loading = _EMPTY.replace("loading:0", "loading:1")
+
+    assert "still loading" in _refusal(tmp_path, info=loading, migration_replace_target_data="true")
+
+
+@pytest.mark.parametrize("unit", ["7", "0", ""])
+def test_a_redis_that_is_not_the_units_process_is_refused(tmp_path, unit):
+    assert "not the process of the unit" in _refusal(tmp_path, unit=unit, migration_replace_target_data="true")
+
+
+@pytest.mark.parametrize("line", ["appendonly yes\n", '  appendonly "yes"\n'])
+def test_a_file_that_turns_the_append_only_file_on_stops_the_import(tmp_path, line):
+    assert "configuration file" in _refusal(tmp_path, conf=line, migration_replace_target_data="true")
+
+
+def test_contrast_a_file_that_leaves_it_off_does_not(tmp_path):
+    assert _refusal(tmp_path, conf="# appendonly yes\nappendonly no\n") == ""
+
+
+def test_the_copies_of_a_run_are_named_by_its_own_time_and_never_written_over():
+    replace = named(_import_tasks(), "Replace the Redis data")
+    swap = named(replace["block"], "Replace the data of the stopped Redis")["block"]
+    names = [task["name"] for task in swap]
+
+    assert "date_time" not in str(replace)
+    assert names.index("Never write over an earlier copy") < names.index("Keep the existing Redis data")
+    assert swap[names.index("Never write over an earlier copy")]["when"] == "_redis_copy_stat.stat.exists"
 
 
 def test_an_append_only_file_stops_the_import(tmp_path):
@@ -120,6 +156,7 @@ def test_the_migration_reaches_redis_only_through_these_tasks():
     assert "systemd" not in str(block)
     assert block["block"][-1]["include_tasks"] == "../_shared/tasks/import_redis_dump.yml"
     assert "failed_when" not in named(block["block"], "Transfer Redis data")
+    assert play["any_errors_fatal"] is True
 
 
 def test_redis_is_stopped_only_when_nothing_speaks_against_it():
@@ -145,8 +182,8 @@ def test_the_full_deployment_never_replaces_data_and_the_summary_says_what_happe
     summary = named(load_tasks(_MIGRATION)[-1]["tasks"], "Create migration summary")["copy"]["content"]
 
     assert "migration_redis_optional: true" in full
-    assert "migration_replace_target_data" not in full
-    assert "['migration_redis_result']" in summary
+    assert "migration_replace_target" not in full
+    assert "{{ migration_redis_summary }}" in summary
 
 
 def test_the_old_data_is_copied_and_redis_started_whatever_happens():

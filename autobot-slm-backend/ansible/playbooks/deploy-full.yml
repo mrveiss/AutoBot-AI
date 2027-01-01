@@ -250,7 +250,9 @@
   import_playbook: data-migration.yml
   vars:
     deployment_phase: "data-migration"
-    # A fresh install has no container to migrate from: go on, and leave the database host untouched (#24401).
+    # A deployment moves nothing of an old Docker setup unless the operator asks (#24401).
+    migration_off: "{{ not (migrate_docker_data | default(false) | bool) }}"
+    # Asked for, without an autobot-redis container or with a Redis that may not be replaced: go on deploying.
     migration_redis_optional: true
     phase_description: "Migrate data from Docker containers"
 

@@ -65,7 +65,8 @@ def _function(name: str) -> str:
 def test_the_hybrid_migration_never_claims_to_have_imported(tmp_path, redis_cli, exported):
     programs = tmp_path / "bin"
     programs.mkdir()
-    _program(programs, "docker", 'shift 3; exec "$@"')  # docker exec -i <container> <command...>
+    # docker ps ... names the container; docker exec -i <container> <command...> runs the command
+    _program(programs, "docker", 'if [ "$1" = ps ]; then echo autobot-redis; exit 0; fi; shift 3; exec "$@"')
     _program(programs, "redis-cli", redis_cli)
     setup = (
         'set -euo pipefail; export TMPDIR="$1"; log() { echo "$*"; }\n'
@@ -78,6 +79,18 @@ def test_the_hybrid_migration_never_claims_to_have_imported(tmp_path, redis_cli,
     assert "completed" not in done.stdout
     assert ("data-migration.yml" in done.stdout) is exported
     assert bool(list(tmp_path.glob("*/redis-dump.rdb"))) is exported
+
+
+def test_without_a_local_container_there_is_nothing_to_migrate(tmp_path):
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    _program(programs, "docker", "exit 0")  # docker ps lists nothing
+    setup = f'set -euo pipefail; log() {{ echo "$*"; }}\nSCRIPT_DIR="{_ANSIBLE}"\n'
+
+    done = _run([str(_BASH), "-c", f"{setup}{_function('migrate_data')}\nmigrate_data\n"], programs)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "nothing to migrate" in done.stdout
 
 
 def test_a_full_deployment_validates_and_then_ends_with_the_migration_error(tmp_path):

@@ -1201,7 +1201,8 @@ does not get all of it. Do not copy `dump.rdb` after a `BGSAVE` and a pause: the
 1. **Backup everything:**
    ```bash
    # Data backup: go on only when this succeeds
-   (umask 077; ssh autobot@<database-ip> "sudo /usr/local/bin/redis_dump.sh --out=-" > dump-pre-upgrade.rdb)
+   (umask 077; ssh autobot@<database-ip> "sudo /usr/local/bin/redis_dump.sh --out=-" > dump-pre-upgrade.rdb.partial \
+     && mv dump-pre-upgrade.rdb.partial dump-pre-upgrade.rdb)
 
    # Config backup
    ssh autobot@<database-ip> \

@@ -14,7 +14,6 @@
 
   vars:
     backup_dir: "{{ backup_dir | default(autobot.base_dir ~ '/backups') }}"
-    backup_timestamp: "{{ ansible_facts['date_time'].epoch }}"
     backup_name: "{{ target_host }}-{{ backup_timestamp }}"
     backup_path: "{{ backup_dir }}/{{ backup_name }}"
     include_models: "{{ include_models | default(true) }}"
@@ -30,6 +29,12 @@
     backup_retention_days: "{{ backup_retention_days | default(30) }}"
 
   tasks:
+    # Taken now and once: a date from the facts is cached for a day, and a second run would write into the first
+    # one's folder (#24401).
+    - name: Give this backup its time
+      set_fact:
+        backup_timestamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%S%f') }}"
+
     # =========================================================================
     # BACKUP DIRECTORY SETUP
     # =========================================================================

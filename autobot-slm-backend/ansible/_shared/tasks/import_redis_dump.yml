@@ -4,8 +4,8 @@
 # Author: mrveiss
 ---
 # Put a transferred dump into the Redis of this host, or say why not (#24401). Included by
-# playbooks/data-migration.yml, which gives migration_received_dump (the file on this host) and
-# migration_redis_wait_s. Sets migration_redis_result, which its summary shows.
+# playbooks/data-migration.yml, which gives migration_received_dump (the file on this host),
+# migration_stamp (this run) and migration_redis_wait_s. Sets migration_redis_result, which its summary shows.
 
 - name: Ask this Redis what it holds
   ansible.builtin.script:
@@ -35,19 +35,43 @@
   changed_when: false
   failed_when: false
 
+- name: Ask which process the unit runs
+  command: systemctl show --property=MainPID --value redis-stack-server
+  register: _redis_unit
+  changed_when: false
+  failed_when: false
+
+# A running Redis can have been told otherwise than its file, which counts again at the start that follows.
+- name: Look for an append-only setting in its configuration file
+  command:
+    argv:
+      - grep
+      - -Eiqs
+      - '^[[:space:]]*appendonly[[:space:]]+"?yes'
+      - "{{ _redis_info.stdout | default('') | regex_findall('config_file:(.*)') | join('') | trim | default('/dev/null', true) }}"
+  register: _redis_conf
+  changed_when: false
+  failed_when: false
+
 # Empty only when nothing speaks against the import. A Redis that cannot be asked, or that still loads,
-# is treated as holding data.
+# is treated as holding data; one that still loads, or is not the unit's process, is refused whatever was passed.
 - name: Decide whether the dump may replace what is there
   set_fact:
     migration_redis_refusal: >-
       {%- if not (_asked | bool) -%}
       it could not be asked what it holds, so it is treated as holding data
       ({{ _redis_info.stdout | default('') | trim }})
+      {%- elif _loading | bool -%}
+      it is still loading its data, so what it holds cannot be told. Run this again once it has loaded
+      {%- elif _pid == '' or _pid != _unit_pid -%}
+      the Redis that answers is not the process of the unit that would be stopped
       {%- elif (_holds | bool) and not (migration_replace_target_data | default(false) | bool) -%}
       it holds data, which the import would replace. Pass -e migration_replace_target_data=true to replace it
       {%- elif _appendonly != 'no' -%}
       it keeps an append-only file, or did not say. At a start it loads that file and not dump.rdb, so the
       import would change nothing
+      {%- elif _redis_conf.rc | default(2) != 1 -%}
+      its configuration file turns the append-only file on, or could not be read
       {%- elif 'role:master' not in _redis_info.stdout -%}
       it is a replica, which takes its master's data again after a start
       {%- elif _dir[:1] != '/' or not _file or '/' in _file -%}
@@ -57,7 +81,10 @@
     _redis_data_file: "{{ _dir }}/{{ _file }}"
   vars:
     _asked: "{{ _redis_info.rc | default(1) == 0 and '# Keyspace' in _redis_info.stdout | default('') }}"
-    _holds: "{{ _redis_info.stdout | default('') is search('db[0-9]+:keys=[1-9]|loading:1') }}"
+    _loading: "{{ _redis_info.stdout | default('') is search('loading:1') }}"
+    _holds: "{{ _redis_info.stdout | default('') is search('db[0-9]+:keys=[1-9]') }}"
+    _pid: "{{ _redis_info.stdout | default('') | regex_findall('process_id:([0-9]+)') | join('') }}"
+    _unit_pid: "{{ _redis_unit.stdout | default('') | trim }}"
     _appendonly: "{{ (_redis_settings.results[0].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
     _dir: "{{ (_redis_settings.results[1].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
     _file: "{{ (_redis_settings.results[2].stdout_lines | default([]) | map('trim') | list + ['', ''])[1] }}"
@@ -69,7 +96,8 @@
 
 - name: Fail a run that must not go on without the Redis data
   fail:
-    msg: "Redis data was not imported and Redis was not stopped: {{ migration_redis_refusal }}"
+    msg: >-
+      Redis data was not imported, Redis was not stopped and nothing else was moved: {{ migration_redis_refusal }}
   when: migration_redis_refusal | length > 0 and not (migration_redis_optional | default(false) | bool)
 
 - name: Replace the Redis data
@@ -87,7 +115,7 @@
         cmd: >-
           {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
           --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
-          --out={{ _redis_data_file }}.before-migration-{{ ansible_facts['date_time'].epoch }}
+          --out={{ _redis_data_file }}.before-migration-{{ migration_stamp }}
       args:
         executable: /bin/sh
       when: _redis_info.stdout is search('db[0-9]+:keys=[1-9]')
@@ -106,13 +134,23 @@
       block:
         # A copy, not a move: the data file stays in place until the new one is complete (the copy task
         # below writes beside it and renames).
+        - name: Look for an earlier copy of that name
+          stat:
+            path: "{{ _redis_data_file }}.backup-{{ migration_stamp }}"
+          register: _redis_copy_stat
+
+        - name: Never write over an earlier copy
+          fail:
+            msg: "{{ _redis_data_file }}.backup-{{ migration_stamp }} exists; it is not replaced"
+          when: _redis_copy_stat.stat.exists
+
         - name: Keep the existing Redis data
           command:
             argv:
               - cp
               - -p
               - "{{ _redis_data_file }}"
-              - "{{ _redis_data_file }}.backup-{{ ansible_facts['date_time'].epoch }}"
+              - "{{ _redis_data_file }}.backup-{{ migration_stamp }}"
             removes: "{{ _redis_data_file }}"
 
         - name: Import Redis dump
@@ -149,6 +187,24 @@
       retries: 60
       delay: 5
       changed_when: false
+
+    - name: Ask again how it keeps its data, now that it has started
+      ansible.builtin.script:
+        cmd: >-
+          {{ playbook_dir }}/../_shared/files/redis_dump.sh --port={{ redis_port }}
+          --env-file={{ redis_backup_env_file | default('') }} --timeout={{ redis_dump_timeout_s | default('') }}
+          CONFIG GET appendonly
+      args:
+        executable: /bin/sh
+      register: _redis_appendonly_now
+      changed_when: false
+
+    - name: Fail when it started with an append-only file
+      fail:
+        msg: >-
+          Redis started with its append-only file on, so it loaded that and not the dump. The data from before is
+          beside {{ _redis_data_file }} as .backup-*.
+      when: (_redis_appendonly_now.stdout_lines | map('trim') | list + ['', ''])[1] != 'no'
 
     # Keys with an expiry may be gone by now, so they bound the count from below.
     - name: Compare the number of keys with the dump

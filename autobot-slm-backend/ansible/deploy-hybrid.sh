@@ -152,9 +152,21 @@ EOF
     log "INFO" "To use this config, run: export AUTOBOT_ENV_FILE=$env_file"
 }
 
-# Export the local Redis data. This script imports nothing: the data-migration playbook does that (#24401).
-# It returns 1 in every case, because the data is not on the other host when it ends.
+# Export the local Redis data, where there is a local Redis. This script imports nothing: the data-migration
+# playbook does that (#24401). It returns 0 only when there is nothing to migrate.
 migrate_data() {
+    local found=""
+    if command -v docker >/dev/null 2>&1; then
+        if ! found=$(docker ps -a --filter "name=^autobot-redis$" --format '{{.Names}}'); then
+            log "ERROR" "❌ Docker did not say whether there is a local Redis container"
+            return 1
+        fi
+    fi
+    if [[ -z "$found" ]]; then
+        log "INFO" "No local autobot-redis container: there is nothing to migrate"
+        return 0
+    fi
+
     log "INFO" "💾 Exporting the data of the local Docker Redis..."
 
     local backup_dir dump auth
@@ -173,8 +185,8 @@ migrate_data() {
         return 1
     fi
 
-    log "ERROR" "❌ Redis data was exported to $dump and NOT imported: the other host's Redis is unchanged."
-    log "ERROR" "Import it with playbooks/data-migration.yml, which asks that Redis before it replaces anything."
+    log "ERROR" "❌ Redis data was NOT imported: the other host's Redis is unchanged. A copy is at $dump."
+    log "ERROR" "playbooks/data-migration.yml migrates it: it makes its own export (not this file) and asks the other Redis first."
     return 1
 }
 
@@ -271,13 +283,13 @@ Usage: $0 [OPTIONS]
 Options:
     --plan              Show deployment plan
     --deploy            Deploy services to VMs
-    --migrate           Export the local Redis data; imports nothing and ends with an error (see below)
+    --migrate           Export the local Redis data, if there is any; imports nothing (see below)
     --validate          Validate deployment
     --full              Complete deployment (deploy + migrate + validate)
     --help              Show this help message
 
-Redis data is imported by playbooks/data-migration.yml, never by this script, so --migrate and --full end with
-an error after the export.
+Redis data is imported by playbooks/data-migration.yml, never by this script: with a local autobot-redis
+container, --migrate and --full end with an error after the export.
 
 Examples:
     $0 --plan           # Show what will be deployed

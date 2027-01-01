@@ -20,7 +20,8 @@
 # it would only start a save, and the file copied then can be an older one.
 #
 # The credential comes from REDISCLI_AUTH, or from the file of the nightly backup (roles/redis, #17932). It is never an
-# argument and never printed. FILE appears only once the snapshot is complete, readable by its owner only.
+# argument and never printed. FILE appears only once the snapshot is complete, readable by its owner only, and a file
+# that is already there is refused and not replaced.
 set -eu
 umask 077
 
@@ -54,7 +55,7 @@ if [ -z "${REDISCLI_AUTH:-}" ]; then
     if [ -r "$env_file" ]; then
         settings=$(cat "$env_file")
     elif [ -e "$env_file" ]; then
-        settings=$(sudo -n cat "$env_file" 2>/dev/null) || note="; the credential file $env_file can't be read"
+        settings=$(sudo -n cat "$env_file" </dev/null 2>/dev/null) || note="; the credential file $env_file can't be read"
     fi
     password=$(printf '%s\n' "$settings" | sed -n 's/^REDISCLI_AUTH=//p' | head -n 1)
     if [ -n "$password" ]; then
@@ -71,7 +72,8 @@ set -- ${user:+--user "$user"} "$@"
 [ -z "$host" ] || set -- -h "$host" "$@"
 
 if [ -z "$out" ]; then
-    exec timeout "$limit" redis-cli "$@"
+    # --raw: on a terminal, which Ansible's `script` has, redis-cli would format the reply.
+    exec timeout "$limit" redis-cli --raw "$@" </dev/null
 fi
 
 if [ "$out" = "-" ]; then
@@ -79,12 +81,13 @@ if [ "$out" = "-" ]; then
     trap 'rm -rf "$work"' EXIT
     part="$work/dump.rdb"
 else
+    [ ! -e "$out" ] || die "$out exists already; it is not replaced"
     part=$(mktemp "$out.partial.XXXXXX")
     trap 'rm -f "$part"' EXIT
 fi
 
 status=0
-timeout "$limit" redis-cli "$@" --rdb "$part" >&2 || status=$?
+timeout "$limit" redis-cli "$@" --rdb "$part" </dev/null >&2 || status=$?
 case $status in
     0) ;;
     124 | 143) die "Redis did not hand over a snapshot within $limit seconds" ;;
@@ -95,5 +98,6 @@ esac
 if [ "$out" = "-" ]; then
     cat "$part"
 else
-    mv -f "$part" "$out"
+    [ ! -e "$out" ] || die "$out appeared meanwhile; it is not replaced"
+    mv "$part" "$out"
 fi
