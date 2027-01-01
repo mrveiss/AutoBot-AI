@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { BaseDropdownMenu } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
@@ -36,6 +37,12 @@ async function mountView() {
   return wrapper
 }
 
+/** Edit is an item of the row's menu (#12703). */
+async function chooseEdit(wrapper: Awaited<ReturnType<typeof mountView>>) {
+  wrapper.findComponent(BaseDropdownMenu).vm.$emit('select', 'edit')
+  await flushPromises()
+}
+
 describe('RoutinesView schedule picker (#18432)', () => {
   beforeAll(async () => {
     routeGets()
@@ -60,8 +67,7 @@ describe('RoutinesView schedule picker (#18432)', () => {
 
   it('opens the existing cron in the picker as {cron, UTC} and saves it back unchanged', async () => {
     const wrapper = await mountView()
-    const edit = wrapper.findAll('tbody tr button').find((b) => b.text() === 'Edit')!
-    await edit.trigger('click')
+    await chooseEdit(wrapper)
     await flushPromises()
     expect(wrapper.find('.aui-sched__summary').text()).toContain('Every weekday at 09:00, UTC')
     expect(wrapper.find('.aui-sched__list').exists()).toBe(true) // advisory runs, no server preview
@@ -76,15 +82,14 @@ describe('RoutinesView schedule picker (#18432)', () => {
 
   it('offers only UTC, the zone the routine scheduler evaluates in', async () => {
     const wrapper = await mountView()
-    const edit = wrapper.findAll('tbody tr button').find((b) => b.text() === 'Edit')!
-    await edit.trigger('click')
+    await chooseEdit(wrapper)
     await flushPromises()
     expect(wrapper.findAll('select[id$="-zone"] option').map((o) => o.text())).toEqual(['UTC'])
   })
 
   it('calls no preview endpoint until the backend serves one (#18432 backend half)', async () => {
     const wrapper = await mountView()
-    await wrapper.findAll('tbody tr button').find((b) => b.text() === 'Edit')!.trigger('click')
+    await chooseEdit(wrapper)
     await new Promise((r) => setTimeout(r, 400)) // longer than the picker debounce
     await flushPromises()
     expect(post.mock.calls.some(([u]) => String(u).includes('/schedules/'))).toBe(false)
@@ -109,7 +114,7 @@ describe('RoutinesView schedule picker (#18432)', () => {
       url.includes('/routines') ? [{ ...ROUTINE, cron_schedule: '', schedule_spec: spec }] : [])
     const wrapper = await mountView()
     expect(wrapper.find('tbody tr').text()).toContain('On the last day of every month at 09:00, UTC')
-    await wrapper.findAll('tbody tr button').find((b) => b.text() === 'Edit')!.trigger('click')
+    await chooseEdit(wrapper)
     await flushPromises()
     await wrapper.find('form').trigger('submit')
     await flushPromises()
@@ -150,7 +155,7 @@ describe('RoutinesView schedule picker (#18432)', () => {
     it('editing a routine pre-selects its stored agent and saves the same UUID', async () => {
       withAgent({ ...ROUTINE, assignee_agent_id: NODE })
       const wrapper = await mountView()
-      await wrapper.findAll('tbody tr button').find((b) => b.text() === 'Edit')!.trigger('click')
+      await chooseEdit(wrapper)
       await flushPromises()
       const select = assigneeSelect(wrapper).element as HTMLSelectElement
       expect(select.selectedOptions[0].text).toBe('Builder')

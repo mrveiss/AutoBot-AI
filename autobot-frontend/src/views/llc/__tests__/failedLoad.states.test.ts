@@ -62,7 +62,7 @@ describe('a failed load is not an empty list (#12707)', () => {
     expect(wrapper.text()).toContain(en.llcMembers.loadError)
     expect(wrapper.text()).not.toContain(en.llcMembers.empty)
     expect(wrapper.find(`.members-error [aria-label="${en.common.dismiss}"]`).exists()).toBe(false)
-    expect(wrapper.find('.members-header button').exists()).toBe(true)
+    expect(wrapper.find('header button').exists()).toBe(true)
   })
 
   it('roles: shows the error and keeps the add button in the header', async () => {

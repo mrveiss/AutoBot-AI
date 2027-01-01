@@ -9,33 +9,38 @@
     <div v-if="loadError" class="board-load-error" role="alert">
       <span class="board-load-error-text">{{ $t('llc.board.loadFailed') }}</span>
       <span class="board-load-error-detail">{{ loadError }}</span>
-      <button type="button" class="board-load-error-retry" @click="fetchBoard()">
+      <BaseButton variant="secondary" size="sm" class="board-load-error-retry" @click="fetchBoard()">
         {{ $t('llc.board.retry') }}
-      </button>
+      </BaseButton>
     </div>
     <div v-if="moveError" class="board-load-error" role="alert">
       <span class="board-load-error-text">{{ $t('llc.board.moveFailed') }}</span>
       <span class="board-load-error-detail">{{ moveError }}</span>
     </div>
     <!-- Sprint Header -->
-    <div class="sprint-header" v-if="sprint">
-      <div class="sprint-info">
-        <h2 class="sprint-title">{{ sprint.name }}</h2>
+    <PageHeader v-if="sprint" :class="PAGE_HEADER_CLASS" :level="2" size="xl" :title="sprint.name">
+      <template #subtitle>
         <span class="sprint-dates">{{ formatDate(sprint.start_date) }} – {{ formatDate(sprint.end_date) }}</span>
         <span class="sprint-status-badge" :class="`status-${sprint.status}`">{{ sprintStatusLabel(sprint.status) }}</span>
-        <button
+      </template>
+      <template #actions>
+        <BaseButton
+          variant="secondary"
+          size="sm"
           class="view-toggle-btn"
           :title="$t('llc.sprint.switchToTimeline')"
           @click="switchToTimeline"
         >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="2" y="4" width="6" height="2" fill="currentColor" />
-            <rect x="2" y="8" width="10" height="2" fill="currentColor" />
-            <rect x="2" y="12" width="4" height="2" fill="currentColor" />
-          </svg>
+          <template #icon-left>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="4" width="6" height="2" fill="currentColor" />
+              <rect x="2" y="8" width="10" height="2" fill="currentColor" />
+              <rect x="2" y="12" width="4" height="2" fill="currentColor" />
+            </svg>
+          </template>
           {{ $t('llc.sprint.timelineView') }}
-        </button>
-      </div>
+        </BaseButton>
+      </template>
       <div class="sprint-stats">
         <div class="stat">
           <span class="stat-label">{{ $t('llc.sprint.goal') }}</span>
@@ -50,7 +55,7 @@
           <span class="stat-value">{{ $t('llc.sprint.points', { count: sprint.completed_points ?? 0 }) }}</span>
         </div>
       </div>
-    </div>
+    </PageHeader>
     <div v-else-if="isLoading" class="sprint-header-skeleton">{{ $t('llc.sprint.loadingSprint') }}</div>
 
     <div class="board-layout">
@@ -66,6 +71,7 @@
           <div class="column-header">
             <span class="column-title">{{ col.name }}</span>
             <span class="column-count">{{ itemsByColumn(col.id).length }}</span>
+            <BoardAddCardButton v-if="sprint?.project_id && (col.status_filter?.length ?? 1) > 0" :column="col" @click="openAdd(col.id)" />
           </div>
           <div class="column-cards">
             <BoardWorkCard
@@ -133,13 +139,27 @@
       @updated="onItemUpdated"
     />
     <HandoffModal v-if="reviewDialog" v-bind="reviewDialog" />
+    <BoardAddCardModal
+      v-if="addColumn && sprint?.project_id"
+      :column="addColumn"
+      :company-id="companyId"
+      :project-id="sprint.project_id"
+      :sprint-id="sprint.id"
+      @close="closeAdd"
+      @created="onCardCreated"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { BaseButton, PageHeader } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
+import BoardAddCardButton from '@/components/llc/BoardAddCardButton.vue'
+import BoardAddCardModal from '@/components/llc/BoardAddCardModal.vue'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
+import { useBoardAddCard } from '@/composables/llc/useBoardAddCard'
 import { createLogger } from '@/utils/debugUtils'
 import { useWorkItemLabels } from '@/composables/useWorkItemLabels'
 import WorkItemDetail from './WorkItemDetail.vue'
@@ -168,6 +188,7 @@ import { cardAfterUpdate, type BoardCard, type WorkItem } from './workItemTypes'
 
 interface Sprint {
   id: string
+  project_id: string
   name: string
   goal: string | null
   start_date: string
@@ -200,11 +221,13 @@ const sprint = ref<Sprint | null>(null)
 const burndown = ref<BurndownPoint[]>([])
 const isLoading = ref(false)
 const {
-  boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusMoveControl, keepFocus,
+  boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusControl, focusMoveControl, keepFocus,
 } = useBoardCardPanel()
 const {
   moveError, reviewDialog, isMoving, onLiveMove, onDragStart, onDrop, moveTargets, moveFromMenu, onMenuToggle,
 } = useBoardCardMove({ companyId, boardId, items, columns, reload: fetchBoard, focusMoveControl, keepFocus })
+const { addColumn, openAdd, closeAdd, onCardCreated } =
+  useBoardAddCard({ columns, reload: fetchBoard, moveFromMenu, focusControl })
 
 const burndownPoints = computed(() => {
   if (!burndown.value.length) return ''
@@ -303,28 +326,6 @@ onMounted(async () => {
   color: var(--text-primary);
 }
 
-.sprint-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1.5rem;
-  padding-bottom: 1rem;
-  border-bottom: 1px solid var(--border-default);
-}
-
-.sprint-info {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-
-.sprint-title {
-  margin: 0;
-  font-size: var(--text-xl);
-  font-weight: 600;
-}
-
 .sprint-dates {
   font-size: var(--text-sm);
   color: var(--text-secondary);
@@ -336,32 +337,6 @@ onMounted(async () => {
   font-size: var(--text-xs);
   font-weight: 500;
   text-transform: capitalize;
-}
-
-.view-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.375rem 0.75rem;
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  border-radius: 0.375rem;
-  cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
-}
-
-.view-toggle-btn:hover {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background: var(--bg-elevated);
-}
-
-.view-toggle-btn:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
 }
 
 /* sprint status palette — theme-adaptive (GH#10868) */

@@ -11,10 +11,11 @@
 -->
 <template>
   <div class="routines-view">
-    <div class="routines-header">
-      <h2 class="view-title">{{ $t('llc.routines.title') }}</h2>
-      <button v-if="isLoading || loadError || routines.length" class="btn-primary" @click="openCreate">{{ $t('llc.routines.newRoutine') }}</button>
-    </div>
+    <PageHeader class="routines-header" :class="PAGE_HEADER_CLASS" :level="2" size="xl" :title="$t('llc.routines.title')">
+      <template #actions>
+        <BaseButton v-if="isLoading || loadError || routines.length" variant="primary" @click="openCreate">{{ $t('llc.routines.newRoutine') }}</BaseButton>
+      </template>
+    </PageHeader>
 
     <div v-if="isLoading && routines.length === 0" class="state-msg">{{ $t('llc.routines.loading') }}</div>
     <div v-else-if="loadError" class="state-msg state-error">{{ loadError }}</div>
@@ -50,25 +51,27 @@
             </td>
             <td class="routine-fired">{{ displayDate(routine.last_fired_at) }}</td>
             <td class="routine-actions" @click.stop>
-              <button
-                class="btn-sm"
+              <BaseButton
+                variant="secondary"
+                size="sm"
                 :disabled="routine.status !== 'active' || triggering.has(routine.id)"
                 :title="$t('llc.routines.triggerHint')"
                 @click="triggerRoutine(routine)"
               >
                 {{ triggering.has(routine.id) ? $t('llc.routines.triggering') : $t('llc.routines.trigger') }}
-              </button>
-              <button class="btn-sm" @click="openEdit(routine)">{{ $t('llc.routines.edit') }}</button>
-              <button
-                class="btn-sm"
-                :disabled="mutating.has(routine.id)"
-                @click="toggleStatus(routine)"
-              >
-                {{ routine.status === 'active' ? $t('llc.routines.pause') : $t('llc.routines.resume') }}
-              </button>
-              <button class="btn-sm btn-danger" :disabled="mutating.has(routine.id)" @click="removeRoutine(routine)">
-                {{ $t('llc.routines.archive') }}
-              </button>
+              </BaseButton>
+              <BaseDropdownMenu :items="menuItems(routine)" size="sm" align="end" @select="onMenuSelect($event, routine)">
+                <template #trigger>
+                  <BaseButton
+                    variant="ghost"
+                    size="sm"
+                    :aria-label="$t('llc.boards.actionsFor', { name: routine.name })"
+                    :data-row-control="`menu:${routine.id}`"
+                  >
+                    <Icon name="ellipsis-h" />
+                  </BaseButton>
+                </template>
+              </BaseDropdownMenu>
             </td>
           </tr>
         </tbody>
@@ -114,10 +117,10 @@
         </label>
         <p v-if="editorError" class="state-error">{{ editorError }}</p>
         <div class="modal-actions">
-          <button type="button" class="btn-sm" @click="closeEditor">{{ $t('common.cancel') }}</button>
-          <button type="submit" class="btn-primary" :disabled="saving || !scheduleValid">
+          <BaseButton variant="secondary" @click="closeEditor">{{ $t('common.cancel') }}</BaseButton>
+          <BaseButton type="submit" variant="primary" :disabled="saving || !scheduleValid">
             {{ saving ? $t('llc.routines.saving') : $t('llc.routines.save') }}
-          </button>
+          </BaseButton>
         </div>
       </form>
     </BaseModal>
@@ -148,13 +151,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatDuration } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { BaseDrawer, BaseModal, EmptyState, type ScheduleSpec } from '@autobot/ui'
+import {
+  BaseButton, BaseDrawer, BaseDropdownMenu, BaseModal, EmptyState, PageHeader, type MenuItem, type ScheduleSpec,
+} from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
 import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
@@ -300,8 +307,27 @@ function openEdit(routine: Routine) {
   editorOpen.value = true
 }
 
-function closeEditor() {
+/** The editor was opened from a menu item that is gone by now, so focus goes back to the menu button (#12703). */
+async function closeEditor() {
   editorOpen.value = false
+  if (!editingId.value) return
+  await nextTick()
+  document.querySelector<HTMLElement>(`[data-row-control="menu:${editingId.value}"]`)?.focus()
+}
+
+function menuItems(routine: Routine): MenuItem[] {
+  const busy = mutating.value.has(routine.id)
+  return [
+    { key: 'edit', label: t('llc.routines.edit') },
+    { key: 'toggle', label: t(routine.status === 'active' ? 'llc.routines.pause' : 'llc.routines.resume'), disabled: busy },
+    { key: 'archive', label: t('llc.routines.archive'), variant: 'danger', disabled: busy },
+  ]
+}
+
+function onMenuSelect(key: string, routine: Routine): void {
+  if (key === 'edit') openEdit(routine)
+  else if (key === 'toggle') void toggleStatus(routine)
+  else if (key === 'archive') void removeRoutine(routine)
 }
 
 function buildPayload() {
@@ -425,16 +451,7 @@ onMounted(() => {
 }
 
 .routines-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   margin-bottom: 1rem;
-}
-
-.view-title {
-  font-size: var(--text-xl);
-  font-weight: 600;
-  color: var(--text-primary);
 }
 
 .state-msg {
@@ -526,42 +543,6 @@ onMounted(() => {
   display: flex;
   gap: 0.375rem;
   flex-wrap: wrap;
-}
-
-.btn-primary {
-  padding: 0.4375rem 0.875rem;
-  font-size: var(--text-sm);
-  font-weight: 600;
-  border: none;
-  border-radius: var(--radius-md);
-  background: var(--color-accent, var(--routines-accent));
-  color: var(--routines-on-accent);
-  cursor: pointer;
-}
-
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-sm {
-  padding: 0.25rem 0.625rem;
-  font-size: 0.8125rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
-  background: var(--bg-input);
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.btn-sm:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-danger {
-  color: var(--alert-text);
-  border-color: var(--color-danger-subtle, var(--routines-danger-border));
 }
 
 .modal-body {

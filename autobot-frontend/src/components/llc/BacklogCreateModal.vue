@@ -3,19 +3,20 @@
 <template>
   <BaseModal
     :model-value="modelValue"
-    :title="t('llc.backlog.createTitle')"
+    :title="title || t('llc.backlog.createTitle')"
     :close-label="t('ui.modal.closeDialog')"
     :width="560"
     @close="emit('close')"
   >
     <div class="flex flex-col gap-4">
+      <p v-if="hint" class="m-0 text-sm text-autobot-text-secondary" data-testid="create-hint">{{ hint }}</p>
       <BaseInput
         v-model="newItem.title"
         type="text"
         :label="t('llc.backlog.fieldTitle')"
         :placeholder="t('llc.backlog.titlePlaceholder')"
       />
-      <BaseFormField :label="t('llc.backlog.fieldProject')">
+      <BaseFormField v-if="!projectFixed" :label="t('llc.backlog.fieldProject')">
         <template #default="{ id }">
           <select :id="id" v-model="newItem.project_id" :class="CONTROL_CLASS" :disabled="loadingProjects || projects.length === 0">
             <option value="">{{ loadingProjects ? t('llc.backlog.loadingProjects') : t('llc.backlog.selectProject') }}</option>
@@ -126,6 +127,11 @@ const props = defineProps<{
   loadingProjects: boolean
   projectsFailed?: boolean
   defaultProjectId: string
+  /** A board's form (#12695): the project is the board's, so it is not asked for. */
+  projectFixed?: boolean
+  sprintId?: string
+  title?: string
+  hint?: string
 }>()
 const emit = defineEmits<{
   (e: 'close'): void
@@ -212,6 +218,7 @@ async function createItem() {
     const created = await api.post<WorkItem>(`/api/llc/work-items`, {
       company_id: props.companyId,
       ...newItem.value,
+      ...(props.sprintId ? { sprint_id: props.sprintId } : {}),
       acceptance_criteria: ac,
     })
     emit('created', created)

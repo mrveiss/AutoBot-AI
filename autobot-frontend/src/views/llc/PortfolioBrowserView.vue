@@ -11,17 +11,19 @@
   <div class="llc-browser">
     <LlcBreadcrumb :items="breadcrumb" />
 
-    <header class="browser-header">
-      <div class="browser-heading">
-        <h2 class="browser-title">{{ t('llcBrowser.portfolios.title') }}</h2>
-        <span class="browser-count">
-          {{ t('llcBrowser.portfolios.count', { count: portfolios.length }) }}
-        </span>
-      </div>
-      <BaseButton v-if="loading || loadError || portfolios.length" variant="primary" :disabled="!companyId" @click="openCreate">
-        {{ t('llcBrowser.portfolios.create') }}
-      </BaseButton>
-    </header>
+    <PageHeader
+      :class="PAGE_HEADER_CLASS"
+      :level="2"
+      size="xl"
+      :title="t('llcBrowser.portfolios.title')"
+      :subtitle="t('llcBrowser.portfolios.count', { count: portfolios.length })"
+    >
+      <template #actions>
+        <BaseButton v-if="loading || loadError || portfolios.length" variant="primary" :disabled="!companyId" @click="openCreate">
+          {{ t('llcBrowser.portfolios.create') }}
+        </BaseButton>
+      </template>
+    </PageHeader>
 
     <div v-if="loading" class="browser-state">{{ t('llcBrowser.portfolios.loading') }}</div>
 
@@ -106,7 +108,8 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
-import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseInput, BaseModal, PageHeader } from '@autobot/ui'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 
 interface PortfolioResponse {
@@ -199,32 +202,6 @@ onMounted(loadPortfolios)
 <style scoped>
 .llc-browser {
   padding: 1.5rem;
-}
-
-.browser-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.browser-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-}
-
-.browser-title {
-  font-size: var(--text-xl);
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0;
-}
-
-.browser-count {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
 }
 
 .browser-state {

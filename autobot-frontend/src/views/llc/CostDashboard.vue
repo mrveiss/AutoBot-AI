@@ -3,10 +3,11 @@
 <!-- Author: mrveiss -->
 <template>
   <div class="cost-dashboard">
-    <div class="dash-header">
-      <h2 class="view-title">{{ $t('llc.cost.title') }}</h2>
-      <button class="btn-export" @click="exportCsv">{{ $t('llc.cost.exportCsv') }}</button>
-    </div>
+    <PageHeader :class="PAGE_HEADER_CLASS" :level="2" size="xl" :title="$t('llc.cost.title')">
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" data-testid="cost-export" @click="exportCsv">{{ $t('llc.cost.exportCsv') }}</BaseButton>
+      </template>
+    </PageHeader>
 
     <div v-if="!companyId" class="state-msg">{{ $t('llc.cost.selectCompany') }}</div>
 
@@ -74,7 +75,9 @@
               ${{ parseFloat(b.budget_spent).toFixed(4) }} / ${{ parseFloat(b.budget_limit).toFixed(4) }}
             </template>
           </span>
-          <button class="btn-settings" :title="$t('llc.cost.editSettings')" @click="openSettings(b)">⚙</button>
+          <BaseButton variant="ghost" size="xs" data-testid="budget-settings" :title="$t('llc.cost.editSettings')" :aria-label="$t('llc.cost.editSettings')" @click="openSettings(b)">
+            <Icon name="cog" />
+          </BaseButton>
         </div>
       </div>
     </div>
@@ -91,20 +94,7 @@
 
         <div class="field-group">
           <label class="field-label">{{ $t('llc.cost.budgetMode') }}</label>
-          <div class="mode-toggle">
-            <button
-              :class="{ active: settingsForm.budget_mode === 'dollars' }"
-              @click="settingsForm.budget_mode = 'dollars'"
-            >
-              {{ $t('llc.cost.dollarLimit') }}
-            </button>
-            <button
-              :class="{ active: settingsForm.budget_mode === 'tokens' }"
-              @click="settingsForm.budget_mode = 'tokens'"
-            >
-              {{ $t('llc.cost.tokenLimit') }}
-            </button>
-          </div>
+          <BaseSegmented v-model="settingsForm.budget_mode" :options="budgetModes" :aria-label="$t('llc.cost.budgetMode')" />
         </div>
 
         <div v-if="settingsForm.budget_mode === 'dollars'" class="field-group">
@@ -150,10 +140,10 @@
         <p v-if="settingsModal.notice" class="field-hint" role="status" data-testid="budget-raise-pending">{{ settingsModal.notice }}</p>
 
         <template #actions>
-          <button class="btn-secondary" @click="closeSettings">{{ $t('llc.cost.cancel') }}</button>
-          <button class="btn-primary" :disabled="settingsModal.saving || !!settingsModal.notice" @click="saveBudgetSettings">
+          <BaseButton variant="secondary" @click="closeSettings">{{ $t('llc.cost.cancel') }}</BaseButton>
+          <BaseButton variant="primary" data-testid="budget-save" :disabled="settingsModal.saving || !!settingsModal.notice" @click="saveBudgetSettings">
             {{ settingsModal.saving ? $t('llc.cost.saving') : $t('llc.cost.save') }}
-          </button>
+          </BaseButton>
         </template>
     </BaseModal>
 
@@ -301,7 +291,9 @@ import { useRoute } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter, isoDateStamp } from '@/utils/formatHelpers'
-import { BaseAlert, BaseButton, BaseModal, EmptyState, saveTextFile, ownValue } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseModal, BaseSegmented, EmptyState, PageHeader, saveTextFile, ownValue } from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import { useI18n } from 'vue-i18n'
 import { useCostDashboardData, type BudgetEntry, type CostEvent } from '@/composables/llc/useCostDashboardData'
 import { isPendingApproval } from '@/utils/pendingApproval'
@@ -337,6 +329,10 @@ const settingsModal = reactive({
 })
 
 const settingsForm = reactive(defaultBudgetForm())
+const budgetModes = computed(() => [
+  { value: 'dollars' as const, label: t('llc.cost.dollarLimit') },
+  { value: 'tokens' as const, label: t('llc.cost.tokenLimit') },
+])
 
 function budgetPct(b: BudgetEntry): number {
   if (b.budget_mode === 'tokens' && b.token_limit !== null) return tokenLimitPct(b.tokens_spent, b.token_limit)
@@ -531,28 +527,6 @@ onMounted(loadAll)
   overflow-y: auto;
 }
 
-.dash-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.view-title {
-  font-size: var(--text-2xl);
-  font-weight: 600;
-  margin: 0;
-}
-
-.btn-export {
-  padding: 0.4rem 1rem;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
 .summary-cards {
   display: flex;
   gap: 1rem;
@@ -679,19 +653,6 @@ onMounted(loadAll)
   margin-left: 0.25rem;
 }
 
-.btn-settings {
-  padding: 0.2rem 0.45rem;
-  background: transparent;
-  border: 1px solid var(--border-default);
-  border-radius: 0.25rem;
-  cursor: pointer;
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-  opacity: 0.6;
-  transition: opacity 0.15s;
-}
-
-.btn-settings:hover { opacity: 1; }
 
 /* Modal */
 .modal-agent-name {
@@ -709,30 +670,6 @@ onMounted(loadAll)
 .field-label {
   font-size: 0.85rem;
   font-weight: 500;
-}
-
-.mode-toggle {
-  display: flex;
-  gap: 0;
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  overflow: hidden;
-}
-
-.mode-toggle button {
-  flex: 1;
-  padding: 0.45rem 0.75rem;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  transition: background 0.15s, color 0.15s;
-}
-
-.mode-toggle button.active {
-  background: var(--color-primary);
-  color: var(--text-on-primary);
 }
 
 .input-prefix-wrap {
@@ -783,32 +720,6 @@ onMounted(loadAll)
   padding: 0.5rem 0.75rem;
   background: var(--color-error-bg);
   border-radius: 0.375rem;
-}
-
-.btn-primary {
-  padding: 0.45rem 1.25rem;
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: 0.375rem;
-  font-size: var(--text-sm);
-  cursor: pointer;
-  font-weight: 500;
-}
-
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-secondary {
-  padding: 0.45rem 1rem;
-  background: transparent;
-  color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  font-size: var(--text-sm);
-  cursor: pointer;
 }
 
 .bar-chart {

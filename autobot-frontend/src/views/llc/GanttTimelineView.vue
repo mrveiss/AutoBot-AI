@@ -12,12 +12,14 @@
     <BaseAlert v-if="loadError" variant="error" :message="loadError === 'scope' ? $t('llc.gantt.scopeLoadFailed') : $t('llc.gantt.loadFailed')" data-testid="gantt-load-error">
       <template #actions><BaseButton variant="secondary" size="sm" :disabled="loading" @click="loadAll">{{ $t('llc.board.retry') }}</BaseButton></template>
     </BaseAlert>
-    <header class="gantt-toolbar">
-      <h2 class="gantt-title">{{ $t('llc.gantt.title') }}</h2>
+    <PageHeader :class="PAGE_HEADER_CLASS" :level="2" :title="$t('llc.gantt.title')">
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" data-testid="gantt-export-png" :disabled="!items.length" @click="exportPng">{{ $t('llc.gantt.exportPng') }}</BaseButton>
+      </template>
       <!-- #11701: board/sprint scope banner — shown when opened from a sprint board -->
       <div v-if="scopeLabel" class="gantt-scope">
         <span class="gantt-scope-label">{{ $t('llc.gantt.scopedTo', { name: scopeLabel }) }}</span>
-        <button class="gantt-scope-clear" @click="clearScope">{{ $t('llc.gantt.showAll') }}</button>
+        <BaseButton variant="link" size="sm" class="gantt-scope-clear" @click="clearScope">{{ $t('llc.gantt.showAll') }}</BaseButton>
       </div>
       <div class="gantt-controls">
         <label v-if="!scopeLabel" class="gantt-field">
@@ -35,9 +37,8 @@
             <option value="quarter">{{ $t('llc.gantt.zoomQuarter') }}</option>
           </select>
         </label>
-        <button class="gantt-btn" data-testid="gantt-export-png" :disabled="!items.length" @click="exportPng">{{ $t('llc.gantt.exportPng') }}</button>
       </div>
-    </header>
+    </PageHeader>
 
     <div v-if="loading" class="gantt-state">{{ $t('llc.gantt.loading') }}</div>
     <template v-else-if="!projects.length || !items.length"><ListEmptyState v-if="loadError !== 'timeline'" icon="stream" :title="projects.length ? $t('llc.gantt.noItems') : $t('llc.gantt.noProjects')" data-testid="gantt-empty" /></template>
@@ -141,7 +142,8 @@
 
 <script setup lang="ts">
 import { createDateFormatter } from '@/utils/formatHelpers'
-import { BaseAlert, BaseButton, saveUrl } from '@autobot/ui'
+import { BaseAlert, BaseButton, PageHeader, saveUrl } from '@autobot/ui'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -666,20 +668,6 @@ onBeforeUnmount(() => {
   gap: 0.75rem;
 }
 
-.gantt-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.gantt-title {
-  font-size: 1.1rem;
-  font-weight: 600;
-  margin: 0;
-}
-
 .gantt-controls {
   display: flex;
   align-items: flex-end;
@@ -702,21 +690,6 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-.gantt-scope-clear {
-  border: none;
-  background: transparent;
-  color: var(--color-primary);
-  cursor: pointer;
-  font-size: var(--text-xs);
-  font-weight: 600;
-  padding: 0.1rem 0.35rem;
-  border-radius: var(--radius-md);
-}
-
-.gantt-scope-clear:hover {
-  background: var(--bg-surface);
-}
-
 .gantt-field {
   display: flex;
   flex-direction: column;
@@ -736,20 +709,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
   color: var(--text-primary);
-}
-
-.gantt-btn {
-  padding: 0.4rem 0.8rem;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-default);
-  background: var(--bg-surface);
-  cursor: pointer;
-  font-size: 0.8rem;
-}
-
-.gantt-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .gantt-state {

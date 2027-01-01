@@ -4455,6 +4455,8 @@
       }
     },
     "board": {
+      "addCardTo": "Adicionar cartão a {column}",
+      "addCardHint": "O cartão é criado no backlog e depois movido para “{column}”. Se a movimentação for recusada, ele permanece no backlog.",
       "loadFailed": "Não foi possível carregar este quadro",
       "retry": "Tentar novamente",
       "loadingItem": "A carregar item de trabalho…",

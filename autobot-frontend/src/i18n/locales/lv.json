@@ -4083,6 +4083,8 @@
       }
     },
     "board": {
+      "addCardTo": "Pievienot kartīti kolonnā {column}",
+      "addCardHint": "Kartīte tiek izveidota uzkrājumā un pēc tam pārvietota uz „{column}”. Ja pārvietošana tiek atteikta, tā paliek uzkrājumā.",
       "loadFailed": "Neizdevās ielādēt šo tāfeli",
       "retry": "Mēģināt vēlreiz",
       "loadingItem": "Ielādē darba vienumu…",

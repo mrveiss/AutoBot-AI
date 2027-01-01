@@ -3,10 +3,7 @@
 <!-- Author: mrveiss -->
 <template>
   <div class="heartbeat-monitor">
-    <div class="monitor-header">
-      <h2 class="view-title">{{ $t('llc.heartbeat.title') }}</h2>
-      <span class="refresh-note">{{ $t('llc.heartbeat.autoRefresh') }}</span>
-    </div>
+    <PageHeader :class="PAGE_HEADER_CLASS" :level="2" size="xl" :title="$t('llc.heartbeat.title')" :subtitle="$t('llc.heartbeat.autoRefresh')" />
 
     <div v-if="isLoading && agents.length === 0" class="state-msg">{{ $t('llc.heartbeat.loadingAgents') }}</div>
     <div v-else-if="heartbeatAgents.length === 0" class="state-msg">{{ $t('llc.heartbeat.noAgents') }}</div>
@@ -41,13 +38,14 @@
             </td>
             <td class="agent-duration">{{ runningFor(agent.current_run_started_at) }}</td>
             <td @click.stop>
-              <button
-                class="btn-trigger"
+              <BaseButton
+                variant="primary"
+                size="sm"
                 :disabled="triggering.has(agent.id)"
                 @click="triggerHeartbeat(agent)"
               >
                 {{ triggering.has(agent.id) ? $t('llc.heartbeat.triggering') : $t('llc.heartbeat.triggerNow') }}
-              </button>
+              </BaseButton>
             </td>
           </tr>
         </tbody>
@@ -59,7 +57,7 @@
       <div class="history-drawer">
         <div class="drawer-header">
           <h3>{{ $t('llc.heartbeat.runHistoryTitle', { name: selectedAgent.name }) }}</h3>
-          <button class="btn-close" @click="selectedAgent = null">✕</button>
+          <BaseButton variant="ghost" size="sm" :aria-label="$t('common.close')" @click="selectedAgent = null"><Icon name="times" /></BaseButton>
         </div>
         <div v-if="historyLoading" class="state-msg">{{ $t('llc.heartbeat.loadingRuns') }}</div>
         <div v-else-if="runHistory.length === 0" class="state-msg">{{ $t('llc.heartbeat.noRuns') }}</div>
@@ -84,25 +82,27 @@
               <span class="reason-text">{{ run.error }}</span>
             </div>
             <div class="run-actions">
-              <button class="toggle-payload" @click="toggleRun(run.id)">
+              <BaseButton variant="secondary" size="sm" class="toggle-payload" @click="toggleRun(run.id)">
                 {{ expandedRuns.has(run.id) ? $t('llc.heartbeat.hideContext') : $t('llc.heartbeat.showContext') }}
-              </button>
-              <button
-                class="btn-replay"
+              </BaseButton>
+              <BaseButton
+                variant="secondary"
+                size="sm"
                 :disabled="replayingRuns.has(run.id)"
                 @click="triggerReplay(run)"
               >
                 {{ replayingRuns.has(run.id) ? $t('llc.heartbeat.replaying') : $t('llc.heartbeat.replay') }}
-              </button>
-              <button class="btn-replay-log" @click="openReplayPanel(run)">
+              </BaseButton>
+              <BaseButton variant="secondary" size="sm" @click="openReplayPanel(run)">
                 {{ $t('llc.heartbeat.stepBrowse') }}
-              </button>
-              <button
+              </BaseButton>
+              <BaseButton
                 v-if="selectedAgent"
-                class="btn-fixture"
+                variant="secondary"
+                size="sm"
                 :disabled="downloadingFixture.has(run.id)"
                 @click="downloadFixture(run)"
-              >{{ downloadingFixture.has(run.id) ? $t('llc.heartbeat.exporting') : $t('llc.heartbeat.exportFixture') }}</button>
+              >{{ downloadingFixture.has(run.id) ? $t('llc.heartbeat.exporting') : $t('llc.heartbeat.exportFixture') }}</BaseButton>
             </div>
             <pre v-if="expandedRuns.has(run.id)" class="run-context">{{ formatJson(run.context_snapshot) }}</pre>
           </div>
@@ -120,7 +120,7 @@
               <input v-model="redactPii" type="checkbox" />
               {{ $t('llc.heartbeat.redactPii') }}
             </label>
-            <button class="btn-close" @click="replayPanelRun = null">✕</button>
+            <BaseButton variant="ghost" size="sm" :aria-label="$t('common.close')" @click="replayPanelRun = null"><Icon name="times" /></BaseButton>
           </div>
         </div>
         <div v-if="replayLogLoading" class="state-msg">{{ $t('llc.heartbeat.loadingReplayLog') }}</div>
@@ -137,9 +137,9 @@
           <!-- Event timeline step-browser -->
           <div v-if="(replayLog.recorded_events ?? []).length > 0" class="event-browser">
             <div class="event-nav">
-              <button :disabled="eventIdx === 0" @click="eventIdx = Math.max(0, eventIdx - 1)">{{ $t('llc.heartbeat.prev') }}</button>
+              <BaseButton variant="secondary" size="sm" :disabled="eventIdx === 0" @click="eventIdx = Math.max(0, eventIdx - 1)">{{ $t('llc.heartbeat.prev') }}</BaseButton>
               <span>{{ eventIdx + 1 }} / {{ replayLog.recorded_events!.length }}</span>
-              <button :disabled="eventIdx >= (replayLog.recorded_events!.length - 1)" @click="eventIdx = Math.min(replayLog.recorded_events!.length - 1, eventIdx + 1)">{{ $t('llc.heartbeat.next') }}</button>
+              <BaseButton variant="secondary" size="sm" :disabled="eventIdx >= (replayLog.recorded_events!.length - 1)" @click="eventIdx = Math.min(replayLog.recorded_events!.length - 1, eventIdx + 1)">{{ $t('llc.heartbeat.next') }}</BaseButton>
             </div>
             <pre class="event-detail">{{ formatJson(replayLog.recorded_events![eventIdx]) }}</pre>
           </div>
@@ -162,7 +162,9 @@
 </template>
 
 <script setup lang="ts">
-import { saveBlob } from '@autobot/ui'
+import { BaseButton, PageHeader, saveBlob } from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useApiClient } from '@/plugins/api'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
@@ -425,23 +427,6 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
-.monitor-header {
-  display: flex;
-  align-items: baseline;
-  gap: 1rem;
-}
-
-.view-title {
-  font-size: var(--text-2xl);
-  font-weight: 600;
-  margin: 0;
-}
-
-.refresh-note {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-}
-
 .state-msg {
   text-align: center;
   padding: 3rem;
@@ -522,22 +507,6 @@ onUnmounted(() => {
 .status-unknown, .status-cancelled { color: var(--text-secondary); }
 .status-unknown.status-dot, .status-cancelled.status-dot { background: var(--border-default); }
 
-.btn-trigger {
-  padding: 0.3rem 0.75rem;
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: 0.375rem;
-  font-size: 0.8rem;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.btn-trigger:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .drawer-overlay {
   position: fixed;
   inset: 0;
@@ -569,14 +538,6 @@ onUnmounted(() => {
   margin: 0;
   font-size: var(--text-lg);
   font-weight: 600;
-}
-
-.btn-close {
-  background: none;
-  border: none;
-  font-size: var(--text-lg);
-  cursor: pointer;
-  color: var(--text-secondary);
 }
 
 .run-list {
@@ -629,16 +590,6 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.toggle-payload {
-  font-size: 0.8rem;
-  padding: 0.2rem 0.5rem;
-  border: 1px solid var(--border-default);
-  border-radius: 0.25rem;
-  background: var(--bg-elevated);
-  cursor: pointer;
-  align-self: flex-start;
-}
-
 .run-context {
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
@@ -656,36 +607,6 @@ onUnmounted(() => {
   gap: 0.375rem;
   flex-wrap: wrap;
   align-items: center;
-}
-
-.btn-replay,
-.btn-replay-log {
-  padding: 0.2rem 0.5rem;
-  border: 1px solid var(--border-default);
-  border-radius: 0.25rem;
-  background: var(--bg-elevated);
-  cursor: pointer;
-  font-size: 0.8rem;
-}
-
-.btn-replay:hover,
-.btn-replay-log:hover {
-  background: var(--bg-hover);
-}
-
-.btn-replay:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-fixture {
-  padding: 0.2rem 0.5rem;
-  border: 1px solid var(--border-default);
-  border-radius: 0.25rem;
-  background: var(--bg-elevated);
-  font-size: 0.8rem;
-  text-decoration: none;
-  color: var(--text-primary);
 }
 
 .replay-panel {
@@ -737,20 +658,6 @@ onUnmounted(() => {
   align-items: center;
   gap: 0.5rem;
   font-size: var(--text-sm);
-}
-
-.event-nav button {
-  padding: 0.2rem 0.5rem;
-  border: 1px solid var(--border-default);
-  border-radius: 0.25rem;
-  background: var(--bg-elevated);
-  cursor: pointer;
-  font-size: 0.8rem;
-}
-
-.event-nav button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .event-detail {

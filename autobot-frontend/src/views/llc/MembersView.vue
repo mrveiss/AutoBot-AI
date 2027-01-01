@@ -21,15 +21,13 @@
 -->
 <template>
   <div class="members-view">
-    <header class="members-header">
-      <div>
-        <h2 class="members-title">{{ t('llcMembers.title') }}</h2>
-        <p class="members-subtitle">{{ t('llcMembers.subtitle') }}</p>
-      </div>
-      <BaseButton v-if="!companyId || isLoading || errorMessage || members.length" variant="primary" :disabled="!companyId" @click="openAddModal">
-        {{ t('llcMembers.addMember') }}
-      </BaseButton>
-    </header>
+    <PageHeader :class="PAGE_HEADER_CLASS" :level="2" size="xl" :title="t('llcMembers.title')" :subtitle="t('llcMembers.subtitle')">
+      <template #actions>
+        <BaseButton v-if="!companyId || isLoading || errorMessage || members.length" variant="primary" :disabled="!companyId" @click="openAddModal">
+          {{ t('llcMembers.addMember') }}
+        </BaseButton>
+      </template>
+    </PageHeader>
 
     <p v-if="!companyId" class="members-state">{{ t('llcMembers.noCompany') }}</p>
 
@@ -171,7 +169,8 @@ import { createLogger } from '@/utils/debugUtils'
 import { useCompanyMembers, canChangeRole, canGrantRole, rolesToOffer, type Member } from '@/composables/llc/useCompanyMembers'
 import { useRoleLabel } from '@/composables/llc/roleLabel'
 import { useCollaborationInvite } from '@/composables/collaboration/useCollaborationInvite'
-import { BaseAlert, BaseBadge, BaseButton, BaseModal, BaseTable, type BaseTableColumn } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, BaseModal, BaseTable, PageHeader, type BaseTableColumn } from '@autobot/ui'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 
 // Backend MembershipRole enum (autobot-backend/llc/models/enums.py).
@@ -311,26 +310,6 @@ onMounted(() => {
   padding: 1.5rem;
   background: var(--bg-primary);
   color: var(--text-primary);
-}
-
-.members-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.members-title {
-  font-size: var(--text-2xl);
-  font-weight: 600;
-  margin: 0;
-}
-
-.members-subtitle {
-  margin: 0.25rem 0 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
 }
 
 .members-state {

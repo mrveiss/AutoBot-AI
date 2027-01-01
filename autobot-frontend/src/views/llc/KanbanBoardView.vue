@@ -3,16 +3,14 @@
 <!-- Author: mrveiss -->
 <template>
   <div class="kanban-board-view">
-    <div class="kanban-header">
-      <h2 class="view-title">{{ $t('llc.kanban.title') }}</h2>
-      <div class="header-controls">
+    <PageHeader :class="PAGE_HEADER_CLASS" :level="2" size="xl" :title="$t('llc.kanban.title')">
+      <template #actions>
         <label class="swimlane-toggle">
           <input type="checkbox" v-model="swimlaneEnabled" />
           <span>{{ $t('llc.kanban.groupByAssignee') }}</span>
         </label>
-      </div>
-    </div>
-
+      </template>
+    </PageHeader>
 
     <div v-if="moveError" class="board-load-error" role="alert">
       <span class="board-load-error-text">{{ $t('llc.board.moveFailed') }}</span>
@@ -24,9 +22,9 @@
     <div v-if="loadError" class="board-load-error" role="alert">
       <span class="board-load-error-text">{{ $t('llc.board.loadFailed') }}</span>
       <span class="board-load-error-detail">{{ loadError }}</span>
-      <button type="button" class="board-load-error-retry" @click="fetchBoard()">
+      <BaseButton variant="secondary" size="sm" class="board-load-error-retry" @click="fetchBoard()">
         {{ $t('llc.board.retry') }}
-      </button>
+      </BaseButton>
     </div>
     <div ref="boardRoot" class="board-layout" tabindex="-1" role="group" :aria-label="$t('llc.kanban.title')">
       <div
@@ -49,6 +47,7 @@
             <span v-if="col.wip_limit" class="wip-limit" :title="$t('llc.kanban.wipLimit', { limit: col.wip_limit })">
               / {{ col.wip_limit }}
             </span>
+            <BoardAddCardButton v-if="projectId && (col.status_filter?.length ?? 1) > 0" :column="col" @click="openAdd(col.id)" />
           </div>
         </div>
 
@@ -115,13 +114,26 @@
       @updated="onItemUpdated"
     />
     <HandoffModal v-if="reviewDialog" v-bind="reviewDialog" />
+    <BoardAddCardModal
+      v-if="addColumn && projectId"
+      :column="addColumn"
+      :company-id="companyId"
+      :project-id="projectId"
+      @close="closeAdd"
+      @created="onCardCreated"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { BaseButton, PageHeader } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
+import BoardAddCardButton from '@/components/llc/BoardAddCardButton.vue'
+import BoardAddCardModal from '@/components/llc/BoardAddCardModal.vue'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
+import { useBoardAddCard } from '@/composables/llc/useBoardAddCard'
 import { createLogger } from '@/utils/debugUtils'
 import WorkItemDetail from './WorkItemDetail.vue'
 import HandoffModal from '@/components/llc/HandoffModal.vue'
@@ -143,16 +155,20 @@ import { cardAfterUpdate, type BoardCard, type WorkItem } from './workItemTypes'
 
 const columns = ref<BoardColumn[]>([])
 const items = ref<BoardCard[]>([])
+// A card added here goes into the board's project; a board without one takes none (#12695).
+const projectId = ref<string | null>(null)
 // #14064: a load failure was only logged, so it rendered as an empty board.
 const loadError = ref<string | null>(null)
 const isLoading = ref(false)
 const swimlaneEnabled = ref(false)
 const {
-  boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusMoveControl, keepFocus,
+  boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusControl, focusMoveControl, keepFocus,
 } = useBoardCardPanel()
 const {
   moveError, reviewDialog, isMoving, onLiveMove, onDragStart, onDrop, moveTargets, moveFromMenu, onMenuToggle,
 } = useBoardCardMove({ companyId, boardId, items, columns, reload: fetchBoard, focusMoveControl, keepFocus })
+const { addColumn, openAdd, closeAdd, onCardCreated } =
+  useBoardAddCard({ columns, reload: fetchBoard, moveFromMenu, focusControl })
 
 function itemsByColumn(colId: string) {
   return items.value.filter(i => i.column_id === colId)
@@ -214,13 +230,14 @@ async function fetchBoard() {
   loadError.value = null
   try {
     const [boardData, itemsData] = await Promise.all([
-      api.get<{ columns: BoardColumn[] }>(`/api/llc/boards/${boardId.value}`),
+      api.get<{ columns: BoardColumn[]; project_id?: string | null }>(`/api/llc/boards/${boardId.value}`),
       // GH#13993: the board-items endpoint nests items inside each column —
       // there is no top-level `items` key. Flatten before storing.
       // #14075: the endpoint sends a summary, not a WorkItem.
       api.get<{ columns: Array<{ id: string; items: BoardCard[] }> }>(`/api/llc/boards/${boardId.value}/items`),
     ])
     columns.value = boardData.columns ?? []
+    projectId.value = boardData.project_id ?? null
     items.value = (itemsData.columns ?? []).flatMap(col => col.items ?? [])
   } catch (err) {
     // #14064: a swallowed failure rendered as an empty board — indistinguishable
@@ -248,18 +265,6 @@ onMounted(async () => {
   gap: 1rem;
   background: var(--bg-primary);
   color: var(--text-primary);
-}
-
-.kanban-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.view-title {
-  margin: 0;
-  font-size: var(--text-2xl);
-  font-weight: 600;
 }
 
 .swimlane-toggle {

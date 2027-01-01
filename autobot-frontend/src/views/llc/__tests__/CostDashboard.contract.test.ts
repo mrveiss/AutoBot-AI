@@ -72,7 +72,7 @@ const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
 async function mountDashboard() {
   const wrapper = mount(CostDashboard, {
-    global: { plugins: [i18n], stubs: { BaseModal: true, BaseButton: true, Icon: true } },
+    global: { plugins: [i18n], stubs: { BaseModal: true, Icon: true } },
   })
   await flushPromises()
   return wrapper
@@ -178,7 +178,7 @@ describe('CostDashboard against the real cost-events payload (#13617)', () => {
       .mockImplementation(() => undefined)
     try {
       const wrapper = await mountDashboard()
-      await wrapper.find('.btn-export').trigger('click')
+      await wrapper.find('[data-testid="cost-export"]').trigger('click')
 
       expect(createObjectURL).toHaveBeenCalledTimes(1)
       const blob = createObjectURL.mock.calls[0][0] as unknown as Blob
@@ -268,12 +268,12 @@ describe('CostDashboard against the real cost-events payload (#13617)', () => {
     const wrapper = mount(CostDashboard, {
       global: {
         plugins: [i18n],
-        stubs: { BaseModal: { template: '<div><slot /></div>' }, BaseButton: true, Icon: true },
+        stubs: { BaseModal: { template: '<div><slot /></div>' }, Icon: true },
       },
     })
     await flushPromises()
-    await wrapper.find('.btn-settings').trigger('click')
-    await wrapper.findAll('button').find((b) => b.text().includes(en.llc.cost.tokenLimit))?.trigger('click')
+    await wrapper.find('[data-testid="budget-settings"]').trigger('click')
+    await wrapper.get('input[type="radio"][value="tokens"]').setValue()
 
     const input = wrapper.find('input[type="number"]')
     expect((input.element as HTMLInputElement).value).toBe('')
@@ -289,12 +289,12 @@ describe('CostDashboard against the real cost-events payload (#13617)', () => {
     const wrapper = mount(CostDashboard, {
       global: {
         plugins: [i18n],
-        stubs: { BaseModal: { template: '<div><slot /></div>' }, BaseButton: true, Icon: true },
+        stubs: { BaseModal: { template: '<div><slot /></div>' }, Icon: true },
       },
     })
     await flushPromises()
-    await wrapper.find('.btn-settings').trigger('click')
-    await wrapper.findAll('button').find((b) => b.text().includes(en.llc.cost.tokenLimit))?.trigger('click')
+    await wrapper.find('[data-testid="budget-settings"]').trigger('click')
+    await wrapper.get('input[type="radio"][value="tokens"]').setValue()
 
     expect(wrapper.text()).toContain(en.llc.cost.tokenLimitHint)
     expect(wrapper.text()).not.toContain(en.llc.cost.tokenLimitZeroHint)

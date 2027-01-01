@@ -1,12 +1,14 @@
 <template>
   <div class="portability-view">
     <!-- Header -->
-    <div class="page-header">
-      <div class="page-header-content">
-        <h2 class="page-title">{{ t('llc.portability.title') }}</h2>
-        <p class="page-subtitle">{{ t('llc.portability.subtitle') }}</p>
-      </div>
-    </div>
+    <PageHeader
+      class="mb-[var(--spacing-xl)]"
+      :class="PAGE_HEADER_CLASS"
+      :level="2"
+      size="xl"
+      :title="t('llc.portability.title')"
+      :subtitle="t('llc.portability.subtitle')"
+    />
 
     <!-- Error banner -->
     <div v-if="globalError" class="error-banner">
@@ -199,7 +201,8 @@
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { BaseTable, type BaseTableColumn, BaseButton, detailText, saveBlob } from '@autobot/ui'
+import { BaseTable, type BaseTableColumn, BaseButton, detailText, PageHeader, saveBlob } from '@autobot/ui'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { getApiBase } from '@/config/ssot-config'
 import { useNotificationBus } from '@/composables/useNotificationBus'
@@ -474,22 +477,6 @@ async function executeImport(): Promise<void> {
 .portability-view {
   padding: var(--spacing-md) var(--spacing-md) var(--spacing-xl);
   max-width: 900px;
-}
-
-.page-header {
-  margin-bottom: var(--spacing-xl);
-}
-
-.page-title {
-  font-size: var(--text-xl);
-  font-weight: var(--font-weight-bold);
-  color: var(--text-primary);
-  margin: 0 0 var(--spacing-xs);
-}
-
-.page-subtitle {
-  color: var(--text-secondary);
-  margin: 0;
 }
 
 .error-banner {

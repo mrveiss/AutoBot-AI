@@ -53,8 +53,12 @@ export function useBoardCardPanel() {
     return boardRoot.value?.querySelector<HTMLElement>(`[data-row-control="${key}"]`) ?? null
   }
 
+  function focusControl(key: string) {
+    control(key)?.focus()
+  }
+
   function focusMoveControl(id: string) {
-    control(`move:${id}`)?.focus()
+    focusControl(`move:${id}`)
   }
 
   async function closeDetail() {
@@ -77,5 +81,5 @@ export function useBoardCardPanel() {
     target?.focus()
   }
 
-  return { boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusMoveControl, keepFocus }
+  return { boardRoot, detailItem, detailLoading, detailError, openDetail, closeDetail, focusControl, focusMoveControl, keepFocus }
 }

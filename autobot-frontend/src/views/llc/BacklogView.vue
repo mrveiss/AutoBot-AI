@@ -3,27 +3,23 @@
 <!-- Author: mrveiss -->
 <template>
   <div class="llc-backlog-view">
-    <div class="backlog-header">
-      <div class="header-left">
-        <h2 class="view-title">{{ t('llc.backlog.title') }}</h2>
-        <span class="item-count">{{ t('llc.backlog.itemCount', { count: filteredItems.length }) }}</span>
-      </div>
-      <div class="header-actions">
-        <button class="btn-primary" @click="openCreateForm">
-          <svg class="btn-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-          </svg>
+    <PageHeader
+      :class="PAGE_HEADER_CLASS"
+      :level="2"
+      size="xl"
+      :title="t('llc.backlog.title')"
+      :subtitle="t('llc.backlog.itemCount', { count: filteredItems.length })"
+    >
+      <template #actions>
+        <BaseButton variant="primary" data-testid="backlog-create" @click="openCreateForm">
+          <template #icon-left><Icon name="plus" size="sm" /></template>
           {{ t('llc.backlog.createWorkItem') }}
-        </button>
-        <button
-          v-if="selectedIds.size > 0"
-          class="btn-secondary"
-          @click="openBulkAssign"
-        >
+        </BaseButton>
+        <BaseButton v-if="selectedIds.size > 0" variant="secondary" data-testid="backlog-assign-sprint" @click="openBulkAssign">
           {{ t('llc.backlog.assignSprint', { count: selectedIds.size }) }}
-        </button>
-      </div>
-    </div>
+        </BaseButton>
+      </template>
+    </PageHeader>
 
     <!-- Filters -->
     <div class="backlog-filters">
@@ -202,7 +198,9 @@ import BacklogTitleCell from '@/components/llc/BacklogTitleCell.vue'
 import BacklogCreateModal from '@/components/llc/BacklogCreateModal.vue'
 import BacklogBulkAssignModal from '@/components/llc/BacklogBulkAssignModal.vue'
 import BacklogHierarchyPanel from '@/components/llc/BacklogHierarchyPanel.vue'
-import { BaseAlert, BaseAvatar, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseAvatar, BaseButton, PageHeader } from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 
 const logger = createLogger('BacklogView')
 const api = useApiClient()
@@ -413,34 +411,6 @@ onMounted(() => {
   color: var(--text-primary);
 }
 
-.backlog-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.header-left {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-}
-
-.view-title {
-  font-size: var(--text-2xl);
-  font-weight: 600;
-  margin: 0;
-}
-
-.item-count {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.header-actions {
-  display: flex;
-  gap: 0.5rem;
-}
-
 .backlog-filters {
   display: flex;
   gap: 0.75rem;
@@ -532,51 +502,4 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 1rem;
-  background: var(--color-primary);
-  color: var(--text-on-primary);
-  border: none;
-  border-radius: 0.375rem;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-}
-
-.btn-primary:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 1rem;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  border: 1px solid var(--border-default);
-  border-radius: 0.375rem;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.btn-secondary:hover {
-  background: var(--bg-hover);
-}
-
-.btn-icon {
-  width: 1rem;
-  height: 1rem;
-}
 </style>

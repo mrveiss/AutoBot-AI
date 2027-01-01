@@ -4087,6 +4087,8 @@
       }
     },
     "board": {
+      "addCardTo": "Dodaj kartę do kolumny {column}",
+      "addCardHint": "Karta powstaje w backlogu, a potem jest przenoszona do „{column}”. Jeśli przeniesienie zostanie odrzucone, karta zostaje w backlogu.",
       "loadFailed": "Nie udało się wczytać tej tablicy",
       "retry": "Ponów",
       "loadingItem": "Wczytywanie elementu…",

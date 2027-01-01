@@ -13,11 +13,11 @@
 -->
 <template>
   <div class="flex flex-col gap-4 p-4" data-testid="agent-ledger">
-    <header class="flex flex-wrap items-baseline gap-3">
-      <h1 class="m-0 text-xl text-autobot-text-primary">{{ t('llc.ledger.title') }}</h1>
-      <p class="m-0 text-autobot-text-secondary">{{ t('llc.ledger.subtitle') }}</p>
-      <button type="button" class="ms-auto px-3 py-1 rounded border border-autobot-border text-autobot-text-primary" @click="ledger.refresh()">{{ t('common.refresh') }}</button>
-    </header>
+    <PageHeader :class="PAGE_HEADER_CLASS" size="xl" :title="t('llc.ledger.title')" :subtitle="t('llc.ledger.subtitle')">
+      <template #actions>
+        <BaseButton variant="secondary" size="sm" data-testid="ledger-refresh" @click="ledger.refresh()">{{ t('common.refresh') }}</BaseButton>
+      </template>
+    </PageHeader>
 
     <div class="flex gap-2 border-b border-autobot-border" role="tablist" :aria-label="t('llc.ledger.tabsAria')">
       <button
@@ -68,11 +68,11 @@
           <h3 class="m-0 mb-2 text-sm"><code>{{ s.scope }}</code></h3>
           <div v-for="(h, hi) in s.holders" :key="h.task_id" class="flex flex-wrap items-center gap-2">
             <span>{{ t('llc.ledger.heldBy', { agent: h.agent_id }) }}</span>
-            <button type="button" class="ms-auto px-3 py-1 rounded border border-autobot-border text-autobot-text-primary"
+            <BaseButton variant="secondary" size="sm" class="ms-auto"
               data-testid="ledger-ask" :aria-label="t('llc.ledger.askAria', { scope: s.scope })"
               :aria-describedby="`ledger-ask-status-${i}-${hi}`" :disabled="asks[askKey(s.scope, h.task_id)] === 'sending'"
               @click="ask(s.scope, h.task_id)"
-            >{{ t('llc.ledger.ask') }}</button>
+            >{{ t('llc.ledger.ask') }}</BaseButton>
             <span :id="`ledger-ask-status-${i}-${hi}`" class="w-full text-sm text-autobot-text-secondary" role="status" data-testid="ledger-ask-status">
               {{ askText(asks[askKey(s.scope, h.task_id)]) }}
             </span>
@@ -106,10 +106,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseTable, ledgerAskKey, readableCount, useLedgerAsk, useRovingTabs, type BaseTableColumn } from '@autobot/ui'
+import { BaseButton, BaseTable, PageHeader, ledgerAskKey, readableCount, useLedgerAsk, useRovingTabs, type BaseTableColumn } from '@autobot/ui'
 import { askHolderToRelease, useAgentLedger } from '@/composables/useAgentLedger'
 import { useUiMode } from '@/composables/useUiMode'
 import LedgerSectionState from '@/components/llc/ledger/LedgerSectionState.vue'
+import { PAGE_HEADER_CLASS } from '@/components/llc/controlClass'
 
 type TabId = 'now' | 'claims' | 'contention' | 'activity'
 
