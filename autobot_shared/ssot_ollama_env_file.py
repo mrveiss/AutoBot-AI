@@ -6,6 +6,8 @@
 
 ``python -m autobot_shared.ssot_ollama_env_file < backend.env``, for deployment tasks: they ask this instead of
 reading the address variables themselves. With ``--embedding`` it is the server the knowledge base embeds on.
+With ``--service-env`` the file is one a service manager loads, which ignores an ``export`` line, so an
+address on such a line has no answer.
 The file on stdin is the only source (neither the caller's environment nor the project ``.env`` counts), and
 the answer is ``ssot_ollama_host``'s, so it follows that precedence and carries no credentials.
 Only the URL goes to stdout; an empty or unreadable input exits non-zero.
@@ -34,6 +36,7 @@ _Settings = TypeVar("_Settings")
 _ADDRESS_NAME = r"(?:\w*OLLAMA\w*|\w*LLAMAINDEX\w*ENDPOINT)"
 # systemd keeps " # note" as part of an unquoted value and dotenv drops it: the two would name different servers.
 _COMMENTED_ADDRESS = re.compile(r"^\s*(?:export\s+)?" + _ADDRESS_NAME + r"""\s*=\s*[^'"\s][^\n]*\s#""", re.IGNORECASE)
+_EXPORTED_ADDRESS = re.compile(r"^\s*export\s+" + _ADDRESS_NAME + r"\s*=", re.IGNORECASE)
 
 
 def _without_env_file(settings: Callable[..., _Settings]) -> _Settings:
@@ -79,10 +82,14 @@ def url_from_environment(embedding: bool = False) -> str:
     return config.llm.ollama_endpoint
 
 
-def values_of(text: str) -> dict[str, str]:
-    """The settings in *text*; empty when a line cannot be read, or an address on it is read two ways."""
+def values_of(text: str, service_env: bool = False) -> dict[str, str]:
+    """The settings in *text*; empty when a line cannot be read, or an address on it is read two ways.
+
+    *service_env*: a service manager loads the file, so an ``export`` line naming an address is read two ways too.
+    """
     for binding in parse_stream(io.StringIO(text)):
-        if binding.error or _COMMENTED_ADDRESS.match(binding.original.string):
+        line = binding.original.string
+        if binding.error or _COMMENTED_ADDRESS.match(line) or (service_env and _EXPORTED_ADDRESS.match(line)):
             return {}
     # systemd expands no reference, and expanding one here would read the caller's environment.
     settings = dotenv_values(stream=io.StringIO(text), interpolate=False)
@@ -94,7 +101,7 @@ def values_of(text: str) -> dict[str, str]:
 
 
 def main() -> int:
-    values = values_of(sys.stdin.read())
+    values = values_of(sys.stdin.read(), service_env="--service-env" in sys.argv[1:])
     if not values:
         return 1
     os.environ.clear()  # this process exists for this one question

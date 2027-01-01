@@ -122,7 +122,7 @@ async def require_offered_voice(request: Request, user: dict, voice_id: str, pro
         _refuse_non_admin(request, user, detail)
 
 
-def require_admin_for_playback(request: Request, user: dict, play_locally: bool) -> None:
+def gate_server_playback(request: Request, user: dict, play_locally: bool) -> None:
     """403 when a non-administrator asks for speech on the server's own speakers."""
     if play_locally and not is_admin_role(user.get("role")):
         _refuse_non_admin(request, user)
