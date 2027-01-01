@@ -90,7 +90,7 @@ GH_TRANSIENT_ERE="${GH_TRANSIENT_ERE}|server misbehaving|deadline exceeded"
 # GH_RATE_LIMITED_ERE: the ONE definition of a spent primary API quota (#22968). It is NOT transient: the
 # installation limit resets hourly, so the 5 tries of retry_gh (about 50 s) cannot outlast it. retry_gh stops on it
 # and fails with a distinct `::error title=rate limited` line. scripts/lib/gh_retry.py READS it from here.
-GH_RATE_LIMITED_ERE='API rate limit exceeded'
+GH_RATE_LIMITED_ERE='API rate limit (already )?exceeded'
 
 # retry_gh GH_ARGS...
 #   `gh GH_ARGS...` through retry_transient with GH_TRANSIENT_ERE: GH_RETRY_ATTEMPTS tries (default 5), waiting

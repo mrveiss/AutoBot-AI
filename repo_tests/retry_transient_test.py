@@ -172,6 +172,12 @@ def test_issue_22968_a_spent_installation_quota_is_not_retried_and_reads_as_rate
     assert "not a code failure" in done.stderr
 
 
+def test_issue_22968_the_graphql_wording_of_a_spent_quota_is_not_retried(tmp_path) -> None:
+    done, calls = _gh_retry_script(tmp_path, "GraphQL: API rate limit already exceeded for user ID 1.")
+    assert (done.returncode, calls) == (1, 1)
+    assert "title=rate limited" in done.stderr
+
+
 def test_issue_22968_a_secondary_rate_limit_is_still_retried_to_the_bound(tmp_path) -> None:
     done, calls = _gh_retry_script(tmp_path, "You have exceeded a secondary rate limit")
     assert (done.returncode, calls) == (1, 3)

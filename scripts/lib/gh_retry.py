@@ -124,8 +124,12 @@ def _reads_transient(error: subprocess.CalledProcessError) -> bool:
 
 
 def _reads_rate_limited(error: subprocess.CalledProcessError) -> bool:
-    """Whether *error* is a spent primary quota; raises when the pattern is unreadable (the shell fails alike)."""
-    return is_rate_limited_gh_failure(f"{error.stdout or ''}\n{error.stderr or ''}")
+    """Whether *error* is a spent primary quota; False when the pattern cannot be loaded, so the failure surfaces."""
+    try:
+        return is_rate_limited_gh_failure(f"{error.stdout or ''}\n{error.stderr or ''}")
+    except (RuntimeError, OSError, ValueError, re.error) as exc:  # missing, unreadable or corrupt retry.sh
+        logger.error("gh retry: rate-limit pattern unavailable (%r); surfacing the gh failure", exc)
+        return False
 
 
 def _repeat_verdict(
