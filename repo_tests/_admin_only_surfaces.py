@@ -35,10 +35,19 @@ PREFERENCES_ROUTE = "preferences"
 
 _ADMIN_FLAG = re.compile(r"\badmin:\s*true\b")
 _PATH_KEY = re.compile(r"\bpath\s*:")
-_COMPONENT = re.compile(r"\bcomponent:\s*(?:\(\)\s*=>\s*import\(\s*['\"]([^'\"]+)['\"]|(\w+))")
-_CHILDREN_NAME = re.compile(r"\bchildren:\s*(\w+)")
+_COMPONENT = re.compile(
+    r"\bcomponent:\s*(?:defineAsyncComponent\(\s*)?"
+    r"(?:(?:async\s*)?\(\)\s*=>\s*(?:await\s+)?import\(\s*['\"]([^'\"]+)['\"]|(\w+))"
+)
+#: A record that names a component in any way; ``component: { ... }`` is an object written in place, no screen.
+_HAS_COMPONENT = re.compile(r"\bcomponents\b|\bcomponent\b(?!\s*:\s*\{)(?=\s*[:,}\n])")
+_CHILDREN = re.compile(r"\bchildren:\s*(?:(\w+)\s*(\()?|\[([^\]]*)\])")
+_SPREAD = re.compile(r"\.\.\.(\w+)")
+#: ``...makeRoutes(...)``: records that only running the code would show.
+_BUILT_BY_A_CALL = re.compile(r"\.\.\.\w+\s*\(")
+_META_NAME = re.compile(r"\bmeta:\s*(\w+)")
 _NAME_KEY = re.compile(r"\bname:\s*['\"]([^'\"]+)['\"]")
-_DECLARATION = re.compile(r"^(?:export\s+)?const\s+(\w+)[^=\n]*=", re.MULTILINE)
+_DECLARATION = re.compile(r"^(?:export\s+)?(?:const\s+(\w+)[^=\n]*=|function\s+(\w+))", re.MULTILINE)
 
 
 class Record(NamedTuple):
@@ -84,32 +93,58 @@ def _spans(file: str, text: str) -> list[_Span]:
 
 def _declarations(text: str) -> dict[str, tuple[int, int]]:
     """Where each module-level ``const`` stands: to the next one, which is exact enough to look inside it."""
-    starts = [(match.start(), match.group(1)) for match in _DECLARATION.finditer(text)]
+    starts = [(match.start(), match.group(1) or match.group(2)) for match in _DECLARATION.finditer(text)]
     ends = [at for at, _ in starts[1:]] + [len(text)]
     return {name: (start, end) for (start, name), end in zip(starts, ends)}
 
 
+def _child_lists(span: _Span) -> tuple[list[str], bool]:
+    """The names of the lists ``children:`` of *span* takes, and whether one of them is built by a call."""
+    names, built = [], False
+    for name, call, listed in _CHILDREN.findall(span.own):
+        names += [name] if name else _SPREAD.findall(listed)
+        built = built or bool(call)
+    return names, built
+
+
 class _Routes:
-    """The route tables of the main app, read from ``src/router``."""
+    """The route tables of the main app, read from ``src/router``. ``unread``: what could not be read."""
 
     def __init__(self, tree: Tree, graph: VueCallGraph) -> None:
         self._graph = graph
+        self.unread: set[str] = set()
         self._spans: list[_Span] = []
         self._lists: dict[str, tuple[str, int, int]] = {}
-        self._admin_helpers: dict[str, set[str]] = {}
+        self._admin_names: dict[str, set[str]] = {}
+        self._known_names: dict[str, set[str]] = {}
         for file in tree.select(".ts", under=(ROUTER,)):
-            text = graph.text(file)
-            spans = _spans(file, text)
-            self._spans += spans
-            declared = _declarations(text)
-            self._lists |= {name: (file, *where) for name, where in declared.items()}
-            holds_a_record = {name for name, (a, b) in declared.items() if any(a <= span.start < b for span in spans)}
-            # A helper that builds the meta of an admin record, such as ``adminMeta('title')``.
-            self._admin_helpers[file] = {
-                name
-                for name, (a, b) in declared.items()
-                if name not in holds_a_record and _ADMIN_FLAG.search(text[a:b])
-            }
+            self._read(file)
+
+    def _read(self, file: str) -> None:
+        text = self._graph.text(file)
+        spans = _spans(file, text)
+        self._spans += spans
+        declared = _declarations(text)
+        self._lists |= {name: (file, *where) for name, where in declared.items()}
+        # A helper that builds the meta of an admin record, such as ``adminMeta('title')``, here or imported.
+        admin = self._admin_declarations(file)
+        known = set(declared)
+        for other, names in self._graph.imports(file):
+            admin |= names & self._admin_declarations(other)
+            known |= names
+        self._admin_names[file], self._known_names[file] = admin, known
+        if _BUILT_BY_A_CALL.search(without_strings(text)):
+            self.unread.add(f"{_short(file)}: records built by a call")
+
+    def _admin_declarations(self, file: str) -> set[str]:
+        """The names *file* declares whose value says ``admin: true`` and holds no record."""
+        text = self._graph.text(file)
+        spans = _spans(file, text)
+        return {
+            name
+            for name, (a, b) in _declarations(text).items()
+            if _ADMIN_FLAG.search(text[a:b]) and not any(a <= span.start < b for span in spans)
+        }
 
     def _around(self, span: _Span) -> list[_Span]:
         """The records *span* is a child of, outermost first; a list named by ``children:`` counts as written there."""
@@ -117,7 +152,7 @@ class _Routes:
         outermost = chain[0] if chain else span
         for name, (file, start, end) in self._lists.items():
             if file == outermost.file and start <= outermost.start < end:
-                holders = [s for s in self._spans if name in _CHILDREN_NAME.findall(s.own) and s != outermost]
+                holders = [s for s in self._spans if name in _child_lists(s)[0] and s != outermost]
                 return [*(h for holder in holders for h in [*self._around(holder), holder]), *chain]
         return chain
 
@@ -127,16 +162,29 @@ class _Routes:
             return None
         if match.group(1):
             return self._graph.resolve(match.group(1), span.file)
-        return next((f for f, names in self._graph.imports(span.file) if match.group(2) in names), None)
+        named = [f for f, names in self._graph.imports(span.file) if match.group(2) in names]
+        return next((f for f in named if f.endswith(".vue")), named[0] if named else None)  # past a barrel
 
     def _requires_admin(self, span: _Span) -> bool:
-        called = (re.search(rf"\b{name}\b", span.own) for name in self._admin_helpers[span.file])
+        called = (re.search(rf"\b{name}\b", span.own) for name in self._admin_names[span.file])
         return bool(_ADMIN_FLAG.search(span.own)) or any(called)
+
+    def _check(self, span: _Span, component: str | None) -> None:
+        """Record what of *span* cannot be read, so that it fails instead of passing as an open or an absent screen."""
+        where = f"{_short(span.file)}: {' '.join(span.own.split())[:60]}"
+        if _HAS_COMPONENT.search(without_strings(span.own)) and not (component or "").endswith(".vue"):
+            self.unread.add(f"{where} (component)")
+        lists, built = _child_lists(span)
+        if built or any(name not in self._lists for name in lists):
+            self.unread.add(f"{where} (children)")
+        if any(name not in self._known_names[span.file] for name in _META_NAME.findall(span.own)):
+            self.unread.add(f"{where} (meta)")
 
     def records(self) -> list[Record]:
         found = []
         for span in self._spans:
             component = self._component(span)
+            self._check(span, component)
             if component and component.endswith(".vue"):
                 around = self._around(span)
                 name = _NAME_KEY.search(span.own)
@@ -157,7 +205,9 @@ class AdminOnlySurfaces:
     def __init__(self, tree: Tree) -> None:
         self.gates = AdminGates(tree)
         self.graph = VueCallGraph(tree)
-        self.records = _Routes(tree, self.graph).records()
+        routes = _Routes(tree, self.graph)
+        self.records = routes.records()
+        self.unread_records = routes.unread
         self._views = tree.select(".vue", under=(VIEWS,))
         self.found = self._by_route() | self._by_panel() | self._by_backend()
 

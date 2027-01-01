@@ -34,8 +34,11 @@ _GENERATED = f"{SOURCE}/types/generated"
 #: A path into the SLM written out: in quotes, after a ``${...}`` or after a host.
 _SLM_PATH = re.compile(r"(?:[\"'`}]|https?:/{2}[^/\s\"'`]+)(/slm(?:[/?#][^\s\"'`]*)?)(?=[\s\"'`])")
 _SLM_API = re.compile(r"/slm/api(?:[/?#]|$)")
-#: The SLM's address as the configuration module hands it out.
-_SLM_ADDRESS = re.compile(r"\b(?:getSLMAdminUrl|slmAdminUrl|slm_admin)\b")
+#: The SLM's address as the configuration module hands it out, and the client that is bound to it.
+_SLM_ADDRESS = re.compile(
+    r"\b(?:getSLMAdminUrl|getSLMUrl|slmAdminUrl|slmUrl|slm_admin|slmadmin|slmClient|SlmClient)\b"
+    r"|\bget\w*Url\(\s*['\"]slm['\"]"
+)
 
 #: Written-out paths that are not links: old bookmarks that leave for the SLM (#20605).
 _OLD_BOOKMARKS = frozenset({"/slm/tools/novnc", "/slm/themes"})
@@ -47,6 +50,12 @@ _RECORDED_LINKS = {
     "autobot-frontend/src/components/knowledge/WebResearchStatus.vue": "the SLM page that sets up web research",
     "autobot-frontend/src/components/settings/AdditionalThemesGroup.vue": "the SLM page that installs themes",
     "autobot-frontend/src/router/slmRedirectRoutes.ts": "old main-app addresses of screens that moved to the SLM",
+}
+#: Places that call the SLM's API from the main app today, with its own token or none.
+_RECORDED_API_USERS = {
+    "autobot-frontend/src/utils/slmClient.ts": "the one client for the SLM's API",
+    "autobot-frontend/src/composables/useHostInventory.ts": "the list of hosts",
+    "autobot-frontend/src/composables/useTLSCredentials.ts": "TLS certificates, after signing in to the SLM",
 }
 
 
@@ -141,12 +150,15 @@ def test_the_main_app_writes_out_no_path_into_the_slm():
 
 def test_only_the_admin_link_and_the_recorded_places_lead_to_the_slm():
     """Exact both ways, like the one above."""
-    assert _links_through_the_address(_repository()) == {_ADMIN_LINK, *_RECORDED_LINKS}
+    assert _links_through_the_address(_repository()) == {_ADMIN_LINK, *_RECORDED_LINKS, *_RECORDED_API_USERS}
 
 
-def test_the_recorded_places_only_shrink():
+@pytest.mark.parametrize(
+    ("name", "table"), [("_RECORDED_LINKS", _RECORDED_LINKS), ("_RECORDED_API_USERS", _RECORDED_API_USERS)]
+)
+def test_the_recorded_places_only_shrink(name, table):
     rel = "repo_tests/slm_boundary_19843_test.py"
-    added = keys_added_over_base(repo_root(), rel, "_RECORDED_LINKS", _RECORDED_LINKS)
+    added = keys_added_over_base(repo_root(), rel, name, table)
     assert not added, f"the main app needs no further way into the SLM than its admin link: {added}"
 
 
@@ -176,3 +188,18 @@ def test_a_link_through_the_address_is_seen_and_a_comment_is_not():
         }
     )
     assert _links_through_the_address(tree) == {f"{SOURCE}/views/Link.vue"}
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "window.open(getSLMUrl() + '/nodes')",
+        "const at = config.slmUrl",
+        "import { slmClient } from '@/utils/slmClient'",
+        "new SlmClient()",
+        "getServiceUrl('slm')",
+    ],
+)
+def test_every_way_to_the_slms_address_is_seen(use):
+    tree = Tree.of_files({f"{SOURCE}/views/Slm.vue": f"<script setup>\n{use}\n</script>"})
+    assert _links_through_the_address(tree) == {f"{SOURCE}/views/Slm.vue"}

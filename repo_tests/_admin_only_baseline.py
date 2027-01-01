@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The admin-only surfaces the main app has today (#17812, #19843). The list only shrinks.
+"""The admin-only surfaces the main app has today (#17812, #19843), and the routes the detector cannot answer for.
 
-It is a record of work to do, not an exemption. An entry leaves when its surface moves to the SLM, or when the backend
-route behind it opens to ordinary users because the screen is theirs after all.
+Both tables only shrink, compared with the base commit. A surface is a record of work to do, not an exemption: it leaves
+when it moves to the SLM, or when the server answers ordinary users because the screen is theirs after all.
 
-What the list cannot show is set out in ``docs/developer/SLM_MAIN_APP_BOUNDARY.md``: a panel that mixes open and
-admin-only calls, and an admin-only panel inside an open screen other than the preferences.
+A key the base does not have is added only with a line in ``FREEZE_ONCE``, which the review of that change sees: a
+recorded screen or panel renamed, moved or split; a screen that becomes admin-only because the server now refuses
+others; a detector that reads more than it did. The line says which, and names the issue.
+
+What the list cannot show is set out in ``docs/developer/SLM_MAIN_APP_BOUNDARY.md``.
 """
 
 from __future__ import annotations
@@ -46,12 +49,15 @@ RECORDED = {
     "views/secrets/LlmApiKeysView.vue": _ADMIN_ROUTE,
     # Nobody has judged these server-wide: the router and the backend disagree about who they are for.
     "components/analytics/CodeGenerationDashboard.vue": _REFUSED,
+    "components/analytics/CodeQualityDashboard.vue": _REFUSED,
+    "components/analytics/CodebaseAnalyticsLanding.vue": _REFUSED,
     "components/analytics/ConversationFlowDashboard.vue": _REFUSED,
     "components/analytics/LogPatternDashboard.vue": _REFUSED,
+    "components/analytics/PerformanceAnalysisDashboard.vue": _REFUSED,
+    "components/analytics/PrecommitHookDashboard.vue": _REFUSED,
     "components/analytics/TechnicalDebtDashboard.vue": _REFUSED,
     "components/security/ThreatIntelligenceDashboard.vue": _REFUSED,
     "components/security/ThreatIntelligenceSettings.vue": _REFUSED,
-    "views/AgentRegistryView.vue": _REFUSED,
     "views/AuditLogsView.vue": _REFUSED,
     "views/BrowserAutomationView.vue": _REFUSED,
     "views/BusinessIntelligenceView.vue": _REFUSED,
@@ -59,3 +65,26 @@ RECORDED = {
     "views/EvolutionView.vue": _REFUSED,
     "views/ExperimentDashboard.vue": _REFUSED,
 }
+
+_REGISTERED_BY_A_CALL = "registered by a call, not by a decorator"
+_IN_A_FUNCTION = "a router built inside a function"
+#: ``{route or router: why the detector cannot answer for it}``. A call to one neither flags nor clears a surface.
+UNKNOWN_ROUTES = {
+    "POST /api/analytics/bug-prediction/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "POST /api/analytics/codebase/analytics/dependencies/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "POST /api/analytics/codebase/analytics/import-tree/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "POST /api/analytics/codebase/duplicates/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "POST /api/analytics/codebase/patterns/summary/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "POST /api/analytics/codebase/patterns/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "POST /api/analytics/dashboard/overview/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "POST /api/code-intelligence/security/score/tasks/clear-stuck": _REGISTERED_BY_A_CALL,
+    "autobot-backend/middleware/builtin/transcriber_extension.py: includes ai_router": _IN_A_FUNCTION,
+    "autobot-backend/middleware/builtin/transcriber_extension.py: includes export_router": _IN_A_FUNCTION,
+    "autobot-backend/middleware/builtin/transcriber_extension.py: includes kb_router": _IN_A_FUNCTION,
+    "autobot-backend/middleware/builtin/transcriber_extension.py: includes projects_router": _IN_A_FUNCTION,
+    "autobot-backend/middleware/builtin/transcriber_extension.py: includes recordings_router": _IN_A_FUNCTION,
+    "autobot-backend/middleware/builtin/transcriber_extension.py: includes transcripts_router": _IN_A_FUNCTION,
+}
+
+#: ``{key of either table: why it is added, with the issue}``. Inert once the base has the key; it leaves with its key.
+FREEZE_ONCE: dict[str, str] = {}

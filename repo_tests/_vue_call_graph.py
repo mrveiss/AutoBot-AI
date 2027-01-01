@@ -30,6 +30,10 @@ SOURCE = "autobot-frontend/src"
 _SHARED = re.compile(r"/(?:utils/(?:ApiClient|fetchWithAuth|debugUtils)|stores/useUserStore|i18n/|router/|plugins/)")
 _ELEMENT = re.compile(SCRIPT_OR_STYLE_ELEMENT, SCRIPT_ELEMENT_FLAGS)
 _IMPORT = re.compile(r"import\s+(type\s+)?([^;'\"]*?)\s*from\s*['\"]([^'\"]+)['\"]")
+#: ``export { a, b as c } from './x'`` and ``export * from './x'``: a barrel hands on what another module holds.
+_RE_EXPORT = re.compile(r"^export\s+(\*(?:\s+as\s+\w+)?|\{[^}]*\})\s*from\s*['\"]([^'\"]+)['\"]", re.MULTILINE)
+#: The main client. It is skipped as a module, so its named methods are read once and matched at their call sites.
+_API_CLIENT = f"{SOURCE}/utils/ApiClient.ts"
 _LAZY_IMPORT = re.compile(r"import\(\s*['\"]([^'\"]+)['\"]\s*\)")
 _WORD = re.compile(r"\w+")
 
@@ -288,8 +292,23 @@ class VueCallGraph:
                 found.append(("" if only_types else spec, names))
             found += [(spec, set()) for spec in _LAZY_IMPORT.findall(self.text(rel))]
             files = ((self.resolve(spec, rel), names) for spec, names in found)
-            self._imports[rel] = [(file, names) for file, names in files if file]
+            direct = [(file, names) for file, names in files if file]
+            self._imports[rel] = direct + [far for file, names in direct for far in self._behind(file, names, {rel})]
         return self._imports[rel]
+
+    def _behind(self, rel: str, names: set[str], seen: set[str]) -> list[tuple[str, set[str]]]:
+        """``(file, names)`` behind a barrel: what *rel* re-exports of *names*, each under both of its names."""
+        if rel in seen or not rel.endswith(".ts"):
+            return []
+        seen.add(rel)
+        found = []
+        for clause, spec in _RE_EXPORT.findall(self.text(rel)):
+            listed = [part.split() for part in clause.strip("{}").split(",") if part.strip()]
+            taken = set(names) if clause.startswith("*") else {w for p in listed if p[-1] in names for w in p}
+            file = self.resolve(spec, rel) if taken - {"as", "default", "type"} else None
+            if file:
+                found += [(file, taken - {"as", "type"}), *self._behind(file, taken, seen)]
+        return found
 
     def rendered_by(self, rel: str) -> list[str]:
         """*rel* and every component below it, each once."""
@@ -309,13 +328,21 @@ class VueCallGraph:
             calls, mentions = defaultdict(set), defaultdict(set)
             for function in [_Function("", 0, len(text)), *functions]:
                 own = _own_text(text, function, functions)
-                calls[function.name] |= _requests_in(own, constants)
+                calls[function.name] |= _requests_in(own, constants) | self._named_calls(rel, text, own)
                 used, offered = _mentions(own)
                 mentions[function.name] |= used - {function.name}
                 for key, name in offered.items():
                     mentions[key].add(name)
             self._modules[rel] = _Module(calls, mentions)
         return self._modules[rel]
+
+    def _named_calls(self, rel: str, text: str, region: str) -> set[Request]:
+        """Calls made through a named method of the main client, such as ``apiClient.saveSettings(...)``."""
+        if rel == _API_CLIENT or "ApiClient" not in text or _API_CLIENT not in self._known:
+            return set()
+        methods = {name: calls for name, calls in self._module(_API_CLIENT).calls.items() if name and calls}
+        used = re.findall(r"\b(?:apiClient|ApiClient|api|client)\??\.(\w+)\s*\(", region)
+        return set().union(*(methods[name] for name in used if name in methods))
 
     def _used(self, rel: str, names: frozenset[str], seen: set[tuple[str, frozenset[str]]]) -> set[Request]:
         """Calls made by the functions *names* of module *rel*, and by what those use here and in other modules."""
@@ -342,7 +369,7 @@ class VueCallGraph:
         found: set[Request] = set()
         for file, names in self.imports(rel):
             if file.endswith(".ts") and not _SHARED.search(file) and names & words:
-                found |= self._used(file, frozenset(words), seen)
+                found |= self._used(file, frozenset(words | names), seen)
         return found
 
     def requests(self, rel: str) -> frozenset[Request]:

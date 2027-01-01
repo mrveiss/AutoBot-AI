@@ -67,12 +67,32 @@ def _gate_names(call: ast.AST, handed: dict[str, set[str]]) -> set[str]:
     return handed.get(written, {written})
 
 
+def _mounts_by_a_helper(tree: ast.Module) -> list[ast.Call]:
+    """The ``include_router`` calls inside the functions ``main.py`` hands the application to."""
+    aliases = _app_aliases(tree)
+    found = []
+    for call in ast.walk(tree):
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.args):
+            continue
+        helper = _imported_function(tree, call.func.id) if _is_app_receiver(call.args[0], aliases) else None
+        if helper is not None and _takes_exactly(helper, call):
+            inside = (node for statement in helper.body for node in ast.walk(statement))
+            found += [node for node in inside if isinstance(node, ast.Call)]
+    return found
+
+
 def _gates(tree: ast.Module) -> dict[str, set[str]]:
-    """``{router: gates it is mounted with}`` for every registration in *tree* that has a gate."""
+    """``{router: every gate of every registration of it}``; the collected map keeps one registration per name."""
     calls, unreadable = _all_bypass_calls(tree)
     assert not unreadable, unreadable
     handed = _handed_values(tree)
-    return {name: _gate_names(call, handed) for name, call in calls.items() if _is_gated(call)}
+    found: dict[str, set[str]] = defaultdict(set)
+    mounts = [node for node in [*ast.walk(tree), *_mounts_by_a_helper(tree)] if isinstance(node, ast.Call)]
+    again = [(ast.unparse(n.args[0]), n) for n in mounts if getattr(n.func, "attr", "") == "include_router" and n.args]
+    for name, call in [*calls.items(), *again]:
+        if name in calls and _is_gated(call):
+            found[name] |= _gate_names(call, handed)
+    return dict(found)
 
 
 def _not_admin(tree: ast.Module) -> dict[str, set[str]]:
@@ -94,6 +114,15 @@ def test_only_the_listed_routers_take_the_agent_key() -> None:
 def test_a_router_behind_some_other_dependency_is_reported(gate: str) -> None:
     source = f"app.include_router(good_router, dependencies=_SM)\napp.include_router(new_router, dependencies={gate})"
     assert set(_not_admin(ast.parse(source))) == {"new_router"}
+
+
+def test_a_second_mount_behind_another_dependency_is_reported() -> None:
+    """The collected map keeps the first of two gated mounts of one router; the second must not pass unread."""
+    source = (
+        "app.include_router(a_router, dependencies=_SM)\n"
+        "app.include_router(a_router, prefix='/again', dependencies=[Depends(rate_limit)])"
+    )
+    assert set(_not_admin(ast.parse(source))) == {"a_router"}
 
 
 def test_a_gate_handed_to_a_mounting_function_is_followed() -> None:

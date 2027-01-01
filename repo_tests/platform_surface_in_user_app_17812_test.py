@@ -16,21 +16,21 @@ import re
 from pathlib import Path
 
 import pytest
-from repo_tests._admin_gates import ADMIN_GATES, GENERATED_TYPES, _operations
-from repo_tests._admin_only_baseline import RECORDED
+from repo_tests._admin_gates import ADMIN_GATES, GENERATED_TYPES, INDIRECT_GATES, AdminGates
+from repo_tests._admin_only_baseline import FREEZE_ONCE, RECORDED, UNKNOWN_ROUTES
 from repo_tests._admin_only_surfaces import PREFERENCES_ROUTE, VIEWS, AdminOnlySurfaces
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import keys_added_over_base
 from repo_tests._reach import declare
 from repo_tests._unconnected_common import Tree
+from repo_tests._unconnected_routes import Audit
 
 _SETTINGS = "views/SettingsView.vue"
 #: The tabs of the preferences screen as #17811 sorts them, by the value ``activeTab`` has in the template.
 _PER_USER_TABS = ("appearance", "language", "notifications", "privacy", "devices", "presets")
 _PLATFORM_TABS = ("apikeys", "connection", "featureflags")
 _TAB = re.compile(r"<section v-if=\"activeTab === '(\w+)'[^>]*>(.*?)</section>", re.DOTALL)
-#: Operations whose handler the detector may fail to find before its answers stop meaning anything.
-_MAX_UNREAD_SHARE = 0.02
+_BASELINE = "repo_tests/_admin_only_baseline.py"
 
 
 def _view_files(root: Path) -> list[str]:
@@ -81,14 +81,44 @@ def test_the_main_app_has_no_new_admin_only_surface():
     )
 
 
+def test_every_route_record_is_read_and_there_is_something_to_read():
+    """Empty or unreadable input must not pass as a clean main app."""
+    surfaces = _live()
+    assert surfaces.records
+    assert surfaces.panels()
+    assert not surfaces.unread_records, f"write these records so that they can be read: {surfaces.unread_records}"
+
+
 def test_no_recorded_surface_is_already_gone():
     stale = sorted(set(RECORDED) - set(_live().found))
     assert not stale, f"no longer admin-only, so take them off the list in _admin_only_baseline.py: {stale}"
 
 
-def test_the_list_of_recorded_surfaces_only_shrinks():
-    added = keys_added_over_base(repo_root(), "repo_tests/_admin_only_baseline.py", "RECORDED", RECORDED)
-    assert not added, f"put the surface in the SLM instead of on the list: {added}"
+def _unexplained(added: list[str], frozen: dict[str, str]) -> list[str]:
+    """The added keys that no ``FREEZE_ONCE`` line with an issue number explains."""
+    return [key for key in added if not re.search(r"#\d+", frozen.get(key, ""))]
+
+
+@pytest.mark.parametrize(("name", "table"), [("RECORDED", RECORDED), ("UNKNOWN_ROUTES", UNKNOWN_ROUTES)])
+def test_the_tables_only_shrink(name, table):
+    added = keys_added_over_base(repo_root(), _BASELINE, name, table)
+    new = _unexplained(added, FREEZE_ONCE)
+    assert not new, (
+        f"put the surface in the SLM, or the route in a form that can be read, instead of on {name}: {new}. "
+        f"A rename, a split, a screen the server now refuses to others or a wider detector takes a FREEZE_ONCE line."
+    )
+
+
+def test_a_freeze_line_belongs_to_a_listed_key():
+    assert not sorted(set(FREEZE_ONCE) - set(RECORDED) - set(UNKNOWN_ROUTES)), "remove the FREEZE_ONCE line too"
+
+
+@pytest.mark.parametrize(
+    ("frozen", "left"),
+    [({}, ["views/New.vue"]), ({"views/New.vue": "renamed"}, ["views/New.vue"]), ({"views/New.vue": "#1: moved"}, [])],
+)
+def test_an_added_key_needs_a_freeze_line_that_names_an_issue(frozen, left):
+    assert _unexplained(["views/New.vue"], frozen) == left
 
 
 @pytest.mark.parametrize("tab", _PER_USER_TABS)
@@ -107,18 +137,32 @@ def test_a_platform_section_of_the_preferences_is_flagged_while_it_is_there(tab)
 def test_the_gates_are_still_the_backends():
     """Every listed gate guards a route, and every ``/api/admin`` route is read as gated: a renamed gate shows here."""
     gates = _live().gates
-    assert gates.names_in_use == ADMIN_GATES
+    assert gates.names_in_use == ADMIN_GATES - INDIRECT_GATES
+    assert not gates.unlisted, f"say in _admin_gates.py whether these refuse a non-administrator: {gates.unlisted}"
     admin_paths = {route: gated for route, gated in gates.verdicts.items() if route[1].startswith("/api/admin/")}
     assert admin_paths
     assert not [route for route, gated in admin_paths.items() if not gated]
 
 
-def test_nearly_every_backend_route_is_read():
-    operations = _operations(Tree.of_repo(repo_root()))
-    gates = _live().gates
-    unread = [route for route in operations if gates.requires_admin(*route) is None]
-    assert operations
-    assert len(unread) <= len(operations) * _MAX_UNREAD_SHARE, unread[:20]
+def test_the_routes_without_an_answer_are_exactly_the_listed_ones():
+    """Exact both ways: a route nobody can answer for fails here, and so does a listed one that is read again."""
+    tree = Tree.of_repo(repo_root())
+    assert tree.text(GENERATED_TYPES)
+    assert _live().gates.unknown_routes(tree) == set(UNKNOWN_ROUTES)
+
+
+def test_the_mounts_are_the_shared_resolvers():
+    """Every place the canonical prefix resolver serves a file's router, the detector serves it too."""
+    mounts = _live().gates.routes.mounts
+    shared = Audit(repo_root()).registry_prefixes("autobot-backend")
+    assert shared
+    missing = {
+        (rel, prefix)
+        for rel, prefixes in shared.items()
+        for prefix in prefixes
+        if f"/api{prefix}" not in mounts.get((rel, "router"), set())
+    }
+    assert not missing
 
 
 # --- planted trees -----------------------------------------------------------------------------------------------
@@ -140,23 +184,11 @@ async def price(name: str): ...
 @router.get("/mine")
 async def mine(admin: bool = Depends(provider_caller_is_admin)): ...
 """
-_ROUTES = {
-    "/api/themes": ("get", "themes"),
-    "/api/flags": ("post", "set_flags"),
-    "/api/prices/{name}": ("get", "price"),
-    "/api/mine": ("get", "mine"),
-}
+_REGISTRY = "autobot-backend/initialization/router_registry/core_routers.py"
+_ENTRIES = 'ENTRIES = [\n    ("api.sample", "", ["sample"], "sample"),\n]\n'
 _OPEN = "ApiClient.get('/api/themes')"
 _SET_FLAGS = "ApiClient.post('/api/flags', body)"
 _PRICE = "ApiClient.get(`/api/prices/${name}`)"
-
-
-def _types() -> str:
-    blocks = []
-    for path, (verb, function) in _ROUTES.items():
-        operation = f"{function}{re.sub(r'[^A-Za-z0-9_]', '_', path)}_{verb}"
-        blocks.append(f'    "{path}": {{\n        {verb}: operations["{operation}"];\n    }};\n')
-    return "export interface paths {\n" + "".join(blocks) + "}\nexport interface operations {\n}\n"
 
 
 def _component(script: str = "", template: str = "") -> str:
@@ -173,12 +205,12 @@ def _record(component: str, meta: str = "", name: str = "thing") -> str:
 def _found(routes: str = "", **files: str) -> dict[str, str]:
     """What the detector finds in a small main app; *files* by path under ``src``, ``__`` for a slash."""
     tree = {
-        GENERATED_TYPES: _types(),
+        _REGISTRY: _ENTRIES,
         "autobot-backend/api/sample.py": _BACKEND,
         "autobot-frontend/src/router/index.ts": f"export const routes = [\n{routes}\n]\n",
     }
     for name, text in files.items():
-        suffix = ".ts" if name.startswith(("composables", "router")) else ".vue"
+        suffix = ".ts" if name.startswith(("composables", "router", "utils")) else ".vue"
         tree[f"autobot-frontend/src/{name.replace('__', '/')}{suffix}"] = text
     return AdminOnlySurfaces(Tree.of_files(tree)).found
 
@@ -280,6 +312,138 @@ def test_a_component_answers_for_the_functions_it_uses_and_no_others(used, start
 def test_a_path_handed_to_a_helper_still_counts():
     script = f"{_SET_FLAGS}\nApiClient.get(withSource('/api/themes'))"
     assert _found(_record("views/Flags.vue"), views__Flags=_component(script)) == {}
+
+
+# --- the routes: whole paths, and no answer is never "open" -------------------------------------------------------
+
+_ADMIN_STATUS = """
+router = APIRouter(dependencies=[Depends(check_admin_permission)])
+
+@router.get("/status")
+async def get_status(): ...
+"""
+_OPEN_STATUS = _ADMIN_STATUS.replace("(dependencies=[Depends(check_admin_permission)])", "()")
+
+
+def _gates_of(entries: dict[str, str], **modules: str) -> AdminGates:
+    listed = "".join(f'    ("api.{name}", "{prefix}", [], "{name}"),\n' for name, prefix in entries.items())
+    files = {f"autobot-backend/api/{name}.py": source for name, source in modules.items()}
+    return AdminGates(Tree.of_files({_REGISTRY: f"ENTRIES = [\n{listed}]\n", **files}))
+
+
+def test_two_handlers_with_one_name_and_suffix_are_told_apart_by_their_mounts():
+    """A name and a path suffix match both; only the mount says which of them serves a path."""
+    gates = _gates_of({"locked": "/precommit", "free": "/persona"}, locked=_ADMIN_STATUS, free=_OPEN_STATUS)
+    assert gates.requires_admin("GET", "/api/precommit/status") is True
+    assert gates.requires_admin("GET", "/api/persona/status") is False
+
+
+def test_handlers_that_disagree_on_one_path_give_no_answer():
+    gates = _gates_of({"locked": "/x", "free": "/x"}, locked=_ADMIN_STATUS, free=_OPEN_STATUS)
+    assert gates.requires_admin("GET", "/api/x/status") is None
+    assert "GET /api/x/status" in gates.unknown_routes(Tree.of_files({}))
+
+
+def test_a_call_that_fits_an_admin_and_an_open_route_gives_no_answer():
+    gates = _gates_of({"locked": "/a", "free": "/b"}, locked=_ADMIN_STATUS, free=_OPEN_STATUS)
+    assert gates.requires_admin("GET", "/api/${kind}/status") is None
+
+
+def test_a_module_router_takes_the_prefixes_and_gates_of_the_routers_around_it():
+    outer = (
+        "from api import inner\n"
+        'router = APIRouter(prefix="/outer", dependencies=[Depends(check_admin_permission)])\n'
+        'router.include_router(inner.router, prefix="/in")\n'
+    )
+    gates = _gates_of({"outer": "/a"}, outer=outer, inner=_OPEN_STATUS)
+    assert gates.requires_admin("GET", "/api/a/outer/in/status") is True
+    assert gates.requires_admin("GET", "/api/a/status") is None
+
+
+def test_a_router_of_another_name_is_followed_from_registry_and_include():
+    source = _OPEN_STATUS.replace("router", "side_router")
+    registry = 'from api.sample import side_router\nENTRIES = [(side_router, "/side", [], "side")]\n'
+    files = {_REGISTRY: registry, "autobot-backend/api/sample.py": source}
+    assert AdminGates(Tree.of_files(files)).requires_admin("GET", "/api/side/status") is False
+
+
+def test_an_unlisted_admin_dependency_is_reported_and_a_listed_open_one_is_not():
+    route = 'router = APIRouter()\n\n@router.get("/x")\nasync def x(a=Depends(NAME)): ...\n'
+    assert _gates_of({"s": ""}, s=route.replace("NAME", "require_owner_admin")).unlisted == {"require_owner_admin"}
+    assert _gates_of({"s": ""}, s=route.replace("NAME", "require_self_or_admin")).unlisted == set()
+
+
+# --- the screens: what can be read, and what cannot ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "barrel",
+    ["export { flags } from './flags'", "export * from './flags'", "export { flags as flags } from './flags'"],
+)
+def test_a_call_behind_a_barrel_is_seen(barrel):
+    files = {
+        "composables__index": barrel,
+        "composables__flags": f"export const flags = {{ save: async () => {_SET_FLAGS} }}",
+        "views__Flags": _component("import { flags } from '@/composables'\nflags.save()"),
+    }
+    assert _found(_record("views/Flags.vue"), **files) == {"views/Flags.vue": "backend"}
+
+
+def test_a_named_method_of_the_client_is_a_call():
+    client = "export class ApiClient {\n  async saveFlags(body) {\n    return this.post('/api/flags', body)\n  }\n}"
+    use = "import apiClient from '@/utils/ApiClient'\napiClient.saveFlags({})"
+    screen = {"views__Flags": _component(use)}
+    assert _found(_record("views/Flags.vue"), **screen, utils__ApiClient=client) == {"views/Flags.vue": "backend"}
+    assert _found(_record("views/Flags.vue"), **screen, utils__ApiClient="") == {}
+
+
+@pytest.mark.parametrize(
+    "component",
+    [
+        "async () => await import('@/views/Inner.vue')",
+        "defineAsyncComponent(() => import('@/views/Inner.vue'))",
+    ],
+)
+def test_the_forms_of_a_lazy_component_are_read(component):
+    route = f"{{ path: '/x', component: {component}, meta: {{ admin: true }} }}"
+    assert _found(route, views__Inner=_component(_OPEN)) == {"views/Inner.vue": "route"}
+
+
+def _unread(routes: str, **files: str) -> set[str]:
+    tree = {"autobot-frontend/src/router/index.ts": f"export const routes = [\n{routes}\n]\n"}
+    tree |= {f"autobot-frontend/src/{name.replace('__', '/')}.ts": text for name, text in files.items()}
+    return AdminOnlySurfaces(Tree.of_files(tree)).unread_records
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "{ path: '/x', component: Unknown }",
+        "{ path: '/x', components: { default: Unknown } }",
+        "{ path: '/x', component }",
+        "{ path: '/x', children: buildChildren() }",
+        "{ path: '/x', children: [...missing] }",
+        "{ path: '/x', meta: sharedMeta }",
+        "...makeRoutes('x')",
+    ],
+)
+def test_a_record_that_cannot_be_read_is_reported(route):
+    assert _unread(route)
+
+
+def test_a_record_that_can_be_read_is_not_reported():
+    inline = "{ path: '/x', component: { render: () => null }, meta: { admin: true } }"
+    assert _unread(inline) == set()
+
+
+def test_an_admin_helper_from_another_file_is_followed():
+    helper = "export const adminMeta = (title: string) => ({\n  title,\n  admin: true,\n})\n"
+    section = (
+        "import { adminMeta } from './meta'\nexport const section = [\n"
+        "  { path: 'a', component: () => import('@/views/A.vue'), meta: adminMeta('a') },\n]\n"
+    )
+    found = _found("", router__meta=helper, router__section=section, views__A=_component())
+    assert found == {"views/A.vue": "route"}
 
 
 def test_an_empty_tree_has_no_surface_and_no_view():

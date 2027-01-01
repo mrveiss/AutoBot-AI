@@ -22,59 +22,78 @@ ordinary user gets nothing from it but refusals. `repo_tests/_admin_only_surface
 | `panel` | it is a component of the preferences screen, it calls the backend, and every call it makes requires an administrator |
 | `backend` | the router lets everybody open the screen, or no route shows it yet, and every call of the screen, its components and the screens shown inside it requires an administrator |
 
-One call an ordinary user may make clears a panel or a screen, so a personal view may read a platform value. Whether a
-route requires an administrator is read from its handler in the backend: the named dependencies are in
-`repo_tests/_admin_gates.py`.
+One call an ordinary user may make clears a panel or a screen, so a personal view may read a platform value.
+
+A call is matched by its verb and its whole path against the routes as the application serves them
+(`repo_tests/_served_routes.py`: registry mount, each router's prefix, each `include_router`). A route requires an
+administrator when a gate named in `repo_tests/_admin_gates.py` is among its dependencies, those of the routers above
+it included. Every other dependency with "admin" in its name has to be listed there too, as one that lets somebody
+else through. Where two handlers disagree about one path, or a call fits routes of both kinds, there is no answer, and
+no answer never counts as open.
 
 ### Why these three rules
 
-Each simpler signal was measured first, over the 121 screens (every view and every component a route shows) on `main`
-at `118634e9e4`:
+Each simpler signal was measured over the 121 screens (every view and every component a route shows) on `main` at
+`118634e9e4`:
 
 | Signal | Of the six surfaces in #17811 | Why it is not enough |
 |---|---|---|
 | the file name starts with `Admin` | misses `SettingsView` | sees a name, so a new surface avoids it with another name |
 | the translation key's group | the two groups of `SettingsView` sections | another name, and the Telegram section, added since, is in neither group |
-| the screen reaches a write that the backend gates for administrators | misses `AdminPermissionScopesView` (no calls at all) and `AdminSandboxView` (only open calls) | flags 34 other screens, chat and the knowledge browser among them, and inside `SettingsView` the `privacy` and `language` sections; over half of the backend's routes carry an admin gate |
+| the screen reaches a write that the backend gates for administrators | misses `AdminPermissionScopesView` (no calls at all) and `AdminSandboxView` (no such write) | flags 37 other screens, chat and the knowledge browser among them, and inside `SettingsView` also the `language`, `voice` and `privacy` sections; over half of the backend's routes carry an admin gate |
 | every route of the screen requires an administrator | misses `SettingsView` | kept, as the `route` rule |
-| a component whose every call requires an administrator, anywhere | misses `AdminPermissionScopesView`, `AdminSandboxView` and `AdminUsersView` (one open call) | also flags 32 upkeep panels inside open screens; kept for the preferences, as the `panel` rule, and for a whole screen, as the `backend` rule |
+| a component whose every call requires an administrator, anywhere | misses `AdminPermissionScopesView` and `AdminSandboxView` | also flags 44 upkeep panels inside open screens; kept for the preferences, as the `panel` rule, and for a whole screen, as the `backend` rule |
 
-Together the rules flag all six. Inside `SettingsView` they flag panels of `apikeys`, `connection` and `featureflags`,
-and none of `appearance`, `language`, `notifications`, `privacy`, `devices` and `presets`.
+Together the rules flag all six. Inside `SettingsView` they flag panels of `apikeys`, `connection`, `featureflags` and
+`telegram`, and the API key wizard, which stands outside the sections. They flag nothing in `appearance`, `language`,
+`voice`, `webresearch`, `notifications`, `privacy`, `devices` and `presets`.
 
 ## The list of what exists today
 
-`repo_tests/_admin_only_baseline.py` records the surfaces that are still in the main app. It only shrinks: the guard
-fails on a surface that is not listed, on an entry that is no longer admin-only, and on an entry added over the base.
-An entry leaves in one of two ways:
+`repo_tests/_admin_only_baseline.py` records the surfaces that are still in the main app. The guard fails on a surface
+that is not listed and on an entry that is no longer admin-only. An entry leaves in one of two ways:
 
 - the surface moves to the SLM, or
-- the backend route behind it opens to ordinary users, because the screen is theirs after all.
+- the server answers ordinary users, because the screen is theirs after all.
 
-The last group on the list is not judged to be server-wide. Those screens are open in the router while the backend
-refuses an ordinary user every call, so one of the two sides is wrong, and each needs that decision.
+The list only shrinks against the base commit, with one way through that the review of the change sees: a line in
+`FREEZE_ONCE` that says why the key is added and names the issue. That line is for a recorded screen or panel that was
+renamed, moved or split (the old key leaves in the same change), for a screen that becomes admin-only because the server
+now refuses others, and for a guard that reads more than it did. A new screen for administrators goes to the SLM
+instead.
+
+The same file lists, as `UNKNOWN_ROUTES`, the routes the guard cannot answer for, such as those registered by a call.
+The list is exact both ways and shrinks the same way.
+
+The last group of surfaces is not judged to be server-wide. Those screens are open in the router while the backend
+refuses an ordinary user every call, so who each is for needs a decision.
 
 ## What the guard does not see
 
-- **A panel that mixes both.** `TelemetrySettingsPanel` in the `privacy` section reads an open route and writes a
-  setting of the whole installation. One open call clears it.
+- **A panel that mixes both.** `TelemetrySettingsPanel` in the `privacy` section has one call everybody may make. Its
+  write, which is refused to non-administrators, does not flag it.
 - **An admin-only panel inside an open screen other than the preferences.** The upkeep tools in the knowledge screens
   are examples.
-- **A route the backend forgets to gate.** It reads as open.
+- **A section written directly in `SettingsView`.** Only its child components are judged one by one.
+- **A component shown through `<component :is>` from a list in a `.ts` file.** It is not attached to a screen.
+- **A refusal that is not a named gate**: a check inside a handler, middleware, a dependency added by
+  `router_registry/route_dependencies.py`, or `meta.minRole` on a route record. None of them flags a surface.
+- **A call it cannot follow**: a path built at run time, a client reached under another name, a WebSocket. Such a call
+  neither flags nor clears a surface.
 - **Administration of something smaller than the installation.** `AdminConversationsView` reviews the conversations of
   one organisation. It requires an administrator, so it is on the list like the rest. ADR-012 keeps `/admin` for
   administration of the main app itself; where that ends and the SLM begins is a decision for the owner, and until it
   is made the guard admits no new screen of either kind.
-- **A call whose path it cannot follow.** Such a call neither flags nor clears a surface, and the failure message
-  names it.
+
+A route record the guard cannot read fails the build, so that it is not taken for a screen that is open or absent.
 
 ## The other guards of the boundary
 
 | Guard | Where |
 |---|---|
 | exactly two Vite apps; a config that builds a library is not an app | `repo_tests/slm_boundary_19843_test.py` |
-| no written-out path into the SLM, and no use of its address beyond the admin link and the recorded places | `repo_tests/slm_boundary_19843_test.py` |
+| no written-out path into the SLM, and no use of its address or its client beyond the admin link and the recorded places | `repo_tests/slm_boundary_19843_test.py` |
 | every SLM route requires an administrator, apart from login and SSO | `autobot-slm-frontend/src/router/adminOnly.test.ts` |
 | every SLM router has a gate, apart from the open ones listed in its `main.py` | `autobot-slm-backend/tests/api/test_prometheus_scrape_is_unauthenticated_14339.py` |
-| that gate is the admin gate, and only the listed routers also take the agent key | `autobot-slm-backend/tests/api/admin_gate_named_19843_test.py` |
+| every mount of a gated router takes the admin gate, and only the listed routers also take the agent key | `autobot-slm-backend/tests/api/admin_gate_named_19843_test.py` |
 | the admin gate refuses a user who is not an administrator | `autobot-slm-backend/tests/api/test_slm_gate_admin_only_20631.py` |
