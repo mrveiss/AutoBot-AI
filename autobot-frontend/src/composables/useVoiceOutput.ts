@@ -17,8 +17,8 @@ import {
   notifySpeechUnavailable,
   notifyTapToEnableAudio,
 } from '@/composables/voiceOutputNotices'
-import { preparingReply, reportSettled } from '@/composables/voiceReplyEnd'
-import { SPEECH_NOT_PERMITTED_CLOSE, refuseSpeech, requestSpeech, speechRefused } from '@/composables/voiceSpeechRequest'
+import { preparingReply, repliesStopped, reportSettled } from '@/composables/voiceReplyEnd'
+import { SPEECH_NOT_PERMITTED_CLOSE, closedAsRefused, requestSpeech, speechRefusal, speechRefused } from '@/composables/voiceSpeechRequest'
 import { FRAMING_HEADER, FRAMING_VALUE, playFramedAudio } from '@/composables/voiceFramedAudio'
 import { speechTextLimit } from '@/composables/voiceTextLimit'
 import { firstChunk, firstSample, replyStopped, requestSent, textBoundary } from '@/composables/voiceTiming'
@@ -379,7 +379,7 @@ function _stopCurrentAudio(): void {
   // reply — dropping it here is what makes barge-in immediate. Bumping the stop
   // sequence also discards chunks still being decoded, which no flag could
   // otherwise reach.
-  _stopSeq++
+  _stopSeq++; repliesStopped()
   _resetPreroll()
   replyStopped()
   if (_currentSource) {
@@ -737,7 +737,7 @@ function _connectTtsWs(): Promise<WebSocket> {
 
   const connecting = new Promise<WebSocket>((resolve, reject) => {
     const url = `${getBackendWsUrl()}/api/voice/stream`
-    // The route authenticates; the bearer subprotocol carries the token (#17004)
+    const refused = speechRefusal() // of the sign-in whose token goes with this socket (#17004)
     const ws = new WebSocket(url, buildAuthenticatedWsSubprotocols() ?? undefined)
     _ttsWsLive = ws
 
@@ -759,7 +759,7 @@ function _connectTtsWs(): Promise<WebSocket> {
     ws.onclose = (event) => {
       if (ws !== _ttsWsLive) return
       logger.debug('Voice WS closed')
-      if (event?.code === SPEECH_NOT_PERMITTED_CLOSE) { _speakQueue.length = 0; refuseSpeech() }
+      if (event?.code === SPEECH_NOT_PERMITTED_CLOSE) closedAsRefused(refused, _speakQueue, _enqueueFallbackSpeak)
       _retireTtsWs()
       reject(new Error('Voice WS closed before it opened')) // without effect once it has opened
     }
@@ -915,7 +915,7 @@ function _sayOnSocket(ws: WebSocket, sentence: Sentence): void {
 
 /** Whether there is a voice to speak with (#9999), and the longest text one request takes (#24405). */
 const _readyToSpeak = (): Promise<[boolean, number | null]> =>
-  Promise.all([hasVoicesAvailable(refuseSpeech), speechTextLimit()])
+  Promise.all([hasVoicesAvailable(speechRefusal()), speechTextLimit()])
 
 /**
  * Enqueue a sentence for sequential HTTP playback (#12502). Used by the
@@ -1038,20 +1038,20 @@ export function useVoiceOutput() {
 
   async function _sendFrame(payload: VoiceMessage, reply: string): Promise<void> {
     const stopSeq = _stopSeq
+    const { voice_id: voiceId = '', language = '' } = payload // what was asked for, whichever way it is then said
     try {
       const ws = await _connectTtsWs()
       if (reply && stopSeq !== _stopSeq) return // a stopped reply; other frames still go
       if (reply && (_speakDraining || _speakQueue.length > 0)) _stopCurrentAudio() // a new reply replaces the retry
       const id = nextSentenceId()
       ws.send(JSON.stringify(reply ? { ...payload, sentence_id: id } : payload))
-      const { voice_id: voiceId = '', language = '' } = payload // what the server was asked to use
       if (!reply) return
       requestSent()
       sentenceSent(id, { text: reply, voiceId, language }, true)
     } catch {
       logger.warn('sendVoiceFrame: WS unavailable')
       // #24406: a reply goes once over HTTP, as a failed sentence does, with its notice when that fails too.
-      if (reply && stopSeq === _stopSeq && !speechRefused()) _enqueueFallbackSpeak(asChosen(reply))
+      if (reply && stopSeq === _stopSeq && !speechRefused()) _enqueueFallbackSpeak({ text: reply, voiceId, language })
     }
   }
 
