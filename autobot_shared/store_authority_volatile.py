@@ -139,6 +139,17 @@ VOLATILE_CONCEPTS: dict[str, Concept] = {
         "the Redis projection exists only so the SLM admin ledger can read them, per the owner "
         "ruling on #18632. Peer-message content is never projected.",
     ),
+    "service_container_state": Concept(
+        name="service_container_state",
+        system_of_record=Store.PROCESS,
+        projections=(),
+        write_sites=("autobot-backend/dependency_container.py",),
+        rebuilt_by="Nothing rebuilds it. A start registers the services and builds them again; which services "
+        "a shutdown had begun to close is gone with the process that was shutting down.",
+        note="The service container's registrations, built instances, shutdown hooks and lifecycle state (#17450). "
+        "Lifecycle state is not a cache: a lookup refuses a service the running shutdown has begun to close. "
+        "Process-local because the instances are live objects of this process.",
+    ),
     "slm_backup_job_holds": Concept(
         name="slm_backup_job_holds",
         system_of_record=Store.PROCESS,
