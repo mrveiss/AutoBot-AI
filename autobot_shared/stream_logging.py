@@ -132,6 +132,22 @@ def root_console_handlers() -> list[logging.Handler]:
     return [h for h in logging.getLogger().handlers if getattr(h, "_autobot_root", False)]
 
 
+def reformat_root_console(formatter: logging.Formatter) -> None:
+    """Give the root console handlers *formatter*, except those holding a format the entry point chose."""
+    for handler in root_console_handlers():
+        if not getattr(handler, "_autobot_entry_point_format", False):
+            handler.setFormatter(formatter)
+
+
+def _chosen_format(handlers: list[logging.Handler]) -> logging.Formatter | None:
+    """The formatter of the first handler that has one other than ``basicConfig``'s default, else None."""
+    for handler in handlers:
+        formatter = handler.formatter
+        if formatter is not None and getattr(formatter, "_fmt", None) != logging.BASIC_FORMAT:
+            return formatter
+    return None
+
+
 def own_root_console(formatter: logging.Formatter, level: int) -> None:
     """Give the root logger the console handlers, once, so one record is written as one line (#17629).
 
@@ -141,16 +157,24 @@ def own_root_console(formatter: logging.Formatter, level: int) -> None:
     what no managed logger owns (third-party and plain ``getLogger`` loggers). With root handlers in place
     a later ``basicConfig`` does nothing; an earlier one's stdout/stderr handler is replaced. A root that
     already has these sinks (the SLM backend's own setup) is left as it is.
+
+    An entry point's own choice wins over *formatter* and *level*: a format it gave the replaced handler
+    is kept, and so is its root level (a level other than the untouched WARNING, or any level set along
+    with such a format).
     """
     root = logging.getLogger()
     if any(isinstance(f, EmitOnceFilter) for h in root.handlers for f in h.filters):
         return
-    for handler in [h for h in root.handlers if _writes_to_a_std_stream(h)]:
+    replaced = [h for h in root.handlers if _writes_to_a_std_stream(h)]
+    for handler in replaced:
         root.removeHandler(handler)
-    for handler in (build_stdout_handler(formatter), build_stderr_handler(formatter)):
+    chosen = _chosen_format(replaced)
+    for handler in (build_stdout_handler(chosen or formatter), build_stderr_handler(chosen or formatter)):
         handler._autobot_root = True  # type: ignore[attr-defined]
+        handler._autobot_entry_point_format = chosen is not None  # type: ignore[attr-defined]
         root.addHandler(handler)
-    root.setLevel(level)
+    if chosen is None and root.level == logging.WARNING:
+        root.setLevel(level)
 
 
 def load_uvicorn_log_config() -> dict:

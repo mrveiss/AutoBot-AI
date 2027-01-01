@@ -56,6 +56,7 @@ def _basic_config() -> None:
     handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
     logging.root.addHandler(handler)
+    logging.root.setLevel(logging.INFO)
 
 
 def _lines(out: io.StringIO, err: io.StringIO, marker: str) -> list[str]:
@@ -83,7 +84,7 @@ def test_one_call_writes_one_line(monkeypatch, tmp_path, basic_config, level, ki
 
 def test_setup_keeps_a_capture_handler_on_the_root(monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(LoggingManager, "_file_logging_enabled", True)  # root setup only, no file handlers
-    before = list(logging.root.handlers)
+    before, level = list(logging.root.handlers), logging.root.level
     try:
         setup_logging()
         logging.getLogger(f"oneline{uuid.uuid4().hex[:8]}").warning("captured-17629")
@@ -93,3 +94,26 @@ def test_setup_keeps_a_capture_handler_on_the_root(monkeypatch, tmp_path, caplog
         for handler in root_console_handlers():
             if handler not in before:
                 logging.root.removeHandler(handler)
+        logging.root.setLevel(level)
+
+
+@pytest.mark.parametrize("chosen", [logging.DEBUG, logging.WARNING, logging.ERROR])
+def test_an_entry_points_own_level_and_format_are_kept(monkeypatch, tmp_path, chosen):
+    name = f"oneline{uuid.uuid4().hex[:8]}.plain"
+    with _service_tree(monkeypatch, tmp_path, "neither") as (out, err):
+        logging.root.handlers = []  # start again, as an entry point that configures the root first
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("worker[7] %(message)s"))
+        logging.root.addHandler(handler)
+        logging.root.setLevel(chosen)
+
+        setup_logging()
+        logging.getLogger(name).critical("marker-17629")
+
+        assert logging.root.level == chosen
+        assert _lines(out, err, "marker-17629") == ["worker[7] marker-17629"]
+
+
+def test_an_untouched_root_takes_the_configured_level(monkeypatch, tmp_path):
+    with _service_tree(monkeypatch, tmp_path, "neither"):
+        assert logging.root.level == logging.INFO

@@ -23,7 +23,7 @@ from autobot_shared.stream_logging import (
     build_stderr_handler,
     build_stdout_handler,
     own_root_console,
-    root_console_handlers,
+    reformat_root_console,
 )
 
 if TYPE_CHECKING:
@@ -374,8 +374,7 @@ class LoggingManager:
             if file_handler is not None and file_handler not in handlers:
                 handlers.append(file_handler)
             logger.handlers = handlers  # one assignment: a record being logged meanwhile sees the old list or the new
-        for handler in root_console_handlers():
-            handler.setFormatter(formatter)
+        reformat_root_console(formatter)
         for old_handler in stale:
             old_handler.retire()
 
