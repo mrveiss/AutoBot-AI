@@ -198,7 +198,7 @@ class WorkflowSecretService:
         return [row for row in self._owned(rows, owner_id) if row["name"] == name]
 
     def _refuse_second_name(self, name: str, owner_id: str, chat_id: str | None) -> None:
-        """One unexpired secret per owner, name and workflow; the table's UNIQUE skips a NULL ``chat_id``."""
+        """One unexpired secret per owner, name and workflow."""
         if any(row["chat_id"] == chat_id for row in self._mine(name, owner_id, include_expired=False)):
             raise ValueError("The caller already has a secret of this name")
 

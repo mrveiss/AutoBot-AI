@@ -119,7 +119,7 @@ def test_the_same_owner_cannot_store_a_name_twice(secrets) -> None:
 
 
 def _store_row(store, value: str, owner: str, **columns) -> str:
-    """A row written straight to the store, as one saved before the duplicate-name rule."""
+    """A row written straight to the store."""
     return store.create_secret(_NAME, "api_key", value, scope=WORKFLOW_SCOPE, created_by=owner, **columns)["id"]
 
 
