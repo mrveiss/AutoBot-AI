@@ -39,17 +39,17 @@ from services.approval_gate_service import ApprovalGateService
 from services.audit.taxonomy import AuditAction
 from services.kb_cleanup_proposals import cleanup_proposal, create_proposal_once, record_cleanup_proposed
 from services.mcp_admin_access import names_an_account
-from services.mcp_client_tokens import list_tokens, older_form_ids, remove_token, store_token
+from services.mcp_client_tokens import CODE_SCOPE, list_tokens, older_form_ids, remove_token, store_token
 from services.mcp_token_rekey_action import ACTION, RESOURCE, register_mcp_token_rekey_action
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/mcp", tags=["mcp", "admin", "mcp-tokens"])
 
-_VALID_SCOPES = {"kb", "memory", "agents", "code"}
+_VALID_SCOPES = {"kb", "memory", "agents", CODE_SCOPE}
 _SECRET_BYTES = 32  # 256-bit entropy
 #: An SLM console session is no AutoBot account: its sign-in carries a login name and no account id.
-_NO_ACCOUNT = "Sign in to AutoBot to mint a token"
+_NO_ACCOUNT = "Sign in to AutoBot to mint a token with the code scope"
 
 # One proposal covers every token; the database admits one pending row per scope value.
 _SCOPE_KEY = "scope"
@@ -84,7 +84,7 @@ class TokenRecord(BaseModel):
     created_at: float
     last_used: float | None
     masked_secret: str  # fixed-width; token_id and label identify the token (#18221)
-    mint_again: bool  # it names no account as its minter, so code.* serves it less or nothing (#22437)
+    mint_again: bool  # it has the code scope and names no account as its minter (#22437)
 
 
 class CreateTokenResponse(BaseModel):
@@ -122,15 +122,17 @@ async def _get_redis():
     return redis
 
 
-def _minter_id(current_user: dict) -> str:
-    """The account id to record as the minter; 403 without one, as the web client ends a session on a 401.
+def _minter_id(current_user: dict, scopes: List[str]) -> str | None:
+    """The account id to record as the minter; None without one.
+
+    The code scope needs one: 403 without it, as the web client ends a session on a 401.
 
     ``sub`` is left out: it can hold the login name.
     """
     account_id = resolve_principal_id({claim: current_user.get(claim) for claim in ("id", "user_id")})
-    if not account_id:
+    if not account_id and CODE_SCOPE in scopes:
         raise HTTPException(status_code=403, detail=_NO_ACCOUNT)
-    return account_id
+    return account_id or None
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +181,7 @@ async def create_mcp_token(
         "label": body.label,
         "created_at": now,
         "last_used": None,
-        "minted_by": _minter_id(current_user),
+        "minted_by": _minter_id(current_user, scopes),
     }
 
     await store_token(await _get_redis(), secret, record)
@@ -216,8 +218,9 @@ async def list_mcp_tokens(
     """List all active MCP tokens.
 
     Secrets are masked so the response is safe to log and display in the admin
-    UI.  ``mint_again`` marks a token that does not name the account of its
-    minter; with sign-in off there are no accounts, and any minter will do.
+    UI.  ``mint_again`` marks a token with the code scope that does not name the
+    account of its minter; with sign-in off there are no accounts, and any
+    minter will do.
     """
     records = [
         TokenRecord(
@@ -227,7 +230,7 @@ async def list_mcp_tokens(
             created_at=data["created_at"],
             last_used=data.get("last_used"),
             masked_secret=REDACTED_PLACEHOLDER,
-            mint_again=not names_an_account(data.get("minted_by")),
+            mint_again=CODE_SCOPE in data.get("scopes", []) and not names_an_account(data.get("minted_by")),
         )
         for data in await list_tokens(await _get_redis())
     ]

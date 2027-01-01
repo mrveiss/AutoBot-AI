@@ -69,11 +69,11 @@ def _client(user: dict = ADMIN, session=None) -> TestClient:
     return TestClient(app)
 
 
-def _plant_old(store) -> None:
-    record = {"token_id": "old-1", "scopes": ["code"], "label": "", "created_at": 1.0, "last_used": None}
-    store.set(f"mcp:token:by_secret:{OLD_RAW}", json.dumps(record))
-    store.set("mcp:token:id:old-1", OLD_RAW)
-    store.sadd("mcp:tokens:index", "old-1")
+def _plant_old(store, token_id="old-1", raw=OLD_RAW, scope="code") -> None:
+    record = {"token_id": token_id, "scopes": [scope], "label": "", "created_at": 1.0, "last_used": None}
+    store.set(f"mcp:token:by_secret:{raw}", json.dumps(record))
+    store.set(f"mcp:token:id:{token_id}", raw)
+    store.sadd("mcp:tokens:index", token_id)
 
 
 def _dump(store) -> dict:
@@ -91,19 +91,37 @@ def test_a_new_token_is_stored_without_its_secret_and_names_the_account(store):
     assert "renamed" not in repr(_dump(store))
 
 
-@pytest.mark.parametrize("scope", ["kb", "code"])
-def test_a_caller_without_an_account_mints_nothing_and_is_told_to_sign_in(store, scope):
-    made = _client({"username": "renamed", "sub": "renamed", "role": "admin"}).post(TOKENS, json={"scopes": [scope]})
+NO_ACCOUNT = {"username": "renamed", "sub": "renamed", "role": "admin"}
+
+
+@pytest.mark.parametrize("scopes", [["code"], ["kb", "code"]], ids=["code", "kb and code"])
+def test_a_caller_without_an_account_mints_no_code_token_and_is_told_to_sign_in(store, scopes):
+    made = _client(NO_ACCOUNT).post(TOKENS, json={"scopes": scopes})
     assert made.status_code == 403
     assert "Sign in to AutoBot to mint a token" in made.text
     assert _dump(store) == {}
 
 
-def test_the_list_marks_only_a_token_that_names_no_minter(store):
+def test_a_caller_without_an_account_mints_a_token_without_the_code_scope(store):
+    made = _client(NO_ACCOUNT).post(TOKENS, json={"scopes": ["kb", "memory", "agents"]})
+    assert made.status_code == 201, made.text
+    (record,) = [json.loads(value) for key, value in _dump(store).items() if ":by_digest:" in key]
+    assert record["minted_by"] is None
+
+
+def test_an_account_is_recorded_also_without_the_code_scope(store):
+    assert _client().post(TOKENS, json={"scopes": ["kb"]}).status_code == 201
+    (record,) = [json.loads(value) for key, value in _dump(store).items() if ":by_digest:" in key]
+    assert record["minted_by"] == ACCOUNT
+
+
+def test_the_list_marks_only_a_code_token_that_names_no_minter(store):
     _plant_old(store)
+    _plant_old(store, token_id="old-2", raw="raw-token-value-other", scope="kb")
     made = _client().post(TOKENS, json={"scopes": ["code"]}).json()
     listed = _client().get(TOKENS)
-    assert {t["token_id"]: t["mint_again"] for t in listed.json()["tokens"]} == {"old-1": True, made["token_id"]: False}
+    marks = {t["token_id"]: t["mint_again"] for t in listed.json()["tokens"]}
+    assert marks == {"old-1": True, "old-2": False, made["token_id"]: False}
     assert OLD_RAW not in listed.text
 
 

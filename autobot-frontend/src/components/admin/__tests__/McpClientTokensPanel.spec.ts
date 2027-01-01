@@ -68,7 +68,7 @@ describe('McpClientTokensPanel.vue', () => {
     expect(at('mcp-token-mint-again').exists()).toBe(false)
     wrapper.unmount()
 
-    get.mockResolvedValue(listed(TOKEN, { ...TOKEN, token_id: 'id-old', mint_again: true }))
+    get.mockResolvedValue(listed(TOKEN, { ...TOKEN, token_id: 'id-old', scopes: ['code'], mint_again: true }))
     await open()
     expect(wrapper.findAll('[data-testid="mcp-token-mint-again"]')).toHaveLength(1)
     expect(at('mcp-token-mint-again').text()).toBe(L.mintAgain)
