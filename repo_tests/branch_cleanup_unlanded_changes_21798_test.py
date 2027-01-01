@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from repo_tests._paths import repo_root
 
 from autobot_shared.isolated_git import isolated_git_env
@@ -120,3 +122,43 @@ def test_workflow_gates_deletion_on_the_guard() -> None:
     step = text.split("Delete branches for closed issues", 1)[1].split("Run cleanup script", 1)[0]
     code = code_text(step, name="step.sh")
     assert code.index("branch_has_no_unlanded_changes") < code.index("git push origin --delete")
+
+
+def _write_path_stub(directory: Path, name: str, body: str) -> None:
+    script = directory / name
+    script.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+    script.chmod(0o755)
+
+
+def _merged_branch_clone(tmp_path: Path) -> Path:
+    """A clone whose origin holds two branches merged into main, both with an old tip."""
+    repo = _repo(tmp_path)
+    env = isolated_git_env()
+    env["GIT_COMMITTER_DATE"] = "2020-01-01T12:00:00Z"
+    subprocess.run(["git", "commit", "-qm", "old", "--allow-empty"], cwd=repo, check=True, env=env)
+    _git(repo, "branch", "old-readable")
+    _git(repo, "branch", "old-unreadable")
+    clone = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(repo), str(clone))
+    shutil.copytree(_ROOT / "scripts/lib", clone / "scripts/lib")
+    return clone
+
+
+def test_an_unreadable_commit_time_keeps_the_branch(tmp_path) -> None:
+    """#17674: the step's own script, with git failing to read one branch's time."""
+    clone, stubs = _merged_branch_clone(tmp_path), tmp_path / "stubs"
+    stubs.mkdir()
+    _write_path_stub(stubs, "gh", "exit 0")  # no open PR
+    real_git = shutil.which("git")
+    _write_path_stub(stubs, "git", f'[[ "$1" == log && "$*" == *old-unreadable* ]] && exit 128\nexec "{real_git}" "$@"')
+    steps = yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    script = next(s["run"] for job in steps.values() for s in job["steps"] if s.get("id") == "merged")
+    env = isolated_git_env()
+    env.update(PATH=f"{stubs}{os.pathsep}{env['PATH']}", DRY_RUN="true", GITHUB_OUTPUT=str(tmp_path / "out"))
+
+    done = subprocess.run(["bash", "-c", script], cwd=clone, capture_output=True, text=True, env=env)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "SKIP (commit time could not be read): origin/old-unreadable" in done.stdout
+    assert "WOULD DELETE: origin/old-unreadable" not in done.stdout
+    assert "WOULD DELETE: origin/old-readable (merged, last commit 2020-01-01" in done.stdout

@@ -45,6 +45,16 @@ extract_issue_number() {
         | head -1 || true
 }
 
+# Print the commit time (epoch seconds) of <ref>'s tip. Return 1 and print
+# nothing when it cannot be read: a caller that deletes by age must never take
+# a failed read for a very old commit (#17674).
+branch_tip_timestamp() {
+    local ts
+    ts=$(git log -1 --format=%ct "$1" 2>/dev/null) || return 1
+    [[ "$ts" =~ ^[0-9]+$ ]] || return 1
+    printf '%s' "$ts"
+}
+
 # Return 0 (true) when the ref's tip commit is younger than
 # BRANCH_MIN_AGE_HOURS. `ref` must be resolvable (e.g. `origin/<branch>` for a
 # remote branch, `<branch>` for a local one). A missing/unreadable ref is
