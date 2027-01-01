@@ -25,7 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from api.codebase_analytics.endpoints.shared import authorize_source_access
 from api.embedding_refusal import reraise_http_or_refusal
-from api.nl_code_explainer import NO_MODEL_NOTICE, CodeExplainer, ExplanationUnavailable
+from api.nl_code_explainer import CodeExplainer, ExplanationUnavailable, explain_results
 from api.schemas_knowledge import (
     NLCodeExplanationResponse,
     NLDomainsResponse,
@@ -358,26 +358,6 @@ def _generate_intent_query(intent: CodeQueryIntent, entity: str) -> str | None:
     if template:
         return template.format(entity)
     return None
-
-
-async def _add_explanation_to_result(result_dict: Dict[str, Any], explainer: "CodeExplainer", model_up: bool) -> bool:
-    """Add the model's explanation to a result; False once no model answers, so the rest are not asked."""
-    code, path, line = result_dict["content"], result_dict["file_path"], result_dict["line_number"]
-    try:
-        if model_up:
-            explanation = await explainer.explain_code(code, path, line)
-            result_dict["summary"] = explanation.summary
-            result_dict["explanation"] = explanation.detailed_explanation
-            result_dict["key_concepts"] = explanation.key_concepts
-            return True
-    except ExplanationUnavailable:
-        logger.debug("No model for explanations; the remaining results get the notice")
-    except Exception as e:
-        logger.warning("Explanation generation failed: %s", e)
-        return True
-    result_dict["explanation"] = NO_MODEL_NOTICE
-    result_dict["key_concepts"] = explainer.structural_concepts(code, path, line)
-    return False
 
 
 # =============================================================================
@@ -879,12 +859,10 @@ async def natural_language_search(request: NLSearchRequest, source_id: SourceIdQ
         except ImportError:
             search_results = []
 
-        results_with_explanations, model_up = [], True
-        for result in search_results:
-            result_dict = _convert_search_result_to_dict(result)
-            if request.include_explanations:
-                model_up = await _add_explanation_to_result(result_dict, _code_explainer, model_up)
-            results_with_explanations.append(SearchResultWithExplanation(**result_dict))
+        result_dicts = [_convert_search_result_to_dict(result) for result in search_results]
+        if request.include_explanations:
+            await explain_results(result_dicts, _code_explainer)
+        results_with_explanations = [SearchResultWithExplanation(**result) for result in result_dicts]
 
         suggestions = _suggestion_generator.generate_suggestions(parsed, search_results)
 
@@ -992,8 +970,8 @@ async def explain_code_snippet(code: str, file_path: str = "<unknown>", line_num
             "key_concepts": explanation.key_concepts,
             "related_code": explanation.related_code,
         }
-    except ExplanationUnavailable:
-        raise HTTPException(status_code=503, detail=NO_MODEL_NOTICE)
+    except ExplanationUnavailable as refusal:
+        raise HTTPException(status_code=503, detail=refusal.notice)
     except Exception as e:
         logger.error("Code explanation error: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")

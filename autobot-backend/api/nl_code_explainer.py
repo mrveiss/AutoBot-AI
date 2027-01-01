@@ -11,13 +11,21 @@ says so. What the code's text alone shows is offered separately as ``structural_
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass
-from typing import List
+from typing import Any, Dict, List
 
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_constants import CategoryDefaults
+from autobot_shared.ssot_constants import CategoryDefaults, QueryDefaults
+from llm_shared.provider_error_category import (
+    ProviderErrorCategory,
+    ProviderFailure,
+    failure_from_exception,
+    failure_from_response,
+)
 from llm_shared.types import LLMType
 from services.llm_service import get_llm_service
 
@@ -28,6 +36,27 @@ _CLASS_DEF_RE = re.compile(r"class\s+(\w+)")
 _ASYNC_FUNC_RE = re.compile(r"async\s+def\s+(\w+)")
 
 NO_MODEL_NOTICE = "No language model is available, so no explanation was made."
+NO_ANSWER_NOTICE = "The language model gave no explanation for this code."
+NOT_EXPLAINED_NOTICE = (
+    "No explanation was made for this result: a search explains only its first few results, within a time limit."
+)
+
+#: How many results of one search are sent to the model, and how long all of them together may take.
+EXPLAIN_LIMIT: int = env_int_clamped("AUTOBOT_NL_SEARCH_EXPLAIN_LIMIT", 3, 0, QueryDefaults.MAX_SEARCH_LIMIT)
+EXPLAIN_BUDGET_SECONDS: float = env_float_clamped(
+    "AUTOBOT_NL_SEARCH_EXPLAIN_BUDGET_SECONDS", default=20.0, positive_finite=True
+)
+
+
+def _about_this_snippet(failure: ProviderFailure) -> bool:
+    """True when the model was reached and refused this request (content policy, context length, a 400).
+
+    Every other failure means the model cannot be reached, so asking about the next result is pointless:
+    no connection, an open circuit breaker, a bad key, a spent quota, an exhausted fallback chain, a
+    missing model, or anything the shared classification does not know.
+    """
+    missing = failure.status == 404 or "not found" in failure.message.lower()
+    return failure.category is ProviderErrorCategory.PERMANENT and not missing
 
 
 @dataclass
@@ -64,7 +93,12 @@ def _parse_llm_explanation_response(response: str) -> dict:
 
 
 class ExplanationUnavailable(Exception):
-    """No language model answered, so there is no explanation to give (#24381)."""
+    """There is no explanation to give (#24381); ``model_down`` says the model could not be reached at all."""
+
+    def __init__(self, model_down: bool):
+        self.model_down = model_down
+        self.notice = NO_MODEL_NOTICE if model_down else NO_ANSWER_NOTICE
+        super().__init__(self.notice)
 
 
 class CodeExplainer:
@@ -95,13 +129,19 @@ class CodeExplainer:
                 [{"role": CategoryDefaults.ROLE_USER, "content": prompt}], llm_type=LLMType.TASK, max_tokens=500
             )
         except Exception as exc:
-            self.llm_available = False
             logger.warning("Code explanation: LLM call failed", exc_info=True)
-            raise ExplanationUnavailable from exc
-        self.llm_available = not response_failed(response, what="code explanation") and bool(response.content.strip())
-        if not self.llm_available:
-            raise ExplanationUnavailable
+            raise self._refused(not _about_this_snippet(failure_from_exception(exc))) from exc
+        if response_failed(response, what="code explanation"):
+            raise self._refused(not _about_this_snippet(failure_from_response(response)))
+        if not response.content.strip():
+            raise self._refused(False)
+        self.llm_available = True
         return response.content
+
+    def _refused(self, model_down: bool) -> ExplanationUnavailable:
+        """Record what the health probe reports, and build the refusal."""
+        self.llm_available = not model_down
+        return ExplanationUnavailable(model_down)
 
     async def _llm_explain(
         self,
@@ -205,3 +245,38 @@ CONCEPTS: <comma-separated list>
             key_concepts=concepts or ["code"],
             related_code=[],
         )
+
+
+async def _explain_one(result: Dict[str, Any], explainer: CodeExplainer) -> bool:
+    """Put the model's explanation, or why there is none, on one result; False when the model is down."""
+    try:
+        explanation = await explainer.explain_code(result["content"], result["file_path"], result["line_number"])
+        result["summary"] = explanation.summary
+        result["explanation"] = explanation.detailed_explanation
+        result["key_concepts"] = explanation.key_concepts
+    except ExplanationUnavailable as refusal:
+        result["explanation"] = refusal.notice
+        return not refusal.model_down
+    except Exception:
+        logger.warning("Explanation generation failed", exc_info=True)
+        result["explanation"] = NO_ANSWER_NOTICE
+    return True
+
+
+async def explain_results(results: List[Dict[str, Any]], explainer: CodeExplainer) -> None:
+    """Explain the first :data:`EXPLAIN_LIMIT` results within one time budget; the others say they were not."""
+    for result in results:
+        result["explanation"] = NOT_EXPLAINED_NOTICE
+        result["key_concepts"] = explainer.structural_concepts(
+            result["content"], result["file_path"], result["line_number"]
+        )
+    asked = results[:EXPLAIN_LIMIT]
+    try:
+        async with asyncio.timeout(EXPLAIN_BUDGET_SECONDS):
+            for index, result in enumerate(asked):
+                if not await _explain_one(result, explainer):
+                    for unreached in asked[index:]:
+                        unreached["explanation"] = NO_MODEL_NOTICE
+                    return
+    except TimeoutError:
+        logger.warning("Code explanations stopped at the %.0fs budget", EXPLAIN_BUDGET_SECONDS)

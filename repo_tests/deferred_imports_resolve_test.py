@@ -50,6 +50,12 @@ def _is_first_party(top: str) -> bool:
     return not _is_declared(top) and any((root / top).is_dir() for root in xmod.ROOTS)
 
 
+def _global_names(provider: Path) -> set[str]:
+    """Names a function in *provider* declares ``global``, and so may create in the module."""
+    tree = xmod.parse(provider)
+    return {name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names} if tree else set()
+
+
 def _missing(module: str, names: list[str]) -> list[str]:
     """What of a first-party ``from module import names`` does not exist."""
     provider = xmod.resolve_module(module)
@@ -59,7 +65,8 @@ def _missing(module: str, names: list[str]) -> list[str]:
     bound, dynamic, submodules = xmod.provider_info(provider)
     if dynamic:
         return []
-    return [f"{module}.{name}" for name in names if name != "*" and name not in bound and name not in submodules]
+    known = bound | submodules | {"*"} | _global_names(provider)
+    return [f"{module}.{name}" for name in names if name not in known]
 
 
 def _deferred_sites(tree: ast.AST) -> list[tuple[ast.stmt, bool]]:
@@ -70,6 +77,15 @@ def _deferred_sites(tree: ast.AST) -> list[tuple[ast.stmt, bool]]:
             for found, guarded in _sites_in(node.body, False):
                 sites[id(found)] = (found, guarded)
     return list(sites.values())
+
+
+def _is_import_error_handler(handler: ast.ExceptHandler) -> bool:
+    names = {node.id for node in ast.walk(handler.type) if isinstance(node, ast.Name)} if handler.type else set()
+    return bool({"ImportError", "ModuleNotFoundError"} & names)
+
+
+def _asks_for_the_spec(test: ast.expr) -> bool:
+    return any(getattr(n, "attr", getattr(n, "id", "")) == "find_spec" for n in ast.walk(test))
 
 
 def _sites_in(stmts: list, guarded: bool) -> list[tuple[ast.stmt, bool]]:
@@ -84,9 +100,13 @@ def _sites_in(stmts: list, guarded: bool) -> list[tuple[ast.stmt, bool]]:
             found += _sites_in(node.orelse, guarded)
             continue
         inner = guarded or (isinstance(node, ast.Try) and xmod._optional_import_guard(node))
+        inner = inner or (isinstance(node, ast.If) and _asks_for_the_spec(node.test))
         found += _sites_in(getattr(node, "body", []), inner)
-        for other in [*getattr(node, "handlers", []), *getattr(node, "cases", [])]:
-            found += _sites_in(other.body, guarded)
+        # An ``except ImportError`` body is the fallback: its package may be absent, a first-party name may not.
+        for handler in getattr(node, "handlers", []):
+            found += _sites_in(handler.body, guarded or _is_import_error_handler(handler))
+        for case in getattr(node, "cases", []):
+            found += _sites_in(case.body, guarded)
         found += _sites_in(getattr(node, "orelse", []), guarded)
         found += _sites_in(getattr(node, "finalbody", []), guarded)
     return found
@@ -137,8 +157,10 @@ def test_every_deferred_import_names_something_that_exists() -> None:
     found, _ = _sweep()
     offenders = [f"{rel}:{line}  {target}" for rel, target, line in found if (rel, target) not in _KNOWN_BROKEN]
     assert not offenders, (
-        "these imports inside a function name something that does not exist; they fail every time the "
-        "function runs, and a handler around them hides it:\n  " + "\n  ".join(offenders)
+        "these imports inside a function name a first-party module or name that does not exist, or (under "
+        "api/ and services/) a package no requirements file declares. The first fails on every call and a "
+        "handler can hide it; the second fails wherever the package is not installed: declare it, or guard "
+        "the import with ImportError:\n  " + "\n  ".join(offenders)
     )
 
 
@@ -158,10 +180,31 @@ def test_every_listed_defect_is_still_there() -> None:
         ),
         ("from prompt_manager import get_prompt_manager", []),
         ("try:\n        import not_installed_extra\n    except ImportError:\n        pass", []),
+        ("try:\n        import os\n    except ImportError:\n        import not_installed_extra", []),
+        ("if find_spec('not_installed_extra'):\n        import not_installed_extra", []),
+        (
+            "try:\n        import os\n    except ImportError:\n        from llm_manager_gone import x\n"
+            "        from prompt_manager import prompt_manager",
+            ["prompt_manager.prompt_manager"],
+        ),
     ],
-    ids=["missing-top-level-module", "missing-name-behind-ImportError", "a-real-name", "optional-third-party"],
+    ids=[
+        "missing-top-level-module",
+        "missing-name-behind-ImportError",
+        "a-real-name",
+        "optional-third-party",
+        "inside-an-ImportError-handler",
+        "behind-find_spec",
+        "first-party-name-inside-an-ImportError-handler",
+    ],
 )
 def test_the_detector_on_the_two_shapes_it_was_written_for(source: str, expected: list[str]) -> None:
     tree = ast.parse(f"def handler():\n    {source}\n")
     found = [t for node, guarded in _deferred_sites(tree) for t in _offences(node, guarded, check_external=True)]
     assert found == expected
+
+
+def test_a_name_a_function_makes_global_counts(tmp_path: Path) -> None:
+    provider = tmp_path / "provider.py"
+    provider.write_text("def build():\n    global client\n    client = 1\n", encoding="utf-8")
+    assert _global_names(provider) == {"client"}

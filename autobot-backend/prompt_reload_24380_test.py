@@ -6,15 +6,18 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from jinja2 import Environment, FileSystemLoader
 
+import api.prompts as prompts_api
 import prompt_manager as prompt_module
 import prompt_reload
 from api.system import reload_prompts
 from autobot_shared.eventually import eventually
+from initialization import lifespan
 from tests.helpers._fake_pubsub_redis import FakeRedis
 
 
@@ -110,3 +113,107 @@ async def test_a_worker_reloads_when_another_one_asks(prompts, listener, redis):
     await redis.publish(prompt_reload.RELOAD_CHANNEL, json.dumps({"origin": "worker-b", "request_id": "r1"}))
 
     await eventually(lambda: prompts.get("greeting") == "new text", watch=listener)
+
+
+@pytest.mark.asyncio
+async def test_a_bad_request_does_not_end_the_subscription(prompts, listener, redis):
+    _edit(prompts, "new text")
+
+    await redis.publish(prompt_reload.RELOAD_CHANNEL, "not json")
+    await redis.publish(prompt_reload.RELOAD_CHANNEL, json.dumps({"origin": "worker-b", "request_id": "r2"}))
+
+    await eventually(lambda: prompts.get("greeting") == "new text", watch=listener)
+    assert redis.listeners(prompt_reload.RELOAD_CHANNEL) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_lost_connection_is_followed_by_a_new_subscription(redis, monkeypatch):
+    monkeypatch.setattr(prompt_reload, "PROMPT_RELOAD_ACK_TIMEOUT_SECONDS", 0.01)
+    connect = AsyncMock(side_effect=[ConnectionError("down"), redis])
+    monkeypatch.setattr(prompt_reload, "get_async_redis_client", connect)
+
+    task = asyncio.create_task(prompt_reload.serve_reload_requests())
+    try:
+        await eventually(lambda: redis.listeners(prompt_reload.RELOAD_CHANNEL) == 1, watch=task)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_stopping_the_listener_leaves_no_task_and_no_subscription(redis):
+    app = SimpleNamespace(state=SimpleNamespace())
+    prompt_reload.start_prompt_reload_listener(app)
+    await eventually(lambda: redis.listeners(prompt_reload.RELOAD_CHANNEL) == 1)
+
+    await prompt_reload.stop_prompt_reload_listener(app)
+
+    assert app.state.prompt_reload_task.cancelled()
+    assert redis.listeners(prompt_reload.RELOAD_CHANNEL) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_reload_drops_the_cached_prompt_listing(prompts, listener, monkeypatch):
+    monkeypatch.setattr(prompts_api, "_prompts_cache", {"prompts": ["stale"], "defaults": {}})
+
+    await reload_prompts(admin_check=True)
+
+    assert prompts_api._prompts_cache is None
+
+
+@pytest.fixture
+def empty_yaml(prompts):
+    (prompts.prompts_dir / "empty.yml").write_text("", encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_an_empty_yaml_file_does_not_refuse_the_reload(prompts, empty_yaml, listener):
+    _edit(prompts, "new text")
+
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer["status"] == "success" and prompts.get("greeting") == "new text"
+
+
+@pytest.fixture
+def broken_yaml(prompts):
+    (prompts.prompts_dir / "broken.yml").write_text("role: [unclosed", encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_broken_yaml_file_refuses_the_reload_and_is_named_in_the_log(prompts, broken_yaml, listener, caplog):
+    answer = await reload_prompts(admin_check=True)
+
+    assert answer.status_code == 500
+    assert "broken.yml" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_listener_is_started_in_phase_1(monkeypatch):
+    started = []
+    monkeypatch.setattr(lifespan, "instrument_redis", lambda: None)
+    monkeypatch.setattr(lifespan, "instrument_aiohttp", lambda: None)
+    monkeypatch.setattr(lifespan, "start_prompt_reload_listener", started.append)
+    for name in (
+        "_check_env_drift",
+        "_init_config",
+        "_init_secrets_store",
+        "_init_security_layer",
+        "_init_database",
+        "_hydrate_llm_provider_keys",
+        "_init_chat_history_manager",
+        "_init_conversation_file_manager",
+        "_init_chat_workflow_manager",
+        "_init_cache_coordinator",
+        "_init_skills",
+        "_init_builtin_extensions",
+        "_init_transcriber_db",
+        "register_speech_providers",
+        "update_app_state_multi",
+    ):
+        monkeypatch.setattr(lifespan, name, AsyncMock())
+    app = SimpleNamespace(state=SimpleNamespace())
+
+    await lifespan.initialize_critical_services(app)
+
+    assert started == [app]
