@@ -4,6 +4,7 @@
     :model-value="isOpen"
     :title="$t('knowledge.share.title', { name: factTitle })"
     size="md"
+    :locked="saving"
     @close="closeDialog"
   >
     <template #title>
@@ -57,6 +58,7 @@
             :key="`${result.type}-${result.id}`"
             type="button"
             class="search-result-item w-full border-0 bg-transparent text-start"
+            :disabled="saving"
             @click="addEntity(result)"
           >
             <Icon :name="result.type === 'user' ? 'user' : 'users'" />
@@ -86,6 +88,7 @@
                 <button
                   type="button"
                   class="remove-button"
+                  :disabled="saving"
                   @click="removeEntity(access)"
                   :aria-label="$t('knowledge.share.removeAccessFor', { name: access.name })"
                 >
@@ -100,7 +103,7 @@
         <BaseAlert v-if="saveFailed" variant="error" :message="$t('knowledge.share.saveFailed')" />
 
     <template #actions>
-        <BaseButton variant="secondary" @click="closeDialog">
+        <BaseButton variant="secondary" :disabled="saving" @click="closeDialog">
           {{ $t('knowledge.share.cancel') }}
         </BaseButton>
         <BaseButton
@@ -362,7 +365,7 @@ const saveChanges = () => {
 }
 
 const closeDialog = async () => {
-  if (unsettled.value || props.saving) {
+  if (unsettled.value) {
     if (!(await confirm({ title: t('common.confirm'), message: t('knowledge.share.unsavedConfirm') }))) {
       return
     }

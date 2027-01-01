@@ -50,7 +50,19 @@ export function useKnowledgeShare(factId: () => string | null) {
   const saveFailed = ref(false)
   const mayShare = computed(() => !!access.value && (access.value.can_share || userStore.isAdmin))
 
-  async function load(): Promise<void> {
+  /** The latest read while it runs, so that `open` can wait for it. */
+  let reading: Promise<void> | null = null
+
+  function load(): Promise<void> {
+    const run = read()
+    reading = run
+    void run.finally(() => {
+      if (reading === run) reading = null
+    })
+    return run
+  }
+
+  async function read(): Promise<void> {
     const id = factId()
     const mine = request.begin()
     accessUnread.value = false
@@ -68,12 +80,18 @@ export function useKnowledgeShare(factId: () => string | null) {
     }
   }
 
-  /** After a failed save or read the lists may be old, so they are read again before the dialog shows. */
+  /**
+   * After a failed save or read the lists may be old, so they are read again before the dialog shows.
+   * A read already running is waited for, however often Share is pressed: nothing is edited on old lists.
+   */
   async function open(): Promise<void> {
     const id = factId()
     if (saveFailed.value || accessUnread.value) {
       saveFailed.value = false
-      await load()
+      void load()
+    }
+    if (reading) {
+      while (reading) await reading
       if (accessUnread.value || factId() !== id) return
     }
     isOpen.value = true

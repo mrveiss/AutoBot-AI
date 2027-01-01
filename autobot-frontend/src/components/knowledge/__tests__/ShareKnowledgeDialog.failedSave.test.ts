@@ -156,4 +156,43 @@ describe('ShareKnowledgeDialog after a failed save (#22023)', () => {
     expect(listed(screen)).toEqual(['First Person', 'Second Person'])
     expect(save(screen).attributes('disabled')).toBeDefined()
   })
+
+  it('waits for the same read when Share is pressed again before it answers', async () => {
+    const screen = await opened()
+    await add(screen, 'Second Person')
+    http.post.mockImplementationOnce(down)
+    await saveAndFail(screen)
+    confirm.mockResolvedValue(true)
+    await button(screen, en.knowledge.share.cancel).trigger('click')
+    await flushPromises()
+
+    let answer: (info: ReturnType<typeof holds>) => void = () => {}
+    http.get.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    void share.open()
+    void share.open()
+    await flushPromises()
+    expect(share.isOpen.value).toBe(false)
+
+    answer(holds('u1', 'u2'))
+    await flushPromises()
+    expect(share.isOpen.value).toBe(true)
+    expect(listed(screen)).toEqual(['First Person', 'Second Person'])
+  })
+
+  it('can neither be closed nor edited by the user while a save runs', async () => {
+    const screen = await opened()
+    await add(screen, 'Second Person')
+    confirm.mockResolvedValue(true)
+    http.post.mockReturnValue(new Promise(() => {}))
+    await save(screen).trigger('click')
+
+    expect(button(screen, en.knowledge.share.cancel).attributes('disabled')).toBeDefined()
+    expect(screen.find('.aui-dialog-close').exists()).toBe(false)
+    expect(screen.get('.remove-button').attributes('disabled')).toBeDefined()
+    await screen.get('.aui-dialog-overlay').trigger('keydown.esc')
+    await screen.get('.aui-dialog-overlay').trigger('click')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(share.isOpen.value).toBe(true)
+  })
 })
