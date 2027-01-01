@@ -682,10 +682,8 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> Dict[str, Any]:
         """Prepare LLM request parameters including endpoint, model, and prompt.
 
-        Issue #1325: Accepts language for system prompt resolution.
-        Issue MVA-1992: lightweight_mode bypasses RAG/memory for trivial queries.
-        Issue #11585: session.metadata["model_override"] (per-request/per-conversation
-        choice) takes priority over the global config default.
+        #1325: language picks the system prompt. MVA-1992: lightweight_mode skips RAG/memory for trivial queries.
+        #11585: session.metadata["model_override"] (per request or conversation) wins over the global default.
         #13687/#13704: L4's goal ancestry comes from the server-side session binding, never from this context.
         """
         selected_model = await self._select_turn_model(session)
