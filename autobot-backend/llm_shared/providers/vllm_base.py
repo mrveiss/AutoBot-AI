@@ -12,11 +12,11 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest, LLMResponse, vllm_top_p
 from llm_shared.structured_output import StructuredOutputMode, guided_json_schema
 from llm_shared.types import ProviderType
@@ -50,23 +50,22 @@ class VLLMBaseProvider(BaseProvider):
 
         self._vllm_provider: VLLMProvider | None = None
         self._initialized = False
-        self._init_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[None, None] = SingleFlight()
 
     async def _ensure_initialized(self) -> None:
-        """Lazily initialize the underlying VLLMProvider."""
-        if self._initialized:
-            return
-        async with self._init_lock:
-            if self._initialized:
-                return
-            try:
-                self._vllm_provider = VLLMProvider(self.settings)
-                await self._vllm_provider.initialize()
-                self._initialized = True
-                logger.info("vLLM provider initialized for model: %s", self.settings.get("model"))
-            except Exception as exc:
-                logger.error("Failed to initialize vLLM provider: %s", exc)
-                raise
+        if not self._initialized:
+            await self._init_flight.run(None, self._set_up_provider)
+
+    async def _set_up_provider(self) -> None:
+        try:
+            provider = VLLMProvider(self.settings)
+            await provider.initialize()
+            self._vllm_provider = provider  # kept only once it is set up
+            self._initialized = True
+            logger.info("vLLM provider initialized for model: %s", self.settings.get("model"))
+        except Exception as exc:
+            logger.error("Failed to initialize vLLM provider: %s", exc)
+            raise
 
     def _refuse_a_run_built_provider(self) -> None:
         """The engine runs inside the server, so what it loads is the operator's choice, not a run's (#23885)."""

@@ -147,12 +147,10 @@
       <div class="config-actions">
         <BaseButton
           size="sm"
+          :loading="saving"
           :disabled="saving || hasValidationErrors"
           @click="handleSave"
         >
-          <svg v-if="saving" class="spinner" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" stroke-dasharray="30 70" />
-          </svg>
           {{ saving ? $t('workflow.notifications.saving') : $t('workflow.notifications.save') }}
         </BaseButton>
         <span v-if="saveSuccess" class="save-success">
@@ -164,7 +162,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton } from '@autobot/ui'
+import { BaseButton, ownValue } from '@autobot/ui'
 /**
  * WorkflowNotificationConfig -- the one per-workflow notification form (#3139).
  *
@@ -247,7 +245,7 @@ function channelLabel(ch: NotificationChannel): string {
     in_app: t('workflow.notifications.channelInApp'),
     telegram: t('workflow.notifications.channelTelegram'),
   };
-  return map[ch] ?? ch;
+  return ownValue(map, ch, ch);
 }
 
 function eventLabel(ev: NotificationEvent): string {
@@ -258,7 +256,7 @@ function eventLabel(ev: NotificationEvent): string {
     approval_needed: t('workflow.notifications.eventApprovalNeeded'),
     service_failed: t('workflow.notifications.eventServiceFailed'),
   };
-  return map[ev] ?? ev;
+  return ownValue(map, ev, ev);
 }
 
 async function handleWorkflowChange(workflowId: string): Promise<void> {
@@ -476,11 +474,6 @@ watch(saveSuccess, (val) => {
   width: 1.25rem;
   height: 1.25rem;
   animation: spin 0.8s linear infinite;
-}
-
-.config-actions .spinner {
-  width: 1rem;
-  height: 1rem;
 }
 
 @keyframes spin {
