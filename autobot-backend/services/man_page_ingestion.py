@@ -352,10 +352,14 @@ async def store_page_text(kb, content: str, metadata: dict) -> Optional[bool]:
 def may_replace_page_text(fact: dict, text: Optional[str]) -> bool:
     """The one rule for a held man-page fact (#24106): writing *text* over it loses no person's edit.
 
-    True when it already says *text*, or says what ingestion last wrote. A *text* of None drops the fact.
+    True when it already says *text*, or says what ingestion last wrote. A fact stored before the digest may also
+    take a new text when no update ever stamped it (an edit does; so do some automatic writers, and those facts
+    are kept). A *text* of None drops the fact, which that last case never allows.
     """
     held = fact.get("metadata") or {}
-    return fact["content"] == text or held.get(TEXT_DIGEST) == content_digest(fact["content"])
+    if fact["content"] == text or held.get(TEXT_DIGEST) == content_digest(fact["content"]):
+        return True
+    return text is not None and TEXT_DIGEST not in held and "updated_at" not in held
 
 
 async def _record_digest(kb, fact_id: str, text: str) -> bool:

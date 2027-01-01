@@ -21,8 +21,8 @@ class _Kb:
     def __init__(self, facts):
         self.facts = facts
 
-    async def update_fact(self, fact_id, metadata=None):
-        self.facts[fact_id]["metadata"].update(metadata)
+    async def update_fact(self, fact_id, metadata=None, *, touch=True):
+        self.facts[fact_id]["metadata"].update(metadata, **({"updated_at": "now"} if touch else {}))
         return {"status": "success"}
 
 
@@ -72,6 +72,7 @@ def test_removing_a_command_marks_its_fact_and_reinstalling_clears_the_mark_with
     counts = _reconcile(facts, {"xdotool": "absent"})
     assert facts["f1"]["metadata"][STALE_FIELD] == "absent" and not facts["f2"]["metadata"].get(STALE_FIELD)
     assert counts["updated"] == 2 and counts["failed"] == 0  # f1 marked, f2 only gained its link
+    assert not any("updated_at" in fact["metadata"] for fact in facts.values())  # no person's edit (#24106)
     assert facts["f1"]["metadata"][mod.KEY_FIELD] == command_key(NODE, "xdotool")
     _reconcile(facts, {})  # the command is installed again
     assert not facts["f1"]["metadata"][STALE_FIELD] and set(facts) == {"f1", "f2"}

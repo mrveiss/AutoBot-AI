@@ -180,15 +180,17 @@ class FastDocumentScanner:
         changes: Dict[str, List],
         limit: int | None,
     ) -> None:
-        """Check every file of every command, each section's page by itself (#24106). Ref: #665, #1088."""
+        """Check each command's page of each section (#24106); of two folders' copies, the first. #665, #1088."""
         checked_count = 0
 
         for command in commands_to_check:
             if checked_count >= (limit or float("inf")):
                 break
 
-            paths = current_files.get(command, [])
-            seen = [self._check_file(command, path, len(paths) > 1, changes) for path in paths]
+            pages: Dict[str, str] = {}
+            for path in current_files.get(command, []):
+                pages.setdefault(self._extract_section_from_path(path), path)  # one document per section
+            seen = [self._check_file(command, path, len(pages) > 1, changes) for path in pages.values()]
             checked_count += any(seen)
 
     def _check_file(self, command: str, file_path: str, shared: bool, changes: Dict[str, List]) -> bool:

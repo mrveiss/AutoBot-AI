@@ -485,10 +485,11 @@ async def get_health_dashboard(
 
 
 def _create_vectorization_result() -> dict:
-    """Create initial vectorization result structure (Issue #281: extracted)."""
+    """The empty result of a vectorization run (#281)."""
     return {
         "attempted": 0,
         "successful": 0,
+        "kept": 0,  # a person's text stayed: nothing was written
         "failed": 0,
         "skipped": 0,
         "details": [],
@@ -496,16 +497,7 @@ def _create_vectorization_result() -> dict:
 
 
 def _add_vectorization_detail(results: dict, doc_id: str, command: str, status: str, **kwargs) -> None:
-    """
-    Add a detail entry to vectorization results. Issue #620.
-
-    Args:
-        results: Results dict to update
-        doc_id: Document ID
-        command: Command name
-        status: Status string (skipped, failed, success, error)
-        **kwargs: Additional fields (reason, fact_id)
-    """
+    """Add one detail entry (#620): *status* is skipped, failed, success, kept or error."""
     detail = {"doc_id": doc_id, "command": command, "status": status}
     detail.update(kwargs)
     results["details"].append(detail)
@@ -561,8 +553,10 @@ async def _vectorize_single_document(kb, scanner, doc_change: dict, machine_id: 
 
         if kb_result.get("status") in ("success", "duplicate", "kept"):  # held: this text, or a person's
             await asyncio.to_thread(scanner.record_stored, [doc_change])  # only now seen (#24106)
-            results["successful"] += 1
-            _add_vectorization_detail(results, doc_id, command, "success", fact_id=kb_result.get("fact_id"))
+            kept = kb_result["status"] == "kept"
+            results["kept" if kept else "successful"] += 1
+            detail = "kept" if kept else "success"
+            _add_vectorization_detail(results, doc_id, command, detail, fact_id=kb_result.get("fact_id"))
         else:
             results["failed"] += 1
             _add_vectorization_detail(

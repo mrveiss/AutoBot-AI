@@ -47,6 +47,8 @@ class _Kb:
 
     async def update_fact(self, fact_id, content=None, metadata=None, *, touch=True):
         self.metadata[fact_id].update(metadata or {})
+        if touch:  # as the real one
+            self.metadata[fact_id]["updated_at"] = "2027-01-01T00:00:00+00:00"
         if content is not None:  # text and metadata are written before the vectors, as the real one
             self.texts[fact_id] = sanitize_fact_content(content, {})[0]
             self.writes.append(fact_id)
@@ -202,7 +204,7 @@ def test_a_persons_edit_is_kept_when_the_page_changes(monkeypatch, pages, record
     (key,) = [key for key in kb.texts if key.endswith(":3")]
     if not recorded:
         del kb.metadata[key][ingest.TEXT_DIGEST]
-    kb.texts[key] = "my own note"
+    asyncio.run(kb.update_fact(key, content="my own note"))  # a person's edit
     pages[1].write_text("NAME printf, second edition", encoding="utf-8")
     said = MagicMock()
     monkeypatch.setattr(ingest.logger, "info", said)
@@ -213,6 +215,20 @@ def test_a_persons_edit_is_kept_when_the_page_changes(monkeypatch, pages, record
     assert (result["items_stored"], result["items_failed"]) == (0, 0)
     assert any("keeps its text" in call.args[0] for call in said.call_args_list)
     assert _offered(scanner.scan_for_changes(machine_id="host")) == []
+
+
+def test_a_page_stored_before_digests_and_never_updated_takes_the_new_text(monkeypatch, pages):
+    scanner, kb = _scanner(monkeypatch, pages), _Kb()
+    scan = _changes_route(monkeypatch, scanner, kb, pages)
+    scan()
+    for metadata in kb.metadata.values():
+        del metadata[ingest.TEXT_DIGEST]
+    pages[1].write_text("NAME printf, second edition", encoding="utf-8")
+
+    result = scan()
+
+    assert "second edition" in kb.text_of("3")
+    assert result["items_stored"] == 1
 
 
 def test_an_unchanged_page_stored_before_digests_takes_a_later_change(monkeypatch, pages):
@@ -447,8 +463,58 @@ async def test_the_host_scan_keeps_a_persons_edit(monkeypatch, new, recorded):
     await _store_document(kb, "one|two")
     edited = kb.facts[ingest.chunk_fact_id("man-printf.1", 1)]
     edited["content"] = "my own note"
+    edited["metadata"]["updated_at"] = "2027-01-01T00:00:00+00:00"  # as update_fact stamps an edit
     if not recorded:
         del edited["metadata"][ingest.TEXT_DIGEST]
 
     assert (await _store_document(kb, new))["status"] == "kept"
     assert [fact["content"] for fact in kb.facts.values()] == ["one", "my own note"]
+
+
+@pytest.mark.parametrize("new,status", [("one|second edition", "success"), ("one", "kept")], ids=["rewrite", "drop"])
+@pytest.mark.asyncio
+async def test_an_untouched_document_stored_before_digests_is_rewritten_but_not_dropped(monkeypatch, new, status):
+    monkeypatch.setattr(ingest, "chunk_texts", lambda content: content.split("|"))
+    kb = _DocKb()
+    await _store_document(kb, "one|two")
+    for fact in kb.facts.values():
+        del fact["metadata"][ingest.TEXT_DIGEST]
+
+    assert (await _store_document(kb, new))["status"] == status
+
+
+@pytest.mark.asyncio
+async def test_the_host_scan_counts_a_kept_document_as_kept(monkeypatch, pages):
+    from api import knowledge_maintenance
+
+    scanner, kb = _scanner(monkeypatch, pages[:1]), _DocKb()
+    monkeypatch.setattr(scanner, "read_man_page_content", lambda _path, _command: "NAME printf, the first text")
+    await knowledge_maintenance._process_vectorization(kb, scanner, scanner.scan_for_changes("host"), "host")
+    (fact,) = kb.facts.values()
+    fact.update(content="my own note", metadata={**fact["metadata"], "updated_at": "2027-01-01T00:00:00+00:00"})
+    await asyncio.to_thread(pages[0].write_text, "NAME printf, second edition", encoding="utf-8")
+    monkeypatch.setattr(scanner, "read_man_page_content", lambda _path, _command: "NAME printf, second edition")
+
+    done = await knowledge_maintenance._process_vectorization(kb, scanner, scanner.scan_for_changes("host"), "host")
+
+    assert (done["kept"], done["successful"], done["failed"]) == (1, 0, 0)
+    assert [detail["status"] for detail in done["details"]] == ["kept"]
+    assert [fact["content"] for fact in kb.facts.values()] == ["my own note"]
+
+
+def test_of_one_page_in_two_folders_only_the_first_is_offered(monkeypatch, tmp_path):
+    copies = []
+    for folder in ("share", "local"):
+        directory = tmp_path / folder / "man1"
+        directory.mkdir(parents=True)
+        copies.append(directory / "printf.1")
+        copies[-1].write_text(f"NAME printf from {folder}", encoding="utf-8")
+    scanner = _scanner(monkeypatch, copies)
+
+    first = scanner.scan_for_changes(machine_id="host")
+    scanner.record_stored(first["changes"]["added"])
+
+    assert _offered(first) == [str(copies[0])]
+    assert [entry["document_id"] for entry in first["changes"]["added"]] == ["man-printf"]
+    copies[1].write_text("NAME printf, changed", encoding="utf-8")
+    assert _offered(scanner.scan_for_changes(machine_id="host")) == []
