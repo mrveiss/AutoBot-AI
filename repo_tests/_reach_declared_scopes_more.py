@@ -12,6 +12,20 @@ from __future__ import annotations
 
 MORE_DECLARED_SCOPES = {
     "config-writers-gate-23908": ("autobot-backend",),
+    "one-dangerous-command-set-sweep": (
+        "autobot-backend/",
+        "autobot-browser-worker/",
+        "autobot-infrastructure/",
+        "autobot-npu-worker/",
+        "autobot-slm-backend/",
+        "autobot-tts-worker/",
+        "autobot_shared/",
+        "libs/",
+        "pipeline-scripts/",
+        "plugins/",
+        "scripts/",
+        "tools/",
+    ),
     "inline-lazy-singleton": (
         ".claude",
         "autobot-backend",
