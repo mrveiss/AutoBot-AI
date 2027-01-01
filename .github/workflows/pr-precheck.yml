@@ -28,7 +28,8 @@
 # tests holds read scopes only (`needs: control`). No secret is used and nothing is written.
 #
 # Every run that gets past `control` uploads `pr-precheck-result` with a verdict that is not `pass` on any failure
-# (an unreadable GitHub, a timed-out lookup, a failed setup). A consumer (dev-skills stack-land, dev-skills #178) must
+# (an unreadable GitHub, a timed-out lookup, a failed setup, a red, cancelled or timed-out job). The last job, `result`,
+# writes it from the tests' own result and the result of every job before it. A consumer (dev-skills stack-land, dev-skills #178) must
 # treat a MISSING artifact as not-pass: only a run cancelled or killed outside the steps' own bounds leaves none.
 #
 # `base_sha` is deliberately not an input (it would make this a "pins" workflow that needs a satellite filter key,
@@ -304,13 +305,15 @@ jobs:
           cat "$RESULT_DIR/pr-precheck-result.json"
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the result
+      # The tests' part only. `pr-precheck-result`, the verdict a consumer reads, is the `result` job's.
+      - name: Upload the tests' result
         timeout-minutes: 1
         # Set only after the verdict script itself ran: a result file the merged tree carries can never stand in for it.
         if: ${{ always() && steps.verdict.outputs.status != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: pr-precheck-result
+          name: pr-precheck-tests
+          overwrite: true   # a re-run replaces its earlier attempt's
           path: ${{ env.RESULT_DIR }}/pr-precheck-result.json
           if-no-files-found: error
 
@@ -323,7 +326,7 @@ jobs:
 
   # The fast guards of ci.yml's short-check (#18499), on this one pull request. On 157 red landing stacks measured from
   # 2026-12-20 to 2026-12-29, 64 were red in short-check: a red each pull request can see for itself in minutes.
-  # A job of its own, beside the tests, so neither waits for the other. The run is green only when both are.
+  # A job of its own, beside the tests, so neither waits for the other. The verdict is `pass` only when both are green.
   fast-guards:
     name: Fast guards
     needs: control
@@ -391,3 +394,56 @@ jobs:
           HEAD_SHA: HEAD   # the merge commit: GITHUB_SHA is the branch head this run was dispatched on
           BASE_SHA: ${{ env.AUTOBOT_RATCHET_BASE_SHA }}
         run: ./pipeline-scripts/check_baseline_no_growth.sh
+
+  # The one verdict of the run (#18499): the tests' result and the result of EVERY job above. A job added to this file
+  # belongs in `needs` and in the `--job` list (repo_tests/pr_precheck_workflow_23083_test.py pins both). No artifact
+  # named `pr-precheck-result` exists before this job, so a run that never reaches it leaves none: not a pass.
+  result:
+    name: PR precheck verdict
+    needs: [control, pr-precheck, fast-guards]
+    # `always()`: a red, cancelled or timed-out job must be written down, not skip the verdict.
+    if: ${{ always() && needs.control.result == 'success' }}
+    # Hosted only, on purpose (#23083): never the landing stack's runner pool; the stack owns it.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python from .python-version
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version-file: '.python-version'
+
+      # Outside the workspace, so no file in the checked-out tree can stand in. Absent is judged by the next step.
+      - name: Fetch the tests' result
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: pr-precheck-tests
+          path: ${{ runner.temp }}/pr-precheck-tests
+
+      - name: Combine the verdict
+        env:
+          PR_NUMBER: ${{ needs.control.outputs.number }}
+          HEAD_SHA: ${{ needs.control.outputs.head-sha }}
+          CONTROL: ${{ needs.control.result }}
+          TESTS: ${{ needs.pr-precheck.result }}
+          GUARDS: ${{ needs.fast-guards.result }}
+        run: |
+          python3 pipeline-scripts/precheck_result.py --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" \
+            --tests-result "$RUNNER_TEMP/pr-precheck-tests/pr-precheck-result.json" \
+            --job "control=$CONTROL" --job "pr-precheck=$TESTS" --job "fast-guards=$GUARDS" \
+            --out "$RUNNER_TEMP/pr-precheck-result.json"
+
+      - name: Upload the result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pr-precheck-result
+          overwrite: true   # a re-run replaces its earlier attempt's
+          path: ${{ runner.temp }}/pr-precheck-result.json
+          if-no-files-found: error

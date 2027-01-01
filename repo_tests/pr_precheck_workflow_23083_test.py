@@ -12,8 +12,9 @@ competing with) a landing stack. Each of these properties is what makes that tru
 * the tests are selected by ``pipeline-scripts/targeted_tests.py`` and by nothing else in the workflow;
 * pytest and vitest only ever receive the selected files, never a directory, a root or the suite;
 * the ``fast-guards`` job runs what ci.yml's short-check runs, by the same script and list (#18499);
+* the published verdict is ``pass`` only when every job that judges the pull request succeeded (#18499);
 * the one write scope (``actions``, for ``pr-context``'s cancel of a stale dispatch) lives in the ``control`` job, which
-  runs no pull-request code; the two jobs that do run it hold read scopes only; no secret is read.
+  runs no pull-request code; the other jobs hold read scopes only; no secret is read.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ _HOSTED = {"ubuntu-latest", "ubuntu-24.04"}
 #: The one scope allowed to be anything but `read`, and only in the control job: `pr-context` cancels a stale dispatch
 #: through the Actions API.
 _ALLOWED_WRITE = {"actions"}
-_CONTROL, _TESTS, _GUARDS = "control", "pr-precheck", "fast-guards"
+_CONTROL, _TESTS, _GUARDS, _RESULT = "control", "pr-precheck", "fast-guards", "result"
 #: What both jobs that run the pull request's code call to get the merge commit.
 _MERGE_CALL = "scripts/ci/checkout_pr_merge.sh"
 _MERGE_SCRIPT = (WORKFLOWS.parent.parent / _MERGE_CALL).read_text(encoding="utf-8")
@@ -77,7 +78,7 @@ def _is_hosted(job: Mapping[str, Any]) -> bool:
 
 
 def test_there_is_at_least_one_job_and_every_job_is_hosted() -> None:
-    assert len(_jobs()) == 3, "no jobs parsed (or an unexpected job): the guard would pass vacuously"
+    assert len(_jobs()) == 4, "no jobs parsed (or an unexpected job): the guard would pass vacuously"
     for name, job in _jobs().items():
         assert _is_hosted(job), f"{name}: runs-on {job.get('runs-on')!r} is not a literal hosted runner"
 
@@ -165,7 +166,7 @@ def test_the_merge_lookup_is_bounded_by_a_budget_and_its_own_step_timeout() -> N
 
 
 def test_every_run_past_control_writes_and_uploads_a_verdict_even_when_the_lookup_never_finished() -> None:
-    verdict, upload = _step("Write the verdict"), _step("Upload the result")
+    verdict, upload = _step("Write the verdict"), _step("Upload the tests' result")
     assert verdict["if"].strip() == "${{ always() }}", "the verdict must not depend on the lookup step's conclusion"
     assert "|| 'infra'" in verdict["env"]["MERGE_STATE"], "no state output is infra, never ok"
     assert "always()" in upload["if"] and "steps.verdict.outputs.status != ''" in upload["if"]
@@ -301,7 +302,7 @@ def test_the_write_scope_lives_in_the_control_job_and_the_job_running_pr_code_ho
     assert _write_scopes(_DOC["permissions"]) == set() and _DOC["permissions"].get("contents") == "read"
     control, tests = _jobs()[_CONTROL]["permissions"], _jobs()[_TESTS]["permissions"]
     assert control.get("contents") == "read" and _write_scopes(control) == _ALLOWED_WRITE
-    for block in (tests, _jobs()[_GUARDS]["permissions"]):
+    for block in (tests, _jobs()[_GUARDS]["permissions"], _jobs()[_RESULT]["permissions"]):
         assert (
             block.get("contents") == "read" and _write_scopes(block) == set()
         ), "the PR's code must see a read-only token"
@@ -323,7 +324,7 @@ def test_no_secret_is_read_but_the_automatic_token_and_the_token_is_not_persiste
     used = set(re.findall(r"secrets\.(\w+)", "\n".join(strings(_DOC))))
     assert used <= {"GITHUB_TOKEN"}, f"pr-precheck.yml reads a secret: {sorted(used)}"
     checkouts = [s for j in _jobs().values() for s in j["steps"] if s.get("uses", "").startswith("actions/checkout")]
-    assert len(checkouts) == 3 and all(c["with"]["persist-credentials"] is False for c in checkouts)
+    assert len(checkouts) == 4 and all(c["with"]["persist-credentials"] is False for c in checkouts)
 
 
 def test_the_job_has_the_hosted_redis_service_ci_gives_its_pytest_shards() -> None:
@@ -355,9 +356,15 @@ def test_a_failed_fetch_is_infra_unless_the_ref_was_stale_and_only_mergeable_fal
 
 
 def test_the_result_artifact_is_named_for_stack_land_and_uploaded_even_when_red() -> None:
-    steps = [s for j in _jobs().values() for s in j["steps"]]
-    upload = next(s for s in steps if s.get("uses", "").startswith("actions/upload-artifact"))
-    assert upload["with"]["name"] == "pr-precheck-result"
+    uploads = {
+        s["with"]["name"]: (job_id, s)
+        for job_id, job in _jobs().items()
+        for s in job["steps"]
+        if s.get("uses", "").startswith("actions/upload-artifact")
+    }
+    assert set(uploads) == {"pr-precheck-tests", "pr-precheck-result"}
+    job_id, upload = uploads["pr-precheck-result"]
+    assert job_id == _RESULT, "only the job that saw every other job may publish the verdict"
     assert "always()" in upload["if"]
 
 
@@ -418,3 +425,47 @@ def test_the_selection_step_outcome_reaches_the_verdict() -> None:
     verdict = _step("Write the verdict")
     assert "steps.select.outcome" in str(verdict["env"]) and verdict["run"].count("--setup-outcome") == 3
     assert "select=$SETUP_SELECT" in verdict["run"]
+
+
+def test_the_verdict_job_waits_for_every_other_job_and_passes_each_result_on() -> None:
+    """#18499: a job left out of the verdict (`fast-guards` was) lets a red run publish `pass`."""
+    job, judged = _jobs()[_RESULT], set(_jobs()) - {_RESULT}
+    assert set(job["needs"]) == judged and {_TESTS, _GUARDS} <= judged
+    assert job["if"] == "${{ always() && needs.control.result == 'success' }}"
+    step = _step("Combine the verdict")
+    for name in judged:
+        (variable,) = [k for k, v in step["env"].items() if v == f"${{{{ needs.{name}.result }}}}"]
+        assert f'--job "{name}=${variable}"' in step["run"], f"{name}: its result does not reach the verdict"
+
+
+def _precheck_result(monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.syspath_prepend(str(WORKFLOWS.parent.parent / "pipeline-scripts"))
+    import precheck_result  # noqa: PLC0415  # importable only once the script directory is on the path
+
+    return precheck_result
+
+
+def _tests_document(verdict: str) -> Dict[str, Any]:
+    return {"pr": "7", "head_sha": "abc", "selected": {}, "failed": [], "verdict": verdict, "notes": [], "steps": {}}
+
+
+@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", ""])
+@pytest.mark.parametrize("job", [_CONTROL, _TESTS, _GUARDS])
+def test_a_job_that_did_not_succeed_is_never_a_pass(job: str, result: str, monkeypatch) -> None:
+    combine = _precheck_result(monkeypatch).combine
+    jobs = {_CONTROL: "success", _TESTS: "success", _GUARDS: "success", job: result}
+    for verdict in ("pass", "nothing-to-check", "too-broad", "fail"):
+        document = combine(_tests_document(verdict), jobs, "7", "abc")
+        assert document["verdict"] == "fail" and document["failed"] == [f"job {job}: {result or 'no result'}"]
+    assert combine(_tests_document("conflict"), jobs, "7", "abc")["verdict"] == "conflict"
+
+
+def test_with_every_job_green_the_tests_verdict_stands_and_without_it_there_is_no_pass(monkeypatch) -> None:
+    combine = _precheck_result(monkeypatch).combine
+    jobs = {_CONTROL: "success", _TESTS: "success", _GUARDS: "success"}
+    for verdict in ("pass", "nothing-to-check", "too-broad"):
+        assert combine(_tests_document(verdict), jobs, "7", "abc")["verdict"] == verdict
+    for missing in (None, {}, _tests_document("green")):
+        assert combine(missing, jobs, "7", "abc")["verdict"] == "fail"
+    assert combine(_tests_document("pass"), jobs, "7", "other")["verdict"] == "fail", "another head's result"
+    assert combine(_tests_document("pass"), {}, "7", "abc")["verdict"] == "fail"
