@@ -15,7 +15,7 @@ from autobot_shared.isolated_git import make_repo
 
 def _mod():
     """Imported inside the tests, never at collection: a module-level import would bind the root conftest's
-    stub of `code_intelligence.redis_optimizer` into `api.code_intelligence` before the real one loads."""
+    stub of `code_intelligence.anti_pattern_detector` into `api.code_intelligence` before the real one loads."""
     import api.code_intelligence as mod
 
     return mod

@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from autobot_shared.logging_once import log_once
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.ssot_config import config
 from services.llm_service import get_llm_service
 
@@ -69,17 +70,22 @@ def _warn_degrade_once(reason: str) -> None:
 def _read_code_window(clone_path: str, file_path: str, line_number: int | None) -> str:
     """Read ±_WINDOW_LINES lines around line_number from clone_path/file_path.
 
-    Returns an empty string when the file is missing or line_number is None.
+    *file_path* is relative to *clone_path* or absolute. Returns an empty string when the file is missing or
+    line_number is None, and likewise for a path outside *clone_path* or one with ``..`` (#12358).
     """
-    if not file_path or line_number is None:
+    if not clone_path or not file_path or line_number is None:
+        return ""
+    if ".." in Path(file_path).parts:
         return ""
     full = Path(clone_path) / file_path
     # Bounded read (only up to the window's last line) + errors="replace" so a
     # huge/minified or non-UTF-8 file degrades to verify-by-context, never crashes.
     try:
+        if not stays_in_root(full, clone_path):
+            return ""
         with full.open(encoding="utf-8", errors="replace") as fh:
             lines = [ln.rstrip("\n") for ln in itertools.islice(fh, line_number + _WINDOW_LINES)]
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a NUL byte names no file
         return ""
     lo = max(0, line_number - 1 - _WINDOW_LINES)
     hi = min(len(lines), line_number + _WINDOW_LINES)

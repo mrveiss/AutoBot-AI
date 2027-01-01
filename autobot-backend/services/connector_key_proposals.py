@@ -183,8 +183,10 @@ async def _remove_one(kb: Any, fact_id: str, approval: "Approval", decider: uuid
     details = {"approval_id": str(approval.id), "proposed_by": REQUESTED_BY, "reason": "holds a private key"}
     if not await record_fact_removal(fact_id, str(decider), details):
         return "audit entry not written, kept"
-    result = await kb.delete_fact(fact_id)
-    if isinstance(result, dict) and result.get("status") == "error":
+    result = await kb.delete_fact_if_unchanged(fact_id, fact)  # not one that replaced it since the check (#24293)
+    if result.get("status") == "changed":
+        return "changed after the check, kept"
+    if result.get("status") == "error":
         logger.error("Entry %s holds a private key and could not be removed: %s", fact_id, result.get("message"))
         return "could not be removed"
     return None
