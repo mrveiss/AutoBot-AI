@@ -128,6 +128,8 @@ jobs:
     # before the job's, which would kill the verdict step too), and their sum, 33 minutes, plus 1 minute of margin must
     # fit in here (repo_tests/pr_precheck_workflow_23083_test.py pins it). A normal run takes about ten.
     timeout-minutes: 35
+    outputs:
+      main-sha: ${{ steps.merge.outputs.main-sha }}
     # The same Redis service container ci.yml's python-shard gives its pytest session (image mirror, health check),
     # on the hosted port mapping; without it every Redis-dependent selected test is a false red.
     services:
@@ -337,6 +339,8 @@ jobs:
       contents: read
       pull-requests: read
     timeout-minutes: 15
+    outputs:
+      main-sha: ${{ steps.merge.outputs.main-sha }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
         with:
@@ -433,10 +437,13 @@ jobs:
           CONTROL: ${{ needs.control.result }}
           TESTS: ${{ needs.pr-precheck.result }}
           GUARDS: ${{ needs.fast-guards.result }}
+          TESTS_MAIN: ${{ needs.pr-precheck.outputs.main-sha }}
+          GUARDS_MAIN: ${{ needs.fast-guards.outputs.main-sha }}
         run: |
           python3 pipeline-scripts/precheck_result.py --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" \
             --tests-result "$RUNNER_TEMP/pr-precheck-tests/pr-precheck-result.json" \
             --job "control=$CONTROL" --job "pr-precheck=$TESTS" --job "fast-guards=$GUARDS" \
+            --merged-main "pr-precheck=$TESTS_MAIN" --merged-main "fast-guards=$GUARDS_MAIN" \
             --out "$RUNNER_TEMP/pr-precheck-result.json"
 
       - name: Upload the result

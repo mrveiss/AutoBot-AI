@@ -79,5 +79,7 @@ echo "state=$state" >> "$GITHUB_OUTPUT"
 echo "merge state: $state"
 if [ "$state" = ok ]; then
   git checkout --quiet --detach origin/pr-merge
+  # The main this merge is built on: the verdict refuses jobs that merged different ones.
+  echo "main-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
   echo "AUTOBOT_RATCHET_BASE_SHA=$(git rev-parse origin/main)" >> "$GITHUB_ENV"
 fi

@@ -266,3 +266,10 @@ def test_without_jq_an_existing_client_config_is_not_touched(tmp_path) -> None:
     printed = _configure(tmp_path, config, no_jq)
     assert config.read_text(encoding="utf-8") == '{"mcpServers": {"other": {}}}'
     assert '"autobot-tracker"' in printed
+
+
+def test_the_readme_checks_redis_with_the_settings_the_service_uses() -> None:
+    """``install.sh`` writes the settings to ``redis.env``; the reader's own shell never has them."""
+    readme = (_TRACKER / "README.md").read_text(encoding="utf-8")
+    assert "$AUTOBOT_REDIS_" not in readme, "a command reads a setting the reader's shell does not hold"
+    assert readme.count("./test-mcp-tracker.sh") >= 4

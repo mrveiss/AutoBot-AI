@@ -193,11 +193,13 @@ release() {
   echo "memory lease released for ${RUNNER_NAME}"
 }
 
-# The sampler outlives this step, so it may hold none of its streams. It ends when report_peak removes its file, or with the job.
+# The sampler outlives this step, so it may hold none of its streams. It ends when report_peak removes its file, when a
+# later acquire starts the file afresh, or with the job.
 start_peak_sampler() {
   [[ -n "${CI_MEM_PEAK_POLL_S:-}" && -n "${RUNNER_TEMP:-}" ]] || return 0
-  : >"$peak_file" || return 0
-  nohup bash "$here/mem_peak.sh" sample "$peak_file" </dev/null >/dev/null 2>&1 &
+  local generation
+  generation="$(bash "$here/mem_peak.sh" begin "$peak_file")" || return 0
+  nohup bash "$here/mem_peak.sh" sample "$peak_file" "$generation" </dev/null >/dev/null 2>&1 &
 }
 
 report_peak() {

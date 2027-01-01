@@ -469,3 +469,22 @@ def test_with_every_job_green_the_tests_verdict_stands_and_without_it_there_is_n
         assert combine(missing, jobs, "7", "abc")["verdict"] == "fail"
     assert combine(_tests_document("pass"), jobs, "7", "other")["verdict"] == "fail", "another head's result"
     assert combine(_tests_document("pass"), {}, "7", "abc")["verdict"] == "fail"
+
+
+def test_jobs_that_merged_onto_different_mains_are_never_a_pass(monkeypatch) -> None:
+    combine = _precheck_result(monkeypatch).combine
+    jobs = {_CONTROL: "success", _TESTS: "success", _GUARDS: "success"}
+    one = {_TESTS: "a1", _GUARDS: "a1"}
+    assert combine(_tests_document("pass"), jobs, "7", "abc", one)["verdict"] == "pass"
+    for mains in ({_TESTS: "a1", _GUARDS: "b2"}, {_TESTS: "", _GUARDS: ""}, {}):
+        assert combine(_tests_document("pass"), jobs, "7", "abc", mains)["verdict"] == "fail", mains
+        assert combine(_tests_document("conflict"), jobs, "7", "abc", mains)["verdict"] == "conflict"
+
+
+def test_each_job_that_merges_hands_its_main_to_the_verdict() -> None:
+    assert 'main-sha=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"' in _MERGE_SCRIPT
+    step = _step("Combine the verdict")
+    for name in (_TESTS, _GUARDS):
+        assert _jobs()[name]["outputs"]["main-sha"] == "${{ steps.merge.outputs.main-sha }}"
+        (variable,) = [k for k, v in step["env"].items() if v == f"${{{{ needs.{name}.outputs.main-sha }}}}"]
+        assert f'--merged-main "{name}=${variable}"' in step["run"], f"{name}: its main does not reach the verdict"
