@@ -267,7 +267,7 @@ async def _check_env_drift() -> None:
         from autobot_shared.env_drift_detector import check_env_drift
 
         # #12782: pass this backend's OWN .env; the detector's walk-up guess misses it in the
-        # deployed layout (<root>/autobot-backend/.env) and reports every SSOT key drifted.
+        # deployed layout (<root>/autobot-backend/.env) and compares some other file.
         # parents[1] is the backend root in BOTH layouts (<backend-root>/initialization/lifespan.py).
         backend_env = Path(__file__).resolve().parents[1] / ".env"
         report = check_env_drift(str(backend_env))
@@ -279,10 +279,8 @@ async def _check_env_drift() -> None:
                 report.summary(),
             )
         else:
-            logger.info(
-                "env drift check passed: all %d SSOT keys present in .env",
-                len(report.ssot_keys),
-            )
+            # The detector has already logged the counts.
+            logger.info("env drift check passed: no required key missing, no unknown key")
     except Exception as exc:
         logger.warning("env drift check failed (non-critical): %s", exc)
     if report is not None:

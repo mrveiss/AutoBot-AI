@@ -7,8 +7,9 @@
 ==================================
 
 Compares the active .env file against the SSOT config field definitions
-to surface stale, missing, or unrecognised environment variable entries
-before they silently affect runtime behaviour.
+to surface missing required or unrecognised environment variable entries
+before they silently affect runtime behaviour.  A key that is absent from
+.env and has a default is not drift: its default applies (#22121).
 
 Design goals:
 - Non-breaking: detection and warnings only, never auto-mutates .env
@@ -79,6 +80,7 @@ class DriftReport:
     ssot_keys: List[str] = field(default_factory=list)
     env_keys: List[str] = field(default_factory=list)
     drifted: List[DriftItem] = field(default_factory=list)
+    on_default: Dict[str, str] = field(default_factory=dict)  # absent from .env, default applies
     unknown_keys: List[str] = field(default_factory=list)
     unknown_suggestions: Dict[str, str | None] = field(default_factory=dict)
     unknown_key_policy: str = POLICY_WARN
@@ -87,7 +89,7 @@ class DriftReport:
 
     @property
     def has_drift(self) -> bool:
-        """True when any drift or unknown entries are present."""
+        """True when a required key is missing or an unknown key is present."""
         return bool(self.drifted or self.unknown_keys)
 
     @property
@@ -97,7 +99,7 @@ class DriftReport:
 
     @property
     def missing_keys(self) -> List[str]:
-        """SSOT-defined keys absent from .env."""
+        """Required SSOT keys (no default) absent from .env."""
         return [d.env_key for d in self.drifted if d.severity == "missing"]
 
     def summary(self) -> str:
@@ -107,6 +109,7 @@ class DriftReport:
         parts = [
             f"{len(self.drifted)} drifted",
             f"{len(self.unknown_keys)} unknown",
+            f"{len(self.on_default)} on their default",
             f"({len(self.ssot_keys)} SSOT keys, {len(self.env_keys)} .env keys)",
         ]
         return "env drift: " + ", ".join(parts)
@@ -136,8 +139,10 @@ _SETTINGS_CLASS_NAMES = [
 ]
 
 
-def _collect_ssot_field_defaults() -> Dict[str, str]:
+def _collect_ssot_field_defaults() -> Dict[str, str | None]:
     """Introspect SSOT config classes and return {env_var: str(default)} mapping.
+
+    The value is ``None`` for a required key, one whose field has no default.
 
     Returns an empty dict (with a logged warning) if ssot_config cannot be
     imported — this keeps the drift detector safe in restricted environments.
@@ -148,7 +153,7 @@ def _collect_ssot_field_defaults() -> Dict[str, str]:
         logger.warning("env_drift_detector: cannot import ssot_config: %s", exc)
         return {}
 
-    result: Dict[str, str] = {}
+    result: Dict[str, str | None] = {}
 
     for cls_name in _SETTINGS_CLASS_NAMES:
         cls = getattr(ssot_mod, cls_name, None)
@@ -173,7 +178,7 @@ def _collect_ssot_field_defaults() -> Dict[str, str]:
 
             # First definition wins — avoids AutoBotConfig sub-field duplication
             if alias not in result:
-                result[alias] = default or ""
+                result[alias] = None if field_info.is_required() else default or ""
 
     return result
 
@@ -231,23 +236,24 @@ def _default_as_str(field_info, fields) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def _find_missing_keys(ssot_defaults: Dict[str, str], env_values: Dict[str, str]) -> List[DriftItem]:
-    """Return DriftItems for SSOT-defined keys absent from .env."""
-    items: List[DriftItem] = []
-    for key, default in ssot_defaults.items():
-        if key not in env_values:
-            items.append(
-                DriftItem(
-                    env_key=key,
-                    severity="missing",
-                    expected_default=default,
-                    actual_value=None,
-                    message=(
-                        f"Key '{key}' defined in SSOT config but absent from .env " f"(SSOT default: {default!r})"
-                    ),
-                )
-            )
-    return items
+def _find_missing_keys(ssot_defaults: Dict[str, str | None], env_values: Dict[str, str]) -> List[DriftItem]:
+    """Return DriftItems for required SSOT keys (no default) absent from .env."""
+    return [
+        DriftItem(
+            env_key=key,
+            severity="missing",
+            expected_default=None,
+            actual_value=None,
+            message=f"Required key '{key}' (no default) is absent from .env",
+        )
+        for key, default in ssot_defaults.items()
+        if default is None and key not in env_values
+    ]
+
+
+def _find_defaulted_keys(ssot_defaults: Dict[str, str | None], env_values: Dict[str, str]) -> Dict[str, str]:
+    """Return {key: default} for SSOT keys absent from .env whose default applies."""
+    return {k: v for k, v in ssot_defaults.items() if v is not None and k not in env_values}
 
 
 def _find_unknown_keys(declared: Iterable[str], env_values: Dict[str, str]) -> List[str]:
@@ -273,6 +279,21 @@ def _classify_env_keys(report: DriftReport, declared: Iterable[str], env_values:
     report.unknown_suggestions = {key: suggest_key(key, declared) for key in report.unknown_keys}
     report.unknown_key_policy = resolve_policy()
     report.retired_keys = sorted(k for k in env_values if is_retired_key(k))
+
+
+def _load_env_values(report: DriftReport, env_path: Path) -> Dict[str, str] | None:
+    """The keys of *env_path*, or ``None`` with ``report.error`` set when it cannot be read or holds none."""
+    try:
+        values = parse_env_file(env_path)
+    except EnvFileUnreadable as exc:  # unknown values, not missing ones: report no drift from them (#19749)
+        report.error = f".env file {exc}"
+    else:
+        if values:
+            return values
+        # Would otherwise pass as "every key on its default" (#12782).
+        report.error = f".env file at {env_path} holds no keys"
+    logger.warning("env_drift_detector: %s", report.error)
+    return None
 
 
 def check_env_drift(env_path: str | None = None) -> DriftReport:
@@ -303,19 +324,15 @@ def check_env_drift(env_path: str | None = None) -> DriftReport:
         logger.warning("env_drift_detector: %s", report.error)
         return report
 
-    # Parse the .env file
-    try:
-        env_values = parse_env_file(resolved_path)
-    except EnvFileUnreadable as exc:  # unknown values, not missing ones: report no drift from them (#19749)
-        report.error = f".env file {exc}"
-        logger.warning("env_drift_detector: %s", report.error)
+    env_values = _load_env_values(report, resolved_path)
+    if env_values is None:
         return report
 
     report.ssot_keys = sorted(ssot_defaults.keys())
     report.env_keys = sorted(env_values.keys())
 
-    # Find missing keys (SSOT-defined but absent from .env)
     report.drifted = _find_missing_keys(ssot_defaults, env_values)
+    report.on_default = _find_defaulted_keys(ssot_defaults, env_values)
 
     # Find unknown AUTOBOT_ keys (in .env but not in SSOT config)
     try:
@@ -351,20 +368,15 @@ def _resolve_env_path(env_path: str | None) -> Path:
 
 
 def _emit_drift_warnings(report: DriftReport) -> None:
-    """Emit structured log warnings for all findings."""
-    if not report.has_drift:
+    """Log one line with the counts, then a warning for each finding."""
+    if report.has_drift:
+        logger.warning("env drift detected in %s — %s", report.env_path, report.summary())
+    else:
         logger.info(
-            "env drift check passed: all %d SSOT keys present in %s",
-            len(report.ssot_keys),
+            "env drift check passed: no required key missing, no unknown key in %s — %s",
             report.env_path,
+            report.summary(),
         )
-        return
-
-    logger.warning(
-        "env drift detected in %s — %s",
-        report.env_path,
-        report.summary(),
-    )
 
     for item in report.drifted:
         logger.warning("env drift [%s] %s", item.severity.upper(), item.message)
@@ -408,10 +420,8 @@ def _cli_main(args: List[str]) -> int:
         logger.error("env_drift_detector: %s", report.error)
         return 2
 
-    logger.info(report.summary())
-
     if report.drifted:
-        logger.warning("Missing SSOT keys (%d):", len(report.drifted))
+        logger.warning("Missing required SSOT keys (%d):", len(report.drifted))
         for item in report.drifted:
             logger.warning("  %s: %s", item.env_key, item.message)
 
