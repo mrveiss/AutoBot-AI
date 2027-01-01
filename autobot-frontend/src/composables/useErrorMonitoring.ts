@@ -31,7 +31,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 
 const logger = createLogger('ErrorMonitoring')
 

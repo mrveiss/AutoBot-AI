@@ -517,7 +517,7 @@ import { useI18n } from 'vue-i18n'
 import { getConfig } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
 import { getCssVar } from '@/composables/useCssVars'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { useSystemArchitectureData } from '@/composables/visualizations/useSystemArchitectureData'
 

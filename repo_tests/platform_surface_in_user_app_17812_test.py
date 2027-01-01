@@ -25,7 +25,7 @@ from repo_tests._reach import declare
 from repo_tests._unconnected_common import Tree
 from repo_tests._unconnected_routes import Audit
 
-_SETTINGS = "views/SettingsView.vue"
+_SETTINGS = "views/UserPreferencesView.vue"
 #: The tabs of the preferences screen as #17811 sorts them, by the value ``activeTab`` has in the template.
 _PER_USER_TABS = ("appearance", "language", "notifications", "privacy", "devices", "presets")
 _PLATFORM_TABS = ("apikeys", "connection", "featureflags")
@@ -271,7 +271,7 @@ def _preferences(**panels: str) -> dict[str, str]:
     imports = "\n".join(f"import {name} from '@/components/{name}.vue'" for name in panels)
     screen = _component(imports, "".join(f"<{name} />" for name in panels))
     files = {f"components__{name}": _component(script) for name, script in panels.items()}
-    return _found(_record(_SETTINGS, name=PREFERENCES_ROUTE), views__SettingsView=screen, **files)
+    return _found(_record(_SETTINGS, name=PREFERENCES_ROUTE), views__UserPreferencesView=screen, **files)
 
 
 def test_the_contrast_pair_inside_one_preferences_screen():

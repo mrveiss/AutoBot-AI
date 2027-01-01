@@ -55,7 +55,8 @@ vi.mock('@/config/ssot-config', () => ({
   getApiBase: () => '',
 }))
 
-vi.mock('@/composables/usePollingJob', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   usePollingJob: () => ({
     start: vi.fn(),
     stop: vi.fn(),

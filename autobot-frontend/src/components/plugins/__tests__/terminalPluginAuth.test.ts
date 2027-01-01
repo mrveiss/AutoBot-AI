@@ -32,7 +32,7 @@ vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
 vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
 
 import SshTerminal from '../../../../../autobot-plugins/terminal/src/components/SshTerminal.vue'
-import { useWebSocket } from '../../../../../autobot-plugins/terminal/src/composables/useWebSocket'
+import { useSshWebSocket } from '../../../../../autobot-plugins/terminal/src/composables/useSshWebSocket'
 
 /** A fixture value assembled at runtime; it only has to be recognisable in a URL. */
 const FIXTURE_CREDENTIAL = ['fixture', 'credential', 'value'].join('.')
@@ -120,10 +120,10 @@ describe('SshTerminal handshake (#18550)', () => {
   })
 })
 
-describe('plugin useWebSocket protocols and heartbeat (#18550)', () => {
+describe('plugin useSshWebSocket protocols and heartbeat (#18550)', () => {
   it('omitting protocols keeps the single-argument constructor call', () => {
     const scope = effectScope()
-    scope.run(() => useWebSocket('wss://backend.example/ws', { autoReconnect: false }))
+    scope.run(() => useSshWebSocket('wss://backend.example/ws', { autoReconnect: false }))
     expect(RecordingWebSocket.instances[0].protocols).toBeUndefined()
     scope.stop()
   })
@@ -132,7 +132,7 @@ describe('plugin useWebSocket protocols and heartbeat (#18550)', () => {
     const protocols = ref<string[] | undefined>(['bearer', 'first'])
     const scope = effectScope()
     scope.run(() => {
-      const ws = useWebSocket('wss://backend.example/ws', { autoConnect: false, autoReconnect: false, protocols })
+      const ws = useSshWebSocket('wss://backend.example/ws', { autoConnect: false, autoReconnect: false, protocols })
       protocols.value = ['bearer', 'second']
       ws.connect()
     })
@@ -143,7 +143,7 @@ describe('plugin useWebSocket protocols and heartbeat (#18550)', () => {
   it('stops the heartbeat when the socket closes', () => {
     vi.useFakeTimers()
     const scope = effectScope()
-    scope.run(() => useWebSocket('wss://backend.example/ws', { autoReconnect: false, heartbeatInterval: 1000 }))
+    scope.run(() => useSshWebSocket('wss://backend.example/ws', { autoReconnect: false, heartbeatInterval: 1000 }))
     const socket = RecordingWebSocket.instances[0]
     socket.open()
     vi.advanceTimersByTime(2000)

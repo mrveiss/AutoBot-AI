@@ -19,7 +19,7 @@ import { ref, computed, type Ref } from 'vue'
 import apiClient from '@/utils/ApiClient'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { useLoadingState } from '@/composables/useLoadingState'
 import type {
   BatchJob,

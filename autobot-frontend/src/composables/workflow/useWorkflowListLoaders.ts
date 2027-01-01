@@ -16,7 +16,7 @@
 import type { Ref } from 'vue'
 import type { ApiResponse } from '@/types/api'
 import { createLogger } from '@/utils/debugUtils'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 
 const logger = createLogger('useWorkflowListLoaders')
 

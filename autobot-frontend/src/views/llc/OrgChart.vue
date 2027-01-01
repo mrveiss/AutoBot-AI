@@ -202,7 +202,7 @@ const rolesLoaded = ref(false)
 const workflowsSvc = useCompanyWorkflows(() => companyId.value ?? '', {
   autoLoad: () => viewMode.value === 'canvas',
 })
-// One flag for both mutations, mirroring RolesView.vue's `isMutating`: a
+// One flag for both mutations, mirroring CompanyRolesView.vue's `isMutating`: a
 // second attach/detach cannot fire while the first is still in flight.
 const {
   roleId: attachRoleId,

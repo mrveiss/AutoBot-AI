@@ -10,7 +10,7 @@
  */
 
 import { ref, computed, onUnmounted } from 'vue'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { useExpansion } from '@/composables/useExpansion'
 import appConfig from '@/config/AppConfig.js'
 import { getConfig, getApiBase } from '@/config/ssot-config'

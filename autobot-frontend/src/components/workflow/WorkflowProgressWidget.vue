@@ -84,7 +84,7 @@ import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { createLogger } from '@/utils/debugUtils'
 import { getWorkflowStepDisplay } from '@/utils/workflowStepProgress'
 import apiClient from '@/utils/ApiClient'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 
 const { t } = useI18n()
 const { confirm } = useConfirmDialog()

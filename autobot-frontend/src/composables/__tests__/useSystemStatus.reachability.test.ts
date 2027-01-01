@@ -20,7 +20,8 @@ vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
-vi.mock('@/composables/usePollingJob', () => ({
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
   usePollingJob: () => ({ start: vi.fn(), stop: vi.fn() }),
 }))
 

@@ -5,7 +5,7 @@
 // that surface: fetch (with the failed-vs-empty distinction that has been a
 // real defect three times in this area — #14064, #13617, #14556), attach (a
 // form on the canvas) and detach (a control on the tool node itself), all
-// against the endpoints `RolesView.vue` already uses. Mirrors
+// against the endpoints `CompanyRolesView.vue` already uses. Mirrors
 // `OrgChart.processMutation.test.ts` for the tool sibling.
 //
 // The one most worth stating up front: `toolNodesLoaded` guards the lazy

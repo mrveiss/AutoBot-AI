@@ -95,7 +95,7 @@ import { BaseAlert, BaseButton, EmptyState } from '@autobot/ui'
 import { useCodeIntelligence } from '@/composables/useCodeIntelligence'
 import type { ComparisonResult } from '@/composables/useCodeIntelligence'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
 const { t } = useI18n()

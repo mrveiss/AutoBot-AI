@@ -14,7 +14,7 @@ export const preferencesRoutes: RouteRecordRaw[] = [
   {
     path: PROVIDER_OAUTH_SETTINGS_PATH,
     name: 'preferences',
-    component: () => import('@/views/SettingsView.vue'),
+    component: () => import('@/views/UserPreferencesView.vue'),
     meta: {
       title: 'Preferences',
       icon: 'fas fa-cog',

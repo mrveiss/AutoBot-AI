@@ -9,7 +9,7 @@ import { ref, type Ref } from 'vue'
 import type { ApiClientType } from '@/plugins/api'
 import type { ConversationFilePreview } from '@/utils/conversationFilePreview'
 import { createLogger } from '@/utils/debugUtils'
-import { useLatestRequest } from './useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 
 const logger = createLogger('useConversationFilePreview')
 

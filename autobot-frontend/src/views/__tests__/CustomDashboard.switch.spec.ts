@@ -22,7 +22,9 @@ vi.mock('@/composables/dashboard/useDashboardLayout', () => ({
     load: () => ctl.load(), save: vi.fn(async () => true), reset: vi.fn(),
   }),
 }))
-vi.mock('@/composables/usePollingJob', () => ({ usePollingJob: () => ({ start: vi.fn(), stop: vi.fn() }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  usePollingJob: () => ({ start: vi.fn(), stop: vi.fn() }) }))
 // Widget type 'none' renders no visualization; these stay out of the module graph.
 vi.mock('@/components/visualizations/ResourceHeatmap.vue', () => ({ default: {} }))
 vi.mock('@/components/visualizations/WorkflowVisualization.vue', () => ({ default: {} }))

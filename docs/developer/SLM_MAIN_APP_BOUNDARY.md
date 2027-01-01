@@ -38,13 +38,13 @@ Each simpler signal was measured over the 121 screens (every view and every comp
 
 | Signal | Of the six surfaces in #17811 | Why it is not enough |
 |---|---|---|
-| the file name starts with `Admin` | misses `SettingsView` | sees a name, so a new surface avoids it with another name |
-| the translation key's group | the two groups of `SettingsView` sections | another name, and the Telegram section, added since, is in neither group |
-| the screen reaches a write that the backend gates for administrators | misses `AdminPermissionScopesView` (no calls at all) and `AdminSandboxView` (no such write) | flags 37 other screens, chat and the knowledge browser among them, and inside `SettingsView` also the `language`, `voice` and `privacy` sections; over half of the backend's routes carry an admin gate |
-| every route of the screen requires an administrator | misses `SettingsView` | kept, as the `route` rule |
+| the file name starts with `Admin` | misses `UserPreferencesView` | sees a name, so a new surface avoids it with another name |
+| the translation key's group | the two groups of `UserPreferencesView` sections | another name, and the Telegram section, added since, is in neither group |
+| the screen reaches a write that the backend gates for administrators | misses `AdminPermissionScopesView` (no calls at all) and `AdminSandboxView` (no such write) | flags 37 other screens, chat and the knowledge browser among them, and inside `UserPreferencesView` also the `language`, `voice` and `privacy` sections; over half of the backend's routes carry an admin gate |
+| every route of the screen requires an administrator | misses `UserPreferencesView` | kept, as the `route` rule |
 | a component whose every call with a known route requires an administrator, anywhere | misses `AdminPermissionScopesView` and `AdminSandboxView` | also flags 40 components that are not listed surfaces and are shown by a screen that is not listed, upkeep panels among them; kept for the preferences, as the `panel` rule, and for a whole screen, as the `backend` rule |
 
-Together the rules flag all six. Inside `SettingsView` they flag panels of `apikeys`, `connection`, `featureflags` and
+Together the rules flag all six. Inside `UserPreferencesView` they flag panels of `apikeys`, `connection`, `featureflags` and
 `telegram`, and the API key wizard, which stands outside the sections. They flag nothing in `appearance`, `language`,
 `voice`, `webresearch`, `notifications`, `privacy`, `devices` and `presets`.
 
@@ -74,7 +74,7 @@ refuses an ordinary user every call, so who each is for needs a decision.
   write, which is refused to non-administrators, does not flag it.
 - **An admin-only panel inside an open screen other than the preferences.** The upkeep tools in the knowledge screens
   are examples.
-- **A section written directly in `SettingsView`.** Only its child components are judged one by one.
+- **A section written directly in `UserPreferencesView`.** Only its child components are judged one by one.
 - **A client handed to a child as a prop.** The child's calls through it are not read (`KnowledgeSearchResults`).
 - **A component shown through `<component :is>` from a list in a `.ts` file.** It is not attached to a screen.
 - **A refusal that is not a named gate**: a check inside a handler, middleware, a dependency added by

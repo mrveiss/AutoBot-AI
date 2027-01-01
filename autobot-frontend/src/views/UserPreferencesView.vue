@@ -3,7 +3,7 @@ AutoBot - AI-Powered Automation Platform
 Copyright (c) 2025 mrveiss
 Author: mrveiss
 
-SettingsView.vue - User Settings and Preferences Page
+UserPreferencesView.vue - User Settings and Preferences Page
 Issue #753: User preference management interface
 -->
 
@@ -382,7 +382,7 @@ import { useNotificationBus } from '@/composables/useNotificationBus'
 import apiClient from '@/utils/ApiClient'
 import { useUserStore } from '@/stores/useUserStore'
 
-const logger = createLogger('SettingsView')
+const logger = createLogger('UserPreferencesView')
 // #16494: admin-only panels are hidden, not just refused server-side.
 const userStore = useUserStore()
 const { t } = useI18n()

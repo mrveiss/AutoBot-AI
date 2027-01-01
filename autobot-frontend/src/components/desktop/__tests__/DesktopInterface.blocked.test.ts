@@ -19,7 +19,9 @@ vi.mock('@/composables/useDesktopControlLock', () => ({
     refreshStatus: vi.fn(), takeControl: vi.fn(), releaseControl: vi.fn(),
   }),
 }))
-vi.mock('@/composables/usePollingJob', () => ({ usePollingJob: (fn: () => Promise<void>) => ({ start: () => void fn() }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  usePollingJob: (fn: () => Promise<void>) => ({ start: () => void fn() }) }))
 vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => ({ currentSessionId: null }) }))
 vi.mock('@/utils/ApiClient', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 vi.mock('@/components/desktop/DesktopContextPanel.vue', () => ({ default: { template: '<div />' } }))

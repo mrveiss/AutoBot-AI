@@ -19,7 +19,7 @@
  */
 import { watch, type Ref } from 'vue'
 import { createLogger } from '@/utils/debugUtils'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 import { getSelectedCompanyId } from '@/utils/orgContext'
 
 const logger = createLogger('useWorkflowCompanySwitch')

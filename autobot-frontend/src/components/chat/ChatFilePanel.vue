@@ -121,7 +121,7 @@ import ChatFilePanelUpload from '@/components/chat/ChatFilePanelUpload.vue'
 import FilePreviewPane from '@/components/chat/FilePreviewPane.vue'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useConversationFiles } from '@/composables/useConversationFiles'
-import { useLatestRequest } from '@/composables/useLatestRequest'
+import { useLatestRequest } from '@autobot/ui'
 
 const props = defineProps<{ sessionId: string }>()
 defineEmits<{ close: [] }>()

@@ -5,7 +5,7 @@
 /**
  * describeApiError (#14549)
  *
- * Extracted out of `RolesView.vue`'s local `describeError` so `OrgChart.vue`
+ * Extracted out of `CompanyRolesView.vue`'s local `describeError` so `OrgChart.vue`
  * can surface the same server reason on a failed mutation instead of
  * reinventing the extraction (repo rule 2: reuse, never fork).
  *

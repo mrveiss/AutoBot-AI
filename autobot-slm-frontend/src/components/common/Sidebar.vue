@@ -14,7 +14,7 @@
 
 import { BaseTooltip, BrandMark, usePollingJob } from '@autobot/ui'
 import { computed, onMounted, ref, watch } from 'vue'
-import LanguageSwitcher from '@/components/common/LanguageSwitcher.vue'
+import SlmLanguageSwitcher from '@/components/common/SlmLanguageSwitcher.vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useFleetStore } from '@/stores/fleet'
@@ -351,7 +351,7 @@ onMounted(() => {
     <!-- User & Logout -->
     <div class="p-4 border-t border-(--slm-bar-line)">
       <!-- #14781: the console carries 11 locales; this is how a user reaches them -->
-      <LanguageSwitcher />
+      <SlmLanguageSwitcher />
 
       <!-- Issue #754: High contrast toggle -->
       <button

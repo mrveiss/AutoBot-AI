@@ -37,7 +37,7 @@ vi.mock('@/composables/collaboration/useCollaborationInvite', async () => {
 import CostDashboard from '../CostDashboard.vue'
 import GanttTimelineView from '../GanttTimelineView.vue'
 import MembersView from '../MembersView.vue'
-import RolesView from '../RolesView.vue'
+import CompanyRolesView from '../CompanyRolesView.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 
@@ -66,7 +66,7 @@ describe('a failed load is not an empty list (#12707)', () => {
   })
 
   it('roles: shows the error and keeps the add button in the header', async () => {
-    const wrapper = await show(RolesView)
+    const wrapper = await show(CompanyRolesView)
     expect(wrapper.find('.roles-error').exists()).toBe(true)
     expect(wrapper.text()).not.toContain(en.llcRoles.empty)
     expect(wrapper.find('.roles-header button').exists()).toBe(true)
@@ -81,7 +81,7 @@ describe('a failed load is not an empty list (#12707)', () => {
   it('roles: a failed create keeps the empty state, because the list itself did load', async () => {
     get.mockResolvedValue([])
     post.mockRejectedValue(new Error('HTTP 403'))
-    const wrapper = await show(RolesView)
+    const wrapper = await show(CompanyRolesView)
     const view = wrapper.vm as unknown as { newRoleName: string; createRole: () => Promise<void> }
     view.newRoleName = 'Head of Sales'
     await view.createRole()

@@ -11,7 +11,9 @@ import en from '@/i18n/locales/en.json'
 const { call } = vi.hoisted(() => ({ call: vi.fn() }))
 
 vi.mock('@/utils/ApiClient', () => ({ default: { call } }))
-vi.mock('@/composables/usePollingJob', () => ({ usePollingJob: () => ({ start: vi.fn(), stop: vi.fn() }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  usePollingJob: () => ({ start: vi.fn(), stop: vi.fn() }) }))
 vi.mock('@/composables/useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: vi.fn().mockResolvedValue(true) }) }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),

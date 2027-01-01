@@ -159,7 +159,7 @@ export async function runComprehensiveChunkTests(): Promise<void> {
     'ChatView',
     'ToolsView',
     'MonitoringView',
-    'SettingsView',
+    'UserPreferencesView',
     'KnowledgeView'
   ]
 

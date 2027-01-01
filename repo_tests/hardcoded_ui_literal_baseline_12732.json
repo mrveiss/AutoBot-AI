@@ -638,16 +638,6 @@
   "f3d5dbe6",
   "f89c3349"
  ],
- "autobot-frontend/src/views/SettingsView.vue": [
-  "1ee0d243",
-  "298ed4d9",
-  "72f85b02",
-  "7707bc47",
-  "940d8905",
-  "c60cfb44",
-  "f2ded862",
-  "f7a93e65"
- ],
  "autobot-frontend/src/views/UsageView.vue": [
   "0513a32a",
   "0811351c",
@@ -709,6 +699,16 @@
   "f0d37c72",
   "f1ad3407",
   "fc056ae5"
+ ],
+ "autobot-frontend/src/views/UserPreferencesView.vue": [
+  "1ee0d243",
+  "298ed4d9",
+  "72f85b02",
+  "7707bc47",
+  "940d8905",
+  "c60cfb44",
+  "f2ded862",
+  "f7a93e65"
  ],
  "autobot-frontend/src/views/secrets/LlmApiKeysView.vue": [
   "20069636"

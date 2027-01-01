@@ -192,7 +192,7 @@ import { ref, watch, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock, BaseButton, formatRelativeTime, ownValue } from '@autobot/ui'
-import { usePollingJob } from '@/composables/usePollingJob'
+import { usePollingJob } from '@autobot/ui'
 import { useAnalyticsSourceManagement } from '@/composables/analytics/useAnalyticsSourceManagement'
 import { createLogger } from '@/utils/debugUtils'
 

@@ -33,7 +33,7 @@ vi.mock('vue-router', () => ({
 // The workflows picker is the kit's select, whose popper does not run in jsdom.
 vi.mock('reka-ui', async () => (await import('@/test/rekaSelectStub')).rekaSelectStub())
 
-import RolesView from '../RolesView.vue'
+import CompanyRolesView from '../CompanyRolesView.vue'
 import RoleAttachmentPanel from '@/components/llc/RoleAttachmentPanel.vue'
 import RoleWorkflowsPanel from '@/components/llc/RoleWorkflowsPanel.vue'
 
@@ -77,7 +77,7 @@ const makeI18n = memoizeByLocale((locale: string) =>
 
 async function mountView(locale: 'en' | 'ar' = 'en') {
   const i18n = makeI18n(locale)
-  const wrapper = mount(RolesView, { global: { plugins: [i18n], stubs: { BaseModal: true } } })
+  const wrapper = mount(CompanyRolesView, { global: { plugins: [i18n], stubs: { BaseModal: true } } })
   await flushPromises()
   return wrapper
 }
@@ -91,7 +91,7 @@ function panelFor(wrapper: Awaited<ReturnType<typeof mountView>>, title: string)
   return panel
 }
 
-describe('RolesView operations (#14221 step 6b)', () => {
+describe('CompanyRolesView operations (#14221 step 6b)', () => {
   beforeEach(() => {
     get.mockReset()
     post.mockReset()

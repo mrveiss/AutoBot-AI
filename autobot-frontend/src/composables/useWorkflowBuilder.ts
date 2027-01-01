@@ -25,7 +25,7 @@ import { useWebSocket } from '@/composables/useWebSocket';
 import { useStepAnswerState, stepSendResult } from '@/composables/useStepAnswerState';
 import { useWorkflowStatusRefresh } from '@/composables/workflow/useWorkflowStatusRefresh';
 import { useWorkflowListLoaders } from '@/composables/workflow/useWorkflowListLoaders';
-import { useLatestRequest } from '@/composables/useLatestRequest';
+import { useLatestRequest } from '@autobot/ui';
 import { refreshIfDisplayed, useWorkflowSocketNotices } from '@/composables/useWorkflowSocketNotices';
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl';
 import { useLoadingState } from '@/composables/useLoadingState';

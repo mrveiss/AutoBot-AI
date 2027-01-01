@@ -194,7 +194,7 @@ import { useManPages } from '@/composables/knowledge/useManPages';
 import { useKnowledgeJobs } from '@/composables/knowledge/useKnowledgeJobs';
 import { useKnowledgeStore } from '@/stores/useKnowledgeStore';  // NEW: Use shared store
 import { useLoadingState } from '@/composables/useLoadingState'
-import { usePollingJob } from '@/composables/usePollingJob';
+import { usePollingJob } from '@autobot/ui';
 import { formatCategoryName as formatKey, formatLocalTime } from '@/utils/formatHelpers';
 import { useHostSelection } from '@/composables/useHostSelection';
 import { createLogger } from '@/utils/debugUtils';

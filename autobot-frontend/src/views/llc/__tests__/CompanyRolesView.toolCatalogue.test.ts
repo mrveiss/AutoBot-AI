@@ -31,7 +31,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
-import RolesView from '../RolesView.vue'
+import CompanyRolesView from '../CompanyRolesView.vue'
 import RoleAttachmentPanel from '@/components/llc/RoleAttachmentPanel.vue'
 
 const ROLE = { id: 'r1', company_id: 'c1', name: 'Head of Sales', is_system: false }
@@ -73,7 +73,7 @@ const makeI18n = memoizeByLocale((locale: string) =>
 )
 
 async function mountView() {
-  const wrapper = mount(RolesView, {
+  const wrapper = mount(CompanyRolesView, {
     global: { plugins: [makeI18n('en')], stubs: { BaseModal: true } },
   })
   await flushPromises()
@@ -86,7 +86,7 @@ function toolsPanel(wrapper: ReturnType<typeof mount>) {
     .find((panel) => panel.props('panelKey') === 'tools')
 }
 
-describe('RolesView tool catalogue (#14852)', () => {
+describe('CompanyRolesView tool catalogue (#14852)', () => {
   beforeEach(() => {
     get.mockReset()
     post.mockReset()
