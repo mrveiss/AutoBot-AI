@@ -11,12 +11,13 @@ import { ref } from 'vue'
 
 const selectedVoiceId = ref('')
 const selectVoice = vi.fn((id: string) => void (selectedVoiceId.value = id))
-const fetchPersonalityVoice = vi.fn().mockResolvedValue(undefined)
+// mockReset (vitest.config.ts) wipes mockResolvedValue() between tests; vi.fn(impl) keeps its implementation.
+const fetchPersonalityVoice = vi.fn(() => Promise.resolve(undefined))
 let token = 'first'
 
 vi.mock('@/composables/voiceOutputNotices', () => ({
   NOTICE_COOLDOWN: 30_000,
-  hasVoicesAvailable: vi.fn().mockResolvedValue(true),
+  hasVoicesAvailable: vi.fn(() => Promise.resolve(true)),
   notifyNoVoices: vi.fn(),
   notifySpeechUnavailable: vi.fn(),
   notifySpeechNotPermitted: vi.fn(),
