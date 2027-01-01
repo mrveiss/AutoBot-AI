@@ -13,12 +13,12 @@
       <BaseBadge
         class="vectorization-badge cursor-default gap-1"
         :class="`status-${status}`"
-        :variant="VARIANT[status] ?? 'neutral'"
+        :variant="ownValue(VARIANT, status, 'neutral')"
         :size="compact ? 'xs' : 'sm'"
         tabindex="0"
         :aria-describedby="describedby"
       >
-        <Icon :name="ICON[status] ?? 'question-circle'" aria-hidden="true" />
+        <Icon :name="ownValue(ICON, status, 'question-circle')" aria-hidden="true" />
         <span v-if="showLabel" class="badge-label">{{ labelText }}</span>
         <span v-else class="sr-only">{{ labelText }}</span>
       </BaseBadge>
@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseTooltip, type BadgeVariant } from '@autobot/ui'
+import { BaseBadge, BaseTooltip, type BadgeVariant, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import type { IconName } from '@/components/ui/Icon.vue'
 
