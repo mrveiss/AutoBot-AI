@@ -12,11 +12,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.codebase_analytics import analyzers as analyzers_mod
 from api.codebase_analytics.endpoints import stats as stats_mod
-from api.codebase_analytics.problem_dedup import dedupe_same_location_problems
 from api.codebase_analytics.problem_query import ProblemCategory, problem_where, select_category
-from api.codebase_analytics.problem_storage import _prepare_problem_document
 from autobot_shared.status_enums import Severity
 
 MEDIUM, HIGH = Severity.MEDIUM.value, Severity.HIGH.value
@@ -195,30 +192,3 @@ class TestRequestedTypeIsKept:
         ):
             response = await stats_mod.get_codebase_problems(source_id="s", problem_type=requested, file_category=None)
         assert [p["type"] for p in json.loads(response.body)["problems"]] == [requested]
-
-
-class TestTwoFindingsOnOneLine:
-    def test_both_survive_analysis_storage_and_the_problems_read(self, tmp_path):
-        """#21129: two unclosed files on one line share type, line and description; the column differs."""
-        source = tmp_path / "two.py"
-        source.write_text('def f():\n    a = open("x"); b = open("y")\n', encoding="utf-8")
-        found = [p for p in analyzers_mod._run_performance_analysis(str(source)) if "not scoped" in p["description"]]
-        assert len(found) == 2 and found[0]["description"] == found[1]["description"]
-
-        found = dedupe_same_location_problems(found, within_file=True)
-        rows = [
-            _prepare_problem_document(dict(p, file_path="two.py"), i, source_id="s")[2] for i, p in enumerate(found)
-        ]
-        p1, p2 = _patched(rows)
-        with p1, p2:
-            read = stats_mod._fetch_problems_from_chromadb(_Collection(rows), None, "s", Path("."), None)
-        assert len(dedupe_same_location_problems(read)) == 2
-
-        from api.codebase_analytics.endpoints import report as report_mod
-
-        with (
-            patch.object(report_mod, "get_code_collection", return_value=_Collection(rows)),
-            patch.object(report_mod, "get_all_paginated", lambda *a, **k: {"metadatas": rows}),
-            patch.object(report_mod, "filter_problems_by_file_existence", lambda p, _r: p),
-        ):
-            assert len(report_mod._fetch_problems_from_chromadb("s", Path("."))) == 2

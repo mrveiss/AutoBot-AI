@@ -226,8 +226,8 @@ def declared_models() -> set[type[BaseModel]]:
     """The response models ``models.py`` declares, without pydantic's parametrised generics.
 
     ``DataResponse[X]`` is a class pydantic creates the first time any code parametrises the
-    generic, and it lands in the module's namespace. Whether it existed depended on which tests
-    had run in the worker (#18905). Its origin, ``DataResponse``, is the declared model.
+    generic, and it can land in the module's namespace. Whether it is there depends on which tests
+    ran in the worker (#18905). Its origin, ``DataResponse``, is the declared model.
     """
     return {
         obj
@@ -259,11 +259,14 @@ def test_every_sdk_response_model_is_paired_or_explicitly_unpaired():
     )
 
 
-def test_a_parametrised_generic_made_by_an_earlier_test_changes_nothing():
-    """#18905: parametrise first, then run the check, so the verdict cannot depend on test order."""
+def test_a_parametrised_generic_made_by_an_earlier_test_changes_nothing(monkeypatch):
+    """#18905: with a parametrised class in the module the verdict stays the same, whatever ran before."""
     parametrised = sdk.DataResponse[sdk.SessionCreate]
+    # pydantic adds the class to the module only when it is parametrised outside a function, so it is placed here.
+    monkeypatch.setattr(sdk, "parametrised_by_an_earlier_test", parametrised, raising=False)
+    monkeypatch.setattr(parametrised, "__module__", sdk.__name__)
 
-    # Contrast: pydantic did put the new class in the module, where a plain walk would count it.
+    # Contrast: a plain walk over the module would count it.
     assert parametrised in vars(sdk).values() and parametrised.__pydantic_generic_metadata__["origin"]
     assert parametrised not in declared_models()
     assert sdk.DataResponse in declared_models()

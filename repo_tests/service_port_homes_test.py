@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 from pathlib import Path
 from typing import Sequence
 
@@ -49,7 +48,7 @@ from repo_tests._pinned_sweep import masked
 from repo_tests._reach import declare
 from repo_tests._service_port_data import _SSOT_HOME, _WIN, FORBIDDEN, KNOWN, PINNED, Pin
 
-from autobot_shared.paths import scrubbed_git_env
+from autobot_shared.isolated_git import git, make_repo
 from autobot_shared.ssot_config import PortConfig
 from tools.lint import _parse_cache as parse_cache
 from tools.lint import check_getenv_ssot_drift  # noqa: F401 -- puts tools/lint on sys.path for the sibling import
@@ -407,8 +406,7 @@ def test_a_planted_number_in_each_newly_swept_kind_is_found(tmp_path: Path) -> N
     for rel, text in {**_NEWLY_SWEPT, **unswept}.items():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text(text, encoding="utf-8")
-    for command in (["git", "init", "-q"], ["git", "add", "-A", "-f"]):
-        subprocess.run(command, cwd=tmp_path, check=True, env=scrubbed_git_env())
+    git(make_repo(tmp_path), "add", "-A", "-f")
     found = _scanned_files(tmp_path)
     assert found == sorted(_NEWLY_SWEPT)
     reported = forbidden_sites(8081, read_sources(tmp_path, found), {})
