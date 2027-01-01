@@ -13,7 +13,8 @@ const selectedVoiceId = ref('')
 const selectVoice = vi.fn((id: string) => void (selectedVoiceId.value = id))
 // mockReset (vitest.config.ts) wipes mockResolvedValue() between tests; vi.fn(impl) keeps its implementation.
 const fetchPersonalityVoice = vi.fn(() => Promise.resolve(undefined))
-let token = 'first'
+const token = ref('first')
+let signIns = 0
 
 vi.mock('@/composables/voiceOutputNotices', () => ({
   NOTICE_COOLDOWN: 30_000,
@@ -35,7 +36,7 @@ vi.mock('@/composables/useVoiceProfiles', () => ({
 }))
 vi.mock('@/composables/usePreferences', () => ({ usePreferences: () => ({ language: ref('en') }) }))
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
-vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', token] }))
+vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', token.value] }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api', getBackendWsUrl: () => 'ws://test' }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
@@ -53,6 +54,7 @@ import { sentenceEnded, sentenceSent, sentenceStarted } from '../voiceSocketSent
 class FakeWebSocket {
   static OPEN = 1
   static made: FakeWebSocket[] = []
+  static opens = true
   readyState = 1
   onopen: (() => void) | null = null
   onclose: ((e: { code: number }) => void) | null = null
@@ -60,46 +62,20 @@ class FakeWebSocket {
   sent: { voice_id?: string; sentence_id?: string }[] = []
   constructor() {
     FakeWebSocket.made.push(this)
-    setTimeout(() => this.onopen?.(), 0)
+    if (FakeWebSocket.opens) setTimeout(() => this.onopen?.(), 0)
   }
   send(frame: string) {
     this.sent.push(JSON.parse(frame))
   }
-  close() {}
+  close = vi.fn()
 }
 
 const refusedVoice = { ok: false, status: 403, text: async () => '{"detail":{"code":"voice.not_offered"}}' }
+const noRight = { ok: false, status: 403, text: async () => '{"message":"Permission denied to synthesize voice."}' }
 const unavailable = { ok: false, status: 503 }
 
-const field = (name: string): unknown[] =>
-  vi.mocked(fetchWithAuth).mock.calls.map(([, init]) => (init!.body as FormData).get(name))
-const posted = (): unknown[] => field('voice_id')
-
-const audio = {
-  ok: true,
-  headers: { get: () => null },
-  blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(4) }),
-}
-
-/** Plays every buffer to its end at once. */
-class FakeAudioContext {
-  currentTime = 0
-  destination = {}
-  state = 'running'
-  resume = () => Promise.resolve()
-  decodeAudioData = () => Promise.resolve({ duration: 1 })
-  createBufferSource = () => {
-    const source = {
-      buffer: null as unknown,
-      onended: null as (() => void) | null,
-      connect() {},
-      stop() {},
-      start: () => queueMicrotask(() => source.onended?.()),
-    }
-    return source
-  }
-  createGain = () => ({ gain: { value: 1 }, connect() {} })
-}
+const posted = (): unknown[] =>
+  vi.mocked(fetchWithAuth).mock.calls.map(([, init]) => (init!.body as FormData).get('voice_id'))
 
 describe('useVoiceOutput — what the server does not offer this person', () => {
   beforeEach(() => {
@@ -108,6 +84,8 @@ describe('useVoiceOutput — what the server does not offer this person', () => 
     FakeWebSocket.made.forEach((socket) => socket.onclose?.({ code: 1000 })) // none is open from before
     vi.clearAllMocks()
     FakeWebSocket.made = []
+    FakeWebSocket.opens = true
+    token.value = `sign-in ${++signIns}`
     selectedVoiceId.value = 'own00001'
   })
 
@@ -151,33 +129,48 @@ describe('useVoiceOutput — what the server does not offer this person', () => 
     await vi.waitFor(() => expect(posted()).toEqual(['own00001']))
   })
 
-  it('records nothing for a refusal that arrives after another sign-in', async () => {
-    token = 'ended-before-close'
+  it('closes the connection with its sign-in, and the next one gets its own', async () => {
     const { speakStreaming } = useVoiceOutput()
     await speakStreaming('one')
+    const ended = FakeWebSocket.made[0]
 
-    token = 'present-after-close'
-    FakeWebSocket.made[0].onclose?.({ code: 4003 })
+    token.value = 'another'
+    expect(ended.close).toHaveBeenCalledTimes(1)
+    ended.onclose?.({ code: 4003 }) // its refusal says nothing about the one signed in now
     await speakStreaming('two')
 
+    expect(FakeWebSocket.made).toHaveLength(2)
     expect(FakeWebSocket.made[1].sent).toHaveLength(1)
     expect(fetchWithAuth).not.toHaveBeenCalled() // what the ended sign-in asked for is not said to another
     expect(notifySpeechNotPermitted).not.toHaveBeenCalled()
+    expect(notifySpeechUnavailable).not.toHaveBeenCalled()
   })
 
-  it('keeps what the present sign-in asked for on a connection refused to an ended one', async () => {
-    vi.stubGlobal('AudioContext', FakeAudioContext)
-    vi.mocked(fetchWithAuth).mockResolvedValue(audio as unknown as Response)
-    token = 'ended-before-ask'
+  it('gives up a connection still being made when its sign-in ends', async () => {
+    FakeWebSocket.opens = false
     const { speakStreaming } = useVoiceOutput()
-    await speakStreaming('one')
+    const sending = speakStreaming('one')
+    await vi.waitFor(() => expect(FakeWebSocket.made).toHaveLength(1))
 
-    token = 'present-before-close'
-    await speakStreaming('two')
-    FakeWebSocket.made[0].onclose?.({ code: 4003 })
+    token.value = 'another-while-connecting'
+    await sending
 
-    await vi.waitFor(() => expect(field('text')).toEqual(['two']))
-    expect(notifySpeechNotPermitted).not.toHaveBeenCalled()
+    expect(FakeWebSocket.made[0].close).toHaveBeenCalledTimes(1)
+    expect(FakeWebSocket.made[0].sent).toEqual([])
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+  })
+
+  it('stops after one notice when speech is refused over HTTP', async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValue(noRight as unknown as Response)
+    const { speak, speakStreaming } = useVoiceOutput()
+
+    await speak('one', true)
+    await speak('two', true)
+    await speakStreaming('three')
+
+    expect(fetchWithAuth).toHaveBeenCalledTimes(1)
+    expect(FakeWebSocket.made).toHaveLength(0)
+    expect(notifySpeechNotPermitted).toHaveBeenCalledTimes(1)
     expect(notifySpeechUnavailable).not.toHaveBeenCalled()
   })
 
@@ -203,7 +196,7 @@ describe('useVoiceOutput — what the server does not offer this person', () => 
     expect(FakeWebSocket.made).toHaveLength(1)
     expect(fetchWithAuth).not.toHaveBeenCalled()
 
-    token = 'second'
+    token.value = 'second'
     await speakStreaming('four')
     expect(FakeWebSocket.made).toHaveLength(2)
   })
