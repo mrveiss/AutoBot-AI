@@ -37,21 +37,6 @@ def sample_man_page_content():
     return content
 
 
-@pytest.fixture
-def empty_man_page_content():
-    """ManPageContent with no useful data (command not found)."""
-    content = MagicMock()
-    content.command = "nonexistent_cmd_xyz"
-    content.section = "1"
-    content.title = ""
-    content.synopsis = ""
-    content.description = ""
-    content.options = ""
-    content.examples = ""
-    content.see_also = ""
-    return content
-
-
 # ---------------------------------------------------------------------------
 # _serialize_man_page
 # ---------------------------------------------------------------------------

@@ -82,12 +82,12 @@ def _leaf_stub(name: str, **attrs) -> types.ModuleType:
 
 
 _leaf_stub("utils.error_catalog", get_error=MagicMock())
-_leaf_stub("utils.catalog_http_exceptions", raise_auth_error=MagicMock(), raise_http_error=MagicMock())
+_leaf_stub("utils.catalog_http_exceptions", raise_auth_error=MagicMock())
 _pkg_stub("utils")
 
 _leaf_stub("auth_middleware", get_current_user=MagicMock())
 
-_pkg_stub("autobot_shared.redis_management.config", REDIS_DATABASES=MagicMock(), DEFAULT_MAX_CONNECTIONS=20)
+_pkg_stub("autobot_shared.redis_management.config")
 
 if "autobot_shared.redis_client" not in sys.modules:
     _rc = types.ModuleType("autobot_shared.redis_client")

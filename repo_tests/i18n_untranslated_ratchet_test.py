@@ -81,10 +81,6 @@ def _load(code: str) -> dict[str, str]:
     return load(code, _LOCALES)
 
 
-def _untranslated(code: str) -> list[str]:
-    return _untranslated_keys(_load("en"), _load(code))
-
-
 def test_the_locale_files_this_guard_reads_are_present() -> None:
     """A renamed locale directory would make every count zero, and zero passes."""
     assert _LOCALES.is_dir(), f"{_LOCALES} is missing — this guard is pinned to the wrong path"

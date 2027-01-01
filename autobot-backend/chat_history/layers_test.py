@@ -4,8 +4,6 @@
 # Author: mrveiss
 """Tests for the tiered L0-L3 context wake-up stack (#5066)."""
 
-import importlib
-import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -16,17 +14,6 @@ from knowledge.search_filters import SYSTEM_SCOPE
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _reload_layers(tiered_enabled: bool = False):
-    """Reload the layers module with a specific env-var value."""
-    with patch.dict("os.environ", {"TIERED_CONTEXT_ENABLED": "true" if tiered_enabled else "false"}):
-        if "chat_history.layers" in sys.modules:
-            del sys.modules["chat_history.layers"]
-        import chat_history.layers as mod
-
-        importlib.reload(mod)
-        return mod
 
 
 # ---------------------------------------------------------------------------

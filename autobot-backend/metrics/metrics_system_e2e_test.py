@@ -16,6 +16,25 @@ from metrics.system_monitor import system_monitor
 from metrics.workflow_metrics import workflow_metrics
 from tests.test_helpers import live_backend_url
 
+#: The read routes the live probe below asks for.
+PROBED_ENDPOINTS = (
+    "/api/metrics/system/current",
+    "/api/metrics/system/summary",
+    "/api/metrics/performance/summary",
+    "/api/metrics/dashboard",
+)
+
+
+def test_every_probed_metrics_address_is_a_served_route():
+    """The probe only prints a 404, so a moved route has to fail here."""
+    from api.metrics import router
+    from initialization.router_registry.monitoring_routers import MONITORING_ROUTER_CONFIGS
+
+    prefix = next(entry[2] for entry in MONITORING_ROUTER_CONFIGS if entry[0] == "api.metrics")
+    served = {f"/api{prefix}{route.path}" for route in router.routes if "GET" in route.methods}
+
+    assert set(PROBED_ENDPOINTS) <= served
+
 
 async def test_workflow_metrics():
     """Test workflow metrics collection"""
@@ -174,15 +193,8 @@ async def test_metrics_api_integration():
         # Test API endpoints
         import aiohttp
 
-        endpoints_to_test = [
-            "/api/metrics/system/current",
-            "/api/metrics/system/health",
-            "/api/metrics/performance/summary",
-            "/api/metrics/dashboard",
-        ]
-
         async with aiohttp.ClientSession() as session:
-            for endpoint in endpoints_to_test:
+            for endpoint in PROBED_ENDPOINTS:
                 try:
                     async with session.get(live_backend_url() + endpoint) as response:
                         if response.status == 200:

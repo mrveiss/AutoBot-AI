@@ -300,9 +300,8 @@ python -m pytest autobot-backend/api/api_endpoints_performance_test.py -s
 
 ```python
 import pytest
-from testkit.benchmark_base import benchmark_test
 
-@benchmark_test  # the `performance` marker, for one test in a module of other tests
+@pytest.mark.performance  # for one test in a module of other tests
 def test_performance():
     # Benchmark test
     pass

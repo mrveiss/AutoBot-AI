@@ -265,14 +265,6 @@ async def test_sse_transport_receive_timeout():
 # ---------------------------------------------------------------------------
 
 
-def _make_http_client(response_data: Dict[str, Any]) -> MCPClient:
-    """Return an MCPClient whose HTTPTransport returns a fixed response."""
-    client = MCPClient("http://mcp.example.com")
-    transport = client._transport
-    transport._pending = response_data
-    return client
-
-
 @pytest.mark.anyio
 async def test_mcp_client_discover_tools():
     """MCPClient.discover_tools() parses MCPToolDefinition objects."""

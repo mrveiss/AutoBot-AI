@@ -46,18 +46,6 @@ def stub_mw():
     return _StubMiddleware()
 
 
-@pytest.fixture(scope="module")
-def jwks_response(stub_mw, monkeypatch):
-    """Build a JWKS dict using our stub middleware."""
-    # Patch get_auth_middleware to return the stub
-    from unittest.mock import patch
-
-    import api.jwks as jwks_module
-
-    with patch.object(jwks_module, "get_auth_middleware", return_value=stub_mw):
-        return jwks_module._build_jwks()
-
-
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------

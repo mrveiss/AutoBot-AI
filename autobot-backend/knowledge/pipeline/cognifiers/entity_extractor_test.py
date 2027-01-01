@@ -22,7 +22,6 @@ spacy = pytest.importorskip("spacy")
 # real LLM stack being installed.
 # ---------------------------------------------------------------------------
 _mock_llm_mod = ModuleType("llm_shared")
-_mock_llm_mod.LLMInterface = type("LLMInterface", (), {})  # type: ignore[attr-defined]
 sys.modules.setdefault("llm_shared", _mock_llm_mod)
 
 # Stub autobot_shared to satisfy any transitive imports.

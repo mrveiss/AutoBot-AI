@@ -24,24 +24,6 @@ import api.self_capabilities as sc
 # ---------------------------------------------------------------------------
 
 
-def _make_route(
-    path: str,
-    method: str = "GET",
-    tags: list | None = None,
-    summary: str = "Test",
-) -> dict:
-    """Build a minimal OpenAPI path-item dict for one operation."""
-    return {
-        path: {
-            method.lower(): {
-                "summary": summary,
-                "tags": tags or ["test"],
-                "operationId": f"{method.lower()}_{path.strip('/').replace('/', '_')}",
-            }
-        }
-    }
-
-
 def _stub_app(route_count: int = 5) -> MagicMock:
     """Minimal FastAPI app mock."""
     app = MagicMock()

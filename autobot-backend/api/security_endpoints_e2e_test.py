@@ -155,18 +155,6 @@ async def test_security_endpoints():
             except Exception as e:
                 print(f"❌ Audit log test failed: {e}")  # noqa: print
 
-        # Test secure terminal WebSocket (basic connection test)
-        print("\n🖥️  Testing secure terminal WebSocket availability...")  # noqa: print
-        try:
-            # Just check if the endpoint is available (can't easily test WebSocket here)
-            pass
-
-            ws_url = live_backend_url().replace("http://", "ws://") + "/api/terminal/ws/secure/test_session"
-            print(f"   WebSocket URL: {ws_url}")  # noqa: print
-            print("   ℹ️  WebSocket functionality requires separate testing")  # noqa: print
-        except Exception as e:
-            print(f"   ℹ️  WebSocket test skipped: {e}")  # noqa: print
-
         print("\n✅ Security endpoints integration test completed!")  # noqa: print
 
     except Exception as e:

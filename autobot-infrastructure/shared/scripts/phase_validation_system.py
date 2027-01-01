@@ -286,7 +286,7 @@ class PhaseValidationCriteria:
                 "autobot-backend/utils/advanced_cache_manager.py",
             ],
             "directories": ["autobot-backend/utils/", "autobot-backend/services/"],
-            "endpoints": ["/api/metrics/system/health"],
+            "endpoints": ["/api/metrics/system/summary"],
             "performance_metrics": {
                 "api_response_time": 100,  # ms
                 "memory_usage": 85,  # percentage

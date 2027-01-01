@@ -285,13 +285,14 @@ async def test_execute_with_tracking_calls_analytics():
         payload={},
     )
 
-    with (
-        patch("agents.base_agent.get_agent_analytics", return_value=mock_analytics, create=True),
-        patch("agents.base_agent.TaskStatus", TaskStatus, create=True),
-    ):
+    with patch("services.agent_analytics.get_agent_analytics", return_value=mock_analytics):
         response = await dummy.execute_with_tracking(request)
 
     assert response.status == "success"
+    started = mock_analytics.track_task_start.await_args.kwargs
+    assert (started["agent_id"], started["task_name"]) == ("dummy", "test")
+    completed = mock_analytics.track_task_complete.await_args.kwargs
+    assert (completed["task_id"], completed["status"]) == (started["task_id"], TaskStatus.COMPLETED)
 
 
 @pytest.mark.asyncio
@@ -324,14 +325,15 @@ async def test_execute_with_tracking_records_failure():
     mock_analytics.track_task_start = AsyncMock(return_value=MagicMock())
     mock_analytics.track_task_complete = AsyncMock(return_value=MagicMock())
 
-    with (
-        patch("agents.base_agent.get_agent_analytics", return_value=mock_analytics, create=True),
-        patch("agents.base_agent.TaskStatus", TaskStatus, create=True),
-    ):
+    with patch("services.agent_analytics.get_agent_analytics", return_value=mock_analytics):
         response = await broken.execute_with_tracking(request)
 
     assert response.status == "error"
     assert "intentional failure" in (response.error or "")
+    started = mock_analytics.track_task_start.await_args.kwargs
+    completed = mock_analytics.track_task_complete.await_args.kwargs
+    assert (completed["task_id"], completed["status"]) == (started["task_id"], TaskStatus.FAILED)
+    assert completed["error_message"] == "intentional failure"
 
 
 # ---------------------------------------------------------------------------

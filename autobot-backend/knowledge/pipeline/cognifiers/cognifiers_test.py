@@ -38,7 +38,6 @@ def _stubbed_import_modules():
     saved = {name: sys.modules.get(name) for name in ("llm_shared", "autobot_shared.redis_client")}
 
     _mock_llm = ModuleType("llm_shared")
-    _mock_llm.LLMInterface = MagicMock
     sys.modules["llm_shared"] = _mock_llm
 
     _mock_redis_mod = ModuleType("autobot_shared.redis_client")
@@ -102,18 +101,6 @@ def sample_chunk():
         content="Python is used by Google.",
         document_id=uuid4(),
         chunk_index=0,
-    )
-
-
-@pytest.fixture
-def sample_entity():
-    doc_id = uuid4()
-    return Entity(
-        name="Python",
-        canonical_name="python",
-        entity_type="TECHNOLOGY",
-        source_document_id=doc_id,
-        source_chunk_ids=[uuid4()],
     )
 
 

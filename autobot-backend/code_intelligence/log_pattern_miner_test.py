@@ -61,17 +61,6 @@ def sample_standard_logs():
 
 
 @pytest.fixture
-def sample_python_logs():
-    """Sample logs in Python logging format."""
-    return """INFO:backend.api:Request received
-ERROR:backend.api:Database connection failed
-WARNING:backend.service:Slow query detected
-INFO:backend.api:Request completed
-ERROR:backend.api:Database connection failed
-"""
-
-
-@pytest.fixture
 def sample_mixed_logs():
     """Sample logs with various patterns."""
     base_time = datetime.now()

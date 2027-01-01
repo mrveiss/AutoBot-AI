@@ -55,13 +55,6 @@ def _make_finding(severity: str = "high", ftype: str = "bug") -> dict:
     }
 
 
-def _async_none(*_, **__):
-    """AsyncMock return that yields None (SQLAlchemy select dedup lookup)."""
-    m = MagicMock()
-    m.scalar_one_or_none = MagicMock(return_value=None)
-    return m
-
-
 def _make_session(existing_proposal=None):
     """Return an AsyncMock session with execute returning a row or None for dedup."""
     session = AsyncMock()

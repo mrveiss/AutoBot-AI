@@ -36,23 +36,21 @@ def _make_agent(npu_available: bool = True) -> NPUCodeSearchAgent:
         mock_worker.return_value.detect_capabilities.return_value = {
             "openvino_npu_available": npu_available,
         }
-        # Patch Core so _init_npu doesn't need real OpenVINO
-        with patch("agents.npu_code_search_agent.Core", MagicMock(), create=True):
-            agent = NPUCodeSearchAgent.__new__(NPUCodeSearchAgent)
-            # Manually set required attributes to avoid full __init__
-            agent.logger = MagicMock()
-            agent.redis_client = MagicMock()
-            agent.redis_async_client = None
-            agent.npu_available = npu_available
-            agent.npu_search_engine = None
-            agent.index_prefix = "autobot:code:index:"
-            agent.search_cache_prefix = "autobot:search:cache:"
-            agent.cache_ttl = 3600
-            agent._index_locks = {}
-            agent._npu_by_source = {}
-            agent.stats = SearchStats(0, 0.0, False, False, 0)
-            agent.supported_extensions = NPUCodeSearchAgent._get_supported_extensions()
-            agent.language_patterns = NPUCodeSearchAgent._get_language_patterns()
+        agent = NPUCodeSearchAgent.__new__(NPUCodeSearchAgent)
+        # Manually set required attributes to avoid full __init__
+        agent.logger = MagicMock()
+        agent.redis_client = MagicMock()
+        agent.redis_async_client = None
+        agent.npu_available = npu_available
+        agent.npu_search_engine = None
+        agent.index_prefix = "autobot:code:index:"
+        agent.search_cache_prefix = "autobot:search:cache:"
+        agent.cache_ttl = 3600
+        agent._index_locks = {}
+        agent._npu_by_source = {}
+        agent.stats = SearchStats(0, 0.0, False, False, 0)
+        agent.supported_extensions = NPUCodeSearchAgent._get_supported_extensions()
+        agent.language_patterns = NPUCodeSearchAgent._get_language_patterns()
     return agent
 
 

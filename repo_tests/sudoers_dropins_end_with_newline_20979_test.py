@@ -102,10 +102,6 @@ def _problems(docs: list[tuple[str, object]]) -> list[str]:
     return out
 
 
-def _load_all(path: Path) -> list[tuple[str, object]]:
-    return _parse(path)[0]
-
-
 def _parse(path: Path) -> tuple[list[tuple[str, object]], str | None]:
     """Return (docs, problem). An unparseable file is skipped (a Jinja-templated file
     is not YAML until rendered) unless it mentions the sudoers drop-in directory, in

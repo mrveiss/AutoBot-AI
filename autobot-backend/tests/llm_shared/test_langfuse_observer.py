@@ -27,11 +27,6 @@ class FakeRequest:
 
 
 @dataclass
-class FakeToolCall:
-    name: str
-
-
-@dataclass
 class FakeResponse:
     request_id: str = "req-1"
     content: str = "hello"

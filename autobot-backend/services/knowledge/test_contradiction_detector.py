@@ -34,17 +34,6 @@ _autobot_shared = _stub("autobot_shared")
 _redis_mod = _stub("autobot_shared.redis_client")
 _redis_mod.get_async_redis_client = AsyncMock()  # type: ignore[attr-defined]
 
-# llm_interface stub
-_llm_mod = _stub("llm_interface")
-
-
-class _FakeLLMType:
-    EXTRACTION = "extraction"
-
-
-_llm_mod.LLMType = _FakeLLMType  # type: ignore[attr-defined]
-_llm_mod.get_llm_interface = MagicMock()  # type: ignore[attr-defined]
-
 # Load the module under test via spec to bypass package __init__ imports
 _MODULE_PATH = Path(__file__).parent / "contradiction_detector.py"
 _spec = importlib.util.spec_from_file_location(

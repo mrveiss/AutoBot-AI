@@ -341,10 +341,6 @@ def _scan() -> list[str]:
     return list(_sweep()[0])
 
 
-def _files_with_sites() -> set[str]:
-    return {site.split(":", 1)[0] for site in _scan()}
-
-
 def test_the_scan_reaches_the_primitives_it_guards() -> None:
     """A matcher that matches nothing makes every assertion below vacuous."""
     sites = _scan()

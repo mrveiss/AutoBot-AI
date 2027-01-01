@@ -89,10 +89,6 @@ def _files_with_outbound_calls(root: Path) -> list[str]:
         return []
 
 
-def _site_total(root: Path) -> int:
-    return sum(c["detected"] + c["declared"] for c in census_by_path(root).values())
-
-
 #: Measured on origin/main at 497f439b46: 468 outbound calls in 186 files plus 2 declared (baseline 454 unguarded in 175 paths). ``roots`` lists every
 #: top-level tree the sweep reaches; a new top-level tree with an outbound call fails the scope check
 #: loudly (widen it) rather than being swept silently outside the declared scope.

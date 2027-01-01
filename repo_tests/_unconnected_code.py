@@ -23,7 +23,6 @@ symbol in anywhere new turns the entry stale and the gate asks for it to be remo
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 from repo_tests import _unconnected_frontend as frontend
 from repo_tests import _unconnected_modules as modules
@@ -76,7 +75,3 @@ def declared_state(tree: Tree, entry: str) -> tuple[list[str], list[str]]:
 def declared_allowed(entry: str) -> list[str]:
     """The reference files an entry says are not real consumers."""
     return sorted(p for p in entry.split("=", 1)[1].split(",") if p)
-
-
-def repo_state(root: Path) -> tuple[Tree, "routes.Audit"]:
-    return Tree.of_repo(root), routes.Audit(root)

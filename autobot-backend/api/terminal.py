@@ -56,8 +56,6 @@ Key Components:
 
 4. WebSocket Endpoints
    - /api/terminal/ws/{session_id} - Primary WebSocket endpoint
-   - /api/terminal/ws/simple/{session_id} - Simple WebSocket (legacy)
-   - /api/terminal/ws/secure/{session_id} - Secure WebSocket (legacy)
 
 Message Protocol:
 ----------------

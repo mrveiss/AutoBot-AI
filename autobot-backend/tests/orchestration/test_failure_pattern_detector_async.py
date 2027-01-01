@@ -39,10 +39,6 @@ _CHAIN_B = "pool-exhausted → no-connections"
 _ERROR_TYPE = "TimeoutError"
 
 
-def _pattern_key(detector: FailurePatternDetector, chain: str) -> str:
-    return f"{PATTERN_KEY_PREFIX}{detector.hash_causal_chain(chain)}"
-
-
 # ---------------------------------------------------------------------------
 # detect_pattern — async path uses await on get()
 # ---------------------------------------------------------------------------

@@ -35,7 +35,6 @@ def _stubbed_import_modules():
     saved = {name: sys.modules.get(name) for name in ("llm_shared", "autobot_shared.redis_client")}
 
     _mock_llm = ModuleType("llm_shared")
-    _mock_llm.LLMInterface = MagicMock
     sys.modules["llm_shared"] = _mock_llm
 
     _mock_redis_mod = ModuleType("autobot_shared.redis_client")
