@@ -8,6 +8,7 @@ import re
 import shlex
 from pathlib import Path
 
+import pytest
 from repo_tests._paths import repo_root
 
 from tools.lint._comment_syntax import strip_trailing_comment
@@ -17,16 +18,25 @@ _ROOTS = (".github/workflows", ".github/actions")
 
 #: Each way a CI file installs, invokes or authenticates Claude Code.
 _CLAUDE_USE = re.compile(r"@anthropic-ai/claude-code|claude-code-action|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY")
-#: ``claude`` (or ``npx [-y] claude``) as the COMMAND of a shell statement, with or without flags or arguments: after
-#: the start of the text, ``;``, ``&&``, ``||``, ``|``, ``(`` or a backtick, and any run of prefixes that leave the next
-#: word the command (``sudo``, ``exec``, ``time``, ``env``, ``then``/``do``/``else``, ``VAR=value``). The word after
-#: ``echo`` or inside a string is a message, not a call (string literals are masked before this runs).
-#: Read word by word (_cli_call), never by one nested-repeat regex: that form backtracks exponentially (CodeQL
-#: py/redos, alert 1390).
+#: ``claude`` as the COMMAND of a shell statement, with or without flags or arguments: after the start of the text,
+#: ``;``, ``&&``, ``||``, ``|``, ``(`` or a backtick, and any run of prefixes that leave a later word the command
+#: (``sudo``, ``timeout 5``, ``nice -n 10``, ``then``/``do``/``else``, ``VAR=value``, ``npx``, ``bunx``,
+#: ``pnpm dlx``). The word after ``echo`` or inside a string is a message, not a call (string literals are masked
+#: before this runs). Read word by word (_cli_call), never by one nested-repeat regex: that form backtracks
+#: exponentially (CodeQL py/redos, alert 1390).
 _PIECES = re.compile(r"[;&|(`]+|[^\s;&|(`]+")
-_PREFIX_WORDS = frozenset({"sudo", "exec", "xargs", "nohup", "command", "time", "env", "then", "do", "else", "elif"})
+_KEYWORDS = frozenset({"then", "do", "else", "elif"})
+#: Commands that run their operand, each with the options that take the next word.
+_WRAPPERS = {
+    "sudo": frozenset({"-u", "-g", "--user", "--group"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "xargs": frozenset({"-n", "-I", "-L", "-P"}),
+    "npx": frozenset({"-p", "--package"}),
+    **{name: frozenset() for name in ("exec", "nohup", "command", "time", "bunx", "dlx")},
+}
 _ASSIGNMENT = re.compile(r"\w+=")
-_NPX_YES = frozenset({"-y", "--yes"})
 #: ``claude -p`` / ``claude --print`` anywhere in the (masked) code: the print flag is never prose in a command.
 _CLAUDE_PRINT = re.compile(r"\bclaude\s+(?:-p|--print)\b")
 #: ``sh -c '...'``: the quoted text IS a command, so it is judged as one.
@@ -69,22 +79,38 @@ def _commands(code: str) -> list[str]:
     return [rest.replace("`", " ; ") if masked is None else masked, *inner]
 
 
-def _cli_call(command: str) -> bool:
-    """``claude`` (or ``npx [-y] claude``) is the command word of some statement in *command* (linear scan)."""
-    at_command, after_npx = True, False
-    for piece in _PIECES.findall(command):
-        if piece[0] in ";&|(`":
-            at_command, after_npx = True, False
-        elif at_command and piece == "claude":
-            return True
-        elif after_npx and piece in _NPX_YES:
-            continue
-        elif at_command and not after_npx and (piece in _PREFIX_WORDS or _ASSIGNMENT.match(piece)):
-            continue
-        elif at_command and not after_npx and piece == "npx":
-            after_npx = True
+def _operand(words: list[str]) -> list[str]:
+    """What the wrapper ``words[0]`` runs: the words after its options (and, for ``timeout``, its duration)."""
+    name, at = words[0], 1
+    while at < len(words) and (words[at].startswith("-") or _ASSIGNMENT.match(words[at])):
+        if name == "command" and words[at] in ("-v", "-V"):  # a lookup, not a run
+            return []
+        at += 2 if words[at] in _WRAPPERS[name] else 1
+    return words[at + 1 if name == "timeout" else at :]
+
+
+def _command_word(words: list[str]) -> str:
+    """The word a statement runs once its prefixes are read past."""
+    while words:
+        if words[0] in _WRAPPERS:
+            words = _operand(words)
+        elif words[0] in _KEYWORDS or _ASSIGNMENT.match(words[0]) or words[:2] in (["pnpm", "dlx"], ["yarn", "dlx"]):
+            words = words[1:]
         else:
-            at_command, after_npx = False, False
+            return words[0]
+    return ""
+
+
+def _cli_call(command: str) -> bool:
+    """``claude`` is the command word of some statement in *command* (linear scan)."""
+    statement: list[str] = []
+    for piece in [*_PIECES.findall(command), ";"]:
+        if piece[0] not in ";&|(`":
+            statement.append(piece)
+        elif _command_word(statement) == "claude":
+            return True
+        else:
+            statement = []
     return False
 
 
@@ -177,3 +203,23 @@ def test_a_bare_cli_call_in_any_file_type_is_caught_and_prose_is_not(tmp_path: P
         (wf / f"call{i}.sh").write_text(f"#!/bin/sh\n{call}\n", encoding="utf-8")
     (wf / "noext").write_text("claude --print x\n", encoding="utf-8")
     assert len(_offenders(tmp_path)) == len(calls) + 1
+
+
+@pytest.mark.parametrize(
+    ("call", "contrast"),
+    [
+        ("env FOO=1 claude --model x", "env FOO=claude pytest"),
+        ("env -i claude --model x", "env -u claude pytest"),
+        ("timeout 5 claude --model x", "timeout 5 pytest claude"),
+        ("timeout -s KILL 5m claude", "timeout -s KILL 5m pytest -k claude"),
+        ("nice claude --model x", "nice pytest claude"),
+        ("nice -n 10 claude", "nice -n 10 ls claude"),
+        ("nohup claude --model x", "nohup ./claude.sh"),
+        ("command claude --model x", "command -v claude"),
+        ("pnpm dlx claude", "pnpm dlx prettier claude"),
+        ("bunx claude", "bunx prettier claude"),
+    ],
+)
+def test_a_prefixed_or_package_runner_call_is_caught_and_its_contrast_is_not(call: str, contrast: str) -> None:
+    assert _uses_claude(f"  run: {call}")
+    assert not _uses_claude(f"  run: {contrast}")

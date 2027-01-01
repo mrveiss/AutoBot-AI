@@ -21,6 +21,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -387,31 +388,89 @@ def test_explain_reports_the_overage_in_lines_against_the_pin(tmp_path) -> None:
     assert "(env SLM_MAX_DUP_LINES)" in output
 
 
-@pytest.mark.parametrize(
-    ("step_id", "trees", "log", "pin"),
-    [
-        ("main_scope", "autobot-backend autobot-frontend/src", "${DUP_LOG_DIR}/main-dup.log", "MAX_DUP_LINES"),
-        (
-            "slm_scope",
-            "autobot_shared autobot-slm-backend autobot-slm-frontend/src",
-            "${DUP_LOG_DIR}/slm-gate.log",
-            "SLM_MAX_DUP_LINES",
-        ),
-    ],
-)
+#: jscpd options that take the next word, so that word is not a scanned path.
+_JSCPD_VALUE_OPTIONS = frozenset({"-k", "-l", "-f", "-i", "-r"})
+_ARRAY_READ = re.compile(r'^\s*read -r -a (\w+) <<< "\$\{(\w+)\}"\s*$', re.MULTILINE)
+
+
+def _scanned_operands(run: str) -> list[str]:
+    """The path operands of the step's one jscpd call."""
+    calls = [line for line in run.replace("\\\n", " ").splitlines() if "jscpd@" in line]
+    assert len(calls) == 1, f"expected one jscpd call, found {len(calls)}"
+    words = iter(shlex.split(calls[0].split("|")[0]))
+    assert any("jscpd@" in word for word in words)  # consumes the words up to the package
+    operands = []
+    for word in words:
+        if word in _JSCPD_VALUE_OPTIONS:
+            next(words, None)
+        elif not word.startswith("-") and word != "2>&1":
+            operands.append(word)
+    return operands
+
+
+def _scans_the_scope(run: str, dirs_var: str) -> bool:
+    """jscpd scans exactly the array read from *dirs_var*, which nothing else in the script assigns."""
+    reads = _ARRAY_READ.findall(run)
+    if [var for _, var in reads] != [dirs_var]:
+        return False
+    array = reads[0][0]
+    if re.search(rf"(?:^|[\s;]){array}(?:\+?=|\[)|\b{dirs_var}=", run, re.MULTILINE):
+        return False
+    return _scanned_operands(run) == [f"${{{array}[@]}}"]
+
+
+_GATES = [
+    ("main_scope", "autobot-backend autobot-frontend/src", "main-dup.log", "MAX_DUP_LINES"),
+    ("slm_scope", "autobot_shared autobot-slm-backend autobot-slm-frontend/src", "slm-gate.log", "SLM_MAX_DUP_LINES"),
+    ("tooling_scope", "scripts tools pipeline-scripts", "tooling-gate.log", "TOOLING_MAX_DUP_LINES"),
+    (
+        "cross_gui_scope",
+        "autobot-frontend/src autobot-slm-frontend/src autobot-plugins libs/autobot-ui",
+        "cross-gui-gate.log",
+        "CROSS_GUI_MAX_DUP_LINES",
+    ),
+    (
+        "cross_backend_scope",
+        "autobot-backend autobot-slm-backend autobot_shared plugins",
+        "cross-backend-gate.log",
+        "CROSS_BACKEND_MAX_DUP_LINES",
+    ),
+]
+
+
+@pytest.mark.parametrize(("step_id", "trees", "log", "pin"), _GATES)
 def test_each_gate_scans_its_declared_scope_and_applies_its_own_pin(step_id, trees, log, pin) -> None:
     """The boundary a reader meets in the env comments must be the one scanned (RATCHET_BASELINES rule 2).
 
     Also pins that the percentage gate is gone: jscpd's own ``--threshold`` must
     not come back beside the count.
     """
-    run = _step(step_id)["run"]
+    step = _step(step_id)
+    run = step["run"]
 
     dirs_var = step_id.upper() + "_DIRS"  # main_scope -> MAIN_SCOPE_DIRS, declared once in the job env
     assert _job()["env"][dirs_var] == trees
-    assert f'"${{{dirs_var}}}"' in run, "the step must scan the job-level scope it declares"
-    assert f'scripts/duplication_gate.py "{log}" "${{{pin}}}"' in run
+    assert dirs_var not in step.get("env", {}), "a step env would replace the declared scope"
+    assert _scans_the_scope(run, dirs_var), "jscpd must scan the array built from the job-level scope"
+    assert f'scripts/duplication_gate.py "${{DUP_LOG_DIR}}/{log}" "${{{pin}}}"' in run
     assert "--threshold" not in run
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"${scope[@]}"', "autobot-backend"),  # a hardcoded folder, the variable still read
+        ('"${scope[@]}"', '"${scope[@]}" autobot-backend'),
+        ("${MAIN_SCOPE_DIRS}", "${SLM_SCOPE_DIRS}"),
+        ('<<< "${MAIN_SCOPE_DIRS}"', '<<< "${MAIN_SCOPE_DIRS}"\nscope=(autobot-backend)'),
+        ("read -r -a scope", "MAIN_SCOPE_DIRS=autobot-backend\nread -r -a scope"),
+    ],
+)
+def test_a_gate_that_scans_something_else_fails_the_scope_check(old, new) -> None:
+    run = _step("main_scope")["run"]
+    changed = run.replace(old, new, 1)
+    assert changed != run, f"the contrast no longer applies: {old!r} is not in the step"
+    assert not _scans_the_scope(changed, "MAIN_SCOPE_DIRS")
 
 
 def test_the_pins_are_duplicated_line_counts_not_percentages() -> None:
