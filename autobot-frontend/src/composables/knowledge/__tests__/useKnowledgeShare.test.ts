@@ -66,6 +66,31 @@ describe('useKnowledgeShare', () => {
     expect([share.isOpen.value, share.saveFailed.value]).toEqual([true, true])
   })
 
+  it('reads again before a second try, so a name the first one did add can be removed', async () => {
+    const share = await shown(true)
+    share.isOpen.value = true
+    api.unshareKnowledge.mockRejectedValueOnce(new Error('500'))
+    api.getAccessInfo.mockRejectedValueOnce(new Error('503'))
+    await share.save(['u2'], ['g1'])
+    expect([share.saveFailed.value, share.accessUnread.value, share.saving.value]).toEqual([true, true, false])
+
+    api.getAccessInfo.mockResolvedValue({ ...info(true), shared_with: ['u1', 'u2'] })
+    await share.save(['u1'], ['g1'])
+    expect(api.unshareKnowledge).toHaveBeenLastCalledWith('f1', 'u2', 'user')
+    expect(share.isOpen.value).toBe(false)
+  })
+
+  it('writes nothing while who may see the entry cannot be read', async () => {
+    const share = await shown(true)
+    share.isOpen.value = true
+    api.shareKnowledge.mockRejectedValue(new Error('500'))
+    api.getAccessInfo.mockRejectedValue(new Error('503'))
+    await share.save(['u1', 'u2'], ['g1'])
+    await share.save(['u1', 'u2'], ['g1'])
+    expect(api.shareKnowledge).toHaveBeenCalledTimes(1)
+    expect([share.isOpen.value, share.saveFailed.value]).toEqual([true, true])
+  })
+
   it('holds only the lists the visibility puts in force', async () => {
     expect((await shown(true, 'group')).access.value).toMatchObject({ shared_with: [], group_ids: ['g1'] })
     expect((await shown(true, 'organization')).access.value).toMatchObject({ shared_with: [], group_ids: [] })

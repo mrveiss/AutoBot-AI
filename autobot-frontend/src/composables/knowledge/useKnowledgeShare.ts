@@ -69,26 +69,26 @@ export function useKnowledgeShare(factId: () => string | null) {
   }
 
   async function save(users: string[], groups: string[]): Promise<void> {
-    const before = access.value
-    if (!before || saving.value) return
+    if (!access.value || saving.value) return
     const mine = writes.begin()
     saving.value = true
-    saveFailed.value = false
-    let failed = false
-    try {
-      await writeAccess(api, before, users, groups)
-    } catch (error) {
-      logger.error('Failed to change who may see the entry:', error)
-      failed = true
+    // An earlier write may have been applied in part: compare with what the server holds now.
+    if (accessUnread.value) await load()
+    let failed = accessUnread.value
+    if (!failed && access.value && writes.isCurrent(mine)) {
+      try {
+        await writeAccess(api, access.value, users, groups)
+      } catch (error) {
+        logger.error('Failed to change who may see the entry:', error)
+        failed = true
+      }
     }
     // The state belongs to the entry the write began with; another one may be on screen now.
-    if (writes.isCurrent(mine)) {
-      saving.value = false
-      saveFailed.value = failed
-      if (!failed) isOpen.value = false
-    }
-    // Read again after a failure too: a write may have been applied in part.
+    if (!writes.isCurrent(mine)) return
+    saveFailed.value = failed
+    if (!failed) isOpen.value = false
     await load()
+    if (writes.isCurrent(mine)) saving.value = false
   }
 
   watch(factId, () => {
