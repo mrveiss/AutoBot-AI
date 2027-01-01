@@ -42,7 +42,7 @@ def _bounded_seconds(name: str, raw: str, default: int, low: int, high: int) -> 
 # Issue #18057: env-backed, so a run reaching a limit is a config change, not a release.
 # Read through ``config.misc``: top-level access raises on an empty ``*_timeout`` value.
 _SUBPROCESS_HARD_TIMEOUT = _bounded_seconds(
-    "AUTOBOT_INDEXING_HARD_TIMEOUT", config.misc.indexing_hard_timeout, 1800, 60, 86400
+    "AUTOBOT_INDEXING_HARD_TIMEOUT", config.misc.indexing_hard_timeout, 86400, 60, 86400
 )
 _SUBPROCESS_PROGRESS_TIMEOUT = _bounded_seconds(
     "AUTOBOT_INDEXING_PROGRESS_TIMEOUT", config.misc.indexing_progress_timeout, 300, 30, 14400
@@ -55,7 +55,7 @@ _SUBPROCESS_WATCHDOG_INTERVAL = _bounded_seconds(
     1,
     min(300, _SUBPROCESS_PROGRESS_TIMEOUT),
 )
-# #18055: sizes one vector-store write and the time a run's writes may add to the hard timeout (items per second).
+# #18055: the slowest vector-store write speed (items per second) that one write is sized for.
 _SUBPROCESS_MIN_WRITE_RATE = _bounded_seconds(
     "AUTOBOT_INDEXING_MIN_WRITE_RATE", config.misc.indexing_min_write_rate, 5, 1, 10000
 )

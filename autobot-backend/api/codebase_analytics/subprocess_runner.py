@@ -41,7 +41,6 @@ from .run_status import (
     status_for_returncode,
     watchdog_kill_reason,
 )
-from .write_budget import RunDeadline
 
 logger = get_logger(__name__)
 
@@ -136,7 +135,8 @@ def _progress_snapshot(task_data: dict) -> tuple:
 
 def _track_progress(task_data: dict, last_snapshot, last_time: float) -> tuple:
     """Update the watchdog's view of a task: (snapshot, time it last changed, idle seconds once past the timeout)."""
-    snapshot = _progress_snapshot(task_data)
+    # #18055: a record that cannot be read is no sign of life, so the idle clock keeps running.
+    snapshot = _progress_snapshot(task_data) if task_data else last_snapshot
     now = asyncio.get_running_loop().time()
     if snapshot != last_snapshot:
         return snapshot, now, None
@@ -152,12 +152,13 @@ async def _kill_stale(proc, task_id: str, idle: int, kill_reasons: list[str] | N
 
 
 async def _wait_with_watchdog(
-    proc: asyncio.subprocess.Process, task_id: str, kill_reasons: list[str] | None = None, deadline=None
+    proc: asyncio.subprocess.Process, task_id: str, kill_reasons: list[str] | None = None
 ) -> int:
-    """Wait for the worker, killing it after ``_SUBPROCESS_PROGRESS_TIMEOUT`` seconds without progress (#1341).
+    """Wait for subprocess with progress watchdog (#1341).
 
+    Periodically reads the task state from Redis. If no progress update is observed for
+    ``_SUBPROCESS_PROGRESS_TIMEOUT`` seconds, the subprocess is killed.
     #21003: the cause is appended to ``kill_reasons`` first (both kill paths return -9).
-    #18055: ``deadline`` (:class:`RunDeadline`) moves out as the task state announces items to write.
     """
     last_progress_snapshot = None
     last_progress_time = asyncio.get_running_loop().time()
@@ -167,13 +168,10 @@ async def _wait_with_watchdog(
             return await asyncio.wait_for(proc.wait(), timeout=_SUBPROCESS_WATCHDOG_INTERVAL)
         except asyncio.TimeoutError:
             pass  # Process still running — check progress
-        task_data = await load_task_from_redis(task_id)
-        if not task_data:
-            continue
+
+        task_data = await load_task_from_redis(task_id) or {}
         if task_data.get("status") in TERMINAL_STATUSES:
             return await proc.wait()
-        if deadline is not None:
-            deadline.follow(task_data)
         last_progress_snapshot, last_progress_time, idle = _track_progress(
             task_data, last_progress_snapshot, last_progress_time
         )
@@ -190,20 +188,17 @@ async def _kill_worker(proc) -> None:
 async def _wait_for_exit(proc, task_id: str, source_id: str | None, kill_reasons: list[str]) -> int:
     """Wait for the worker under the hard timeout; return its exit code (-9 when killed here).
 
-    #18055: the limit follows the amount of work (:class:`RunDeadline`).
-
     #21003: a cancelled supervisor must not leave the worker running -- the orphan
     would keep writing findings -- so it kills it, records the run ``cancelled``
     (a terminal status: a late ``completed`` from the orphan is ignored) and re-raises.
     """
-    deadline = None
     try:
-        async with asyncio.timeout(_SUBPROCESS_HARD_TIMEOUT) as limit:
-            deadline = RunDeadline(_SUBPROCESS_HARD_TIMEOUT, limit)
-            return await _wait_with_watchdog(proc, task_id, kill_reasons, deadline)
-    except TimeoutError:
-        logger.error("[Task %s] Subprocess exceeded hard timeout of %d seconds", task_id, deadline.seconds)
-        kill_reasons.append(hard_timeout_kill_reason(deadline.seconds))
+        return await asyncio.wait_for(
+            _wait_with_watchdog(proc, task_id, kill_reasons), timeout=_SUBPROCESS_HARD_TIMEOUT
+        )
+    except asyncio.TimeoutError:
+        logger.error("[Task %s] Subprocess exceeded hard timeout of %d seconds", task_id, _SUBPROCESS_HARD_TIMEOUT)
+        kill_reasons.append(hard_timeout_kill_reason(_SUBPROCESS_HARD_TIMEOUT))
         await _kill_worker(proc)
         return -9
     except asyncio.CancelledError:

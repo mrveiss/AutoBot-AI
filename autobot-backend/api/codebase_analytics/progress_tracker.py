@@ -173,24 +173,29 @@ return outcome
 """
 
 
+#: One save at a time: each serialises the state after the one before it landed, so the record never goes back.
+_SAVE_ORDER = asyncio.Lock()
+
+
 async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
     """Persist task state to Redis so all uvicorn workers can read it (#1179)."""
-    state = indexing_tasks.get(task_id)
-    try:
-        redis = await get_async_redis_client(database="analytics")
-        if redis is None:  # an outage the connection manager reports as no client: same path as a refused connection
-            raise ConnectionError("Redis client unavailable")
-        if state:
-            key = f"{_TASK_REDIS_PREFIX}{task_id}"
-            # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
-            stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
-            record = json.dumps(stamped, default=str)
-            args = (key, record, _TASK_REDIS_TTL, *TERMINAL_STATUSES)
-            if await redis.eval(_SAVE_UNLESS_FINISHED_LUA, 1, *args) == _REPLACED_UNREADABLE:
-                logger.warning("[Task %s] An unreadable task record was replaced", task_id)
-            _note_save_recovered(task_id)
-    except Exception as e:
-        _record_save_failure(task_id, e, state)
+    async with _SAVE_ORDER:
+        state = indexing_tasks.get(task_id)
+        try:
+            redis = await get_async_redis_client(database="analytics")
+            if redis is None:  # no client is an outage: same path as a refused connection
+                raise ConnectionError("Redis client unavailable")
+            if state:
+                key = f"{_TASK_REDIS_PREFIX}{task_id}"
+                # #23018: the sign of life a worker reads to tell a running job from a dead one's claim.
+                stamped = {**state, "updated_at": datetime.now(tz=timezone.utc).isoformat()}
+                record = json.dumps(stamped, default=str)
+                args = (key, record, _TASK_REDIS_TTL, *TERMINAL_STATUSES)
+                if await redis.eval(_SAVE_UNLESS_FINISHED_LUA, 1, *args) == _REPLACED_UNREADABLE:
+                    logger.warning("[Task %s] An unreadable task record was replaced", task_id)
+                _note_save_recovered(task_id)
+        except Exception as e:
+            _record_save_failure(task_id, e, state)
 
 
 async def adopt_saved_task(task_id: str, indexing_tasks: Dict) -> None:

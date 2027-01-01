@@ -26,7 +26,7 @@ from utils.file_categorization import FILE_CATEGORY_CODE
 from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set, fenced_write
 from .progress_tracker import FILE_HASH_REDIS_PREFIX
 from .storage import get_code_collection_async, get_redis_connection
-from .write_budget import REMOVING_OPERATION, chunk_within_watchdog
+from .write_budget import REMOVING_OPERATION, chunk_within_watchdog, reporting_read
 
 logger = get_logger(__name__)
 
@@ -268,7 +268,7 @@ async def _delete_source_documents(collection, task_id: str, source_id: str, pro
     delete keeps its record, and a reindex does not write over documents that were not deleted.
     """
     # #6695: .get/.delete are async def and are awaited directly, never through asyncio.to_thread.
-    existing = await gather_pages(collection.get, where={"source_id": source_id}, include=[])
+    existing = await gather_pages(reporting_read(collection.get, progress), where={"source_id": source_id}, include=[])
     if not (existing and existing.get("ids")):
         logger.info("[Task %s] No existing documents for source %s", task_id, source_id)
         return
@@ -745,10 +745,10 @@ async def _generate_embeddings_with_progress(
 ) -> List[List[float]]:
     """Generate embeddings in super-batches, reporting progress (#1303).
 
-    Splits the full document list into chunks of 1000 and updates
+    Splits the full document list into chunks that fit the watchdog window and updates
     Redis progress after each chunk so the UI shows real progress.
     """
-    super_batch_size = 1000
+    super_batch_size = chunk_within_watchdog(1000)  # #18055
     all_embeddings: List[List[float]] = []
 
     for offset in range(0, total_docs, super_batch_size):

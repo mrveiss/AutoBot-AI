@@ -487,6 +487,7 @@ async def _finish_run(
 ) -> None:
     """Finalize a run whose phases all completed: verify, cross-file rules, mark completed, record the run."""
     update_phase("finalize", "running")
+    await _save_task_to_redis_bound(task_id)  # saved before the finalize work starts
 
     await ensure_lease()
     await _verify_chromadb_storage(task_id, analysis_results)

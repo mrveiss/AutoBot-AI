@@ -71,7 +71,7 @@ register_env_var(
         name="AUTOBOT_INDEXING_ABANDON_GRACE_SECONDS",
         type=int,
         default=300,
-        description="Seconds past the hard timeout before a still-running indexing run reads as abandoned.",
+        description="Slack past the progress window or the hard timeout before a running indexing run reads as gone.",
         component="analytics",
         range=(30, 86400),
     )
@@ -81,8 +81,8 @@ register_env_var(
     EnvVarSpec(
         name="AUTOBOT_INDEXING_HARD_TIMEOUT",
         type=int,
-        default=1800,
-        description="Seconds an indexing subprocess may run, besides the time its writes need, before it is killed.",
+        default=86400,
+        description="Absolute maximum of one indexing run, in seconds; a run that stops reporting ends long before.",
         component="analytics",
         range=(60, 86400),
     )
@@ -115,10 +115,7 @@ register_env_var(
         name="AUTOBOT_INDEXING_MIN_WRITE_RATE",
         type=int,
         default=5,
-        description=(
-            "Slowest vector-store write speed, in items per second, an indexing run is sized for: it bounds one "
-            "write and how far the hard timeout follows the amount of work (#18055)."
-        ),
+        description="Slowest vector-store write speed, in items per second, one indexing write is sized for (#18055).",
         component="analytics",
         range=(1, 10000),
     )
