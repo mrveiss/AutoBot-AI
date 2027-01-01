@@ -2994,7 +2994,9 @@ async def _sync_slm_from_code_source(node_id: str, job_id: str) -> None:
         logger.info("SLM self-sync: pulling from %s@%s:%s", source_user, source_ip, repo_path)
 
     # --- Phase 2: rsync components, then the locale generator's inputs (#22744) ---
-    commit = await get_git_tracker().get_local_commit()  # #24548: once, as the code is taken
+    from services.code_status import copied_source_commit  # noqa: PLC0415
+
+    commit = await copied_source_commit(get_sync_orchestrator()._get_current_git_commit, conn_info, is_local_source)
     if not await _rsync_slm_sources(repo_path, source_user, source_ip, None if is_local_source else ssh_key):
         logger.error("SLM self-sync had failures; services NOT restarted")
         return
@@ -3090,17 +3092,14 @@ async def _broadcast_sync_progress(node_id: str, progress: Dict[str, str]) -> No
 
 
 async def _update_node_version_after_sync(db: AsyncSession, node: Node, node_id: str, commit: str | None) -> None:
-    """
-    Update node version in database after successful sync (Issue #880).
-
-    Helper for sync_node.
-    """
+    """Record on *node* the commit its sync deployed (#880, #24548). Helper for sync_node."""
     from services.code_status import get_latest_code_version, record_synced_commit  # noqa: PLC0415
 
     await db.refresh(node)  # the run wrote this row meanwhile (mark-synced, heartbeats)
     record_synced_commit(node, commit, await get_latest_code_version(db))  # #24548
     await db.commit()
-    logger.info("Node %s synced at %s", node_id, commit or "an unreported commit")
+    level = logging.INFO if commit else logging.WARNING
+    logger.log(level, "Node %s synced at %s", node_id, commit or "an unreported commit")
 
 
 @router.post("/nodes/{node_id}/sync", response_model=NodeSyncResponse)
@@ -3489,7 +3488,8 @@ async def _update_fleet_node_version(node_id: str, commit: str | None) -> None:
             node = result.scalar_one_or_none()
             if node:
                 record_synced_commit(node, commit, await get_latest_code_version(db))
-                logger.info("Fleet sync: %s recorded at %s", node_id, commit or "an unreported commit")
+                level = logging.INFO if commit else logging.WARNING
+                logger.log(level, "Fleet sync: %s recorded at %s", node_id, commit or "an unreported commit")
     except Exception as db_err:
         logger.warning("Fleet sync: could not update %s version: %s", node_id, db_err)
 

@@ -594,7 +594,7 @@ def test_the_self_sync_restarts_inside_the_window_and_writes_what_it_waited_for_
     monkeypatch.setattr(code_sync, "_install_slm_pip_dependencies", AsyncMock(return_value=False))
     monkeypatch.setattr(code_sync, "_build_slm_frontend", AsyncMock(return_value=True))
     monkeypatch.setattr(code_sync, "_mark_slm_node_up_to_date", AsyncMock())
-    monkeypatch.setattr(code_sync, "get_git_tracker", AsyncMock)  # its get_local_commit is awaitable
+    monkeypatch.setitem(sys.modules, "services.code_status", AsyncMock())  # reads the commit of what is copied
     with patch("autobot_shared.network_utils.is_local_ip", return_value=True):
         _run(code_sync._sync_slm_from_code_source("n", "job"))
     assert order == [((), True), "waiting for a copy", "autobot-slm-backend", "nginx", "over"]

@@ -14,10 +14,16 @@ through these functions so none of them can disagree.
 
 from __future__ import annotations
 
+import logging
+from pathlib import Path
+from typing import Awaitable, Callable
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.database import CodeStatus, Node, Setting
+
+logger = logging.getLogger(__name__)
 
 
 def derive_code_status(
@@ -68,6 +74,25 @@ def record_synced_commit(node: Node, version: str | None, latest_version: str | 
         failed = failed and node.code_version == version
         node.code_version = version
     node.code_status = derive_code_status(node.code_version, latest_version, failed) or node.code_status
+
+
+async def copied_source_commit(
+    read_remote: Callable[[str, str, str], Awaitable[str | None]], source: tuple[str, str, str], is_local: bool
+) -> str | None:
+    """HEAD of the checkout that a self-sync copies, *source* being its ``(ip, user, path)`` (#24548).
+
+    Never the stored latest commit: that is not what was copied. None, with a warning, when it cannot be read.
+    """
+    from services.code_tree_lock import head_commit  # noqa: PLC0415
+
+    source_ip, source_user, repo_path = source
+    if is_local:
+        commit = await head_commit(Path(repo_path))
+    else:
+        commit = await read_remote(source_ip, source_user, repo_path)
+    if not commit:
+        logger.warning("The commit of the code source at %s could not be read, so none is recorded", repo_path)
+    return commit or None
 
 
 async def get_latest_code_version(db: AsyncSession) -> str | None:

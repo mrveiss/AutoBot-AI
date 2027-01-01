@@ -34,8 +34,9 @@ def _run(coro):
         loop.close()
 
 
-def _tracker():
-    return MagicMock(get_local_commit=AsyncMock(return_value="a" * 40))
+def _source_head():
+    """Stands in for the module that reads the commit of the checkout being copied (#24548)."""
+    return MagicMock(copied_source_commit=AsyncMock(return_value="a" * 40))
 
 
 def test_build_failure_skips_mark_up_to_date_and_restart() -> None:
@@ -45,7 +46,7 @@ def test_build_failure_skips_mark_up_to_date_and_restart() -> None:
             AsyncMock(return_value=("127.0.0.1", "autobot", "/opt/autobot/code_source")),
         ),
         patch("autobot_shared.network_utils.is_local_ip", return_value=True),
-        patch("api.code_sync.get_git_tracker", return_value=_tracker()),
+        patch.dict(sys.modules, {"services.code_status": _source_head()}),
         patch("api.code_sync._rsync_component_local", AsyncMock(return_value=(True, "ok"))),
         patch("api.code_sync._install_slm_pip_dependencies", AsyncMock(return_value=False)),
         patch("api.code_sync.sync_slm_locale_inputs", AsyncMock(return_value=True)),  # #22744: awaited
@@ -67,7 +68,7 @@ def test_build_success_still_marks_up_to_date_and_restarts() -> None:
             AsyncMock(return_value=("127.0.0.1", "autobot", "/opt/autobot/code_source")),
         ),
         patch("autobot_shared.network_utils.is_local_ip", return_value=True),
-        patch("api.code_sync.get_git_tracker", return_value=_tracker()),
+        patch.dict(sys.modules, {"services.code_status": _source_head()}),
         patch("api.code_sync._rsync_component_local", AsyncMock(return_value=(True, "ok"))),
         patch("api.code_sync._install_slm_pip_dependencies", AsyncMock(return_value=False)),
         patch("api.code_sync.sync_slm_locale_inputs", AsyncMock(return_value=True)),  # #22744: awaited

@@ -76,7 +76,7 @@ Play 1 (SLM server): if the SLM node is in scope
   - restart autobot-slm-backend and wait for the health check
   - sign in with the playbooks' service token
   - POST /api/code-source/notify: the commit the SLM now runs. Sent only by a full, forward deployment of the
-    SLM (not a rollback, no `--tags`, none of the SLM's tags skipped)
+    SLM (not a rollback, no `--tags`, no skipped tag except `slm-agent`)
   - POST /api/code-sync/nodes/{id}/mark-synced with that commit
 
 Play 2 (fleet nodes): every node with fleet roles, also an SLM host that shares its machine with them
