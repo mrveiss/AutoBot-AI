@@ -185,13 +185,19 @@ def canonical_relation_filter(relation_types: List[str] | None) -> Set[str] | No
     return {canonical_relation_type(rt) for rt in relation_types}
 
 
-VALID_ACTIVITY_TYPES: Set[str] = {
-    "chat",
-    "terminal",
-    "file_browser",
-    "browser",
-    "novnc",
+# Activity kind -> the entity type it is stored as (#13840). "file" and "desktop" are the
+# names the activities API documents for "file_browser" and "novnc".
+ACTIVITY_ENTITY_TYPES: Dict[str, str] = {
+    "chat": "CONTEXT",  # not CONVERSATION: that is the one entry per chat, which the orphan clean-up reads
+    "terminal": "TERMINAL_ACTIVITY",
+    "file": "FILE_ACTIVITY",
+    "file_browser": "FILE_ACTIVITY",
+    "browser": "BROWSER_ACTIVITY",
+    "desktop": "DESKTOP_ACTIVITY",
+    "novnc": "DESKTOP_ACTIVITY",
 }
+
+VALID_ACTIVITY_TYPES: Set[str] = set(ACTIVITY_ENTITY_TYPES)
 
 # Relation direction constants
 OUTGOING_DIRECTIONS: Set[str] = {"outgoing", "both"}
@@ -450,6 +456,7 @@ __all__ = [
     "IDENTITY_RELATION_TYPES",
     "RELATION_TYPES",
     "RELATION_TYPE_ALIASES",
+    "ACTIVITY_ENTITY_TYPES",
     "VALID_ACTIVITY_TYPES",
     "OUTGOING_DIRECTIONS",
     "INCOMING_DIRECTIONS",

@@ -145,6 +145,8 @@ class TestActivityIgnoresTheBodyUserId:
         await _store_single_activity(graph, "chat-1", activity, "alice-id")
 
         assert graph.create_activity_entity.await_args.kwargs["user_id"] == "alice-id"
+        # #13840: the kind as the request names it; "terminal_activity" was refused.
+        assert graph.create_activity_entity.await_args.kwargs["activity_type"] == "terminal"
 
 
 # ---------------------------------------------------------------------------

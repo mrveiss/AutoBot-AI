@@ -53,7 +53,7 @@ async def _store_single_activity(
         The created entity, or None when nothing was stored
     """
     return await memory_graph.create_activity_entity(
-        activity_type=f"{activity.type}_activity",
+        activity_type=activity.type,
         session_id=session_id,
         user_id=user_id,
         org_id=org_id,

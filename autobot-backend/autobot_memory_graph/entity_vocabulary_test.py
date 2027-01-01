@@ -43,20 +43,23 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
+from agents.graph_entity_extractor import GraphEntityExtractor
 from api.schemas_knowledge import _VALID_ENTITY_TYPES, EntityCreateRequest
 from autobot_memory_graph import AutoBotMemoryGraph
-from autobot_memory_graph.core import ENTITY_TYPES
+from autobot_memory_graph.core import ENTITY_TYPES, VALID_ACTIVITY_TYPES
 from autobot_memory_graph.owner_scope import OwnerScope
 from autobot_memory_graph.semantic_search import (
     _ENTITY_TYPE_PATTERNS,
     MemoryGraphQueryProcessor,
 )
+from models.atomic_fact import FactType
 from services.security_memory_integration import SecurityMemoryIntegration
 from services.security_memory_scope import (
     SECURITY_ENTITY_TYPES,
     SECURITY_TO_BASE_ENTITY,
     verify_security_entity_vocabulary,
 )
+from tasks.memory_tasks import _upsert_graph_entity
 
 ARTIFACT_TYPES = ("DOCUMENT", "CODE")
 
@@ -332,3 +335,49 @@ class TestSecurityEntityVocabulary:
         await getattr(integration, method)(observations=["o"], metadata=None, **kwargs)
 
         assert json_ops.set.await_args.args[2]["type"] == stored_type
+
+
+class TestTypesBuiltAtRunTime:
+    """#13840: types the literal walk cannot see, because a table or a default picks them."""
+
+    def test_every_fact_type_maps_to_a_declared_type(self) -> None:
+        mapping = GraphEntityExtractor(Mock(), Mock()).fact_to_entity_mapping
+
+        assert set(mapping) == set(FactType)
+        assert set(mapping.values()) <= ENTITY_TYPES
+
+    def test_a_fact_of_no_known_type_gets_a_declared_type(self) -> None:
+        extractor = GraphEntityExtractor(Mock(), Mock())
+        fact = Mock(fact_type=None, original_text="a b", entities=[], confidence=0.9, temporal_type=None)
+
+        candidates = extractor._facts_to_entity_candidates([fact], "conv-1", None)
+
+        assert [c.entity_type in ENTITY_TYPES for c in candidates] == [True]
+
+    @pytest.mark.parametrize("activity_type", sorted(VALID_ACTIVITY_TYPES))
+    async def test_an_activity_of_every_kind_is_stored(self, activity_type: str) -> None:
+        graph, json_ops = _graph()
+        graph.create_relation_by_id = AsyncMock()
+        writer = AutoBotMemoryGraph.create_activity_entity.__wrapped__  # the write is held (#13840)
+
+        await writer(graph, activity_type, "session-1", "user-a", "did something")
+
+        assert json_ops.set.await_args.args[2]["type"] in ENTITY_TYPES
+
+    def test_the_kinds_the_activities_api_documents_are_valid(self) -> None:
+        assert {"terminal", "file", "browser", "desktop"} <= VALID_ACTIVITY_TYPES
+
+    def test_a_kind_filter_finds_the_stored_type(self) -> None:
+        graph, _ = _graph()
+        stored = {"type": "TERMINAL_ACTIVITY", "metadata": {}}
+
+        assert graph._activity_matches_filters(stored, ["terminal"], None)
+        assert not graph._activity_matches_filters(stored, ["browser"], None)
+
+    async def test_an_extracted_entity_with_no_type_gets_a_declared_type(self) -> None:
+        graph = Mock()
+        graph.get_or_create_entity = AsyncMock(return_value=({}, True))
+
+        await _upsert_graph_entity(graph, {"name": "n"}, "session-1", OwnerScope.for_user("user-a"))
+
+        assert graph.get_or_create_entity.await_args.kwargs["entity_type"] in ENTITY_TYPES

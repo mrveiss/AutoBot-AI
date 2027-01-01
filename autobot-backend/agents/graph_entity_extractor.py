@@ -186,15 +186,15 @@ class GraphEntityExtractor:
         self.confidence_threshold = confidence_threshold
         self.enable_relationship_inference = enable_relationship_inference
 
-        # Fact type → Entity type mapping
-        # Note: FactType enum only has: FACT, OPINION, PREDICTION, INSTRUCTION, DEFINITION
-        # We map these to semantic entity types based on content analysis
+        # Fact type → graph entity type. Every value is in ENTITY_TYPES, or create_entity
+        # refuses it (#13840). The vocabulary names no kind of statement, so all but an
+        # instruction are CONTEXT.
         self.fact_to_entity_mapping = {
-            FactType.FACT: "fact",
-            FactType.INSTRUCTION: "task",
-            FactType.DEFINITION: "insight",
-            FactType.OPINION: "opinion",
-            FactType.PREDICTION: "prediction",
+            FactType.FACT: "CONTEXT",
+            FactType.INSTRUCTION: "TASK",
+            FactType.DEFINITION: "CONTEXT",
+            FactType.OPINION: "CONTEXT",
+            FactType.PREDICTION: "CONTEXT",
         }
 
         # Relationship inference keywords. Keys MUST be canonical relation
@@ -347,7 +347,7 @@ class GraphEntityExtractor:
 
         # Group facts by entity type
         for fact in facts:
-            entity_type = self.fact_to_entity_mapping.get(fact.fact_type, "context")
+            entity_type = self.fact_to_entity_mapping.get(fact.fact_type, "CONTEXT")
             facts_by_type[entity_type].append(fact)
 
         # Create entity candidates for each type (Issue #281 - uses helper)

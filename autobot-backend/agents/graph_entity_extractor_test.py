@@ -261,7 +261,7 @@ def test_facts_to_entity_candidates(entity_extractor):
 
     # Verify entity types mapped correctly
     entity_types = {c.entity_type for c in candidates}
-    assert "fact" in entity_types  # Both facts use FactType.FACT
+    assert entity_types == {"CONTEXT"}  # Both facts use FactType.FACT
 
     # Verify observations extracted
     for candidate in candidates:

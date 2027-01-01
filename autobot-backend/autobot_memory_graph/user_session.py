@@ -20,7 +20,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import utc_timestamp
 
-from .core import VALID_ACTIVITY_TYPES, AutoBotMemoryGraphCore
+from .core import ACTIVITY_ENTITY_TYPES, VALID_ACTIVITY_TYPES, AutoBotMemoryGraphCore
 from .held_writes import held_write
 from .owner_scope import UNSCOPED_ALL_USERS, OwnerScope
 
@@ -299,7 +299,7 @@ class UserSessionMixin:
         try:
             activity_metadata = self._build_activity_metadata(session_id, user_id, secrets_used, metadata)
             entity = await self.create_entity(
-                entity_type=activity_type,
+                entity_type=ACTIVITY_ENTITY_TYPES[activity_type],
                 name=f"{activity_type.replace('_', ' ').title()} by {user_id[:8]}",
                 observations=[content],
                 metadata=activity_metadata,
@@ -395,7 +395,8 @@ class UserSessionMixin:
         Returns:
             True if activity matches all filters
         """
-        if activity_types and activity.get("type") not in activity_types:
+        wanted = {ACTIVITY_ENTITY_TYPES.get(kind, kind) for kind in activity_types or ()}
+        if wanted and activity.get("type") not in wanted:
             return False
 
         if user_id and activity.get("metadata", {}).get("user_id") != user_id:

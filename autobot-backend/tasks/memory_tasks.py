@@ -98,7 +98,7 @@ async def _upsert_graph_entity(graph, entity: dict, session_id: str, owner) -> N
     name = entity.get("name", "")
     observations = [f"{k}: {v}" for k, v in (entity.get("properties") or {}).items()]
     _, created = await graph.get_or_create_entity(
-        entity_type=entity.get("type", "unknown"),
+        entity_type=entity.get("type", "CONTEXT"),
         name=name,
         observations=observations,
         metadata={"session_id": session_id},
