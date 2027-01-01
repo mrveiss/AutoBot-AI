@@ -51,7 +51,7 @@ async def store_latest_task_id(prefix: str, task_id: str) -> None:
         pass  # non-fatal; cached endpoint returns no_data
 
 
-async def _latest_task_status(prefix: str) -> Dict[str, Any] | None:
+async def get_latest_task_status(prefix: str) -> Dict[str, Any] | None:
     """Status of the task stored for *prefix*, or None when none is stored or it cannot be read."""
     try:
         from autobot_shared.redis_client import get_async_redis_client
@@ -74,7 +74,11 @@ async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
     Reads the stored Celery task_id and fetches its AsyncResult.
     Returns *None* when no completed result is available.
     """
-    status = await _latest_task_status(prefix)
+    return latest_result(await get_latest_task_status(prefix))
+
+
+def latest_result(status: Dict[str, Any] | None) -> Dict[str, Any] | None:
+    """What :func:`get_latest_task_result` answers for a *status* already read."""
     if status and status["status"] == "completed" and status["result"]:
         return {"result": status["result"], "completed_at": status.get("completed_at")}
     if status and status["status"] == "failed":
@@ -85,13 +89,12 @@ async def get_latest_task_result(prefix: str) -> Dict[str, Any] | None:
     return None
 
 
-async def answer_for_unfinished_task(prefix: str) -> Dict[str, Any] | None:
+def answer_for_unfinished_task(status: Dict[str, Any] | None) -> Dict[str, Any] | None:
     """What a read answers instead of queueing again, or None when it may queue (#23729).
 
     A pending or running task is answered with its own id; a failed one is reported, and
     only an explicit start asks for another. The task's error text is not passed on.
     """
-    status = await _latest_task_status(prefix)
     if not status or status["status"] == "completed":
         return None
     if status["status"] == "failed":

@@ -11,6 +11,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from utils import celery_task_status
+
 _PREFIX = "/source-keyed-test"
 # (method, route, the module attribute that receives the checkout)
 _ROUTES = (
@@ -186,9 +188,8 @@ def test_the_security_score_scans_and_caches_under_the_resolved_source(method, r
     task = SimpleNamespace(id="task-1")
     with (
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
-        patch.object(mod, "get_latest_task_result", AsyncMock(return_value=None)),
+        patch.object(mod, "get_latest_task_status", AsyncMock(return_value=None)),
         patch.object(mod, "store_latest_task_id", AsyncMock()) as store,
-        patch.object(mod, "answer_for_unfinished_task", AsyncMock(return_value=None)),
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=task)) as delay,
     ):
         response = _call(_client(), method, route, {"source_id": "src-a", "path": "/somewhere/else"})
@@ -219,15 +220,19 @@ _LEGACY = {"status": "success", "security_score": 12, "path": "/another/checkout
 _OTHER_SOURCE = {"status": "success", "security_score": 12, "source_id": "src-b"}
 
 
+def _completed(result: dict) -> dict:
+    return {"status": "completed", "result": result, "completed_at": "2026-12-01T10:00:00+00:00"}
+
+
 @pytest.mark.parametrize("stored", [_LEGACY, _OTHER_SOURCE], ids=["no-source", "other-source"])
 def test_a_stored_score_that_does_not_name_the_source_is_scanned_again_not_served(stored, tmp_path):
     mod = _mod()
-    latest = AsyncMock(return_value={"result": stored, "completed_at": "2026-12-01T10:00:00+00:00"})
+    latest = AsyncMock(return_value=_completed(stored))
     with (
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
-        patch.object(mod, "get_latest_task_result", latest),
+        patch.object(mod, "get_latest_task_status", latest),
+        patch.object(celery_task_status, "get_latest_task_status", latest),
         patch.object(mod, "store_latest_task_id", AsyncMock()),
-        patch.object(mod, "answer_for_unfinished_task", AsyncMock(return_value=None)),
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=SimpleNamespace(id="t"))) as delay,
     ):
         score = _call(_client(), "get", "security/score", {"source_id": "src-a"})
@@ -241,10 +246,11 @@ def test_a_stored_score_that_does_not_name_the_source_is_scanned_again_not_serve
 def test_a_stored_score_that_names_the_source_is_served(tmp_path):
     mod = _mod()
     stored = {**_OTHER_SOURCE, "source_id": "src-a"}
-    latest = AsyncMock(return_value={"result": stored, "completed_at": "2026-12-01T10:00:00+00:00"})
+    latest = AsyncMock(return_value=_completed(stored))
     with (
         patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
-        patch.object(mod, "get_latest_task_result", latest),
+        patch.object(mod, "get_latest_task_status", latest),
+        patch.object(celery_task_status, "get_latest_task_status", latest),
         patch.object(mod.run_security_analysis, "delay", MagicMock()) as delay,
     ):
         for route in ("security/score", "security/score/cached"):

@@ -252,6 +252,10 @@ PASSTHROUGH_ACKNOWLEDGED: dict[tuple[str, str], str] = {
     (_B + "knowledge/bulk.py", "_store_restored_fact"): "backup restore: metadata is the stored fact's own",
     (_B + "services/codebase_indexing_service.py", "_store_single_chunk"): "indexer builds the chunk metadata",
     (
+        _B + "services/man_page_ingestion.py",
+        "store_page_text",
+    ): "callers are system code: metadata from build_man_page_metadata and the man page parser",
+    (
         "autobot-infrastructure/shared/scripts/identity_config_utility.py",
         "_add_identity_to_kb",
     ): "operator script, literal identity metadata",

@@ -252,7 +252,7 @@ def _man_page_base_fields(command: str, section: str, system_ctx: dict, unique_k
     }
 
 
-async def _get_man_content(command: str, section: str) -> str:
+async def _get_man_content(command: str, section: str) -> Optional[str]:
     """
     Get man page content for a command.
 
@@ -263,7 +263,7 @@ async def _get_man_content(command: str, section: str) -> str:
         section: Man section
 
     Returns:
-        Man page content string or empty string on error
+        Man page content string, empty string when ``man`` has none, None when it gave no answer in time
     """
     env = os.environ.copy()
     env["MANWIDTH"] = "80"
@@ -281,7 +281,7 @@ async def _get_man_content(command: str, section: str) -> str:
     try:
         stdout, stderr = await _communicate(process, MAN_CONTENT_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
-        return ""
+        return None
 
     if process.returncode != 0:
         return ""
@@ -357,6 +357,9 @@ async def _store_page(
     """
     man_content = await _get_man_content(command, section)
     if not man_content:
+        if on_held and man_content is not None:  # a timeout (None) is tried again
+            logger.info("No manual text for %s(%s): seen, offered again only when it changes", command, section)
+            on_held()
         return None
     description = await _get_man_page_description(command)
     content = _format_man_content(command, section, description, man_content, system_ctx)

@@ -543,12 +543,12 @@ async def _vectorize_single_document(kb, scanner, doc_change: dict, machine_id: 
         return
 
     try:
-        # Read and validate content
         content = scanner.read_man_page_content(file_path, command)
 
         if not content or len(content.strip()) < 10:
             results["failed"] += 1
             _add_vectorization_detail(results, doc_id, command, "failed", reason="Empty or too short content")
+            await asyncio.to_thread(scanner.record_without_text, doc_change)
             return
 
         # Issue #620: Extracted metadata building

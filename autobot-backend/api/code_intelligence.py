@@ -96,6 +96,8 @@ from utils.celery_task_status import (
     answer_for_unfinished_task,
     celery_result_to_status,
     get_latest_task_result,
+    get_latest_task_status,
+    latest_result,
     store_latest_task_id,
 )
 
@@ -1303,7 +1305,8 @@ async def get_security_score(
         # healthy backend reported itself "Unreachable". Serve the latest completed
         # result; else the Celery task scans, and one scan only at a time (#23729).
         # A result stored before #23164 names no source and may be another checkout's: scan again.
-        cached = await get_latest_task_result(prefix)
+        latest = await get_latest_task_status(prefix)  # once: a task finishing between two reads queued again
+        cached = latest_result(latest)
         if cached and (cached.get("result") or {}).get("source_id") == source_id:
             return JSONResponse(
                 status_code=200,
@@ -1316,7 +1319,7 @@ async def get_security_score(
                 },
             )
 
-        answer = await answer_for_unfinished_task(prefix)
+        answer = answer_for_unfinished_task(latest)
         if answer is None:
             queued = run_security_analysis.delay(root, source_id)
             await store_latest_task_id(prefix, queued.id)  # #17758: same key as the read

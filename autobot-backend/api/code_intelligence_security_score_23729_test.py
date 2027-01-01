@@ -69,6 +69,22 @@ async def test_two_reads_while_a_scan_is_unfinished_queue_one_scan(world, state)
 
 
 @pytest.mark.asyncio
+async def test_a_scan_that_finishes_during_a_read_is_not_queued_again(world, monkeypatch):
+    await _read()
+    states = [("STARTED", None), ("SUCCESS", {"result": {"source_id": "src-a", "security_score": 71}})]
+
+    def finishing(task_id):  # done between one look and the next
+        state, info = states.pop(0) if len(states) > 1 else states[0]
+        return SimpleNamespace(id=task_id, state=state, info=info)
+
+    monkeypatch.setattr(celery_task_status, "AsyncResult", finishing)
+
+    assert (await _read())["status"] == "pending"
+    assert (await _read())["status"] == "success"
+    assert world.queued == ["scan-1"]
+
+
+@pytest.mark.asyncio
 async def test_the_read_after_the_scan_completes_returns_its_score(world):
     await _read()
     await _read()

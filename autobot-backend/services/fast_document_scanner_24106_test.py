@@ -234,3 +234,58 @@ async def test_the_host_scan_records_only_what_was_vectorized(monkeypatch, pages
     )
 
     assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(pages[1])]
+
+
+@pytest.mark.parametrize("damage", ["empty", "unparsable"])
+def test_the_scan_task_offers_a_page_without_text_again_only_when_it_changes(monkeypatch, tmp_path, damage):
+    page = tmp_path / ("blank.1" if damage == "empty" else "broken.1.gz")
+    page.write_text("" if damage == "empty" else "not gzip", encoding="utf-8")
+    scanner = _scanner(monkeypatch, [page])
+    # The man directories and the ``man`` binary are the machine's; tmp_path stands in for them.
+    monkeypatch.setattr("autobot_shared.security.path_validator.validate_path", lambda path, **_kw: path)
+    no_manual = MagicMock(return_value=SimpleNamespace(returncode=1, stdout="", stderr="no entry"))
+    monkeypatch.setattr("services.man_page_parser.ManPageParser._run_man_subprocess", no_manual)
+    said = MagicMock()
+    monkeypatch.setattr(fast_document_scanner.logger, "info", said)
+
+    assert scanner.scan_and_parse_changes(machine_id="host")["parsed_content"] == []
+    assert _offered(scanner.scan_and_parse_changes(machine_id="host")) == []
+    assert sum(call.args[0].startswith("No text in") for call in said.call_args_list) == 1
+
+    page.write_text("changed", encoding="utf-8")
+    assert _offered(scanner.scan_for_changes(machine_id="host")) == [str(page)]
+
+
+@pytest.mark.parametrize("answer,offered_again", [("", 0), (None, 2)], ids=["no-manual", "timeout"])
+def test_the_changes_route_records_a_page_with_no_manual_and_retries_a_timeout(
+    monkeypatch, pages, answer, offered_again
+):
+    scanner, kb = _scanner(monkeypatch, pages), _Kb()
+    scan = _changes_route(monkeypatch, scanner, kb, pages)
+    monkeypatch.setattr(ingest, "_get_man_content", AsyncMock(return_value=answer))
+
+    scan()
+
+    assert len(_offered(scanner.scan_for_changes(machine_id="host"))) == offered_again
+    assert kb.writes == []
+
+
+@pytest.mark.asyncio
+async def test_a_man_call_that_times_out_is_not_an_empty_manual(monkeypatch):
+    monkeypatch.setattr(ingest.asyncio, "create_subprocess_exec", AsyncMock())
+    monkeypatch.setattr(ingest, "_communicate", AsyncMock(side_effect=asyncio.TimeoutError))
+
+    assert await ingest._get_man_content("printf", "1") is None
+
+
+@pytest.mark.asyncio
+async def test_the_host_scan_records_a_page_without_text(monkeypatch, pages):
+    from api import knowledge_maintenance
+
+    scanner = _scanner(monkeypatch, pages)
+    monkeypatch.setattr(scanner, "read_man_page_content", lambda _path, _command: "")
+    scan = scanner.scan_for_changes(machine_id="host")
+
+    await knowledge_maintenance._process_vectorization(SimpleNamespace(), scanner, scan, "host")
+
+    assert _offered(scanner.scan_for_changes(machine_id="host")) == []

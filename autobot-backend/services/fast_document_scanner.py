@@ -221,6 +221,11 @@ class FastDocumentScanner:
             if change.get("file_path") and change.get("mtime") is not None:
                 self._cache_metadata(FileMtimeSnapshot(change["file_path"], change["mtime"], change["size"]))
 
+    def record_without_text(self, change: Dict) -> None:
+        """A page that is empty or cannot be parsed is seen: offered again only when it changes (#24106)."""
+        logger.info("No text in %s: seen, and offered again only when it changes", change.get("file_path"))
+        self.record_stored([change])
+
     def _detect_changes(
         self,
         current_files: Dict[str, List[str]],
@@ -455,7 +460,7 @@ class FastDocumentScanner:
         """
         parsed = self.get_parsed_man_page(file_path, command, section)
 
-        if parsed is None or not parsed.parse_success:
+        if parsed is None or not parsed.parse_success or not parsed.raw_content.strip():
             return None
 
         return {
@@ -525,6 +530,8 @@ class FastDocumentScanner:
                             **storage_data,
                         }
                     )
+                else:
+                    self.record_without_text(change)
 
         scan_result["parsed_content"] = parsed_content
         scan_result["parsed_count"] = len(parsed_content)

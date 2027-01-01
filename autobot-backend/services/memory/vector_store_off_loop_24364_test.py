@@ -119,9 +119,10 @@ async def test_knowledge_stats_count_vectors_off_the_loop():
     await StatsMixin._get_chromadb_stats(base, stats)
     assert await StatsMixin._get_counts_with_fallback(base) == (0, 3)
     await StatsMixin._initialize_stats_counters(base)
+    assert await StatsMixin._count_actual_vectors(base) == 3
 
     assert stats["indexed_documents"] == 3
-    assert seen == [True, True, True]
+    assert seen == [True, True, True, True]
 
 
 @pytest.mark.asyncio
