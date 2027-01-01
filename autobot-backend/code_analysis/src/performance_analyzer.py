@@ -21,18 +21,16 @@ DEPRECATED: New code should import directly from
 """
 
 import asyncio
-import json
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import only_matching
 from code_intelligence.performance_analysis import PerformanceAnalyzer as _ModernPerformanceAnalyzer
 from code_intelligence.performance_analysis import PerformanceIssueType as _ModernIssueType
 from code_intelligence.performance_analysis.types import PerformanceIssue as _ModernPerformanceIssue
-from constants.ttl_constants import TTL_1_HOUR
 
 logger = get_logger(__name__)
 
@@ -120,7 +118,7 @@ _LEGACY_BUCKET_BY_ISSUE_TYPE: Dict[_ModernIssueType, str] = {
 }
 
 
-class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
+class LegacyPerformanceAnalyzer(AnalysisResultCacheMixin):
     """Analyzes code for performance issues and memory leaks.
 
     Issue #12362: Legacy-shaped facade. Detection is delegated to the
@@ -129,6 +127,8 @@ class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
     caching contract (``PERFORMANCE_KEY``/``RECOMMENDATIONS_KEY``) that
     existing callers of ``analyze_performance()`` rely on.
     """
+
+    CACHE_PATTERN = "perf_analysis:*"
 
     def __init__(self, redis_client=None):
         self.redis_client = redis_client  # Lazy init if None (#2725)
@@ -182,7 +182,7 @@ class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
         }
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.PERFORMANCE_KEY, results)
 
         logger.info(f"Performance analysis complete in {analysis_time:.2f}s")
         return results
@@ -340,29 +340,3 @@ class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
             "priority": rec.priority,
             "code_examples": rec.code_examples,
         }
-
-    async def _cache_results(self, results: Dict[str, Any]):
-        """Cache analysis results in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.PERFORMANCE_KEY
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(key, TTL_1_HOUR, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self):
-        """Clear analysis cache"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="perf_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")

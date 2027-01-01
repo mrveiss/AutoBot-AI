@@ -15,7 +15,6 @@ Refactoring History:
 """
 
 import asyncio
-import json
 import time
 from functools import partial
 from pathlib import Path
@@ -40,13 +39,13 @@ from architectural_analysis import (
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.release_info import describe_analyzed_tree
-from autobot_shared.ssot_constants import TTL_1_HOUR
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import scan_target
 
 logger = get_logger(__name__)
 
 
-class ArchitecturalPatternAnalyzer:
+class ArchitecturalPatternAnalyzer(AnalysisResultCacheMixin):
     """
     Analyzes architectural patterns and design quality.
 
@@ -59,6 +58,8 @@ class ArchitecturalPatternAnalyzer:
         >>> analyzer = ArchitecturalPatternAnalyzer()
         >>> results = await analyzer.analyze_architecture(".", ["**/*.py"])
     """
+
+    CACHE_PATTERN = "architecture_analysis:*"
 
     def __init__(self, redis_client=None):
         """
@@ -87,13 +88,6 @@ class ArchitecturalPatternAnalyzer:
         self._issue_detector = IssueDetector(self._dependency_analyzer)
 
         logger.info("Architectural Pattern Analyzer initialized")
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_architecture(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """
@@ -153,7 +147,7 @@ class ArchitecturalPatternAnalyzer:
         )
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.ARCHITECTURE_KEY, results)
 
         logger.info(f"Architectural analysis complete in {analysis_time:.2f}s")
         return results
@@ -194,32 +188,6 @@ class ArchitecturalPatternAnalyzer:
     async def _analyze_dependencies(self, components: List[ArchitecturalComponent]) -> Dict[str, List[str]]:
         """Analyze dependencies between components."""
         return {component.graph_key: component.dependencies for component in components}
-
-    async def _cache_results(self, results: Dict[str, Any]) -> None:
-        """Cache analysis results in Redis."""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.ARCHITECTURE_KEY
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(key, TTL_1_HOUR, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self) -> None:
-        """Clear analysis cache."""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="architecture_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")
 
 
 # Re-export types for backward compatibility

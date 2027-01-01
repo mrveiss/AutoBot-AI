@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from code_analysis.src.source_reader import iter_sources
 from utils.line_index import LineIndex  # #12884
 
 logger = get_logger(__name__)
@@ -108,31 +109,19 @@ class PatternDetector:
         detected_patterns = []
         root = Path(root_path)
 
-        for pattern in file_patterns:
-            for file_path in root.glob(pattern):
-                await self._scan_file_for_patterns(file_path, detected_patterns, skip_check)
+        paths = [
+            p
+            for pattern in file_patterns
+            for p in root.glob(pattern)
+            if p.is_file() and not (skip_check and skip_check(p))
+        ]
+        async for file_path, content in iter_sources(paths):
+            try:
+                self._find_patterns_in_content(file_path, content, detected_patterns)
+            except Exception as e:
+                logger.warning(f"Failed to scan patterns in {file_path}: {e}")
 
         return detected_patterns
-
-    async def _scan_file_for_patterns(
-        self,
-        file_path: Path,
-        detected_patterns: List[Dict[str, Any]],
-        skip_check: callable = None,
-    ) -> None:
-        """Scan a single file for design patterns."""
-        if not file_path.is_file():
-            return
-        if skip_check and skip_check(file_path):
-            return
-
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-
-            self._find_patterns_in_content(file_path, content, detected_patterns)
-        except Exception as e:
-            logger.warning(f"Failed to scan patterns in {file_path}: {e}")
 
     def _find_patterns_in_content(
         self,

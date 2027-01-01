@@ -6,7 +6,6 @@ Analyzes codebase for testing gaps, missing test patterns, and coverage issues
 """
 
 import ast
-import json
 import re
 import time
 from dataclasses import dataclass
@@ -15,9 +14,10 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.testfile_names import is_test_filename
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import scan_target
+from code_analysis.src.source_reader import iter_sources
 
 logger = get_logger(__name__)
 
@@ -85,8 +85,10 @@ class TestingMetrics:
     missing_edge_case_tests: int
 
 
-class TestingCoverageAnalyzer:
+class TestingCoverageAnalyzer(AnalysisResultCacheMixin):
     """Analyzes testing coverage and identifies gaps"""
+
+    CACHE_PATTERN = "testing_analysis:*"
 
     def __init__(self, redis_client=None):
         self.redis_client = redis_client  # Lazy init if None (#2984)
@@ -163,7 +165,7 @@ class TestingCoverageAnalyzer:
         }
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.COVERAGE_KEY, results)
 
         logger.info(f"Testing coverage analysis complete in {analysis_time:.2f}s")
         return results
@@ -174,14 +176,17 @@ class TestingCoverageAnalyzer:
         functions = []
         root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                if file_path.is_file() and not self._should_skip_file(file_path) and not self._is_test_file(file_path):
-                    try:
-                        file_functions = await self._extract_functions_from_file(str(file_path))
-                        functions.extend(file_functions)
-                    except Exception as e:
-                        logger.warning(f"Failed to extract functions from {file_path}: {e}")
+        paths = [
+            p
+            for pattern in patterns
+            for p in root.glob(pattern)
+            if p.is_file() and not self._should_skip_file(p) and not self._is_test_file(p)
+        ]
+        async for file_path, content in iter_sources(paths):
+            try:
+                functions.extend(await self._extract_functions_from_file(str(file_path), content))
+            except Exception as e:
+                logger.warning(f"Failed to extract functions from {file_path}: {e}")
 
         return functions
 
@@ -191,14 +196,12 @@ class TestingCoverageAnalyzer:
         test_functions = []
         root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                if file_path.is_file() and self._is_test_file(file_path):
-                    try:
-                        file_tests = await self._extract_test_functions_from_file(str(file_path))
-                        test_functions.extend(file_tests)
-                    except Exception as e:
-                        logger.warning(f"Failed to extract test functions from {file_path}: {e}")
+        paths = [p for pattern in patterns for p in root.glob(pattern) if p.is_file() and self._is_test_file(p)]
+        async for file_path, content in iter_sources(paths):
+            try:
+                test_functions.extend(await self._extract_test_functions_from_file(str(file_path), content))
+            except Exception as e:
+                logger.warning(f"Failed to extract test functions from {file_path}: {e}")
 
         return test_functions
 
@@ -225,15 +228,12 @@ class TestingCoverageAnalyzer:
             "tests/" in path_str and path_str.endswith(".py")
         )
 
-    async def _extract_functions_from_file(self, file_path: str) -> List[CoverageFunction]:
+    async def _extract_functions_from_file(self, file_path: str, content: str) -> List[CoverageFunction]:
         """Extract functions from a file"""
 
         functions = []
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-
             tree = ast.parse(content, filename=file_path)
 
             for node in ast.walk(tree):
@@ -368,15 +368,12 @@ class TestingCoverageAnalyzer:
 
         return False
 
-    async def _extract_test_functions_from_file(self, file_path: str) -> List[TestFunction]:
+    async def _extract_test_functions_from_file(self, file_path: str, content: str) -> List[TestFunction]:
         """Extract test functions from a test file"""
 
         test_functions = []
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-
             tree = ast.parse(content, filename=file_path)
 
             for node in ast.walk(tree):
@@ -803,39 +800,6 @@ class TestingCoverageAnalyzer:
             "suggested_tests": gap.suggested_tests,
             "priority_score": gap.priority_score,
         }
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2984)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
-
-    async def _cache_results(self, results: Dict[str, Any]):
-        """Cache analysis results in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.COVERAGE_KEY
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(key, TTL_1_HOUR, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self):
-        """Clear analysis cache"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="testing_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")
 
 
 async def main():

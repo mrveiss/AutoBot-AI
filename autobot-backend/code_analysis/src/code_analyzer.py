@@ -19,9 +19,9 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import matching_files, scan_target
-from constants.ttl_constants import TTL_1_HOUR
+from code_analysis.src.source_reader import iter_sources
 
 logger = get_logger(__name__)
 
@@ -59,8 +59,10 @@ class DuplicateGroup:
     estimated_lines_saved: int
 
 
-class CodeAnalyzer(AsyncRedisAttributeMixin):
+class CodeAnalyzer(AnalysisResultCacheMixin):
     """Analyzes code for duplicates using Redis caching and NPU acceleration"""
+
+    CACHE_PATTERN = "code_analysis:*"
 
     def __init__(self, redis_client=None, use_npu: bool = True):
         self.redis_client = redis_client  # Lazy init if None (#2725)
@@ -131,7 +133,7 @@ class CodeAnalyzer(AsyncRedisAttributeMixin):
         }
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.DUPLICATE_KEY, results)
 
         logger.info(f"Analysis complete in {analysis_time:.2f}s")
         return results
@@ -141,21 +143,18 @@ class CodeAnalyzer(AsyncRedisAttributeMixin):
 
         functions = []
 
-        for file_path in matching_files(root_path, patterns):
+        async for file_path, source in iter_sources(matching_files(root_path, patterns)):
             try:
-                functions.extend(await self._extract_functions_from_file(str(file_path)))
+                functions.extend(await self._extract_functions_from_file(str(file_path), source))
             except Exception as e:
                 logger.warning(f"Failed to parse {file_path}: {e}")
 
         return functions
 
-    async def _extract_functions_from_file(self, file_path: str) -> List[CodeFunction]:
+    async def _extract_functions_from_file(self, file_path: str, source: str) -> List[CodeFunction]:
         """Extract functions from a single Python file"""
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                source = f.read()
-
             tree = ast.parse(source, filename=file_path)
             functions = []
 
@@ -496,62 +495,19 @@ from utils.{module_name}_utils import {func.name}
 
     async def _cache_function(self, func: CodeFunction):
         """Cache function information in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.FUNCTION_KEY.format(func.ast_hash)
-                value = json.dumps(
-                    {
-                        "file_path": func.file_path,
-                        "name": func.name,
-                        "start_line": func.start_line,
-                        "end_line": func.end_line,
-                        "signature": func.signature,
-                        "complexity": func.complexity,
-                    }
-                )
-                await self.redis_client.setex(key, TTL_1_HOUR, value)  # 1 hour TTL
-            except Exception as e:
-                logger.warning(f"Failed to cache function: {e}")
+        info = {
+            "file_path": func.file_path,
+            "name": func.name,
+            "start_line": func.start_line,
+            "end_line": func.end_line,
+            "signature": func.signature,
+            "complexity": func.complexity,
+        }
+        await self._cache_results(self.FUNCTION_KEY.format(func.ast_hash), info)
 
     async def _cache_embedding(self, ast_hash: str, embedding: np.ndarray):
         """Cache function embedding in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.EMBEDDING_KEY.format(ast_hash)
-                # Convert numpy array to bytes for Redis storage
-                value = embedding.tobytes()
-                await self.redis_client.setex(key, TTL_1_HOUR, value)  # 1 hour TTL
-            except Exception as e:
-                logger.warning(f"Failed to cache embedding: {e}")
-
-    async def _cache_results(self, results: Dict[str, Any]):
-        """Cache analysis results in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.DUPLICATE_KEY
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(key, TTL_1_HOUR, value)  # 1 hour TTL
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self):
-        """Clear analysis cache"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                # Clear all analysis keys
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="code_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")
+        await self._cache_results(self.EMBEDDING_KEY.format(ast_hash), embedding.tobytes())
 
     async def get_cached_results(self) -> Dict[str, Any] | None:
         """Get cached analysis results"""

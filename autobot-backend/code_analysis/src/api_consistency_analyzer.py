@@ -6,7 +6,6 @@ Analyzes API endpoints for consistency, patterns, and best practices
 """
 
 import ast
-import json
 import re
 import time
 from dataclasses import dataclass
@@ -15,9 +14,9 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import scan_target
-from constants.ttl_constants import TTL_1_HOUR
+from code_analysis.src.source_reader import iter_sources
 from utils.line_index import LineIndex  # #12884
 
 logger = get_logger(__name__)
@@ -64,8 +63,10 @@ class APIMetrics:
     auth_pattern_consistency: float
 
 
-class APIConsistencyAnalyzer(AsyncRedisAttributeMixin):
+class APIConsistencyAnalyzer(AnalysisResultCacheMixin):
     """Analyzes API endpoints for consistency and best practices"""
+
+    CACHE_PATTERN = "api_analysis:*"
 
     def __init__(self, redis_client=None):
         self.redis_client = redis_client  # Lazy init if None (#2725)
@@ -164,7 +165,7 @@ class APIConsistencyAnalyzer(AsyncRedisAttributeMixin):
         }
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.API_KEY, results)
 
         logger.info(f"API consistency analysis complete in {analysis_time:.2f}s")
         return results
@@ -175,14 +176,12 @@ class APIConsistencyAnalyzer(AsyncRedisAttributeMixin):
         endpoints = []
         root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                if file_path.is_file() and not self._should_skip_file(file_path):
-                    try:
-                        file_endpoints = await self._extract_endpoints_from_file(str(file_path))
-                        endpoints.extend(file_endpoints)
-                    except Exception as e:
-                        logger.warning(f"Failed to extract endpoints from {file_path}: {e}")
+        paths = [p for pattern in patterns for p in root.glob(pattern) if p.is_file() and not self._should_skip_file(p)]
+        async for file_path, content in iter_sources(paths):
+            try:
+                endpoints.extend(await self._extract_endpoints_from_file(str(file_path), content))
+            except Exception as e:
+                logger.warning(f"Failed to extract endpoints from {file_path}: {e}")
 
         return endpoints
 
@@ -203,15 +202,13 @@ class APIConsistencyAnalyzer(AsyncRedisAttributeMixin):
         path_str = str(file_path)
         return any(pattern in path_str for pattern in skip_patterns)
 
-    async def _extract_endpoints_from_file(self, file_path: str) -> List[APIEndpoint]:
+    async def _extract_endpoints_from_file(self, file_path: str, content: str) -> List[APIEndpoint]:
         """Extract API endpoints from a single file"""
 
         endpoints = []
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-                lines = content.splitlines()
+            lines = content.splitlines()
 
             # Try to parse as AST for function analysis
             try:
@@ -800,32 +797,6 @@ class APIConsistencyAnalyzer(AsyncRedisAttributeMixin):
             "suggestion": inconsistency.suggestion,
             "examples": inconsistency.examples,
         }
-
-    async def _cache_results(self, results: Dict[str, Any]):
-        """Cache analysis results in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.API_KEY
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(key, TTL_1_HOUR, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self):
-        """Clear analysis cache"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="api_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")
 
 
 async def main():

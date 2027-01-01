@@ -27,8 +27,7 @@ from testing_coverage_analyzer import TestingCoverageAnalyzer
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
-from autobot_shared.ssot_constants import TTL_1_HOUR
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import PYTHON_PATTERNS, require_files, scan_target
 from constants.ttl_constants import TTL_30_DAYS
 
@@ -77,7 +76,7 @@ class QualityTrend:
     files_analyzed: int
 
 
-class CodeQualityDashboard(AsyncRedisAttributeMixin):
+class CodeQualityDashboard(AnalysisResultCacheMixin):
     """Comprehensive code quality dashboard"""
 
     def __init__(self, redis_client=None):
@@ -204,7 +203,7 @@ class CodeQualityDashboard(AsyncRedisAttributeMixin):
             analysis_time,
         )
         await self._save_quality_trend(quality_metrics, len(all_issues))
-        await self._cache_dashboard_report(comprehensive_report)
+        await self._cache_results(self.DASHBOARD_KEY, comprehensive_report)
         logger.info(f"Comprehensive code quality analysis complete in {analysis_time:.2f}s")
         return comprehensive_report
 
@@ -728,15 +727,6 @@ class CodeQualityDashboard(AsyncRedisAttributeMixin):
             except Exception as e:
                 logger.warning(f"Failed to get quality trends: {e}")
         return []
-
-    async def _cache_dashboard_report(self, report: Dict[str, Any]):
-        """Cache dashboard report"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                await self.redis_client.setex(self.DASHBOARD_KEY, TTL_1_HOUR, json.dumps(report, default=str))  # 1 hour
-            except Exception as e:
-                logger.warning(f"Failed to cache dashboard report: {e}")
 
     async def generate_executive_summary(self, report: Dict[str, Any]) -> str:
         """Generate executive summary from comprehensive report"""

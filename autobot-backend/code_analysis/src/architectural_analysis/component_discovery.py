@@ -15,6 +15,7 @@ from typing import List
 
 from autobot_shared.code_graph import module_path_from_file
 from autobot_shared.logging_manager import get_logger
+from code_analysis.src.source_reader import iter_sources
 from utils.file_categorization import SKIP_DIRS
 
 from .cohesion_calculator import CohesionCalculator
@@ -87,24 +88,16 @@ class ComponentDiscovery:
         components = []
         root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                await self._process_file_for_components(file_path, components, root)
+        paths = [
+            p for pattern in patterns for p in root.glob(pattern) if p.is_file() and not self._should_skip_file(p, root)
+        ]
+        async for file_path, content in iter_sources(paths):
+            try:
+                components.extend(await self._extract_components_from_file(str(file_path), content))
+            except Exception as e:
+                logger.warning(f"Failed to extract components from {file_path}: {e}")
 
         return components
-
-    async def _process_file_for_components(
-        self, file_path: Path, components: List[ArchitecturalComponent], root: Path | None = None
-    ) -> None:
-        """Process a single file to extract components."""
-        if not file_path.is_file() or self._should_skip_file(file_path, root):
-            return
-
-        try:
-            file_components = await self._extract_components_from_file(str(file_path))
-            components.extend(file_components)
-        except Exception as e:
-            logger.warning(f"Failed to extract components from {file_path}: {e}")
 
     def _should_skip_file(self, file_path: Path, root: Path | None = None) -> bool:
         """Check if file should be skipped (root-relative when ``root`` is given, #13602)."""
@@ -115,14 +108,11 @@ class ComponentDiscovery:
         path_str = "/" + rel.lstrip("/")
         return any(pattern in path_str for pattern in self.skip_patterns)
 
-    async def _extract_components_from_file(self, file_path: str) -> List[ArchitecturalComponent]:
+    async def _extract_components_from_file(self, file_path: str, content: str) -> List[ArchitecturalComponent]:
         """Extract architectural components from a file."""
         components = []
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-
             tree = ast.parse(content, filename=file_path)
             self._extract_nodes_from_tree(tree, file_path, content, components)
 

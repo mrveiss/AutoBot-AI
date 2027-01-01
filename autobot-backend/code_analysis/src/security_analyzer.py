@@ -22,14 +22,12 @@ DEPRECATED: New code should import directly from
 """
 
 import asyncio
-import json
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
-from autobot_shared.ssot_constants import TTL_1_HOUR
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import only_matching
 from code_intelligence.security import SecurityAnalyzer as _ModernSecurityAnalyzer
 from code_intelligence.security import VulnerabilityType as _ModernVulnerabilityType
@@ -143,7 +141,7 @@ _LEGACY_BUCKET_BY_VULN_TYPE: Dict[_ModernVulnerabilityType, str] = {
 }
 
 
-class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
+class LegacySecurityAnalyzer(AnalysisResultCacheMixin):
     """Analyzes code for security vulnerabilities.
 
     Issue #12362: Legacy-shaped facade. Detection is delegated to the
@@ -152,6 +150,8 @@ class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
     (``SECURITY_KEY``/``RECOMMENDATIONS_KEY``) that existing callers of
     ``analyze_security()`` rely on.
     """
+
+    CACHE_PATTERN = "security_analysis:*"
 
     def __init__(self, redis_client=None):
         self.redis_client = redis_client  # Lazy init if None (#2725)
@@ -199,7 +199,7 @@ class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
         }
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.SECURITY_KEY, results)
 
         logger.info(f"Security analysis complete in {analysis_time:.2f}s")
         return results
@@ -369,29 +369,3 @@ class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
             "cwe_references": rec.cwe_references,
             "fix_examples": rec.fix_examples,
         }
-
-    async def _cache_results(self, results: Dict[str, Any]):
-        """Cache analysis results in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.SECURITY_KEY
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(key, TTL_1_HOUR, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self):
-        """Clear analysis cache"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="security_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")

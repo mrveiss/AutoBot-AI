@@ -22,13 +22,13 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
 from autobot_shared.paths import project_root
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.slug import sanitize_token
 from autobot_shared.ssot_config import QUALITY_MODEL, config
-from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import scan_target
+from code_analysis.src.source_reader import iter_sources
 from utils.file_categorization import SKIP_DIRS
 from utils.line_index import LineIndex  # #12884
 
@@ -352,8 +352,10 @@ class ConfigRecommendation:
     priority: str  # high, medium, low
 
 
-class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
+class EnvironmentAnalyzer(AnalysisResultCacheMixin):
     """Analyzes code for hardcoded values that should be configurable"""
+
+    CACHE_PATTERN = "env_analysis:*"
 
     def __init__(self, redis_client=None):
         # Issue #542: Handle case where Redis is not available
@@ -466,7 +468,7 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
             )
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.RECOMMENDATIONS_KEY, results)
 
         logger.info(f"Environment analysis complete in {analysis_time:.2f}s")
         return results
@@ -476,24 +478,16 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
         hardcoded_values = []
         root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                await self._process_file_for_values(file_path, hardcoded_values, root)
+        paths = [
+            p for pattern in patterns for p in root.glob(pattern) if p.is_file() and not self._should_skip_file(p, root)
+        ]
+        async for file_path, content in iter_sources(paths):
+            try:
+                hardcoded_values.extend(await self._scan_file_for_hardcoded_values(str(file_path), content))
+            except Exception as e:
+                logger.warning(f"Failed to scan {file_path}: {e}")
 
         return hardcoded_values
-
-    async def _process_file_for_values(
-        self, file_path: Path, hardcoded_values: list[HardcodedValue], root: Path | None = None
-    ) -> None:
-        """Process a single file for hardcoded values (Issue #340 - extracted)"""
-        if not file_path.is_file() or self._should_skip_file(file_path, root):
-            return
-
-        try:
-            values = await self._scan_file_for_hardcoded_values(str(file_path))
-            hardcoded_values.extend(values)
-        except Exception as e:
-            logger.warning(f"Failed to scan {file_path}: {e}")
 
     def _should_skip_file(self, file_path: Path, root: Path | None = None) -> bool:
         """Issue #632: Check if file should be skipped (aligned with shell script).
@@ -525,15 +519,13 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
         # A `..` in a glob pattern or a link can lead out of the scan root (#12358).
         return root is not None and not stays_in_root(file_path, root)
 
-    async def _scan_file_for_hardcoded_values(self, file_path: str) -> list[HardcodedValue]:
+    async def _scan_file_for_hardcoded_values(self, file_path: str, content: str) -> list[HardcodedValue]:
         """Scan a single file for hardcoded values"""
 
         hardcoded_values = []
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-                lines = content.splitlines()
+            lines = content.splitlines()
 
             # Parse AST for better context
             try:
@@ -1252,33 +1244,6 @@ class EnvironmentAnalyzer(AsyncRedisAttributeMixin):
             "affected_files": rec.affected_files,
             "priority": rec.priority,
         }
-
-    async def _cache_results(self, results: dict[str, Any]):
-        """Cache analysis results in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                key = self.RECOMMENDATIONS_KEY
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(key, TTL_1_HOUR, value)  # 1 hour TTL
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self):
-        """Clear analysis cache"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                # Clear all analysis keys
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="env_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")
 
     async def get_cached_results(self) -> dict[str, Any | None]:
         """Get cached analysis results"""

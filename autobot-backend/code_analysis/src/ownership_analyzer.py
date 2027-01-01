@@ -26,11 +26,10 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root, scrubbed_git_env
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.security.path_validator import stays_in_root
-from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
 from autobot_shared.subprocess_reap import kill_and_reap
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
 from code_analysis.src.scan_target import FRONTEND_PATTERNS, PYTHON_PATTERNS, scan_target
 from utils.file_categorization import SKIP_DIRS
 
@@ -154,8 +153,10 @@ class KnowledgeGap:
     affected_lines: int = 0
 
 
-class OwnershipAnalyzer(AsyncRedisAttributeMixin):
+class OwnershipAnalyzer(AnalysisResultCacheMixin):
     """Analyzes code ownership, expertise, and knowledge gaps"""
+
+    CACHE_PATTERN = "ownership_analysis:*"
 
     def __init__(self, redis_client=None):
         if redis_client is not None:
@@ -228,7 +229,7 @@ class OwnershipAnalyzer(AsyncRedisAttributeMixin):
             analysis_time,
         )
 
-        await self._cache_results(results)
+        await self._cache_results(self.OWNERSHIP_KEY, results)
         logger.info(f"Ownership analysis complete in {analysis_time:.2f}s")
 
         return results
@@ -899,31 +900,6 @@ class OwnershipAnalyzer(AsyncRedisAttributeMixin):
             "recommendation": g.recommendation,
             "affected_lines": g.affected_lines,
         }
-
-    async def _cache_results(self, results: Dict[str, Any]) -> None:
-        """Cache analysis results in Redis"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                value = json.dumps(results, default=str)
-                await self.redis_client.setex(self.OWNERSHIP_KEY, TTL_1_HOUR, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
-
-    async def _clear_cache(self) -> None:
-        """Clear analysis cache"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                cursor = 0
-                while True:
-                    cursor, keys = await self.redis_client.scan(cursor, match="ownership_analysis:*", count=100)
-                    if keys:
-                        await self.redis_client.delete(*keys)
-                    if cursor == 0:
-                        break
-            except Exception as e:
-                logger.warning(f"Failed to clear cache: {e}")
 
     async def get_cached_results(self) -> Dict[str, Any] | None:
         """Get cached analysis results"""

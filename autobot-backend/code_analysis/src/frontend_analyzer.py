@@ -6,7 +6,6 @@ Extends the analysis suite to support JavaScript, TypeScript, Vue, React, and ot
 """
 
 import asyncio
-import json
 import re
 import sys
 import time
@@ -17,8 +16,8 @@ from typing import Any, Dict, List
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
-from autobot_shared.ssot_constants import TTL_1_HOUR
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
+from code_analysis.src.source_reader import iter_sources
 from utils.line_index import LineIndex  # #12884
 
 # Add AutoBot root to path for imports
@@ -103,7 +102,7 @@ class FrontendIssue:
     framework: str  # vue, react, angular, etc.
 
 
-class FrontendAnalyzer(AsyncRedisAttributeMixin):
+class FrontendAnalyzer(AnalysisResultCacheMixin):
     """Analyzes frontend code for JavaScript, TypeScript, Vue, React, Angular"""
 
     @staticmethod
@@ -311,7 +310,7 @@ class FrontendAnalyzer(AsyncRedisAttributeMixin):
         }
 
         # Cache results
-        await self._cache_results(results)
+        await self._cache_results(self.FRONTEND_KEY, results)
 
         logger.info(f"Frontend analysis complete in {analysis_time:.2f}s")
         return results
@@ -322,25 +321,24 @@ class FrontendAnalyzer(AsyncRedisAttributeMixin):
         components = []
         root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                if file_path.is_file() and not self._should_skip_file(file_path):
-                    try:
-                        component = await self._analyze_file_component(str(file_path))
-                        if component:
-                            components.append(component)
-                    except Exception as e:
-                        logger.warning(f"Failed to analyze {file_path}: {e}")
+        async for file_path, content in iter_sources(self._frontend_files(root, patterns)):
+            try:
+                component = await self._analyze_file_component(str(file_path), content)
+                if component:
+                    components.append(component)
+            except Exception as e:
+                logger.warning(f"Failed to analyze {file_path}: {e}")
 
         return components
 
-    async def _analyze_file_component(self, file_path: str) -> FrontendComponent | None:
+    def _frontend_files(self, root: Path, patterns: List[str]) -> List[Path]:
+        """The files the patterns select, without the skipped ones."""
+        return [p for pattern in patterns for p in root.glob(pattern) if p.is_file() and not self._should_skip_file(p)]
+
+    async def _analyze_file_component(self, file_path: str, content: str) -> FrontendComponent | None:
         """Analyze a single file as a frontend component"""
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-
             # Detect framework
             framework = self._detect_framework(content, file_path)
             if not framework:
@@ -496,27 +494,20 @@ class FrontendAnalyzer(AsyncRedisAttributeMixin):
         issues = []
         root = Path(root_path)
 
-        for pattern in patterns:
-            for file_path in root.glob(pattern):
-                if file_path.is_file() and not self._should_skip_file(file_path):
-                    try:
-                        file_issues = await self._analyze_file_issues(str(file_path))
-                        issues.extend(file_issues)
-                    except Exception as e:
-                        logger.warning(f"Failed to analyze issues in {file_path}: {e}")
+        async for file_path, content in iter_sources(self._frontend_files(root, patterns)):
+            try:
+                issues.extend(await self._analyze_file_issues(str(file_path), content))
+            except Exception as e:
+                logger.warning(f"Failed to analyze issues in {file_path}: {e}")
 
         return issues
 
-    async def _analyze_file_issues(self, file_path: str) -> List[FrontendIssue]:
+    async def _analyze_file_issues(self, file_path: str, content: str) -> List[FrontendIssue]:
         """Analyze a single file for frontend issues"""
 
         issues = []
 
         try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                content = f.read()
-                content.splitlines()
-
             framework = self._detect_framework(content, file_path)
             if not framework:
                 return issues
@@ -796,15 +787,6 @@ class FrontendAnalyzer(AsyncRedisAttributeMixin):
             "suggestion": issue.suggestion,
             "framework": issue.framework,
         }
-
-    async def _cache_results(self, results: Dict[str, Any]):
-        """Cache analysis results"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                await self.redis_client.setex(self.FRONTEND_KEY, TTL_1_HOUR, json.dumps(results, default=str))
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
 
 
 async def main():

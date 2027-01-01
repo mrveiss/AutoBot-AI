@@ -5,7 +5,6 @@ Automated Fix Recommendation Generator
 Generates specific code fixes and patches based on analysis results from all analyzers
 """
 
-import json
 import re
 import time
 from dataclasses import dataclass
@@ -13,9 +12,9 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
-from autobot_shared.ssot_constants import TTL_1_HOUR
 from autobot_shared.status_enums import Severity
+from code_analysis.src.result_cache import AnalysisResultCacheMixin
+from code_analysis.src.source_reader import iter_sources
 
 logger = get_logger(__name__)
 
@@ -49,7 +48,7 @@ class FixTemplate:
     risk_level: str
 
 
-class AutomatedFixGenerator(AsyncRedisAttributeMixin):
+class AutomatedFixGenerator(AnalysisResultCacheMixin):
     """Generates automated code fixes based on analysis results"""
 
     def __init__(self, redis_client=None):
@@ -249,28 +248,34 @@ class AutomatedFixGenerator(AsyncRedisAttributeMixin):
         }
 
         # Cache results
-        await self._cache_fixes(results)
+        await self._cache_results(self.FIXES_KEY, results)
 
         logger.info(f"Generated {len(all_fixes)} automated fixes in {generation_time:.2f}s")
         return results
+
+    @staticmethod
+    async def _named_sources(findings: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+        """The lines of each readable file the findings name, read once."""
+        names = dict.fromkeys(str(finding.get("file") or "") for finding in findings)
+        return {name: text.splitlines() async for name, text in iter_sources(names)}
 
     async def _generate_security_fixes(self, security_results: Dict[str, Any]) -> List[CodeFix]:
         """Generate security-related fixes"""
 
         fixes = []
+        findings = security_results.get("vulnerability_details", [])
+        sources = await self._named_sources(findings)
 
-        for vuln in security_results.get("vulnerability_details", []):
+        for vuln in findings:
             file_path = vuln.get("file", "")
             line_number = vuln.get("line", 0)
             vuln_type = vuln.get("type", "")
             severity = vuln.get("severity", "medium")
 
-            # Try to read the file and apply template fixes
+            if file_path not in sources:
+                continue
             try:
-                with open(file_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                    lines = content.splitlines()
-
+                lines = sources[file_path]
                 if line_number <= len(lines):
                     original_line = lines[line_number - 1]
 
@@ -309,17 +314,19 @@ class AutomatedFixGenerator(AsyncRedisAttributeMixin):
         """Generate performance-related fixes"""
 
         fixes = []
+        findings = performance_results.get("performance_details", [])
+        sources = await self._named_sources(findings)
 
-        for issue in performance_results.get("performance_details", []):
+        for issue in findings:
             file_path = issue.get("file", "")
             line_number = issue.get("line", 0)
             issue_type = issue.get("type", "")
             severity = issue.get("severity", "medium")
 
+            if file_path not in sources:
+                continue
             try:
-                with open(file_path, "r", encoding="utf-8") as f:
-                    lines = f.read().splitlines()
-
+                lines = sources[file_path]
                 if line_number <= len(lines):
                     original_line = lines[line_number - 1]
 
@@ -387,8 +394,10 @@ class AutomatedFixGenerator(AsyncRedisAttributeMixin):
         """Generate environment configuration fixes"""
 
         fixes = []
+        findings = env_results.get("hardcoded_values", [])[:20]  # Top 20 values
+        sources = await self._named_sources(findings)
 
-        for value in env_results.get("hardcoded_values", [])[:20]:  # Top 20 values
+        for value in findings:
             if value.get("category") in [
                 "database_urls",
                 "api_keys",
@@ -398,10 +407,10 @@ class AutomatedFixGenerator(AsyncRedisAttributeMixin):
                 file_path = value.get("file", "")
                 line_number = value.get("line", 0)
 
+                if file_path not in sources:
+                    continue
                 try:
-                    with open(file_path, "r", encoding="utf-8") as f:
-                        lines = f.read().splitlines()
-
+                    lines = sources[file_path]
                     if line_number <= len(lines):
                         original_line = lines[line_number - 1]
 
@@ -591,15 +600,6 @@ class AutomatedFixGenerator(AsyncRedisAttributeMixin):
             "risk_level": fix.risk_level,
             "validation_tests": fix.validation_tests,
         }
-
-    async def _cache_fixes(self, results: Dict[str, Any]):
-        """Cache generated fixes"""
-        await self._ensure_redis()
-        if self.redis_client:
-            try:
-                await self.redis_client.setex(self.FIXES_KEY, TTL_1_HOUR, json.dumps(results, default=str))  # 1 hour
-            except Exception as e:
-                logger.warning(f"Failed to cache fixes: {e}")
 
     async def apply_safe_fixes(self, fixes_results: Dict[str, Any], dry_run: bool = True) -> Dict[str, Any]:
         """Apply safe, low-risk fixes automatically"""
