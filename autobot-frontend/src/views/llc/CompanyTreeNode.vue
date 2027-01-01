@@ -12,7 +12,8 @@ import Icon from '@/components/ui/Icon.vue'
 export interface CompanyNode {
   id: string
   name: string
-  status: 'active' | 'paused' | 'inactive'
+  /** The server's `llc_status`, as it was sent. */
+  status: string
   budget_spent: number
   budget_total: number
   // #9724: optional — the company-tree endpoint does not expose it (#9861)

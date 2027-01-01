@@ -35,17 +35,11 @@ interface RawCompanyTreeNode {
   children?: RawCompanyTreeNode[]
 }
 
-function statusOf(llcStatus?: string): CompanyNode['status'] {
-  if (llcStatus === 'active') return 'active'
-  if (llcStatus === 'paused') return 'paused'
-  return 'inactive'
-}
-
 function toCompanyNode(raw: RawCompanyTreeNode, children: CompanyNode[]): CompanyNode {
   return {
     id: raw.id,
     name: raw.name,
-    status: statusOf(raw.llc_status),
+    status: raw.llc_status ?? '',
     // Budget is not exposed by the tree endpoint; shown as 0 until a
     // budget-aware tree endpoint exists (#9861).
     budget_spent: 0,
