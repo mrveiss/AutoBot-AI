@@ -32,6 +32,9 @@ const batches = <T>(items: T[]): T[][] =>
 
 const isKept = (fact: SessionFact): boolean => fact.important || fact.preserve
 
+/** A ticked fact was not confirmed as kept, so the chat was not deleted (#24251). */
+class FactsNotKept extends Error {}
+
 export function useChatSidebarSessions() {
   const { t } = useI18n()
   const store = useChatStore()
@@ -203,24 +206,16 @@ export function useChatSidebarSessions() {
 
   /**
    * Issue #547: keep the facts the user ticked; one that was kept before needs no request.
-   * #24251: marks follow the permission of the entry, so an entry can be refused. This then throws and the
-   * chat is not deleted. A request that got no answer does not stop the deletion.
-   * Returns how many facts are kept.
+   * #24251: a fact that is not marked would go with the chat. So any mark that is not confirmed, refused or
+   * without an answer, throws and the chat is not deleted.
    */
-  async function preserveFacts(sessionId: string, factIds: string[]): Promise<number> {
+  async function preserveFacts(sessionId: string, factIds: string[]): Promise<void> {
     const kept = new Set((deleteKBFacts.value ?? []).filter(isKept).map((f) => f.id))
     const toMark = factIds.filter((id) => !kept.has(id))
     for (const id of toMark) askedToKeep.add(id)
-    let confirmed = factIds.length - toMark.length
     for (const batch of batches(toMark)) {
-      const result = await requestMarks(sessionId, batch)
-      if ((result?.failed_count ?? 0) > 0) {
-        await forgetUnmarked(sessionId)
-        throw new Error('Some ticked facts could not be marked as kept')
-      }
-      confirmed += result?.updated_count ?? 0
+      if (!(await markedAll(sessionId, batch))) throw new FactsNotKept()
     }
-    return confirmed
   }
 
   /** The ids of the chat's facts that are stored as kept right now. */
@@ -229,21 +224,29 @@ export function useChatSidebarSessions() {
     return new Set((stored?.facts ?? []).filter(isKept).map((f) => f.id))
   }
 
-  /** After a partly failed request: only a fact that is stored as kept needs a release when it is unticked. */
-  async function forgetUnmarked(sessionId: string): Promise<void> {
-    const kept = await keptNow(sessionId)
+  /**
+   * After a partly failed request: show the facts as they are stored now (one may be gone), and ask to release
+   * only those that are stored as kept.
+   */
+  async function refreshFacts(sessionId: string): Promise<void> {
+    const facts = (await controller.getSessionFacts(sessionId))?.facts ?? []
+    if (deleteTargetSessionId.value !== sessionId) return
+    const kept = new Set(facts.filter(isKept).map((f) => f.id))
     for (const id of [...askedToKeep]) if (!kept.has(id)) askedToKeep.delete(id)
+    deleteKBFacts.value = facts
   }
 
-  async function requestMarks(sessionId: string, factIds: string[]) {
+  /** Whether the server confirmed the mark of every fact in *factIds*. */
+  async function markedAll(sessionId: string, factIds: string[]): Promise<boolean> {
     try {
       const result = await controller.preserveSessionFacts(sessionId, factIds, true)
       if (result.errors) logger.warn('Some facts could not be preserved:', result.errors)
-      return result
+      if ((result.updated_count ?? 0) >= factIds.length) return true
+      await refreshFacts(sessionId)
     } catch (error) {
-      logger.error('Failed to preserve facts, but continuing with deletion:', error)
-      return null
+      logger.error('Failed to preserve facts, the chat is not deleted:', error)
     }
+    return false
   }
 
   /**
@@ -287,16 +290,16 @@ export function useChatSidebarSessions() {
     if (!sessionId) return
     try {
       await releaseUntickedFacts(sessionId, selectedFactIds)
-      const preserved = await preserveFacts(sessionId, selectedFactIds)
+      await preserveFacts(sessionId, selectedFactIds)
       await controller.deleteChatSession(sessionId, fileAction as FileAction, fileOptions)
-      // The toast reports what the backend confirmed, not what was ticked.
-      toastDeleted(deleteKBFacts.value?.length || 0, preserved)
-      if (preserved < selectedFactIds.length) showToast(t('chat.sidebar.preserveFailed'), 'warning')
+      // Every ticked fact is confirmed as kept here, or the chat would not have been deleted.
+      toastDeleted(deleteKBFacts.value?.length || 0, selectedFactIds.length)
       resetDeleteDialog()
     } catch (error) {
       logger.error('Failed to delete session:', error)
       const kept = chatFilesKept(error)
-      showToast(kept ? describeChatFilesKept(kept, t) : t('chat.sidebar.deleteFailed'), 'error')
+      const reason = error instanceof FactsNotKept ? 'chat.sidebar.preserveFailed' : 'chat.sidebar.deleteFailed'
+      showToast(kept ? describeChatFilesKept(kept, t) : t(reason), 'error')
       deleteFailures.value += 1
     }
   }

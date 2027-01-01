@@ -140,7 +140,7 @@ def _count_preserve_results(results: list, session_id: str) -> tuple[int, int, l
 
     for result in results:
         if isinstance(result, Exception):
-            errors.append(f"Unexpected error: {str(result)}")
+            errors.append(f"Unexpected error: {type(result).__name__}")
             failed_count += 1
         elif result.get("status") == "success":
             updated_count += 1

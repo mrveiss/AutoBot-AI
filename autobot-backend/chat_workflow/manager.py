@@ -2611,7 +2611,7 @@ before summarizing.
         logger.error("[ChatWorkflowManager] Direct LLM call failed: %s", error)
         error_msg = WorkflowMessage(
             type="error",
-            content=f"Failed to connect to LLM: {str(error)}",
+            content="The language model could not be reached. The server log has the details.",
             metadata={"error": True, TURN_FINAL_KEY: True},  # the caller returns right after it (#23269)
         )
         workflow_messages.append(error_msg)
@@ -3503,7 +3503,7 @@ before summarizing.
         )
         error_msg = WorkflowMessage(
             type="error",
-            content=f"Error processing message: {str(error)}",
+            content="The message could not be processed. The server log has the details.",
             metadata={"error": True, "session_id": session_id, TURN_FINAL_KEY: True},
         )
         workflow_messages.append(error_msg)

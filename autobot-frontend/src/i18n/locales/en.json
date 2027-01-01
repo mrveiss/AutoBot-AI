@@ -316,7 +316,7 @@
       "moveToFolder": "Move to {name}",
       "untitledChat": "Chat {id}...",
       "previewFailed": "Could not load the file and knowledge previews for this chat. You can still delete it.",
-      "preserveFailed": "Some knowledge facts could not be preserved; they were deleted with the chat.",
+      "preserveFailed": "The chat was not deleted, because not every ticked knowledge fact could be marked to be kept. Try again, or untick the facts that may go.",
       "filesKept": "The chat was not deleted, because some files could not be moved. If trying again does not help, choose another folder or another option.",
       "filesNotMoved": "Not moved: {files}.",
       "filesCopiedKept": "Copied, but the original stayed: {files}.",

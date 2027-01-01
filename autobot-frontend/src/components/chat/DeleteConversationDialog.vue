@@ -305,11 +305,14 @@ const factSelection = useBatchSelection<SessionFact, string>(
 )
 
 
-// Watch for facts changes to seed selection with already-important/preserve facts.
-watch(() => props.kbFacts, (newFacts) => {
+// Seed the selection with the facts that are kept already. A list read again after a refusal also keeps what the
+// person ticked (#24251).
+watch(() => props.kbFacts, (newFacts, shownBefore) => {
   if (newFacts) {
     factSelection.setSelected(
-      newFacts.filter(f => f.important || f.preserve).map(f => f.id)
+      newFacts
+        .filter(f => f.important || f.preserve || (shownBefore && factSelection.isSelected(f)))
+        .map(f => f.id)
     )
   } else {
     factSelection.clear()

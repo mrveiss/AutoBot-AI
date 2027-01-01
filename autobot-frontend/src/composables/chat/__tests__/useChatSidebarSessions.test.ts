@@ -193,13 +193,12 @@ describe('delete with the knowledge-fact preview', () => {
     expect(api.showDeleteDialog.value).toBe(false)
   })
 
-  it('still deletes when the file list or preserving fails, and reports a failed delete', async () => {
+  it('still deletes when the file list fails, and reports a failed delete', async () => {
     const api = setup()
     h.call.mockRejectedValueOnce(new Error('files down'))
     await api.deleteSession('b')
     expect(api.deleteFileStats.value).toBeNull()
-    h.controller.preserveSessionFacts.mockRejectedValueOnce(new Error('x'))
-    await api.handleDeleteConfirm('delete', undefined, ['f1'])
+    await api.handleDeleteConfirm('delete')
     expect(h.controller.deleteChatSession).toHaveBeenCalled()
     await api.deleteSession('b')
     h.controller.deleteChatSession.mockRejectedValueOnce(new Error('boom'))
@@ -247,7 +246,7 @@ describe('delete with the knowledge-fact preview', () => {
     h.controller.preserveSessionFacts.mockResolvedValueOnce(refused)
     await api.handleDeleteConfirm('delete', undefined, ['f1', 'f2'])
     expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
-    expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.deleteFailed, 'error')
+    expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.preserveFailed, 'error')
     expect(api.showDeleteDialog.value).toBe(true)
 
     h.controller.preserveSessionFacts.mockClear()
@@ -265,6 +264,7 @@ describe('delete with the knowledge-fact preview', () => {
     h.controller.preserveSessionFacts.mockResolvedValue(refusal(0, 'Fact f2 not found'))
     await api.handleDeleteConfirm('delete', undefined, ['f2'])
     expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+    expect(api.deleteKBFacts.value).toEqual([{ id: 'f1' }]) // the dialog no longer offers it
 
     h.controller.preserveSessionFacts.mockClear()
     await api.handleDeleteConfirm('delete', undefined, [])
@@ -321,11 +321,15 @@ describe('delete with the knowledge-fact preview', () => {
   })
 
   it('marks more facts than one request takes in several requests', async () => {
+    h.controller.preserveSessionFacts.mockImplementation(async (_id: string, ids: string[]) => ({
+      updated_count: ids.length,
+    }))
     const ids = Array.from({ length: 150 }, (_, i) => `f${i}`)
     const api = setup()
     await api.deleteSession('b')
     await api.handleDeleteConfirm('delete', undefined, ids)
     expect(h.controller.preserveSessionFacts.mock.calls.map((c) => c[1].length)).toEqual([100, 50])
+    expect(h.controller.deleteChatSession).toHaveBeenCalledTimes(1)
   })
 
   it('names the kept files once, tells the dialog, and keeps it open (#24161)', async () => {
@@ -343,13 +347,19 @@ describe('delete with the knowledge-fact preview', () => {
     expect(api.showDeleteDialog.value).toBe(true)
   })
 
-  it('reports only the facts the backend confirmed, and warns when some were not preserved', async () => {
-    h.controller.preserveSessionFacts.mockResolvedValueOnce({ updated_count: 1 })
+  it.each([
+    ['the server answers with an error', () => Promise.reject(new HttpError(503, 'Service Unavailable'))],
+    ['no answer comes', () => Promise.reject(new TypeError('network'))],
+    ['fewer marks are confirmed than asked', () => Promise.resolve({ updated_count: 1 })],
+  ])('does not delete the chat and says so when %s (#24251)', async (_case, answer) => {
+    h.controller.preserveSessionFacts.mockImplementationOnce(answer)
     const api = setup()
     await api.deleteSession('b')
     await api.handleDeleteConfirm('delete', undefined, ['f1', 'f2'])
-    expect(h.showToast).toHaveBeenCalledWith(en.chat.sidebar.preserveFailed, 'warning')
-    expect(h.showToast).toHaveBeenCalledWith(expect.stringContaining('Deleted 1 chat'), 'success')
+    expect(h.controller.deleteChatSession).not.toHaveBeenCalled()
+    expect(h.showToast).toHaveBeenLastCalledWith(en.chat.sidebar.preserveFailed, 'error')
+    expect(api.showDeleteDialog.value).toBe(true)
+    expect(api.deleteFailures.value).toBe(1)
   })
 
   it('keeps a failed preview distinct from an empty one', async () => {

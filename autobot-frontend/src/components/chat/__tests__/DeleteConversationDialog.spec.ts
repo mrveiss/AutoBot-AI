@@ -94,6 +94,21 @@ describe('DeleteConversationDialog transfer choices (#24161)', () => {
     w.unmount()
   })
 
+  it('keeps the ticks when the facts are read again after a refusal (#24251)', async () => {
+    const fact = (id: string, important = false) => ({ id, content: id, important, preserve: false })
+    const w = render({ kbFacts: [fact('f1'), fact('f2'), fact('f3')], failures: 0 })
+    await flushPromises()
+    const boxes = () => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+    boxes()[0].click()
+    boxes()[1].click()
+    await flushPromises()
+    await w.setProps({ kbFacts: [fact('f1'), fact('f3', true)], failures: 1 }) // f2 is gone, f3 was marked elsewhere
+    expect(boxes().map((box) => box.checked)).toEqual([true, true])
+    confirmButton().click()
+    expect(w.emitted('confirm')![0][2]).toEqual(['f1', 'f3'])
+    w.unmount()
+  })
+
   it('goes back to deleting the files once the parent has closed it', async () => {
     const w = render({ fileStats })
     radio('transfer_shared')!.click()
