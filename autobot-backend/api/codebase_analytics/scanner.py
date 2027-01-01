@@ -34,6 +34,7 @@ from typing import Callable, Dict, List, Tuple
 
 from fastapi import HTTPException
 
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.env_utils import blank_to_none
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
@@ -160,7 +161,12 @@ async def _load_task_from_redis_bound(task_id: str) -> Dict | None:
 
 def _update_task_phase_bound(task_id: str, phase_id: str, status: str) -> None:
     """Update task phase — bound to module-level indexing_tasks."""
+    phases = indexing_tasks[task_id]["phases"]
+    before = (phases.get("current_phase"), len(phases.get("phases_completed") or []))
     _pt_update_task_phase(task_id, phase_id, status, indexing_tasks)
+    if (phases.get("current_phase"), len(phases.get("phases_completed") or [])) != before:
+        # #18055: the supervisor reads Redis, so a phase change it cannot see is no sign of life.
+        fire_and_forget(_save_task_to_redis_bound(task_id), name="codebase-index-phase-save")
 
 
 def _update_task_batch_info_bound(
@@ -481,10 +487,7 @@ async def _finish_run(
 ) -> None:
     """Finalize a run whose phases all completed: verify, cross-file rules, mark completed, record the run."""
     update_phase("finalize", "running")
-    # #18055: the supervisor reads task state from Redis, so a phase
-    # change it cannot see is not a liveness signal.  update_phase only
-    # mutates in-process state; persist it here.
-    await _save_task_to_redis_bound(task_id)
+    await _save_task_to_redis_bound(task_id)  # saved before the finalize work starts
 
     await ensure_lease()
     await _verify_chromadb_storage(task_id, analysis_results)

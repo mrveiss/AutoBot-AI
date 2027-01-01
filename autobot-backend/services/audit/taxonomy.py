@@ -179,6 +179,7 @@ class AuditAction(str, Enum):
     CONVERSATION_FILE_CLEANUP = "conversation_file.cleanup"
     DATA_STORAGE_CLEANUP = "data_storage.cleanup"  # #23984: an admin removes stored reports, scans or old backups
     CONVERSATION_FILE_CLEANUP_RESET = "conversation_file.cleanup_reset"
+    TASK_MEMORY_CLEANUP = "task_memory.cleanup"  # #16248: an admin removes old memory entries
     # #21123: older agent-written files are charged to the owners of their conversations, on an approved request
     CONVERSATION_FILE_QUOTA_OWNER_PROPOSED = "conversation_file.quota_owner_proposed"
     CONVERSATION_FILE_QUOTA_OWNER_ASSIGN = "conversation_file.quota_owner_assign"
