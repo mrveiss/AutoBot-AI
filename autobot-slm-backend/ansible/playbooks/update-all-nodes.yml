@@ -2842,6 +2842,17 @@
       vars:
         grafana_fresh_install: false
 
+    # #19824: a host that has our dashboard provider gets the current one from the updater.
+    - name: "[PLAY 2d] Grafana | Update the dashboard provider"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: grafana_provisioning.yml
+        apply:
+          become: true
+          tags: [monitoring, grafana]
+      vars:
+        grafana_provisioning_create: false
+
 # =============================================================================
 # PLAY 3: Verify + Cleanup
 # =============================================================================

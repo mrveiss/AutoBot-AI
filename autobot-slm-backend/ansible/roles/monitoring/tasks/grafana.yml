@@ -70,13 +70,7 @@
   notify: Restart grafana
 
 - name: Configure dashboard provisioning
-  ansible.builtin.template:
-    src: grafana-dashboards.yml.j2
-    dest: /etc/grafana/provisioning/dashboards/default.yml
-    owner: root
-    group: grafana
-    mode: "0640"
-  notify: Restart grafana
+  ansible.builtin.include_tasks: grafana_provisioning.yml
 
 - name: Create dashboard directory
   ansible.builtin.file:

@@ -362,7 +362,7 @@ Defaults are the `VITE_SLM_GRAFANA_*` build settings in `autobot-slm-frontend/sr
 | `autobot-slm-backend/ansible/roles/monitoring/templates/prometheus.yml.j2` | Prometheus scrape configuration (fleet) |
 | `autobot-monitoring/prometheus.yml` | Prometheus scrape configuration (Docker) |
 | `config/prometheus/alerts/` | Alert rule files |
-| `config/grafana/provisioning/` | Grafana auto-provisioning |
+| `autobot-monitoring/grafana/provisioning/` | Grafana auto-provisioning (Docker and fleet) |
 | `config/grafana/dashboards/` | Dashboard JSON definitions |
 | `autobot-slm-backend/ansible/roles/monitoring/templates/alertmanager.yml.j2` | AlertManager routing |
 

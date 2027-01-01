@@ -38,6 +38,7 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).parent.parent))
     import repo_root_bootstrap  # noqa: F401 - puts the repo root on sys.path (#22566)
 
+    from autobot_shared.paths import project_root
     from autobot_shared.ssot_config import config
 
     grafana = grafana_url(config)
@@ -51,7 +52,6 @@ def main() -> int:
     print("\n✓ Grafana Configuration Files:")
     config_files = [
         "grafana.ini",
-        "provisioning/dashboards/dashboards.yml",
     ]
     for file in config_files:
         path = config_dir / file
@@ -59,6 +59,13 @@ def main() -> int:
             print(f"  ✅ {file}")
         else:
             print(f"  ❌ {file} - MISSING")
+
+    # The dashboard provider has one home (#19824).
+    provider = project_root() / "autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml"
+    if provider.exists():
+        print("  ✅ autobot-monitoring: dashboards.yml")
+    else:
+        print("  ❌ autobot-monitoring: dashboards.yml - MISSING")
 
     # The Prometheus datasource is owned by the Ansible monitoring role (#18556).
     role_datasource = (

@@ -1,0 +1,52 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Ansible Monitoring Role - Grafana dashboard provider (#19824)
+#
+# One source: autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml. Docker mounts it; this
+# writes it to a host, with the same deletion and edit policy. Only the provider NAME is kept from a file
+# already on the host: Grafana removes the dashboards of a provider name that is gone from its files.
+---
+
+- name: "Grafana | Look for an installed dashboard provider (#19824)"
+  ansible.builtin.stat:
+    path: /etc/grafana/provisioning/dashboards/default.yml
+  register: _grafana_provider_file
+
+# grafana_provisioning_create=false (the updater): a host without our provider file is left without it.
+- name: "Grafana | Provision dashboards from the one source (#19824)"
+  when: _grafana_provider_file.stat.exists or (grafana_provisioning_create | default(true) | bool)
+  block:
+    - name: "Grafana | Read the installed dashboard provider (#19824)"
+      ansible.builtin.slurp:
+        src: /etc/grafana/provisioning/dashboards/default.yml
+      register: _grafana_installed_provider
+      when: _grafana_provider_file.stat.exists
+
+    - name: "Grafana | Read the one dashboard provider source (#19824)"
+      ansible.builtin.set_fact:
+        _grafana_provider_source: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.first_found', candidates)) | from_yaml }}"
+      vars:
+        source_rel: autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml
+        # The repo clone the updater refreshes, else the checkout this role runs from.
+        candidates:
+          - "{{ code_source_dir }}/{{ source_rel }}"
+          - "{{ role_path }}/../../../../{{ source_rel }}"
+
+    - name: "Grafana | Write the dashboard provider (#19824)"
+      ansible.builtin.copy:
+        dest: /etc/grafana/provisioning/dashboards/default.yml
+        content: |
+          # Written by Ansible from autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml
+          {{ _grafana_provider_source | combine({'providers': [provider]}) | to_nice_yaml }}
+        owner: root
+        group: grafana
+        mode: "0640"
+      vars:
+        installed: "{{ (_grafana_installed_provider.content | default('') | b64decode | from_yaml) or {} }}"
+        installed_name: "{{ (installed.providers | default([{}]) | first).name | default('') }}"
+        source_provider: "{{ _grafana_provider_source.providers | first }}"
+        provider: "{{ source_provider | combine({'name': installed_name or source_provider.name}) }}"
+      notify: Restart grafana

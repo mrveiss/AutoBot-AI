@@ -14,7 +14,7 @@ autobot-monitoring/
   grafana/
     provisioning/
       datasources/prometheus.yml          # Auto-provisioned Prometheus datasource
-      dashboards/dashboards.yml           # Dashboard provider (scans grafana/dashboards/)
+      dashboards/dashboards.yml           # The one dashboard provider, Docker and fleet (#19824)
 ```
 
 Start the monitoring stack:

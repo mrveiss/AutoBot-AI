@@ -109,27 +109,15 @@
   notify: restart grafana
   tags: ['grafana', 'dashboards']
 
+# #19824: the monitoring role holds the one dashboard provider, as it holds the one install.
 - name: "Grafana | Configure dashboard provisioning"
-  ansible.builtin.copy:
-    dest: /etc/grafana/provisioning/dashboards/default.yml
-    content: |
-      apiVersion: 1
-      providers:
-        - name: 'AutoBot'
-          orgId: 1
-          folder: ''
-          type: file
-          disableDeletion: false
-          updateIntervalSeconds: 30
-          allowUiUpdates: false
-          options:
-            path: /var/lib/grafana/dashboards
-    owner: root
-    group: grafana
-    mode: "0640"
-  become: true
+  ansible.builtin.include_role:
+    name: monitoring
+    tasks_from: grafana_provisioning.yml
+    apply:
+      become: true
+      tags: ['grafana', 'dashboards']
   when: grafana_deploy_dashboards | bool
-  notify: restart grafana
   tags: ['grafana', 'dashboards']
 
 # ==========================================================

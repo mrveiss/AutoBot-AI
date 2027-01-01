@@ -254,20 +254,10 @@ sudo mv /tmp/*.json /var/lib/grafana/dashboards/
 sudo chown root:grafana /var/lib/grafana/dashboards/*.json
 sudo chmod 640 /var/lib/grafana/dashboards/*.json
 
-# Configure provisioning
-sudo tee /etc/grafana/provisioning/dashboards/default.yml > /dev/null << 'EOF'
-apiVersion: 1
-providers:
-  - name: 'AutoBot'
-    orgId: 1
-    folder: ''
-    type: file
-    disableDeletion: false
-    updateIntervalSeconds: 30
-    allowUiUpdates: false
-    options:
-      path: /var/lib/grafana/dashboards
-EOF
+# Configure provisioning, from a checkout of the repository (the one source, #19824)
+sudo install -o root -g grafana -m 640 \
+  autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml \
+  /etc/grafana/provisioning/dashboards/default.yml
 ```
 
 ### Phase 4: Configure Data Sources

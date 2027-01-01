@@ -243,8 +243,15 @@ def load_baseline() -> set[str]:
     return set(json.loads(BASELINE.read_text(encoding="utf-8"))["clusters"])
 
 
+#: Baseline sections other than ``clusters`` (#23421); a freeze carries them over unchanged.
+_NAME_SPACE_SECTIONS = ("packages", "constants", "frontend_names")
+
+
 def write_baseline(names: set[str]) -> None:
     shared = _shared()
+    from _name_spaces import NAME_SPACE_BOUNDARY  # sibling module; tools/lint is on sys.path here
+
+    kept = json.loads(BASELINE.read_text(encoding="utf-8")) if BASELINE.exists() else {}
     BASELINE.write_text(
         json.dumps(
             {
@@ -258,6 +265,7 @@ def write_baseline(names: set[str]) -> None:
                     "test files include conftest.py. "
                     "Methods, differently-named forks and non-Python are NOT seen -- "
                     "this count is a FLOOR on canonical debt. See tools/lint/check_symbol_forks.py."
+                    + NAME_SPACE_BOUNDARY
                 ),
                 "_contract": (
                     "Shrink-only and BIDIRECTIONAL: a new name here fails CI, and an entry "
@@ -266,6 +274,7 @@ def write_baseline(names: set[str]) -> None:
                     "(#17312)."
                 ),
                 "clusters": sorted(names),
+                **{key: kept[key] for key in _NAME_SPACE_SECTIONS if key in kept},
             },
             indent=2,
         )

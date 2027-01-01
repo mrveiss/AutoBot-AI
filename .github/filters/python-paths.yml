@@ -141,6 +141,12 @@ python:
   - 'autobot-monitoring/alerts-*.yml'
   - '**/*.promtool-test.yml'
   - 'autobot-monitoring/grafana/provisioning/datasources/prometheus.yml'
+  # #19824: grafana_one_dashboard_provisioning_19824_test.py reads the one dashboard provider and its mounts.
+  - 'autobot-monitoring/grafana/provisioning/dashboards/dashboards.yml'
+  - 'autobot-infrastructure/shared/config/logging/loki/docker-compose-loki.yml'
+  # #19824: the same guard fails on a second provider file, wherever monitoring config is kept.
+  - 'autobot-monitoring/grafana/**'
+  - 'autobot-infrastructure/shared/config/**/*.yml'
   - 'autobot-backend/config/llm_models.yaml'
   # #20884: claude_model_id_ssot_20884_test.py holds this table to the Claude ID SSOT; the pinned-ID
   # scan in hosted_model_literal_guard_15501_test.py names the workflow and usage-metering docs in its baseline.
@@ -189,6 +195,10 @@ python:
   # Read by repo_tests/slm_token_vocabulary_test.py (#17566): the SLM entry document and the kit's token contract.
   - 'autobot-slm-frontend/index.html'
   - 'libs/autobot-ui/src/tokens/**'
+  # #23421: symbol_fork_name_spaces_23421_test.py compares component, composable and store names across the
+  # apps, the kit and the plugins.
+  - 'libs/autobot-ui/**/*.ts'
+  - 'libs/autobot-ui/**/*.vue'
   # Read by repo_tests/npm_audit_covers_its_workspaces_test.py, which asserts the
   # audit's workspace set against the tracked tree (#16131). Without this, a change
   # confined to _gate-security.yml takes the python-suite gate's "not affected" green

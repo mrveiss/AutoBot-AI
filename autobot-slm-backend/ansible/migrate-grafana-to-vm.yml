@@ -213,6 +213,15 @@
         recurse: true
       tags: ['restore']
 
+    # #19824: the restored provider file may predate the one policy.
+    - name: "Restore | Write the dashboard provider from the one source"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: grafana_provisioning.yml
+        apply:
+          tags: ['restore']
+      tags: ['restore']
+
     # ==========================================================
     # Configure Data Sources
     # ==========================================================
