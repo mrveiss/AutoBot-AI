@@ -44,7 +44,7 @@ class _Clock:
 
 
 class _Socket:
-    """A page that says ``start`` late, then stays a long while, then leaves."""
+    """A page that says ``start`` late, then stays a long while, then leaves: each only once renewals go on."""
 
     client_state = WebSocketState.CONNECTED
 
@@ -53,7 +53,7 @@ class _Socket:
 
     async def receive(self) -> dict:
         self._turn += 1
-        await self.clock.reaches(self._turn * LONG)
+        await self.clock.reaches(self.clock.now + LONG)  # from now: open() and run() each wait
         if self._turn == 1:
             return {"type": "websocket.receive", "text": json.dumps(START)}
         return {"type": "websocket.disconnect", "code": 1000}
