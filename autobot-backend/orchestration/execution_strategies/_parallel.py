@@ -9,6 +9,7 @@ orchestration.execution_strategies._parallel (issue #10666 B3).
 """
 
 import asyncio
+import json
 from typing import Any, Callable, Dict
 
 from autobot_shared.logging_manager import get_logger
@@ -105,11 +106,17 @@ class ParallelStrategy(BaseExecutionStrategy):
         """
         try:
             SubagentDispatchTask, dispatcher = _get_subagent_dispatcher()
+            produced: Dict[str, Any] = {}
+
+            async def run(task):
+                produced[task.task_id] = await self._safe_execute(task, ctx)
+                return produced[task.task_id]
+
             subtasks = [
                 SubagentDispatchTask(
                     task_id=t.task_id,
-                    func=self._safe_execute,
-                    args=(t, ctx),
+                    func=run,
+                    args=(t,),
                     timeout=getattr(t, "timeout", 300),
                     enable_reflection=True,
                     task_description=getattr(t, "description", t.task_id),
@@ -118,10 +125,30 @@ class ParallelStrategy(BaseExecutionStrategy):
             ]
             batch_results = await dispatcher.spawn_parallel_tasks(subtasks, max_parallel=self.max_parallel_tasks)
             logger.info("SubagentDispatcher(reflection=True) finished %d tasks", len(tasks))
-            return {t.task_id: batch_results.get(t.task_id, {}) for t in tasks}
+            return {
+                t.task_id: self._as_result(t, batch_results.get(t.task_id, {}), produced.get(t.task_id, {}))
+                for t in tasks
+            }
         except Exception as exc:
             logger.warning("SubagentDispatcher batch failed, falling back to direct execute: %s", exc)
             fallback: Dict[str, Any] = {}
             for t in tasks:
                 fallback[t.task_id] = await self._safe_execute(t, ctx)
             return fallback
+
+    @staticmethod
+    def _as_result(task: Any, value: Any, produced: Dict[str, Any]) -> Dict[str, Any]:
+        """A batch's *value* as a result: reflection may answer text, the gather an exception (#24510).
+
+        Later passes read ``status`` from every result. *produced* is what the
+        task itself returned, before reflection.
+        """
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, BaseException):
+            logger.warning("Task %s did not finish in its batch: %r", task.task_id, value)
+            return task.to_failed_result(f"Task did not finish: {type(value).__name__}")
+        # A revision that could not be made hands its input text back
+        if value == json.dumps(produced, default=str):
+            return produced
+        return {**produced, "output": value}

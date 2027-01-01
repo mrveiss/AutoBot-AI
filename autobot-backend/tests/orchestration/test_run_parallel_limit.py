@@ -19,6 +19,7 @@ from autobot_shared.workflow import ExecutionStrategy
 from orchestration.execution_strategies import ExecutionStrategyHandler, _parallel
 from orchestration.subagent_dispatcher import SubagentDispatcher
 from orchestration.types import AgentTask, WorkflowDependencies, WorkflowPlan
+from orchestration.workflow_planning import StrategyPlanner
 from orchestration.workflow_runner import WorkflowRunner
 
 _CONFIGURED = 3
@@ -30,8 +31,13 @@ class _Peaks:
 
     def __init__(self):
         self.running, self.peak, self.done = {}, {}, []
+        self.shared = asyncio.Semaphore(_CONFIGURED)
 
     async def execute(self, task, _context):
+        async with self.shared:  # as _execute_single_agent_task does
+            return await self._count(task)
+
+    async def _count(self, task):
         run = task.task_id.split("-")[0]
         for key in (run, "all"):
             self.running[key] = self.running.get(key, 0) + 1
@@ -57,7 +63,8 @@ def _handler(peaks, configured=_CONFIGURED):
         enhance_task_for_collaboration=lambda task, _channel: task,
         coordinate_collaboration=AsyncMock(),
     )
-    return ExecutionStrategyHandler(configured, asyncio.Semaphore(configured), deps)
+    peaks.shared = asyncio.Semaphore(configured)
+    return ExecutionStrategyHandler(configured, peaks.shared, deps)
 
 
 def _plan(run, strategy=ExecutionStrategy.PARALLEL, limit=None, count=5, deps=None):
@@ -88,18 +95,20 @@ async def test_a_runs_limit_holds_and_every_task_still_runs(strategy):
     assert len(results) == 5 and len(peaks.done) == 5
 
 
+@pytest.mark.parametrize("first, second", [(1, 2), (2, 2)], ids=["different", "more-than-the-shared"])
 @pytest.mark.parametrize("strategy", _COUNTING_STRATEGIES)
-async def test_two_runs_at_once_keep_their_own_limits_inside_the_shared_one(strategy):
+async def test_two_runs_at_once_keep_their_own_limits_inside_the_shared_one(strategy, first, second):
     peaks = _Peaks()
     handler = _handler(peaks)
 
     await asyncio.gather(
-        handler.execute_by_strategy(_plan("one", strategy, limit=1)),
-        handler.execute_by_strategy(_plan("two", strategy, limit=2)),
+        handler.execute_by_strategy(_plan("one", strategy, limit=first)),
+        handler.execute_by_strategy(_plan("two", strategy, limit=second)),
     )
 
-    assert (peaks.peak["one"], peaks.peak["two"]) == (1, 2)
-    assert peaks.peak["all"] <= _CONFIGURED and len(peaks.done) == 10
+    assert peaks.peak["one"] <= first and peaks.peak["two"] <= second
+    assert max(peaks.peak["one"], peaks.peak["two"]) == second
+    assert peaks.peak["all"] == _CONFIGURED and len(peaks.done) == 10
     assert handler.max_parallel_tasks == _CONFIGURED
 
 
@@ -137,6 +146,27 @@ async def test_the_reflection_dispatcher_does_not_keep_an_earlier_runs_limit(mon
 
     assert (peaks.peak["one"], peaks.peak["two"]) == (1, _CONFIGURED)
     assert shared.max_parallel == 10 and len(peaks.done) == 10
+
+
+async def test_a_revised_text_or_a_timeout_in_a_batch_is_still_a_result(monkeypatch):
+    async def reflect(subtask, result):
+        if subtask.task_id == "r-1":
+            raise asyncio.TimeoutError
+        return "revised" if subtask.task_id == "r-0" else result
+
+    shared = SubagentDispatcher()
+    shared._reflection_pass = reflect
+    monkeypatch.setattr(_parallel, "SUBAGENT_REFLECTION_ENABLED", True)
+    monkeypatch.setattr("orchestration.subagent_dispatcher._orchestrator_instance", shared)
+    peaks = _Peaks()
+    strategy = _handler(peaks)._strategies[ExecutionStrategy.PARALLEL]
+    strategy._dependencies_met = StrategyPlanner.dependencies_met.__get__(object())
+
+    results = await strategy.execute(_plan("r", count=4, deps={2: ["r-0"], 3: ["r-1"]}))
+
+    assert (results["r-0"]["status"], results["r-0"]["output"]) == ("completed", "revised")
+    assert results["r-1"]["status"] == "failed" and "TimeoutError" in results["r-1"]["error"]
+    assert (results["r-2"]["status"], results["r-3"]["status"]) == ("completed", "failed")
 
 
 async def test_a_fallback_plan_runs_under_the_limit_of_the_run():
