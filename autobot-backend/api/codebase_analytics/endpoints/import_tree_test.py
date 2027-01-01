@@ -14,8 +14,12 @@ requested source, and the fallback also triggers a background index job so
 the panel self-heals onto the fast path.
 """
 
+import asyncio
 import json
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from api.codebase_analytics.endpoints import import_tree
 
@@ -227,3 +231,14 @@ class TestEveryFileIsRead:
         assert (result["summary"]["total_files"], result["summary"]["files_read"]) == (5, 5)
         assert result["summary"]["most_imported_files"][0] == {"file": "base.py", "count": 3}
         assert [f["count"] for f in result["summary"]["most_imported_files"]][1:] == [0, 0, 0, 0]
+
+    def test_a_cancelled_walk_reads_no_file(self, tmp_path):
+        _write_module(tmp_path, "one.py", "import os\n")
+        token = threading.Event()
+        token.set()
+        with (
+            patch.object(import_tree, "read_source_tree") as read,
+            pytest.raises(asyncio.CancelledError),
+        ):
+            import_tree._scan_import_files(tmp_path, token)
+        read.assert_not_called()

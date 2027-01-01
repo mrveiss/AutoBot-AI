@@ -8,7 +8,9 @@ Import tree visualization endpoints
 
 import ast
 import asyncio
+import functools
 import json
+import threading
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -26,6 +28,7 @@ from autobot_shared.code_graph import import_from_targets, module_path_from_rel_
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from tasks.analytics_tasks import run_import_tree_analysis
+from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.chromadb_client import get_all_paginated
 
@@ -221,7 +224,9 @@ async def _load_import_tree_from_index(
     return file_imports, file_imported_by
 
 
-def _scan_import_files(project_root: Path) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]], int]:
+def _scan_import_files(
+    project_root: Path, cancel_token: threading.Event | None = None
+) -> Tuple[Dict[str, List[Dict]], Dict[str, List[Dict]], int]:
     """Read every Python file under *project_root*. Blocking: call it in a thread.
 
     Returns what each file imports, what imports it, and how many files were read (#24473).
@@ -230,9 +235,10 @@ def _scan_import_files(project_root: Path) -> Tuple[Dict[str, List[Dict]], Dict[
     module_to_file = _build_module_to_file_mapping(python_files, project_root)
     file_imports: Dict[str, List[Dict]] = {}
     file_imported_by: Dict[str, List[Dict]] = {}
-    files_read = sum(
-        _analyze_file_imports(f, project_root, module_to_file, file_imports, file_imported_by) for f in python_files
-    )
+    files_read = 0
+    for f in python_files:
+        raise_if_cancelled(cancel_token, what="import tree scan")  # the caller has gone: stop here (#24473)
+        files_read += _analyze_file_imports(f, project_root, module_to_file, file_imports, file_imported_by)
     return file_imports, file_imported_by, files_read
 
 
@@ -255,7 +261,13 @@ async def _scan_import_tree_live(source_id: str) -> Tuple[Dict[str, List[Dict]],
     path, not dead code.
     """
     project_root = await resolve_scan_root(source_id)
-    return await asyncio.to_thread(_scan_import_files, project_root)  # Issue #358 - avoid blocking
+    token = new_cancel_token()
+    return await run_cancellable(  # off the event loop (#358), stopped when abandoned
+        None,
+        functools.partial(_scan_import_files, project_root, token),
+        operation="import_tree_scan",
+        cancel_token=token,
+    )
 
 
 @router.get("/analytics/import-tree")

@@ -8,6 +8,8 @@ Dependency analysis endpoints
 
 import ast
 import asyncio
+import functools
+import threading
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
@@ -21,11 +23,12 @@ from api.source_scope import (
     source_scoped_prefix,
 )
 from auth_middleware import get_current_user
-from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path
+from autobot_shared.code_graph import import_from_targets, module_path_from_rel_path, resolve_import_from_module
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.release_info import describe_analyzed_tree
 from tasks.analytics_tasks import run_dependency_analysis
+from utils.cancel_tokens import new_cancel_token, raise_if_cancelled, run_cancellable
 from utils.celery_task_status import known_task_status_or_404, store_latest_task_id
 from utils.chromadb_client import get_all_paginated
 
@@ -83,8 +86,9 @@ def _extract_imports_from_ast(tree: ast.AST, stdlib_modules: set, module_path: s
 def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> List[Tuple[str, bool]]:
     """Imports that run at module load, as ``(target, may_be_package_member)``.
 
-    A deferred or ``TYPE_CHECKING`` import creates no load-time loop (#1197, #1210). Only the
-    names of ``from . import x`` may be members of the package instead of modules (#24473).
+    A deferred or ``TYPE_CHECKING`` import creates no load-time loop (#1197, #1210).
+    ``from pkg import name`` targets ``pkg.name``, which may be a submodule or a name
+    defined in ``pkg`` itself (#24473).
     """
     imports: Set[Tuple[str, bool]] = set()
     for node, at_load in iter_import_statements(tree):
@@ -93,9 +97,11 @@ def _extract_runtime_imports(tree: ast.AST, module_path: str | None = None) -> L
         if isinstance(node, ast.Import):
             imports.update((a.name, False) for a in node.names if a.name.split(".")[0] not in _EXTERNAL_MODULES)
             continue
-        for target in import_from_targets(node, module_path):
-            if node.level or target.split(".")[0] not in _EXTERNAL_MODULES:
-                imports.add((target, not node.module))
+        base = resolve_import_from_module(node, module_path)
+        if base is None or (not node.level and base.split(".")[0] in _EXTERNAL_MODULES):
+            continue
+        names = [a.name for a in node.names if a.name != "*"]
+        imports.update([(f"{base}.{n}", True) for n in names] or [(base, False)])
     return list(imports)
 
 
@@ -141,16 +147,33 @@ def _build_module_index(modules: Dict[str, Dict]) -> Dict[str, str]:
     return index
 
 
-def _resolve_import(import_name: str, module_index: Dict[str, str], member_of_package: bool = False) -> str | None:
-    """The project file an import loads, or ``None`` when that module is not a file of the source.
+def _own_roots(source: str, module_index: Dict[str, str]) -> List[str]:
+    """Dotted folders an import of *source* is looked up in first, nearest first (#24473).
+
+    The top folder, and every folder above the file that is not a package: a source holds
+    several services with modules of the same name, each imported from its own root.
+    """
+    parts = [p.replace("-", "_") for p in Path(source).parts[:-1]]
+    folders = [".".join(parts[:i]) for i in range(len(parts), 0, -1)]
+    return [f for f in folders if "." not in f or not module_index.get(f, "").endswith("__init__.py")]
+
+
+def _resolve_import(
+    import_name: str, module_index: Dict[str, str], member_of_package: bool = False, source: str = ""
+) -> str | None:
+    """The project file an import of *source* loads, or ``None`` when it is not a file of the source.
 
     A missing dotted module is never credited to its package's ``__init__.py`` (#24473). With
-    ``member_of_package`` (``from . import name``), ``name`` may be defined in the package itself.
+    ``member_of_package``, the last part may be a name defined in the package itself.
     """
-    target = module_index.get(import_name)
-    if target is None and member_of_package and "." in import_name:
-        target = module_index.get(import_name.rsplit(".", 1)[0])
-    return target
+    names = [import_name]
+    if member_of_package and "." in import_name:
+        names.append(import_name.rsplit(".", 1)[0])
+    for prefix in [f"{root}." for root in _own_roots(source, module_index)] + [""]:
+        for name in names:
+            if prefix + name in module_index:
+                return module_index[prefix + name]
+    return None
 
 
 def _process_chromadb_metadata(metadata: dict, modules: Dict[str, Dict], seen_files: set) -> None:
@@ -192,7 +215,7 @@ def _detect_circular_deps(runtime_rels: List[Dict], module_index: Dict[str, str]
     graph: Dict[str, Set[str]] = {}
     for rel in runtime_rels:
         source = rel["source"]
-        target_path = _resolve_import(rel["target"], module_index, rel.get("member", False))
+        target_path = _resolve_import(rel["target"], module_index, rel.get("member", False), source)
         if target_path and target_path != source:
             graph.setdefault(source, set()).add(target_path)
 
@@ -374,18 +397,22 @@ async def _scan_filesystem_imports(
     Returns which tree was scanned (#17583) and how many files were found and read (#24473).
     """
 
-    def _scan() -> Dict[str, int]:
+    def _read_one(f: Path, token: threading.Event) -> bool:
+        raise_if_cancelled(token, what="dependency scan")  # the caller has gone: stop here (#24473)
+        return _analyze_file_imports(f, project_root, modules, import_relationships, external_deps, runtime_rels)
+
+    def _scan(token: threading.Event) -> Dict[str, int]:
         python_files = source_python_files(project_root)
         # Source directories first (#1197): they take the short module names before tooling does
         _priority = {"autobot-backend", "autobot_shared"}
         python_files.sort(key=lambda f: 0 if _priority & set(f.parts) else 1)
-        files_read = sum(
-            _analyze_file_imports(f, project_root, modules, import_relationships, external_deps, runtime_rels)
-            for f in python_files
-        )
+        files_read = sum(_read_one(f, token) for f in python_files)
         return {"files_found": len(python_files), "files_read": files_read}
 
-    file_counts = await asyncio.to_thread(_scan)  # Issue #358 - avoid blocking
+    token = new_cancel_token()
+    file_counts = await run_cancellable(  # off the event loop (#358), stopped when abandoned
+        None, functools.partial(_scan, token), operation="dependency_scan", cancel_token=token
+    )
     return await asyncio.to_thread(describe_analyzed_tree, project_root), file_counts
 
 

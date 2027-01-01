@@ -192,8 +192,10 @@ const emit = defineEmits<{
         <TruncationNotice :shown="shown('circular', dependencyData.circular_dependencies.length)" :total="dependencyData.circular_dependencies.length" :step="10" @show-more="showMore('circular')" />
         <!-- The server returns the 50 shortest loops; the summary holds how many it found. -->
         <TruncationNotice :shown="dependencyData.circular_dependencies.length" :total="dependencyData.summary?.circular_dependency_count ?? 0" server-limited />
-        <strong v-if="dependencyData.summary?.circular_dependency_search_complete === false">{{ $t('analytics.codebase.impact.partialTitle') }}</strong>
       </div>
+
+      <!-- Outside the list: a search that stopped early may have found no loop at all. -->
+      <strong v-if="dependencyData.summary?.circular_dependency_search_complete === false">{{ $t('analytics.codebase.impact.partialTitle') }}</strong>
 
       <!-- Top External Dependencies Table -->
       <div v-if="dependencyData.external_dependencies && dependencyData.external_dependencies.length > 0" class="external-deps-table">

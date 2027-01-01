@@ -8,6 +8,7 @@ import ast
 import asyncio
 import inspect
 import json
+import threading
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -138,3 +139,56 @@ async def test_a_loop_behind_the_old_limit_is_found_and_every_file_is_counted(tm
     data = answer["dependency_data"]
     assert [c["modules"] for c in data["circular_dependencies"]] == [["tail/a.py", "tail/b.py", "tail/a.py"]]
     assert (data["summary"]["files_found"], data["summary"]["files_read"]) == (1503, 1502)
+
+
+def test_a_module_name_held_by_two_roots_resolves_inside_the_importers_own():
+    files = {
+        "first-backend/db/base.py": "X = 1\n",
+        "first-backend/db/session.py": "from db.base import X\n",
+        "second-backend/db/base.py": "from db.session import X\n",
+        "second-backend/db/session.py": "from db.base import X\n",
+        "tools/nested/worker/db/base.py": "import db.session\n",
+        "tools/nested/worker/db/session.py": "import db.base\n",
+    }
+    assert sorted(c["modules"][:2] for c in _cycles(files)) == [
+        ["second-backend/db/base.py", "second-backend/db/session.py"],
+        ["tools/nested/worker/db/base.py", "tools/nested/worker/db/session.py"],
+    ]
+
+
+def test_a_loop_through_from_package_import_submodule_is_found():
+    files = {"pkg/__init__.py": "", "pkg/a.py": "from pkg import b\n", "pkg/b.py": "from pkg import a\n"}
+    assert [c["modules"] for c in _cycles(files)] == [["pkg/a.py", "pkg/b.py", "pkg/a.py"]]
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_scan_reads_no_further_file(tmp_path):
+    """#24473: the route's deadline cancels the await; the thread must stop too."""
+    await asyncio.to_thread(_lay_out_source, tmp_path, {"a.py": "", "b.py": ""})
+    loop, reading, release, stopped = asyncio.get_running_loop(), asyncio.Event(), threading.Event(), threading.Event()
+    read, check = [], dependencies.raise_if_cancelled
+
+    def _read(path):
+        read.append(path)
+        loop.call_soon_threadsafe(reading.set)
+        release.wait(5)
+
+    def _check(*tokens, **kwargs):
+        try:
+            check(*tokens, **kwargs)
+        except BaseException:
+            stopped.set()
+            raise
+
+    with (
+        patch.object(dependencies, "read_source_tree", _read),
+        patch.object(dependencies, "raise_if_cancelled", _check),
+    ):
+        scan = asyncio.create_task(dependencies._scan_filesystem_imports(tmp_path, {}, [], {}, []))
+        await asyncio.wait_for(reading.wait(), 5)
+        scan.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await scan
+        release.set()
+        assert await asyncio.to_thread(stopped.wait, 5)
+    assert len(read) == 1
