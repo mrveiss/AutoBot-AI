@@ -11,12 +11,13 @@ the numbering script, the replay stream and pub/sub are the real code paths.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
-from redis.exceptions import ResponseError
+from redis.exceptions import NoPermissionError, OutOfMemoryError, ReadOnlyError, ResponseError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 from starlette.websockets import WebSocketState
 
@@ -26,6 +27,7 @@ from autobot_shared.eventually import eventually
 from events import bus as bus_module
 from events import channel_stream as stream_module
 from events import live_relay as relay_module
+from events.client_sender import CLIENT_QUEUE_MAX
 from live_event_manager import LiveEventManager
 from testkit.redis_standin import hand_out
 
@@ -441,4 +443,128 @@ async def test_a_resync_and_a_fresh_subscribe_end_the_skip(server):
 
     assert _numbers(resubscribed) == [3, 4]
     assert _numbers(told) == [4]
+    await manager.shutdown()
+
+
+async def test_with_no_client_the_others_are_told_once_redis_answers_again(server):
+    async with _watched(server) as (a, link, on_a, on_b):
+        link.down = True
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        link.down = False
+        await eventually(lambda: on_a.frames and "resync" in _kinds(on_b))
+
+        assert _kinds(on_a) == ["live_event"]
+        assert (await stream_module.ChannelEventStream().replay_since(CHANNEL, 1)).resync_required
+
+
+async def test_a_publish_that_failed_on_this_side_is_owed_too(server):
+    async with _watched(server) as (a, link, on_a, on_b):
+        link.script_error, link.script_runs = RuntimeError("not sent"), 0
+
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        await eventually(lambda: on_a.frames and "resync" in _kinds(on_b))
+
+        assert _kinds(on_a) == ["live_event"]
+
+
+async def test_with_redis_switched_off_nothing_is_owed(server, monkeypatch):
+    monkeypatch.setattr(relay_module, "config", SimpleNamespace(redis=SimpleNamespace(enabled=False)))
+    async with _watched(server) as (a, link, _on_a, _on_b):
+        link.down = True
+
+        await a.publish(CHANNEL, "step", {}, durable=True)
+
+        assert (a.relay._owed, a.relay._settling) == ({}, None)
+
+
+async def test_with_no_listener_and_no_client_nothing_is_owed(server):
+    manager, link = _process(server)
+    link.down = True
+
+    await manager.publish(CHANNEL, "step", {}, durable=True)
+
+    assert (manager.relay._owed, manager.relay._settling) == ({}, None)
+    await manager.shutdown()
+
+
+async def test_a_round_ends_at_the_first_resync_redis_does_not_take(server):
+    manager, link = _process(server)
+    link.down = True
+    asked = []
+
+    async def unreachable():
+        asked.append(True)
+        return None
+
+    manager.relay.redis = unreachable
+    manager.relay._owed = {"task:1": True, "task:2": True}
+
+    assert await manager.relay._settle_round() is False
+    assert (len(asked), set(manager.relay._owed)) == (1, {"task:1", "task:2"})
+    await manager.shutdown()
+
+
+@pytest.mark.parametrize("wake", ["publish", "join"])
+async def test_the_wait_for_the_next_round_ends_when_redis_is_back(server, monkeypatch, wake):
+    async with _watched(server) as (a, link, _on_a, on_b):
+        monkeypatch.setattr(relay_module, "LIVE_RELAY_RETRY_SECONDS", 60.0)
+        link.script_error, link.script_runs = RedisConnectionError("refused"), 0
+        await a.publish(CHANNEL, "step", {}, durable=True)
+        await asyncio.sleep(0.05)
+        assert "resync" not in _kinds(on_b)
+
+        if wake == "publish":
+            await a.publish(CHANNEL, "step", {}, durable=True)
+        else:
+            link.cut.set()
+
+        await eventually(lambda: "resync" in _kinds(on_b))
+
+
+@pytest.mark.parametrize(
+    "error, kept",
+    [
+        (OutOfMemoryError("command not allowed"), True),
+        (ReadOnlyError("read only replica"), True),
+        (ResponseError("BUSY Redis is busy running a script"), True),
+        (NoPermissionError("no permission"), False),
+        (ResponseError("WRONGTYPE Operation against a key"), False),
+    ],
+)
+async def test_only_a_refusal_that_cannot_pass_is_given_up(server, error, kept):
+    manager, link = _process(server)
+    link.script_error, link.script_runs = error, 0
+    manager.relay._owed = {CHANNEL: True}
+
+    assert await manager.relay._settle(CHANNEL) is not kept
+    assert (CHANNEL in manager.relay._owed) is kept
+    await manager.shutdown()
+
+
+async def test_a_gap_in_a_mirrored_event_is_told_to_global_subscribers(server):
+    async with _processes(server) as [(a, link), (b, _)]:
+        on_global = _ws()
+        await b.subscribe(on_global, "global")
+        link.script_error, link.script_runs = RedisConnectionError("refused"), 0
+
+        await a.publish("agent:a1", "work_claim_acquired", {}, durable=False)
+
+        await eventually(lambda: "resync" in _kinds(on_global))
+        assert [f["channel"] for f in on_global.frames] == ["global"]
+
+
+async def test_more_held_events_than_can_be_handed_over_become_one_resync(server):
+    manager, _link = _process(server)
+    client = _ws()
+    manager.hold(client, CHANNEL)
+    await manager.subscribe(client, CHANNEL)
+
+    for number in range(1, CLIENT_QUEUE_MAX + 2):
+        await manager._deliver_relayed(_event(number))
+    manager.release(client, CHANNEL, 0, [])
+    await manager._deliver_relayed(_event(1000))
+    await manager.drain()
+
+    assert _kinds(client) == ["resync", "live_event"]
+    assert _numbers(client) == [1000]
     await manager.shutdown()

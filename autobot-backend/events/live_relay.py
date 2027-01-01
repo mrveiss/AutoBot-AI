@@ -17,10 +17,11 @@ A process whose listener is up delivers its own events from the listener, like e
 whose listener is not up delivers them itself and says so in the message (``direct``), so that it does
 not deliver them a second time. A task worker never listens; it only publishes.
 
-A client gets an event once or a ``resync``:
+When a publish goes wrong:
 
 * Redis wrote nothing (no client, or it refused the script): the caller delivers in its own process,
-  as before, and the other processes are told to resync.
+  as before, and the other processes are told to resync. Nothing is owed to them where Redis is
+  switched off by configuration, or where there is no client and no listener was started.
 * Redis recorded the event but refused to publish it: the caller delivers it, under that number.
 * No answer came (a refused connection too): nobody knows whether the script ran, so the event is not
   sent again. The publishing process delivers it to its own clients at once, without a number, unless
@@ -30,8 +31,14 @@ A client gets an event once or a ``resync``:
 A local copy carries no ``event_id``: a client resumes from the highest number it has seen, and a
 number taken now could be above events it never got.
 
+A resync that is owed to the others is tried again until Redis takes it, waiting longer after each
+round that fails; a publish that succeeds, or a subscription joined again, ends the wait. It is given up
+only where Redis refuses it for good, and what is still owed at shutdown is lost. A resync for an event
+that is mirrored to ``global`` is owed to that channel too.
+
 Pub/sub keeps nothing for an absent listener, so after an outage the clients are told to resync. A
 subscription that no longer answers a ping counts as lost. Nothing from a message's content is logged.
+Telling a client to resync does not make every view read its state again (#24556).
 """
 
 import asyncio
@@ -41,12 +48,13 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable
 
-from redis.exceptions import RedisError, ResponseError
+from redis.exceptions import NoPermissionError, RedisError, ResponseError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once, rearm_once
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 from constants.event_stream_constants import (
     CHANNEL_STREAM_KEY_PREFIX,
@@ -98,6 +106,9 @@ return id
 _EVENT = "event"
 _GAP = "gap"
 _PUBLISH_FAILED = "live-relay-publish"
+# Refusals that do not pass by themselves. What else a server answers (out of memory, read-only, busy)
+# does, so the resync stays owed.
+_NEVER_PASSES = ("ACL failure", "NOPERM", "Error compiling script", "WRONGTYPE", "unknown command")
 _KEPT_TOKENS_MAX = 10_000  # publishes delivered without an answer, whose late copy is still expected
 
 
@@ -108,6 +119,10 @@ def _encode(value: dict) -> str:
 def _relay_channel(redis: Any) -> str:
     """The relay channel of this client's database: pub/sub crosses databases, the keys do not."""
     return f"{LIVE_RELAY_CHANNEL}:{redis.connection_pool.connection_kwargs.get('db', 0)}"
+
+
+def _is_permanent(exc: ResponseError) -> bool:
+    return isinstance(exc, NoPermissionError) or any(text in str(exc) for text in _NEVER_PASSES)
 
 
 async def _main_redis() -> Any:
@@ -134,6 +149,8 @@ class LiveEventRelay:
         self._open: dict[str, bool] = {}  # token of a publish awaiting Redis -> the listener delivered it
         self._kept_out: dict[str, float] = {}  # token delivered without an answer -> drop its copy until then
         self._settling: asyncio.Task | None = None
+        self._wake = asyncio.Event()  # ends the wait before the next round of owed resyncs
+        self.mirrored: frozenset[str] = frozenset()  # event types whose clients are on `global` too
 
     def on(self, kind: str, handler: Callable[[dict], None]) -> None:
         """Hand messages of *kind* sent by another process to *handler*; it must not block."""
@@ -167,6 +184,8 @@ class LiveEventRelay:
         direct = not self.listening
         redis = await self._client()
         if redis is None:
+            if self._task is not None and config.redis.enabled:  # not reachable now, as opposed to never
+                self._owe_event(channel, message, mark=True)
             return None
         token = uuid.uuid4().hex
         self._open[token] = False
@@ -174,13 +193,14 @@ class LiveEventRelay:
             signed = int(await self._record_and_publish(redis, channel, message, durable, direct, token))
         except ResponseError as exc:  # Redis refused the script: nothing was written
             self._publish_failed(exc)
-            self._owe(channel, mark=False)
+            self._owe_event(channel, message, mark=False)
             return None
         except (RedisError, OSError, asyncio.TimeoutError) as exc:  # it may or may not have run
             self._publish_failed(exc)
             return self._unanswered(channel, message, token)
         except Exception as exc:  # failed on this side, before anything was sent
             self._publish_failed(exc)
+            self._owe_event(channel, message, mark=True)
             return None
         finally:
             self._open.pop(token, None)
@@ -188,11 +208,12 @@ class LiveEventRelay:
             self._publish_failed(PermissionError())
         else:
             rearm_once(logger.name, _PUBLISH_FAILED)
+            self._wake.set()
         return {**message, "event_id": abs(signed)}, direct or signed < 0
 
     def _unanswered(self, channel: str, message: dict, token: str) -> tuple[dict | None, bool]:
         """The script may or may not have run: deliver here unless the listener already did."""
-        self._owe(channel, mark=True)
+        self._owe_event(channel, message, mark=True)
         if self._open[token]:
             return None, False
         self._keep_out(token)
@@ -250,6 +271,12 @@ class LiveEventRelay:
             TTL_1_MINUTE,
         )
 
+    def _owe_event(self, channel: str, message: dict, *, mark: bool) -> None:
+        """Owe *channel* a resync for *message*, and `global` one where the event is mirrored there."""
+        self._owe(channel, mark=mark)
+        if channel != "global" and message.get("event_type") in self.mirrored:
+            self._owe("global", mark=False)
+
     def _owe(self, channel: str, *, mark: bool) -> None:
         """Note that the others must resync *channel*; one announcement covers all that arrive meanwhile."""
         self._owed[channel] = mark or self._owed.get(channel, False)
@@ -258,16 +285,26 @@ class LiveEventRelay:
 
     async def _settle_owed(self) -> None:
         delay = LIVE_RELAY_RETRY_SECONDS
+        self._wake.clear()
         while self._owed:
-            await asyncio.sleep(delay)
-            for channel in list(self._owed):
-                if await self._settle(channel):
-                    delay = LIVE_RELAY_RETRY_SECONDS
-                else:
-                    delay = min(delay * 2, LIVE_RELAY_RETRY_MAX_SECONDS)
+            try:
+                await asyncio.wait_for(self._wake.wait(), delay)
+                delay = LIVE_RELAY_RETRY_SECONDS
+            except asyncio.TimeoutError:
+                pass
+            self._wake.clear()
+            reached = await self._settle_round()
+            delay = LIVE_RELAY_RETRY_SECONDS if reached else min(delay * 2, LIVE_RELAY_RETRY_MAX_SECONDS)
+
+    async def _settle_round(self) -> bool:
+        """Announce each owed resync; the first that does not reach Redis ends the round."""
+        for channel in list(self._owed):
+            if not await self._settle(channel):
+                return False
+        return True
 
     async def _settle(self, channel: str) -> bool:
-        """Announce the resync owed for *channel*. False: Redis was not reached, and it stays owed."""
+        """Announce the resync owed for *channel*. False: Redis did not take it, and it stays owed."""
         mark = self._owed.pop(channel)
         try:
             redis = await self._client()
@@ -287,10 +324,10 @@ class LiveEventRelay:
                 )
             else:
                 await redis.publish(_relay_channel(redis), frame)
-        except ResponseError as exc:  # refused: the others cannot be told, and trying again changes nothing
-            self._publish_failed(exc)
         except Exception as exc:
             self._publish_failed(exc)
+            if isinstance(exc, ResponseError) and _is_permanent(exc):
+                return True  # the others cannot be told, and trying again changes nothing
             self._owe(channel, mark=mark)
             return False
         return True
@@ -371,6 +408,7 @@ class LiveEventRelay:
         missed = self._lost or self._joined_before
         self.listening, self._lost, self._joined_before = True, False, True
         self._delay = LIVE_RELAY_RETRY_SECONDS
+        self._wake.set()
         if missed:
             logger.warning("Live events of other processes are received again; clients are told to resync")
             await self._on_gap()

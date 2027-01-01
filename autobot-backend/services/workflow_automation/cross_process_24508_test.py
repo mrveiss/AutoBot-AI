@@ -128,6 +128,17 @@ async def test_creating_a_workflow_records_its_owner(redis, monkeypatch):
     assert await owner_record.recorded_workflow_owner(workflow_id) == "u-alice"
 
 
+async def test_creating_a_workflow_has_its_record_renewed_at_each_ping(redis, monkeypatch):
+    monkeypatch.setattr(manager_module, "record_version", AsyncMock())
+    manager = WorkflowAutomationManager()
+    manager.messenger.relay = MagicMock()
+    step = WorkflowStep(step_id="s1", command=COMMAND, description="Restart service")
+
+    await manager.create_automated_workflow("n", "d", [step], SESSION, owner_id="u-alice")
+
+    manager.messenger.relay.every_ping.assert_called_once_with("workflow-owners", manager._owner_records.renew)
+
+
 @asynccontextmanager
 async def _linked_processes(redis):
     """A holder of ``wf-1`` and another process, both listening."""

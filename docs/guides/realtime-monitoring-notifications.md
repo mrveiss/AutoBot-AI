@@ -903,15 +903,19 @@ that holds a workflow records its owner under `autobot:workflow:owner:{workflow_
 record while it holds the workflow, so the owner can subscribe on any process. Without Redis each
 process serves only its own clients.
 
-A client gets an event once or a `resync`, which the interface answers by reading the state again. A
-process that loses Redis, or whose subscription stops answering the ping
+A `resync` tells a client that events may be missing. The workflow dashboard and the agent heartbeat
+panel answer it by reading their state again; not every view does yet (#24556). A process that loses
+Redis, or whose subscription stops answering the ping
 (`AUTOBOT_LIVE_RELAY_PING_SECONDS`, `AUTOBOT_LIVE_RELAY_PING_WAIT_SECONDS`), retries with a growing
 wait (`AUTOBOT_LIVE_RELAY_RETRY_SECONDS` up to `AUTOBOT_LIVE_RELAY_RETRY_MAX_SECONDS`) and then sends
 `resync` with reason `relay_interrupted`; a notice sent meanwhile is lost.
 
 When Redis does not answer a publish, a refused connection included, the publishing process delivers
-the event to its own clients at once, without an `event_id`, and the other processes are sent that
-`resync`. Workflow reads and controls still answer only on the process that holds the workflow
+the event to its own clients at once, without an `event_id`, and the other processes are owed a
+`resync`. They are owed one too when Redis gives no client or refuses the publish script. It is tried
+again until Redis takes it, and is lost if the publishing process stops first. A client that resumes
+while more events arrive than can be handed over at once is sent `resync` with reason
+`resume_overflow`. Workflow reads and controls still answer only on the process that holds the workflow
 (#19806).
 
 ### 5.2 Redis Pub/Sub (Cross-Service Alerting)

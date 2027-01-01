@@ -9,11 +9,15 @@ Afterwards they are handed over without those the replay already carried. A rela
 arrive here after the replay ended, so the skip stays until the client subscribes the channel afresh,
 leaves it, or is told to resync. A number far below what the client had ends it too: no late copy is
 that old, so the sequence started again.
+
+Where more is held back than can be handed over at once, the client is sent a ``resync`` instead.
 """
 
 from events.client_sender import CLIENT_QUEUE_MAX
 
 _NOTHING_SEEN: tuple[int, frozenset] = (0, frozenset())
+#: Held messages are queued in one go, and the client's queue may hold other channels' already.
+HELD_MAX = max(1, CLIENT_QUEUE_MAX // 2)
 
 
 class ResumeGate:
@@ -22,29 +26,37 @@ class ResumeGate:
     def __init__(self) -> None:
         self._held: dict[tuple[int, str], list[tuple[dict, bool]]] = {}
         self._seen: dict[tuple[int, str], tuple[int, frozenset]] = {}
+        self._overflowed: set[tuple[int, str]] = set()  # held slots that will be answered with resync
 
     def hold(self, client: int, channel: str) -> None:
         """Hold back the live events of *channel* for *client* until :meth:`release`."""
         self._held[(client, channel)] = []
+        self._overflowed.discard((client, channel))
 
     def admit(self, client: int, message: dict, numbered: bool) -> bool:
         """Whether *message* goes to *client* now. *numbered*: its id is the shared Redis sequence."""
         slot = (client, message.get("channel"))
         held = self._held.get(slot)
         if held is not None:
-            if len(held) <= CLIENT_QUEUE_MAX:  # one past the queue's size: handing it over drops the client
+            if len(held) < HELD_MAX and slot not in self._overflowed:
                 held.append((message, numbered))
+            else:
+                self._overflowed.add(slot)
+                held.clear()
             return False
         return not self._has(slot, message, numbered)
 
     def release(self, client: int, channel: str, floor: int, replayed: list[dict]) -> list[dict]:
-        """End the hold. Returns the held messages the client does not have yet.
+        """End the hold. Returns the held messages the client does not have yet, or one ``resync``.
 
         *floor* is the number the client said it had; *replayed* is what was just sent to it.
         """
         slot = (client, channel)
         self._seen[slot] = (floor, frozenset(message.get("event_id") for message in replayed))
         held = self._held.pop(slot, [])
+        if slot in self._overflowed:
+            self._overflowed.discard(slot)
+            return [{"type": "resync", "channel": channel, "reason": "resume_overflow"}]
         return [message for message, numbered in held if not self._has(slot, message, numbered)]
 
     def forget_seen(self, client: int | None = None, channel: str | None = None) -> None:
@@ -57,6 +69,7 @@ class ResumeGate:
         for store in (self._held, self._seen):
             for slot in [s for s in store if s[0] == client and channel in (None, s[1])]:
                 del store[slot]
+        self._overflowed -= {s for s in self._overflowed if s[0] == client and channel in (None, s[1])}
 
     def _has(self, slot: tuple[int, str], message: dict, numbered: bool) -> bool:
         floor, replayed = self._seen.get(slot, _NOTHING_SEEN)

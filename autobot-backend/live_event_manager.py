@@ -104,6 +104,7 @@ class LiveEventManager:
         self._resume = ResumeGate()
         #: Listens only after ``relay.start()``, which the application's lifespan calls (#24508).
         self.relay = LiveEventRelay(self._deliver_relayed, self._announce_gap)
+        self.relay.mirrored = MIRRORED_TO_GLOBAL_SUBSCRIBERS
 
     def _ws_key(self, ws: WebSocket) -> int:
         return id(ws)
