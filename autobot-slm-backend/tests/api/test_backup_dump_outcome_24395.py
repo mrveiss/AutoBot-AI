@@ -21,7 +21,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import redis_save
+from services import backup_jobs, redis_save
 from testkit.fake_async_session import FakeAsyncSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -234,6 +234,17 @@ async def test_a_data_directory_with_an_unusual_name_is_backed_up(place):
 
     assert ok, message
     assert _content(row) == NOW
+
+
+async def test_a_backup_during_a_restore_on_the_node_fails_at_once_with_the_reason(place, monkeypatch):
+    """It would hold the restored data, which may be taken out again."""
+    node = place(_RedisNode)
+    monkeypatch.setattr(backup_jobs, "_held", {"restore-of:bk0", "restore-on:n1"})
+
+    ok, message, row = await _back_up("redis")
+
+    assert not ok and row.status == "failed" and row.error == message
+    assert "A restore is running on this node" in message and node.copies == 0 and node.looks == 0
 
 
 async def test_a_longer_save_is_waited_for(place):

@@ -4,11 +4,8 @@
 # Author: mrveiss
 """A restore that fails leaves Redis running on the data it had (#24367).
 
-The node is a directory: the file commands the restore sends over SSH are really run there by ``sh``
-(``sudo`` is a pass-through), so what is asserted is what ends up in the files. ``systemctl``,
-``redis-cli`` and ``scp`` are played by :class:`_RedisNode`, which behaves like Redis where it
-matters here: it writes its data when it is asked to, and when it is stopped unless it has no save
-rules, and it does not run on a file that is not a dump.
+What is asserted is what ends up in the files of the node and what the answer says; the node is played by
+``_redis_restore_node.py``.
 """
 
 from __future__ import annotations
@@ -17,9 +14,7 @@ import asyncio
 import contextlib
 import hashlib
 import importlib
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +27,7 @@ from testkit.fake_async_session import FakeAsyncSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _real_orm = importlib.import_module("_real_orm_import")
+_played = importlib.import_module("_redis_restore_node")
 
 _SVC = _real_orm.SLM_ROOT / "services"
 service_restart, redis_restore, backup_service = _real_orm.import_modules_with_real_orm(
@@ -44,139 +40,15 @@ service_restart, redis_restore, backup_service = _real_orm.import_modules_with_r
 )
 Backup = _real_orm.REAL_MODULES["models.database"].Backup
 
-OLD = b"REDIS old rows"
+OLD, WRITTEN, RedisNode = _played.OLD, _played.WRITTEN, _played.RedisNode
 NEWER = b"REDIS old rows and one that no save has seen"
 SAVED = b"REDIS rows of the backup, rather more of them"
 NODE = SimpleNamespace(ip_address="192.0.2.10", ssh_user="autobot", ssh_port=22)
 
 
-class _RedisNode:
-    """The node as the restore reaches it. ``memory`` is the data Redis runs on, None while it is stopped."""
-
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self.directory = root / "redis's data"  # a name that only a quoted command survives
-        self.dump = self.directory / "dump.rdb"
-        self.memory: bytes | None = OLD
-        self.saves = True  # when it is stopped
-        self.can_save = True
-        self.last_save, self.clock = 900, 1000
-        self.appendonly = "no"
-        self.role = "master"
-        self.copied_bytes: int | None = None
-        self.stop_results: list[bool] = []  # what the next stops report; True once it is empty
-        self.swap: str | None = None  # "lost": never ran; "half": ended between its two halves; "late": runs later
-        self.late_command: str | None = None
-        self.started_by_others = 0  # so many times Redis is started again right after a stop
-        self.deaf_answers = 0  # questions after the swap that Redis does not answer
-        self.hang_next_start = False
-        self.hang_last_cleanup = False
-        self.hanging = False
-        self.calls: list[str] = []
-        self.directory.mkdir()
-        self.dump.write_bytes(OLD)
-        (root / "bin").mkdir()
-        (root / "bin" / "sudo").write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
-        (root / "bin" / "sudo").chmod(0o755)
-
-    def _save(self) -> None:
-        temp = self.directory / "temp.rdb"  # Redis never writes into the file it has
-        temp.write_bytes(self.memory)
-        os.replace(temp, self.dump)
-
-    def _load(self) -> None:
-        content = self.dump.read_bytes() if self.dump.exists() else b"REDIS"
-        self.memory = content if content.startswith(b"REDIS") else None
-
-    async def systemctl(self, _base: list, action: str, timeout: int = 0):
-        self.calls.append(action)
-        if action == "stop":
-            if self.stop_results and not self.stop_results.pop(0):
-                return False, "Connection refused"
-            if self.memory is not None and self.saves:
-                self._save()
-            self.memory = None
-            if self.started_by_others:
-                self.started_by_others -= 1
-                self._load()
-        elif self.memory is None:
-            if self.late_command:
-                command, self.late_command = self.late_command, None
-                await asyncio.to_thread(self._shell, command)
-            self._load()
-            if self.hang_next_start:
-                self.hang_next_start, self.hanging = False, True
-                await asyncio.Event().wait()
-        return True, ""
-
-    def _copy(self, source: str, target: str) -> None:
-        Path(target.partition(":")[2]).write_bytes(Path(source).read_bytes()[: self.copied_bytes])
-
-    def _shell(self, command: str):
-        env = {**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}"}
-        done = subprocess.run(["sh", "-c", command], env=env, capture_output=True, text=True, check=False)
-        return done.returncode == 0, done.stdout + done.stderr
-
-    def _answer_of_redis(self, command: str) -> tuple[bool, str]:
-        """What ``redis-cli`` prints for *command*."""
-        if self.memory is None:
-            return False, "Could not connect to Redis"
-        if "CONFIG GET" in command:
-            settings = f"dir\n{self.directory}\ndbfilename\ndump.rdb\nappendonly\n{self.appendonly}\n"
-            return True, f"{settings}# Replication\r\nrole:{self.role}\r\n"
-        if "BGSAVE" in command:
-            self.calls.append("save")
-            if self.can_save:
-                self._save()
-                self.last_save = self.clock
-            return True, "Background saving started\n"
-        if "INFO persistence" in command:
-            self.clock += 1
-            saves = f"rdb_bgsave_in_progress:0\r\nrdb_last_save_time:{self.last_save}\r\n"
-            return True, f"{self.clock}\n5\n# Server\r\nrun_id:one\r\n# Persistence\r\n{saves}"
-        if self.deaf_answers and "stop" in self.calls:
-            self.deaf_answers -= 1
-            return True, "LOADING Redis is loading the dataset in memory\n"
-        return True, "PONG\n3\n"
-
-    async def run(self, cmd: list, timeout: int = 0, stdin: bytes | None = None):
-        command = cmd[-1]
-        if cmd[0].endswith("scp"):
-            self.calls.append("copy")
-            self._copy(cmd[-2], command)
-            return True, ""
-        if "redis-cli" in command:
-            return await asyncio.to_thread(self._answer_of_redis, command)
-        if command.startswith("systemctl is-active"):
-            return (True, "active\n") if self.memory is not None else (False, "inactive\n")
-        if "ln -T" in command and self.swap:
-            how, self.swap = self.swap, None
-            if how == "late":
-                self.late_command = command
-                return False, "Command timed out"
-            if how == "half":
-                await asyncio.to_thread(self._shell, command.partition(" && sudo mv")[0])
-            return False, "Connection closed"
-        if self.hang_last_cleanup and "stop" in self.calls and command.startswith("sudo rm -f"):
-            self.hanging = True
-            await asyncio.Event().wait()
-        return await asyncio.to_thread(self._shell, command)
-
-    def files(self) -> dict[str, bytes]:
-        """What lies in Redis's directory: "data", or the part of the name that tells its use (without the token)."""
-        found = {}
-        for path in self.directory.iterdir():
-            use = re.sub(r"-\d{8}T.*", "", path.name.removeprefix("dump.rdb").removeprefix("."))
-            found[use or "data"] = path.read_bytes()
-        return found
-
-    def uploads(self) -> list[Path]:
-        return list(self.root.glob("slm-restore-*"))
-
-
 @pytest.fixture()
-def node(tmp_path, monkeypatch) -> _RedisNode:
-    fake = _RedisNode(tmp_path)
+def node(tmp_path, monkeypatch) -> RedisNode:
+    fake = RedisNode(tmp_path)
     monkeypatch.setattr(redis_restore, "run_command", fake.run)
     monkeypatch.setattr(redis_restore, "systemctl_redis", fake.systemctl)
     monkeypatch.setattr(redis_restore, "_UPLOAD_PARENT", str(tmp_path))
@@ -269,7 +141,7 @@ async def test_a_backup_without_a_checksum_is_restored_and_the_answer_says_it_co
 # --- refused before the stop -------------------------------------------------
 
 
-def _untouched(node: _RedisNode) -> bool:
+def _untouched(node: RedisNode) -> bool:
     return "stop" not in node.calls and node.memory == OLD and node.files() == {"data": OLD} and node.uploads() == []
 
 
@@ -353,7 +225,7 @@ async def test_a_restart_that_may_not_happen_now_is_refused_before_redis_is_stop
 # --- failures after the stop -------------------------------------------------
 
 
-def _as_before(node: _RedisNode) -> bool:
+def _as_before(node: RedisNode) -> bool:
     return node.memory == OLD and node.files()["data"] == OLD and "before-restore" not in node.files()
 
 
@@ -363,7 +235,7 @@ async def test_a_stop_that_fails_is_followed_by_a_start(node, stored):
 
     ok, message = await _restore(_row(stored))
 
-    assert not ok and "Redis runs again on the data it had before" in message
+    assert not ok and "Redis runs on the data it had before" in message
     assert node.calls[-1] == "start" and _as_before(node)
 
 
@@ -372,7 +244,7 @@ async def test_the_way_back_ends_on_the_present_data_when_redis_saves_nothing_at
 
     ok, message = await _restore(_row(stored))
 
-    assert not ok and "Redis runs again on the data it had before (all of it up to " in message
+    assert not ok and "Redis runs on the data it had before (all of it up to " in message
     assert node.memory == NEWER and node.files() == {"data": NEWER}
 
 
@@ -384,8 +256,93 @@ async def test_a_redis_someone_else_starts_meanwhile_is_no_completed_restore(nod
     ok, message = await _restore(_row(stored))
 
     assert not ok and "Something else started Redis" in message
-    assert "Redis runs again on the data it had before" in message
+    assert "Redis runs on the data it had before" in message
     assert _as_before(node)
+
+
+@pytest.mark.parametrize("started_by_others", [1, 2])
+async def test_what_redis_wrote_meanwhile_is_kept_and_named(node, stored, started_by_others):
+    """Each attempt to go back sets aside what it finds: a second one must not replace what Redis saved since."""
+    node.started_by_others = started_by_others
+
+    _, message = await _restore(_row(stored))
+
+    aside = node.set_aside()
+    assert list(aside.values()) == [OLD + WRITTEN * (n + 1) for n in range(started_by_others)]
+    assert all(f"{path} holds what was in the data file's place" in message for path in aside)
+    assert "data Redis wrote during the restore, so compare it before you remove it" in message
+
+
+async def test_no_answer_about_redis_is_not_told_as_a_start_by_others(node, stored):
+    node.unit_answers = ["Command timed out"]
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and "did not say whether Redis stayed off" in message and "Something else" not in message
+    assert _as_before(node)
+
+
+@pytest.mark.parametrize(
+    ("configured", "text"),
+    [(("no", "other.rdb"), "other.rdb"), (("yes", "dump.rdb"), "append-only file")],
+)
+async def test_a_redis_that_reads_another_file_after_its_start_is_no_completed_restore(node, stored, configured, text):
+    """CONFIG SET without CONFIG REWRITE: the next start takes what the configuration file says."""
+    node.configured = configured
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and "it did not load the restored data" in message
+    assert "Redis runs, but it did not load the data it had before" in message and text in message
+    assert node.files()["before-restore"] == OLD
+    assert f"That data is in {next(node.directory.glob('*.before-restore-*'))}" in message
+
+
+@pytest.mark.parametrize("swap", [None, "lost"])
+async def test_a_redis_that_is_a_replica_again_after_its_start_is_no_completed_restore(node, stored, swap):
+    """It was made a master while it ran: its configuration still names a master, whose data it takes."""
+    node.configured_role, node.swap = "slave", swap
+
+    ok, message = await _restore(_row(stored))
+
+    kept = next(node.directory.glob("*.before-restore-*"))
+    assert not ok and ("it gives up the restored data" in message) is (swap is None)
+    assert "Redis runs, but it gives up the data it had before: since its start it is a replica" in message
+    assert f"That data is in {kept}" in message and node.files()["before-restore"] == OLD
+
+
+@pytest.mark.parametrize("failed_at", ["stop", "swap"])
+async def test_the_previous_data_survives_a_redis_that_writes_over_the_data_file(node, stored, failed_at):
+    """The configuration names an append-only file: Redis runs on that, and its next save replaces dump.rdb."""
+    node.configured = ("yes", "dump.rdb")
+    node.stop_answer_lost = failed_at == "stop"
+    node.swap = "lost" if failed_at == "swap" else None
+
+    _, message = await _restore(_row(stored))
+    await asyncio.to_thread(node._save)
+
+    kept = next(node.directory.glob("*.before-restore-*"))
+    assert "Redis runs, but it did not load the data it had before" in message
+    assert f"That data is in {kept}" in message
+    assert node.files()["data"] != OLD and node.files()["before-restore"] == OLD
+
+
+@pytest.mark.parametrize(
+    ("started_by_others", "unit_answers", "text"),
+    [(4, [], "Redis is running"), (0, ["Command timed out"] * 5, "did not say whether Redis runs")],
+)
+async def test_files_put_back_while_redis_may_have_run_are_told_as_that(
+    node, stored, started_by_others, unit_answers, text
+):
+    """Each try exchanges the files, and none finds Redis off: the exchange did not fail, and proves little."""
+    node.started_by_others, node.unit_answers = started_by_others, unit_answers
+
+    ok, message = await _restore(_row(stored))
+
+    kept = next(node.directory.glob("*.before-restore-*"))
+    assert not ok and "was put back in its place" in message and "could not be put back" not in message
+    assert text in message and "Redis may have run meanwhile" in message
+    assert f"The data it had before is in {kept}" in message and node.files()["before-restore"] == OLD
 
 
 async def test_a_redis_that_is_back_and_loads_slowly_is_not_stopped_again(node, stored):
@@ -393,7 +350,7 @@ async def test_a_redis_that_is_back_and_loads_slowly_is_not_stopped_again(node, 
 
     ok, message = await _restore(_row(stored))
 
-    assert not ok and "Redis runs again on the data it had before" in message
+    assert not ok and "Redis runs on the data it had before" in message
     assert node.calls.count("stop") == 2, "one for the restore and one for the way back"
     assert _as_before(node)
 
@@ -404,8 +361,70 @@ async def test_a_swap_that_fails_ends_with_redis_on_its_previous_data(node, stor
 
     ok, message = await _restore(_row(stored))
 
-    assert not ok and "Redis runs again on the data it had before" in message
+    assert not ok and "Redis runs on the data it had before" in message
     assert _as_before(node) and node.files() == {"data": OLD}
+
+
+async def test_a_swap_that_runs_after_the_restore_has_ended_does_nothing(node, stored):
+    node.swap = "after"
+    await _restore(_row(stored))
+    assert node.files() == {"data": OLD}
+
+    done, _ = await asyncio.to_thread(node._shell, node.late_command)
+
+    assert not done and node.files() == {"data": OLD}
+
+
+async def test_a_sudo_that_refuses_once_at_the_swap_does_not_lose_the_previous_data(node, stored):
+    """Taken for "there is no data file", it would let the next part replace that file without keeping it."""
+    node.no_sudo = ("&& sudo mv -f -T", "call")
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and "Redis runs on the data it had before" in message
+    assert _as_before(node) and node.files() == {"data": OLD}
+
+
+async def test_a_sudo_that_refuses_one_line_of_the_way_back_is_not_taken_for_an_answer(node, stored):
+    """Every question answered with "no" looks as if there were nothing to put back."""
+    _put(stored, b"not a dump")
+    node.no_sudo = ("sudo mv -n -T", "line")
+
+    ok, message = await _restore(_row(stored, checksum=hashlib.sha256(b"not a dump").hexdigest()))
+
+    assert not ok and "Redis runs on the data it had before" in message
+    assert _as_before(node)
+
+
+@pytest.mark.parametrize(("begins_at", "kept"), [("&& sudo mv -f -T", "data"), ("sudo mv -n -T", "before-restore")])
+async def test_a_sudo_that_refuses_from_then_on_is_told_with_what_can_still_be_known(node, stored, begins_at, kept):
+    """Redis can't be started any more, and the files can't be listed. Its state can be asked without sudo."""
+    _put(stored, b"not a dump")
+    node.no_sudo = (begins_at, "always")
+
+    ok, message = await _restore(_row(stored, checksum=hashlib.sha256(b"not a dump").hexdigest()))
+
+    assert not ok and node.memory is None and node.files()[kept] == OLD
+    assert "could not be put back" in message and "Redis is stopped" in message
+    assert "did not say which files this restore left" in message
+
+
+async def test_a_node_that_makes_no_second_names_ends_with_redis_on_its_old_data(node, stored):
+    """That is why the swap fails. The data file was never replaced, so nothing speaks against a start."""
+    node.no_hard_links = True
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and "Failed to move backup file" in message and "Redis runs on the data it had before" in message
+    assert _as_before(node) and node.files() == {"data": OLD}
+
+
+async def test_previous_data_without_a_second_name_is_told_to_be_in_the_data_file_only(node, stored):
+    node.no_hard_links, node.configured = True, ("no", "other.rdb")
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and f"That data is in {node.dump} only" in message and node.files()["data"] == OLD
 
 
 async def test_a_backup_redis_does_not_run_on_is_taken_out_again(node, stored):
@@ -414,7 +433,7 @@ async def test_a_backup_redis_does_not_run_on_is_taken_out_again(node, stored):
 
     ok, message = await _restore(row)
 
-    assert not ok and "Redis runs again on the data it had before" in message
+    assert not ok and "Redis runs on the data it had before" in message
     assert _as_before(node)
     assert node.files()["failed-restore"] == b"not a dump" and "failed-restore-" in message
     assert stored.exists(), "the stored backup is not the restore's to remove"
@@ -463,7 +482,7 @@ async def test_a_cancel_after_redis_is_back_does_not_take_its_data_away_again(no
     task.cancel()
     await asyncio.wait({task})
 
-    assert _as_before(node) and "failed-restore" not in node.files()
+    assert node.memory == OLD and node.files()["data"] == OLD and "failed-restore" not in node.files()
 
 
 async def test_a_connection_lost_on_the_way_back_is_tried_again(node, stored):
@@ -471,7 +490,7 @@ async def test_a_connection_lost_on_the_way_back_is_tried_again(node, stored):
 
     ok, message = await _restore(_row(stored))
 
-    assert not ok and "Redis runs again on the data it had before" in message
+    assert not ok and "Redis runs on the data it had before" in message
     assert _as_before(node)
 
 
@@ -482,6 +501,51 @@ async def test_when_redis_cannot_be_brought_back_the_answer_says_so_and_names_th
 
     ok, message = await _restore(row)
 
-    assert not ok and "could not be put back" in message and "runs again" not in message
+    assert not ok and "could not be put back" in message and "Redis is stopped" in message
     kept = next(node.directory.glob("*.before-restore-*"))
     assert str(kept) in message and node.files()["before-restore"] == OLD
+
+
+@pytest.mark.parametrize(
+    ("unit_answers", "text"),
+    [
+        ([], "Redis is running and may be serving the restored data"),
+        (
+            [None, "Command timed out"],
+            "did not say whether Redis runs: if it does, it may be serving the restored data",
+        ),
+    ],
+)
+async def test_a_redis_left_on_the_restored_data_is_told_as_that(node, stored, unit_answers, text):
+    """It loads too slowly, and can't be stopped any more: the restored data may be live."""
+    node.deaf_answers, node.stop_results, node.unit_answers = 1000, [True, False, False, False], unit_answers
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and node.memory == SAVED
+    assert "could not be put back" in message and text in message
+
+
+@pytest.mark.parametrize(
+    ("unit_answers", "text"),
+    [([], "Redis is stopped"), ([None, "Command timed out"], "Redis may be stopped")],
+)
+async def test_a_redis_that_does_not_start_again_is_not_told_as_started(node, stored, unit_answers, text):
+    node.swap, node.start_results, node.unit_answers = "lost", [False, False, False], unit_answers
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and node.memory is None
+    assert text in message and "Failed to start Redis" in message and "runs on" not in message
+    assert f"in its place in {node.dump}" in message and node.files()["data"] == OLD
+    assert str(next(node.directory.glob("*.unused-restore-*"))) in message, "each file that is left is named"
+
+
+async def test_a_redis_that_was_never_stopped_is_not_told_as_stopped(node, stored):
+    """sudo refuses the stop and every start, and Redis runs on as if nothing had been asked."""
+    node.stop_results, node.start_results = [False], [False, False, False]
+
+    ok, message = await _restore(_row(stored))
+
+    assert not ok and "Redis runs on the data it had before" in message
+    assert _as_before(node) and node.files() == {"data": OLD}

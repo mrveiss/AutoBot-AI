@@ -359,7 +359,8 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
 
 #### What a Redis restore does
 
-The steps are in `autobot-slm-backend/services/redis_restore.py`. Redis keeps running until the backup lies complete
+The steps are in `autobot-slm-backend/services/redis_restore.py`, the file names and shell lines in
+`redis_restore_files.py` beside it. Redis keeps running until the backup lies complete
 on the node:
 
 | Step | When it fails |
@@ -370,28 +371,38 @@ on the node:
 | 4. Redis saves its data (`BGSAVE`) | Refused, the copy is removed, Redis is not stopped |
 | 5. Redis is stopped | Redis is started again |
 | 6. `dump.rdb` gets the second name `dump.rdb.before-restore-<token>`, and the copy takes its place | The previous file gets its name back, and Redis is started |
-| 7. Redis is still off | Redis is stopped again, then as in step 6 |
-| 8. Redis is started and has loaded the data | Redis is stopped, the restored file becomes `dump.rdb.failed-restore-<token>`, the previous file gets its name back, and Redis is started |
+| 7. Redis is still off | As in step 8 |
+| 8. Redis is started, has loaded the data, and says that it still keeps it in `dump.rdb` | Redis is stopped, what is in the place of `dump.rdb` becomes `dump.rdb.failed-restore-<token>-<n>`, the previous file gets its name back, and Redis is started |
 
 - **How recent the previous data is.** It is the save of step 4, and the answer gives its time. What was written after it
   is in it only when Redis saves once more as it stops. Redis does so when it has save rules, the disk has room and its
   unit gives it the time. To lose nothing, stop what writes to Redis before you restore.
 - **A replica** takes its master's data again after every start, so a restore there is refused: restore on the master.
+  A replica that was made a master only while it ran (`REPLICAOF NO ONE`, not written to its configuration) is a replica
+  again after the restart. The restore then counts as failed, and the previous data is in the `before-restore` file.
 - **If something else starts Redis in between**, the restore is undone and the answer says so. It may have loaded its old
   data before the swap. Systemd does this when a service that wants Redis starts on the same node, and so can a playbook,
   a person, or the SLM itself when `auto_restart_services` is on and Redis is reported as failed.
-
-- **The outcome** is a line in the SLM's log: the job's answer names the files it left and says whether Redis runs
-  again. The Backups page shows only that the restore was started.
-- **What stays on the node.** After a restore the previous data stays as `dump.rdb.before-restore-<token>`, and after a
-  failed one the restored file may stay as `dump.rdb.failed-restore-<token>`. Nothing removes them: do it yourself once
-  you no longer need them. Each is as large as the data. When Redis could not be brought back, other files with the same
-  token stay as well.
+- **Settings that are not in Redis's configuration file.** If `dir`, `dbfilename` or `appendonly` were changed with
+  `CONFIG SET` and not written to the file, Redis reads another file after the start. The restore then counts as failed,
+  and its previous data can't be made live by a start either: the answer says which file Redis uses now. The
+  previous data is then in the `before-restore` file, since Redis may write over `dump.rdb`. Run `CONFIG REWRITE`, or
+  correct the file, before you restore.
+- **The outcome** is a line in the SLM's log. It says whether Redis runs, on which data, and names every file the restore
+  left with what that file may hold. What the node did not answer is said to be unknown. The Backups page shows only
+  that the restore was started.
+- **What stays on the node.** After a restore the previous data stays as `dump.rdb.before-restore-<token>`. After a failed
+  one a `dump.rdb.failed-restore-<token>-<n>` stays for each try that found something in the data file's place. It holds
+  the restored data, or data Redis wrote during the restore when something else had started it: compare it before you
+  remove it. Nothing removes these files but you. Each is as large as the data.
+- **A file system without hard links** can't keep the previous file under a second name, so a restore there fails at
+  step 6. Redis is started again on its data, which was never replaced.
 - **A backup without a recorded checksum** is restored, and the answer says that nothing tells whether its file is
   unchanged.
 - **A backup whose file never reached the SLM** is refused.
-- **One at a time.** A second restore to the same node is refused while one runs, and the backup being restored can't be
-  deleted and isn't pruned.
+- **One at a time.** A restore is refused while another restore or a Redis backup of the same node runs, and the backup
+  being restored can't be deleted and isn't pruned. A Redis backup of a node with a running restore is failed at once,
+  with that reason; make it again when the restore has ended. PostgreSQL and secrets backups are not affected.
 - **If the SLM stops or restarts during a restore**, it undoes the restore first. Its unit allows 45 seconds for a stop.
   If that is too short, or the SLM is killed, nothing is left to start Redis again: start it on the node. If Redis does
   not run on `dump.rdb`, the previous data is in the `before-restore` file.

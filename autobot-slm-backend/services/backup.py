@@ -36,7 +36,7 @@ from services.backup_file import (
     record_copied_backup,
     shown_output,
 )
-from services.backup_jobs import may_still_start, restore_running
+from services.backup_jobs import may_still_start, node_has_restore, restore_running
 from services.backup_ssh import run_command, scp_download_command, ssh_base_command
 from services.redis_cli_auth import RedisCliAuth, config_get_values, redis_cli_auth
 from services.redis_restore import restore_redis_backup
@@ -150,6 +150,8 @@ class BackupService:
         backup = await self._mark_backup_in_progress(db, backup_id)
         if not backup:
             return False, "Backup not found"
+        if node_has_restore(backup.node_id):  # none can start from here on: this job holds the node
+            return await self._fail_backup(db, backup, "A restore is running on this node; try again when it has ended")
 
         try:
             auth, rdb_path = await self._discover_redis_config(host, ssh_user, ssh_port)
