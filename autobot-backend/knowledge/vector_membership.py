@@ -31,6 +31,9 @@ from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
 
+#: What a caller that needs an answer says when there is none.
+VECTOR_STORE_UNREACHABLE = "The vector store cannot be reached, so what is vectorized is unknown"
+
 
 async def vectorized_ids(kb_instance, fact_ids: Iterable[str]) -> Set[str] | None:
     """Which of *fact_ids* ChromaDB actually holds a vector for.
@@ -48,32 +51,42 @@ async def vectorized_ids(kb_instance, fact_ids: Iterable[str]) -> Set[str] | Non
     if not wanted:
         return set()
     try:
-        from knowledge.backends import get_default_client
-
-        client = await asyncio.to_thread(
-            get_default_client,
-            db_path=str(kb_instance.chromadb_path),
-            allow_reset=False,
-            anonymized_telemetry=False,
-        )
-        collection = await asyncio.to_thread(client.get_collection, kb_instance.chromadb_collection)
+        collection = await _collection(kb_instance)
         found = await asyncio.to_thread(collection.get, ids=wanted, include=[])
         return set(found.get("ids") or [])
-    except Exception as exc:  # noqa: BLE001 - status must degrade, never fail the caller
+    except Exception as exc:  # noqa: BLE001 - "unknown" is answered, the caller decides what that means
         logger.warning("Vector-store membership check unavailable: %s", exc)
         return None
 
 
-async def vectorized_flags(kb_instance, fact_ids: List[str], ask=None) -> list:
-    """Whether each of *fact_ids* is vectorized, in order; the one answer of the status route and the job's skip.
+async def _collection(kb_instance):
+    """The knowledge base's collection in the vector store."""
+    from knowledge.backends import get_default_client
 
-    The vector store decides. Only when it cannot be reached does the Redis flag answer, rather than
-    claiming nothing is vectorized. *ask* replaces :func:`vectorized_ids` for a caller that wraps it.
+    client = await asyncio.to_thread(
+        get_default_client,
+        db_path=str(kb_instance.chromadb_path),
+        allow_reset=False,
+        anonymized_telemetry=False,
+    )
+    return await asyncio.to_thread(client.get_collection, kb_instance.chromadb_collection)
+
+
+async def vector_count(kb_instance) -> int | None:
+    """How many vectors the store holds, or ``None`` when it cannot be reached."""
+    try:
+        collection = await _collection(kb_instance)
+        return await asyncio.to_thread(collection.count)
+    except Exception as exc:  # noqa: BLE001 - "unknown", never zero
+        logger.warning("Vector-store count unavailable: %s", exc)
+        return None
+
+
+async def vectorized_flags(kb_instance, fact_ids: List[str], ask=None) -> list | None:
+    """Whether each of *fact_ids* is vectorized, in order, or ``None`` when that is unknown.
+
+    Only the vector store answers: no writer keeps a Redis flag. An unreachable store is never
+    "not vectorized". *ask* replaces :func:`vectorized_ids` for a caller that wraps it.
     """
     found = await (ask or vectorized_ids)(kb_instance, fact_ids)
-    if found is not None:
-        return [fact_id in found for fact_id in fact_ids]
-    pipeline = kb_instance.redis_client.pipeline()
-    for fact_id in fact_ids:
-        pipeline.exists(f"llama_index/vector_{fact_id}")
-    return await asyncio.to_thread(pipeline.execute)
+    return None if found is None else [fact_id in found for fact_id in fact_ids]

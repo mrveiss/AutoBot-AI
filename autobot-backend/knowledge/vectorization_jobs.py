@@ -19,7 +19,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.failure_description import describe_failure
 from constants.ttl_constants import TTL_1_HOUR
 from knowledge.search_filters import parse_fact_metadata
-from knowledge.vector_membership import vectorized_flags
+from knowledge.vector_membership import VECTOR_STORE_UNREACHABLE, vectorized_flags
 from task_execution_tracker import get_task_tracker
 
 logger = get_logger(__name__)
@@ -128,8 +128,10 @@ async def _get_fact_content(kb_instance, fact_id: str) -> tuple:
     return content, metadata
 
 
-async def _check_already_vectorized(kb_instance, fact_id: str) -> bool:
-    return bool((await vectorized_flags(kb_instance, [fact_id]))[0])  # what the status route answers, uncached
+async def _check_already_vectorized(kb_instance, fact_id: str) -> bool | None:
+    """What the status route answers, uncached; ``None`` when the vector store cannot say."""
+    flags = await vectorized_flags(kb_instance, [fact_id])
+    return None if flags is None else flags[0]
 
 
 async def _resolve_retried(job: Job) -> None:
@@ -158,6 +160,21 @@ async def _skip_vectorized(job: Job) -> None:
     await _complete(job, {"status": "skipped", "message": message, "fact_id": fact_id, "vector_indexed": True})
 
 
+async def _fail(job: Job, progress: int, error: str, result: Dict[str, Any] | None = None) -> None:
+    job.update({"status": "failed", "progress": progress, "completed_at": _now(), "error": error, "result": result})
+    await record_job(job)
+
+
+async def _nothing_to_do(kb_instance, job: Job) -> bool:
+    """End a job whose fact has its vector, or whose state is unknown: nothing is embedded on a guess."""
+    vectorized = await _check_already_vectorized(kb_instance, job["fact_id"])
+    if vectorized is None:
+        await _fail(job, 30, VECTOR_STORE_UNREACHABLE)
+    elif vectorized:
+        await _skip_vectorized(job)
+    return vectorized is not False
+
+
 async def _perform_vectorization(kb_instance, job: Job) -> None:
     """Vectorize the job's fact and record how it ended."""
     fact_id = job["fact_id"]
@@ -169,10 +186,9 @@ async def _perform_vectorization(kb_instance, job: Job) -> None:
         await _complete(job, result)
         return
 
-    job.update({"status": "failed", "progress": 90, "completed_at": _now(), "result": result})
-    job["error"] = result.get("message", "Unknown error")
-    logger.error("Failed to vectorize fact %s in job %s: %s", fact_id, job["job_id"], job["error"])
-    await record_job(job)
+    error = result.get("message", "Unknown error")
+    logger.error("Failed to vectorize fact %s in job %s: %s", fact_id, job["job_id"], error)
+    await _fail(job, 90, error, result)
 
 
 async def _advance(job: Job, progress: int) -> None:
@@ -189,8 +205,7 @@ async def run_vectorization_job(kb_instance, job: Job, force: bool = False) -> N
         await _get_fact_content(kb_instance, fact_id)
         await _advance(job, 30)
 
-        if not force and await _check_already_vectorized(kb_instance, fact_id):
-            await _skip_vectorized(job)
+        if not force and await _nothing_to_do(kb_instance, job):
             return
 
         await _advance(job, 50)
@@ -199,5 +214,4 @@ async def run_vectorization_job(kb_instance, job: Job, force: bool = False) -> N
     except Exception as exc:
         error_msg = "Vectorization did not succeed"
         logger.error("Error in vectorization job %s for fact %s: %s", job["job_id"], fact_id, describe_failure(exc))
-        job.update({"status": "failed", "progress": 0, "completed_at": _now(), "error": error_msg, "result": None})
-        await record_job(job)
+        await _fail(job, 0, error_msg)

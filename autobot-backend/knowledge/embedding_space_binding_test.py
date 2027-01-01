@@ -4,10 +4,13 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from autobot_shared.embedding_model import EmbeddingSpace
 from knowledge import embedding_space_binding as binding
+from knowledge import retrieval_invalidation
 
 pytestmark = pytest.mark.asyncio
 
@@ -57,6 +60,7 @@ def kb(monkeypatch):
         return f"abc:{collection}", f"store:{collection}", _Buffer(kb, collection)
 
     monkeypatch.setattr(binding, "build_binding", _build)
+    monkeypatch.setattr(binding, "invalidate_retrieval_caches", AsyncMock())
     return _KB()
 
 
@@ -75,6 +79,27 @@ async def test_a_rebind_builds_aside_swaps_once_then_drains_the_old_buffer(monke
     assert kb.log[3][1] == "autobot_memory", "the OLD buffer is drained, into the store it was made for"
     assert (kb.chromadb_collection, kb.vector_index, kb._bound_generation) == ("kb_bge", None, 1)
     assert kb.embedding_dimensions == 1024
+
+
+async def test_a_swap_replaces_the_kb_epoch_once_and_a_failed_replacement_keeps_the_switch(monkeypatch, kb):
+    """#24215: cached status and search answers were about the old space."""
+    seen = []
+
+    async def _refused(client):
+        seen.append(binding.snapshot(kb).vector_store)
+        raise ConnectionError("read only")
+
+    monkeypatch.setattr(binding, "invalidate_retrieval_caches", retrieval_invalidation.invalidate_retrieval_caches)
+    monkeypatch.setattr(retrieval_invalidation, "get_async_redis_client", AsyncMock())
+    monkeypatch.setattr(retrieval_invalidation, "bump_acl_epoch_async", _refused)
+    for marker in ("_pending", "_failures", "_suppressed"):  # put back what the failed bump records
+        monkeypatch.setattr(retrieval_invalidation, marker, getattr(retrieval_invalidation, marker))
+    _space(monkeypatch, EmbeddingSpace("bge-m3:latest", "kb_bge", 1))
+
+    assert await binding.ensure_current_space(kb) is True
+
+    assert seen == ["store:kb_bge"], "once, and after the swap"
+    assert (kb.chromadb_collection, kb._bound_generation) == ("kb_bge", 1)
 
 
 async def test_a_failed_rebind_keeps_serving_from_the_bound_space(monkeypatch, kb):

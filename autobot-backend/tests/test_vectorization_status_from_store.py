@@ -13,6 +13,7 @@ lost while their vectors survived, the Knowledge Browser reported everything
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 
 from api.knowledge_vectorization import (
     _check_vectorization_batch_internal,
@@ -72,18 +73,17 @@ async def test_vectors_without_facts_are_reported_vectorized():
 
 
 @pytest.mark.asyncio
-async def test_unreachable_store_falls_back_to_redis_not_all_unvectorized():
-    """A false 'nothing is vectorized' is worse than a stale flag."""
+async def test_an_unreachable_store_is_unknown_never_not_vectorized():
+    """A false 'nothing is vectorized' is worse than no answer, and no Redis flag stands in."""
     kb = _kb()
-    pipe = MagicMock()
-    pipe.execute.return_value = [1, 0]
-    kb.redis_client.pipeline.return_value = pipe
+    kb.redis_client.pipeline.return_value.execute.return_value = [1, 0]
 
     with patch("knowledge.backends.get_default_client", side_effect=RuntimeError("chroma down")):
-        result = await _check_vectorization_batch_internal(kb, ["a", "b"])
+        with pytest.raises(HTTPException) as refused:
+            await _check_vectorization_batch_internal(kb, ["a", "b"])
 
-    assert result["statuses"]["a"]["vectorized"] is True, "fell back to Redis rather than reporting all false"
-    assert result["statuses"]["b"]["vectorized"] is False
+    assert refused.value.status_code == 503
+    kb.redis_client.pipeline.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -97,15 +97,3 @@ async def test_unreachable_store_returns_none_not_empty_set():
 async def test_empty_store_returns_an_empty_set():
     with patch("knowledge.backends.get_default_client", return_value=_chroma_returning([])):
         assert await _vectorized_ids_from_vector_store(_kb(), ["a"]) == set()
-
-
-@pytest.mark.asyncio
-async def test_status_request_never_raises_when_the_store_errors():
-    """The browser must still render; a status check is not worth a 500."""
-    kb = _kb()
-    kb.redis_client.pipeline.return_value.execute.return_value = [0]
-
-    with patch("knowledge.backends.get_default_client", side_effect=Exception("boom")):
-        result = await _check_vectorization_batch_internal(kb, ["a"])
-
-    assert "statuses" in result and "summary" in result

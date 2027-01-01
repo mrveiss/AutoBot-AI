@@ -47,7 +47,7 @@ from knowledge.schemas.vectorization import (
     VectorizeFactsResponse,
     VectorizeJobStatusResponse,
 )
-from knowledge.vector_membership import vectorized_flags, vectorized_ids
+from knowledge.vector_membership import VECTOR_STORE_UNREACHABLE, vectorized_flags, vectorized_ids
 from knowledge.vectorization_jobs import (
     clear_failed_jobs,
     delete_job,
@@ -80,6 +80,14 @@ async def _vectorized_ids_from_vector_store(kb_instance, fact_ids: List[str]) ->
     indicator and the repair loop drifted apart in the first place.
     """
     return await vectorized_ids(kb_instance, fact_ids)
+
+
+async def _flags_or_unavailable(kb_instance, fact_ids: List[str]) -> list:
+    """Whether each fact is vectorized; 503 when the vector store cannot say."""
+    flags = await vectorized_flags(kb_instance, fact_ids, ask=_vectorized_ids_from_vector_store)
+    if flags is None:
+        raise HTTPException(status_code=503, detail=VECTOR_STORE_UNREACHABLE)
+    return flags
 
 
 def _build_status_map(
@@ -150,7 +158,7 @@ async def _check_vectorization_batch_internal(
 
     try:
         # #12733: the vector store's own membership, so the indicator cannot drift from reality.
-        results = await vectorized_flags(kb_instance, fact_ids, ask=_vectorized_ids_from_vector_store)
+        results = await _flags_or_unavailable(kb_instance, fact_ids)
 
         # Build status map (Issue #620: uses helper)
         statuses, vectorized_count = _build_status_map(fact_ids, results, include_dimensions, kb_instance)
@@ -362,14 +370,9 @@ async def _fetch_batch_data(kb, batch: List[str], skip_existing: bool) -> tuple:
     # Extract fact IDs
     fact_ids = [fact_key.split(":", 1)[-1] for fact_key in batch]
 
-    # If skip_existing, also batch check vector existence
     vector_exists = {}
-    if skip_existing:
-        async with kb.redis().pipeline() as pipe:
-            for fact_id in fact_ids:
-                await pipe.exists(f"llama_index/vector_{fact_id}")
-            exists_results = await pipe.execute()
-            vector_exists = dict(zip(fact_ids, exists_results))
+    if skip_existing:  # one question for the whole batch; unknown stops the run before anything is redone
+        vector_exists = dict(zip(fact_ids, await _flags_or_unavailable(kb, fact_ids)))
 
     return all_fact_data, fact_ids, vector_exists
 

@@ -20,7 +20,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
-from autobot_shared.redis_utils import decode_redis_value
+from knowledge.vector_membership import vector_count
 from knowledge_factory import get_knowledge_base_async
 
 router = APIRouter(
@@ -93,10 +93,9 @@ async def get_fresh_knowledge_stats(request: Request = None):
     error_code_prefix="KNOWLEDGE_DEBUG",
 )
 async def debug_redis_connection():
-    """Debug Redis connection and vector counts using canonical utility.
+    """The knowledge Redis connection and the number of vectors the vector store holds.
 
-    This follows CLAUDE.md "🔴 REDIS CLIENT USAGE" policy.
-    Uses DB 1 (knowledge) for knowledge base debugging.
+    Uses DB 1 (knowledge). ``vectors_stored`` is ``null`` when the vector store cannot be reached.
     """
     try:
         # Use canonical Redis utility instead of direct instantiation
@@ -106,40 +105,14 @@ async def debug_redis_connection():
         if redis_client is None:
             raise ValueError("Redis client initialization returned None - check Redis configuration")
 
-        # Issue #361 - avoid blocking - wrap Redis ops in thread pool
-        def _debug_redis_connection():
-            # Test connection
-            redis_client.ping()
-
-            # Count vectors directly
-            vector_keys = []
-            for key in redis_client.scan_iter(match="llama_index/vector_*"):
-                vector_keys.append(decode_redis_value(key))
-
-            # Get FT.INFO
-            try:
-                ft_info = redis_client.execute_command("FT.INFO", "llama_index")
-                indexed_docs = 0
-                for i, item in enumerate(ft_info):
-                    item = decode_redis_value(item)
-                    if item == "num_docs" and i + 1 < len(ft_info):
-                        indexed_docs = int(ft_info[i + 1])
-                        break
-            except Exception:
-                logger.exception("Error querying FT.INFO")
-                indexed_docs = "Error: unable to query index"
-
-            return vector_keys, indexed_docs
-
-        vector_keys, indexed_docs = await asyncio.to_thread(_debug_redis_connection)
+        # Issue #361 - avoid blocking
+        await asyncio.to_thread(redis_client.ping)
+        kb = await get_knowledge_base_async()
 
         return {
             "redis_connection": "successful",
             "database": DATABASE_MAPPING["knowledge"],
-            "vector_keys_found": len(vector_keys),
-            "sample_keys": vector_keys[:5],
-            "indexed_documents": indexed_docs,
-            "mismatch_detected": (len(vector_keys) != indexed_docs if isinstance(indexed_docs, int) else True),
+            "vectors_stored": None if kb is None else await vector_count(kb),
         }
 
     except Exception:

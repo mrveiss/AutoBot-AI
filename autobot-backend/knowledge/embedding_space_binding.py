@@ -32,6 +32,7 @@ from typing import Any
 from autobot_shared.embedding_model import EmbeddingSpace, active_embedding_model, active_embedding_space
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
+from knowledge.retrieval_invalidation import invalidate_retrieval_caches
 
 logger = get_logger(__name__)
 
@@ -143,6 +144,8 @@ async def rebind(kb, space: EmbeddingSpace) -> None:
             if old_buffer is not None:
                 await buffer.stop()  # the KB kept its old binding; do not leave this buffer's task running
             raise
+    # Cached answers were about the old space. It never raises: a failed bump bypasses the caches.
+    await invalidate_retrieval_caches("embedding_space_swapped")
     if old_buffer is not None:
         await old_buffer.stop()  # flushes what was queued into the collection it was made for
     logger.warning(

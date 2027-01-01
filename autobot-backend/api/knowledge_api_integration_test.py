@@ -378,3 +378,42 @@ def test_a_job_that_cannot_be_recorded_is_not_started(client, kb, tracker, monke
 
     assert client.post(f"{BASE}/vectorize_fact/t1").status_code == 500
     assert kb.vectors == set()
+
+
+def _vector_store_down(monkeypatch) -> None:
+    for module in (knowledge_vectorization, vector_membership):
+        monkeypatch.setattr(module, "vectorized_ids", AsyncMock(return_value=None))
+
+
+def test_with_the_vector_store_down_the_status_is_unknown(client, monkeypatch):
+    _vector_store_down(monkeypatch)
+
+    response = client.post(f"{BASE}/vectorization_status", json={"fact_ids": ["t1"]})
+
+    assert response.status_code == 503
+
+
+def test_with_the_vector_store_down_a_job_fails_and_embeds_nothing(client, kb, monkeypatch):
+    _vector_store_down(monkeypatch)
+
+    job = _job(client, client.post(f"{BASE}/vectorize_fact/t1").json()["job_id"])
+
+    assert (job["status"], job["error"]) == ("failed", vector_membership.VECTOR_STORE_UNREACHABLE)
+    assert kb.vectors == set()
+
+
+def test_with_the_vector_store_down_a_batch_run_embeds_nothing(client, kb, monkeypatch):
+    _vector_store_down(monkeypatch)
+
+    response = client.post(f"{BASE}/vectorize_facts")
+
+    assert response.status_code == 503
+    assert kb.vectors == set()
+
+
+def test_a_batch_run_skips_what_the_vector_store_holds(client, kb):
+    kb.vectors.add("t1")
+
+    body = client.post(f"{BASE}/vectorize_facts").json()
+
+    assert (body["processed"], body["success"], body["skipped"]) == (3, 2, 1)
