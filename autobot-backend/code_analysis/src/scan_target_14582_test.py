@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The code-analysis tools scan the target they are given, and an empty scan is an error (#14582)."""
 
+import importlib
 import json
 import os
 import subprocess
@@ -27,12 +28,12 @@ def _tree(root: Path, *rels: str) -> None:
         (root / rel).write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
 
 
-def _run(script: str, cwd: Path) -> subprocess.CompletedProcess:
+def _run(script: str, cwd: Path, *args: str) -> subprocess.CompletedProcess:
     """Run a real script as ``run_code_analysis.py`` does: working directory = target."""
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(str(p) for p in (_REPO, _BACKEND, _SUITE / "src"))
     return subprocess.run(
-        [sys.executable, str(_SUITE / "scripts" / script)],
+        [sys.executable, str(_SUITE / "scripts" / script), *args],
         cwd=cwd,
         env=env,
         capture_output=True,
@@ -92,3 +93,28 @@ def test_the_dashboard_refuses_an_empty_target(tmp_path: Path, monkeypatch):
 
     with pytest.raises(target.NothingScanned):
         run_or_schedule(CodeQualityDashboard().generate_comprehensive_report(root_path=str(tmp_path)))
+
+
+_CONCAT = 'def join(items):\n    out = ""\n    for item in items:\n        out += "x"\n    return out\n'
+
+
+def test_the_simple_performance_script_reads_only_the_given_pattern(tmp_path: Path):
+    _tree(tmp_path, "a/one.py", "b/two.py")
+    result = _run("analyze_performance_simple.py", tmp_path, "--pattern", "b/*.py")
+    assert result.returncode == 0, result.stderr
+    report = json.loads((tmp_path / "performance_simple_analysis_report.json").read_text(encoding="utf-8"))
+    assert report["files_analyzed"] == 1
+
+
+@pytest.mark.parametrize("stem", ["performance_analyzer", "security_analyzer"])
+def test_the_legacy_shims_keep_only_findings_in_the_given_pattern(tmp_path: Path, stem: str):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    for rel in ("a/one.py", "b/two.py"):
+        (tmp_path / rel).write_text(_CONCAT + "\n\ndef run(text):\n    return eval(text)\n", encoding="utf-8")
+    module = importlib.import_module(f"code_analysis.src.{stem}")
+    cls = getattr(module, "Legacy" + stem.title().replace("_", ""))
+    everything = cls._run_modern_analysis(None, str(tmp_path))
+    narrowed = cls._run_modern_analysis(None, str(tmp_path), ["b/*.py"])
+    assert {Path(f.file_path).name for f in everything} == {"one.py", "two.py"}
+    assert {Path(f.file_path).name for f in narrowed} == {"two.py"}

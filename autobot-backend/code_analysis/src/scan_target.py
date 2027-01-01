@@ -10,7 +10,7 @@ how ``run_code_analysis.py`` names its target. No tool assumes a folder layout.
 
 import argparse
 from pathlib import Path
-from typing import Iterator, List, Sequence, Tuple
+from typing import Any, Iterator, List, Sequence, Tuple
 
 from utils.file_categorization import is_skipped_path
 
@@ -44,6 +44,12 @@ def require_files(root: "str | Path", patterns: Sequence[str]) -> None:
     """Raise :class:`NothingScanned` when *patterns* select no file under *root*."""
     if next(matching_files(root, patterns), None) is None:
         raise NothingScanned(f"no file under {str(root)!r} matches {list(patterns)}")
+
+
+def only_matching(findings: Sequence[Any], root: "str | Path", patterns: Sequence[str]) -> List[Any]:
+    """The *findings* whose ``file_path`` is one of the files *patterns* select under *root*."""
+    selected = {path.resolve() for path in matching_files(root, patterns)}
+    return [finding for finding in findings if Path(finding.file_path).resolve() in selected]
 
 
 def scan_target(

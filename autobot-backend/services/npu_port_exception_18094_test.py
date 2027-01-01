@@ -21,5 +21,5 @@ def test_the_literal_is_recorded_and_equals_the_registry(name: str):
     record = (_REPO / "docs" / "developer" / "ARCHITECTURE_EXCEPTIONS.md").read_text(encoding="utf-8")
     assert f"`{_DOCKER}/{name}` (`NPU_WORKER_PORT`)" in record
     source = (_REPO / _DOCKER / name).read_text(encoding="utf-8")
-    assert "from autobot_shared" not in source
+    assert re.findall(r"^\s*(?:from|import)\s+autobot_shared\b", source, flags=re.MULTILINE) == []
     assert re.findall(r'os\.getenv\("NPU_WORKER_PORT", (\d+)\)', source) == [str(REGISTRY["NPU_WORKER_PORT"].default)]

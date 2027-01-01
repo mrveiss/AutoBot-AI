@@ -34,7 +34,6 @@ _ALLOWED_POLICY_LISTS = {
     ("anti_pattern_detection/types.py", "DEFAULT_IGNORE_PATTERNS"): "ANALYSIS_EXCLUDE_DIRS plus bytecode globs",
     # An INCLUDE match (which pre-commit checks apply to a file), not an exclusion.
     ("precommit_analyzer.py", "<module>"): "fnmatch import: check applicability, not file exclusion",
-    # Deferred to the open PR that owns this file (#21162): regex exclude list, still to be converted.
 }
 
 

@@ -8,10 +8,10 @@ Simple performance analysis focusing on critical patterns
 import json
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 from autobot_shared.status_enums import Severity
-from code_analysis.src.scan_target import NothingScanned, scan_target
+from code_analysis.src.scan_target import PYTHON_PATTERNS, NothingScanned, matching_files, scan_target
 from utils.line_index import LineIndex  # #12884
 
 
@@ -135,16 +135,11 @@ class SimplePerformanceAnalyzer:
         }
         return severity_map.get(category, "low")
 
-    def analyze_directory(self, root_path: str = ".") -> Dict[str, Any]:
+    def analyze_directory(self, root_path: str = ".", patterns: Sequence[str] = PYTHON_PATTERNS) -> Dict[str, Any]:
         """Analyze directory for performance issues"""
 
         all_issues = []
-        python_files = list(Path(root_path).rglob("*.py"))
-
-        # Skip certain directories
-        python_files = [
-            f for f in python_files if not any(skip in str(f) for skip in ["venv", "__pycache__", ".git", "test_"])
-        ]
+        python_files = [f for f in matching_files(root_path, patterns) if not f.name.startswith("test_")]
 
         if not python_files:
             raise NothingScanned(f"no Python file to analyse under {root_path!r}")
@@ -243,8 +238,8 @@ def main():
     """Run simple performance analysis"""
     print("🚀 Running simple performance analysis...")  # noqa: print
     analyzer = SimplePerformanceAnalyzer()
-    root, _ = scan_target()
-    results = analyzer.analyze_directory(root)
+    root, patterns = scan_target()
+    results = analyzer.analyze_directory(root, patterns)
     print(f"\n=== Performance Analysis Results ===")  # noqa: print
     print(f"Files analyzed: {results['files_analyzed']}")  # noqa: print
     print(f"Total issues found: {results['total_issues']}")  # noqa: print

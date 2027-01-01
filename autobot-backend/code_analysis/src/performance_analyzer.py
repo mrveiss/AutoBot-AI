@@ -28,6 +28,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
+from code_analysis.src.scan_target import only_matching
 from code_intelligence.performance_analysis import PerformanceAnalyzer as _ModernPerformanceAnalyzer
 from code_intelligence.performance_analysis import PerformanceIssueType as _ModernIssueType
 from code_intelligence.performance_analysis.types import PerformanceIssue as _ModernPerformanceIssue
@@ -144,10 +145,8 @@ class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
     async def analyze_performance(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """Analyze codebase for performance issues.
 
-        Issue #12362: ``patterns`` is accepted for backward compatibility but
-        is not used to filter — the canonical analyzer always scans ``*.py``
-        files under ``root_path`` (matching the old default of
-        ``["**/*.py"]``, the only pattern any known caller ever passed).
+        The canonical analyzer reads every ``*.py`` file under ``root_path``; ``patterns``,
+        when given, keeps only the findings in the files they select (#14582).
         """
         start_time = time.time()
 
@@ -155,7 +154,7 @@ class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
         await self._clear_cache()
 
         logger.info(f"Scanning for performance issues in {root_path}")
-        modern_issues = await asyncio.to_thread(self._run_modern_analysis, root_path)
+        modern_issues = await asyncio.to_thread(self._run_modern_analysis, root_path, patterns)
         performance_issues = [self._adapt_issue(issue) for issue in modern_issues]
         logger.info(f"Found {len(performance_issues)} potential performance issues")
 
@@ -188,10 +187,11 @@ class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
         logger.info(f"Performance analysis complete in {analysis_time:.2f}s")
         return results
 
-    def _run_modern_analysis(self, root_path: str) -> List[_ModernPerformanceIssue]:
+    def _run_modern_analysis(self, root_path: str, patterns: List[str] | None = None) -> List[_ModernPerformanceIssue]:
         """Run the canonical analyzer synchronously (invoked via asyncio.to_thread)."""
         analyzer = _ModernPerformanceAnalyzer(project_root=root_path)
-        return analyzer.analyze_directory()
+        issues = analyzer.analyze_directory()
+        return only_matching(issues, root_path, patterns) if patterns else issues
 
     def _adapt_issue(self, issue: _ModernPerformanceIssue) -> LegacyPerformanceIssue:
         """Map a canonical PerformanceIssue onto the legacy dataclass shape."""

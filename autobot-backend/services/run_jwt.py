@@ -44,7 +44,7 @@ Configuration
                               general app secret would allow any service that
                               knows it to forge run JWTs.
 ``RUN_JWT_TTL_SECONDS``     – Token lifetime in seconds (default 300).
-``RUN_JWT_REDIS_FAIL_OPEN`` – Set to ``"1"`` to allow validation when Redis is
+``RUN_JWT_REDIS_FAIL_OPEN`` – Set to ``1``/``true``/``yes``/``on`` to allow validation when Redis is
                               unreachable (fail-open).  Default is fail-closed:
                               if Redis cannot be reached the JTI denylist check
                               raises ``JWTDecodeError`` so revoked tokens are
@@ -317,7 +317,7 @@ async def _is_denied(jti: str) -> bool:
 
     When Redis is unavailable the default policy is **fail-closed**: raises
     ``JWTDecodeError`` so that a revoked token cannot be used during an outage.
-    Set ``RUN_JWT_REDIS_FAIL_OPEN=1`` to allow validation when Redis is down
+    Turn ``RUN_JWT_REDIS_FAIL_OPEN`` on to allow validation when Redis is down
     (only appropriate for environments where Redis availability is more critical
     than the revocation guarantee).
 
@@ -349,10 +349,11 @@ def _unavailable(reason: str) -> bool:
     explicitly accepted that a revoked token may be honoured during an outage.
     """
     if env_flag(_ENV_FAIL_OPEN):
-        logger.warning("run_jwt: %s — denylist check skipped (RUN_JWT_REDIS_FAIL_OPEN=1)", reason)
+        logger.warning("run_jwt: %s — denylist check skipped (RUN_JWT_REDIS_FAIL_OPEN is on)", reason)
         return False
     raise JWTDecodeError(
-        f"run_jwt: {reason} — cannot verify JTI revocation status " "(set RUN_JWT_REDIS_FAIL_OPEN=1 to allow fail-open)"
+        f"run_jwt: {reason} — cannot verify JTI revocation status "
+        "(turn RUN_JWT_REDIS_FAIL_OPEN on to allow fail-open)"
     )
 
 
@@ -536,11 +537,11 @@ async def refresh_run_jwt(token: str, run_id: str) -> str:
     redis = await get_async_redis_client(database="main")
     if redis is None:
         if env_flag(_ENV_FAIL_OPEN):
-            logger.warning("run_jwt: Redis unavailable — refresh denylist skipped (RUN_JWT_REDIS_FAIL_OPEN=1)")
+            logger.warning("run_jwt: Redis unavailable — refresh denylist skipped (RUN_JWT_REDIS_FAIL_OPEN is on)")
         else:
             raise JWTDecodeError(
                 "run_jwt: Redis unavailable — cannot perform atomic refresh "
-                "(set RUN_JWT_REDIS_FAIL_OPEN=1 to allow fail-open)"
+                "(turn RUN_JWT_REDIS_FAIL_OPEN on to allow fail-open)"
             )
     else:
         acquired = await redis.set(_DENYLIST_PREFIX + old_jti, "1", ex=remaining, nx=True)

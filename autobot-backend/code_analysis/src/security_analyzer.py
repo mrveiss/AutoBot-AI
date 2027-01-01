@@ -30,6 +30,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from autobot_shared.ssot_constants import TTL_1_HOUR
+from code_analysis.src.scan_target import only_matching
 from code_intelligence.security import SecurityAnalyzer as _ModernSecurityAnalyzer
 from code_intelligence.security import VulnerabilityType as _ModernVulnerabilityType
 from code_intelligence.security.finding import SecurityFinding as _ModernSecurityFinding
@@ -161,10 +162,8 @@ class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
     async def analyze_security(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """Analyze codebase for security vulnerabilities.
 
-        Issue #12362: ``patterns`` is accepted for backward compatibility but
-        is not used to filter — the canonical analyzer always scans ``*.py``
-        files under ``root_path`` (matching the old default of
-        ``["**/*.py"]``, the only pattern any known caller ever passed).
+        The canonical analyzer reads every ``*.py`` file under ``root_path``; ``patterns``,
+        when given, keeps only the findings in the files they select (#14582).
         """
         start_time = time.time()
 
@@ -172,7 +171,7 @@ class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
         await self._clear_cache()
 
         logger.info(f"Scanning for security vulnerabilities in {root_path}")
-        modern_findings = await asyncio.to_thread(self._run_modern_analysis, root_path)
+        modern_findings = await asyncio.to_thread(self._run_modern_analysis, root_path, patterns)
         vulnerabilities = [self._adapt_finding(finding) for finding in modern_findings]
         logger.info(f"Found {len(vulnerabilities)} potential security vulnerabilities")
 
@@ -205,10 +204,11 @@ class LegacySecurityAnalyzer(AsyncRedisAttributeMixin):
         logger.info(f"Security analysis complete in {analysis_time:.2f}s")
         return results
 
-    def _run_modern_analysis(self, root_path: str) -> List[_ModernSecurityFinding]:
+    def _run_modern_analysis(self, root_path: str, patterns: List[str] | None = None) -> List[_ModernSecurityFinding]:
         """Run the canonical analyzer synchronously (invoked via asyncio.to_thread)."""
         analyzer = _ModernSecurityAnalyzer(project_root=root_path)
-        return analyzer.analyze_directory()
+        findings = analyzer.analyze_directory()
+        return only_matching(findings, root_path, patterns) if patterns else findings
 
     def _adapt_finding(self, finding: _ModernSecurityFinding) -> SecurityVulnerability:
         """Map a canonical SecurityFinding onto the legacy dataclass shape."""

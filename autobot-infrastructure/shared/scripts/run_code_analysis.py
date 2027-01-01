@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from autobot_shared.env_utils import env_registered
 from autobot_shared.paths import project_root
 
 # #14517: this module-level name was ``project_root`` while holding
@@ -49,7 +50,7 @@ _ANALYSIS_PYTHONPATH_DIRS = (
 )
 
 # Ceiling on a single sub-script's wall-clock time, in seconds.
-_SUBPROCESS_TIMEOUT_SECONDS = 60
+_SUBPROCESS_TIMEOUT_SECONDS = env_registered("AUTOBOT_CODE_ANALYSIS_SCRIPT_TIMEOUT_SECONDS", positive_finite=True)
 
 # Result keys whose value is checked for a per-analysis failure.
 _ANALYSIS_RESULT_KEYS = ("code_quality", "duplicates", "performance", "architecture")
@@ -103,7 +104,7 @@ def _invoke_subprocess(
         )
         return result, None
     except subprocess.TimeoutExpired:
-        return None, f"{label} analysis timed out after {_SUBPROCESS_TIMEOUT_SECONDS}s"
+        return None, f"{label} analysis timed out after {_SUBPROCESS_TIMEOUT_SECONDS:g}s"
     except OSError as e:
         return None, f"{label} analysis could not start: {e}"
 

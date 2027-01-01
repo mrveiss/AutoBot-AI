@@ -122,6 +122,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_CODE_ANALYSIS_SCRIPT_TIMEOUT_SECONDS",
+        type=float,
+        default=1800.0,
+        description=(
+            "Seconds run_code_analysis.py lets one analysis script read the whole target before it is reported "
+            "timed out (#14582)."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MODEL_PULL_TIMEOUT_SECONDS",
         type=float,
         default=1800.0,

@@ -530,6 +530,24 @@ Both literals are held to the registry default by `check_env_forks` and by the p
 
 ---
 
+## Limiters kept beside `autobot_shared.rate_limiter.RateLimiter`
+
+**Issue:** #17855
+
+The modules listed in `DISTINCT_CONCEPTS` in `repo_tests/one_rate_limiter_18087_test.py` are recorded there. The two
+below have none of the shapes that guard looks for.
+
+| File and symbol | Reason |
+|---|---|
+| `autobot-backend/middleware/service_auth_enforcement.py` (`_is_rate_limited`) | counts failed authentications only, in a synchronous helper of the middleware |
+| `autobot-backend/modern_ai_integration.py` (`_check_rate_limit`) | spaces calls to one provider by a minimum interval and waits; a window limiter admits a burst and then refuses |
+
+**Revisit when:** either one needs a window shared with another caller.
+
+**Grep check:** `grep -rn "_failed_auth_tracker" autobot-backend/middleware` — no match means the first row is obsolete.
+
+---
+
 ## Retry and token counting kept beside the shared authority
 
 **Issue:** #17855
