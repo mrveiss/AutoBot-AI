@@ -24,7 +24,7 @@ import numpy as np
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.npu.worker_requests import remember_task_types
-from autobot_shared.npu_worker_report import measured_figures
+from autobot_shared.npu_worker_report import measured_figures, reported_task_types
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.single_flight import SingleFlight
@@ -289,7 +289,7 @@ class AIHardwareAccelerator:
                 if response.status == 200:
                     health_data = remember_task_types(url, await response.json())
                     # A worker that takes no task is no device to route to (#24449)
-                    npu_available = health_data.get("npu_available", False) and health_data.get("task_types") != []
+                    npu_available = health_data.get("npu_available", False) and reported_task_types(health_data) != []
 
                     # Log transitions only: a line per poll floods the log on hosts without an Intel NPU.
                     prev = self.device_status[HardwareDevice.NPU]

@@ -1,5 +1,6 @@
 // AutoBot - AI-Powered Automation Platform
-// Copyright (c) 2026 mrveiss
+// Copyright (c) 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
 // Author: mrveiss
 
 <script setup lang="ts">
@@ -10,6 +11,7 @@
  */
 
 import { computed } from 'vue'
+import { BaseBadge } from '@autobot/ui'
 import type { NPUNodeStatus } from '@/types/slm'
 
 const props = defineProps<{
@@ -20,10 +22,7 @@ const takesNoTasks = computed(() => props.npuStatus?.capabilities?.taskTypes?.le
 </script>
 
 <template>
-  <span
-    v-if="takesNoTasks"
-    class="px-2 py-1 rounded-sm text-xs font-medium bg-autobot-pill-warn-bg text-autobot-pill-warn-fg"
-  >
+  <BaseBadge v-if="takesNoTasks" variant="warning" size="sm">
     {{ $t('fleet.takesNoTasks') }}
-  </span>
+  </BaseBadge>
 </template>

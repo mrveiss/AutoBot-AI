@@ -30,7 +30,7 @@ from uuid import uuid4
 
 from autobot_shared.embedding_model import is_embedding_model_id
 from autobot_shared.npu.worker_requests import EMBED, GENERATE, takes_in
-from autobot_shared.npu_worker_report import reported_loaded_models
+from autobot_shared.npu_worker_report import reported_loaded_models, reported_task_types
 
 #: How long the worker has to say which models are loaded.
 _HEALTH_TIMEOUT_S = 10
@@ -54,7 +54,7 @@ async def model_to_probe(client: Any) -> tuple[str | None, str | None]:
         health = {}
     if health.get("status") != "healthy":
         return None, "the worker could not be asked for its health"
-    if health.get("task_types") == []:
+    if reported_task_types(health) == []:
         return None, "the worker takes no tasks"
     models = reported_loaded_models(health)
     if not models:

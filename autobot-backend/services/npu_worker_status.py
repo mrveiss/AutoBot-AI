@@ -6,7 +6,7 @@
 
 from typing import Any, Mapping
 
-from autobot_shared.npu_worker_report import measured_figures
+from autobot_shared.npu_worker_report import measured_figures, reported_task_types
 from autobot_shared.time_utils import now_utc
 from models.npu_models import NPUWorkerStatus, WorkerStatus
 
@@ -18,7 +18,7 @@ def status_of_an_answer(worker_id: str, health_data: dict[str, Any]) -> NPUWorke
     # "unavailable" is the client's word for a worker it could not connect to (#24446)
     down = WorkerStatus.OFFLINE if health_data.get("status") == "unavailable" else WorkerStatus.ERROR
     said = None if healthy else health_data.get("error")
-    if healthy and health_data.get("task_types") == []:
+    if healthy and reported_task_types(health_data) == []:
         said = "The worker takes no tasks"
     return NPUWorkerStatus(
         id=worker_id,
