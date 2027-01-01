@@ -41,6 +41,7 @@ from typing import NamedTuple
 from repo_tests._egress_default import scan_sources
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._comment_syntax import code_lines
 
 __all__ = ["Site", "client_session_sites", "has_reason", "scan_paths"]
 
@@ -128,11 +129,12 @@ def has_reason(source: str, lineno: int) -> bool:
     lines = source.splitlines()
     if _REASON.search(lines[lineno - 1]):
         return True
-    index = lineno - 2
-    while index >= 0 and lines[index].lstrip().startswith("#"):
-        if _REASON.search(lines[index]):
+    code = {line.lineno for line in code_lines(source, name="source.py")}
+    above = lineno - 1
+    while above >= 1 and above not in code:
+        if _REASON.search(lines[above - 1]):
             return True
-        index -= 1
+        above -= 1
     return False
 
 
