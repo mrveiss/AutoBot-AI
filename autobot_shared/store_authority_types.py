@@ -1,10 +1,8 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""The types of the store-authority table: a store, and one persisted concept.
-
-Apart from ``store_authority.py``, which holds the table and re-exports both, so that the table stays under its
-size limit.
-"""
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The vocabulary of the store-authority table (#15663). The rules are in ``store_authority``."""
 
 from __future__ import annotations
 
