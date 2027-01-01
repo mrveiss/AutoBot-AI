@@ -115,7 +115,7 @@ onMounted(fetchSummary)
         :disabled="isLoading"
         @click="fetchSummary"
       >
-        {{ isLoading ? 'Refreshing…' : 'Refresh' }}
+        {{ $t(isLoading ? 'agentDiary.refreshing' : 'common.refresh') }}
       </button>
     </div>
 
@@ -145,7 +145,7 @@ onMounted(fetchSummary)
               {{ agent.agent_name }}
             </span>
             <span class="text-xs text-autobot-text-muted">
-              {{ agent.entry_count }} recent {{ agent.entry_count === 1 ? 'entry' : 'entries' }}
+              {{ $t('agentDiary.recentEntries', { count: agent.entry_count }, agent.entry_count) }}
             </span>
           </div>
           <button

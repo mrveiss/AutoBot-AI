@@ -231,16 +231,16 @@ class NPUClient:
             ) as response:
                 if response.status == 200:
                     data = await response.json()
-                    manager = data.get("model_manager", {})
+                    manager = data.get("model_manager") or {}
 
                     self._device_info = NPUDeviceInfo(
-                        selected_device=data.get("selected_device", "UNKNOWN"),
+                        selected_device=data.get("selected_device") or "UNKNOWN",
                         available_devices=data.get("available_devices", []),
                         is_npu=manager.get("is_npu", False),
                         is_gpu=manager.get("is_gpu", False),
-                        is_cpu=manager.get("is_cpu", True),
+                        is_cpu=manager.get("is_cpu", False),
                         real_inference=data.get("real_inference_enabled", False),
-                        device_name=manager.get("device_name", ""),
+                        device_name=manager.get("device_name") or "",
                     )
                     return self._device_info
         except Exception as e:
@@ -301,7 +301,7 @@ class NPUClient:
                         embeddings=data.get("embeddings", []),
                         model_used=data.get("model_used", model_name),
                         processing_time_ms=data.get("processing_time_ms", 0),
-                        device=data.get("device", "UNKNOWN"),
+                        device=data.get("device") or "UNKNOWN",
                         real_inference=data.get("real_inference", False),
                         texts_processed=data.get("texts_processed", len(texts)),
                         from_npu_worker=True,

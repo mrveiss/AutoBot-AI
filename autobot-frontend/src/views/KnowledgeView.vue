@@ -27,7 +27,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { SectionShell } from '@autobot/ui'
+import { SectionShell, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import type { IconName } from '@/components/ui/Icon.vue'
 import AdvancedAreaNotice from '@/components/layout/AdvancedAreaNotice.vue'
@@ -43,5 +43,5 @@ const { sections, onAdvancedArea } = useKnowledgeSectionNav(computed(() => userS
 // The kit SectionShell owns the drawer; the app only remembers whether it was left open.
 const showMobileSidebar = ref(localStorage.getItem(STORAGE_KEY) === 'true')
 watch(showMobileSidebar, (open) => localStorage.setItem(STORAGE_KEY, String(open)))
-const iconOf = (id: string): IconName => KNOWLEDGE_NAV_ICONS[id] ?? 'folder'
+const iconOf = (id: string): IconName => ownValue(KNOWLEDGE_NAV_ICONS, id, 'folder')
 </script>

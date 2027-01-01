@@ -83,7 +83,7 @@ class _RunStore:
 def run_store():
     store = _RunStore()
     with (
-        patch.object(run_status, "get_code_collection_async", AsyncMock(return_value=store)),
+        patch.object(run_status, "get_run_collection_async", AsyncMock(return_value=store)),
         patch.object(run_status, "_source_exists", AsyncMock(return_value=True)),
     ):
         yield store
@@ -179,7 +179,7 @@ async def test_the_run_state_route_answers_503_when_the_record_cannot_be_read(ru
     run_store.get = AsyncMock(side_effect=RuntimeError("store down"))
     with pytest.raises(HTTPException) as unreadable:
         await run_state_mod.get_index_run_state(source_id="src")
-    with patch.object(run_status, "get_code_collection_async", AsyncMock(return_value=None)):
+    with patch.object(run_status, "get_run_collection_async", AsyncMock(return_value=None)):
         with pytest.raises(HTTPException) as unopenable:
             await run_state_mod.get_index_run_state(source_id="src")
     assert (unreadable.value.status_code, unopenable.value.status_code) == (503, 503)

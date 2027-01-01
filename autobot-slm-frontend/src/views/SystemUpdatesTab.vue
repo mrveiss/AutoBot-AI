@@ -13,7 +13,7 @@
 
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, usePollingJob } from '@autobot/ui'
+import { BaseAlert, usePollingJob, ownValue } from '@autobot/ui'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import {
@@ -63,7 +63,7 @@ const packagesByNode = computed(() => {
   const groups: Record<
     string,
     { node_id: string; packages: UpdatePackage[] }
-  > = {}
+  > = Object.create(null)
   for (const pkg of filteredPackages.value) {
     const nid = pkg.node_id || 'unknown'
     if (!groups[nid]) groups[nid] = { node_id: nid, packages: [] }
@@ -145,7 +145,7 @@ function togglePackage(updateId: string): void {
 async function handleUpgradeSelected(): Promise<void> {
   if (!someSelected.value) return
   // Group selected by node
-  const byNode: Record<string, string[]> = {}
+  const byNode: Record<string, string[]> = Object.create(null)
   for (const pkg of systemUpdates.packages.value) {
     if (selectedPackages.value.has(pkg.update_id) && pkg.node_id) {
       if (!byNode[pkg.node_id]) byNode[pkg.node_id] = []
@@ -194,7 +194,7 @@ function getStatusBadge(status: string): string {
     failed: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
     cancelled: 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg',
   }
-  return map[status] || 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+  return ownValue(map, status, 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg')
 }
 
 function getSeverityBadge(severity: string): string {
@@ -203,7 +203,7 @@ function getSeverityBadge(severity: string): string {
     critical: 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
     standard: 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg',
   }
-  return map[severity] || 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
+  return ownValue(map, severity, 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg')
 }
 
 // Watch for running jobs to start polling

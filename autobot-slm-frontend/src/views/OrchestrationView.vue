@@ -30,7 +30,7 @@
  */
 
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
-import { BaseAlert, PollingPausedAlert, createLogger, useToast } from '@autobot/ui'
+import { BaseAlert, PollingPausedAlert, createLogger, useToast, ownValue } from '@autobot/ui'
 import { useRoute, useRouter } from 'vue-router'
 import { readSlmToken } from '@/utils/authStorage'
 import { useOrchestrationManagement } from '@/composables/useOrchestrationManagement'
@@ -671,7 +671,7 @@ function toggleNode(nodeId: string): void {
 }
 
 async function loadRolesForNode(nodeId: string): Promise<void> {
-  if (loadingRolesForNode[nodeId] || nodeRolesCache[nodeId]) return
+  if (ownValue(loadingRolesForNode, nodeId, false) || ownValue(nodeRolesCache, nodeId, null)) return
   loadingRolesForNode[nodeId] = true
   try {
     const data = await roles.getNodeRoles(nodeId)
@@ -1196,7 +1196,7 @@ onUnmounted(() => {
             <div v-if="expandedNodes.has(node.nodeId)" class="border-t border-autobot-border-subtle">
               <!-- Detected roles banner (Issue #1129) -->
               <div
-                v-if="nodeRolesCache[node.nodeId] || loadingRolesForNode[node.nodeId]"
+                v-if="ownValue(nodeRolesCache, node.nodeId, null) || ownValue(loadingRolesForNode, node.nodeId, false)"
                 class="px-4 py-2 bg-autobot-info-bg border-b border-autobot-info-light flex flex-wrap items-center gap-1.5"
               >
                 <span class="text-xs font-medium text-autobot-text-primary mr-1">{{ $t('orchestrationView.roles') }}</span>
@@ -1597,7 +1597,7 @@ onUnmounted(() => {
         <div v-if="showRoleForm" class="card mb-6">
           <div class="px-4 py-3 bg-autobot-bg-secondary border-b flex items-center justify-between">
             <h3 class="font-medium text-autobot-text-primary">
-              {{ editingRole ? `Edit Role: ${editingRole}` : $t('orchestrationView.createRole') }}
+              {{ editingRole ? $t('orchestrationView.editRole', { name: editingRole }) : $t('orchestrationView.createRole') }}
             </h3>
             <button @click="showRoleForm = false" class="text-autobot-text-tertiary hover:text-autobot-text-secondary">
               &times;

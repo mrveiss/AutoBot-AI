@@ -5,7 +5,8 @@
 """`survey_databases`: every logical database on the Redis server, named or not (#18553).
 
 A whole-keyspace survey (admin and diagnostic scripts) has to reach database numbers that no
-``RedisDatabase`` member names -- DB 12 today -- so it cannot go through ``get_redis_client``, which
+``RedisDatabase`` member names -- on a server configured with more than the declared ones -- so it
+cannot go through ``get_redis_client``, which
 addresses databases by name and refuses an undeclared one. It still must not build its own client:
 each survey client comes from the connection manager's own ``resolve_db_config("main")`` (SSOT host,
 port, auth, TLS, timeouts) with only the database number changed, through the same

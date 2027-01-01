@@ -79,6 +79,7 @@
 
 import type { WorkItem, WorkItemStatus } from '@/views/llc/workItemTypes'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('ExecutorRollup')
 
@@ -111,7 +112,8 @@ export interface ExecutorRollupResponse {
 export type ExecutorRollupMatrix = Record<ExecutorClass, Partial<Record<WorkItemStatus, number>>>
 
 function emptyMatrix(): ExecutorRollupMatrix {
-  return { user: {}, agent: {}, orphaned: {}, unassigned: {} }
+  const none = (): ExecutorRollupMatrix[ExecutorClass] => Object.create(null) // a status is a name from the server
+  return { user: none(), agent: none(), orphaned: none(), unassigned: none() }
 }
 
 function isKnownExecutorClass(value: string): value is ExecutorClass {
@@ -143,7 +145,7 @@ export function buildExecutorRollupMatrix(cells: readonly ExecutorRollupCell[]):
       executorClass = 'unassigned'
     }
     const bucket = matrix[executorClass]
-    bucket[status] = (bucket[status] ?? 0) + cell.count
+    bucket[status] = ownValue(bucket, status, 0) + cell.count
   }
   return matrix
 }

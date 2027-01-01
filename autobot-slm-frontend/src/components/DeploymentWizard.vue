@@ -69,7 +69,7 @@ const canProceedStep2 = computed(() => selectedRoles.value.length > 0)
 
 // Group roles by category
 const rolesByCategory = computed(() => {
-  const groups: Record<string, WizardRoleChoice[]> = {}
+  const groups: Record<string, WizardRoleChoice[]> = Object.create(null)
   for (const role of roles.value) {
     if (!groups[role.category]) {
       groups[role.category] = []

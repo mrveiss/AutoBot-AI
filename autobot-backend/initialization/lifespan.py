@@ -30,7 +30,7 @@ from autobot_shared.ssot_constants import STARTUP_ERROR_FILE
 from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdown_tracing
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
-from config.manager import get_config_manager
+from config.manager import default_ollama_url, get_config_manager
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
@@ -816,10 +816,10 @@ async def _run_background_doc_indexing():
     PersistentClient instances can load the index correctly.
     """
     try:
+        from services.knowledge.doc_index_lease import index_alone
         from services.knowledge.doc_indexer import get_doc_indexer_service
 
-        indexer = get_doc_indexer_service()
-        result = await indexer.index_all(force=False)
+        result = await index_alone(get_doc_indexer_service())  # one worker, not all of them
         logger.info(
             "Doc Index: done — %d indexed, %d skipped in %.1fs",
             result.success,
@@ -855,7 +855,7 @@ async def _auto_index_documentation():
             logger.warning("⚠️ [ 85%] Doc Index: Failed to initialize (non-critical)")
             return
 
-        if not indexer.needs_indexing():
+        if not await asyncio.to_thread(indexer.needs_indexing):  # it lists files and reads the store
             stats = await indexer.get_stats()
             logger.info(
                 "✅ [ 85%%] Doc Index: Collection has %d vectors, skipping",
@@ -864,7 +864,7 @@ async def _auto_index_documentation():
             return
 
         # Fire-and-forget: run indexing in background so startup continues
-        logger.info("✅ [ 85%] Doc Index: Collection empty, " "scheduling background indexing...")
+        logger.info("✅ [ 85%] Doc Index: Documentation missing, " "scheduling background indexing...")
         asyncio.create_task(_run_background_doc_indexing())
 
     except Exception as index_error:
@@ -1348,7 +1348,7 @@ async def _init_llm_adapters() -> None:
         registry = get_adapter_registry()
         # Ollama — always registered (local provider, no key required)
         try:
-            ollama_url = _cfg.ollama_url  # equivalent to get_ollama_url(); avoids a second ssot_config import (#15276)
+            ollama_url = default_ollama_url(get_config_manager)  # what chat dials (#23916)
             from llm_shared.adapters.base import AdapterConfig
 
             ollama = OllamaAdapter(AdapterConfig(adapter_type="ollama", settings={"base_url": ollama_url}))
@@ -1858,11 +1858,11 @@ async def _init_web_researcher(app: FastAPI) -> None:
     """
     logger.info("[ 99%%] WebResearcher: Initializing browser automation...")
     try:
-        from agents.web_researcher import _load_web_research_config, get_web_researcher
+        from agents.web_researcher import get_web_researcher
 
         # The saved settings, enabled included: an admin's "off" survives a restart (#19226).
         # Unsaved, web research defaults to on (services/web_research_config.py).
-        researcher = get_web_researcher(config=_load_web_research_config())
+        researcher = get_web_researcher()
         await researcher.initialize()
         app.state.web_researcher = researcher
         logger.info("[ 99%%] WebResearcher: Browser automation ready")

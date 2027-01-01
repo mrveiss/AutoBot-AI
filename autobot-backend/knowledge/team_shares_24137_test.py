@@ -23,6 +23,7 @@ from fastapi import HTTPException
 
 from agents import npu_code_search_reader
 from api import knowledge_collaboration as collab
+from api import knowledge_rag
 from api import knowledge_search_scoped as scoped
 from api.knowledge_lists_read_rules_16654_test import _by_scope, _ids, _Knowledge, _pages, _Store
 from knowledge import tenant_groups
@@ -30,7 +31,13 @@ from knowledge.backends.where_filter import matches_where
 from knowledge.entry_access import private_to_nobody
 from knowledge.ingest_sanitize import merge_update_metadata
 from knowledge.ownership_index import reindex_ownership
-from knowledge.search_filters import build_chromadb_permission_filter, filter_for_principal, kb_principal
+from knowledge.search_filters import (
+    build_chromadb_permission_filter,
+    filter_for_principal,
+    filter_search_results_by_permission,
+    kb_principal,
+    kb_principal_from_tenant,
+)
 from services.orphan_repair_types import KnowledgeFactRepairer
 from services.rag_visibility import cache_scope, resolve_reader
 
@@ -255,10 +262,25 @@ async def test_a_sign_in_without_an_organisation_has_no_teams(knowledge, teams):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("visibility", ["shared", "group"])
-async def test_the_store_side_filter_lets_both_kinds_of_share_through(visibility):
-    where = await build_chromadb_permission_filter(_MEMBER_ID, _ORG, [_TEAM])
+async def test_the_store_filter_admits_a_share_and_the_result_filter_decides_who_reads_it(knowledge, visibility):
+    """The store cannot test list membership, so it admits every share and the result filter decides."""
+    hit = {"id": "f", "metadata": {"visibility": visibility, "owner_id": _OWNER_ID, "group_ids": [_TEAM]}}
+    manager = knowledge.ownership_manager
 
-    assert matches_where({"visibility": visibility, "owner_id": _OWNER_ID}, where)
+    for user_id, team_ids, kept in ((_MEMBER_ID, [_TEAM], [hit]), (_OUTSIDER_ID, [], [])):
+        where = await build_chromadb_permission_filter(user_id, _ORG, team_ids)
+        assert matches_where(hit["metadata"], where)
+        assert await filter_search_results_by_permission([hit], user_id, _ORG, team_ids, manager) == kept
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fact_org", "readable"), [(_ORG, True), (None, True), (_OTHER_ORG, False)])
+async def test_a_stored_team_share_reaches_only_the_organisation_of_the_fact(knowledge, fact_org, readable):
+    metadata = {"visibility": "shared", "owner_id": _OWNER_ID, "organization_id": fact_org, "group_ids": [_TEAM]}
+
+    answer = await knowledge.ownership_manager.check_access("f", _MEMBER_ID, metadata, _ORG, [_TEAM])
+
+    assert answer is readable
 
 
 @pytest.mark.asyncio
@@ -441,26 +463,107 @@ async def test_a_failed_lookup_is_remembered_for_a_moment(knowledge, teams):
     assert teams.asked == [_MEMBER_ID]
 
 
-@pytest.mark.asyncio
-async def test_a_lookup_that_hangs_counts_as_failed(teams):
-    async def _hang(session, user_id, org_id):
-        await asyncio.sleep(5)
+async def _never(*_args):
+    await asyncio.Event().wait()
 
-    with (
-        patch.object(tenant_groups, "_lookup_team_ids", _hang),
-        patch.object(tenant_groups, "KB_TENANT_GROUPS_TIMEOUT_SECONDS", 0.01),
-    ):
+
+@asynccontextmanager
+async def _no_session_ever():
+    await _never()
+    yield
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "target,stalled",
+    [
+        ("knowledge.tenant_groups._lookup_team_ids", _never),
+        ("knowledge.tenant_groups.read_membership_epoch", _never),
+        ("user_management.database.db_session_context", _no_session_ever),
+    ],
+    ids=["query", "epoch", "session"],
+)
+async def test_a_lookup_that_stalls_at_any_step_counts_as_failed(teams, target, stalled):
+    with patch(target, stalled), patch.object(tenant_groups, "KB_TENANT_GROUPS_TIMEOUT_SECONDS", 0.01):
         assert await tenant_groups.team_ids_of(_MEMBER_ID, _ORG) is None
 
 
 @pytest.mark.asyncio
-async def test_a_list_resolves_the_caller_once_not_once_per_fact(knowledge, teams):
-    spy = AsyncMock(return_value=(_OWNER_ID, _ORG, []))
+async def test_a_failed_tenant_lookup_is_not_asked_again_for_the_same_read(knowledge, teams):
+    await _share("f", group_ids=[_TEAM])
+    teams.asked.clear()
+    teams.fails = True
+    tenant = SimpleNamespace(user_id=_MEMBER_ID, org_id=_ORG)
+    principal = await kb_principal_from_tenant(tenant, MagicMock())
+    teams.fails = False
+    tenant_groups._failed.clear()
 
-    with patch.object(collab, "request_user_context", spy):
-        facts = await collab._fetch_facts_from_redis(["f", "f-org", "f-pub"], knowledge, _OWNER)
+    assert tenant_groups.teams_unknown(principal)
+    assert await filter_for_principal([knowledge.hit("f")], principal, knowledge.ownership_manager) == []
+    assert teams.asked == [_MEMBER_ID]
 
-    assert (len(facts), spy.await_count) == (3, 1)
+
+def _list_by_scope():
+    return _by_scope(_MEMBER)
+
+
+def _list_of_group():
+    return _group_list(_MEMBER)
+
+
+def _list_of_organization():
+    return collab.get_organization_knowledge(_ORG, MagicMock(), _MEMBER, _pages())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("listing", [_list_by_scope, _list_of_group, _list_of_organization])
+async def test_a_list_route_looks_the_teams_up_once(knowledge, teams, listing):
+    await _share("f", group_ids=[_TEAM])
+    lookup = AsyncMock(wraps=tenant_groups.team_ids_of)
+
+    with patch.object(tenant_groups, "team_ids_of", lookup):
+        await listing()
+
+    assert lookup.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_the_advanced_search_route_looks_the_teams_up_once(knowledge, teams):
+    service = MagicMock(advanced_search=AsyncMock(return_value=([], MagicMock())))
+    body = SimpleNamespace(query="q", max_results=5, enable_reranking=False, timeout=None, return_context=False)
+    lookup = AsyncMock(wraps=tenant_groups.team_ids_of)
+
+    with (
+        patch.object(tenant_groups, "team_ids_of", lookup),
+        patch.object(knowledge_rag, "_build_search_metrics", return_value={}),
+    ):
+        await knowledge_rag.advanced_search(body, service, _MEMBER)
+
+    assert lookup.await_count == 1
+    assert service.advanced_search.await_args.kwargs["principal"].group_ids == {_TEAM}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spelling", [_TEAM.replace("-", ""), "{" + _TEAM + "}"], ids=["no-hyphens", "braces"])
+async def test_a_team_is_removed_however_its_id_is_spelled(knowledge, teams, spelling):
+    await _share("f", group_ids=[_TEAM])
+
+    answer = await collab.unshare_knowledge("f", spelling, MagicMock(), _OWNER, entity_type="group")
+
+    assert (answer["visibility"], answer["group_ids"]) == ("private", [])
+    assert await _search(knowledge, _MEMBER) == []
+    assert "f" not in knowledge.store.sets[f"group:kb:facts:{_TEAM}"]
+
+
+@pytest.mark.asyncio
+async def test_a_stored_team_id_of_another_spelling_is_removed_by_the_usual_one(knowledge, teams):
+    stored = _TEAM.replace("-", "")
+    _leave_lists(knowledge, "f", "group", group_ids=[stored])
+
+    answer = await collab.unshare_knowledge("f", _TEAM, MagicMock(), _OWNER, entity_type="group")
+
+    assert answer["group_ids"] == []
+    assert "f" not in knowledge.store.sets[f"group:kb:facts:{stored}"]
 
 
 @pytest.mark.parametrize(

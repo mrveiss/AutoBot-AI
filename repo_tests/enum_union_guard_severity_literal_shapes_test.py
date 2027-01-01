@@ -4,13 +4,12 @@
 # Author: mrveiss
 """#14988 — two severity-literal shapes the dict-entry ratchet cannot see.
 
-``enum_union_guard_test.py``'s ``_SEVERITY_LITERAL`` matches only
+``severity_vocabulary_guard_test.py``'s ``_SEVERITY_LITERAL`` matches only
 ``"severity": "<literal>"``. Two other shapes carry the same defect —
 ``severity = "<literal>"`` and ``severity == "<literal>"`` — and were
 unratcheted, so #13597/#14956's conversion work could regrow through either
 without anything going red. This is a second file, not more tests appended
-to ``enum_union_guard_test.py``: that file is grandfathered at its current
-line count in ``python_file_size_known_large.py`` and may not grow.
+to that one, which had no room when it was written.
 
 Measured on `main` after #14988 landed: 167 hits across 48 files (the
 issue's own count of 219/55 was taken before other work already converted
@@ -73,7 +72,6 @@ KNOWN_UNCONVERTED_SEVERITY_LITERAL_FILES = {
     "autobot-backend/api/analytics_quality.py",
     "autobot-backend/api/codebase_analytics/analyzers.py",
     "autobot-backend/api/codebase_analytics/codebase_stats_endpoint_test.py",
-    "autobot-backend/api/codebase_analytics/endpoints/dependencies.py",
     "autobot-backend/api/codebase_analytics/technical_debt_detection_test.py",
     "autobot-backend/api/knowledge_grounding_conflicts_decode_test.py",
     "autobot-backend/api/monitoring.py",

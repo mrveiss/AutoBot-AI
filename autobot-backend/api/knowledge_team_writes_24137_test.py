@@ -277,6 +277,32 @@ async def test_an_edit_in_the_store_is_asked_only_about_new_teams(stored, change
 
 
 @pytest.mark.asyncio
+async def test_a_newly_named_team_is_stored_in_the_spelling_memberships_use():
+    spelled = _TEAM.replace("-", "")
+
+    with StoringFakeKB().rows_patched() as kb:
+        with organization_checked_writes(_ADMIN):
+            await kb.store_fact("text", {"group_ids": [spelled]})
+        assert [row["metadata"]["group_ids"] for row in kb.rows.values()] == [[_TEAM]]
+
+    editing = _editing_kb([])
+    with organization_checked_writes(_ADMIN):
+        await editing.update_fact("f1", content="new", metadata={"group_ids": [spelled]})
+    assert editing._durable_update_or_adopt.await_args.args[2]["group_ids"] == [_TEAM]
+
+
+@pytest.mark.asyncio
+async def test_a_team_the_entry_already_holds_keeps_its_stored_spelling():
+    held = _TEAM.replace("-", "")
+    kb = _editing_kb([held])
+
+    with organization_checked_writes(_ADMIN):
+        await kb.update_fact("f1", content="new", metadata={"group_ids": [held]})
+
+    assert kb._durable_update_or_adopt.await_args.args[2]["group_ids"] == [held]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "value,allowed",
     [(f"{_TEAM}, {_TEAM}", True), (f'["{_TEAM}"]', True), (f"{_TEAM},{_OTHER_TEAM}", False)],

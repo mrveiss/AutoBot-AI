@@ -70,7 +70,7 @@
 
     <div v-if="loading" class="loading-state">
       <Icon name="spinner" :spin="true" />
-      {{ useAiFiltering ? 'Scanning with AI filtering...' : 'Scanning for hardcoded values...' }}
+      {{ $t(useAiFiltering ? 'analytics.codebase.environment.scanningWithAi' : 'analytics.codebase.environment.scanning') }}
     </div>
 
     <div v-else-if="error" class="error-state">

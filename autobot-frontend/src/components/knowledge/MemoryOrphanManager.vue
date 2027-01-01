@@ -262,7 +262,7 @@ const cleanupOrphans = async () => {
 .orphan-preview h5 {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  color: var(--color-warning-dark);
+  color: var(--warn-fg);
   margin: 0 0 var(--spacing-3) 0;
 }
 
@@ -313,7 +313,7 @@ const cleanupOrphans = async () => {
 
 .action-icon.scan {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .action-card h5 {

@@ -79,10 +79,10 @@
             <input v-model.number="editMaxDuration" type="number" min="10" />
           </div>
           <button class="btn-save" :disabled="saving" @click="saveConfig">
-            {{ saving ? 'Saving…' : 'Save' }}
+            {{ $t(saving ? 'agent.heartbeatPanel.saving' : 'common.save') }}
           </button>
           <button class="btn-trigger" :disabled="triggering" @click="triggerManual">
-            {{ triggering ? 'Triggering…' : 'Run Now' }}
+            {{ $t(triggering ? 'agent.heartbeatPanel.triggering' : 'agent.heartbeatPanel.runNow') }}
           </button>
           <button
             v-if="config.status === 'active'"
@@ -90,7 +90,7 @@
             :disabled="pausing"
             @click="pauseAgent"
           >
-            {{ pausing ? 'Pausing…' : 'Pause' }}
+            {{ $t(pausing ? 'agent.heartbeatPanel.pausing' : 'agent.heartbeatPanel.pause') }}
           </button>
           <button
             v-if="config.status === 'paused'"
@@ -98,7 +98,7 @@
             :disabled="resuming"
             @click="resumeAgent"
           >
-            {{ resuming ? 'Resuming…' : 'Resume' }}
+            {{ $t(resuming ? 'agent.heartbeatPanel.resuming' : 'agent.heartbeatPanel.resume') }}
           </button>
         </div>
       </div>
@@ -190,7 +190,6 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { heartbeatFailureText } from './heartbeatFailureText'
-
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { useEventBus } from '@/composables/useEventBus'
@@ -199,6 +198,7 @@ import type { LiveEvent } from '@/services/LiveEventService'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { actorLabel } from '@/utils/displayName'
 import { MANUAL_PAUSE_BODY, MANUAL_WAKEUP_BODY, useHeartbeatReasons } from '@/composables/useHeartbeatReasons'
+import { ownValue } from '@autobot/ui'
 const logger = createLogger('HeartbeatPanel')
 const { t } = useI18n()
 const { reasonLabel } = useHeartbeatReasons()
@@ -430,7 +430,7 @@ function agentStatusClass(status: string): string {
     paused: 'badge-orange',
     terminated: 'badge-red',
   }
-  return map[status] ?? 'badge-gray'
+  return ownValue(map, status, 'badge-gray')
 }
 
 function toggleEvents(runId: string): void {
@@ -456,7 +456,7 @@ function statusClass(status: string): string {
     timed_out: 'badge-orange',
     cancelled: 'badge-gray',
   }
-  return map[status] ?? 'badge-gray'
+  return ownValue(map, status, 'badge-gray')
 }
 </script>
 

@@ -34,7 +34,7 @@ from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, role_value
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.node_proxy import key_headers
+from autobot_shared.node_proxy import key_headers_for
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
 from services.mcp_admin_access import (
@@ -132,7 +132,7 @@ class MCPDispatcher:
             http_client = get_http_client()
             async with await http_client.get(
                 f"{backend_url}/api/mcp/tools",
-                headers=key_headers(),  # #22474: the listing route names this caller (service_opt_in)
+                headers=await key_headers_for(backend_url),  # #22474: the listing route names this caller
                 timeout=aiohttp.ClientTimeout(total=5),
                 guard_egress=EGRESS_POLICY,
             ) as response:

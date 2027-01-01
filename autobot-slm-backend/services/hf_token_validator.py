@@ -16,12 +16,13 @@ import logging
 
 import httpx
 
+from autobot_shared.env_registry import env
 from autobot_shared.security.failure_description import describe_failure
 
 logger = logging.getLogger(__name__)
 
 HF_WHOAMI_URL = "https://huggingface.co/api/whoami-v2"
-HF_PROBE_TIMEOUT_SECONDS = 10.0
+HF_PROBE_TIMEOUT_SECONDS = env("AUTOBOT_SLM_HF_PROBE_TIMEOUT_SECONDS")
 
 UNREACHABLE_WARNING = "Could not reach HuggingFace to validate the token; saved without verification."
 

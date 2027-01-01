@@ -62,14 +62,14 @@ h4 {
 }
 
 .tag-cloud-item {
-  color: var(--color-info);
+  color: var(--info-fg);
   transition: var(--transition-all);
   padding: var(--spacing-1) var(--spacing-2);
   border-radius: var(--radius-default);
 }
 
 .tag-cloud-item:hover {
-  color: var(--color-info-hover);
+  color: var(--info-fg);
   transform: scale(1.1);
 }
 </style>

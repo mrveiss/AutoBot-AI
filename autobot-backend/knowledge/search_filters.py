@@ -449,14 +449,15 @@ async def kb_principal_from_tenant(tenant, session, *, is_superadmin: bool = Fal
 
     For routes that take ``get_tenant_context`` and no user dict. Same ``Principal`` as
     :func:`kb_principal`: user and org come from the verified context, the team memberships from
-    the canonical team service via *session* (cached; a failed lookup gives no groups). No admin bypass.
+    the canonical team service via *session* (cached; a failed lookup gives no groups, marked unknown). No admin bypass.
     *is_superadmin* is the caller's verified role claim, never ``tenant.is_platform_admin`` (true for a
     plain admin too); the route derives it from the authenticated user (#19860).
     """
     user_id = str(tenant.user_id) if getattr(tenant, "user_id", None) else None
     org_id = str(tenant.org_id) if getattr(tenant, "org_id", None) else None
-    group_ids = await tenant_groups.tenant_group_ids(tenant, session) if user_id else []
-    return _authenticated_principal(user_id, org_id, group_ids, is_superadmin)
+    group_ids = await tenant_groups.tenant_team_ids(tenant, session) if user_id else []
+    principal = _authenticated_principal(user_id, org_id, group_ids or [], is_superadmin)
+    return tenant_groups.teams_not_known(principal) if group_ids is None else principal
 
 
 def principal_for_identity(user_id: str | None, org_id: str | None = None) -> KbPrincipal:

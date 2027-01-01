@@ -77,7 +77,7 @@
 # manifest (autobot-backend/requirements.txt:66), so adding openvino there
 # would pull Intel's NPU runtime into the backend's venv too, which nothing
 # in autobot-backend imports. See MULTI_SOURCE_VENVS in
-# repo_tests/ansible_manifest_resolution.py for the recorded reason.
+# repo_tests/ansible_manifest_sites.py for the recorded reason.
 # #17246: `code_source` is the controller's git checkout and no task syncs it
 # to a node, so this constraints path did not exist here -- the #17242 class,
 # caught by the widened detector rather than by another failed provision. The

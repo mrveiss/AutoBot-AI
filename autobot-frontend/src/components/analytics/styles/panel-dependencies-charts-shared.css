@@ -149,7 +149,7 @@
 }
 
 .circular-dep-item i {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 /* External Dependencies Table */

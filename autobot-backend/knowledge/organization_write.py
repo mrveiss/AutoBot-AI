@@ -32,7 +32,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
 from knowledge import tenant_groups
-from knowledge.utils import decode_id_list
+from knowledge.utils import compared_team_id, decode_id_list
 from knowledge.write_scope import CallerWrite, KbWriteDenied, current_caller_write
 from module_connections import KNOWLEDGE_ORGANIZATION_WRITE, connections
 
@@ -130,15 +130,25 @@ def organization_checked_writes(user: Optional[Dict[str, Any]]) -> Iterator[None
         _CHECKED_WRITER.reset(token)
 
 
+def _with_compared_teams(metadata: Optional[Dict[str, Any]], held: set[str]) -> Optional[Dict[str, Any]]:
+    """*metadata* with each newly named team spelled as memberships are; a *held* one stays as stored (#24137)."""
+    if not metadata or not metadata.get("group_ids"):
+        return metadata
+    teams = decode_id_list(metadata["group_ids"])
+    return {**metadata, "group_ids": [team if team in held else compared_team_id(team) for team in teams]}
+
+
 async def own_organization(
     metadata: Optional[Dict[str, Any]], stored: Optional[Dict[str, Any]] = None
 ) -> Optional[Dict[str, Any]]:
-    """*metadata* unchanged; ``KbWriteDenied`` for an organization or team the enclosing caller may not write for.
+    """*metadata* as it is to be stored; ``KbWriteDenied`` for an organization or team the caller may not write for.
 
     A non-admin's ownership fields are dropped right after this, so only an administrator's are looked up. A write
     outside both scopes is the system's own and is not asked about. On an edit, *stored* is the fact's metadata:
     a team it already holds is not asked about again.
     """
+    held = set(decode_id_list((stored or {}).get("group_ids")))
+    metadata = _with_compared_teams(metadata, held)
     organization_id = (metadata or {}).get("organization_id")
     caller = current_caller_write()
     if caller is not None and not is_admin_role(caller.role):
@@ -146,7 +156,6 @@ async def own_organization(
     caller = caller or _CHECKED_WRITER.get()
     if organization_id and caller and not await may_write_for_organization(caller, organization_id):
         raise KbWriteDenied(_REFUSED)
-    held = set(decode_id_list((stored or {}).get("group_ids")))  # #24137: the same rule as the add routes
     added = [team for team in decode_id_list((metadata or {}).get("group_ids")) if team not in held]
     if added and caller and not await _may_name_teams(caller, added):
         raise KbWriteDenied(_NO_TEAM)

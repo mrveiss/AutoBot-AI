@@ -46,6 +46,7 @@ from knowledge.search_filters import (
     request_user_context,
     require_fact_owner,
 )
+from knowledge.utils import compared_team_id
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -64,11 +65,11 @@ router = APIRouter(prefix="/knowledge/collaboration", tags=["knowledge-collabora
 
 
 async def _fetch_facts_from_redis(
-    fact_ids: List[str], kb, current_user: Dict, include_title_only: bool = False
+    fact_ids: List[str], kb, current_user: Dict, include_title_only: bool = False, context: tuple | None = None
 ) -> List[Dict]:
     """The stored facts, each checked again on the record that is returned (#1088, #16654)."""
     facts = []
-    context = await request_user_context(current_user)  # once per list, not once per fact (#24137)
+    context = context or await request_user_context(current_user)  # once per request (#24137)
     for fact_id in fact_ids:
         fact_data = await kb.redis().hgetall(f"fact:{fact_id}")
         if fact_data:
@@ -92,6 +93,14 @@ async def _fetch_facts_from_redis(
                 entry["visibility"] = metadata.get("visibility", VisibilityLevel.PRIVATE)
             facts.append(entry)
     return facts
+
+
+async def _title_page(indexed: List[str], kb, current_user: Dict, context: tuple, pagination) -> Dict:
+    """The page of *indexed* the caller may read, titles only, under one look-up of the caller (#24137)."""
+    readable = await readable_fact_ids(kb, indexed, current_user, stored_only=True, context=context)
+    page = apply_pagination(readable, pagination)
+    facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True, context=context)
+    return {"facts": facts, "count": len(facts)}
 
 
 async def _fetch_and_verify_owner(fact_id: str, kb, current_user) -> Dict:
@@ -224,12 +233,12 @@ async def get_knowledge_by_scope(
         manager = kb.ownership_manager
         is_admin = is_admin_role(current_user.get("role"))  # an admin reads any fact filed under these scopes
         list_facts = manager.get_indexed_facts if is_admin else manager.get_all_accessible_facts
-        fact_ids = await list_facts(*await request_user_context(current_user))
+        context = await request_user_context(current_user)
+        fact_ids = await list_facts(*context)
         if scope or is_admin:  # an index may name a fact whose record is gone
             fact_ids = await manager.filter_stored_facts(fact_ids, scope)
-
         page = apply_pagination(fact_ids, pagination)
-        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=False)
+        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=False, context=context)
 
         return {"facts": facts, "count": len(facts), "total": len(fact_ids)}
 
@@ -274,10 +283,9 @@ async def get_organization_knowledge(
         raise HTTPException(status_code=403, detail="Not authorized to access this organization's knowledge")
 
     try:
+        context = await request_user_context(current_user)
         indexed = await kb.ownership_manager.get_organization_facts(organization_id=organization_id)
-        page = apply_pagination(await readable_fact_ids(kb, indexed, current_user, stored_only=True), pagination)
-        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True)
-        return {"facts": facts, "count": len(facts)}
+        return await _title_page(indexed, kb, current_user, context, pagination)
 
     except HTTPException:
         raise
@@ -317,15 +325,14 @@ async def get_group_knowledge(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     # Verify user is a member of the group
-    _, _, user_group_ids = await request_user_context(current_user)
-    if group_id not in user_group_ids:
+    context = await request_user_context(current_user)
+    group_id = compared_team_id(group_id)
+    if group_id not in context[2]:
         raise HTTPException(status_code=403, detail="Not authorized to access this group's knowledge")
 
     try:
         indexed = await kb.ownership_manager.get_group_facts(group_id=group_id)
-        page = apply_pagination(await readable_fact_ids(kb, indexed, current_user, stored_only=True), pagination)
-        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True)
-        return {"facts": facts, "count": len(facts)}
+        return await _title_page(indexed, kb, current_user, context, pagination)
 
     except HTTPException:
         raise

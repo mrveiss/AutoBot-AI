@@ -38,6 +38,7 @@ import { isTerminalStatus } from '@/types/batch-processing'
 import { getApiBase } from '@/config/ssot-config'
 import { useProbeBackedHealth, probeStatusToLegacy } from '@/composables/useProbeBackedHealth'
 import { PROBE_NAMES } from '@/types/probe-names'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('useBatchProcessing')
 
@@ -128,7 +129,7 @@ function useJobsView(
   loaded: Ref<boolean>,
   error: Ref<unknown>,
 ) {
-  const countOf = (status: BatchJobStatus) => computed(() => statusCounts.value[status] ?? 0)
+  const countOf = (status: BatchJobStatus) => computed(() => ownValue(statusCounts.value, status, 0))
   return {
     jobsView: computed<BatchJobsView>(() => {
       if (error.value) return 'error'
