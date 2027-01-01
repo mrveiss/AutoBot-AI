@@ -78,3 +78,22 @@ def find_workflow(manager, workflow_id: str, user: dict | None = None):
     if user is not None:
         require_owner_or_admin(workflow, user)
     return workflow
+
+
+def may_watch_workflow(manager, workflow_id: str, socket_user: dict) -> bool | None:
+    """Whether *socket_user* may follow the live channel of a workflow *manager* holds (#24500).
+
+    The rule is :func:`is_owner_or_admin`, the one the status routes apply. ``None`` means there is no
+    manager or it does not hold the workflow, so this rule has nothing to say about the id.
+
+    A WebSocket principal has no ``sub`` claim, which the HTTP principal takes from the token or, failing
+    that, from the username (``AuthenticationMiddleware._extract_user_from_jwt``). It is filled in the same
+    way here, so one token names the same owner on both transports.
+    """
+    if manager is None:
+        return None
+    workflow = manager.active_workflows.get(workflow_id) or manager.completed_workflows.get(workflow_id)
+    if workflow is None:
+        return None
+    subject = socket_user.get("sub") or socket_user.get("username")
+    return is_owner_or_admin(workflow, {**socket_user, "sub": subject})

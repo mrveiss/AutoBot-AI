@@ -888,6 +888,13 @@ sent_count = await publish_live_event(
 
 **Valid channels:** `global`, `agent:{id}`, `task:{id}`, `workflow:{id}`
 
+**Automation workflow progress.** The workflow automation service publishes on `workflow:{id}`:
+`workflow_approval_required`, `workflow_step_started`, `workflow_step_completed`,
+`workflow_approval` (`approved: false`, a step that will not run), `workflow_completed`,
+`workflow_failed` and `workflow_cancelled`. Payloads carry `workflow_id`, `total_steps`, `status`
+and, for a step, `step_id` and `step_index` (from 0); never a command, output or error text. Who may
+subscribe is the status routes' rule: the workflow's owner or an administrator.
+
 ### 5.2 Redis Pub/Sub (Cross-Service Alerting)
 
 Redis pub/sub enables alert distribution across services that are not directly

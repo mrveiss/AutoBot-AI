@@ -191,6 +191,19 @@ async def _authorize_llc_channel(channel: str, user_payload: dict) -> bool:
         return False
 
 
+def _held_workflow_access(workflow_id: str, user_payload: dict) -> bool | None:
+    """The automation service's answer for a workflow it holds, else ``None``; an error denies (#24500)."""
+    try:
+        from services.workflow_automation.routes import get_workflow_manager
+        from services.workflow_automation.workflow_ownership import may_watch_workflow
+
+        # peek: a subscription never builds the manager; before it exists, it holds no workflow.
+        return may_watch_workflow(get_workflow_manager.peek(), workflow_id, user_payload)
+    except Exception:
+        logger.exception("Workflow channel authorization failed for %s", workflow_id)
+        return False
+
+
 async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
     """Authorize ``workflow:``/``heartbeat:``/``task:`` subscriptions (#11396).
 
@@ -198,8 +211,9 @@ async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
     subscribe to any id (cross-tenant leak, latent today since nothing publishes
     to them yet). Per-resource owner resolution, admins bypass, fails closed:
 
-    - ``workflow:{id}`` — the caller must hold ``view`` permission on that
-      workflow (``WorkflowPermissionService.check_permission``, viewer+).
+    - ``workflow:{id}`` — for a workflow the automation service holds, the
+      status routes' rule: its owner (#24500). For any other id, ``view``
+      permission (``WorkflowPermissionService.check_permission``, viewer+).
     - ``heartbeat:{id}`` — resolve ``LLCHeartbeatRun.company_id`` and require
       company membership (mirrors the ``board:`` resolver).
     - ``task:{id}`` — no ownership store exists for task ids (and no publisher
@@ -207,12 +221,16 @@ async def _authorize_resource_channel(channel: str, user_payload: dict) -> bool:
     """
     if _is_admin(user_payload):
         return True
+    prefix, _, ident = channel.partition(":")
+    if prefix == "workflow" and ident:
+        held = _held_workflow_access(ident, user_payload)
+        if held is not None:
+            return held
     user_id = (
         resolve_principal_id(user_payload) or ""
     )  # the workflow ACL subject is the principal id, never a username (#22180)
     if not user_id:
         return False
-    prefix, _, ident = channel.partition(":")
     if not ident:
         return False
     if prefix == "task":
