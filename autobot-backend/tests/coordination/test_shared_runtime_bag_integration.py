@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncIterator
 
 import pytest
 
@@ -48,9 +49,10 @@ class _FakeRedis:
         self._store.pop(key, None)
         self._ttls.pop(key, None)
 
-    async def keys(self, pattern: str) -> list[bytes]:
-        prefix = pattern.rstrip("*")
-        return [k.encode() for k in self._store if k.startswith(prefix)]
+    async def scan_iter(self, match: str, count: int | None = None) -> AsyncIterator[bytes]:
+        prefix = match.rstrip("*")
+        for key in [k for k in self._store if k.startswith(prefix)]:
+            yield key.encode()
 
     async def publish(self, channel: str, message: str) -> None:
         self._published.append((channel, message))

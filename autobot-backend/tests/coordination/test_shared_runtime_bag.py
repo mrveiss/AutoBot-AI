@@ -31,7 +31,7 @@ from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 
 class _FakeRedis:
-    """In-memory Redis stub covering get/set/delete/keys/publish and pipeline."""
+    """In-memory Redis stub covering get/set/delete/scan_iter/publish and pipeline."""
 
     def __init__(self) -> None:
         self._store: dict[str, str] = {}
@@ -51,10 +51,11 @@ class _FakeRedis:
         self._store.pop(key, None)
         self._ttls.pop(key, None)
 
-    async def keys(self, pattern: str) -> list[bytes]:
+    async def scan_iter(self, match: str, count: int | None = None) -> AsyncIterator[bytes]:
         # Simple prefix matching (strips the trailing * glob)
-        prefix = pattern.rstrip("*")
-        return [k.encode() for k in self._store if k.startswith(prefix)]
+        prefix = match.rstrip("*")
+        for key in [k for k in self._store if k.startswith(prefix)]:
+            yield key.encode()
 
     async def publish(self, channel: str, message: str) -> None:
         self._published.append((channel, message))

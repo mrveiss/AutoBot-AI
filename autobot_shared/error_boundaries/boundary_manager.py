@@ -21,6 +21,7 @@ from autobot_shared.client_disconnect import propagate_client_disconnect
 from autobot_shared.log_dir import FirstWriteFileHandler, resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_scan import scan_keys_sync
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_constants import TTL_24_HOURS, CategoryDefaults, RetryConfig
 
@@ -314,7 +315,7 @@ class ErrorBoundaryManager:
         Issue #620.
         """
         pattern = "autobot:errors:*"
-        error_keys = self.redis_client.keys(pattern)
+        error_keys = scan_keys_sync(self.redis_client, pattern)
 
         recent_errors = []
         if error_keys:

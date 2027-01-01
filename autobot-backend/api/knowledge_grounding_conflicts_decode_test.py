@@ -6,7 +6,7 @@
 
 The shared async Redis client is built with ``decode_responses=True``
 (``connection_manager.py:500`` -> ``redis_management/config.py:61,153``, with no
-per-database override), so ``redis.keys("conflict:*")`` yields ``str``.
+per-database override), so a walk of ``conflict:*`` yields ``str``.
 
 ``list_conflicts`` called a bare ``key.decode()`` on those keys. Unlike the
 sibling defect fixed in #13271 there is **no local try/except**, so the
@@ -53,11 +53,12 @@ class _FakeAsyncRedis:
 
     def __init__(self, conflicts):
         self._conflicts = conflicts
-        self.keys_called_with = None
+        self.scanned_with = None
 
-    async def keys(self, pattern):
-        self.keys_called_with = pattern
-        return list(self._conflicts)
+    async def scan_iter(self, match=None, count=None):
+        self.scanned_with = match
+        for key in list(self._conflicts):
+            yield key
 
     async def hgetall(self, key):
         return self._conflicts[key]
@@ -100,7 +101,7 @@ async def test_str_keys_do_not_500(monkeypatch):
 
     result = await _call()
 
-    assert fake.keys_called_with == "conflict:*", "the conflict scan never ran"
+    assert fake.scanned_with == "conflict:*", "the conflict scan never ran"
     assert result["status"] == "success"
     assert result["total"] == 1
     conflict = result["conflicts"][0]

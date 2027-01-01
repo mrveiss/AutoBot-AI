@@ -30,6 +30,7 @@ import aiofiles
 import redis.asyncio as redis
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_scan import delete_keys, scan_keys
 from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.time_utils import parse_utc_iso
 from constants.path_constants import PATH
@@ -188,7 +189,7 @@ class OperationCheckpointManager:
         if self.redis_client:
             try:
                 # Find the operation ID first
-                keys = await self.redis_client.keys(f"checkpoint:*:{checkpoint_id}")
+                keys = await scan_keys(self.redis_client, f"checkpoint:*:{checkpoint_id}")
                 if keys:
                     redis_key = keys[0]
                     data = await self.redis_client.hget(redis_key, "data")
@@ -261,7 +262,7 @@ class OperationCheckpointManager:
 
         # Issue #397: Fix N+1 query pattern - use pipeline for batch retrieval
         try:
-            keys = await self.redis_client.keys(f"checkpoint:{operation_id}:*")
+            keys = await scan_keys(self.redis_client, f"checkpoint:{operation_id}:*")
             if not keys:
                 return checkpoints
             pipe = self.redis_client.pipeline()
@@ -374,10 +375,10 @@ class OperationCheckpointManager:
         # Delete from Redis
         if self.redis_client:
             try:
-                keys = await self.redis_client.keys(f"checkpoint:*:{checkpoint_id}")
+                keys = await scan_keys(self.redis_client, f"checkpoint:*:{checkpoint_id}")
                 # Issue #397: Fix N+1 pattern - batch delete using unpack
                 if keys:
-                    await self.redis_client.delete(*keys)
+                    await delete_keys(self.redis_client, keys)
                     deleted = True
             except Exception as e:
                 logger.warning("Failed to delete checkpoint from Redis: %s", e)

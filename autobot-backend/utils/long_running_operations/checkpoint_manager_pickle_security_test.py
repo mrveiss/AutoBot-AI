@@ -13,9 +13,9 @@ same format the file store already used.
 
 These tests never call the real Redis client -- ``_FakeAsyncRedis`` is a
 minimal in-memory async stand-in supporting exactly the surface
-``checkpoint_manager.py`` uses (``hset``/``hget``/``keys``/``expire``/
+``checkpoint_manager.py`` uses (``hset``/``hget``/``scan_iter``/``expire``/
 ``delete``/``pipeline``). No shared ``tests/helpers/_fake_redis.py`` class
-supports glob ``keys()``, which this module relies on.
+supports a glob ``scan_iter()``, which this module relies on.
 """
 
 from __future__ import annotations
@@ -53,8 +53,9 @@ class _FakeAsyncRedis:
             return ResponseError("WRONGTYPE Operation against a key holding the wrong kind of value")
         return bucket.get(field)
 
-    async def keys(self, pattern: str) -> List[str]:
-        return [key for key in self._hashes if fnmatch.fnmatchcase(key, pattern)]
+    async def scan_iter(self, match: str, count: Optional[int] = None):
+        for key in [key for key in self._hashes if fnmatch.fnmatchcase(key, match)]:
+            yield key
 
     async def expire(self, name: str, ttl: int) -> bool:
         self.expire_calls.append((name, ttl))

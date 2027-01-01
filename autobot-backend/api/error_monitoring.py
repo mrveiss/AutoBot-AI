@@ -33,6 +33,7 @@ from autobot_shared.error_boundaries import (
     with_error_handling,
 )
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_scan import REDIS_SCAN_COUNT, scan_keys_sync
 from config.manager import get_config_manager
 from type_defs.common import Metadata
 from utils.error_metrics import get_metrics_collector
@@ -59,7 +60,7 @@ router = APIRouter(tags=["Error Monitoring"], dependencies=[Depends(check_admin_
 async def get_system_error_statistics():
     """Get system-wide error statistics"""
     try:
-        stats = get_error_statistics()
+        stats = await asyncio.to_thread(get_error_statistics)
         return {"status": "success", "data": stats}
     except Exception as e:
         logger.error("Failed to get error statistics: %s", e)
@@ -86,7 +87,7 @@ async def get_recent_errors(limit: int = 20):
         # Issue #480 - fix N+1 query pattern using pipeline batching
         def _fetch_recent_errors():
             pattern = "autobot:errors:*"
-            error_keys = manager.redis_client.keys(pattern)
+            error_keys = scan_keys_sync(manager.redis_client, pattern)
 
             if not error_keys:
                 return []
@@ -139,7 +140,7 @@ async def get_recent_errors(limit: int = 20):
 async def get_error_categories():
     """Get error breakdown by category"""
     try:
-        stats = get_error_statistics()
+        stats = await asyncio.to_thread(get_error_statistics)
         categories = stats.get("categories", {})
 
         # Calculate percentages
@@ -174,7 +175,7 @@ async def get_error_categories():
 async def get_error_by_component():
     """Get error breakdown by component"""
     try:
-        stats = get_error_statistics()
+        stats = await asyncio.to_thread(get_error_statistics)
         components = stats.get("components", {})
 
         # Sort by error count
@@ -216,7 +217,7 @@ async def probe_error_monitoring(
 ) -> ComponentHealth:
     """Issue #3333: probe registration for error-monitoring service."""
     try:
-        stats = get_error_statistics()
+        stats = await asyncio.to_thread(get_error_statistics)
         total_errors = stats.get("total_errors", 0)
         severities = stats.get("severities", {}) or {}
         critical = severities.get("critical", 0)
@@ -267,10 +268,10 @@ async def clear_error_history():
         # Issue #361 - avoid blocking - clear Redis errors in thread pool
         def _clear_redis_errors():
             pattern = "autobot:errors:*"
-            error_keys = manager.redis_client.keys(pattern)
-            if error_keys:
-                manager.redis_client.delete(*error_keys)
-            return len(error_keys) if error_keys else 0
+            error_keys = scan_keys_sync(manager.redis_client, pattern)
+            for start in range(0, len(error_keys), REDIS_SCAN_COUNT):
+                manager.redis_client.delete(*error_keys[start : start + REDIS_SCAN_COUNT])
+            return len(error_keys)
 
         cleared_count = await asyncio.to_thread(_clear_redis_errors)
 

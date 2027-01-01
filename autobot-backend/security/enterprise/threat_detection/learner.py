@@ -32,6 +32,7 @@ from typing import Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_scan import scan_keys_sync
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, parse_utc_iso, utc_timestamp
 
@@ -227,22 +228,32 @@ class ThreatDetectionLearner:
         cutoff = now_utc() - timedelta(days=_INACTIVE_DAYS)
 
         try:
-            pattern_keys = self._redis.keys(_OUTCOME_KEY_PREFIX + "*")
+            keys = [decode_redis_value(k) for k in scan_keys_sync(self._redis, _OUTCOME_KEY_PREFIX + "*")]
+            rows = self._read_patterns(keys)
         except Exception as exc:
-            logger.error("consolidate: failed to list pattern keys: %s", exc)
+            logger.error("consolidate: failed to read pattern keys: %s", exc)
             return {"pruned": pruned, "flagged": flagged}
 
-        for raw_key in pattern_keys:
-            key = decode_redis_value(raw_key)
+        for key, data in zip(keys, rows):
+            if isinstance(data, Exception):
+                logger.error("consolidate: failed to read key %s: %s", key, data)
+                continue
             pattern_id = key[len(_OUTCOME_KEY_PREFIX) :]
-            pruned_this, flagged_this = self._consolidate_pattern(key, pattern_id, cutoff)
+            pruned_this, flagged_this = self._consolidate_pattern(key, pattern_id, data, cutoff)
             pruned += pruned_this
             flagged += flagged_this
 
         logger.info("Consolidation complete: pruned=%d flagged=%d", pruned, flagged)
         return {"pruned": pruned, "flagged": flagged}
 
-    def _consolidate_pattern(self, redis_key: str, pattern_id: str, cutoff: datetime) -> tuple:
+    def _read_patterns(self, keys: list) -> list:
+        """(tp, fp, last_seen) of every key in one round trip; a key's own error is its result."""
+        pipe = self._redis.pipeline(transaction=False)
+        for key in keys:
+            pipe.hmget(key, "tp", "fp", "last_seen")
+        return pipe.execute(raise_on_error=False)
+
+    def _consolidate_pattern(self, redis_key: str, pattern_id: str, data: list, cutoff: datetime) -> tuple:
         """
         Evaluate a single pattern key for pruning or flagging.
 
@@ -250,12 +261,6 @@ class ThreatDetectionLearner:
 
         Issue #2110 — extracted helper to keep consolidate() within line limits.
         """
-        try:
-            data = self._redis.hmget(redis_key, "tp", "fp", "last_seen")
-        except Exception as exc:
-            logger.error("consolidate: failed to read key %s: %s", redis_key, exc)
-            return 0, 0
-
         last_seen_raw = data[2]
         if last_seen_raw:
             try:

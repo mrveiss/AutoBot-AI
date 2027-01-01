@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Dict, Optional, Set
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_scan import scan_keys_sync
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.trust_enums import TrustLevel
@@ -329,7 +330,7 @@ class TrustScoreManager:
         """Return TrustRecords for all known peers (scanned from Redis)."""
         try:
             r = self._redis()
-            keys = r.keys(_KEY_TRUST.format("*"))
+            keys = scan_keys_sync(r, _KEY_TRUST.format("*"))
             records = []
             for raw in r.mget(keys) if keys else []:
                 if raw:
@@ -364,7 +365,7 @@ class TrustScoreManager:
         try:
             r = self._redis()
             rows = []
-            keys = r.keys(_KEY_LEGACY_TRUST_PATTERN)
+            keys = scan_keys_sync(r, _KEY_LEGACY_TRUST_PATTERN)
             for raw in r.mget(keys) if keys else []:
                 if raw:
                     d = json.loads(raw)

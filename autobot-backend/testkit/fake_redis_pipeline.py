@@ -63,6 +63,7 @@ COMMANDS = frozenset(
         "hmget",
         "hset",
         "hstrlen",
+        "incr",
         "incrby",
         "lpush",
         "lrange",

@@ -482,7 +482,7 @@ async def test_api_verify_claim_endpoint(mock_app):
 
 @pytest.mark.asyncio
 async def test_api_list_conflicts_endpoint(mock_app):
-    fake_redis = AsyncMock(keys=AsyncMock(return_value=["conflict:c1"]))
+    fake_redis = AsyncMock(scan_iter=MagicMock(**{"return_value.__aiter__.return_value": ["conflict:c1"]}))
     fake_redis.pipeline = lambda transaction=True: FakeAsyncPipeline(fake_redis)
     conflict = {"status": "pending", "severity": Severity.HIGH.value, "description": "conflict", "timestamp": "100.0"}
     fake_redis.hgetall = AsyncMock(return_value=conflict)

@@ -26,6 +26,7 @@ from typing import Any, AsyncGenerator, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_scan import scan_keys
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.status_enums import TaskStatus
@@ -389,8 +390,7 @@ class AgentAnalytics(AsyncRedisClientMixin):
             if redis is None:
                 logger.error("Redis unavailable: all-agents metrics degraded to empty list (not genuinely no data)")
                 return []
-            pattern = f"{self.AGENT_METRICS_KEY}:*"
-            keys = await redis.keys(pattern)
+            keys = await scan_keys(redis, f"{self.AGENT_METRICS_KEY}:*")
             if not keys:
                 return []
             # Batch fetch all metrics using pipeline (fix N+1 query)

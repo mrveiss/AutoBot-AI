@@ -6,7 +6,8 @@
 
 ``KEYS pattern`` blocks the server for the whole keyspace; ``scan_iter`` without COUNT
 makes ~keys/10 round trips. Callers that need "every key matching a pattern" use
-``scan_keys`` / ``count_keys`` here: same keys as ``KEYS``, bounded work per call
+``scan_keys`` / ``count_keys`` here (``scan_keys_sync`` for a synchronous client): same keys as
+``KEYS``, bounded work per call
 (COUNT from ``AUTOBOT_REDIS_SCAN_COUNT``, default 1000).
 """
 
@@ -29,6 +30,19 @@ async def scan_keys(client: Any, pattern: str) -> List[Any]:
     async for key in client.scan_iter(match=pattern, count=REDIS_SCAN_COUNT):
         seen.setdefault(key, None)
     return list(seen)
+
+
+def scan_keys_sync(client: Any, pattern: str) -> List[Any]:
+    """``scan_keys`` for a synchronous client; a caller on an event loop runs it in a thread."""
+    return list(dict.fromkeys(client.scan_iter(match=pattern, count=REDIS_SCAN_COUNT)))
+
+
+async def delete_keys(client: Any, keys: List[Any]) -> int:
+    """DEL ``keys`` in batches of the SCAN count; return how many were removed."""
+    removed = 0
+    for start in range(0, len(keys), REDIS_SCAN_COUNT):
+        removed += await client.delete(*keys[start : start + REDIS_SCAN_COUNT])
+    return removed
 
 
 async def count_keys(client: Any, pattern: str) -> int:

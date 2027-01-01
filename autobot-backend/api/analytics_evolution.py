@@ -45,6 +45,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_scan import scan_keys_sync
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_365_DAYS
 from autobot_shared.time_utils import parse_utc_iso
@@ -119,6 +120,19 @@ def _get_pattern_snapshots(redis_client, pattern_keys: list) -> list:
             snapshot_json = decode_redis_value(snapshot_json)
             snapshots.append(json.loads(snapshot_json))
     return snapshots
+
+
+def _fetch_patterns(redis_client, patterns_prefix: str, pattern_type: str | None) -> dict:
+    """Pattern snapshots by type; without a type, one walk of the keyspace serves every type (#18999)."""
+    if pattern_type:
+        keys = scan_keys_sync(redis_client, f"{patterns_prefix}{pattern_type}:*")
+        return {pattern_type: _get_pattern_snapshots(redis_client, keys)}
+    all_keys = [decode_redis_value(k) for k in scan_keys_sync(redis_client, f"{patterns_prefix}*")]
+    result = {}
+    for ptype in _extract_pattern_types_from_prefix(all_keys, patterns_prefix):
+        dated = [k for k in all_keys if k.startswith(f"{patterns_prefix}{ptype}:2")]
+        result[ptype] = _get_pattern_snapshots(redis_client, dated)
+    return result
 
 
 def _extract_pattern_types_from_prefix(all_keys: list, patterns_prefix: str) -> set:
@@ -413,21 +427,7 @@ async def get_pattern_evolution(
         )
 
     try:
-        # Issue #361 - run Redis ops in thread pool to avoid blocking
-        def _fetch_patterns():
-            result = {}
-            if pattern_type:
-                pattern_keys = redis_client.keys(f"{patterns_prefix}{pattern_type}:*") or []
-                result[pattern_type] = _get_pattern_snapshots(redis_client, pattern_keys)
-            else:
-                all_keys = redis_client.keys(f"{patterns_prefix}*")
-                pattern_types_list = _extract_pattern_types_from_prefix(all_keys, patterns_prefix)
-                for ptype in pattern_types_list:
-                    ptype_keys = redis_client.keys(f"{patterns_prefix}{ptype}:2*")
-                    result[ptype] = _get_pattern_snapshots(redis_client, ptype_keys)
-            return result
-
-        patterns_data = await asyncio.to_thread(_fetch_patterns)
+        patterns_data = await asyncio.to_thread(_fetch_patterns, redis_client, patterns_prefix, pattern_type)
 
         return JSONResponse(
             {

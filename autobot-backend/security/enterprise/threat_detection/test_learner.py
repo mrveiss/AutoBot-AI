@@ -30,6 +30,7 @@ from security.enterprise.threat_detection.learner import (  # noqa: E402
     _OUTCOME_KEY_PREFIX,
     ThreatDetectionLearner,
 )
+from testkit.fake_redis_pipeline import FakePipeline  # noqa: E402
 
 # Resolved through sys.modules rather than by dotted-string lookup (#13086).
 # Under pytest's `--import-mode=importlib` (set in pytest.ini) the package
@@ -52,8 +53,10 @@ _learner_module = importlib.import_module("security.enterprise.threat_detection.
 def mock_redis():
     """Return a MagicMock that stands in for the synchronous Redis client."""
     redis = MagicMock()
-    # Default: keys() returns empty list so consolidate() is a no-op
-    redis.keys.return_value = []
+    # Default: an empty walk, so consolidate() is a no-op
+    redis.scan_iter.return_value = []
+    redis.keys.side_effect = AssertionError("KEYS blocks the server")
+    redis.pipeline.side_effect = lambda transaction=True: FakePipeline(redis, transaction=transaction)
     return redis
 
 
@@ -251,7 +254,7 @@ class TestConsolidate:
 
     def test_prunes_inactive_pattern(self, learner, mock_redis):
         key = self._make_key("old_pattern")
-        mock_redis.keys.return_value = [key]
+        mock_redis.scan_iter.return_value = [key]
 
         old_ts = (now_utc() - timedelta(days=_INACTIVE_DAYS + 1)).isoformat()
         mock_redis.hmget.return_value = [b"5", b"0", old_ts.encode()]
@@ -264,7 +267,7 @@ class TestConsolidate:
 
     def test_does_not_prune_active_pattern(self, learner, mock_redis):
         key = self._make_key("recent_pattern")
-        mock_redis.keys.return_value = [key]
+        mock_redis.scan_iter.return_value = [key]
 
         recent_ts = utc_timestamp()
         mock_redis.hmget.return_value = [b"10", b"0", recent_ts.encode()]
@@ -276,7 +279,7 @@ class TestConsolidate:
 
     def test_flags_high_fp_pattern(self, learner, mock_redis):
         key = self._make_key("noisy_pattern")
-        mock_redis.keys.return_value = [key]
+        mock_redis.scan_iter.return_value = [key]
 
         recent_ts = utc_timestamp()
         # 2 tp, 8 fp → precision 0.2, below _HIGH_FP_THRESHOLD
@@ -289,7 +292,7 @@ class TestConsolidate:
 
     def test_no_flag_when_insufficient_observations(self, learner, mock_redis):
         key = self._make_key("sparse_pattern")
-        mock_redis.keys.return_value = [key]
+        mock_redis.scan_iter.return_value = [key]
 
         recent_ts = utc_timestamp()
         # Only 4 observations total — below _MIN_OBSERVATIONS
@@ -301,7 +304,7 @@ class TestConsolidate:
 
     def test_returns_counts_for_multiple_patterns(self, learner, mock_redis):
         keys = [self._make_key("p1"), self._make_key("p2"), self._make_key("p3")]
-        mock_redis.keys.return_value = keys
+        mock_redis.scan_iter.return_value = keys
 
         old_ts = (now_utc() - timedelta(days=_INACTIVE_DAYS + 5)).isoformat()
         recent_ts = utc_timestamp()

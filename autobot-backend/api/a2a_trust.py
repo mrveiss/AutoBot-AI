@@ -14,6 +14,7 @@ the two the re-key needs:
 Mounted under the same ``/a2a`` prefix, admin-gated at the router like ``api/a2a.py``.
 """
 
+import asyncio
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends
@@ -48,7 +49,7 @@ async def grant_trust(body: A2ATrustGrantRequest, current_user: dict = Depends(g
 @with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="list_legacy_trust", error_code_prefix="A2A")
 async def list_legacy_trust() -> List[Dict[str, Any]]:
     """The header-only records kept from before the re-key: never read for access, only to guide re-grants."""
-    return get_trust_manager().list_legacy_peers()
+    return await asyncio.to_thread(get_trust_manager().list_legacy_peers)
 
 
 @router.get(
@@ -69,7 +70,7 @@ async def list_trust_records() -> List[Dict[str, Any]]:
     Records are sourced from Redis and include the current score, level,
     and counters accumulated from live task outcomes.
     """
-    records = get_trust_manager().list_peers()
+    records = await asyncio.to_thread(get_trust_manager().list_peers)
     return [r.to_dict() for r in records]
 
 

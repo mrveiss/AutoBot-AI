@@ -18,6 +18,7 @@ import os
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_scan import scan_keys_sync
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 
@@ -83,14 +84,11 @@ def get_cross_worker_load_results() -> Dict[str, Any]:
         if redis is None:
             raise RuntimeError("Redis client unavailable")
 
-        # Scan for all worker keys (KEYS is fine here — small keyspace, admin op)
-        keys = redis.keys(f"{_REDIS_KEY_PREFIX}*")
+        keys = [decode_redis_value(key) for key in scan_keys_sync(redis, f"{_REDIS_KEY_PREFIX}*")]
         workers: Dict[str, List[Dict[str, Any]]] = {}
-        for key in keys:
-            pid = decode_redis_value(key).removeprefix(_REDIS_KEY_PREFIX)
-            raw = redis.get(f"{_REDIS_KEY_PREFIX}{pid}")
+        for key, raw in zip(keys, redis.mget(keys) if keys else []):
             if raw:
-                workers[pid] = json.loads(raw)
+                workers[key.removeprefix(_REDIS_KEY_PREFIX)] = json.loads(raw)
 
         if not workers:
             # No Redis data yet — fall back to local (boot race window)

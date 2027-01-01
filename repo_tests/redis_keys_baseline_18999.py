@@ -16,23 +16,18 @@ Entry: ``repo-relative path -> site count``.
 from __future__ import annotations
 
 BASELINE: dict[str, int] = {
-    "autobot-backend/a2a/trust_score.py": 2,
+    # Left: changed on another unmerged branch; convert it after that branch lands (#18999).
     "autobot-backend/agents/classification_agent.py": 1,
+    # Left: an open PR changes this file; convert it after that PR lands (#18999).
     "autobot-backend/agents/npu_code_search_agent.py": 1,
-    "autobot-backend/api/analytics_evolution.py": 3,
+    # Left: an open PR changes this file; convert it after that PR lands (#18999).
     "autobot-backend/api/codebase_analytics/progress_tracker.py": 1,
-    "autobot-backend/api/error_monitoring.py": 2,
-    "autobot-backend/api/knowledge_grounding.py": 1,
+    # Left: an open PR changes this file; convert it after that PR lands (#18999).
     "autobot-backend/api/system.py": 1,
-    "autobot-backend/initialization/router_registry/feature_routers.py": 1,
+    # Left: an open PR changes this file; convert it after that PR lands (#18999).
     "autobot-backend/llc/services/portability.py": 1,
-    "autobot-backend/security/enterprise/threat_detection/learner.py": 1,
-    "autobot-backend/services/agent_analytics.py": 1,
-    "autobot-backend/services/npu_pipeline/invalidation.py": 1,
-    "autobot-backend/services/npu_pipeline/plan_cache.py": 1,
+    # Left: an open PR changes this file; convert it after that PR lands (#18999).
     "autobot-backend/services/npu_worker_manager.py": 1,
+    # Left: an open PR changes this file; convert it after that PR lands (#18999).
     "autobot-backend/utils/advanced_cache_manager.py": 3,
-    "autobot-backend/utils/long_running_operations/checkpoint_manager.py": 3,
-    "autobot_shared/coordination/shared_runtime_bag.py": 1,
-    "autobot_shared/error_boundaries/boundary_manager.py": 1,
 }

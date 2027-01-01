@@ -41,6 +41,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.api_routing.deprecated_redirects import add_deprecated_redirects
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_scan import scan_keys
 from autobot_shared.redis_utils import decode_redis_value
 from constants.threshold_constants import QueryDefaults
 from knowledge.search_filters import scoped_reader
@@ -307,7 +308,7 @@ async def list_conflicts(
     redis = await get_async_redis_client()
 
     # Get all conflict keys (simplified - production would use sorted sets)
-    conflict_keys = await redis.keys("conflict:*")
+    conflict_keys = await scan_keys(redis, "conflict:*")
 
     pipe = redis.pipeline(transaction=False)
     for key in conflict_keys:
@@ -317,7 +318,7 @@ async def list_conflicts(
     conflicts = []
     for key, conflict_data in zip(conflict_keys, records):
         if conflict_data:
-            # The shared client is built with decode_responses=True, so keys() yields
+            # The shared client is built with decode_responses=True, so the scan yields
             # str; a bare .decode() here raised AttributeError and @with_error_handling
             # turned it into a 500 for any non-empty conflict set (issue #13272).
             conflict_key = decode_redis_value(key)

@@ -429,15 +429,15 @@ class TestListPeers:
 
     def test_returns_peers_after_interactions(self, tmp_path):
         # Use a real Redis-scanning manager but override _redis to return a
-        # simple in-memory store that supports keys() and get().
+        # simple in-memory store that supports scan_iter() and get().
         mgr = TrustScoreManager(sqlite_path=tmp_path / "audit.db")
         _store: dict = {}
 
         class _FakeRedis:
-            def keys(self, pattern):
+            def scan_iter(self, match=None, count=None):
                 import fnmatch
 
-                return [k for k in _store if fnmatch.fnmatch(k, pattern)]
+                return [k for k in _store if fnmatch.fnmatch(k, match)]
 
             def get(self, key):
                 return _store.get(key)

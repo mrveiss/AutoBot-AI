@@ -26,6 +26,12 @@ from services.agent_analytics import AgentAnalytics, TaskStatus, track_agent_usa
 # ---------------------------------------------------------------------------
 
 
+async def _no_keys_scan(match=None, count=None):
+    """An empty keyspace walk."""
+    for key in ():
+        yield key
+
+
 def _make_redis_stub() -> AsyncMock:
     """Minimal async Redis stub with the methods used by AgentAnalytics."""
     stub = AsyncMock()
@@ -43,7 +49,7 @@ def _make_redis_stub() -> AsyncMock:
     stub.hincrbyfloat = AsyncMock(return_value=1.0)
     stub.hset = AsyncMock(return_value=True)
     stub.hgetall = AsyncMock(return_value={})
-    stub.keys = AsyncMock(return_value=[])
+    stub.scan_iter = _no_keys_scan
     # pipeline
     pipe_stub = AsyncMock()
     pipe_stub.hgetall = MagicMock(return_value=pipe_stub)
@@ -169,7 +175,7 @@ async def test_get_agent_metrics_populated():
 @pytest.mark.asyncio
 async def test_get_all_agents_metrics_empty():
     analytics, redis_stub = _make_analytics_with_stub()
-    redis_stub.keys = AsyncMock(return_value=[])
+    redis_stub.scan_iter = _no_keys_scan
 
     result = await analytics.get_all_agents_metrics()
     assert result == []

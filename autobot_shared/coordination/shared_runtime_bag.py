@@ -31,6 +31,7 @@ from redis.exceptions import WatchError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_scan import scan_keys
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import now_utc
@@ -210,7 +211,7 @@ class SharedRuntimeBag(Generic[T]):
             raise RuntimeError(f"SharedRuntimeBag: Redis client unavailable (namespace='{self._namespace}')")
         prefix = f"runtime_bag:{self._namespace}:"
         full_pattern = f"{prefix}{pattern}"
-        raw_keys = await redis.keys(full_pattern)
+        raw_keys = await scan_keys(redis, full_pattern)
         return [decode_redis_value(k).removeprefix(prefix) for k in raw_keys]
 
     async def subscribe_changes(self) -> AsyncIterator[ChangeEvent]:

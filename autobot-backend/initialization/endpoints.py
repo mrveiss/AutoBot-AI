@@ -218,7 +218,7 @@ def _register_feature_router_health(app: FastAPI) -> None:
         worker states (one worker missing a router) are visible with
         worker-PID provenance in the ``workers`` field.
         """
-        return _feature_routers_payload()
+        return await asyncio.to_thread(_feature_routers_payload)
 
 
 def _register_dead_letter_health(app: FastAPI) -> None:

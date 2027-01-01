@@ -12,7 +12,7 @@ from a2a.trust_score import TrustScoreManager
 
 def test_listing_legacy_peers_uses_one_mget(tmp_path):
     redis = MagicMock()
-    redis.keys.return_value = ["k1", "k2"]
+    redis.scan_iter.return_value = ["k1", "k2"]
     redis.mget.return_value = [json.dumps({"peer_id": "b"}), json.dumps({"peer_id": "a"})]
     manager = TrustScoreManager(sqlite_path=tmp_path / "audit.db")
     manager._redis = lambda: redis

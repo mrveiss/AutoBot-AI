@@ -17,6 +17,7 @@ from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_scan import delete_keys, scan_keys
 from autobot_shared.redis_utils import decode_redis_value
 from services.npu_pipeline.shard_planner import LayerRange, ShardAssignment
 
@@ -83,10 +84,10 @@ class RedisShardPlanCache:
         try:
             client = await get_async_redis_client(database=_REDIS_DATABASE)
             pattern = self._key(f"{prefix}*")
-            keys = await client.keys(pattern)
+            keys = await scan_keys(client, pattern)
             if not keys:
                 return 0
-            count = await client.delete(*keys)
+            count = await delete_keys(client, keys)
             logger.info("ShardPlanCache evicted %d plan(s) for prefix='%s'", count, prefix)
             return count
         except Exception as exc:

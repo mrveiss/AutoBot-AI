@@ -129,12 +129,15 @@ class TargetedPasswordChangeRateLimiter:
             actor_id: Caller's own id, if known (#15743)
         """
         redis_client = await get_async_redis_client(database="main")
-        for key in self._keys(user_id, actor_id):
-            if success:
-                await redis_client.delete(key)
-            else:
-                await redis_client.incr(key)
-                await redis_client.expire(key, self.WINDOW_SECONDS)
+        keys = self._keys(user_id, actor_id)
+        if success:
+            await redis_client.delete(*keys)
+        else:
+            async with redis_client.pipeline() as pipe:  # one round trip; no count is left without its expiry
+                for key in keys:
+                    pipe.incr(key)
+                    pipe.expire(key, self.WINDOW_SECONDS)
+                await pipe.execute()
 
         if success:
             logger.info("Cleared rate limit for user %s", user_id)

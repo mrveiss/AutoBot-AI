@@ -22,6 +22,7 @@ from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_scan import delete_keys, scan_keys
 from autobot_shared.redis_utils import decode_redis_value
 from events.bus import get_event_bus
 from services.npu_pipeline.plan_cache import _KEY_PREFIX, RedisShardPlanCache
@@ -94,7 +95,7 @@ class PlanInvalidationHandler:
         try:
             client = await get_async_redis_client(database=_REDIS_DATABASE)
             pattern = f"{_KEY_PREFIX}*"
-            keys = await client.keys(pattern)
+            keys = await scan_keys(client, pattern)
             if not keys:
                 return 0
 
@@ -102,7 +103,7 @@ class PlanInvalidationHandler:
             if not to_delete:
                 return 0
 
-            count = await client.delete(*to_delete)
+            count = await delete_keys(client, to_delete)
             logger.info(
                 "PlanInvalidationHandler: deleted %d plan(s) referencing worker '%s'",
                 count,
