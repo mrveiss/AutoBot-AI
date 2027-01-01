@@ -266,3 +266,50 @@ def test_without_jq_an_existing_client_config_is_not_touched(tmp_path) -> None:
     printed = _configure(tmp_path, config, no_jq)
     assert config.read_text(encoding="utf-8") == '{"mcpServers": {"other": {}}}'
     assert '"autobot-tracker"' in printed
+
+
+@pytest.mark.parametrize("section", ["### Manual Testing", "**Service won't start**"])
+def test_each_redis_diagnostic_of_the_readme_runs_the_checked_in_script(section: str) -> None:
+    """Each section on its own: a count over the whole file passes with one of them broken."""
+    readme = (_TRACKER / "README.md").read_text(encoding="utf-8")
+    assert "$AUTOBOT_REDIS_" not in readme, "a command reads a setting the reader's shell does not hold"
+    block = readme.split(section, 1)[1].split("```bash\n", 1)[1].split("```", 1)[0]
+    lines = block.splitlines()
+    told = next(at for at, line in enumerate(lines) if line.startswith("#") and "Redis connection" in line)
+    assert lines[told + 1] == "bash check-redis.sh"
+    assert (_TRACKER / "check-redis.sh").is_file()
+
+
+def _check_redis(tmp_path, settings_file: str) -> str:
+    """Run a copy of the diagnostic beside *settings_file*, with a ``node`` that prints what it was given."""
+    bash = shutil.which("bash")
+    assert bash, "bash is required to check check-redis.sh"
+    shutil.copy(_TRACKER / "check-redis.sh", tmp_path)
+    setting = 'AUTOBOT_REDIS_HOST="from-the-installation"\n'
+    exported = "export AUTOBOT_REDIS_HOST\n" if settings_file == "redis-env.sh" else ""
+    (tmp_path / settings_file).write_text(setting + exported, encoding="utf-8")
+    node = tmp_path / "node"
+    shown = '"$AUTOBOT_REDIS_HOST" "${REDIS_PASSWORD:-none}" "${AUTOBOT_REDIS_TLS_ENABLED:-unset}"'
+    node.write_text(f'#!/bin/sh\nprintf "%s\\n" {shown}\n', encoding="utf-8")
+    node.chmod(0o755)
+    inherited = {"REDIS_PASSWORD": "unrelated", "AUTOBOT_REDIS_TLS_ENABLED": "true"}  # pragma: allowlist secret
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", **inherited}
+    return subprocess.run(  # nosec B603  # fixed argv
+        [bash, str(tmp_path / "check-redis.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+
+
+def test_a_scripted_installation_is_checked_with_its_own_settings_only(tmp_path) -> None:
+    printed = _check_redis(tmp_path, "redis.env").splitlines()
+    assert printed[:3] == ["from-the-installation", "none", "unset"]
+
+
+def test_a_manual_installation_is_checked_with_the_derived_settings(tmp_path) -> None:
+    printed = _check_redis(tmp_path, "redis-env.sh").splitlines()
+    assert printed[:3] == ["from-the-installation", "unrelated", "true"]
