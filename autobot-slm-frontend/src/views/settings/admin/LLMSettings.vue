@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, Icon, EmptyState } from '@autobot/ui'
 /**
  * LLMSettings - LLM Provider Configuration (#2371)
  *
@@ -248,13 +248,11 @@ onMounted(fetchConfig)
         </button>
         <button
           :disabled="loading"
-          class="px-3 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active disabled:opacity-50 transition-colors text-sm"
+          class="px-3 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active disabled:opacity-50 transition-colors text-sm flex items-center"
+          :title="$t('llmFallbacks.refresh')"
           @click="fetchConfig"
         >
-          <svg :class="['w-4 h-4', { 'animate-spin': loading }]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <Icon name="refresh" size="sm" :spin="loading" />
         </button>
       </div>
     </div>
@@ -338,14 +336,15 @@ onMounted(fetchConfig)
         </div>
       </div>
 
-      <div v-if="config.providers.length === 0" class="text-center py-12 bg-autobot-bg-secondary rounded-lg border border-autobot-border">
-        <svg class="mx-auto h-12 w-12 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-        </svg>
-        <h3 class="mt-2 text-sm font-medium text-autobot-text-primary">{{ $t('settings.admin.lLMSettings.noProvidersConfigured') }}</h3>
-        <p class="mt-1 text-sm text-autobot-text-tertiary">{{ $t('settings.admin.lLMSettings.addAnLLMProvider') }}</p>
-      </div>
+      <EmptyState v-if="config.providers.length === 0" class="bg-autobot-bg-secondary rounded-lg border border-autobot-border">
+        <template #icon><Icon name="desktop" size="2xl" /></template>
+        <template #title>
+          {{ $t('settings.admin.lLMSettings.noProvidersConfigured') }}
+        </template>
+        <template #description>
+          {{ $t('settings.admin.lLMSettings.addAnLLMProvider') }}
+        </template>
+      </EmptyState>
 
       <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div v-for="(provider, idx) in config.providers" :key="provider.name"
@@ -477,10 +476,8 @@ onMounted(fetchConfig)
           <span v-for="(model, idx) in config.gpu_models" :key="model"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-autobot-illus-2-tint border border-autobot-border-strong text-sm font-mono text-autobot-text-primary">
             {{ model }}
-            <button class="text-autobot-text-primary" @click="removeModel('gpu', idx)">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+            <button class="text-autobot-text-primary flex" @click="removeModel('gpu', idx)" :title="$t('settings.admin.lLMSettings.remove')">
+              <Icon name="times" size="sm" />
             </button>
           </span>
         </div>
@@ -504,10 +501,8 @@ onMounted(fetchConfig)
           <span v-for="(model, idx) in config.cpu_models" :key="model"
             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-autobot-illus-1-tint text-autobot-text-primary text-sm font-mono">
             {{ model }}
-            <button class="text-autobot-text-link hover:bg-autobot-pill-info-bg hover:text-autobot-pill-info-fg" @click="removeModel('cpu', idx)">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+            <button class="text-autobot-text-link hover:bg-autobot-pill-info-bg hover:text-autobot-pill-info-fg flex" @click="removeModel('cpu', idx)" :title="$t('settings.admin.lLMSettings.remove')">
+              <Icon name="times" size="sm" />
             </button>
           </span>
         </div>

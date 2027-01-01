@@ -17,7 +17,7 @@ import {
   type APIKeyCreate,
   type APIKeyCreateResponse,
 } from '@/composables/useApiKeyApi'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, EmptyState, Icon } from '@autobot/ui'
 
 const { t } = useI18n()
 const mfaApi = useMfaApi()
@@ -291,22 +291,12 @@ onMounted(async () => {
         </button>
       </div>
 
-      <div v-if="apiKeys.length === 0" class="text-center py-8 text-autobot-text-tertiary">
-        <svg
-          class="w-12 h-12 mx-auto mb-3 text-autobot-text-tertiary"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-        >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"
-          />
-        </svg>
-        <p>{{ $t('settings.securitySettings.noAPIKeysCreated') }}</p>
-      </div>
+      <EmptyState v-if="apiKeys.length === 0">
+        <template #icon><Icon name="key" size="2xl" /></template>
+        <template #description>
+          {{ $t('settings.securitySettings.noAPIKeysCreated') }}
+        </template>
+      </EmptyState>
 
       <div v-else class="overflow-x-auto">
         <table class="min-w-full divide-y divide-autobot-border">

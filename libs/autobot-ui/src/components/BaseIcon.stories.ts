@@ -39,13 +39,13 @@ const meta = {
         'leaf', 'rocket',
         'users-cog', 'shield-alt', 'language', 'brain',
         'caret-down', 'alert-success', 'alert-info', 'alert-warning', 'alert-error',
-        'checkbox-check', 'checkbox-dash', 'language-globe',
+        'checkbox-check', 'checkbox-dash', 'language-globe', 'sign-out',
       ],
       description: 'Icon name from the ICONS registry',
     },
     size: {
       control: 'select',
-      options: ['xs', 'sm', 'md', 'lg', 'xl'],
+      options: ['xs', 'sm', 'md', 'lg', 'xl', '2xl', '3xl'],
       description: 'Icon size',
     },
     spin: {
@@ -108,6 +108,8 @@ export const AllSizes: Story = {
         <div class="flex flex-col items-center gap-1"><Icon name="check-circle" size="md" /><span class="text-xs">md</span></div>
         <div class="flex flex-col items-center gap-1"><Icon name="check-circle" size="lg" /><span class="text-xs">lg</span></div>
         <div class="flex flex-col items-center gap-1"><Icon name="check-circle" size="xl" /><span class="text-xs">xl</span></div>
+        <div class="flex flex-col items-center gap-1"><Icon name="check-circle" size="2xl" /><span class="text-xs">2xl</span></div>
+        <div class="flex flex-col items-center gap-1"><Icon name="check-circle" size="3xl" /><span class="text-xs">3xl</span></div>
       </div>
     `,
   }),
@@ -144,7 +146,7 @@ export const ActionIcons: Story = {
   render: () => renderGroup([
     'times', 'times-circle', 'check', 'plus', 'plus-circle', 'minus',
     'edit', 'save', 'download', 'trash', 'ban', 'filter',
-    'redo', 'undo', 'refresh', 'sync-alt',
+    'redo', 'undo', 'refresh', 'sync-alt', 'sign-out',
     'expand', 'compress', 'fit-view', 'arrows-alt',
   ]),
 };

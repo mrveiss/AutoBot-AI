@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSpinner, Icon, EmptyState } from '@autobot/ui'
 /**
  * PromptsSettings - Prompt Template Management
  *
@@ -180,13 +180,8 @@ onMounted(() => {
           :disabled="loading"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2"
         >
-          <svg v-if="loading" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
-          <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <BaseSpinner v-if="loading" size="sm" />
+          <Icon v-else name="refresh" size="sm" />
           {{ $t('settings.admin.promptsSettings.reloadPrompts') }}
         </button>
       </div>
@@ -195,9 +190,7 @@ onMounted(() => {
       <div class="flex flex-col sm:flex-row gap-4">
         <div class="flex-1">
           <div class="relative">
-            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+            <Icon name="search" class="absolute left-3 top-1/2 -translate-y-1/2 text-autobot-text-tertiary" />
             <input
               v-model="searchQuery"
               type="text"
@@ -229,21 +222,16 @@ onMounted(() => {
 
         <!-- Loading -->
         <div v-if="loading" class="flex items-center justify-center py-12">
-          <svg class="animate-spin w-8 h-8 text-autobot-primary" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
+          <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
         </div>
 
         <!-- Empty State -->
-        <div v-else-if="filteredPrompts.length === 0" class="p-8 text-center">
-          <svg class="w-12 h-12 text-autobot-text-tertiary mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-          <p class="text-autobot-text-tertiary">
+        <EmptyState v-else-if="filteredPrompts.length === 0">
+          <template #icon><Icon name="file-alt" size="2xl" /></template>
+          <template #description>
             {{ prompts.length === 0 ? $t('settings.admin.promptsSettings.noPromptsAvailable') : $t('settings.admin.promptsSettings.noPromptsMatchYourSearch') }}
-          </p>
-        </div>
+          </template>
+        </EmptyState>
 
         <!-- Prompts -->
         <div v-else class="divide-y divide-autobot-border-subtle max-h-[500px] overflow-y-auto">
@@ -271,9 +259,7 @@ onMounted(() => {
                   </span>
                 </div>
               </div>
-              <svg class="w-5 h-5 text-autobot-text-tertiary shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-              </svg>
+              <Icon name="chevron-right" class="text-autobot-text-tertiary shrink-0" />
             </div>
           </button>
         </div>
@@ -290,12 +276,12 @@ onMounted(() => {
           </div>
         </div>
 
-        <div v-if="!selectedPrompt" class="p-8 text-center">
-          <svg class="w-12 h-12 text-autobot-text-tertiary mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-          </svg>
-          <p class="text-autobot-text-tertiary">{{ $t('settings.admin.promptsSettings.selectAPromptFrom') }}</p>
-        </div>
+        <EmptyState v-if="!selectedPrompt">
+          <template #icon><Icon name="edit" size="2xl" /></template>
+          <template #description>
+            {{ $t('settings.admin.promptsSettings.selectAPromptFrom') }}
+          </template>
+        </EmptyState>
 
         <div v-else class="p-4">
           <!-- Prompt Info -->
@@ -338,9 +324,7 @@ onMounted(() => {
           <div class="flex flex-wrap gap-3">
             <BaseButton :disabled="saving || !hasUnsavedChanges" :loading="saving" @click="savePrompt">
               <template #icon-left>
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                </svg>
+                <Icon name="check" size="sm" />
               </template>
               {{ $t('settings.admin.promptsSettings.saveChanges') }}
             </BaseButton>
@@ -350,9 +334,7 @@ onMounted(() => {
               :disabled="saving || selectedPrompt.is_default"
               class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary hover:bg-autobot-primary-hover rounded-lg disabled:opacity-50 flex items-center gap-2"
             >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
-              </svg>
+              <Icon name="undo" size="sm" />
               {{ $t('settings.admin.promptsSettings.revertToDefault') }}
             </button>
 
@@ -360,9 +342,7 @@ onMounted(() => {
               @click="clearSelection"
               class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active flex items-center gap-2"
             >
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <Icon name="times" size="sm" />
               {{ $t('settings.admin.promptsSettings.cancel') }}
             </button>
           </div>

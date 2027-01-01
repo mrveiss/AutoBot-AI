@@ -30,7 +30,7 @@ import {
   type SSOProviderResponse,
 } from '@/composables/useSsoApi'
 import PasswordChangeForm from '@shared/components/PasswordChangeForm.vue'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseSpinner, Icon } from '@autobot/ui'
 import PersonPushFailuresAlert from './PersonPushFailuresAlert.vue'
 
 const { t } = useI18n()
@@ -443,9 +443,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
         {{ authStore.user?.username }} ({{ isAdmin ? $t('common.sidebar.admin') : $t('common.sidebar.user') }})
         <template #actions>
           <button @click="logout" class="px-4 py-2 bg-autobot-error-solid text-(--text-on-error) rounded-lg hover:bg-(--color-error-solid-hover) flex items-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-            </svg>
+            <Icon name="sign-out" size="sm" />
             {{ $t('settings.admin.userManagementSettings.logout') }}
           </button>
         </template>
@@ -471,9 +469,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
             <p class="text-xs text-autobot-text-tertiary mt-1">{{ $t('settings.admin.userManagementSettings.changeYourAccountPassword') }}</p>
           </div>
           <button @click="openPasswordChangeModal()" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary hover:bg-autobot-primary-hover rounded-lg flex items-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-            </svg>
+            <Icon name="key" size="sm" />
             {{ $t('settings.admin.userManagementSettings.changePassword') }}
           </button>
         </div>
@@ -534,10 +530,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
 
       <!-- Loading -->
       <div v-if="loading" class="flex items-center justify-center py-8">
-        <svg class="animate-spin w-8 h-8 text-autobot-primary" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-        </svg>
+        <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
       </div>
 
       <!-- SLM Administrators Tab -->
@@ -548,9 +541,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
             <p class="text-sm text-autobot-text-tertiary">{{ $t('settings.admin.userManagementSettings.usersWhoManageThe') }}</p>
           </div>
           <button @click="showCreateUserModal = true" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover flex items-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-            </svg>
+            <Icon name="plus" size="sm" />
             {{ $t('settings.admin.userManagementSettings.addSLMAdmin') }}
           </button>
         </div>
@@ -586,15 +577,11 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
                 <td class="py-3 px-4 text-sm text-autobot-text-secondary">{{ formatFleetDateTime(user.last_login_at) }}</td>
                 <td class="py-3 px-4 text-right">
                   <div class="flex items-center justify-end gap-1">
-                    <button @click="openPasswordChangeModal(user, 'slm')" class="text-autobot-warning hover:bg-autobot-pill-warn-bg hover:text-autobot-pill-warn-fg p-1" :title="$t('settings.admin.userManagementSettings.resetPassword')">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-                      </svg>
+                    <button @click="openPasswordChangeModal(user, 'slm')" class="text-autobot-warning hover:bg-autobot-pill-warn-bg hover:text-autobot-pill-warn-fg p-1 flex" :title="$t('settings.admin.userManagementSettings.resetPassword')">
+                      <Icon name="key" size="sm" />
                     </button>
-                    <button @click="deleteSlmUser(user.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1" :title="$t('settings.admin.userManagementSettings.deleteUser')">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
+                    <button @click="deleteSlmUser(user.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1 flex" :title="$t('settings.admin.userManagementSettings.deleteUser')">
+                      <Icon name="trash" size="sm" />
                     </button>
                   </div>
                 </td>
@@ -615,9 +602,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
             <p class="text-sm text-autobot-text-tertiary">{{ $t('settings.admin.userManagementSettings.usersWhoAccessAutoBot') }}</p>
           </div>
           <button @click="showCreateUserModal = true" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover flex items-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-            </svg>
+            <Icon name="plus" size="sm" />
             {{ $t('settings.admin.userManagementSettings.addUser') }}
           </button>
         </div>
@@ -653,15 +638,11 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
                 <td class="py-3 px-4 text-sm text-autobot-text-secondary">{{ formatFleetDateTime(user.last_login_at) }}</td>
                 <td class="py-3 px-4 text-right">
                   <div class="flex items-center justify-end gap-1">
-                    <button @click="openPasswordChangeModal(user, 'autobot')" class="text-autobot-warning hover:bg-autobot-pill-warn-bg hover:text-autobot-pill-warn-fg p-1" :title="$t('settings.admin.userManagementSettings.resetPassword')">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
-                      </svg>
+                    <button @click="openPasswordChangeModal(user, 'autobot')" class="text-autobot-warning hover:bg-autobot-pill-warn-bg hover:text-autobot-pill-warn-fg p-1 flex" :title="$t('settings.admin.userManagementSettings.resetPassword')">
+                      <Icon name="key" size="sm" />
                     </button>
-                    <button @click="deleteAutobotUser(user.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1" :title="$t('settings.admin.userManagementSettings.deleteUser')">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
+                    <button @click="deleteAutobotUser(user.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1 flex" :title="$t('settings.admin.userManagementSettings.deleteUser')">
+                      <Icon name="trash" size="sm" />
                     </button>
                   </div>
                 </td>
@@ -682,9 +663,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
             <p class="text-sm text-autobot-text-tertiary">{{ $t('settings.admin.userManagementSettings.organizeUsersIntoTeams') }}</p>
           </div>
           <button @click="showCreateTeamModal = true" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover flex items-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-            </svg>
+            <Icon name="plus" size="sm" />
             {{ $t('settings.admin.userManagementSettings.createTeam') }}
           </button>
         </div>
@@ -705,10 +684,8 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
                 <td class="py-3 px-4 text-sm text-autobot-text-secondary">{{ team.description || '-' }}</td>
                 <td class="py-3 px-4 text-sm text-autobot-text-secondary">{{ formatFleetDateTime(team.created_at) }}</td>
                 <td class="py-3 px-4 text-right">
-                  <button @click="deleteTeam(team.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1" :title="$t('settings.admin.userManagementSettings.deleteTeam')">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                    </svg>
+                  <button @click="deleteTeam(team.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1 flex ml-auto" :title="$t('settings.admin.userManagementSettings.deleteTeam')">
+                    <Icon name="trash" size="sm" />
                   </button>
                 </td>
               </tr>
@@ -763,15 +740,11 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
                 <td class="py-3 px-4 text-sm text-autobot-text-secondary">{{ formatFleetDateTime(provider.last_sync_at ?? null) }}</td>
                 <td class="py-3 px-4 text-right">
                   <div class="flex justify-end gap-2">
-                    <button @click="testSsoProvider(provider.id)" class="text-autobot-text-link hover:bg-autobot-pill-info-bg hover:text-autobot-pill-info-fg p-1" :title="$t('settings.admin.userManagementSettings.testConnection')">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                      </svg>
+                    <button @click="testSsoProvider(provider.id)" class="text-autobot-text-link hover:bg-autobot-pill-info-bg hover:text-autobot-pill-info-fg p-1 flex" :title="$t('settings.admin.userManagementSettings.testConnection')">
+                      <Icon name="bolt" size="sm" />
                     </button>
-                    <button @click="deleteSsoProvider(provider.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1" :title="$t('settings.admin.userManagementSettings.deleteProvider')">
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                      </svg>
+                    <button @click="deleteSsoProvider(provider.id)" class="text-autobot-error hover:bg-autobot-pill-bad-bg hover:text-autobot-pill-bad-fg p-1 flex" :title="$t('settings.admin.userManagementSettings.deleteProvider')">
+                      <Icon name="trash" size="sm" />
                     </button>
                   </div>
                 </td>
@@ -803,19 +776,12 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
 
       <div class="flex gap-3">
         <button @click="showRbacModal = true" :disabled="isInitializingRbac" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2">
-          <svg v-if="isInitializingRbac" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
-          <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-          </svg>
+          <BaseSpinner v-if="isInitializingRbac" size="sm" />
+          <Icon v-else name="shield-alt" size="sm" />
           {{ $t('settings.admin.userManagementSettings.initializeRBAC') }}
         </button>
         <button @click="checkRbacStatus" class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active flex items-center gap-2">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <Icon name="refresh" size="sm" />
           {{ $t('settings.admin.userManagementSettings.refreshStatus') }}
         </button>
       </div>
@@ -876,10 +842,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
           {{ $t('settings.admin.userManagementSettings.cancel') }}
         </button>
         <button @click="createUser" :disabled="saving" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2">
-          <svg v-if="saving" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
+          <BaseSpinner v-if="saving" size="sm" />
           {{ $t('settings.admin.userManagementSettings.create') }}
         </button>
       </template>
@@ -908,10 +871,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
           {{ $t('settings.admin.userManagementSettings.cancel') }}
         </button>
         <button @click="createTeam" :disabled="saving || !newTeamForm.name" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2">
-          <svg v-if="saving" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
+          <BaseSpinner v-if="saving" size="sm" />
           {{ $t('settings.admin.userManagementSettings.createTeam') }}
         </button>
       </template>
@@ -948,10 +908,7 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
           {{ $t('settings.admin.userManagementSettings.cancel') }}
         </button>
         <button @click="initializeRbac" :disabled="isInitializingRbac" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2">
-          <svg v-if="isInitializingRbac" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
+          <BaseSpinner v-if="isInitializingRbac" size="sm" />
           {{ $t('settings.admin.userManagementSettings.initializeRBAC') }}
         </button>
       </template>

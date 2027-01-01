@@ -11,7 +11,7 @@
  */
 
 import { ref, reactive, onMounted } from 'vue'
-import { BaseAlert, BaseModal, BaseSwitch, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, BaseSwitch, createLogger, BaseSpinner, Icon, EmptyState } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi } from '@/composables/useAutobotApi'
 import type { LogForwardingDestination } from '@/composables/autobotAdminModels'
@@ -284,15 +284,8 @@ onMounted(refreshAll)
               'disabled:opacity-50',
             ]"
           >
-            <svg v-if="toggling" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-            <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path v-if="status.running" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              <path v-if="status.running" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z" />
-              <path v-else stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-            </svg>
+            <BaseSpinner v-if="toggling" size="sm" />
+            <Icon v-else :name="status.running ? 'stop' : 'play'" size="sm" />
             {{ status.running ? $t('settings.admin.logForwardingSettings.stop') : $t('settings.admin.logForwardingSettings.start') }}
           </button>
 
@@ -301,23 +294,17 @@ onMounted(refreshAll)
             :disabled="testing"
             class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2"
           >
-            <svg v-if="testing" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-            </svg>
-            <svg v-else class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+            <BaseSpinner v-if="testing" size="sm" />
+            <Icon v-else name="check-circle" size="sm" />
             {{ $t('settings.admin.logForwardingSettings.testAll') }}
           </button>
 
           <button
             @click="refreshAll" data-test="refresh"
-            class="p-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active"
+            class="p-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active flex"
+            :title="$t('monitoring.logViewer.refresh')"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
+            <Icon name="refresh" />
           </button>
         </div>
       </div>
@@ -363,34 +350,31 @@ onMounted(refreshAll)
           @click="openAddModal"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover flex items-center gap-2"
         >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-          </svg>
+          <Icon name="plus" size="sm" />
           {{ $t('settings.admin.logForwardingSettings.addDestination') }}
         </button>
       </div>
 
       <!-- Loading -->
       <div v-if="loading" class="flex items-center justify-center py-12">
-        <svg class="animate-spin w-8 h-8 text-autobot-primary" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-        </svg>
+        <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
       </div>
 
       <!-- Empty State -->
-      <div v-else-if="destinations.length === 0" class="p-8 text-center">
-        <svg class="w-12 h-12 text-autobot-text-tertiary mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01" />
-        </svg>
-        <p class="text-autobot-text-tertiary mb-4">{{ $t('settings.admin.logForwardingSettings.noLogForwardingDestinations') }}</p>
-        <button
-          @click="openAddModal"
-          class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover"
-        >
-          {{ $t('settings.admin.logForwardingSettings.addYourFirstDestination') }}
-        </button>
-      </div>
+      <EmptyState v-else-if="destinations.length === 0">
+        <template #icon><Icon name="server" size="2xl" /></template>
+        <template #description>
+          {{ $t('settings.admin.logForwardingSettings.noLogForwardingDestinations') }}
+        </template>
+        <template #actions>
+          <button
+            @click="openAddModal"
+            class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover"
+          >
+            {{ $t('settings.admin.logForwardingSettings.addYourFirstDestination') }}
+          </button>
+        </template>
+      </EmptyState>
 
       <!-- Destinations List -->
       <div v-else class="divide-y divide-autobot-border-subtle">
@@ -426,30 +410,24 @@ onMounted(refreshAll)
             <div class="flex items-center gap-2">
               <button
                 @click="testDestination(dest.name)"
-                class="p-2 text-autobot-text-tertiary hover:text-autobot-text-link hover:bg-autobot-info-bg rounded-sm"
+                class="p-2 text-autobot-text-tertiary hover:text-autobot-text-link hover:bg-autobot-info-bg rounded-sm flex"
                 :title="$t('settings.admin.logForwardingSettings.testConnection')"
               >
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-                </svg>
+                <Icon name="bolt" />
               </button>
               <button
                 @click="openEditModal(dest)"
-                class="p-2 text-autobot-text-tertiary hover:text-autobot-primary hover:bg-autobot-primary-bg rounded-sm"
+                class="p-2 text-autobot-text-tertiary hover:text-autobot-primary hover:bg-autobot-primary-bg rounded-sm flex"
                 :title="$t('settings.admin.logForwardingSettings.edit')"
               >
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                </svg>
+                <Icon name="edit" />
               </button>
               <button
                 @click="confirmDelete(dest.name)"
-                class="p-2 text-autobot-text-tertiary hover:text-autobot-error hover:bg-autobot-error-bg rounded-sm"
+                class="p-2 text-autobot-text-tertiary hover:text-autobot-error hover:bg-autobot-error-bg rounded-sm flex"
                 :title="$t('settings.admin.logForwardingSettings.delete')"
               >
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                </svg>
+                <Icon name="trash" />
               </button>
             </div>
           </div>
@@ -611,10 +589,7 @@ onMounted(refreshAll)
           :disabled="saving"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 flex items-center gap-2"
         >
-          <svg v-if="saving" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
+          <BaseSpinner v-if="saving" size="sm" />
           {{ editingDestination ? $t('settings.admin.logForwardingSettings.update') : $t('settings.admin.logForwardingSettings.create') }}
         </button>
       </template>
@@ -639,10 +614,7 @@ onMounted(refreshAll)
           :disabled="saving"
           class="px-4 py-2 bg-autobot-error-solid text-(--text-on-error) rounded-lg hover:bg-(--color-error-solid-hover) disabled:opacity-50 flex items-center gap-2"
         >
-          <svg v-if="saving" class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>{{ $t('settings.admin.logForwardingSettings.delete') }}</button>
+          <BaseSpinner v-if="saving" size="sm" />{{ $t('settings.admin.logForwardingSettings.delete') }}</button>
       </template>
     </BaseModal>
   </div>

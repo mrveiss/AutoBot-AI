@@ -74,7 +74,7 @@ count of local `@keyframes spin` and may only go down. Pass a translated `label`
 
 One component draws every icon of both apps: `Icon` (`BaseIcon.vue`, #24451), with its drawings in `ICONS`.
 Inside the kit import `./BaseIcon.vue`; in an app `import { Icon } from '@autobot/ui'` (the main app keeps
-`@/components/ui/Icon.vue`, the same component). Pick the size with `size` (`xs` 12px to `xl` 32px): its size
+`@/components/ui/Icon.vue`, the same component). Pick the size with `size` (`xs` 12px to `xl` 32px, then `2xl` 48px and `3xl` 64px): its size
 classes are not in a cascade layer, so a Tailwind `w-*` or `h-*` class on an `<Icon>` changes nothing. A new
 drawing is a new name in `ICONS`, never an `<svg>` in a component
 (`repo_tests/inline_svg_icon_ratchet_12729_test.py`).

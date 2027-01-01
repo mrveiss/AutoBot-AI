@@ -164,10 +164,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-frontend/src/views/SetupWizardView.vue": 1789,
     "autobot-slm-frontend/src/views/SkillsView.vue": 631,  # #18819 + #14777: 645 -> 633; #19482: -> 631
     "autobot-slm-frontend/src/views/SystemUpdatesTab.vue": 621,  # #18819: 638 -> 635; #19482: -> 632; #18863: -> 626
-    "autobot-slm-frontend/src/views/settings/SecuritySettings.vue": 706,  # #18819 + #14777: 807 -> 773
+    "autobot-slm-frontend/src/views/settings/SecuritySettings.vue": 696,  # #18819 + #14777; #24451: 706 -> 696
     "autobot-slm-frontend/src/views/settings/admin/DataHygieneView.vue": 654,  # #18819 + #14777: 669 -> 662
-    "autobot-slm-frontend/src/views/settings/admin/LogForwardingSettings.vue": 649,  # #14780: 664 -> 655 (BaseSwitch)
+    "autobot-slm-frontend/src/views/settings/admin/LogForwardingSettings.vue": 621,  # #14780; #24451: 649 -> 621
     "autobot-slm-frontend/src/views/settings/admin/NPUWorkersSettings.vue": 715,  # #20601 + #14908: 716 -> 715
     "autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue": 802,  # #18819 + #14777 + #19816 + #22630: -> 802
-    "autobot-slm-frontend/src/views/settings/admin/UserManagementSettings.vue": 960,  # #18819 + #14777 + #23216
+    "autobot-slm-frontend/src/views/settings/admin/UserManagementSettings.vue": 917,  # #23216; #24451: 960 -> 917
 }
