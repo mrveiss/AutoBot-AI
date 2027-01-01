@@ -182,11 +182,12 @@ async def cleanup_orphaned_task_state(
             if tid not in active_task_ids:
                 stale_ids.append(tid)
 
-        for tid in stale_ids:
-            await redis.hdel(_assign_key(deployment_id), tid)
-            await redis.hdel(_progress_key(deployment_id), tid)
-            await redis.hdel(_reassign_key(deployment_id), tid)
-            removed += 1
+        if stale_ids:
+            pipe = redis.pipeline()
+            for key_of in (_assign_key, _progress_key, _reassign_key):
+                pipe.hdel(key_of(deployment_id), *stale_ids)
+            await pipe.execute()
+            removed = len(stale_ids)
 
     except Exception:
         logger.warning("state_persistence: cleanup_orphaned failed", exc_info=True)

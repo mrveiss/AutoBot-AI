@@ -353,13 +353,13 @@ class BusinessIntelligenceDashboard:
         """Initialize Redis connection for BI metrics using canonical utility."""
         try:
             # Use canonical Redis utility following CLAUDE.md "REDIS CLIENT USAGE" policy
-            from autobot_shared.redis_client import get_redis_client
+            from autobot_shared.redis_client import get_async_redis_client
 
-            self.redis_client = get_redis_client(database="metrics")
+            self.redis_client = await get_async_redis_client(database="metrics")
             if self.redis_client is None:
                 raise Exception("Redis client initialization returned None")
 
-            self.redis_client.ping()
+            await self.redis_client.ping()
             self.logger.info("Redis connection established for BI Dashboard")
         except Exception as e:
             self.logger.error("Failed to connect to Redis for BI: %s", e)
@@ -472,7 +472,7 @@ class BusinessIntelligenceDashboard:
             return {"available": False, "error": "redis_unavailable"}
 
         try:
-            history = self.redis_client.lrange("autobot:performance:history", 0, 99)
+            history = await self.redis_client.lrange("autobot:performance:history", 0, 99)
         except Exception as e:
             self.logger.error("Redis error reading performance history: %s", e)
             return {"available": False, "error": str(e)}
@@ -640,7 +640,7 @@ class BusinessIntelligenceDashboard:
             return {"available": False, "error": "redis_unavailable"}
 
         try:
-            latest_data = self.redis_client.hget("autobot:performance:latest", "data")
+            latest_data = await self.redis_client.hget("autobot:performance:latest", "data")
         except Exception as e:
             self.logger.error("Redis error reading latest utilization: %s", e)
             return {"available": False, "error": str(e)}
@@ -904,7 +904,7 @@ class BusinessIntelligenceDashboard:
             services_data = []
             if self.redis_client:
                 try:
-                    latest_data = self.redis_client.hget("autobot:performance:latest", "data")
+                    latest_data = await self.redis_client.hget("autobot:performance:latest", "data")
                     if latest_data:
                         metrics = json.loads(latest_data)
                         services_data = metrics.get("services", [])
@@ -1010,18 +1010,18 @@ class BusinessIntelligenceDashboard:
 
         if self.redis_client:
             try:
-                self.redis_client.hset(
+                await self.redis_client.hset(
                     "autobot:bi_dashboard:latest",
                     mapping={
                         "timestamp": timestamp,
                         "data": json.dumps(report, default=str),
                     },
                 )
-                self.redis_client.lpush(
+                await self.redis_client.lpush(
                     "autobot:bi_dashboard:history",
                     json.dumps({"timestamp": timestamp, "data": report}, default=str),
                 )
-                self.redis_client.ltrim("autobot:bi_dashboard:history", 0, 99)
+                await self.redis_client.ltrim("autobot:bi_dashboard:history", 0, 99)
             except Exception as e:
                 self.logger.error("Error storing dashboard report in Redis: %s", e)
 

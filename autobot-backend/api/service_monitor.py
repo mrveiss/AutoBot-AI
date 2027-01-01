@@ -70,10 +70,10 @@ async def _check_redis_health() -> Tuple[str, str]:
     Issue #925: helper for get_service_statuses / get_vm_statuses.
     """
     try:
-        from autobot_shared.redis_client import get_redis_client
+        from autobot_shared.redis_client import get_async_redis_client
 
-        client = get_redis_client(async_client=False, database="main")
-        client.ping()
+        client = await get_async_redis_client(database="main")
+        await client.ping()
         return "online", "Connected"
     except Exception as exc:
         logger.debug("Redis health check failed: %s", exc)

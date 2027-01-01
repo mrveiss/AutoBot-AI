@@ -110,6 +110,12 @@ class AsyncHashFakeRedis:
         bucket[key] = value.encode("utf-8") if isinstance(value, str) else value
         return 0 if existed else 1
 
+    async def hsetnx(self, name: str, key: str, value: str) -> int:
+        """Set *key* only when it is absent; return 1 if it was set, else 0."""
+        if key in self._store.get(name, {}):
+            return 0
+        return await self.hset(name, key, value)
+
     async def hget(self, name: str, key: str) -> bytes | None:
         """Return the bytes value for *key* in hash *name*, or ``None``."""
         return self._store.get(name, {}).get(key)

@@ -22,7 +22,7 @@ from services.trigger_secrets import (
     find_plaintext_secret_trigger_ids,
 )
 from services.trigger_service import TriggerConfig, TriggerService, TriggerType
-from services.trigger_service_test import _fake_redis_store
+from services.trigger_service_test import _fake_async_redis_store, _fake_redis_store
 
 LEGACY = "ab" * 32
 _PREFIX = trigger_secrets.SECRET_PREFIX
@@ -74,9 +74,9 @@ def _webhook() -> TriggerConfig:
 
 @pytest.mark.asyncio
 async def test_register_webhook_without_encryption_raises_and_stores_nothing(no_encryption) -> None:
-    redis = _fake_redis_store()
+    redis = _fake_async_redis_store()
     svc = TriggerService()
-    with patch("services.trigger_service.get_redis_client", return_value=redis):
+    with patch("services.trigger_service.get_async_redis_client", return_value=redis):
         with pytest.raises(EncryptionUnavailableError):
             await svc.register_trigger(_webhook())
     redis.setex.assert_not_called()
@@ -87,17 +87,17 @@ async def test_register_webhook_without_encryption_raises_and_stores_nothing(no_
 @pytest.mark.asyncio
 async def test_non_webhook_trigger_needs_no_encryption(no_encryption) -> None:
     cfg = TriggerConfig(trigger_type=TriggerType.CRON, workflow_id="wf", config={"cron_expression": "* * * * *"})
-    with patch("services.trigger_service.get_redis_client", return_value=_fake_redis_store()):
+    with patch("services.trigger_service.get_async_redis_client", return_value=_fake_async_redis_store()):
         assert await TriggerService().register_trigger(cfg)
 
 
 @pytest.mark.asyncio
 async def test_stored_secret_is_ciphertext(with_encryption) -> None:
-    redis = _fake_redis_store()
-    with patch("services.trigger_service.get_redis_client", return_value=redis):
+    redis = _fake_async_redis_store()
+    with patch("services.trigger_service.get_async_redis_client", return_value=redis):
         svc = TriggerService()
         tid = await svc.register_trigger(_webhook())
-    stored = redis.get(f"{_PREFIX}{tid}")
+    stored = await redis.get(f"{_PREFIX}{tid}")
     assert stored != svc._webhook_secrets[tid]
     assert not trigger_secrets.is_legacy_plaintext(stored)
 
@@ -106,11 +106,11 @@ async def test_stored_secret_is_ciphertext(with_encryption) -> None:
 @pytest.mark.parametrize("fixture", ["with_encryption", "no_encryption"])
 async def test_legacy_plaintext_secret_still_verifies(fixture, request) -> None:
     request.getfixturevalue(fixture)
-    redis = _fake_redis_store()
-    redis.setex(f"{_PREFIX}t1", TTL_1_HOUR, LEGACY)
+    redis = _fake_async_redis_store()
+    await redis.setex(f"{_PREFIX}t1", TTL_1_HOUR, LEGACY)
     body = b"{}"
     sig = "sha256=" + hmac.new(LEGACY.encode(), body, hashlib.sha256).hexdigest()
-    with patch("services.trigger_service.get_redis_client", return_value=redis):
+    with patch("services.trigger_service.get_async_redis_client", return_value=redis):
         assert await TriggerService().validate_webhook_signature("t1", body, sig)
 
 
@@ -222,10 +222,10 @@ def test_audit_is_scheduled_from_a_registered_env_backed_setting() -> None:
 
 @pytest.mark.asyncio
 async def test_secret_write_failure_fails_registration_and_stores_nothing(with_encryption) -> None:
-    redis = _fake_redis_store()
+    redis = _fake_async_redis_store()
     redis.setex.side_effect = ConnectionError("redis down: host=10.0.0.1")
     svc = TriggerService()
-    with patch("services.trigger_service.get_redis_client", return_value=redis):
+    with patch("services.trigger_service.get_async_redis_client", return_value=redis):
         with pytest.raises(SecretStorageError):
             await svc.register_trigger(_webhook())
     redis.sadd.assert_not_called()
@@ -258,19 +258,19 @@ def _fail_nth_persist_write(redis: MagicMock, n: int) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failing_write", [1, 2, 3])
 async def test_a_failed_trigger_write_leaves_neither_trigger_nor_secret(with_encryption, failing_write) -> None:
-    redis = _fake_redis_store()
+    redis = _fake_async_redis_store()
     svc = TriggerService()
-    with patch("services.trigger_service.get_redis_client", return_value=redis):
+    with patch("services.trigger_service.get_async_redis_client", return_value=redis):
         keeper = await svc.register_trigger(_webhook())
         _fail_nth_persist_write(redis, failing_write)
         with pytest.raises(ConnectionError):
             await svc.register_trigger(_webhook())
         remaining = {t.id for t in await svc.list_triggers()}
-        by_workflow = {decode_redis_value(i) for i in redis.smembers("workflows:triggers:by_workflow:wf-1")}
+        by_workflow = {decode_redis_value(i) for i in await redis.smembers("workflows:triggers:by_workflow:wf-1")}
     assert remaining == {keeper} == by_workflow
-    assert redis.get(f"{_PREFIX}{keeper}") is not None
+    assert await redis.get(f"{_PREFIX}{keeper}") is not None
     stored_secrets = [c.args[0] for c in redis.setex.call_args_list if c.args[0].startswith(_PREFIX)]
-    assert len(stored_secrets) == 2 and redis.get(stored_secrets[1]) is None
+    assert len(stored_secrets) == 2 and await redis.get(stored_secrets[1]) is None
 
 
 @pytest.mark.asyncio
@@ -291,9 +291,9 @@ async def test_encrypt_value_error_is_a_503_without_inner_text(monkeypatch) -> N
     enc.encrypt.side_effect = ValueError("Encryption failed: key=SUPERSECRET")
     monkeypatch.setattr(trigger_secrets, "_encryption_service", enc)
     request = MagicMock(trigger_type=TriggerType.WEBHOOK, workflow_id="wf", config={}, conditions=[], enabled=True)
-    redis = _fake_redis_store()
+    redis = _fake_async_redis_store()
     with (
-        patch("services.trigger_service.get_redis_client", return_value=redis),
+        patch("services.trigger_service.get_async_redis_client", return_value=redis),
         patch("api.triggers.get_trigger_service", return_value=TriggerService()),
     ):
         with pytest.raises(HTTPException) as exc:

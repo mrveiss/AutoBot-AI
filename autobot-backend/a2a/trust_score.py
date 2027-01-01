@@ -331,8 +331,7 @@ class TrustScoreManager:
             r = self._redis()
             keys = r.keys(_KEY_TRUST.format("*"))
             records = []
-            for key in keys:
-                raw = r.get(key)
+            for raw in r.mget(keys) if keys else []:
                 if raw:
                     try:
                         records.append(TrustRecord.from_dict(json.loads(raw)))
@@ -365,8 +364,8 @@ class TrustScoreManager:
         try:
             r = self._redis()
             rows = []
-            for key in r.keys(_KEY_LEGACY_TRUST_PATTERN):
-                raw = r.get(key)
+            keys = r.keys(_KEY_LEGACY_TRUST_PATTERN)
+            for raw in r.mget(keys) if keys else []:
                 if raw:
                     d = json.loads(raw)
                     rows.append({k: d.get(k) for k in ("peer_id", "current_level", "score", "updated_at")})

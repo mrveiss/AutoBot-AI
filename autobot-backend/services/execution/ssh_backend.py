@@ -10,6 +10,8 @@ Supports key-based and password authentication.
 """
 
 import asyncio
+import shlex
+import threading
 from typing import Tuple
 
 from autobot_shared.logging_manager import get_logger
@@ -32,6 +34,35 @@ from services.execution.base_backend import (
 )
 
 logger = get_logger(__name__)
+
+
+class _RemoteCommand:
+    """One command on its own channel. ``run`` blocks; ``close`` may be called from another thread."""
+
+    def __init__(self) -> None:
+        self._channel = None
+        self._closed = False
+        self._lock = threading.Lock()
+
+    def run(self, client: "SSHClient", cmd: str, open_timeout: int) -> Tuple[str, str, int]:
+        """Send *cmd* and read its output and exit status."""
+        channel = client.get_transport().open_session(timeout=open_timeout)
+        with self._lock:
+            self._channel = channel
+            if self._closed:  # given up on while the channel was opening
+                channel.close()
+                raise RuntimeError("SSH command abandoned before it was sent")
+        channel.exec_command(cmd)  # nosec B601 -- callers quote the code with shlex.quote
+        stdout = channel.makefile("rb").read().decode(encoding="utf-8", errors="replace")
+        stderr = channel.makefile_stderr("rb").read().decode(encoding="utf-8", errors="replace")
+        return stdout, stderr, channel.recv_exit_status()
+
+    def close(self) -> None:
+        """Close the channel, which also ends a read or exit-status wait in ``run``."""
+        with self._lock:
+            self._closed = True
+            if self._channel is not None:
+                self._channel.close()
 
 
 class SSHBackend(ExecutionBackend):
@@ -71,6 +102,7 @@ class SSHBackend(ExecutionBackend):
         self.private_key_path = private_key_path
         self.timeout = timeout
         self._client: SSHClient | None = None
+        self._connect_lock = asyncio.Lock()
 
     async def execute(self, task: ExecutionTask) -> ExecutionResult:
         """Execute task on remote machine via SSH.
@@ -105,14 +137,8 @@ class SSHBackend(ExecutionBackend):
 
             # Execute with timeout
             try:
-                stdin, stdout, stderr = await asyncio.wait_for(
-                    self._execute_command(client, cmd),
-                    timeout=task.timeout_seconds,
-                )
-
-                result.stdout = stdout.read().decode(encoding="utf-8", errors="replace")
-                result.stderr = stderr.read().decode(encoding="utf-8", errors="replace")
-                result.return_code = stdout.channel.recv_exit_status()
+                output = await self._run_remote(client, cmd, task.timeout_seconds)
+                result.stdout, result.stderr, result.return_code = output
 
                 result.status = ExecutionStatus.SUCCESS if result.return_code == 0 else ExecutionStatus.FAILED
 
@@ -144,8 +170,7 @@ class SSHBackend(ExecutionBackend):
             client = await self._get_ssh_client()
             # Try a simple command
             # Hardcoded literal command in health check, not user input.
-            stdin, stdout, stderr = client.exec_command("true")  # nosec B601
-            stdout.channel.recv_exit_status()
+            await self._run_remote(client, "true", self.timeout)
             return True
         except Exception as e:
             logger.warning(f"SSH health check failed: {e}")
@@ -186,45 +211,47 @@ class SSHBackend(ExecutionBackend):
         Raises:
             RuntimeError: If connection fails
         """
-        if self._client is None:
-            self._client = SSHClient()
-            self._client.load_system_host_keys()
-            self._client.set_missing_host_key_policy(RejectPolicy())
-
-            try:
-                self._client.connect(
-                    self.hostname,
-                    port=self.port,
-                    username=self.username,
-                    password=self.password,
-                    key_filename=self.private_key_path,
-                    timeout=self.timeout,
-                )
-            except Exception as e:
-                self._client = None
-                err_msg = str(e)
-                if "not found in known_hosts" in err_msg or ("Server" in err_msg and "known_hosts" in err_msg):
-                    raise RuntimeError(
-                        f"SSH host key for '{self.hostname}' is not in known_hosts. "
-                        "Run: ssh-keyscan -H <host> >> ~/.ssh/known_hosts as the autobot service user."
-                    ) from e
-                raise RuntimeError(f"SSH connection failed: {e}") from e
-
+        async with self._connect_lock:  # connecting yields now: one connection, not one per waiter
+            if self._client is None:
+                self._client = await asyncio.to_thread(self._connect)
         return self._client
 
-    async def _execute_command(self, client: SSHClient, cmd: str):
-        """Execute command via SSH (async wrapper).
+    def _connect(self) -> SSHClient:
+        """Open a new connection. Blocks; run it in a thread."""
+        client = SSHClient()
+        client.load_system_host_keys()
+        client.set_missing_host_key_policy(RejectPolicy())
 
-        Args:
-            client: SSHClient instance
-            cmd: Command to execute
+        try:
+            client.connect(
+                self.hostname,
+                port=self.port,
+                username=self.username,
+                password=self.password,
+                key_filename=self.private_key_path,
+                timeout=self.timeout,
+            )
+        except Exception as e:
+            err_msg = str(e)
+            if "not found in known_hosts" in err_msg or ("Server" in err_msg and "known_hosts" in err_msg):
+                raise RuntimeError(
+                    f"SSH host key for '{self.hostname}' is not in known_hosts. "
+                    "Run: ssh-keyscan -H <host> >> ~/.ssh/known_hosts as the autobot service user."
+                ) from e
+            raise RuntimeError(f"SSH connection failed: {e}") from e
+        return client
 
-        Returns:
-            Tuple of (stdin, stdout, stderr)
+    async def _run_remote(self, client: SSHClient, cmd: str, limit: float | None) -> Tuple[str, str, int]:
+        """Run *cmd* in a thread for at most *limit* seconds.
+
+        The channel is closed on success, time limit and cancellation alike. Without a
+        pseudo-terminal the server does not signal the remote process on close.
         """
-        # Run in executor to avoid blocking
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, client.exec_command, cmd)
+        command = _RemoteCommand()
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(command.run, client, cmd, self.timeout), limit)
+        finally:
+            command.close()
 
     def _prepare_command(self, task: ExecutionTask) -> str:
         """Prepare command for SSH execution.
@@ -235,16 +262,5 @@ class SSHBackend(ExecutionBackend):
         Returns:
             Command string for SSH
         """
-        language = task.language.lower()
-
-        if language == "python":
-            # Escape code for shell
-            escaped_code = task.code.replace('"', '\\"')
-            return f'python -c "{escaped_code}"'
-        elif language in ("bash", "shell"):
-            # Escape code for shell
-            escaped_code = task.code.replace('"', '\\"')
-            return f'bash -c "{escaped_code}"'
-        else:
-            escaped_code = task.code.replace('"', '\\"')
-            return f'bash -c "{escaped_code}"'
+        interpreter = "python" if task.language.lower() == "python" else "bash"
+        return f"{interpreter} -c {shlex.quote(task.code)}"  # the code arrives byte for byte

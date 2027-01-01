@@ -31,7 +31,7 @@ async def write_stream_event(redis_client: Any, config: EventStreamConfig, event
 
 async def delete_task_data(redis_client: Any, config: EventStreamConfig, task_id: str, event_ids: list[str]) -> None:
     """Delete the payload hash of every event, then the task stream and its index."""
-    for event_id in event_ids:
-        await redis_client.delete(f"{config.event_hash_prefix}{event_id}")
+    if event_ids:  # one DEL for all of them; DEL with no key is an error
+        await redis_client.delete(*[f"{config.event_hash_prefix}{event_id}" for event_id in event_ids])
     await redis_client.delete(f"{config.task_stream_prefix}{task_id}")
     await drop_task_index(redis_client, config, task_id)

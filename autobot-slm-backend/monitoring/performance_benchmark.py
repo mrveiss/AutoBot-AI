@@ -199,7 +199,7 @@ class PerformanceBenchmark:
 
         Runs the timed connection loop and returns (latencies, success_count, error_count).
         """
-        from autobot_shared.redis_client import get_redis_client
+        from autobot_shared.redis_client import get_async_redis_client
 
         latencies = []
         success_count = 0
@@ -210,11 +210,11 @@ class PerformanceBenchmark:
             conn_start = time.time()
             try:
                 db_name = db_name_map.get(db_num, "main")
-                client = get_redis_client(database=db_name)
+                client = await get_async_redis_client(database=db_name)
                 if client is None:
                     raise Exception(f"Redis client initialization returned None for DB {db_num}")
-                client.ping()
-                client.close()
+                await client.ping()
+                await client.aclose()
                 conn_time = (time.time() - conn_start) * 1000  # Convert to ms
                 latencies.append(conn_time)
                 success_count += 1
@@ -317,9 +317,9 @@ class PerformanceBenchmark:
                 key = f"benchmark_key_{operation_counter % 1000}"
 
                 if operation_counter % 2 == 0:
-                    client.set(key, f"benchmark_value_{operation_counter}")
+                    await client.set(key, f"benchmark_value_{operation_counter}")
                 else:
-                    client.get(key)
+                    await client.get(key)
 
                 op_time = (time.time() - op_start) * 1000
                 latencies.append(op_time)
@@ -340,7 +340,7 @@ class PerformanceBenchmark:
         This follows CLAUDE.md "🔴 REDIS CLIENT USAGE" policy.
         Maps DB numbers to named databases for benchmarking.
         """
-        from autobot_shared.redis_client import get_redis_client
+        from autobot_shared.redis_client import get_async_redis_client
 
         db_name_map = {
             0: "main",
@@ -354,7 +354,7 @@ class PerformanceBenchmark:
 
         try:
             db_name = db_name_map.get(db_num, "main")
-            client = get_redis_client(database=db_name)
+            client = await get_async_redis_client(database=db_name)
             if client is None:
                 raise Exception(f"Redis client initialization returned None for DB {db_num}")
 
@@ -363,7 +363,7 @@ class PerformanceBenchmark:
                 success_count,
                 error_count,
             ) = await self._execute_redis_operations(client, duration_seconds, start_time)
-            client.close()
+            await client.aclose()
 
         except Exception as e:
             self.logger.error(f"Redis benchmark setup error for DB {db_num}: {e}")

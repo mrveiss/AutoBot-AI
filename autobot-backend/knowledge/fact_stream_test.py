@@ -18,6 +18,7 @@ from autobot_shared.fact_key_families import (
 from autobot_shared.ssot_config import config
 from knowledge.fact_stream import get_facts_page, is_fact_key, is_retention_exempt
 from knowledge.facts import FactsMixin
+from testkit.fake_redis_pipeline import FakePipeline
 
 _RESEARCH = config.research_quarantine_collection
 
@@ -167,7 +168,8 @@ def test_retention_keeps_memory_and_connector_facts_past_the_ttl_and_expires_an_
     }
     client = MagicMock()
     client.scan.return_value = (0, list(rows))
-    client.hget.side_effect = lambda key, field: rows[key][field.encode()]
+    client.hmget.side_effect = lambda key, fields: [rows[key][field.encode()] for field in fields]
+    client.pipeline.side_effect = lambda transaction=True: FakePipeline(client, transaction=transaction)
     candidates, skipped = _collect_expired_facts(client, datetime(2025, 1, 1, tzinfo=timezone.utc))
 
     assert [fact_id for fact_id, _ in candidates] == ["ordinary01"] and skipped == 0

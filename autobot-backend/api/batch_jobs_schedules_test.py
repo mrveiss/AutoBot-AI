@@ -241,6 +241,9 @@ class _FakeRedis:
         self._sets: dict[str, set] = {}
         self._hashes: dict[str, dict[str, bytes]] = {}
 
+    def mget(self, keys):
+        return [self.get(key) for key in keys]
+
     def get(self, key):
         return self._store.get(key)
 

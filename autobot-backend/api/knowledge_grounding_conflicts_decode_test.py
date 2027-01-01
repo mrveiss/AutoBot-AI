@@ -25,6 +25,7 @@ from fastapi import HTTPException
 
 from api import knowledge_grounding
 from autobot_shared.status_enums import Severity
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 # The live wire shape: decode_responses=True means every field is already str.
 DECODED_CONFLICTS = {
@@ -60,6 +61,9 @@ class _FakeAsyncRedis:
 
     async def hgetall(self, key):
         return self._conflicts[key]
+
+    def pipeline(self, transaction=True):
+        return FakeAsyncPipeline(self, transaction=transaction)
 
 
 def _install(monkeypatch, conflicts):

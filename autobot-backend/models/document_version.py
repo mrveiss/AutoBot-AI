@@ -326,12 +326,12 @@ class DocumentChangeTracker:
     async def get_host_documents(self, machine_id: str) -> set:
         """Get all document IDs for a specific host"""
         host_key = f"{self.HOST_DOCS_KEY_PREFIX}{machine_id}"
-        return self.redis.smembers(host_key)
+        return await asyncio.to_thread(self.redis.smembers, host_key)
 
     async def get_document_hosts(self, document_id: str) -> set:
         """Get all hosts that have this document"""
         doc_hosts_key = f"{self.DOC_HOSTS_KEY_PREFIX}{document_id}"
-        return self.redis.smembers(doc_hosts_key)
+        return await asyncio.to_thread(self.redis.smembers, doc_hosts_key)
 
     async def emit_change_event(self, event: DocumentChangeEvent) -> None:
         """
@@ -340,7 +340,8 @@ class DocumentChangeTracker:
         Args:
             event: Change event to broadcast
         """
-        self.redis.xadd(self.CHANGES_STREAM, event.to_dict(), maxlen=1000)  # Keep last 1000 events
+        # Keep last 1000 events
+        await asyncio.to_thread(self.redis.xadd, self.CHANGES_STREAM, event.to_dict(), maxlen=1000)
 
     async def check_content_changed(self, document_id: str, new_content: str) -> tuple[bool, str | None]:
         """

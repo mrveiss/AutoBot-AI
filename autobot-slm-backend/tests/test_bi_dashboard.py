@@ -17,7 +17,7 @@ Covers:
 import json
 import logging
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -268,7 +268,7 @@ class TestRedisFallbacks:
     async def test_get_current_utilization_redis_error_returns_available_false(self):
         """_get_current_utilization returns {available:False} on Redis command error."""
         d = _make_dashboard()
-        mock_redis = MagicMock()
+        mock_redis = AsyncMock()
         mock_redis.hget.side_effect = Exception("connection refused")
         d.redis_client = mock_redis
 
@@ -280,7 +280,7 @@ class TestRedisFallbacks:
     async def test_get_current_utilization_no_data_returns_available_false(self):
         """_get_current_utilization returns {available:False} when key missing in Redis."""
         d = _make_dashboard()
-        mock_redis = MagicMock()
+        mock_redis = AsyncMock()
         mock_redis.hget.return_value = None
         d.redis_client = mock_redis
 
@@ -291,7 +291,7 @@ class TestRedisFallbacks:
     async def test_get_current_utilization_happy_path(self):
         """_get_current_utilization returns available=True with real metrics on success."""
         d = _make_dashboard()
-        mock_redis = MagicMock()
+        mock_redis = AsyncMock()
         mock_redis.hget.return_value = json.dumps(
             {"system": {"cpu_percent": 45.0, "memory_percent": 60.0, "disk_percent": 30.0}}
         )
@@ -314,7 +314,7 @@ class TestRedisFallbacks:
     async def test_get_historical_performance_data_redis_error_returns_available_false(self):
         """_get_historical_performance_data returns {available:False} on Redis command error."""
         d = _make_dashboard()
-        mock_redis = MagicMock()
+        mock_redis = AsyncMock()
         mock_redis.lrange.side_effect = Exception("timeout")
         d.redis_client = mock_redis
 
@@ -325,7 +325,7 @@ class TestRedisFallbacks:
     async def test_get_historical_performance_data_happy_path(self):
         """_get_historical_performance_data returns available=True with empty lists on no history."""
         d = _make_dashboard()
-        mock_redis = MagicMock()
+        mock_redis = AsyncMock()
         mock_redis.lrange.return_value = []
         d.redis_client = mock_redis
 

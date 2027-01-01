@@ -185,7 +185,7 @@ class TestNetworkUtilizationPercent:
         import json
 
         dash = _make_dashboard()
-        mock_redis = MagicMock()
+        mock_redis = AsyncMock()
         mock_redis.hget.return_value = json.dumps(
             {"system": {"cpu_percent": 40.0, "memory_percent": 55.0, "disk_percent": 20.0}}
         )
@@ -208,7 +208,7 @@ class TestNetworkUtilizationPercent:
         import json
 
         dash = _make_dashboard()
-        mock_redis = MagicMock()
+        mock_redis = AsyncMock()
         mock_redis.hget.return_value = json.dumps({"system": {"cpu_percent": 40.0}})
         dash.redis_client = mock_redis
 

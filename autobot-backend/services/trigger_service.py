@@ -41,7 +41,7 @@ from croniter import CroniterBadDateError, croniter
 
 from autobot_shared.cron_expression import INVALID_CRON_ERROR_CODE, log_stored_cron_findings, validate_cron_expression
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from autobot_shared.webhook_signature import verify_webhook_signature
@@ -329,9 +329,9 @@ class TriggerService:
         )
 
         # Secret first, then the trigger: a failure at either step leaves neither (#19759).
-        redis = get_redis_client(database="workflows")
+        redis = await get_async_redis_client(database="workflows")
         if encrypted_secret:
-            store_secret(redis, trigger_id, encrypted_secret, _TRIGGER_TTL_SECONDS)
+            await store_secret(redis, trigger_id, encrypted_secret, _TRIGGER_TTL_SECONDS)
         try:
             await self._persist_trigger(tdef)
         except Exception:
@@ -373,17 +373,13 @@ class TriggerService:
         Returns an empty list when no triggers exist or Redis is unavailable.
         """
         try:
-            redis = get_redis_client(database="workflows")
-            if workflow_id:
-                key = f"{_BY_WORKFLOW_PREFIX}{workflow_id}"
-                trigger_ids = redis.smembers(key)
-            else:
-                trigger_ids = redis.smembers(_INDEX_KEY)
+            redis = await get_async_redis_client(database="workflows")
+            index_key = f"{_BY_WORKFLOW_PREFIX}{workflow_id}" if workflow_id else _INDEX_KEY
+            trigger_ids = [decode_redis_value(tid) for tid in await redis.smembers(index_key)]
+            raws = await redis.mget([f"{_KEY_PREFIX}{tid}" for tid in trigger_ids]) if trigger_ids else []
 
             results: List[TriggerDefinition] = []
-            for tid in trigger_ids:
-                tid_str = decode_redis_value(tid)
-                raw = redis.get(f"{_KEY_PREFIX}{tid_str}")
+            for tid_str, raw in zip(trigger_ids, raws):
                 if raw:
                     try:
                         results.append(TriggerDefinition.from_dict(json.loads(raw)))
@@ -561,41 +557,47 @@ class TriggerService:
             return
 
         logger.info("PubSub loop started: trigger=%s channel=%s", tdef.id, channel)
+        await self._channel_loop(tdef, channel, {"trigger_type": "redis_pubsub", "channel": channel})
 
+    async def _channel_loop(self, tdef: TriggerDefinition, channel: str, defaults: Dict[str, Any]) -> None:
+        """Fire *tdef* for each message on *channel*; reconnect after an error."""
         while True:
             try:
-                redis = get_redis_client(database="main")
-                pubsub = redis.pubsub()
-                pubsub.subscribe(channel)
-                logger.debug("PubSub trigger %s: subscribed to '%s'", tdef.id, channel)
-
-                for message in pubsub.listen():
-                    if message["type"] != "message":
-                        continue
-
-                    current = await self._load_trigger(tdef.id)
-                    if current is None or not current.enabled:
-                        logger.info("PubSub trigger %s disabled — stopping loop", tdef.id)
-                        pubsub.unsubscribe(channel)
+                redis = await get_async_redis_client(database="main")
+                async with redis.pubsub() as pubsub:
+                    await pubsub.subscribe(channel)
+                    logger.debug("Trigger %s: subscribed to '%s'", tdef.id, channel)
+                    if not await self._fire_for_messages(tdef, pubsub, defaults):
                         return
 
-                    try:
-                        raw_data = message["data"]
-                        payload = json.loads(raw_data) if isinstance(raw_data, (str, bytes)) else {"data": raw_data}
-                    except (json.JSONDecodeError, TypeError):
-                        payload = {"raw": str(message["data"])}
-
-                    payload.setdefault("trigger_type", "redis_pubsub")
-                    payload.setdefault("channel", channel)
-
-                    await self.fire_trigger(tdef.id, payload)
-
             except asyncio.CancelledError:
-                logger.info("PubSub loop cancelled: trigger=%s", tdef.id)
+                logger.info("Channel loop cancelled: trigger=%s", tdef.id)
                 return
             except Exception:
-                logger.exception("PubSub loop error for trigger %s (will reconnect in 30s)", tdef.id)
+                logger.exception("Channel loop error for trigger %s (will reconnect in 30s)", tdef.id)
                 await asyncio.sleep(TimingConstants.ERROR_RECOVERY_LONG_DELAY)
+
+    async def _fire_for_messages(self, tdef: TriggerDefinition, pubsub: Any, defaults: Dict[str, Any]) -> bool:
+        """Fire for every published message; False once the trigger is disabled or gone."""
+        async for message in pubsub.listen():
+            if message["type"] != "message":
+                continue
+
+            current = await self._load_trigger(tdef.id)
+            if current is None or not current.enabled:
+                logger.info("Trigger %s disabled — stopping loop", tdef.id)
+                return False
+
+            try:
+                raw_data = message["data"]
+                payload = json.loads(raw_data) if isinstance(raw_data, (str, bytes)) else {"data": raw_data}
+            except (json.JSONDecodeError, TypeError):
+                payload = {"raw": str(message["data"])}
+
+            for name, value in defaults.items():
+                payload.setdefault(name, value)
+            await self.fire_trigger(tdef.id, payload)
+        return True
 
     async def _file_watch_loop(self, tdef: TriggerDefinition) -> None:
         """Poll a Redis key for file-change notifications."""
@@ -624,8 +626,8 @@ class TriggerService:
                     logger.info("FileWatch trigger %s disabled — stopping loop", tdef.id)
                     return
 
-                redis = get_redis_client(database="main")
-                current_value = decode_redis_value(redis.get(redis_key))
+                redis = await get_async_redis_client(database="main")
+                current_value = decode_redis_value(await redis.get(redis_key))
 
                 if current_value is not None and current_value != last_value:
                     logger.debug(
@@ -663,43 +665,7 @@ class TriggerService:
             event_name,
             channel,
         )
-
-        while True:
-            try:
-                redis = get_redis_client(database="main")
-                pubsub = redis.pubsub()
-                pubsub.subscribe(channel)
-
-                for message in pubsub.listen():
-                    if message["type"] != "message":
-                        continue
-
-                    current = await self._load_trigger(tdef.id)
-                    if current is None or not current.enabled:
-                        logger.info("AgentEvent trigger %s disabled — stopping", tdef.id)
-                        pubsub.unsubscribe(channel)
-                        return
-
-                    try:
-                        raw_data = message["data"]
-                        payload = json.loads(raw_data) if isinstance(raw_data, (str, bytes)) else {"data": raw_data}
-                    except (json.JSONDecodeError, TypeError):
-                        payload = {"raw": str(message["data"])}
-
-                    payload.setdefault("trigger_type", "agent_event")
-                    payload.setdefault("event_name", event_name)
-
-                    await self.fire_trigger(tdef.id, payload)
-
-            except asyncio.CancelledError:
-                logger.info("AgentEvent loop cancelled: trigger=%s", tdef.id)
-                return
-            except Exception:
-                logger.exception(
-                    "AgentEvent loop error for trigger %s (will reconnect in 30s)",
-                    tdef.id,
-                )
-                await asyncio.sleep(TimingConstants.ERROR_RECOVERY_LONG_DELAY)
+        await self._channel_loop(tdef, channel, {"trigger_type": "agent_event", "event_name": event_name})
 
     # ------------------------------------------------------------------
     # Internal — launch & persistence
@@ -727,25 +693,30 @@ class TriggerService:
         await self._update_fire_metadata(tdef.id)
 
     async def _update_fire_metadata(self, trigger_id: str) -> None:
-        """Increment fire_count and set last_fired on the persisted record."""
-        try:
-            redis = get_redis_client(database="workflows")
-            key = f"{_KEY_PREFIX}{trigger_id}"
-            raw = redis.get(key)
+        """Increment fire_count and set last_fired on the persisted record, in one transaction."""
+
+        async def _bump(pipe: Any) -> None:
+            raw = await pipe.get(key)
             if not raw:
                 return
             data = json.loads(raw)
             data["last_fired"] = now_utc().isoformat()
             data["fire_count"] = data.get("fire_count", 0) + 1
-            redis.setex(key, _TRIGGER_TTL_SECONDS, json.dumps(data))
+            pipe.multi()
+            pipe.setex(key, _TRIGGER_TTL_SECONDS, json.dumps(data))
+
+        key = f"{_KEY_PREFIX}{trigger_id}"
+        try:
+            redis = await get_async_redis_client(database="workflows")
+            await redis.transaction(_bump, key)  # retried when another firing wrote the record
         except Exception as exc:
             logger.warning("_update_fire_metadata failed for %s: %s", trigger_id, exc)
 
     async def _load_trigger(self, trigger_id: str) -> TriggerDefinition | None:
         """Load and deserialise a single TriggerDefinition from Redis."""
         try:
-            redis = get_redis_client(database="workflows")
-            raw = redis.get(f"{_KEY_PREFIX}{trigger_id}")
+            redis = await get_async_redis_client(database="workflows")
+            raw = await redis.get(f"{_KEY_PREFIX}{trigger_id}")
             if not raw:
                 return None
             return TriggerDefinition.from_dict(json.loads(raw))
@@ -759,25 +730,25 @@ class TriggerService:
 
     async def _persist_trigger(self, tdef: TriggerDefinition) -> None:
         """Write *tdef* to Redis and add to index sets."""
-        redis = get_redis_client(database="workflows")
+        redis = await get_async_redis_client(database="workflows")
         key = f"{_KEY_PREFIX}{tdef.id}"
-        redis.setex(key, _TRIGGER_TTL_SECONDS, json.dumps(tdef.to_dict()))
-        redis.sadd(_INDEX_KEY, tdef.id)
-        redis.sadd(f"{_BY_WORKFLOW_PREFIX}{tdef.workflow_id}", tdef.id)
+        await redis.setex(key, _TRIGGER_TTL_SECONDS, json.dumps(tdef.to_dict()))
+        await redis.sadd(_INDEX_KEY, tdef.id)
+        await redis.sadd(f"{_BY_WORKFLOW_PREFIX}{tdef.workflow_id}", tdef.id)
 
     async def _delete_trigger(self, trigger_id: str) -> None:
         """Remove a trigger from Redis index sets and delete its key."""
         try:
-            redis = get_redis_client(database="workflows")
-            raw = redis.get(f"{_KEY_PREFIX}{trigger_id}")
+            redis = await get_async_redis_client(database="workflows")
+            raw = await redis.get(f"{_KEY_PREFIX}{trigger_id}")
             if raw:
                 data = json.loads(raw)
                 workflow_id = data.get("workflow_id", "")
                 if workflow_id:
-                    redis.srem(f"{_BY_WORKFLOW_PREFIX}{workflow_id}", trigger_id)
-            redis.delete(f"{_KEY_PREFIX}{trigger_id}")
-            redis.srem(_INDEX_KEY, trigger_id)
-            redis.delete(f"{_SECRET_PREFIX}{trigger_id}")
+                    await redis.srem(f"{_BY_WORKFLOW_PREFIX}{workflow_id}", trigger_id)
+            await redis.delete(f"{_KEY_PREFIX}{trigger_id}")
+            await redis.srem(_INDEX_KEY, trigger_id)
+            await redis.delete(f"{_SECRET_PREFIX}{trigger_id}")
         except Exception as exc:
             logger.error("_delete_trigger %s failed: %s", trigger_id, exc)
 
@@ -786,8 +757,8 @@ class TriggerService:
         if trigger_id in self._webhook_secrets:
             return self._webhook_secrets[trigger_id]
         try:
-            redis = get_redis_client(database="workflows")
-            raw = redis.get(f"{_SECRET_PREFIX}{trigger_id}")
+            redis = await get_async_redis_client(database="workflows")
+            raw = await redis.get(f"{_SECRET_PREFIX}{trigger_id}")
             if raw:
                 secret = decode_stored_secret(decode_redis_value(raw))
                 if secret:

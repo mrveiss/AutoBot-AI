@@ -14,6 +14,7 @@ It captures and plays audio; it loads no speech engine (#23678):
 import asyncio
 import os
 import tempfile
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import aiohttp
@@ -102,8 +103,7 @@ class VoiceInterface:
         """Transcribe the captured phrase through the registry."""
         with tempfile.TemporaryDirectory() as work_dir:
             path = os.path.join(work_dir, "phrase.wav")
-            with open(path, "wb") as fh:
-                fh.write(wav)
+            await asyncio.to_thread(Path(path).write_bytes, wav)
             try:
                 text = await self._transcribe_with_registry(path)
             except ModelIntegrityError:

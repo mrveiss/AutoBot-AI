@@ -21,9 +21,11 @@ async def fetch_index_status(
     ``redis_client`` is the async client; every key walk is a SCAN, never ``KEYS``.
     """
     file_count = await count_keys(redis_client, f"{scope}file:*")
-    language_stats = {}
-    for lang_key in await scan_keys(redis_client, f"{scope}lang:*"):
-        key = decode_redis_value(lang_key)
-        language_stats[key.split(":")[-1]] = await redis_client.scard(lang_key)
+    lang_keys = await scan_keys(redis_client, f"{scope}lang:*")
+    pipe = redis_client.pipeline(transaction=False)
+    for lang_key in lang_keys:
+        pipe.scard(lang_key)
+    sizes = await pipe.execute()
+    language_stats = {decode_redis_value(key).split(":")[-1]: size for key, size in zip(lang_keys, sizes)}
     cache_count = await count_keys(redis_client, f"{search_cache_prefix}*")
     return file_count, language_stats, cache_count

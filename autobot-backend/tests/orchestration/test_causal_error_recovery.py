@@ -407,10 +407,10 @@ class _FakeAsyncRedis:
         return True
 
 
-class _FakeSyncRedis:
-    """Minimal in-memory *sync* Redis stand-in for ``CausalErrorRecovery``.
+class _FakeRecoveryRedis:
+    """Minimal in-memory Redis stand-in for ``CausalErrorRecovery``.
 
-    ``CausalErrorRecovery`` uses a synchronous client (get/incr/expire/set/hset);
+    ``CausalErrorRecovery`` uses the async client (get/incr/expire/set/hset);
     like the detector it silently no-ops when the real client's circuit breaker
     is open, which broke the feedback-loop integration test (#11144).
     """
@@ -419,21 +419,21 @@ class _FakeSyncRedis:
         self._kv = {}
         self._hashes = {}
 
-    def get(self, key):
+    async def get(self, key):
         return self._kv.get(key)
 
-    def set(self, key, value, ex=None):
+    async def set(self, key, value, ex=None):
         self._kv[key] = value
         return True
 
-    def incr(self, key):
+    async def incr(self, key):
         self._kv[key] = str(int(self._kv.get(key, 0)) + 1)
         return int(self._kv[key])
 
-    def expire(self, key, ttl):
+    async def expire(self, key, ttl):
         return True
 
-    def hset(self, key, *args, **kwargs):
+    async def hset(self, key, *args, **kwargs):
         mapping = kwargs.get("mapping") or {}
         if len(args) >= 2:
             mapping[args[0]] = args[1]
@@ -634,7 +634,7 @@ class TestCausalErrorRecoveryIntegration:
         """Test that feedback loops improve confidence in recommendations."""
         detector = _make_detector_with_fake_redis()
         recovery_sys = CausalErrorRecovery()
-        recovery_sys._redis = _FakeSyncRedis()  # in-memory sync Redis so feedback roundtrips (#11144)
+        recovery_sys._redis = _FakeRecoveryRedis()  # in-memory Redis so feedback roundtrips (#11144)
 
         causal_chain = "Pool exhaustion → Connection denied"
         error = RuntimeError("Connection denied")

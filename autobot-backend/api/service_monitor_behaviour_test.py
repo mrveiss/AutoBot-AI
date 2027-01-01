@@ -180,13 +180,13 @@ def test_an_http_probe_maps_the_response_or_failure_to_a_status_and_reason(monke
 
 
 def test_the_redis_probe_reports_connected_or_a_fixed_unreachable_without_the_cause(monkeypatch) -> None:
-    client = SimpleNamespace(ping=Mock())
-    get_client = Mock(return_value=client)
-    monkeypatch.setattr(redis_module, "get_redis_client", get_client)
+    client = SimpleNamespace(ping=AsyncMock())
+    get_client = AsyncMock(return_value=client)
+    monkeypatch.setattr(redis_module, "get_async_redis_client", get_client)
 
     online = asyncio.run(_REAL_REDIS_CHECK())
     client.ping.side_effect = ConnectionError(LEAK)
     offline = asyncio.run(_REAL_REDIS_CHECK())
 
     assert (online, offline) == (("online", "Connected"), ("offline", "Unreachable"))
-    get_client.assert_called_with(async_client=False, database="main")
+    get_client.assert_awaited_with(database="main")

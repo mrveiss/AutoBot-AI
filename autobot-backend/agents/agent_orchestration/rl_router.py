@@ -270,16 +270,19 @@ class RLRouter(AsyncRedisClientMixin):
             return _EPSILON_START
 
     async def _decay_epsilon(self) -> None:
-        """Decay epsilon by the configured factor, respecting the floor."""
+        """Decay epsilon to the floor and count the step, in one transaction (#24525)."""
+
+        async def _decay(pipe) -> None:
+            raw = await pipe.get(_KEY_EPSILON)
+            current = float(raw) if raw is not None else _EPSILON_START
+            pipe.multi()
+            # Cosine-shaped decay via multiplicative step
+            pipe.set(_KEY_EPSILON, str(max(_EPSILON_MIN, current * _EPSILON_DECAY)))
+            pipe.incrby(_KEY_STEPS, 1)
+
         try:
             redis = await self._get_redis()
-            current = await self._get_epsilon()
-            step_raw = await redis.get(_KEY_STEPS)
-            steps = int(step_raw) + 1 if step_raw is not None else 1
-            # Cosine-shaped decay via multiplicative step
-            new_eps = max(_EPSILON_MIN, current * _EPSILON_DECAY)
-            await redis.set(_KEY_EPSILON, str(new_eps))
-            await redis.set(_KEY_STEPS, str(steps))
+            await redis.transaction(_decay, _KEY_EPSILON)  # retried when another step wrote first
         except Exception as exc:
             logger.debug("RL epsilon-decay failed: %s", exc)
 

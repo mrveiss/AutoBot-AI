@@ -12,8 +12,10 @@ import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from redis.exceptions import WatchError
 
 from llm_shared.models import LLMResponse
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 from tests.helpers._llm_service_double import make_llm_service_double
 
 from .rl_router import (
@@ -50,6 +52,19 @@ def _make_redis_mock(store: dict) -> AsyncMock:
     async def _set(key, value):
         store[key] = value.encode() if isinstance(value, str) else value
 
+    async def _incrby(key, amount):
+        store[key] = str(int(store.get(key, 0)) + amount).encode()
+
+    async def _transaction(func, *watches):
+        async with FakeAsyncPipeline(redis, detect_watch_conflicts=True) as pipe:
+            while True:
+                try:
+                    await pipe.watch(*watches)
+                    await func(pipe)
+                    return await pipe.execute()
+                except WatchError:
+                    continue
+
     async def _lpush(key, value):
         store.setdefault(key, [])
         store[key].insert(0, value.encode() if isinstance(value, str) else value)
@@ -67,6 +82,8 @@ def _make_redis_mock(store: dict) -> AsyncMock:
     redis.hgetall = _hgetall
     redis.get = _get
     redis.set = _set
+    redis.incrby = _incrby
+    redis.transaction = _transaction
     redis.lpush = _lpush
     redis.ltrim = _ltrim
     redis.lrange = _lrange

@@ -13,14 +13,15 @@ Issue #1287: Consolidated from batch.py — legacy batch optimization endpoints
 """
 
 import asyncio
-import json
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Dict, List, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api import batch_job_records as records
 from api.batch_dispatch import dispatch_batch
+from api.batch_job_records import get_template_key as _get_template_key  # noqa: F401 -- test seam
 from api.schemas_workflows import (
     APIBatchRequest,
     BatchChatInitResponse,
@@ -45,14 +46,12 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
-from autobot_shared.redis_utils import decode_redis_value
 from security.session_company import resolve_company_scope
 from services import batch_job_ownership as ownership
-from services.batch_job_store import UnreadableRecord, cancel_job
-from services.batch_job_store import deserialize_job as _deserialize_job
+from services.batch_job_store import cancel_job
+from services.batch_job_store import deserialize_job as _deserialize_job  # noqa: F401 -- test seam
 from services.batch_job_store import get_job_key as _get_job_key
-from services.batch_job_store import get_job_record
-from services.batch_job_store import get_logs_key as _get_logs_key
+from services.batch_job_store import get_logs_key as _get_logs_key  # noqa: F401 -- test seam
 from services.batch_job_store import get_schedule_key as _get_schedule_key
 from services.batch_job_store import serialize_job as _serialize_job
 
@@ -83,34 +82,16 @@ def _redis_or_503():
     return redis_client
 
 
-def _owned(redis_client, found, namespace, label: str, entity_id: str, current_user: dict) -> None:
-    """404 unless *found*, then the ownership check; every job/template/schedule route's guard (#744)."""
-    if not found:
-        raise HTTPException(status_code=404, detail=f"{label} {entity_id} not found")
-    ownership.require_access(redis_client, namespace, entity_id, current_user, label)
+async def _in_thread(operation, *args):
+    """Run ``operation(redis_client, *args)`` off the event loop; the record code is synchronous (#24525)."""
+    return await asyncio.to_thread(lambda: operation(_redis_or_503(), *args))
 
 
-def _read_job(redis_client, job_key: str) -> BatchJob | None:
-    """The job, or None when absent or (logged) unreadable, bad utf-8 included (#18751)."""
-    try:
-        job_data = get_job_record(redis_client, job_key)
-        return _deserialize_job(job_data) if job_data else None
-    except UnreadableRecord:
-        logger.error("batch job record %s is unreadable", job_key, exc_info=True)
-        return None
-
-
-def _load_owned_job(redis_client, job_id: str, current_user: dict):
-    """The ``(key, BatchJob)`` of a job the caller may access (404 when absent or unreadable, ownership-checked)."""
-    job_key = _get_job_key(job_id)
-    job = _read_job(redis_client, job_key)
-    _owned(redis_client, job, ownership.JOBS, "Job", job_id, current_user)  # unreadable: 404, as for a missing record
-    return job_key, job
-
-
-def _get_template_key(template_id: str) -> str:
-    """Generate Redis key for template data"""
-    return f"batch:template:{template_id}"
+def _cancel_owned(redis_client, job_id: str, current_user: dict) -> BatchJob:
+    """Cancel a job the caller may access."""
+    job = cancel_job(redis_client, records.load_owned_job(redis_client, job_id, current_user)[1])
+    records.require_owned(redis_client, job, ownership.JOBS, "Job", job_id, current_user)  # deleted mid-cancel: 404
+    return cast(BatchJob, job)
 
 
 def _require_croniter():
@@ -158,8 +139,6 @@ async def create_batch_job(
     Returns:
         BatchJob: Created job with ID and initial status
     """
-    redis_client = _redis_or_503()
-
     job_id = str(uuid.uuid4())
     now = datetime.now(tz=timezone.utc)
 
@@ -173,9 +152,8 @@ async def create_batch_job(
         created_at=now,
     )
 
-    ownership.create_record(
-        redis_client, ownership.JOBS, job_id, _get_job_key(job_id), _serialize_job(job), current_user, now.timestamp()
-    )
+    key, payload = _get_job_key(job_id), _serialize_job(job)
+    await _in_thread(ownership.create_record, ownership.JOBS, job_id, key, payload, current_user, now.timestamp())
 
     logger.info("Created batch job %s: %s", job_id, job_data.name)
     return job
@@ -206,17 +184,10 @@ async def list_batch_jobs(
     Returns:
         BatchJobList: List of jobs with counts
     """
-    redis_client = _redis_or_503()
-
-    job_ids = ownership.visible_ids(redis_client, ownership.JOBS, redis_client.smembers("batch:jobs:all"), current_user)
     jobs = []
     status_counts: Dict[str, int] = {}
 
-    for job_id in job_ids:
-        job_key = _get_job_key(job_id)
-        job = _read_job(redis_client, job_key)
-        if job is None:  # absent or unreadable
-            continue
+    for job in await _in_thread(records.read_jobs, current_user):
         status_counts[job.status.value] = status_counts.get(job.status.value, 0) + 1
 
         if status and job.status != status:
@@ -327,9 +298,7 @@ async def get_batch_job(
     Returns:
         BatchJob: Full job details
     """
-    redis_client = _redis_or_503()
-
-    return _load_owned_job(redis_client, job_id, current_user)[1]
+    return (await _in_thread(records.load_owned_job, job_id, current_user))[1]
 
 
 @router.delete("/{job_id}", response_model=BatchJobDeleteResponse)
@@ -343,20 +312,7 @@ async def delete_batch_job(
     current_user: dict = Depends(get_current_user),
 ):
     """Cancel and delete a batch job; an owner can delete an unreadable record too (#744, #18751)."""
-    redis_client = _redis_or_503()
-    job_key = _get_job_key(job_id)
-    _owned(redis_client, redis_client.exists(job_key), ownership.JOBS, "Job", job_id, current_user)  # no deserialising
-    job = _read_job(redis_client, job_key)  # None when unreadable: not provably running, so deleted as not running
-    if job is not None and job.status == BatchJobStatus.running:
-        job.status = BatchJobStatus.cancelled
-        redis_client.set(job_key, _serialize_job(job))
-
-    redis_client.delete(job_key)
-    redis_client.srem("batch:jobs:all", job_id)
-    ownership.forget_owner(redis_client, ownership.JOBS, job_id)
-    redis_client.zrem("batch:jobs:created", job_id)
-
-    redis_client.delete(_get_logs_key(job_id))
+    await _in_thread(records.delete_job, job_id, current_user)
 
     logger.info("Deleted batch job %s", job_id)
     return {"status": "success", "job_id": job_id, "message": "Job deleted"}
@@ -386,9 +342,7 @@ async def run_batch_job_now(
         BatchJob: Current job state (status unchanged until the worker
         picks up the task and transitions it to running).
     """
-    redis_client = _redis_or_503()
-
-    _, job = _load_owned_job(redis_client, job_id, current_user)
+    _, job = await _in_thread(records.load_owned_job, job_id, current_user)
     if job.status in (BatchJobStatus.running, BatchJobStatus.cancelled):
         raise HTTPException(status_code=409, detail=f"Job {job_id} is already {job.status.value}")
 
@@ -399,7 +353,7 @@ async def run_batch_job_now(
     # was three imports of a module deleted in #567: the same break repeated.
     from tasks.batch_job_tasks import run_batch_job
 
-    run_batch_job.delay(job_id)
+    await asyncio.to_thread(run_batch_job.delay, job_id)  # publishing to the broker blocks
     logger.info("Queued on-demand run of batch job %s", job_id)
     return job
 
@@ -412,10 +366,7 @@ async def run_batch_job_now(
 )
 async def cancel_batch_job(job_id: str, current_user: dict = Depends(get_current_user)):
     """Mark a job cancelled and stop further processing; the job and its logs are kept (#18751)."""
-    redis_client = _redis_or_503()
-    job = cancel_job(redis_client, _load_owned_job(redis_client, job_id, current_user)[1])
-    _owned(redis_client, job, ownership.JOBS, "Job", job_id, current_user)  # None: record deleted mid-cancel -> 404
-    return job
+    return await _in_thread(_cancel_owned, job_id, current_user)
 
 
 @router.get("/{job_id}/logs", response_model=List[BatchLogEntry])
@@ -439,18 +390,7 @@ async def get_job_logs(
     Returns:
         List[BatchLogEntry]: Job execution logs
     """
-    redis_client = _redis_or_503()
-
-    _owned(redis_client, redis_client.exists(_get_job_key(job_id)), ownership.JOBS, "Job", job_id, current_user)
-
-    log_entries = redis_client.lrange(_get_logs_key(job_id), 0, -1)
-
-    logs = []
-    for entry_bytes in log_entries:
-        entry = json.loads(decode_redis_value(entry_bytes))
-        logs.append(BatchLogEntry(**entry))
-
-    return logs
+    return await _in_thread(records.read_job_logs, job_id, current_user)
 
 
 # =============================================================================
@@ -472,22 +412,7 @@ async def list_batch_templates(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
-    template_ids = ownership.visible_ids(
-        redis_client, ownership.TEMPLATES, redis_client.smembers("batch:templates:all"), current_user
-    )
-    templates = []
-
-    for template_id in template_ids:
-        template_key = _get_template_key(template_id)
-        template_data = redis_client.get(template_key)
-
-        if template_data:
-            template_dict = json.loads(decode_redis_value(template_data))
-            templates.append(BatchTemplate(**template_dict))
-
-    return templates
+    return await _in_thread(records.read_templates, current_user)
 
 
 @router.post("/templates/", response_model=BatchTemplate)
@@ -507,8 +432,6 @@ async def create_batch_template(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
     template_id = str(uuid.uuid4())
     template = BatchTemplate(
         template_id=template_id,
@@ -520,7 +443,7 @@ async def create_batch_template(
 
     key = _get_template_key(template_id)
     payload = template.model_dump_json()
-    ownership.create_record(redis_client, ownership.TEMPLATES, template_id, key, payload, current_user)
+    await _in_thread(ownership.create_record, ownership.TEMPLATES, template_id, key, payload, current_user)
 
     logger.info("Created batch template %s: %s", template_id, name)
     return template
@@ -541,15 +464,7 @@ async def get_batch_template(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
-    template_key = _get_template_key(template_id)
-    template_data = redis_client.get(template_key)
-
-    _owned(redis_client, template_data, ownership.TEMPLATES, "Template", template_id, current_user)
-
-    template_dict = json.loads(decode_redis_value(template_data))
-    return BatchTemplate(**template_dict)
+    return await _in_thread(records.load_owned_template, template_id, current_user)
 
 
 @router.delete("/templates/{template_id}", response_model=BatchTemplateDeleteResponse)
@@ -567,14 +482,7 @@ async def delete_batch_template(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
-    template_key = _get_template_key(template_id)
-    _owned(redis_client, redis_client.exists(template_key), ownership.TEMPLATES, "Template", template_id, current_user)
-
-    redis_client.delete(template_key)
-    redis_client.srem("batch:templates:all", template_id)
-    ownership.forget_owner(redis_client, ownership.TEMPLATES, template_id)
+    await _in_thread(records.delete_template, template_id, current_user)
 
     logger.info("Deleted batch template %s", template_id)
     return {"status": "success", "template_id": template_id}
@@ -599,22 +507,7 @@ async def list_batch_schedules(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
-    schedule_ids = ownership.visible_ids(
-        redis_client, ownership.SCHEDULES, redis_client.smembers("batch:schedules:all"), current_user
-    )
-    schedules = []
-
-    for schedule_id in schedule_ids:
-        schedule_key = _get_schedule_key(schedule_id)
-        schedule_data = redis_client.get(schedule_key)
-
-        if schedule_data:
-            schedule_dict = json.loads(decode_redis_value(schedule_data))
-            schedules.append(BatchSchedule(**schedule_dict))
-
-    return schedules
+    return await _in_thread(records.read_schedules, current_user)
 
 
 @router.post("/schedules/", response_model=BatchSchedule)
@@ -634,9 +527,7 @@ async def create_batch_schedule(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
-    _owned(redis_client, redis_client.exists(_get_job_key(job_id)), ownership.JOBS, "Job", job_id, current_user)
+    await _in_thread(records.require_job, job_id, current_user)
 
     # Issue #12439: a brand-new schedule must fire on its next cron tick, not
     # immediately — dispatch_due_batch_schedules() treats next_run <= now as
@@ -659,7 +550,7 @@ async def create_batch_schedule(
 
     key = _get_schedule_key(schedule_id)
     payload = schedule.model_dump_json()
-    ownership.create_record(redis_client, ownership.SCHEDULES, schedule_id, key, payload, current_user)
+    await _in_thread(ownership.create_record, ownership.SCHEDULES, schedule_id, key, payload, current_user)
 
     logger.info("Created batch schedule %s for job %s", schedule_id, job_id)
     return schedule
@@ -685,14 +576,7 @@ async def update_batch_schedule(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
-    schedule_key = _get_schedule_key(schedule_id)
-    schedule_data = redis_client.get(schedule_key)
-
-    _owned(redis_client, schedule_data, ownership.SCHEDULES, "Schedule", schedule_id, current_user)
-
-    schedule = BatchSchedule(**json.loads(decode_redis_value(schedule_data)))
+    schedule = await _in_thread(records.load_owned_schedule, schedule_id, current_user)
     updates = update.model_dump(exclude_unset=True)
 
     # Issue #12439: recompute next_run when the cron expression changes or the
@@ -710,7 +594,7 @@ async def update_batch_schedule(
         except (CroniterError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=f"Invalid cron_expression: {exc}")
 
-    redis_client.set(schedule_key, schedule.model_dump_json())
+    await _in_thread(records.save_schedule, schedule_id, schedule.model_dump_json())
 
     logger.info("Updated batch schedule %s: %s", schedule_id, updates)
     return schedule
@@ -731,14 +615,7 @@ async def delete_batch_schedule(
 
     Issue #744: Requires authenticated user.
     """
-    redis_client = _redis_or_503()
-
-    schedule_key = _get_schedule_key(schedule_id)
-    _owned(redis_client, redis_client.exists(schedule_key), ownership.SCHEDULES, "Schedule", schedule_id, current_user)
-
-    redis_client.delete(schedule_key)
-    redis_client.srem("batch:schedules:all", schedule_id)
-    ownership.forget_owner(redis_client, ownership.SCHEDULES, schedule_id)
+    await _in_thread(records.delete_schedule, schedule_id, current_user)
 
     logger.info("Deleted batch schedule %s", schedule_id)
     return {"status": "success", "schedule_id": schedule_id}

@@ -309,9 +309,13 @@ async def list_conflicts(
     # Get all conflict keys (simplified - production would use sorted sets)
     conflict_keys = await redis.keys("conflict:*")
 
-    conflicts = []
+    pipe = redis.pipeline(transaction=False)
     for key in conflict_keys:
-        conflict_data = await redis.hgetall(key)
+        pipe.hgetall(key)
+    records = await pipe.execute()
+
+    conflicts = []
+    for key, conflict_data in zip(conflict_keys, records):
         if conflict_data:
             # The shared client is built with decode_responses=True, so keys() yields
             # str; a bare .decode() here raised AttributeError and @with_error_handling

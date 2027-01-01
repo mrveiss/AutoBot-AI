@@ -21,6 +21,7 @@ import pytest
 
 from agents.base_agent_types import AgentRequest
 from agents.npu_code_search_agent import NPUCodeSearchAgent, NpuCodeSearchResult, SearchStats
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -301,6 +302,9 @@ class _AsyncView:
 
     async def scard(self, key):
         return self.fake.scard(key)
+
+    def pipeline(self, transaction=True):
+        return FakeAsyncPipeline(self, transaction=transaction)
 
 
 def _two_roots(tmp_path):

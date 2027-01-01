@@ -166,7 +166,7 @@ class HardwarePerformanceMonitor:
         try:
             # Get multimodal processing stats from Redis
             if self.redis_client:
-                multimodal_stats = self.redis_client.hgetall("multimodal:performance_stats")
+                multimodal_stats = await asyncio.to_thread(self.redis_client.hgetall, "multimodal:performance_stats")
                 if multimodal_stats:
                     return MultiModalMetrics(
                         timestamp=time.time(),
@@ -707,7 +707,7 @@ class HardwarePerformanceMonitor:
                     expire_seconds = self.retention_hours * 3600
                     pipe.expire(key, expire_seconds)
 
-            pipe.execute()
+            await asyncio.to_thread(pipe.execute)
 
         except Exception as e:
             self.logger.error(f"Error persisting metrics to Redis: {e}")

@@ -57,10 +57,10 @@ class SecretStorageError(RuntimeError):
     """Raised when a trigger secret could not be written; the trigger is not registered."""
 
 
-def store_secret(redis: Any, trigger_id: str, stored: str, ttl: int) -> None:
+async def store_secret(redis: Any, trigger_id: str, stored: str, ttl: int) -> None:
     """Write the already-encrypted secret; raise :class:`SecretStorageError` on failure."""
     try:
-        redis.setex(f"{SECRET_PREFIX}{trigger_id}", ttl, stored)
+        await redis.setex(f"{SECRET_PREFIX}{trigger_id}", ttl, stored)
     except Exception as exc:
         logger.error("Storing the webhook secret for trigger %s failed: %s", trigger_id, type(exc).__name__)
         raise SecretStorageError("Webhook secret could not be stored") from exc

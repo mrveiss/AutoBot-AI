@@ -32,6 +32,7 @@ from services.trigger_service import (
     next_cron_run,
     validate_cron_expression,
 )
+from testkit.fake_trigger_redis import async_trigger_store
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -66,6 +67,11 @@ def _fake_redis_store() -> MagicMock:
     mock.srem.side_effect = lambda k, *vals: sets.get(k, set()).discard(vals[0])
     mock.smembers.side_effect = lambda k: sets.get(k, set())
     return mock
+
+
+def _fake_async_redis_store() -> MagicMock:
+    """The dict-backed store behind the ``redis.asyncio`` calls the service makes (#24525)."""
+    return async_trigger_store(_fake_redis_store())
 
 
 @pytest.fixture(autouse=True)
@@ -354,7 +360,7 @@ class TestTriggerConfigValidation:
 class TestTriggerServiceCRUD:
     @pytest.fixture()
     def fake_redis(self) -> MagicMock:
-        return _fake_redis_store()
+        return _fake_async_redis_store()
 
     @pytest.fixture()
     def svc(self) -> TriggerService:
@@ -362,7 +368,7 @@ class TestTriggerServiceCRUD:
 
     @pytest.mark.asyncio
     async def test_register_webhook_returns_id_and_stores(self, svc: TriggerService, fake_redis: MagicMock) -> None:
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = _make_config(TriggerType.WEBHOOK)
             trigger_id = await svc.register_trigger(cfg)
 
@@ -371,7 +377,7 @@ class TestTriggerServiceCRUD:
 
     @pytest.mark.asyncio
     async def test_register_cron_trigger(self, svc: TriggerService, fake_redis: MagicMock) -> None:
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = _make_config(TriggerType.CRON)
             trigger_id = await svc.register_trigger(cfg)
             triggers = await svc.list_triggers()
@@ -380,7 +386,7 @@ class TestTriggerServiceCRUD:
 
     @pytest.mark.asyncio
     async def test_list_by_workflow_id(self, svc: TriggerService, fake_redis: MagicMock) -> None:
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg1 = _make_config(TriggerType.WEBHOOK)
             cfg2 = TriggerConfig(trigger_type=TriggerType.WEBHOOK, workflow_id="other-wf", config={})
             await svc.register_trigger(cfg1)
@@ -394,7 +400,7 @@ class TestTriggerServiceCRUD:
 
     @pytest.mark.asyncio
     async def test_unregister_removes_from_list(self, svc: TriggerService, fake_redis: MagicMock) -> None:
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = _make_config(TriggerType.WEBHOOK)
             trigger_id = await svc.register_trigger(cfg)
             await svc.unregister_trigger(trigger_id)
@@ -417,9 +423,9 @@ class TestFireTrigger:
         async def mock_launcher(workflow_id: str, payload: Dict[str, Any]) -> None:
             launched.append((workflow_id, payload))
 
-        fake_redis = _fake_redis_store()
+        fake_redis = _fake_async_redis_store()
 
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = _make_config(TriggerType.WEBHOOK)
             trigger_id = await svc.register_trigger(cfg)
             await svc.start(mock_launcher)
@@ -439,9 +445,9 @@ class TestFireTrigger:
         async def mock_launcher(workflow_id: str, payload: Dict[str, Any]) -> None:
             launched.append(workflow_id)
 
-        fake_redis = _fake_redis_store()
+        fake_redis = _fake_async_redis_store()
 
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = TriggerConfig(
                 trigger_type=TriggerType.WEBHOOK,
                 workflow_id="wf-cond",
@@ -478,9 +484,9 @@ class TestFireTrigger:
         async def mock_launcher(wf: str, p: Dict) -> None:
             launched.append(wf)
 
-        fake_redis = _fake_redis_store()
+        fake_redis = _fake_async_redis_store()
 
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = TriggerConfig(
                 trigger_type=TriggerType.WEBHOOK,
                 workflow_id="wf-disabled",
@@ -506,9 +512,9 @@ class TestWebhookSignatureValidation:
     @pytest.mark.asyncio
     async def test_valid_signature_accepted(self) -> None:
         svc = TriggerService()
-        fake_redis = _fake_redis_store()
+        fake_redis = _fake_async_redis_store()
 
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = _make_config(TriggerType.WEBHOOK)
             trigger_id = await svc.register_trigger(cfg)
 
@@ -523,9 +529,9 @@ class TestWebhookSignatureValidation:
     @pytest.mark.asyncio
     async def test_invalid_signature_rejected(self) -> None:
         svc = TriggerService()
-        fake_redis = _fake_redis_store()
+        fake_redis = _fake_async_redis_store()
 
-        with patch("services.trigger_service.get_redis_client", return_value=fake_redis):
+        with patch("services.trigger_service.get_async_redis_client", return_value=fake_redis):
             cfg = _make_config(TriggerType.WEBHOOK)
             trigger_id = await svc.register_trigger(cfg)
 

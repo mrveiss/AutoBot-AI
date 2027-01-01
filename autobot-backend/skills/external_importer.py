@@ -171,6 +171,15 @@ def _read_adjacent_py(skill_md_path: str) -> str | None:
         return fh.read()
 
 
+def _read_skill_tree(root: str) -> list[tuple[str, str, str | None]]:
+    """``(path, SKILL.md text, skill.py text)`` of every skill under *root*. Blocking: walks and reads."""
+    skills = []
+    for path in _walk_skill_mds(root):
+        with open(path, encoding="utf-8") as fh:
+            skills.append((path, fh.read(), _read_adjacent_py(path)))
+    return skills
+
+
 def _build_package_from_manifest(
     manifest: dict[str, Any],
     skill_md_text: str,
@@ -247,19 +256,16 @@ class ExternalSkillImporter:
             # https/ssh scheme and blocking private IP ranges
             await _run_git(*_clone_args(ref, url, clone_dir))
 
-        skill_md_paths = _walk_skill_mds(clone_dir)
-        logger.info("Found %d SKILL.md file(s) in %s", len(skill_md_paths), clone_dir)
+        skill_files = await asyncio.to_thread(_read_skill_tree, clone_dir)
+        logger.info("Found %d SKILL.md file(s) in %s", len(skill_files), clone_dir)
 
         packages: list[SkillPackage] = []
-        for path in skill_md_paths:
-            with open(path, encoding="utf-8") as fh:
-                text = fh.read()
+        for path, text, skill_py in skill_files:
             try:
                 manifest = parse_manifest(text)
             except ValueError as exc:
                 logger.warning("Skipping %s: %s", path, exc)
                 continue
-            skill_py = _read_adjacent_py(path)
             pkg = _build_package_from_manifest(
                 manifest=manifest,
                 skill_md_text=text,

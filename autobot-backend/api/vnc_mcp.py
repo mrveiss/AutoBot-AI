@@ -10,6 +10,7 @@ Integrates with backend VNC proxy for browser and desktop observation
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -555,8 +556,7 @@ async def desktop_screenshot_mcp() -> Metadata:
                     "action": "screenshot",
                 }
 
-            with open(tmp_path, "rb") as f:
-                image_data = base64.b64encode(f.read()).decode("utf-8")
+            image_data = base64.b64encode(await asyncio.to_thread(Path(tmp_path).read_bytes)).decode("utf-8")
 
         return {
             "success": True,

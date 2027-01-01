@@ -226,6 +226,9 @@ class _FakeAsyncRedis:
     async def delete(self, *keys: str) -> int:
         return self._sync.delete(*keys)
 
+    async def getdel(self, key: str) -> str | None:
+        return self._sync.getdel(key)
+
 
 @pytest.fixture(autouse=True)
 def redis_client(monkeypatch):
@@ -241,10 +244,7 @@ def redis_client(monkeypatch):
     ``user_id`` column, so SQLite rejected the INSERT and seven tests reported
     500-vs-201. Locally the same guard skipped all nineteen, so the pairing
     endpoints were verified in neither environment.
-
-    Injecting the double removes the ambient dependency entirely and pins the
-    name the router resolves (``api.mobile_devices`` binds ``get_redis_client``
-    at import), so the tests exercise the real endpoint logic everywhere.
+    The double pins the name the router resolves (``get_async_redis_client``).
     """
     import api.mobile_devices as mobile_devices_module
     import services.device_jwt as device_jwt_module
@@ -255,7 +255,7 @@ def redis_client(monkeypatch):
     async def _get_async_client(**_kwargs):
         return async_client
 
-    monkeypatch.setattr(mobile_devices_module, "get_redis_client", lambda **_kwargs: client)
+    monkeypatch.setattr(mobile_devices_module, "get_async_redis_client", _get_async_client)
     monkeypatch.setattr(device_jwt_module, "get_async_redis_client", _get_async_client)
     return client
 

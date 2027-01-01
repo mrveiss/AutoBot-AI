@@ -53,6 +53,19 @@ silent exemption and a clean tree read identically, which is the failure
 ``MEASUREMENT_DISCIPLINE.md`` calls "did not look" wearing "nothing found".
 Test files stay fully in scope for ``requests.*`` and ``Path.*``.
 
+## Synchronous Redis (#24525)
+
+``get_redis_client()`` returns the synchronous client unless ``async_client=True``. A
+command sent with it from an ``async def`` holds the event loop for the round trip.
+Flagged: a call that is not awaited on a name bound to that client -- in the same
+function, at module level, or as ``self.<name>`` anywhere in the same file -- or on a
+pipeline or pubsub made from it, or straight on ``get_redis_client()``.
+
+Not seen, so "0 found" is read correctly: a client received as a parameter, returned by
+a helper, imported from another module or bound in a base class in another file; a sync
+method that sends the command and is called from async code; and an ``await`` on a sync
+client's reply, which fails at run time instead of blocking quietly.
+
 ## Allowlist
 
 A line containing ``# noqa: ASYNC_BLOCKING_IO`` (case-insensitive) on the
@@ -147,6 +160,13 @@ _MODULE_BLOCKING_CALLS = {
     ("os", "system"): "os.system",
 }
 
+SYNC_REDIS = "sync Redis"
+
+#: Methods that build a local object and send nothing.
+_REDIS_LOCAL_METHODS = frozenset({"pipeline", "pubsub", "lock", "register_script"})
+#: The methods of a pipeline or pubsub that do reach the server; the others only queue.
+_REDIS_HANDLE_SENDS = frozenset({"execute", "watch", "subscribe", "listen", "get_message"})
+
 _GUIDANCE = {
     "requests.*": (
         "  → Replace with `httpx.AsyncClient`. Share a single client instance per\n"
@@ -169,6 +189,10 @@ _GUIDANCE = {
         "  → `await asyncio.create_subprocess_exec(...)`, or\n"
         "    `await asyncio.to_thread(subprocess.run, argv)` with a fixed argv."
     ),
+    SYNC_REDIS: (
+        "  → `client = await get_async_redis_client(...)` and await each command; where\n"
+        "    a sync API must stay, `await asyncio.to_thread(...)` (#24525)."
+    ),
     "Path.read/write_text/bytes": (
         "  → Replace with `aiofiles` for streaming, or wrap a one-shot call:\n"
         "      content = await asyncio.to_thread(path.read_text, encoding='utf-8')\n"
@@ -181,7 +205,7 @@ _GUIDANCE = {
 #: body owns its loop, so these are not enforced in test files -- see the
 #: module docstring. `requests.*` and `Path.*` are deliberately absent: those
 #: stay enforced everywhere, which is the status quo this widening preserves.
-_LOOP_ONLY_KINDS: frozenset[str] = frozenset({"subprocess.*", "sqlite3.connect", "time.sleep", "os.system"})
+_LOOP_ONLY_KINDS: frozenset[str] = frozenset({"subprocess.*", "sqlite3.connect", "time.sleep", "os.system", SYNC_REDIS})
 
 
 def _is_test_path(rel_posix: str) -> bool:
@@ -244,6 +268,79 @@ def imported_callables(tree: ast.AST) -> dict[str, tuple[str, str]]:
     return callables
 
 
+def _dotted(node: ast.AST) -> str | None:
+    """``a`` or ``a.b.c`` for a name or attribute chain, else None."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted(node.value)
+        return f"{base}.{node.attr}" if base else None
+    return None
+
+
+def _is_sync_client_call(node: ast.AST) -> bool:
+    """A ``get_redis_client(...)`` call that does not ask for the async client."""
+    if isinstance(node, ast.BoolOp):  # `injected or get_redis_client()`
+        node = node.values[-1]
+    if not isinstance(node, ast.Call) or (_dotted(node.func) or "").split(".")[-1] != "get_redis_client":
+        return False
+    asked = [k.value for k in node.keywords if k.arg == "async_client"] + node.args[:1]
+    return all(isinstance(value, ast.Constant) and value.value is False for value in asked)
+
+
+def _bindings(nodes, is_source) -> set[str]:
+    """Names assigned, in *nodes*, from a value *is_source* accepts."""
+    names: set[str] = set()
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None and is_source(node.value):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(filter(None, map(_dotted, targets)))
+    return names
+
+
+def _own_nodes(function: ast.AsyncFunctionDef):
+    """The nodes of *function* without its nested functions, classes and lambdas."""
+    stack: list[ast.AST] = list(function.body)
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            yield node
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _function_redis_calls(function: ast.AsyncFunctionDef, outer: set[str]):
+    """The un-awaited calls in *function* that send a command on a synchronous client."""
+    nodes = list(_own_nodes(function))
+    clients = outer | _bindings(nodes, _is_sync_client_call)
+
+    def _from_client(value: ast.AST) -> bool:
+        func = value.func if isinstance(value, ast.Call) else None
+        return (
+            isinstance(func, ast.Attribute) and func.attr in ("pipeline", "pubsub") and _dotted(func.value) in clients
+        )
+
+    handles = _bindings(nodes, _from_client)
+    awaited = {id(node.value) for node in nodes if isinstance(node, ast.Await)}
+    for node in nodes:
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or id(node) in awaited:
+            continue
+        receiver, method = _dotted(node.func.value), node.func.attr
+        on_client = receiver in clients or _is_sync_client_call(node.func.value)
+        if (on_client and method not in _REDIS_LOCAL_METHODS) or (
+            receiver in handles and method in _REDIS_HANDLE_SENDS
+        ):
+            yield node
+
+
+def sync_redis_calls(tree: ast.Module):
+    """Every synchronous Redis command sent from an ``async def`` in *tree*."""
+    module_level = _bindings(tree.body, _is_sync_client_call)
+    attributes = {name for name in _bindings(ast.walk(tree), _is_sync_client_call) if name.startswith("self.")}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AsyncFunctionDef):
+            yield from _function_redis_calls(node, module_level | attributes)
+
+
 class _AsyncBlockingIOVisitor(ast.NodeVisitor):
     """Walks the AST and records banned calls inside ``async def`` bodies."""
 
@@ -281,6 +378,12 @@ class _AsyncBlockingIOVisitor(ast.NodeVisitor):
             self.generic_visit(node)
         finally:
             self._async_depth = saved
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        # A lambda's body runs when it is called, usually in a thread (`to_thread(lambda: ...)`).
+        saved, self._async_depth = self._async_depth, 0
+        self.generic_visit(node)
+        self._async_depth = saved
 
     def visit_Call(self, node: ast.Call) -> None:
         if self._async_depth > 0:
@@ -363,6 +466,8 @@ def check_file(path: Path) -> List[_Violation]:
         return []
     visitor = _AsyncBlockingIOVisitor(path, source.splitlines(), imported_modules(tree), imported_callables(tree))
     visitor.visit(tree)
+    for call in sync_redis_calls(tree):
+        visitor._record(call, SYNC_REDIS)
     return visitor.violations
 
 

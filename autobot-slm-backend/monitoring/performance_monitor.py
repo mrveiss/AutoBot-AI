@@ -27,7 +27,7 @@ from metrics_types import DatabaseMetrics, HostPerformanceMetrics, InterVMMetric
 from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, FirstWriteFileHandler
 from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.ollama_urls import ollama_version_url
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client, get_redis_client
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import utc_timestamp
@@ -100,12 +100,12 @@ class FleetPerformanceMonitor:
     async def initialize_redis_connection(self):
         """Initialize Redis connection for metrics storage using canonical utility."""
         try:
-            self.redis_client = get_redis_client(database="metrics")
+            self.redis_client = await get_async_redis_client(database="metrics")
             if self.redis_client is None:
                 raise Exception("Redis client initialization returned None")
 
             # Test connection
-            self.redis_client.ping()
+            await self.redis_client.ping()
             self.logger.info("✅ Redis connection established for metrics storage")
         except Exception as e:
             self.logger.error(f"❌ Failed to connect to Redis for metrics: {e}")
@@ -220,8 +220,8 @@ class FleetPerformanceMonitor:
         try:
             if service_name == "redis":
                 # Special handling for Redis - use canonical pattern
-                redis_test = get_redis_client(async_client=False, database="main")
-                redis_test.ping()
+                redis_test = await get_async_redis_client(database="main")
+                await redis_test.ping()
                 response_time = time.time() - start_time
                 return ServiceMetrics(
                     timestamp=utc_timestamp(),
@@ -328,7 +328,7 @@ class FleetPerformanceMonitor:
             for db_num in redis_dbs:
                 start_time = time.time()
                 db_name = db_map.get(db_num, "main")
-                db_metrics.append(self._test_single_redis_db(db_num, db_name, start_time))
+                db_metrics.append(await asyncio.to_thread(self._test_single_redis_db, db_num, db_name, start_time))
         except Exception as e:
             self.logger.error(f"Error in database performance testing: {e}")
 
@@ -491,7 +491,7 @@ class FleetPerformanceMonitor:
         if self.redis_client:
             try:
                 # Store latest metrics
-                self.redis_client.hset(
+                await self.redis_client.hset(
                     "autobot:performance:latest",
                     mapping={
                         "timestamp": timestamp,
@@ -500,11 +500,11 @@ class FleetPerformanceMonitor:
                 )
 
                 # Store historical metrics (keep last 1000 entries)
-                self.redis_client.lpush(
+                await self.redis_client.lpush(
                     "autobot:performance:history",
                     json.dumps({"timestamp": timestamp, "data": metrics}, default=str),
                 )
-                self.redis_client.ltrim("autobot:performance:history", 0, 999)
+                await self.redis_client.ltrim("autobot:performance:history", 0, 999)
 
             except Exception as e:
                 self.logger.error(f"Error storing metrics in Redis: {e}")

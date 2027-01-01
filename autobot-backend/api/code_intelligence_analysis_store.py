@@ -201,11 +201,9 @@ async def _forget(redis, ids: list[str]) -> int:
 
 async def _repoint_latest(redis, names: set[str | None], gone: set[str]) -> None:
     """Point each filename in *names* whose newest id is in *gone* at its next newest, or drop it."""
-    stale = []
-    for name in names:
-        newest = decode_redis_value(await redis.hget(ANALYSIS_LATEST_KEY, name)) if name else None
-        if newest in gone:
-            stale.append(name)
+    named = [name for name in names if name]
+    newest = await redis.hmget(ANALYSIS_LATEST_KEY, named) if named else []
+    stale = [name for name, value in zip(named, newest) if decode_redis_value(value) in gone]
     if not stale:
         return
     summaries = [json.loads(v) for v in await redis.hvals(ANALYSIS_SUMMARY_KEY)]

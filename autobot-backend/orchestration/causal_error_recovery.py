@@ -18,7 +18,7 @@ from enum import Enum
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.time_utils import now_utc
 from constants.ttl_constants import TTL_30_DAYS
 from orchestration.causal_error_analyzer import CausalErrorAnalysis
@@ -143,11 +143,9 @@ class CausalErrorRecovery:
     def __init__(self):
         self._redis: Any | None = None
 
-    def _get_redis(self) -> Any:
-        """Lazy-init sync Redis client."""
-        if self._redis is None:
-            self._redis = get_redis_client(async_client=False, database="main")
-        return self._redis
+    async def _get_redis(self) -> Any:
+        """The async Redis client; not kept, as a client belongs to its event loop (#24525)."""
+        return self._redis or await get_async_redis_client(database="main")
 
     async def recommend_recovery(
         self,
@@ -175,7 +173,7 @@ class CausalErrorRecovery:
 
         # Check if this is a known failure pattern
         pattern_hash = self._hash_causal_chain(causal_analysis.causal_chain)
-        pattern_frequency, is_known = self._check_pattern(pattern_hash)
+        pattern_frequency, is_known = await self._check_pattern(pattern_hash)
 
         # Generate recovery actions based on error type and context
         recovery_actions = self._generate_recovery_actions(error, error_type, causal_analysis, execution_context)
@@ -226,15 +224,15 @@ class CausalErrorRecovery:
 
         return hashlib.md5(causal_chain.encode(), usedforsecurity=False).hexdigest()[:16]
 
-    def _check_pattern(self, pattern_hash: str) -> tuple[int, bool]:
+    async def _check_pattern(self, pattern_hash: str) -> tuple[int, bool]:
         """Check if a pattern is known and return frequency."""
         try:
-            redis = self._get_redis()
+            redis = await self._get_redis()
             if redis is None:
                 logger.warning("Pattern-frequency check degraded — Redis unavailable (hash=%s)", pattern_hash)
                 return 0, False
             count_key = f"{FAILURE_PATTERN_PREFIX}{pattern_hash}{FAILURE_PATTERN_COUNT_SUFFIX}"
-            count = redis.get(count_key)
+            count = await redis.get(count_key)
             if count:
                 frequency = int(count)
                 return frequency, True
@@ -417,19 +415,19 @@ class CausalErrorRecovery:
         pattern_hash = self._hash_causal_chain(recovery_plan.causal_chain)
 
         try:
-            redis = self._get_redis()
+            redis = await self._get_redis()
             if redis is None:
                 logger.warning("Recovery-attempt recording degraded — Redis unavailable (hash=%s)", pattern_hash)
                 return
 
             # Increment pattern count
             count_key = f"{FAILURE_PATTERN_PREFIX}{pattern_hash}{FAILURE_PATTERN_COUNT_SUFFIX}"
-            redis.incr(count_key)
-            redis.expire(count_key, TTL_30_DAYS)
+            await redis.incr(count_key)
+            await redis.expire(count_key, TTL_30_DAYS)
 
             # Store causal chain
             chain_key = f"{FAILURE_PATTERN_PREFIX}{pattern_hash}{FAILURE_PATTERN_CHAIN_SUFFIX}"
-            redis.set(chain_key, recovery_plan.causal_chain, ex=TTL_30_DAYS)
+            await redis.set(chain_key, recovery_plan.causal_chain, ex=TTL_30_DAYS)
 
             # Record resolution (which action actually worked)
             if success:
@@ -438,12 +436,12 @@ class CausalErrorRecovery:
                     "outcome": outcome or "success",
                     "timestamp": now_utc().isoformat(),
                 }
-                redis.hset(
+                await redis.hset(
                     f"{FAILURE_PATTERN_PREFIX}{pattern_hash}{FAILURE_PATTERN_RESOLUTIONS_SUFFIX}",
                     action_taken.value,
                     json.dumps(resolution_data),
                 )
-                redis.expire(
+                await redis.expire(
                     f"{FAILURE_PATTERN_PREFIX}{pattern_hash}{FAILURE_PATTERN_RESOLUTIONS_SUFFIX}",
                     TTL_30_DAYS,
                 )

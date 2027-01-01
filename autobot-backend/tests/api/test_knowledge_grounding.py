@@ -39,6 +39,7 @@ from knowledge.ownership import KnowledgeOwnership
 from services.grounded_agent import GroundedAgent, get_grounded_agent
 from services.grounded_agent_models import GroundedResponse
 from services.knowledge_grounding_models import Claim, ClaimStatus, VerificationMethod, VerifiedClaim
+from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 
 @pytest.fixture
@@ -481,9 +482,8 @@ async def test_api_verify_claim_endpoint(mock_app):
 
 @pytest.mark.asyncio
 async def test_api_list_conflicts_endpoint(mock_app):
-    """GET /kb-conflicts must page and shape conflicts read from Redis."""
-    fake_redis = AsyncMock()
-    fake_redis.keys = AsyncMock(return_value=["conflict:c1"])
+    fake_redis = AsyncMock(keys=AsyncMock(return_value=["conflict:c1"]))
+    fake_redis.pipeline = lambda transaction=True: FakeAsyncPipeline(fake_redis)
     conflict = {"status": "pending", "severity": Severity.HIGH.value, "description": "conflict", "timestamp": "100.0"}
     fake_redis.hgetall = AsyncMock(return_value=conflict)
 

@@ -10,7 +10,7 @@ GETs into a single pipeline.execute() instead of one redis_client.get() per key.
 """
 
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -29,11 +29,11 @@ def _make_sync_redis_scan(scan_pages, pipeline_values):
         pipeline_values: list returned by pipe.execute().
     """
     redis = MagicMock()
-    redis.scan.side_effect = scan_pages
+    redis.scan = AsyncMock(side_effect=scan_pages)
 
     pipe = MagicMock()
     pipe.get = MagicMock()
-    pipe.execute = MagicMock(return_value=pipeline_values)
+    pipe.execute = AsyncMock(return_value=pipeline_values)
     redis.pipeline.return_value = pipe
 
     return redis, pipe
@@ -74,7 +74,7 @@ async def test_fallback_status_pipeline_batches_gets():
     mock_manager.list_chains.return_value = {}
 
     with (
-        patch("api.llm_providers.get_redis_client", return_value=fake_redis),
+        patch("api.llm_providers.get_async_redis_client", return_value=fake_redis),
         patch("api.llm_providers.get_fallback_chain_manager", return_value=mock_manager),
     ):
         result = await get_fallback_status(
@@ -103,7 +103,7 @@ async def test_fallback_status_empty_scan_skips_pipeline():
     mock_manager.list_chains.return_value = {}
 
     with (
-        patch("api.llm_providers.get_redis_client", return_value=fake_redis),
+        patch("api.llm_providers.get_async_redis_client", return_value=fake_redis),
         patch("api.llm_providers.get_fallback_chain_manager", return_value=mock_manager),
     ):
         result = await get_fallback_status(
@@ -128,7 +128,7 @@ async def test_fallback_status_malformed_json_skips_key():
     mock_manager.list_chains.return_value = {}
 
     with (
-        patch("api.llm_providers.get_redis_client", return_value=fake_redis),
+        patch("api.llm_providers.get_async_redis_client", return_value=fake_redis),
         patch("api.llm_providers.get_fallback_chain_manager", return_value=mock_manager),
     ):
         result = await get_fallback_status(

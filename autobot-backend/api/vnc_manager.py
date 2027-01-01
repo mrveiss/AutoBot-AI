@@ -1244,8 +1244,7 @@ async def save_session_screenshot(
 
     # Decode and save
     image_data = base64.b64decode(screenshot_result["image_data"])
-    with open(screenshot_path, "wb") as f:
-        f.write(image_data)
+    await asyncio.to_thread(screenshot_path.write_bytes, image_data)
 
     # Add to session state
     async with _session_lock:

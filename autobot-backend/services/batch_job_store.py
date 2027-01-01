@@ -78,6 +78,23 @@ def get_job_record(redis_client, key: str):
         raise UnreadableRecord(f"unreadable batch job record: {exc}") from exc
 
 
+def _record_or_none(redis_client, key: str):
+    """One GET that answers None, logged, for a record that cannot be decoded."""
+    try:
+        return get_job_record(redis_client, key)
+    except UnreadableRecord:
+        logger.error("batch job record %s is unreadable", key, exc_info=True)
+        return None
+
+
+def get_job_records(redis_client, keys: list) -> list:
+    """MGET job records. One undecodable record reads as None and does not fail the others (#18751)."""
+    try:
+        return redis_client.mget(keys) if keys else []
+    except UnicodeDecodeError:  # decode_responses client: read one by one to find the bad record
+        return [_record_or_none(redis_client, key) for key in keys]
+
+
 def serialize_schedule(schedule: BatchSchedule) -> str:
     """Serialize a BatchSchedule to JSON string."""
     return schedule.model_dump_json()

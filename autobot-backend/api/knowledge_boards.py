@@ -126,13 +126,10 @@ async def create_board(
 
     board_id = request.board_id or str(uuid.uuid4()).replace("-", "")[:16]
 
-    # Guard against duplicates
-    existing = await redis_client.hget(_BOARDS_KEY, board_id)
-    if existing:
-        raise HTTPException(status_code=409, detail=f"Board '{board_id}' already exists")
-
     entry = _board_entry(board_id, request.name, request.description)
-    await redis_client.hset(_BOARDS_KEY, board_id, json.dumps(entry))
+    # HSETNX: checking and writing in one step, so two creates cannot both succeed (#24525)
+    if not await redis_client.hsetnx(_BOARDS_KEY, board_id, json.dumps(entry)):
+        raise HTTPException(status_code=409, detail=f"Board '{board_id}' already exists")
 
     logger.info("Created knowledge board: board_id=%s name='%s'", board_id, request.name)
     return {"board_id": board_id, "name": request.name, "created": True}

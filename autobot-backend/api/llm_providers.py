@@ -19,7 +19,7 @@ from api.schemas_llm_providers import LLMProviderListData, LLMProviderSwitchData
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client
 from llm_shared.fallback_chain import get_fallback_chain_manager
 from services.llm_provider_switch import SWITCH_NOT_SAVED, SwitchStoreUnavailable
 from services.llm_service import get_llm_service
@@ -156,12 +156,12 @@ async def get_fallback_status(
     # Get active fallbacks from Redis
     active_fallbacks: List[Dict[str, Any]] = []
     try:
-        redis_client = get_redis_client(database="main")
+        redis_client = await get_async_redis_client(database="main")
         # Collect all matching keys across all scan pages (#10808: avoid N+1)
         all_keys: List = []
         scan_cursor = 0
         while True:
-            scan_cursor, keys = redis_client.scan(
+            scan_cursor, keys = await redis_client.scan(
                 scan_cursor,
                 match="llm:fallback:active:*",
                 count=100,
@@ -175,7 +175,7 @@ async def get_fallback_status(
             pipe = redis_client.pipeline()
             for key in all_keys:
                 pipe.get(key)
-            raw_values = pipe.execute()
+            raw_values = await pipe.execute()
             for key, data in zip(all_keys, raw_values):
                 try:
                     if data:

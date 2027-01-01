@@ -33,6 +33,41 @@ logger = get_logger(__name__)
 _KB_RETENTION_DAYS = ssot_config.kb_retention_days
 
 _FACT_PATTERN = "fact:*"
+_FACT_FIELDS = ["timestamp", "metadata"]
+
+
+def _hmget_or_error(redis_client, key):
+    """One fact's fields, or the decode error that makes it a skipped fact."""
+    try:
+        return redis_client.hmget(key, _FACT_FIELDS)
+    except UnicodeDecodeError as exc:
+        return exc
+
+
+def _read_fact_fields(redis_client, keys: list) -> list:
+    """The retention fields of one SCAN page in one round trip; a failed key yields its error."""
+    pipe = redis_client.pipeline(transaction=False)
+    for key in keys:
+        pipe.hmget(key, _FACT_FIELDS)
+    try:
+        return pipe.execute(raise_on_error=False)
+    except UnicodeDecodeError:  # one undecodable value must not lose the page
+        return [_hmget_or_error(redis_client, key) for key in keys]
+
+
+def _expired_age(fields, cutoff: datetime) -> int | None:
+    """Age in days when the fact is to be removed, else None; raises when it has no readable timestamp."""
+    if isinstance(fields, Exception):
+        raise fields
+    raw_ts, metadata = fields
+    if not raw_ts:
+        raise ValueError("no timestamp")
+    fact_ts = datetime.fromisoformat(decode_redis_value(raw_ts))
+    if fact_ts.tzinfo is None:
+        fact_ts = fact_ts.replace(tzinfo=timezone.utc)
+    if fact_ts >= cutoff or is_retention_exempt(metadata):  # Claude-memory and synced facts are kept (2026-11-27)
+        return None
+    return (datetime.now(timezone.utc) - fact_ts).days
 
 
 def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[str, int]], int]:
@@ -44,26 +79,14 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
     cursor: int = 0
     while True:
         cursor, keys = redis_client.scan(cursor, match=_FACT_PATTERN, count=200)
-        for key in keys:
+        # only fact hashes, not the other fact: key families
+        facts = [key for key in keys if is_fact_key(decode_redis_value(key))]
+        for key, fields in zip(facts, _read_fact_fields(redis_client, facts) if facts else []):
             key_str = decode_redis_value(key)
-            if not is_fact_key(key_str):  # only fact hashes, not the other fact: key families
-                continue
-            fact_id = key_str.split(":", 1)[1]
             try:
-                raw_ts = redis_client.hget(key, "timestamp")
-                if not raw_ts:
-                    skipped += 1
-                    continue
-                ts_str = decode_redis_value(raw_ts)
-                fact_ts = datetime.fromisoformat(ts_str)
-                if fact_ts.tzinfo is None:
-                    fact_ts = fact_ts.replace(tzinfo=timezone.utc)
-                if fact_ts >= cutoff:
-                    continue
-                if is_retention_exempt(redis_client.hget(key, "metadata")):
-                    continue  # Claude-memory and connector-synced facts are kept (owner decision 2026-11-27)
-                age_days = (datetime.now(timezone.utc) - fact_ts).days
-                candidates.append((fact_id, age_days))
+                age_days = _expired_age(fields, cutoff)
+                if age_days is not None:
+                    candidates.append((key_str.split(":", 1)[1], age_days))
             except Exception as exc:
                 skipped += 1
                 logger.debug("Skipping %s — cannot parse timestamp: %s", key_str, exc)

@@ -24,7 +24,7 @@ from autobot_shared.code_graph import resolve_import_from_module
 from autobot_shared.env_utils import blank_to_none, env_float
 from autobot_shared.error_boundaries import ErrorCategory, bounded, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_config import config
 from constants.ttl_constants import TTL_5_MINUTES
 from utils.io_executor import get_analytics_executor
@@ -494,8 +494,8 @@ async def get_cached_call_graph(project_root: str) -> dict | None:
     """
     try:
         cache_key = _get_cache_key(project_root)
-        redis_client = get_redis_client(async_client=False, database="cache")
-        cached = redis_client.get(cache_key)
+        redis_client = await get_async_redis_client(database="cache")
+        cached = await redis_client.get(cache_key)
         if cached:
             logger.debug("Call graph cache hit for path: %s", project_root)
             return json.loads(cached)
@@ -517,8 +517,8 @@ async def _set_cached_call_graph(project_root: str, data: dict) -> None:
     """
     try:
         cache_key = _get_cache_key(project_root)
-        redis_client = get_redis_client(async_client=False, database="cache")
-        redis_client.setex(cache_key, CALL_GRAPH_CACHE_TTL, json.dumps(data))
+        redis_client = await get_async_redis_client(database="cache")
+        await redis_client.setex(cache_key, CALL_GRAPH_CACHE_TTL, json.dumps(data))
         logger.debug(
             "Call graph cached for %d seconds (path: %s)",
             CALL_GRAPH_CACHE_TTL,

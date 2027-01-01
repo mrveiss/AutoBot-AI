@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client
 from constants.ttl_constants import TTL_5_MINUTES
 
 logger = get_logger(__name__)
@@ -45,8 +45,8 @@ async def get_cached_prediction(source_id: str, include_pattern: str, limit: int
     """
     try:
         cache_key = cache_key_for(source_id, include_pattern, limit)
-        redis_client = get_redis_client(async_client=False, database="cache")
-        cached = redis_client.get(cache_key)
+        redis_client = await get_async_redis_client(database="cache")
+        cached = await redis_client.get(cache_key)
         if cached:
             logger.debug("Bug prediction cache hit for source: %s", source_id)
             return json.loads(cached)
@@ -68,8 +68,8 @@ async def set_cached_prediction(
     """
     try:
         cache_key = cache_key_for(source_id, include_pattern, limit)
-        redis_client = get_redis_client(async_client=False, database="cache")
-        redis_client.setex(
+        redis_client = await get_async_redis_client(database="cache")
+        await redis_client.setex(
             cache_key,
             BUG_PREDICTION_CACHE_TTL,
             json.dumps(data, default=str),

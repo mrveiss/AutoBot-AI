@@ -10,6 +10,7 @@ had selected. Each test names one way that could come back.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -158,12 +159,17 @@ class _FakeRedis:
         pass
 
 
+def _async_view(fake: _FakeRedis) -> SimpleNamespace:
+    """The same store behind the two calls the prediction cache awaits (#24525)."""
+    return SimpleNamespace(get=AsyncMock(side_effect=fake.get), setex=AsyncMock(side_effect=fake.setex))
+
+
 @pytest.fixture
 def redis():
     fake = _FakeRedis()
     with (
         patch.object(mod, "get_redis_client", return_value=fake),
-        patch("api.analytics_bug_prediction_cache.get_redis_client", return_value=fake),
+        patch("api.analytics_bug_prediction_cache.get_async_redis_client", return_value=_async_view(fake)),
         patch("autobot_shared.redis_client.get_redis_client", return_value=fake),
     ):
         yield fake

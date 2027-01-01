@@ -37,10 +37,10 @@ from autobot_shared.time_utils import parse_utc_iso
 try:
     from redis.exceptions import RedisError
 
-    from autobot_shared.redis_client import get_redis_client
+    from autobot_shared.redis_client import get_async_redis_client
 except ImportError as _e:
     RedisError = Exception  # Fallback if redis not available
-    get_redis_client = _MissingDep("get_redis_client", _e)  # type: ignore[assignment]
+    get_async_redis_client = _MissingDep("get_async_redis_client", _e)  # type: ignore[assignment]
 
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import RetryConfig, TimingConstants
@@ -165,12 +165,13 @@ class RedisTaskQueue:
 
         Args:
             queue_name: Base name for Redis keys
-            redis_client: Redis client instance
+            redis_client: ``redis.asyncio`` client; None uses the shared main-database client
             max_workers: Maximum concurrent workers
             enable_scheduler: Whether to enable scheduled task processing
         """
         self.queue_name = queue_name
-        self.redis = redis_client or get_redis_client()
+        self._injected_redis = redis_client
+        self.redis = redis_client  # refreshed by _connect(): a client belongs to its event loop (#24525)
         self.max_workers = max_workers
         self.enable_scheduler = enable_scheduler
 
@@ -309,6 +310,7 @@ class RedisTaskQueue:
         Returns:
             Task ID
         """
+        await self._connect()
         if not self.redis:
             raise RuntimeError("Redis client not available")
 
@@ -333,6 +335,10 @@ class RedisTaskQueue:
 
         self.logger.info("Enqueued task %s: %s", task_id, function_name)
         return task_id
+
+    async def _connect(self) -> None:
+        """Set ``self.redis`` to the injected client, or the shared one for the running loop."""
+        self.redis = self._injected_redis or await get_async_redis_client(database="main")
 
     async def _store_task(self, task: QueuedTask) -> None:
         """Store task data in Redis."""
@@ -363,6 +369,7 @@ class RedisTaskQueue:
         if self.is_running:
             return
 
+        await self._connect()
         self.is_running = True
         async with self._stats_lock:
             self.stats["started_at"] = datetime.now(tz=timezone.utc)
@@ -674,8 +681,7 @@ class RedisTaskQueue:
     async def _store_task_result(self, task: QueuedTask, result: QueuedTaskResult) -> None:
         """Store task result in Redis. Issue #620."""
         result_data = json.dumps(result.to_dict())
-        # Issue #361 - avoid blocking
-        await asyncio.to_thread(self.redis.hset, self.results_key, task.id, result_data)
+        await self.redis.hset(self.results_key, task.id, result_data)
 
     def _log_task_performance(self, task: QueuedTask, result: QueuedTaskResult) -> None:
         """Log task execution performance metrics. Issue #620."""
@@ -692,23 +698,24 @@ class RedisTaskQueue:
 
     async def get_task_result(self, task_id: str) -> QueuedTaskResult | None:
         """Get task execution result."""
+        await self._connect()
         if not self.redis:
             return None
-        # Issue #361 - avoid blocking
-        result_data = await asyncio.to_thread(self.redis.hget, self.results_key, task_id)
+        result_data = await self.redis.hget(self.results_key, task_id)
         if result_data:
             return QueuedTaskResult.from_dict(json.loads(result_data))
         return None
 
-    def _check_task_in_queue(self, task_id: str, queue_key: str) -> bool:
+    async def _check_task_in_queue(self, task_id: str, queue_key: str) -> bool:
         """Check if task exists in specified queue (Issue #315 - extracted helper)."""
         try:
-            return self.redis.zscore(queue_key, task_id) is not None
+            return await self.redis.zscore(queue_key, task_id) is not None
         except RedisError:
             return False
 
     async def get_task_status(self, task_id: str) -> TaskStatus | None:
         """Get current task status (Issue #315 - uses dispatch table pattern)."""
+        await self._connect()
         if not self.redis:
             return None
 
@@ -722,13 +729,14 @@ class RedisTaskQueue:
         ]
 
         for queue_key, status in queue_status_map:
-            if self._check_task_in_queue(task_id, queue_key):
+            if await self._check_task_in_queue(task_id, queue_key):
                 return status
 
         return None
 
     async def cancel_task(self, task_id: str) -> bool:
         """Cancel a pending task."""
+        await self._connect()
         if not self.redis:
             return False
 
@@ -745,8 +753,7 @@ class RedisTaskQueue:
             )
 
             result_data = json.dumps(result.to_dict())
-            # Issue #361 - avoid blocking
-            await asyncio.to_thread(self.redis.hset, self.results_key, task_id, result_data)
+            await self.redis.hset(self.results_key, task_id, result_data)
 
             self.logger.info("Cancelled task %s", task_id)
             return True
@@ -755,6 +762,7 @@ class RedisTaskQueue:
 
     async def get_queue_stats(self) -> Dict[str, Any]:
         """Get queue statistics (thread-safe)."""
+        await self._connect()
         if not self.redis:
             return {
                 "queue_name": self.queue_name,
@@ -762,11 +770,10 @@ class RedisTaskQueue:
                 "error": "Redis client not available",
             }
 
-        pending_count = self.redis.zcard(self.pending_key)
-        running_count = self.redis.zcard(self.running_key)
-        completed_count = self.redis.zcard(self.completed_key)
-        failed_count = self.redis.zcard(self.failed_key)
-        scheduled_count = self.redis.zcard(self.scheduled_key)
+        async with self.redis.pipeline(transaction=False) as pipe:
+            for key in (self.pending_key, self.running_key, self.completed_key, self.failed_key, self.scheduled_key):
+                pipe.zcard(key)
+            pending_count, running_count, completed_count, failed_count, scheduled_count = await pipe.execute()
 
         # Copy stats under lock
         async with self._stats_lock:
@@ -796,33 +803,25 @@ class RedisTaskQueue:
 
     async def cleanup_completed_tasks(self, older_than_hours: int = 24) -> int:
         """Clean up old completed and failed tasks."""
+        await self._connect()
         if not self.redis:
             return 0
 
         cutoff_time = time.time() - (older_than_hours * 3600)
 
-        # Issue #361 - avoid blocking - run all Redis ops in helper
-        def _cleanup_old_tasks():
-            # Get old tasks
-            old_completed = self.redis.zrangebyscore(self.completed_key, 0, cutoff_time)
-            old_failed = self.redis.zrangebyscore(self.failed_key, 0, cutoff_time)
+        old_completed = await self.redis.zrangebyscore(self.completed_key, 0, cutoff_time)
+        old_failed = await self.redis.zrangebyscore(self.failed_key, 0, cutoff_time)
+        all_old_tasks = list(old_completed) + list(old_failed)
 
-            all_old_tasks = list(old_completed) + list(old_failed)
+        if all_old_tasks:
+            if old_completed:
+                await self.redis.zremrangebyscore(self.completed_key, 0, cutoff_time)
+            if old_failed:
+                await self.redis.zremrangebyscore(self.failed_key, 0, cutoff_time)
+            await self.redis.hdel(f"{self.queue_name}:tasks", *all_old_tasks)
+            await self.redis.hdel(self.results_key, *all_old_tasks)
 
-            if all_old_tasks:
-                # Remove from queues
-                if old_completed:
-                    self.redis.zremrangebyscore(self.completed_key, 0, cutoff_time)
-                if old_failed:
-                    self.redis.zremrangebyscore(self.failed_key, 0, cutoff_time)
-
-                # Remove task data and results
-                self.redis.hdel(f"{self.queue_name}:tasks", *all_old_tasks)
-                self.redis.hdel(self.results_key, *all_old_tasks)
-
-            return len(all_old_tasks)
-
-        cleaned_count = await asyncio.to_thread(_cleanup_old_tasks)
+        cleaned_count = len(all_old_tasks)
         if cleaned_count > 0:
             self.logger.info("Cleaned up %s old tasks", cleaned_count)
 

@@ -33,7 +33,7 @@ from autobot_shared.auth.device_capabilities import NO_CAPABILITIES_JSON
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
-from autobot_shared.redis_client import client_getdel, get_redis_client
+from autobot_shared.redis_client import client_getdel, get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from models.mobile_device import DevicePlatform, MobileDevice
@@ -149,7 +149,7 @@ async def get_pair_qr(current_user: dict = Depends(get_current_user)) -> QRChall
     if not user_id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User identity missing")
 
-    redis = get_redis_client(database="main")
+    redis = await get_async_redis_client(database="main")
     if redis is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -159,7 +159,7 @@ async def get_pair_qr(current_user: dict = Depends(get_current_user)) -> QRChall
     token = secrets.token_urlsafe(32)
     key = _redis_challenge_key(token)
     # Store user_id so the pair endpoint can bind the device to the right user
-    redis.setex(key, _QR_CHALLENGE_TTL_SECONDS, user_id)
+    await redis.setex(key, _QR_CHALLENGE_TTL_SECONDS, user_id)
     logger.info("QR challenge issued for user %s", user_id)
     return QRChallengeResponse(challenge_token=token)
 
@@ -180,7 +180,7 @@ async def pair_device(
     authentication is delegated to the challenge token which was bound to
     a user_id at QR-generation time.
     """
-    redis = get_redis_client(database="main")
+    redis = await get_async_redis_client(database="main")
     if redis is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

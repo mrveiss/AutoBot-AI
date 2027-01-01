@@ -1,0 +1,104 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The synchronous Redis rule of the blocking-IO hook (#24525)."""
+
+from __future__ import annotations
+
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from tools.lint.check_no_blocking_io_in_async import check_file
+
+
+def _write(tmp_path: Path, source: str) -> Path:
+    p = tmp_path / "sample.py"
+    p.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
+    return p
+
+
+def _redis_lines(tmp_path: Path, source: str) -> list[int]:
+    return sorted(v.line for v in check_file(_write(tmp_path, source)) if v.kind == "sync Redis")
+
+
+class TestSyncRedisInAsync:
+    def test_a_client_made_in_the_function_or_at_module_level_is_flagged(self, tmp_path: Path) -> None:
+        src = """
+        shared = get_redis_client(database="main")
+
+        async def route():
+            client = get_redis_client(async_client=False, database="main")
+            client.get("a")
+            shared.set("a", 1)
+            get_redis_client().ping()
+        """
+        assert _redis_lines(tmp_path, src) == [5, 6, 7]
+
+    def test_an_attribute_bound_in_another_method_of_the_file_is_flagged(self, tmp_path: Path) -> None:
+        src = """
+        class Service:
+            def __init__(self, injected=None):
+                self.redis = injected or get_redis_client()
+
+            async def read(self):
+                return self.redis.get("a")
+        """
+        assert _redis_lines(tmp_path, src) == [6]
+
+    def test_a_pipeline_and_a_pubsub_are_flagged_where_they_send(self, tmp_path: Path) -> None:
+        src = """
+        async def listen():
+            client = get_redis_client()
+            pipe = client.pipeline()
+            pipe.get("a")
+            pipe.execute()
+            channel = client.pubsub()
+            for message in channel.listen():
+                pass
+        """
+        assert _redis_lines(tmp_path, src) == [5, 7]
+
+    def test_async_clients_threads_and_sync_functions_are_not_flagged(self, tmp_path: Path) -> None:
+        src = """
+        async def route():
+            client = await get_redis_client(async_client=True)
+            await client.get("a")
+            other = await get_async_redis_client()
+            other.pipeline()
+            sync = get_redis_client()
+            await asyncio.to_thread(sync.get, "a")
+            await asyncio.to_thread(lambda: sync.get("a"))
+
+            def work():
+                return sync.get("a")
+
+        def plain():
+            get_redis_client().get("a")
+        """
+        assert _redis_lines(tmp_path, src) == []
+
+    @pytest.mark.parametrize(
+        "converted",
+        [
+            "autobot-backend/api/analytics_bug_prediction_cache.py",
+            "autobot-backend/api/batch_jobs.py",
+            "autobot-backend/api/codebase_analytics/endpoints/call_graph.py",
+            "autobot-backend/api/llm_providers.py",
+            "autobot-backend/api/mobile_devices.py",
+            "autobot-backend/api/service_monitor.py",
+            "autobot-backend/services/nl_database_service.py",
+            "autobot-backend/services/trigger_service.py",
+            "autobot-backend/utils/hardware_metrics.py",
+            "autobot-backend/utils/monitoring_alerts.py",
+            "autobot-backend/utils/task_queue.py",
+            "autobot-slm-backend/monitoring/business_intelligence_dashboard.py",
+            "autobot-slm-backend/monitoring/performance_benchmark.py",
+            "autobot-slm-backend/monitoring/performance_monitor.py",
+        ],
+    )
+    def test_a_converted_file_sends_no_command_on_the_loop(self, converted: str) -> None:
+        path = Path(__file__).resolve().parents[2] / converted
+        assert [v.line for v in check_file(path) if v.kind == "sync Redis"] == []

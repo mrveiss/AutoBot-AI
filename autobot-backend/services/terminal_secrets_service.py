@@ -243,17 +243,7 @@ class TerminalSecretsService:
         safe_name = sanitize_token(key_name, allowed=r"\w-", replacement="_", collapse=False)
         key_path = str(validate_relative_path(safe_name, temp_dir))
 
-        # Write key to file
-        with open(key_path, "w", encoding="utf-8") as f:
-            f.write(key_value)
-            if not key_value.endswith("\n"):
-                f.write("\n")
-
-        # Set proper permissions (read-only for owner)
-        os.chmod(key_path, 0o600)
-
-        # Check if key requires passphrase
-        passphrase_required = self._check_passphrase_required(key_path)
+        passphrase_required = await asyncio.to_thread(self._write_key_file, key_path, key_value)
 
         # Get key fingerprint if possible
         fingerprint = await self._get_key_fingerprint(key_path)
@@ -265,6 +255,17 @@ class TerminalSecretsService:
             fingerprint=fingerprint,
             passphrase_required=passphrase_required,
         )
+
+    def _write_key_file(self, key_path: str, key_value: str) -> bool:
+        """Write the key, restrict it to the owner and say whether it needs a passphrase. Blocking."""
+        with open(key_path, "w", encoding="utf-8") as f:
+            f.write(key_value)
+            if not key_value.endswith("\n"):
+                f.write("\n")
+
+        # Set proper permissions (read-only for owner)
+        os.chmod(key_path, 0o600)
+        return self._check_passphrase_required(key_path)
 
     def _check_passphrase_required(self, key_path: str) -> bool:
         """Check if an SSH key requires a passphrase.
@@ -414,7 +415,7 @@ class TerminalSecretsService:
             askpass_script = None
             if key_info.passphrase_required and passphrase:
                 # Setup askpass for passphrase (Issue #665: uses helper)
-                askpass_script = self._setup_askpass_script(session_state.temp_dir)
+                askpass_script = await asyncio.to_thread(self._setup_askpass_script, session_state.temp_dir)
                 env["SSH_ASKPASS"] = askpass_script
                 env["SSH_ASKPASS_REQUIRE"] = "force"
                 env["DISPLAY"] = ":0"  # Required for SSH_ASKPASS
@@ -509,6 +510,11 @@ class TerminalSecretsService:
         if not session_state:
             return
 
+        # One thread call: a cancelled caller cannot stop the removal half way through.
+        await asyncio.to_thread(self._remove_key_files, session_id, session_state)
+
+    def _remove_key_files(self, session_id: str, session_state: SessionKeyState) -> None:
+        """Overwrite and remove a session's key files and directory. Blocking."""
         try:
             # Remove temporary key files
             for key_info in session_state.keys:

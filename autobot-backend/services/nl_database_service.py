@@ -28,7 +28,7 @@ from typing import Any, Dict, List
 from uuid import uuid4
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import RedisDatabase, get_redis_client
+from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
@@ -735,9 +735,9 @@ class NLDatabaseService:
             List of query history entries
         """
         try:
-            redis = get_redis_client(async_client=False, database=RedisDatabase.MAIN)
+            redis = await get_async_redis_client(database=RedisDatabase.MAIN)
             key = f"{_HISTORY_KEY_PREFIX}{user_id or 'all'}"
-            raw = redis.lrange(key, 0, limit - 1)
+            raw = await redis.lrange(key, 0, limit - 1)
             return [json.loads(item) for item in raw]
         except Exception as exc:
             logger.warning("Failed to retrieve query history: %s", exc)
@@ -754,15 +754,15 @@ class NLDatabaseService:
             user_id: User ID for scoped history
         """
         try:
-            redis = get_redis_client(async_client=False, database=RedisDatabase.MAIN)
+            redis = await get_async_redis_client(database=RedisDatabase.MAIN)
             payload = json.dumps(entry)
             # Save to user-scoped and global history lists
             user_key = f"{_HISTORY_KEY_PREFIX}{user_id or 'anonymous'}"
             global_key = f"{_HISTORY_KEY_PREFIX}all"
-            redis.lpush(user_key, payload)
-            redis.ltrim(user_key, 0, 499)  # Keep last 500 per user
-            redis.lpush(global_key, payload)
-            redis.ltrim(global_key, 0, 4999)  # Keep last 5000 globally
+            await redis.lpush(user_key, payload)
+            await redis.ltrim(user_key, 0, 499)  # Keep last 500 per user
+            await redis.lpush(global_key, payload)
+            await redis.ltrim(global_key, 0, 4999)  # Keep last 5000 globally
         except Exception as exc:
             logger.warning("Failed to save query history: %s", exc)
 

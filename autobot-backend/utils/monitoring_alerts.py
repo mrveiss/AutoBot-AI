@@ -188,7 +188,7 @@ class RedisNotificationChannel(AlertNotificationChannel):
             }
 
             channel = self.config.get("alert_channel", "system_alerts")
-            self.redis_client.publish(channel, json.dumps(alert_data))
+            await asyncio.to_thread(self.redis_client.publish, channel, json.dumps(alert_data))
             return True
         except Exception as e:
             logger.error(f"Failed to send Redis alert: {e}")
@@ -212,7 +212,7 @@ class RedisNotificationChannel(AlertNotificationChannel):
             }
 
             channel = self.config.get("recovery_channel", "system_recoveries")
-            self.redis_client.publish(channel, json.dumps(recovery_data))
+            await asyncio.to_thread(self.redis_client.publish, channel, json.dumps(recovery_data))
             return True
         except Exception as e:
             logger.error(f"Failed to send Redis recovery: {e}")
@@ -661,8 +661,8 @@ class MonitoringAlertsManager:
                     "created_at": alert.created_at.isoformat(),
                     "tags": ",".join(alert.tags) if alert.tags else "",
                 }
-                self.redis_client.hset(f"alert:{rule.id}", mapping=alert_data)
-                self.redis_client.expire(f"alert:{rule.id}", TTL_7_DAYS)  # 7 days
+                await asyncio.to_thread(self.redis_client.hset, f"alert:{rule.id}", mapping=alert_data)
+                await asyncio.to_thread(self.redis_client.expire, f"alert:{rule.id}", TTL_7_DAYS)  # 7 days
             except Exception as e:
                 logger.warning(f"Could not store alert in Redis: {e}")
 
@@ -687,10 +687,10 @@ class MonitoringAlertsManager:
             alert.resolved_at = datetime.now(tz=timezone.utc)
             alert.updated_at = datetime.now(tz=timezone.utc)
 
-            # Update in Redis
             if self.redis_client:
                 try:
-                    self.redis_client.hset(
+                    await asyncio.to_thread(
+                        self.redis_client.hset,
                         f"alert:{rule_id}",
                         mapping={
                             "status": alert.status.value,

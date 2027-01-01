@@ -442,6 +442,9 @@ class TestListPeers:
             def get(self, key):
                 return _store.get(key)
 
+            def mget(self, keys):
+                return [_store.get(key) for key in keys]
+
             def set(self, key, value):
                 _store[key] = value
 
