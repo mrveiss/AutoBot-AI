@@ -142,6 +142,16 @@ def _blind_once(monkeypatch) -> None:
     monkeypatch.setattr(AsyncSession, "execute", execute)
 
 
+async def test_another_requesters_row_does_not_block_the_orphan_sweep(sessions) -> None:
+    context = _full_context("uq_approvals_pending_attachment_orphan_files", {})
+    theirs = _row(context)
+    theirs.requested_by_agent = "user:someone"
+    await _add(sessions, theirs)
+    await _add(sessions, _row(context))
+
+    assert len(await _rows(sessions)) == 2
+
+
 async def test_two_sessions_filing_a_backfill_leave_one_row(sessions, monkeypatch) -> None:
     from services.project_backfill_proposal import propose_project_backfill
 

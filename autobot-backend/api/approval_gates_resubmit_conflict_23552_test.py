@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A resubmit that would make a second pending proposal for one target is a 409 that changes nothing (#23552)."""
+"""A resubmit or create that would make a second pending proposal for one target is a 409, no change (#23552)."""
 
 import pytest
 from fastapi import HTTPException
@@ -12,8 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
 from api import approval_gates
-from api.schemas_approvals import ApprovalResubmitRequest
+from api.schemas_approvals import ApprovalResubmitRequest, CreateApprovalRequest
 from models.approval import Approval, ApprovalComment, ApprovalStatus, ApprovalType, TaskApprovalLink
+from services.legacy_transcript_disposal_action import ACTION, register_disposal_action
 
 pytestmark = pytest.mark.asyncio
 
@@ -80,3 +81,28 @@ async def test_resubmitting_beside_a_pending_proposal_is_409_and_changes_neither
         assert (rows[first_id].status, rows[first_id].description) == (ApprovalStatus.REVISION_REQUESTED.value, None)
         assert (rows[second_id].status, rows[second_id].title) == (ApprovalStatus.PENDING.value, "pending")
         assert rows[second_id].context == {"action": action, key: "same-target"}
+
+
+async def test_creating_beside_a_pending_proposal_is_409_and_adds_nothing(engine):
+    register_disposal_action()  # the general route takes only a registered action
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX uq_pending ON approvals (json_extract(context, '$.session_id')) "
+                f"WHERE status = 'pending' AND json_extract(context, '$.action') = '{ACTION}'"
+            )
+        )
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        db.add(_proposal(ApprovalStatus.PENDING, ACTION, "session_id", _ADMIN))
+        await db.commit()
+    body = CreateApprovalRequest(
+        title="again", approval_type="destructive_action", context={"action": ACTION, "session_id": "same-target"}
+    )
+
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        with pytest.raises(HTTPException) as refused:
+            await approval_gates.create_approval(body, _USER, db)
+
+    assert refused.value.status_code == 409
+    async with AsyncSession(engine) as db:
+        assert [row.title for row in (await db.execute(select(Approval))).scalars().all()] == ["pending"]

@@ -162,19 +162,16 @@ def _user_uuid(current_user: dict) -> uuid.UUID | None:
 def _reject_unregistered_action(context: dict | None) -> None:
     """Refuse a ``context.action`` that names no registered handler (#17315).
 
-    ``context`` is caller-supplied and reaches
-    ``services.approval_execution.run_post_approval_actions`` verbatim, which
-    dispatches on ``context["action"]``. An action with no handler is recorded
-    there as a durable anomaly -- an ApprovalComment plus an
-    ``approval.post_action_failed`` audit entry that module's own docstring
-    calls "a real defect, not a no-op". Any authenticated caller could
-    therefore mint those by naming a string that never existed.
+    ``context`` is caller-supplied and reaches ``services.approval_execution.run_post_approval_actions``
+    verbatim, which dispatches on ``context["action"]``. An action with no handler is recorded there as a
+    durable anomaly -- an ApprovalComment plus an ``approval.post_action_failed`` audit entry that module's
+    own docstring calls "a real defect, not a no-op". Any authenticated caller could therefore mint those
+    by naming a string that never existed.
 
-    Creation is the only place the request can simply be refused. At approval
-    time a human has already said yes, and the sole remaining option is to
-    record that nothing happened. An approval with no ``action`` at all stays
-    valid: that is the ordinary gate (``compose_tool_handler`` creates one),
-    and the dispatcher returns early for it.
+    Creation is the only place the request can simply be refused. At approval time a human has already said
+    yes, and the sole remaining option is to record that nothing happened. An approval with no ``action`` at
+    all stays valid: the ordinary gate (``compose_tool_handler`` creates one), for which the dispatcher
+    returns early.
     """
     action = (context or {}).get("action")
     if action is None:
@@ -254,16 +251,19 @@ async def create_approval(
     """Create a new approval gate request (#1402)."""
     _reject_unregistered_action(body.context)
     svc = ApprovalGateService(session)
-    approval = await svc.create_approval(
-        title=body.title,
-        approval_type=body.approval_type.value,
-        description=body.description,
-        requested_by_agent=stamped_requester(current_user),  # never the body: it decides who may resubmit (#20521)
-        workflow_id=body.workflow_id,
-        workflow_step=body.workflow_step,
-        context=with_requested_label(body.context, body.requested_by_agent),
-        task_ids=body.task_ids,
-    )
+    try:
+        approval = await svc.create_approval(
+            title=body.title,
+            approval_type=body.approval_type.value,
+            description=body.description,
+            requested_by_agent=stamped_requester(current_user),  # never the body: it decides who may resubmit (#20521)
+            workflow_id=body.workflow_id,
+            workflow_step=body.workflow_step,
+            context=with_requested_label(body.context, body.requested_by_agent),
+            task_ids=body.task_ids,
+        )
+    except IntegrityError as exc:  # its one-pending index: one of this target is already waiting
+        await refuse_duplicate_pending(session, exc)
     return await _respond_one(session, approval)
 
 

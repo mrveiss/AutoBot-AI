@@ -329,7 +329,7 @@ async def flushed_proposal_or_none(db: "AsyncSession", creating: Awaitable[_File
 
 
 async def refuse_duplicate_pending(db: "AsyncSession", exc: IntegrityError) -> NoReturn:
-    """For a write back to PENDING that hit a one-pending index: roll back and answer 409; else re-raise *exc*."""
+    """For a create or a write back to PENDING that hit a one-pending index: 409 after a rollback, else re-raise."""
     await db.rollback()
     if not _is_unique_violation(exc):
         raise exc

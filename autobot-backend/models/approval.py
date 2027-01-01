@@ -522,7 +522,8 @@ PENDING_SUBJECT_INDEXES = {
             "uq_approvals_pending_attachment_orphan_files",
             "kind",
             "attachment_orphan_files",
-            (Approval.context["kind"].astext,),
+            # the sweep reads only its own requests, so another requester's row never blocks it
+            (Approval.context["kind"].astext, Approval.requested_by_agent),
         ),
     )
 }

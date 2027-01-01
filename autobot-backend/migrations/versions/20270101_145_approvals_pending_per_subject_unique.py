@@ -71,7 +71,7 @@ _INDEXES = (
         "uq_approvals_pending_attachment_orphan_files",
         "kind",
         "attachment_orphan_files",
-        ("(context ->> 'kind')",),
+        ("(context ->> 'kind')", "requested_by_agent"),
     ),
 )
 
