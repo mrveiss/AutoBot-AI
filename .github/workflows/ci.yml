@@ -569,7 +569,8 @@ jobs:
           SUITE_RUNS: ${{ inputs.nightly == true || steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2016 -- $a and $suite are jq's variables, not the shell's
+          # $a and $suite are jq's variables, not the shell's.
+          # shellcheck disable=SC2016
           keys='$a | unique | if $suite then . - ["built-glob-guards"] else . end'
           echo "satellites=$(jq -cn --argjson a "${MATCHED}" --argjson suite "${SUITE_RUNS}" "${keys}")" >> "$GITHUB_OUTPUT"
 
