@@ -146,9 +146,9 @@ class WorkerInferenceMixin:
         document_metadata: List[Dict[str, Any]],
         top_k: int,
         similarity_threshold: float,
-    ) -> tuple[List[Dict[str, Any]], str | None]:
-        """Perform semantic search; the results, and the device that made the query's vector (#24280)."""
-        query_embedding, _, device = await self._generate_npu_embeddings_with_origin(
+    ) -> tuple[List[Dict[str, Any]], bool, str | None]:
+        """Perform semantic search; the results, and whether and where the query's vector was made (#24280)."""
+        query_embedding, mock, device = await self._generate_npu_embeddings_with_origin(
             [query_text], "nomic-embed-text", True, "speed"
         )
         query_vector = np.array(query_embedding[0])
@@ -179,7 +179,7 @@ class WorkerInferenceMixin:
         results.sort(key=lambda x: x["similarity"], reverse=True)
         await self.task_stats.increment("semantic_searches")
 
-        return results[:top_k], device
+        return results[:top_k], mock, device
 
     def _generate_embedding(self, text: str, model_name: str) -> List[float]:
         """

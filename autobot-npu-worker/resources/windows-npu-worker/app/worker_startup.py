@@ -199,7 +199,7 @@ class WorkerStartupMixin:
                 core = Core()
                 available_devices = core.available_devices
                 logger.info(f"OpenVINO available devices: {available_devices}")
-                self.npu_present = "NPU" in available_devices
+                self.npu_present = "NPU" in available_devices if available_devices else None
 
                 if "NPU" in available_devices:
                     self.npu_available = True
@@ -329,7 +329,6 @@ class WorkerStartupMixin:
                             "optimization_level": optimization_level,
                             "precision": self.npu_optimization.get("precision", DEFAULT_NPU_PRECISION),
                             "real_inference": True,
-                            "device_info": device_info,
                             "backend": device_info.get("backend", "ONNX Runtime"),
                         }
                         logger.info(

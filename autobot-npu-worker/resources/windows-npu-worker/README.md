@@ -176,7 +176,9 @@ Utilization, temperature and power are not in the answer, because the worker can
 `CUDA` or `CPU`). It is `null` when that is not known, for example when the `openvino` package is missing and the
 device could only be assumed. `npu_available` is true for a GPU too; `npu_present` says whether an NPU was listed.
 An answer about embeddings names the device that made the vectors, cached ones included, and `null` when they do not
-share one. `optimized_for_npu` is true only for a model whose session is on the NPU.
+share one. `optimized_for_npu` is true only for a model whose session is on the NPU. A semantic search answers
+`mock: true` when the query's vector was made up. In `/device-info`, `default_openvino_device` is the default of the
+device selection; a session can be on another one, which `selected_device` and the model entries name.
 
 ### Performance Benchmark
 ```powershell

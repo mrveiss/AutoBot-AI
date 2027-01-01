@@ -170,7 +170,14 @@ async def test_an_assumed_device_is_named_nowhere(monkeypatch, tmp_path):
     with _WORKER.active():
         _runtime(monkeypatch, [_OPENVINO], None)
         info = worker._model_manager.get_device_info()
-    assert (info["is_npu"], info["openvino_device"], info["device_name"]) == (False, None, None)
+    assert (info["is_npu"], info["default_openvino_device"], info["device_name"]) == (False, None, None)
+
+
+async def test_an_empty_device_list_is_not_a_finding(monkeypatch, tmp_path):
+    worker, named = await _answers(monkeypatch, tmp_path, [_OPENVINO], [])
+
+    assert named == dict.fromkeys(named, None)
+    assert worker.npu_present is None  # nothing was listed, so "no NPU" was not found out
 
 
 async def test_parallel_mode_names_the_device_of_the_workload(monkeypatch, tmp_path):
@@ -181,7 +188,10 @@ async def test_parallel_mode_names_the_device_of_the_workload(monkeypatch, tmp_p
     assert named == dict.fromkeys(named, "GPU.1")
     with _WORKER.active():
         _runtime(monkeypatch, [_OPENVINO], ["CPU", "GPU.1", "NPU"], parallel)
-        assert worker._model_manager.get_device_info()["is_npu"] is False  # the default device is the NPU
+        info = worker._model_manager.get_device_info()
+        assert (info["selected_device"], info["is_npu"]) == ("GPU.1", False)
+        # The default device is the NPU, and is named as the default
+        assert info["default_openvino_device"] == "NPU" and "openvino_device" not in info
         assert _optimized(worker) is False
 
 
@@ -197,6 +207,8 @@ async def test_a_model_loaded_again_keeps_the_device_of_its_session(monkeypatch,
     assert first.loaded_models["llama-chat"]["device"] == "NPU"
     assert second.loaded_models[_MODEL]["device"] == "GPU.1"
     assert second.loaded_models[_MODEL]["optimized_for_npu"] is False
+    # Whatever else the record holds does not name the other model's device
+    assert second.loaded_models[_MODEL].get("device_info", {}).get("selected_device") in (None, "GPU.1")
 
 
 async def test_a_load_during_device_info_does_not_split_the_answer(monkeypatch, tmp_path):
@@ -224,7 +236,7 @@ async def test_a_session_that_fell_back_does_not_bring_the_assumed_device_back(m
         info = worker._model_manager.get_device_info()
 
     assert (worker.device_in_use(_MODEL), info["selected_device"]) == ("CPU", "CPU")
-    assert (info["is_npu"], info["openvino_device"], info["device_name"]) == (False, None, "CPU")
+    assert (info["is_npu"], info["default_openvino_device"], info["device_name"]) == (False, None, "CPU")
 
 
 async def test_a_mock_model_runs_on_no_device(monkeypatch):

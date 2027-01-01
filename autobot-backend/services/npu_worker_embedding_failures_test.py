@@ -159,7 +159,11 @@ def test_mixed_batch_marks_cached_mock_and_new_real_embedding():
     # What was made up stays made on no device, however it is asked for again (#24280)
     task = {"task_type": "embedding_generation", "model_name": "model", "input_data": {"text": "cached"}}
     assert client.post("/inference", json=task).json()["result"]["device"] is None
-    assert client.post("/search/semantic", params={"query_text": "q"}, json=documents).json()["device"] is None
+    search = client.post("/search/semantic", params={"query_text": "q"}, json=documents).json()
+    assert (search["mock"], search["device"]) == (True, None)
+    documents = {"document_embeddings": [[1.0, 0.0]], "document_metadata": [{}]}
+    search = client.post("/search/semantic", params={"query_text": "fresh"}, json=documents).json()
+    assert (search["mock"], search["device"]) == (False, "CPU")
 
 
 def test_failed_preload_is_unhealthy_until_a_model_loads(monkeypatch):

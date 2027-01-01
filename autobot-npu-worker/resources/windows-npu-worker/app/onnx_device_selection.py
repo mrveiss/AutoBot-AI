@@ -80,6 +80,8 @@ class OpenVINODeviceSelectionMixin:
             core = Core()
             available_devices = core.available_devices
             logger.info(f"OpenVINO available devices: {available_devices}")
+            if not available_devices:
+                raise RuntimeError("OpenVINO listed no device")  # handled below: no list, so nothing is known
 
             # Get full device names for each device
             for device in available_devices:

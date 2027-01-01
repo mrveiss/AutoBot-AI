@@ -237,7 +237,7 @@ class ONNXModelManager(OpenVINODeviceSelectionMixin, ModelConversionMixin):
             info = {
                 "selected_device": selected,
                 "selected_device_full_name": selected_full_name,
-                "openvino_device": listed,
+                "default_openvino_device": listed,  # a session may be on another one
                 "available_providers": self._available_providers,
                 "device_priority": [
                     "OpenVINOExecutionProvider (NPU)",

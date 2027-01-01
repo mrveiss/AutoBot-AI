@@ -292,7 +292,7 @@ class WorkerRoutesMixin:
         try:
             start_time = time.time()
             async with self.task_stats.task():
-                results, device = await self.perform_semantic_search(
+                results, mock, device = await self.perform_semantic_search(
                     query_text,
                     document_embeddings,
                     document_metadata,
@@ -303,6 +303,7 @@ class WorkerRoutesMixin:
 
             return {
                 "search_results": results,
+                "mock": mock,  # the query's vector was made up, so the ranking means nothing
                 "query": query_text,
                 "documents_searched": len(document_embeddings),
                 "results_returned": len(results),

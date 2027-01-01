@@ -82,7 +82,7 @@ def test_no_answer_text_names_a_device():
     assert not [text for text in (*texts, str(loaded)) if re.search("NPU|GPU|CPU", text)]
 
 
-@pytest.mark.parametrize(("devices", "expected"), [(["CPU", "NPU"], True), (["CPU", "GPU"], False)])
+@pytest.mark.parametrize(("devices", "expected"), [(["CPU", "NPU"], True), (["CPU", "GPU"], False), ([], None)])
 async def test_npu_present_is_what_openvino_listed(monkeypatch, devices, expected):
     worker = _worker()
     worker.npu_present, worker.load_default_models = None, AsyncMock()

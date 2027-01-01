@@ -228,7 +228,7 @@ class NPUWorker:
                 core = Core()
                 devices = core.available_devices
                 npu_devices = [d for d in devices if "NPU" in d]
-                self.npu_present = bool(npu_devices)
+                self.npu_present = bool(npu_devices) if devices else None
 
                 if npu_devices:
                     self.npu_available = True
