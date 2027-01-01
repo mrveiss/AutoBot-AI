@@ -169,10 +169,14 @@ async def propose_plaintext_secret_rewrite(session: Any, redis: Any) -> Any:
     """
     from llc.models.enums import ApprovalType
     from llc.services.approval import ApprovalService
+    from services.kb_approved_delete import the_only_proposer
 
     ids = find_plaintext_secret_trigger_ids(redis)
     logger.info("#19759: %d trigger(s) hold a plaintext webhook secret", len(ids))
-    if not ids or await _already_covered(session, ids):
+    if not ids:
+        return None
+    await the_only_proposer(session, PROPOSAL_KIND)  # held until the caller commits: one audit proposes at a time
+    if await _already_covered(session, ids):
         return None
     return await ApprovalService().request_approval(
         session,

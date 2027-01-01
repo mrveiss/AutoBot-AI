@@ -277,3 +277,26 @@ async def test_a_lost_orphan_file_proposal_is_counted_as_pending(sessions, monke
 
     assert approval is None and counts == {"orphan_files": 1, "orphan_proposed": 0, "orphan_pending": 1}
     assert len(await _rows(sessions)) == 1
+
+
+async def test_the_trigger_secret_audit_waits_for_another_one_before_it_reads_what_is_proposed(monkeypatch) -> None:
+    """Its request names a changing set, so no index fits: the lock comes before the read (#23552)."""
+    from services import trigger_secrets
+
+    order: list[str] = []
+    session = AsyncMock()
+
+    async def locked(held_by, name):
+        assert held_by is session
+        order.append(name)
+
+    async def covered(_session, _ids):
+        order.append("read")
+        return True
+
+    monkeypatch.setattr("services.kb_approved_delete.the_only_proposer", locked)
+    monkeypatch.setattr(trigger_secrets, "_already_covered", covered)
+    monkeypatch.setattr(trigger_secrets, "find_plaintext_secret_trigger_ids", lambda _redis: ["t1"])
+
+    assert await trigger_secrets.propose_plaintext_secret_rewrite(session, None) is None
+    assert order == [trigger_secrets.PROPOSAL_KIND, "read"]
