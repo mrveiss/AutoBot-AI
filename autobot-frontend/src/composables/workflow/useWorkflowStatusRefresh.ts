@@ -13,12 +13,13 @@
  * - `restoreWaitingWorkflow`: after a reload with no `workflow` query nothing is displayed, so no
  *   approval card renders. The first active workflow (list order) with a `waiting_approval` step is
  *   displayed, but only while nothing has been displayed by the time its status arrives.
+ * - `rereadAll`: after the notice socket was down (#24512). A company switch (`invalidate`) ends it.
  */
 import type { Ref } from 'vue';
 import { refreshIfDisplayed } from '@/composables/useWorkflowSocketNotices';
 
-type Status<W> = { success: boolean; data?: { workflow: W } | null };
-interface Listed { workflow_id: string; steps?: Array<{ status: string }> }
+type Status<W> = { success: boolean; httpStatus?: number; data?: { workflow: W } | null };
+interface Listed { workflow_id: string; steps?: Array<{ status: string; step_id?: string; description?: string }> }
 
 export interface StatusRefreshDeps<W extends Listed> {
   currentWorkflow: Ref<W | null>;
@@ -58,29 +59,64 @@ export function useWorkflowStatusRefresh<W extends Listed>(deps: StatusRefreshDe
   }
 
   let restoreAttempted = false;
+  let generation = 0;
+  const waits = (wf: W): boolean => !!wf.steps?.some((s) => s.status === 'waiting_approval');
 
-  /** One-shot per mount: only the initial load restores, so a later reload never re-displays a cleared workflow. */
-  async function restoreWaitingWorkflow(): Promise<void> {
-    if (restoreAttempted) return;
+  /** A company switch: a status still on its way belongs to the previous company. */
+  function invalidate(): void {
+    generation++;
+  }
+
+  /** One-shot per mount: only the initial load restores, so a later reload never re-displays a cleared workflow.
+   * False when the status read failed (a superseded reply still carries its data). */
+  async function restoreWaitingWorkflow(): Promise<boolean> {
+    if (restoreAttempted) return true;
     restoreAttempted = true;
-    if (currentWorkflow.value) return;
-    const waiting = activeWorkflows.value.find((wf) => wf.steps?.some((s) => s.status === 'waiting_approval'));
-    if (!waiting) return;
+    if (currentWorkflow.value) return true;
+    const waiting = activeWorkflows.value.find(waits);
+    if (!waiting) return true;
+    const issued = generation;
     const response = await fetchStatus(waiting.workflow_id);
-    if (!response.success || !response.data || currentWorkflow.value) return;
-    currentWorkflow.value = response.data.workflow;
-  }
-
-  /** After the notice socket was down (#24512): the displayed workflow again, else the first waiting one. */
-  async function rereadAfterGap(): Promise<void> {
-    const shown = currentWorkflow.value?.workflow_id;
-    if (shown) {
-      await refreshAfterAnswer(shown);
-      return;
+    if (response.success && response.data && issued === generation && !currentWorkflow.value) {
+      currentWorkflow.value = response.data.workflow;
     }
-    restoreAttempted = false;
-    await restoreWaitingWorkflow();
+    return !!response.data;
   }
 
-  return { readStatus, refreshAfterAnswer, restoreWaitingWorkflow, rereadAfterGap };
+  /**
+   * The displayed workflow again; one the server no longer has (404) leaves the screen. Arms the restore, so the
+   * list read that follows shows a waiting workflow when nothing is displayed. False when the read failed.
+   */
+  async function rereadShown(): Promise<boolean> {
+    restoreAttempted = false;
+    const shown = currentWorkflow.value?.workflow_id;
+    if (!shown) return true;
+    let response: Status<W> | undefined;
+    await refreshIfDisplayed(currentWorkflow, shown, async (id) => (response = await fetchStatus(id)));
+    if (response?.httpStatus !== 404) return !!response?.data;
+    if (currentWorkflow.value?.workflow_id === shown) currentWorkflow.value = null;
+    return true;
+  }
+
+  /**
+   * After the notice socket was down (#24512): the displayed workflow, then the lists. A wait in a workflow that
+   * is not displayed is announced, since its notice may be the one that was lost. False when a read failed.
+   */
+  async function rereadAll(
+    loadLists: () => Promise<boolean[]>,
+    announce: (notice: Record<string, unknown>) => void,
+  ): Promise<boolean> {
+    const issued = generation;
+    const shown = await rereadShown();
+    if (issued !== generation) return true; // the company switch reloads everything itself
+    const loaded = await loadLists();
+    if (issued !== generation) return true;
+    const displayed = currentWorkflow.value?.workflow_id;
+    const other = activeWorkflows.value.find((wf) => wf.workflow_id !== displayed && waits(wf));
+    const step = other?.steps?.find((s) => s.status === 'waiting_approval');
+    if (step) announce({ type: 'step_confirmation_required', step_id: step.step_id, step_data: step });
+    return shown && loaded.every(Boolean);
+  }
+
+  return { readStatus, refreshAfterAnswer, restoreWaitingWorkflow, rereadAll, invalidate };
 }

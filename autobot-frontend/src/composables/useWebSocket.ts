@@ -45,6 +45,13 @@ export interface UseWebSocketOptions {
   shouldReconnect?: (event: CloseEvent) => boolean
 
   /**
+   * How long a socket must stay open before the attempt count starts again, in ms (0 = as soon as it opens).
+   * Without it a connection that opens and is dropped each time retries for ever (#24512).
+   * @default 0
+   */
+  attemptsResetAfter?: number
+
+  /**
    * Maximum reconnection attempts (0 = infinite)
    * @default 5
    */
@@ -140,6 +147,7 @@ const DEFAULT_OPTIONS: Required<Omit<UseWebSocketOptions, 'protocols'>> = {
   companyScoped: false,
   autoReconnect: true,
   shouldReconnect: () => true,
+  attemptsResetAfter: 0,
   maxReconnectAttempts: 5,
   reconnectDelay: 1000,
   maxReconnectDelay: 10000, // Issue #821: Cap at 10s for better UX (was 30s)
@@ -193,6 +201,7 @@ export function useWebSocket(
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null
   let connectionTimeoutTimer: ReturnType<typeof setTimeout> | null = null
+  let stableTimer: ReturnType<typeof setTimeout> | null = null
   // The 100 ms restart of reconnect() and of the URL watcher. Kept apart from clearTimers():
   // disconnect() detaches the old socket from `ws` but its onclose handler stays attached and
   // calls clearTimers() when the close event arrives, which would cancel a pending restart.
@@ -225,6 +234,10 @@ export function useWebSocket(
    * Clear all timers
    */
   const clearTimers = () => {
+    if (stableTimer) {
+      clearTimeout(stableTimer)
+      stableTimer = null
+    }
     if (reconnectTimer) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
@@ -328,9 +341,10 @@ export function useWebSocket(
       socket.onopen = (event) => {
         isConnected.value = true
         isConnecting.value = false
-        reconnectAttempts.value = 0
         errors.value = []
         clearTimers()
+        if (opts.attemptsResetAfter <= 0) reconnectAttempts.value = 0
+        else stableTimer = setTimeout(() => (reconnectAttempts.value = 0), opts.attemptsResetAfter)
 
         logger.info('Connected to:', redactUrlForLogging(wsUrl))
 
@@ -417,6 +431,7 @@ export function useWebSocket(
 
     isConnected.value = false
     isConnecting.value = false
+    reconnectAttempts.value = 0 // the next connect() is a fresh one, not a further retry of this socket
   }
 
   /**

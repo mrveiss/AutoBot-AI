@@ -15,8 +15,9 @@ vi.mock('@/i18n', () => ({
 import { useWorkflowSocketNotices } from '../useWorkflowSocketNotices'
 import en from '@/i18n/locales/en.json'
 
-function refusal(reason: unknown): string {
-  useWorkflowSocketNotices().showWorkflowNotice({ type: 'step_rejected_by_judge', workflow_id: 'wf-1', reason })
+function refusal(code: string | null, reason = 'Held: the judge raised'): string {
+  const frame = { type: 'step_rejected_by_judge', workflow_id: 'wf-1', reason, reason_code: code }
+  useWorkflowSocketNotices().showWorkflowNotice(frame)
   return String(toast.mock.calls[0][0])
 }
 
@@ -31,13 +32,15 @@ describe('judge refusal notices (#24512)', () => {
     expect(en.workflow.builder[key]).toContain('no judgment could be read')
   })
 
-  it.each(['quota_exhausted', 'constructor', 'timeout', ''])('the unknown code "%s" gets the general sentence', (code) => {
+  it.each(['quota_exhausted', 'constructor', 'timed out'])('unknown code "%s" gets the general sentence', (code) => {
     expect(refusal(code)).toBe('workflow.builder.judgeRefusedUnknown|')
   })
 
-  it('a reason that is a sentence is still shown', () => {
-    expect(refusal('Workflow evaluation: REJECT; risk is high')).toBe(
-      'workflow.builder.stepRejectedByJudge|Workflow evaluation: REJECT; risk is high',
-    )
+  it('a refusal with no code and no reason gets the general sentence', () => {
+    expect(refusal(null, '')).toBe('workflow.builder.judgeRefusedUnknown|')
+  })
+
+  it.each(['Workflow evaluation: REJECT; risk is high', 'Unsafe'])('the uncoded reason "%s" is shown', (reason) => {
+    expect(refusal(null, reason)).toBe(`workflow.builder.stepRejectedByJudge|${reason}`)
   })
 })

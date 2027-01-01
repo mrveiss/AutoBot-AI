@@ -23,6 +23,9 @@ const logger = createLogger('useWorkflowNoticeSocket');
 /** A shorter drop shows nothing: the first retry comes after `useWebSocket`'s one second. */
 export const NOTICES_DOWN_AFTER_MS = 3000;
 
+/** A socket counts as back once open this long: twice the server's default send timeout for a stalled client. */
+export const STABLE_OPEN_MS = 10_000;
+
 /** "No" besides 1000 and 1008, which `useWebSocket` never retries: 4001 not an admin, 4403 not this company. */
 const REFUSAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4403]);
 
@@ -38,39 +41,55 @@ function signedIn(): boolean {
   return !!user.authState.token && !user.isTokenExpired();
 }
 
-/** One outage of the socket: `noticesDown` turns on only if it lasts, and `takeDrop` answers once. */
+/**
+ * One outage of the socket. It starts at a drop and ends only when a socket stayed open for a while, so a
+ * connection that opens and drops in turn is one outage, and `noticesDown` turns on once it has lasted.
+ */
 function useOutage() {
   const noticesDown = ref(false);
-  let dropped = false;
+  let since: number | null = null;
+  let missed = false;
   let downTimer: ReturnType<typeof setTimeout> | null = null;
+  let stableTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function clearNotice(): void {
+  function clearTimers(): void {
     if (downTimer) clearTimeout(downTimer);
-    downTimer = null;
+    if (stableTimer) clearTimeout(stableTimer);
+    downTimer = stableTimer = null;
+  }
+
+  function end(): void {
+    clearTimers();
+    since = null;
+    missed = false;
     noticesDown.value = false;
   }
 
-  /** Every failed attempt closes too: one timer per outage, so the notice appears (and is announced) once. */
+  /** Every failed attempt closes too: one timer at a time, so the notice appears (and is announced) once. */
   function markDown(): void {
-    dropped = true;
+    missed = true;
+    since ??= Date.now();
+    if (stableTimer) clearTimeout(stableTimer);
+    stableTimer = null;
     if (downTimer || noticesDown.value) return;
     downTimer = setTimeout(() => {
       downTimer = null;
       noticesDown.value = true;
-    }, NOTICES_DOWN_AFTER_MS);
+    }, Math.max(0, since + NOTICES_DOWN_AFTER_MS - Date.now()));
   }
 
-  /** Ends the outage; true when there was one. */
-  function takeDrop(): boolean {
-    const had = dropped;
-    dropped = false;
-    clearNotice();
+  /** The socket opened: true when notices may have been missed since the last open. */
+  function reopened(): boolean {
+    clearTimers();
+    if (since !== null) stableTimer = setTimeout(end, STABLE_OPEN_MS);
+    const had = missed;
+    missed = false;
     return had;
   }
 
-  if (getCurrentScope()) onScopeDispose(clearNotice);
+  if (getCurrentScope()) onScopeDispose(end);
 
-  return { noticesDown, markDown, takeDrop };
+  return { noticesDown, markDown, reopened, end };
 }
 
 export function useWorkflowNoticeSocket(o: WorkflowNoticeSocketOptions) {
@@ -89,7 +108,7 @@ export function useWorkflowNoticeSocket(o: WorkflowNoticeSocketOptions) {
   }
 
   function onOpen(): void {
-    if (outage.takeDrop()) void rereadAfterDrop();
+    if (outage.reopened()) void rereadAfterDrop();
   }
 
   function onMessage(data: unknown): void {
@@ -106,6 +125,7 @@ export function useWorkflowNoticeSocket(o: WorkflowNoticeSocketOptions) {
     // #17009: the endpoint authenticates; the token travels as the bearer subprotocol (#16457)
     protocols: () => buildAuthenticatedWsSubprotocols() ?? undefined,
     parseJSON: false,
+    attemptsResetAfter: STABLE_OPEN_MS,
     shouldReconnect: (event) => !REFUSAL_CLOSE_CODES.has(event.code) && signedIn(),
     onMessage,
     onOpen,
@@ -117,7 +137,7 @@ export function useWorkflowNoticeSocket(o: WorkflowNoticeSocketOptions) {
 
   /** Forget the outage of the socket being left: its session is not the next one's. */
   function disconnect(): void {
-    outage.takeDrop();
+    outage.end();
     socket.disconnect();
   }
 

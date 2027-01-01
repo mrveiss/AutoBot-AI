@@ -43,6 +43,7 @@ def _frame(message: Metadata) -> Metadata:
         frame["step_data"] = {"description": message["step_data"]["description"]}
     elif kind == "step_rejected_by_judge":
         frame["reason"] = message.get("reason")
+        frame["reason_code"] = message.get("reason_code")
     elif kind == "workflow_plan_presented":
         frame["plan"] = message["plan"]  # the approval dialog shows it; the pending-approval route gives the same
     return frame

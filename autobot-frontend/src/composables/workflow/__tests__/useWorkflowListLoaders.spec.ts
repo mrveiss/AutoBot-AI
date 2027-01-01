@@ -43,13 +43,14 @@ describe('useWorkflowListLoaders', () => {
   })
 
   it('reports an HTTP failure as false and leaves the list untouched', async () => {
-    const { loadActive, loadCompleted, activeWorkflows } = setup(
+    const { loadActive, loadCompleted, activeWorkflows, restoreWaiting } = setup(
       vi.fn(async () => ({ success: false, error: 'boom' })), vi.fn(async () => ({ success: false })),
     )
     activeWorkflows.value = [{ workflow_id: 'kept' }]
     expect(await loadActive()).toBe(false)
     expect(await loadCompleted()).toBe(false)
     expect(activeWorkflows.value).toEqual([{ workflow_id: 'kept' }])
+    expect(restoreWaiting).not.toHaveBeenCalled() // the one-shot is kept for a list that arrives (#24512)
   })
 
   it('lets a throwing fetcher propagate and leaves the lists untouched (#21807)', async () => {

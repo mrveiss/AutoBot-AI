@@ -42,25 +42,41 @@ export function useWorkflowListLoaders<W extends { workflow_id: string }>(o: Wor
   const completed = useLatestRequest()
 
   let liveEvents = 0
+  /** Workflows a live event named while the newest read of the active list was on its way. */
+  let patched = new Set<string>()
 
   /** A live event patched the screen: a read already in flight is older than it (#24512). */
-  function noteLiveEvent(): void {
+  function noteLiveEvent(workflowId: string): void {
     liveEvents++
+    patched.add(workflowId)
   }
 
-  /** The reply is read again, not published, when a live event arrived while it was on its way. */
+  /** The rows of an overtaken reply, with the screen's own row for each workflow an event named. */
+  function keepPatched(rows: W[]): W[] {
+    return rows.map((row) => {
+      if (!patched.has(row.workflow_id)) return row
+      return o.activeWorkflows.value.find((w) => w.workflow_id === row.workflow_id) ?? row
+    })
+  }
+
+  /**
+   * The reply is read again when a live event arrived while it was on its way. Still overtaken at the cap, it is
+   * published around the patched rows.
+   */
   async function fetchSettledActive(token: number): Promise<WorkflowList<W>> {
     let reads = 0
     let seen: number
     let response: WorkflowList<W>
     do {
       seen = liveEvents
+      patched = new Set()
       response = await o.fetchActive()
     } while (seen !== liveEvents && active.isCurrent(token) && ++reads < MAX_OVERTAKEN_READS)
-    return response
+    if (seen === liveEvents || !response.data) return response
+    return { ...response, data: { ...response.data, workflows: keepPatched(response.data.workflows) } }
   }
 
-  /** False on an HTTP error; a throwing `fetchActive` propagates (see the header). */
+  /** False on an HTTP error, of the list or of the restore; a throwing `fetchActive` propagates (see the header). */
   async function loadActive(): Promise<boolean> {
     const token = active.begin()
     const ok = await o.wrap(async () => {
@@ -74,7 +90,8 @@ export function useWorkflowListLoaders<W extends { workflow_id: string }>(o: Wor
       logger.warn('Active workflows unavailable:', response.error)
       return false
     })
-    if (active.isCurrent(token)) await o.restoreWaiting()
+    // Only a published list may use up the one-shot restore: not a superseded one, not a failed read.
+    if (ok && active.isCurrent(token)) return (await o.restoreWaiting()) !== false
     return ok
   }
 

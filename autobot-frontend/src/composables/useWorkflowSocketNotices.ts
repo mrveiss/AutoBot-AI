@@ -36,10 +36,11 @@ export function useWorkflowSocketNotices() {
   const t = (key: string, params?: Record<string, string>): string =>
     i18n.global.t(key, params ?? {}) as string;
 
-  /** A judge's reason is a sentence of its own or a degradation code; a code is never shown as it is. */
-  function judgeRefusal(reason: string): string {
-    if (/\s/.test(reason.trim())) return t('workflow.builder.stepRejectedByJudge', { reason });
-    return t(ownValue(JUDGE_DEGRADATION_KEYS, reason, 'workflow.builder.judgeRefusedUnknown'));
+  /** A refusal with a `reason_code` has its own sentence, and neither the code nor its reason is shown. */
+  function judgeRefusal(code: string, reason: string): string {
+    if (code) return t(ownValue(JUDGE_DEGRADATION_KEYS, code, 'workflow.builder.judgeRefusedUnknown'));
+    if (!reason) return t('workflow.builder.judgeRefusedUnknown');
+    return t('workflow.builder.stepRejectedByJudge', { reason });
   }
 
   /** Show the notice for one socket message; returns its workflow id. */
@@ -49,7 +50,7 @@ export function useWorkflowSocketNotices() {
       const label = text(step.description) || text(data.step_id);
       showToast(t('workflow.builder.stepAwaitingApproval', { step: label }), 'warning');
     } else if (data.type === 'step_rejected_by_judge') {
-      showToast(judgeRefusal(text(data.reason)), 'error');
+      showToast(judgeRefusal(text(data.reason_code), text(data.reason)), 'error');
     } else {
       showToast(t('workflow.builder.controlRefused'), 'error');
     }

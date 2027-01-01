@@ -155,7 +155,8 @@ async def test_an_unread_judge_is_named_by_its_code_not_its_error(manager):
     socket = _claim(manager, ALICE)
     await _park(manager, _workflow())
 
-    assert (await _delivered(manager, socket))[0]["reason"] == "judge_unavailable"
+    frame = (await _delivered(manager, socket))[0]
+    assert (frame["reason"], frame["reason_code"]) == ("judge_unavailable", "judge_unavailable")
 
 
 async def test_the_start_of_a_run_carries_no_command(manager):

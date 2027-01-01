@@ -609,7 +609,11 @@ export function useWorkflowBuilder() {
   const selectedNodeId = ref<string | null>(null);
 
   // The session socket for notices. A drop shows `noticesDown`, never `errors`: those replace the whole view.
-  const noticeSocket = useWorkflowNoticeSocket({ onFrame: (frame) => handleWebSocketMessage(frame), reread: rereadAllWorkflows });
+  const readBothLists = () => Promise.all([loadActiveWorkflows(), loadCompletedWorkflows()]);
+  const noticeSocket = useWorkflowNoticeSocket({
+    onFrame: (frame) => handleWebSocketMessage(frame),
+    reread: () => statusRefresh.rereadAll(readBothLists, showWorkflowNotice),
+  });
 
   // ==================================================================================
   // COMPUTED
@@ -834,14 +838,9 @@ export function useWorkflowBuilder() {
   const loadCompletedWorkflows = lists.loadCompleted;
   // Revokes in-flight list reads and create/plan requests: a late reply may not publish into the new company.
   const createRequests = useLatestRequest();
-  const invalidateCompanyScope = (): void => { lists.invalidate(); createRequests.invalidate(); };
-
-  /** After a drop (#24512): both lists once, then the displayed or the waiting workflow. */
-  async function rereadAllWorkflows(): Promise<boolean> {
-    const [active, completed] = await Promise.all([loadActiveWorkflows(), loadCompletedWorkflows()]);
-    await statusRefresh.rereadAfterGap();
-    return active && completed;
-  }
+  const invalidateCompanyScope = (): void => {
+    for (const reads of [lists, createRequests, statusRefresh]) reads.invalidate();
+  };
 
   /** Get workflow status */
   const getWorkflowStatus = (workflowId: string): Promise<ActiveWorkflow | null> => statusRefresh.readStatus(workflowId);
@@ -1045,7 +1044,7 @@ export function useWorkflowBuilder() {
    */
   function applyWorkflowProgress(payload: Record<string, unknown>): void {
     if (typeof payload.workflow_id !== 'string') return;
-    lists.noteLiveEvent(); // a list read now in flight is older than this event
+    lists.noteLiveEvent(payload.workflow_id); // a list read now in flight is older than this event
     const workflow = activeWorkflows.value.find((wf) => wf.workflow_id === payload.workflow_id);
     if (workflow && !patchWorkflowFromEvent(workflow, payload)) rereadWorkflow(workflow.workflow_id);
   }

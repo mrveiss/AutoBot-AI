@@ -331,7 +331,7 @@ class WorkflowExecutor:
                     "type": "step_rejected_by_judge",
                     "workflow_id": workflow.workflow_id,
                     "step_id": current_step.step_id,
-                    # #24505: an unread judge's reason quotes its error, which no status route gives: send the code.
+                    "reason_code": step_evaluation.get("degradation"),  # #24505: reason quotes an error; send code
                     "reason": step_evaluation.get("degradation")
                     or step_evaluation.get("reason", "Step rejected by safety evaluation"),
                     "suggestions": step_evaluation.get("suggestions", []),
