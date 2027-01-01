@@ -1236,14 +1236,12 @@ watch(() => store.currentSessionId, (newSessionId, oldSessionId) => {
 
 // Issue #3232: clear reasoning trace when a new user turn begins (isTyping goes
 // from false → true, meaning the backend just started processing a new message).
-watch(
-  () => store.isTyping,
-  (nowTyping, wasTyping) => {
-    if (nowTyping && !wasTyping) {
-      cotClear()
-    }
-  },
-)
+watch(() => store.isTyping, (typing) => {
+  if (!typing) return
+  cotClear()
+  // #21365: a reply that is to be read aloud has its connection before its first sentence
+  if (voiceOutputEnabled.value && !voiceConversation.isActive.value) prepareSpeech()
+})
 
 // Streaming sentence-level TTS (#1319)
 // During LLM streaming: extract completed sentences and send each to TTS immediately.
@@ -1277,11 +1275,6 @@ function _primeTtsCursor(): void {
 // so already-accumulated text is not re-spoken (#1491).
 watch(voiceOutputEnabled, (enabled) => {
   if (enabled) _primeTtsCursor()
-})
-
-// #21365: a reply that is to be read aloud has its connection before its first sentence
-watch(() => store.isTyping, (typing) => {
-  if (typing && voiceOutputEnabled.value && !voiceConversation.isActive.value) prepareSpeech()
 })
 
 watch(
