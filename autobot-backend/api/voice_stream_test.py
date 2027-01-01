@@ -351,3 +351,46 @@ class TestSpeakReplacesSpeak:
         ids = [m["sentence_id"] for m in ws.sent]
         assert ids[ids.index("2") :] == ["2", "2", "2"]
         assert {"type": "tts_end", "sentence_id": "1"} in ws.sent
+
+    @pytest.mark.asyncio
+    async def test_the_watcher_of_the_replaced_reply_does_not_set_idle_over_the_new_one(self):
+        from api.voice_stream import _handle_ws_message
+
+        old_end, new_audio = asyncio.Event(), asyncio.Event()
+
+        class _SlowEndSocket(_FakeWebSocket):
+            async def send_json(self, data: dict) -> None:
+                if data == {"type": "tts_end", "sentence_id": "1"}:
+                    await old_end.wait()  # the old watcher is still sending while the new reply starts
+                await super().send_json(data)
+
+        class _HeldClient:
+            def stream_or_synthesize(self, text, voice_id="", language=""):
+                async def _gen():
+                    yield text.encode()
+                    await new_audio.wait()
+
+                return _gen()
+
+        ws, state = _SlowEndSocket(), ["idle"]
+
+        async def set_state(new_state):
+            state[0] = new_state
+            await asyncio.sleep(0)  # a real one sends on the socket, and lets other tasks run
+
+        ctx = {"cancel_tts": asyncio.Event(), "tts_task": None, "set_state": set_state, "get_state": lambda: state[0]}
+        with (
+            patch("api.voice_stream.get_tts_client", return_value=_HeldClient()),
+            patch("api.voice_stream.resolve_voice_id", return_value=""),
+        ):
+            first = await _handle_ws_message({"type": "speak", "text": "first", "sentence_id": "1"}, ws, ctx)
+            await eventually(lambda: any(m["type"] == "tts_audio" for m in ws.sent), watch=first)
+            ctx["tts_task"] = first
+            second = await _handle_ws_message({"type": "speak", "text": "second", "sentence_id": "2"}, ws, ctx)
+            old_end.set()
+            await eventually(lambda: {"type": "tts_end", "sentence_id": "1"} in ws.sent, watch=second)
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert state[0] == "speaking"
+            new_audio.set()
+            await eventually(lambda: state[0] == "idle")

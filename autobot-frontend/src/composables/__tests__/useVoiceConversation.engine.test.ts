@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   speechEnd: null as ((audio: Float32Array) => void) | null,
   destroy: vi.fn(),
   loading: null as Promise<void> | null,
+  connectIfClosed: vi.fn(),
 }))
 vi.mock('@ricky0123/vad-web', () => ({
   MicVAD: {
@@ -44,6 +45,7 @@ vi.mock('@/composables/useVoiceProfiles', () => ({ useVoiceProfiles: () => ({ ef
 vi.mock('@/composables/useRealtimeVoice', () => ({
   useRealtimeVoice: () => ({
     connectionState: ref('idle'), errorMessage: ref(''), disconnectReason: ref(''), connect: vi.fn(), disconnect: vi.fn(),
+    connectIfClosed: m.connectIfClosed,
   }),
 }))
 vi.mock('@/models/controllers', () => ({ useChatController: () => ({ sendMessage: m.sendMessage }) }))
@@ -278,10 +280,15 @@ describe('with the user\'s choice', () => {
   it('realtime starts no recogniser and no recording of its own', () => {
     setBrowserSpeechChosen(true)
     const voice = converse('realtime-webrtc')
+    voice.errorMessage.value = 'the voice provider changed'
     voice.toggleListening()
     expect(FakeRecognition.made).toHaveLength(0)
     expect(FakeRecorder.last).toBeNull()
     expect(voice.state.value).toBe('idle')
+    // #9025: the button asks for the call again, and the old message is cleared before it starts
+    expect(m.connectIfClosed).toHaveBeenCalledOnce()
+    ;(m.connectIfClosed.mock.calls[0][0] as () => void)()
+    expect(voice.errorMessage.value).toBe('')
   })
 
   it('goes over to AutoBot\'s own when the browser\'s has no network', async () => {

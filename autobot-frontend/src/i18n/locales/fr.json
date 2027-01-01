@@ -582,9 +582,22 @@
         "speakingInterrupt": "Parle — interrompez quand vous voulez",
         "speaking": "AutoBot parle...",
         "serverError": "Le service vocal a signalé une erreur. Réessayez.",
-        "sessionLimit": "La session vocale a atteint sa limite et a été terminée."
+        "sessionLimit": "La session vocale a atteint sa limite et a été terminée.",
+        "costUnknown": "La session vocale a été terminée car son coût ne peut pas être calculé ; la limite de coût n'a donc pas pu être vérifiée."
       },
-      "realtimeWebrtc": "WebRTC en temps réel"
+      "realtimeWebrtc": "WebRTC en temps réel",
+      "realtimeProviderChanged": "Le fournisseur vocal a été remplacé par {name}. Recommencez pour l'utiliser.",
+      "realtimeProviderNamed": "La voix en temps réel utilise {name}. Recommencez pour l'utiliser.",
+      "realtimeNotShown": "La voix en temps réel n'est pas configurée.",
+      "realtimeListUnavailable": "Impossible de charger la liste des fournisseurs vocaux. Réessayez dans un instant.",
+      "realtimeUnavailableFor": "La voix en temps réel avec {name} n'est pas disponible.",
+      "realtimeUnavailable": "La voix en temps réel n'est pas disponible. Pour une conversation vocale normale, choisissez un autre mode vocal ; il utilise le moteur vocal configuré pour lui.",
+      "realtimeNotConfigured": "{label} · non configuré ; un administrateur définit AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · non disponible",
+      "realtimePriceUnknown": "Le prix du modèle vocal en temps réel est inconnu, l'appel n'a donc pas été lancé.",
+      "realtimePriceSet": "Définissez-le sur la page Tarification des modèles ; un nouveau prix s'applique en quelques minutes.",
+      "realtimePriceAsk": "Demandez à un administrateur de le définir.",
+      "realtimePriceListUnavailable": "La liste des prix n'est pas disponible pour le moment. Réessayez dans un instant."
     },
     "typing": {
       "aiAssistant": "Assistant IA",
@@ -813,6 +826,14 @@
     "micProcessing": {
       "label": "Nettoyer l'audio du micro",
       "hint": "Annulation d'écho, réduction du bruit et gain automatique, pour que la voix de l'assistant dans vos haut-parleurs ne soit pas entendue comme la vôtre. Désactivez-le avec un casque ou un micro de studio."
+    },
+    "costUnknown": "Inconnu",
+    "costUnknownSessions": "Non comptées : {count} au coût inconnu",
+    "tryOut": {
+      "label": "Texte à essayer",
+      "button": "Essayer cette voix",
+      "running": "Génération…",
+      "failed": "Impossible d'essayer la voix. Réessayez."
     },
     "consent": {
       "title": "Consentement de la personne enregistrée",
@@ -5196,6 +5217,10 @@
       "fieldInputPrice": "Prix d'entrée (par 1M jetons)",
       "fieldOutputPrice": "Prix de sortie (par 1M jetons)",
       "fieldCacheReadPrice": "Prix de lecture du cache (par 1M jetons)",
+      "fieldAudioInputPrice": "Prix d'entrée audio (par 1M jetons)",
+      "fieldAudioOutputPrice": "Prix de sortie audio (par 1M jetons)",
+      "fieldAudioCachePrice": "Prix d'entrée audio en cache (par 1M jetons)",
+      "realtimeRates": "La voix en temps réel nécessite les prix d'entrée, de sortie, de lecture du cache, d'entrée audio et de sortie audio. Un prix de cache ou audio laissé vide est repris de la liste des prix.",
       "fieldCacheWritePrice": "Prix d'écriture du cache (par 1M jetons)"
     },
     "mcpServers": {
