@@ -11,34 +11,17 @@ from the registry, so which provider hears the audio is decided by the same rule
 import asyncio
 import os
 import tempfile
-import wave
 from typing import Any, Dict
 
-import numpy as np
-
 from voice_processing.models import AudioInput
+from voice_processing.speech_detection import timed_by_caller, wav_bytes
 from voice_processing.speech_recognition import DEFAULT_COMMAND_LANGUAGE, SpeechRecognitionEngine
 
 
 def write_wav(audio_input: AudioInput, path: str) -> None:
-    """*audio_input* as a WAV file: a WAV upload as it is, otherwise 16-bit PCM bytes or float samples."""
-    data = audio_input.audio_data
-    if isinstance(data, bytes) and data[:4] == b"RIFF":
-        with open(path, "wb") as fh:
-            fh.write(data)
-        return
-    channels = 1
-    if isinstance(data, np.ndarray):
-        data = (np.clip(data, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
-    elif isinstance(data, bytes):
-        channels = max(1, audio_input.channels)
-    else:
-        raise ValueError(f"Unsupported audio data type: {type(data)}")
-    with wave.open(path, "wb") as out:
-        out.setnchannels(channels)
-        out.setsampwidth(2)
-        out.setframerate(audio_input.sample_rate)
-        out.writeframes(data)
+    """*audio_input* written to *path* as a WAV file (:func:`wav_bytes`)."""
+    with open(path, "wb") as fh:
+        fh.write(wav_bytes(audio_input))
 
 
 class RegistryRecognitionEngine(SpeechRecognitionEngine):
@@ -74,7 +57,8 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
         with tempfile.TemporaryDirectory() as work_dir:
             path = os.path.join(work_dir, "command.wav")
             await asyncio.to_thread(write_wav, audio_input, path)
-            outcome = await get_speech_provider_registry().transcribe_with_fallback(path, language)
+            with timed_by_caller():  # this engine scans the audio itself; a provider need not scan it again
+                outcome = await get_speech_provider_registry().transcribe_with_fallback(path, language)
         spoken = [segment for segment in outcome.segments if segment.text]
         if not spoken:
             return {"transcription": "", "confidence": 0.0, "alternatives": [], "language": "unknown"}

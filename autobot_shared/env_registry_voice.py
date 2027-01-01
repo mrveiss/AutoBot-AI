@@ -46,6 +46,28 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_VAD_SPEECH_THRESHOLD",
+        type=float,
+        default=0.5,
+        description="Speech probability at or above which server-side speech detection calls audio speech (#16807).",
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_VAD_MAX_SECONDS",
+        type=float,
+        default=600.0,
+        description="Longest audio, in seconds, that server-side speech detection scans; longer is skipped (#16807).",
+        component="voice",
+        range=(1.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MULTIMODAL_VOICE_CONFIDENCE_THRESHOLD",
         type=float,
         default=0.7,

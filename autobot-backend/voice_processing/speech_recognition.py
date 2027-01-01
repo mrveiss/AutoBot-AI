@@ -10,6 +10,7 @@ Extracted from voice_processing_system.py as part of Issue #381 god class refact
 """
 
 import asyncio
+import functools
 import time
 from typing import Any, Dict, List, Optional
 
@@ -24,12 +25,24 @@ from task_execution_tracker import get_task_tracker
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 from voice_processing.models import AudioInput, SpeechRecognitionResult
 from voice_processing.providers import ProviderUnavailable, confirm_still_chosen
+from voice_processing.speech_detection import (
+    UNAVAILABLE,
+    SpeechDetection,
+    SpeechDetectionUnavailable,
+    detect_speech,
+)
 from voice_processing.types import SpeechQuality
 
 logger = get_logger(__name__)
 
 #: The language a voice command is heard in when the caller names none; the status probe asks about it (#23678).
 DEFAULT_COMMAND_LANGUAGE = "en"
+
+
+@functools.cache
+def _warn_detection_package_missing(reason: str) -> None:
+    """Warn once per process: every later request would say the same (#16807)."""
+    logger.warning("%s; not repeated by this process", reason, exc_info=True)
 
 
 class SpeechRecognitionEngine:
@@ -99,7 +112,7 @@ class SpeechRecognitionEngine:
                 self._detect_speech_segments(audio_input),
             )
         # Run parallel operations without speech recognition
-        audio_quality, noise_level, speech_segments = await asyncio.gather(
+        audio_quality, noise_level, detection = await asyncio.gather(
             self._analyze_audio_quality(audio_input),
             self._calculate_noise_level(audio_input),
             self._detect_speech_segments(audio_input),
@@ -111,20 +124,21 @@ class SpeechRecognitionEngine:
             "alternatives": [],
             "language": "unknown",
         }
-        return audio_quality, noise_level, transcription_result, speech_segments
+        return audio_quality, noise_level, transcription_result, detection
 
     def _build_recognition_result(
         self,
         audio_input: AudioInput,
         transcription_result: Dict[str, Any],
-        speech_segments: List[Dict[str, Any]],
+        detection: SpeechDetection,
         audio_quality: Any,
         noise_level: float,
         processing_time: float,
     ) -> SpeechRecognitionResult:
         """Issue #665: Extracted from transcribe_audio to reduce function length.
 
-        Build the SpeechRecognitionResult from analysis outputs.
+        Build the SpeechRecognitionResult from analysis outputs. The metadata keeps audio that holds no speech
+        apart from audio that was not scanned, by choice or by failure (#16807).
         """
         return SpeechRecognitionResult(
             audio_id=audio_input.audio_id,
@@ -132,7 +146,7 @@ class SpeechRecognitionEngine:
             confidence=transcription_result["confidence"],
             language=transcription_result["language"],
             alternative_transcriptions=transcription_result["alternatives"],
-            speech_segments=speech_segments,
+            speech_segments=detection.segments,
             audio_quality=audio_quality,
             noise_level=noise_level,
             processing_time=processing_time,
@@ -140,6 +154,7 @@ class SpeechRecognitionEngine:
                 "original_metadata": audio_input.metadata,
                 "processing_timestamp": time.time(),
                 "engine": self.engine_name if self.has_recognition else "placeholder",
+                "speech_detection": detection.status,
             },
         )
 
@@ -219,7 +234,7 @@ class SpeechRecognitionEngine:
                     audio_quality,
                     noise_level,
                     transcription_result,
-                    speech_segments,
+                    detection,
                 ) = await self._run_parallel_analysis(audio_input, language)
                 transcription_result = self._discard_silence_artifacts(transcription_result, audio_input)
                 processing_time = time.time() - start_time
@@ -227,7 +242,7 @@ class SpeechRecognitionEngine:
                 result = self._build_recognition_result(
                     audio_input,
                     transcription_result,
-                    speech_segments,
+                    detection,
                     audio_quality,
                     noise_level,
                     processing_time,
@@ -347,16 +362,22 @@ class SpeechRecognitionEngine:
         """Local Sphinx; Google first only with ``use_google`` and when the egress policy allows it (#18229).
 
         Owner rulings of 2026-10-30/31: audio leaves only when the user explicitly chose an external provider.
+        Both recognisers block until they have an answer, so they run in a thread (#16807).
         """
         if not self.use_google:
-            return self._try_sphinx_recognition(audio_data, required=True)
+            return await asyncio.to_thread(self._try_sphinx_recognition, audio_data, required=True)
         try:
             await assert_egress_policy(GOOGLE_WEB_SPEECH_URL)
         except EgressBlockedError as exc:
             logger.warning("Google recognition refused by the egress policy: %s", exc)
-            return self._try_sphinx_recognition(audio_data, required=True)
-        await asyncio.to_thread(confirm_still_chosen, "Generic")  # after every wait, right before the send
-        return self._try_google_recognition(audio_data, language) or self._try_sphinx_recognition(audio_data)
+            return await asyncio.to_thread(self._try_sphinx_recognition, audio_data, required=True)
+        heard = await asyncio.to_thread(self._send_to_google, audio_data, language)
+        return heard or await asyncio.to_thread(self._try_sphinx_recognition, audio_data)
+
+    def _send_to_google(self, audio_data, language: str) -> List[Dict[str, Any]]:
+        """The choice check and the send in one thread job: nothing can queue between them (#16807). BLOCKING."""
+        confirm_still_chosen("Generic")  # after every wait, right before the send
+        return self._try_google_recognition(audio_data, language)
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
         """Perform actual speech recognition (#1329: language passthrough).
@@ -408,22 +429,15 @@ class SpeechRecognitionEngine:
             logger.error("Audio conversion failed: %s", e)
             raise
 
-    async def _detect_speech_segments(self, audio_input: AudioInput) -> List[Dict[str, Any]]:
-        """Detect speech segments in audio for timing information"""
+    async def _detect_speech_segments(self, audio_input: AudioInput) -> SpeechDetection:
+        """Where the speech is (Silero VAD, #16807).
+
+        Segments only time the transcript, so a failure here is logged and never discards the words.
+        """
         try:
-            # Simple speech segment detection
-            # In a real implementation, this would use VAD (Voice Activity Detection)
-            segments = [
-                {
-                    "start_time": 0.0,
-                    "end_time": audio_input.duration,
-                    "confidence": 0.8,
-                    "type": "speech",
-                }
-            ]
-
-            return segments
-
-        except Exception as e:
-            logger.debug("Speech segmentation failed: %s", e)
-            return []
+            return await detect_speech(audio_input)
+        except SpeechDetectionUnavailable as e:
+            _warn_detection_package_missing(str(e))
+        except Exception:  # the model runtime raises its own exception types
+            logger.warning("Speech detection failed (audio_id=%s)", audio_input.audio_id, exc_info=True)
+        return SpeechDetection(UNAVAILABLE)

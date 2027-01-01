@@ -74,7 +74,7 @@ class GenericProvider(SpeechProvider):
                 raise ProviderFailed(f"Generic: {audio_input.metadata['load_error']}")
             lang = language or "en"
             result: SpeechRecognitionResult = await self.engine.transcribe_audio(audio_input, language=lang)
-            segments = self._convert_to_segments(result)
+            segments = self._convert_to_segments(result, audio_input.duration)
         logger.info("Generic provider transcription completed: %d segments", len(segments))
         return segments
 
@@ -133,44 +133,24 @@ class GenericProvider(SpeechProvider):
             metadata={"source_file": audio_path, "sample_width": width},
         )
 
-    def _convert_to_segments(self, result: SpeechRecognitionResult) -> List[TranscriptSegment]:
-        """Convert SpeechRecognitionResult to TranscriptSegments.
+    def _convert_to_segments(self, result: SpeechRecognitionResult, duration: float) -> List[TranscriptSegment]:
+        """One segment for the whole transcript, from where speech starts to where it ends.
 
-        Args:
-            result: Speech recognition result
-
-        Returns:
-            List of transcript segments
+        The engine returns one text for the recording, so it cannot be divided between the stretches of speech.
+        Without detected speech the segment spans the recording (*duration* seconds).
         """
-        segments = []
         if not result.transcription.strip():
-            return segments  # the engine ran and heard nothing
-
-        # If we have speech segments with timing, use those
-        if result.speech_segments:
-            for seg in result.speech_segments:
-                segments.append(
-                    TranscriptSegment(
-                        text=result.transcription,
-                        start_time=seg.get("start_time", 0.0),
-                        end_time=seg.get("end_time", 0.0),
-                        confidence=result.confidence,
-                        language=result.language,
-                    )
-                )
-        else:
-            # No timing information - create single segment
-            segments.append(
-                TranscriptSegment(
-                    text=result.transcription,
-                    start_time=0.0,
-                    end_time=0.0,  # Unknown duration
-                    confidence=result.confidence,
-                    language=result.language,
-                )
+            return []  # the engine ran and heard nothing
+        found = result.speech_segments
+        return [
+            TranscriptSegment(
+                text=result.transcription,
+                start_time=found[0]["start_time"] if found else 0.0,
+                end_time=found[-1]["end_time"] if found else duration,
+                confidence=result.confidence,
+                language=result.language,
             )
-
-        return segments
+        ]
 
     @property
     def provider_name(self) -> str:
