@@ -929,7 +929,6 @@ route:autobot-backend/api/development_speedup.py:GET /patterns	#20973
 route:autobot-backend/api/development_speedup.py:GET /quality	#20973
 route:autobot-backend/api/development_speedup.py:GET /recommendations	#20973
 route:autobot-backend/api/development_speedup.py:GET /refactoring	#20973
-route:autobot-backend/api/development_speedup.py:GET /status	#20973
 route:autobot-backend/api/development_speedup.py:POST /analyze	#20973
 route:autobot-backend/api/elevation.py:GET /pending	#20971
 route:autobot-backend/api/embeddings.py:GET /settings	#20975

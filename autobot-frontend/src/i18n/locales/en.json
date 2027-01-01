@@ -7167,7 +7167,25 @@
       "refresh": "Refresh",
       "variables": "Variables",
       "noTemplates": "No templates available",
-      "adminRequired": "Developer tools require an administrator account"
+      "adminRequired": "Developer tools require an administrator account",
+      "status": {
+        "title": "Search index status",
+        "description": "Shows what the code search index holds for one code source.",
+        "source": "Code source",
+        "chooseSource": "Choose a code source",
+        "check": "Check status",
+        "notRun": "Not checked yet.",
+        "running": "Checking the index...",
+        "failed": "The status check failed",
+        "failedFallback": "The server gave no reason.",
+        "noFiles": "No files are indexed for this source.",
+        "filesIndexed": "Files indexed: {count}",
+        "cachedSearches": "Cached searches: {count}",
+        "npuAvailable": "NPU acceleration is available.",
+        "npuUnavailable": "NPU acceleration is not available.",
+        "sourcesFailed": "The code sources could not be loaded.",
+        "noSources": "No code source is registered."
+      }
     },
     "plugins": {
       "title": "Plugin Manager",

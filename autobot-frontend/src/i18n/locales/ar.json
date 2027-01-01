@@ -1435,7 +1435,25 @@
     "devSpeedup": {
       "error": "خطأ",
       "copy": "نسخ",
-      "refresh": "تحديث"
+      "refresh": "تحديث",
+      "status": {
+        "title": "حالة فهرس البحث",
+        "description": "تعرض ما يحتويه فهرس البحث في الشيفرة لمصدر شيفرة واحد.",
+        "source": "مصدر الشيفرة",
+        "chooseSource": "اختر مصدر شيفرة",
+        "check": "فحص الحالة",
+        "notRun": "لم يتم الفحص بعد.",
+        "running": "جارٍ فحص الفهرس...",
+        "failed": "فشل فحص الحالة",
+        "failedFallback": "لم يذكر الخادم سببًا.",
+        "noFiles": "لا توجد ملفات مفهرسة لهذا المصدر.",
+        "filesIndexed": "الملفات المفهرسة: {count}",
+        "cachedSearches": "عمليات البحث المخزنة مؤقتًا: {count}",
+        "npuAvailable": "تسريع NPU متاح.",
+        "npuUnavailable": "تسريع NPU غير متاح.",
+        "sourcesFailed": "تعذر تحميل مصادر الشيفرة.",
+        "noSources": "لا يوجد مصدر شيفرة مسجل."
+      }
     },
     "plugins": {
       "refresh": "تحديث",

@@ -9,7 +9,7 @@
  */
 
 import { ref, onMounted, getCurrentInstance } from 'vue'
-import { isHttpError } from '@autobot/ui'
+import { httpErrorText, isHttpError } from '@autobot/ui'
 import i18n from '@/i18n'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -42,6 +42,20 @@ export interface SpeedupAction {
   timestamp: string
   input: string
   output: string
+}
+
+/** GET /dev-speedup/status: the code-search index of ONE code source. */
+export interface DevSpeedupStatus {
+  status: string
+  capabilities: { npu_acceleration: boolean }
+  /** On a failed index read the route still answers 200, with `status: 'error'` here. */
+  search_index: {
+    total_files_indexed?: number
+    languages?: Record<string, number>
+    cache_keys?: number
+    status?: string
+    error?: string
+  }
 }
 
 export interface UseDevSpeedupOptions {
@@ -89,6 +103,31 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
     }
   }
 
+  const indexStatus = ref<DevSpeedupStatus | null>(null)
+  const indexStatusError = ref<string | null>(null)
+  const { isLoading: isStatusLoading, wrap: wrapStatus } = useLoadingState()
+
+  function resetStatus(): void {
+    indexStatus.value = null
+    indexStatusError.value = null
+  }
+
+  async function fetchStatus(sourceId: string): Promise<void> {
+    resetStatus()
+    const failed = i18n.global.t('views.devSpeedup.status.failedFallback')
+    return wrapStatus(async () => {
+      try {
+        const data = await ApiClient.get<DevSpeedupStatus>(`${getApiBase()}/dev-speedup/status?source_id=${encodeURIComponent(sourceId)}`)
+        if (data.search_index.status === 'error') indexStatusError.value = data.search_index.error || failed
+        else indexStatus.value = data
+      } catch (err) {
+        logger.error('Failed to fetch index status:', err)
+        const forbidden = isHttpError(err) && err.status === 403
+        indexStatusError.value = forbidden ? describeError(err, failed) : httpErrorText(err, failed)
+      }
+    })
+  }
+
   // ===== Lifecycle =====
 
   if (getCurrentInstance()) {
@@ -105,10 +144,15 @@ export function useDevSpeedup(options: UseDevSpeedupOptions = {}) {
     actionHistory,
     isLoading,
     error,
+    indexStatus,
+    indexStatusError,
+    isStatusLoading,
 
     // Methods
     fetchTemplates,
     fetchHistory,
+    fetchStatus,
+    resetStatus,
   }
 }
 

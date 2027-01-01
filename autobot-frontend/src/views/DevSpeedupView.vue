@@ -5,12 +5,13 @@ import { BaseButton } from '@autobot/ui'
 // Author: mrveiss
 
 /**
- * DevSpeedupView - code templates and action history
+ * DevSpeedupView - search index status, code templates and action history
  * Issue #902 - Developer Speedup Tools
  * Issue #1359: i18n string extraction
  */
 
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
+import { useSourcesListEndpoint } from '@/composables/analytics/useSourcesListEndpoint'
 import { useDevSpeedup } from '@/composables/useDevSpeedup'
 import { createLogger } from '@/utils/debugUtils'
 import Icon from '@/components/ui/Icon.vue'
@@ -23,7 +24,20 @@ const {
   isLoading,
   error,
   fetchTemplates,
+  indexStatus,
+  indexStatusError,
+  isStatusLoading,
+  fetchStatus,
+  resetStatus,
 } = useDevSpeedup({ autoFetch: true })
+
+// The source list is a cheap read; the status itself is only read when asked for.
+const { sources, loadSources, loading: sourcesLoading, error: sourcesError } = useSourcesListEndpoint()
+const statusSourceId = ref('')
+watch(statusSourceId, resetStatus)
+onMounted(loadSources)
+
+const indexedLanguages = computed(() => Object.entries(indexStatus.value?.search_index.languages ?? {}))
 
 const selectedCategory = ref<string | undefined>(undefined)
 
@@ -66,9 +80,48 @@ const templateCategories = computed(() => {
       </div>
     </div>
 
-    <!-- Templates -->
     <div class="tab-content">
       <div class="tab-panel">
+        <!-- Search index status of one code source -->
+        <div class="card index-status">
+          <div class="card-body">
+            <h3 class="template-name">{{ $t('views.devSpeedup.status.title') }}</h3>
+            <p class="template-desc">{{ $t('views.devSpeedup.status.description') }}</p>
+            <div class="filter-row">
+              <select v-model="statusSourceId" class="field-select filter-select" :disabled="isStatusLoading" :aria-label="$t('views.devSpeedup.status.source')">
+                <option value="">{{ $t('views.devSpeedup.status.chooseSource') }}</option>
+                <option v-for="source in sources" :key="source.id" :value="source.id">{{ source.name }}</option>
+              </select>
+              <BaseButton size="sm" class="status-check" :disabled="!statusSourceId || isStatusLoading" @click="fetchStatus(statusSourceId)">{{ $t('views.devSpeedup.status.check') }}</BaseButton>
+            </div>
+            <p v-if="sourcesError" class="template-vars" role="alert">{{ $t('views.devSpeedup.status.sourcesFailed') }}</p>
+            <p v-else-if="!sourcesLoading && sources.length === 0" class="template-vars">{{ $t('views.devSpeedup.status.noSources') }}</p>
+            <div aria-live="polite">
+              <p v-if="isStatusLoading" class="template-desc">{{ $t('views.devSpeedup.status.running') }}</p>
+              <div v-else-if="indexStatusError" class="alert alert-error">
+                <Icon name="exclamation-circle" />
+                <div class="alert-content">
+                  <strong>{{ $t('views.devSpeedup.status.failed') }}</strong>
+                  <p>{{ indexStatusError }}</p>
+                </div>
+              </div>
+              <template v-else-if="indexStatus">
+                <p class="template-desc">{{ indexStatus.capabilities.npu_acceleration ? $t('views.devSpeedup.status.npuAvailable') : $t('views.devSpeedup.status.npuUnavailable') }}</p>
+                <p v-if="!indexStatus.search_index.total_files_indexed" class="template-desc">{{ $t('views.devSpeedup.status.noFiles') }}</p>
+                <template v-else>
+                  <p class="template-desc">{{ $t('views.devSpeedup.status.filesIndexed', { count: indexStatus.search_index.total_files_indexed }) }}</p>
+                  <p class="template-desc">{{ $t('views.devSpeedup.status.cachedSearches', { count: indexStatus.search_index.cache_keys ?? 0 }) }}</p>
+                  <div class="template-tags">
+                    <span v-for="[language, count] in indexedLanguages" :key="language" class="badge badge-info">{{ language }}: {{ count }}</span>
+                  </div>
+                </template>
+              </template>
+              <p v-else class="template-desc">{{ $t('views.devSpeedup.status.notRun') }}</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Templates -->
         <div class="card template-filter">
           <div class="card-body filter-row">
             <select v-model="selectedCategory" class="field-select filter-select">

@@ -169,7 +169,6 @@ route:autobot-backend/api/development_speedup.py:GET /patterns
 route:autobot-backend/api/development_speedup.py:GET /quality
 route:autobot-backend/api/development_speedup.py:GET /recommendations
 route:autobot-backend/api/development_speedup.py:GET /refactoring
-route:autobot-backend/api/development_speedup.py:GET /status
 route:autobot-backend/api/development_speedup.py:POST /analyze
 route:autobot-backend/api/elevation.py:GET /pending
 route:autobot-backend/api/embeddings.py:GET /settings
