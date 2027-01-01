@@ -391,18 +391,17 @@ async def test_health_scheduler_auto_disable():
             with patch.object(scheduler._metrics, "get_metrics", new_callable=AsyncMock) as mock_metrics:
                 with patch.object(scheduler._metrics, "mark_stale", new_callable=AsyncMock):
                     with patch.object(scheduler._metrics, "get_stale_skills", new_callable=AsyncMock) as mock_stale:
-                        with patch("services.skill_management.skill_health_scheduler.get_redis_client"):
-                            # Low health score triggers disable
-                            mock_health.return_value = 0.3
-                            mock_metrics.return_value = {
-                                "invocations": 50,
-                                "success_rate": 30.0,
-                            }
-                            mock_stale.return_value = []
+                        # Low health score triggers disable
+                        mock_health.return_value = 0.3
+                        mock_metrics.return_value = {
+                            "invocations": 50,
+                            "success_rate": 30.0,
+                        }
+                        mock_stale.return_value = []
 
-                            results = await scheduler.check_all_skills()
+                        results = await scheduler.check_all_skills()
 
-                            assert results["disabled"] >= 0
+                        assert results["disabled"] >= 0
 
 
 if __name__ == "__main__":

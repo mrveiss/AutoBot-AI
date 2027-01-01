@@ -16,11 +16,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.cache_wrapper import RedisCache
 from autobot_shared.singleton_factory import lazy_singleton
 from skills.registry import SkillRegistry, get_skill_registry
+from skills.state_sync import REDIS_SKILL_ENABLED_PREFIX, REDIS_SKILL_PREFIX, SkillStateSync
 
 logger = get_logger(__name__)
 
-REDIS_SKILL_PREFIX = "skills:config:"
-REDIS_SKILL_ENABLED_PREFIX = "skills:enabled:"
+#: Why a change was refused when the store did not take it (#24534).
+STATE_NOT_SAVED = "The skill state could not be saved, so nothing was changed"
 REDIS_USER_SKILLS_PREFIX = "skills:user:"
 
 
@@ -34,6 +35,7 @@ class SkillManager:
     def __init__(self, registry: SkillRegistry | None = None) -> None:
         self._registry = registry or get_skill_registry()
         self._metrics: Any | None = None
+        self._state = SkillStateSync(self._registry, lambda: _get_redis())
 
     @property
     def registry(self) -> SkillRegistry:
@@ -44,7 +46,8 @@ class SkillManager:
         """Initialize the skills system: discover and load all skills."""
         count = self._registry.discover_builtin_skills()
         custom = await self._load_custom_definitions()
-        await self._load_persisted_configs()
+        self._state.invalidate()
+        await self.refresh_state()
 
         return {
             "skills_discovered": count,
@@ -98,6 +101,7 @@ class SkillManager:
         Returns:
             Result dict from the skill execution.
         """
+        await self.refresh_state()
         skill = self._registry.get(skill_name)
         if not skill:
             return {"success": False, "error": f"Skill '{skill_name}' not found"}
@@ -163,47 +167,56 @@ class SkillManager:
         cache = RedisCache(redis_client)
         return await cache.set_json(f"{REDIS_USER_SKILLS_PREFIX}{user_id}", preferences)
 
+    async def refresh_state(self) -> None:
+        """Bring the registry up to the stored skill state before it is read (#24534)."""
+        await self._state.refresh()
+
+    async def set_enabled(self, skill_name: str, enabled: bool) -> Dict[str, Any]:
+        """Enable or disable a skill here and in the store; a change the store does not take is undone.
+
+        The one write path of the flag. A refusal for a failed save carries ``not_saved``.
+        """
+        await self.refresh_state()
+        skill = self._registry.get(skill_name)
+        was_enabled = bool(skill and skill.enabled)
+        switch = self._registry.enable_skill if enabled else self._registry.disable_skill
+        result = switch(skill_name)
+        if not result["success"] or await self.persist_skill_enabled(skill_name, enabled):
+            return result
+        if was_enabled != enabled:
+            (self._registry.enable_skill if was_enabled else self._registry.disable_skill)(skill_name)
+        return {"success": False, "error": STATE_NOT_SAVED, "not_saved": True}
+
+    async def auto_enable(self, skill_name: str) -> Dict[str, Any]:
+        """Enable a skill without an admin asking: a recorded disable stands (#24534)."""
+        try:
+            recorded = await self._state.recorded_enabled(skill_name)
+        except Exception as exc:  # unknown is not "allowed"
+            logger.warning("Cannot tell whether skill %s is disabled: %s", skill_name, type(exc).__name__)
+            return {"success": False, "error": STATE_NOT_SAVED, "not_saved": True}
+        if recorded is False:
+            return {"success": False, "error": f"Skill '{skill_name}' was disabled and stays disabled"}
+        return await self.set_enabled(skill_name, True)
+
+    async def set_config(self, skill_name: str, config: Dict[str, Any]) -> Dict[str, Any]:
+        """Apply and store a skill's configuration; a config the store does not take is undone."""
+        await self.refresh_state()
+        skill = self._registry.get(skill_name)
+        previous = skill.config if skill else {}
+        result = self._registry.update_config(skill_name, config)
+        if not result["success"] or await self.persist_skill_config(skill_name, config):
+            return result
+        if skill:
+            skill.apply_config(previous)
+        return {"success": False, "error": STATE_NOT_SAVED, "not_saved": True}
+
     async def persist_skill_config(self, skill_name: str, config: Dict[str, Any]) -> bool:
         """Persist a skill's configuration to Redis."""
-        redis_client = await _get_redis()
-        if not redis_client:
-            return False
-        cache = RedisCache(redis_client)
-        return await cache.set_json(f"{REDIS_SKILL_PREFIX}{skill_name}", config)
+        return await self._state.write(f"{REDIS_SKILL_PREFIX}{skill_name}", skill_name, config)
 
     async def persist_skill_enabled(self, skill_name: str, enabled: bool) -> bool:
         """Persist a skill's enabled/disabled state to Redis (Issue #993)."""
-        redis_client = await _get_redis()
-        if not redis_client:
-            return False
-        cache = RedisCache(redis_client)
-        return await cache.set_json(f"{REDIS_SKILL_ENABLED_PREFIX}{skill_name}", enabled)
-
-    async def _load_persisted_configs(self) -> None:
-        """Load persisted configs and enabled states from Redis (Issues #731, #993)."""
-        redis_client = await _get_redis()
-        if not redis_client:
-            return
-        cache = RedisCache(redis_client)
-        for skill_info in self._registry.list_skills():
-            name = skill_info["name"]
-            try:
-                config = await cache.get_json(f"{REDIS_SKILL_PREFIX}{name}")
-                if config is not None:
-                    self._registry.update_config(name, config)
-                    logger.debug("Loaded persisted config for skill: %s", name)
-            except Exception:
-                logger.warning("Failed to load config for skill: %s", name)
-            try:
-                enabled = await cache.get_json(f"{REDIS_SKILL_ENABLED_PREFIX}{name}")
-                if enabled is not None:
-                    if enabled:
-                        self._registry.enable_skill(name)
-                    else:
-                        self._registry.disable_skill(name)
-                    logger.debug("Restored enabled state for skill: %s", name)
-            except Exception:
-                logger.warning("Failed to load enabled state for skill: %s", name)
+        return await self._state.write(f"{REDIS_SKILL_ENABLED_PREFIX}{skill_name}", skill_name, enabled)
 
     def list_skills_by_category(self) -> Dict[str, List[Dict[str, Any]]]:
         """Group all skills by their category."""

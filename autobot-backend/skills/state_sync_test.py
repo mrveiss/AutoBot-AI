@@ -1,0 +1,203 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Every worker follows the stored skill state (#24534): two managers over one store."""
+
+import logging
+
+import pytest
+from fastapi import HTTPException
+
+from skills import state_sync
+from skills.base_skill import SkillConfigField, SkillManifest
+from skills.manager import SkillManager
+from skills.registry import SkillRegistry
+
+
+class _Store:
+    """The Redis calls skill state makes, over one dict shared by all workers."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, str] = {}
+        self.down = False
+        self.reads = 0
+
+    def _check(self) -> None:
+        if self.down:
+            raise ConnectionError("down")
+
+    async def get(self, key):
+        self._check()
+        return self.data.get(key)
+
+    async def set(self, key, value, ex=None):
+        self._check()
+        self.data[key] = value
+
+    async def mget(self, keys):
+        self._check()
+        self.reads += 1
+        return [self.data.get(k) for k in keys]
+
+
+@pytest.fixture
+def store(monkeypatch):
+    fake = _Store()
+
+    async def _client():
+        return fake
+
+    monkeypatch.setattr("skills.manager._get_redis", _client)
+    monkeypatch.setattr(state_sync, "SKILL_STATE_CACHE_TTL_S", 0.0)
+    return fake
+
+
+def _worker(*skills: tuple[str, list[str]]) -> SkillManager:
+    registry = SkillRegistry()
+    for name, dependencies in skills or (("alpha", []),):
+        registry.register_declarative(
+            SkillManifest(
+                name=name,
+                version="1.0.0",
+                description=name,
+                dependencies=dependencies,
+                config={"depth": SkillConfigField(type="int", default=1)},
+            )
+        )
+    return SkillManager(registry=registry)
+
+
+def _enabled(manager: SkillManager, name: str) -> bool:
+    return manager.registry.get(name).enabled
+
+
+@pytest.mark.asyncio
+async def test_a_change_on_one_worker_is_what_another_answers(store):
+    first, second = _worker(), _worker()
+    await second.refresh_state()
+
+    await first.set_enabled("alpha", True)
+    await first.set_config("alpha", {"depth": 7})
+    await second.refresh_state()
+
+    assert _enabled(second, "alpha")
+    assert second.registry.get("alpha").config == {"depth": 7}
+
+    await first.set_enabled("alpha", False)
+    await second.refresh_state()
+
+    assert not _enabled(second, "alpha")
+
+
+@pytest.mark.asyncio
+async def test_the_store_is_read_once_for_all_skills_within_the_ttl(store, monkeypatch):
+    monkeypatch.setattr(state_sync, "SKILL_STATE_CACHE_TTL_S", 60.0)
+    manager = _worker(("alpha", []), ("beta", []))
+
+    await manager.refresh_state()
+    await manager.refresh_state()
+
+    assert store.reads == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [("top", "middle", "base"), ("base", "middle", "top")], ids=["reverse", "forward"])
+async def test_restart_enables_every_skill_whose_dependencies_are_enabled(store, order):
+    dependencies = {"base": [], "middle": ["base"], "top": ["middle"]}
+    for name in order:
+        store.data[f"skills:enabled:{name}"] = "true"
+    manager = _worker(*((name, dependencies[name]) for name in order))
+
+    await manager.refresh_state()
+
+    assert all(_enabled(manager, name) for name in order)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_restore_is_logged_once_with_skill_and_reason(store, caplog):
+    store.data["skills:enabled:top"] = "true"
+    store.data["skills:enabled:left"] = "true"
+    store.data["skills:enabled:right"] = "true"
+    manager = _worker(("base", []), ("top", ["base"]), ("left", ["right"]), ("right", ["left"]))
+
+    with caplog.at_level(logging.WARNING, logger="skills.state_sync"):
+        await manager.refresh_state()
+        await manager.refresh_state()
+
+    refusals = [r.getMessage() for r in caplog.records if "was refused" in r.getMessage()]
+    assert len(refusals) == 3
+    assert any("top" in message and "base" in message for message in refusals)
+    assert not any(_enabled(manager, name) for name in ("top", "left", "right"))
+
+
+@pytest.mark.asyncio
+async def test_a_dependency_disabled_elsewhere_switches_the_dependant_off(store):
+    skills = (("base", []), ("top", ["base"]))
+    first, second = _worker(*skills), _worker(*skills)
+    await first.set_enabled("base", True)
+    await first.set_enabled("top", True)
+    await second.refresh_state()
+
+    await first.set_enabled("base", False)
+    await second.refresh_state()
+
+    assert not _enabled(second, "top")
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_store_keeps_the_last_state_and_says_so_once(store, caplog):
+    manager, other = _worker(), _worker()
+    await manager.set_enabled("alpha", True)
+    await manager.set_enabled("alpha", False)
+    await other.set_enabled("alpha", True)
+    store.down = True
+
+    with caplog.at_level(logging.WARNING, logger="skills.state_sync"):
+        await manager.refresh_state()
+        await manager.refresh_state()
+
+    assert not _enabled(manager, "alpha")
+    assert len([r for r in caplog.records if "unreadable" in r.getMessage()]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_change_the_store_does_not_take_is_undone(store):
+    manager = _worker()
+    store.down = True
+
+    enabled = await manager.set_enabled("alpha", True)
+    automatic = await manager.auto_enable("alpha")
+
+    assert enabled["not_saved"] and automatic["not_saved"]
+    assert not _enabled(manager, "alpha")
+
+
+@pytest.mark.asyncio
+async def test_a_recorded_disable_stands_against_an_automatic_enable(store):
+    first, second = _worker(), _worker()
+    await first.set_enabled("alpha", True)
+    await first.set_enabled("alpha", False)
+
+    result = await second.auto_enable("alpha")
+
+    assert not result["success"]
+    assert not _enabled(second, "alpha")
+
+
+@pytest.mark.asyncio
+async def test_the_api_answers_from_the_stored_state(store, monkeypatch):
+    import api.skills as skills_api
+
+    first, second = _worker(), _worker()
+    monkeypatch.setattr(skills_api, "get_skill_manager", lambda: second)
+    await first.set_enabled("alpha", True)
+
+    await skills_api._follow_stored_state()
+
+    assert _enabled(second, "alpha")
+    store.down = True
+    with pytest.raises(HTTPException) as refused:
+        skills_api._changed(await second.set_enabled("alpha", False))
+    assert refused.value.status_code == 503
+    assert _enabled(second, "alpha")

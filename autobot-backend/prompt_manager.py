@@ -1333,16 +1333,15 @@ async def build_skill_clause(
     top matches through :func:`_build_skill_context`, so the model knows which of its
     skills are relevant to the request in front of it.
 
-    Both halves of this shipped and were never connected: ``SkillRanker`` had no caller,
-    and ``_build_skill_context`` — written to consume its output — had none either.
-
     Returns ``None`` when nothing ranks or ranking fails, leaving the prompt unchanged.
     """
     if not context or not context.strip():
         return None
     try:
         from services.skill_management.skill_ranker import get_skill_ranker
+        from skills.manager import get_skill_manager
 
+        await get_skill_manager().refresh_state()  # rank the stored enabled set (#24534)
         skills = await get_skill_ranker().rank_skills(context, platform=platform, top_k=top_k)
     except Exception:  # noqa: BLE001 — never break prompt assembly on skill ranking
         logger.debug("Skill ranking unavailable; prompt assembled without skill context", exc_info=True)
