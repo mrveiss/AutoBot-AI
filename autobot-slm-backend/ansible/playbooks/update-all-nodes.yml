@@ -2840,9 +2840,12 @@
     - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus restart (#18994)"
       ansible.builtin.meta: flush_handlers
 
-    # Not asked after a run without restarts: the server still holds what it loaded before (#20743).
+    # Not asked after a run without restarts: the server still holds what it loaded before (#20743). Nor in a dry
+    # run, where the query is skipped and would read as "no rules", nor on a host that needs none (#13767).
     - name: "[PLAY 2c] Monitoring | Verify the alert rules are loaded (#14531)"
       when:
+        - not ansible_check_mode
+        - prometheus_alert_rules_required | default(true) | bool
         - monitoring_rules_problem is not defined
         - autobot_restart_services | default(true) | bool
       block:

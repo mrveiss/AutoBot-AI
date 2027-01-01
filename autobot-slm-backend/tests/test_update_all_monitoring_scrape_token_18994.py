@@ -194,3 +194,10 @@ def test_a_rules_failure_is_rescued_and_fails_the_run_in_the_last_play():
     assert "ansible_failed_result.results" in str(blocks[0]["rescue"]), "a failed copy loop names no item"
     (report,) = [t for t in _plays()[-1]["tasks"] if "ansible.builtin.fail" in t]
     assert report["when"] == "monitoring_rules_problem is defined"
+
+
+def test_the_loaded_rules_are_not_asked_for_in_a_dry_run_or_where_none_are_required():
+    """Check mode skips the query, and the assert would then read the skipped answer as no rules."""
+    (verify,) = [t for t in _rules_play()["tasks"] if "'prometheus_rules_loaded'" in str(t.get("block"))]
+    assert "not ansible_check_mode" in verify["when"]
+    assert "prometheus_alert_rules_required | default(true) | bool" in verify["when"]

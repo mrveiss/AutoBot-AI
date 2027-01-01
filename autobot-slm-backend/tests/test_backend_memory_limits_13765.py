@@ -347,6 +347,16 @@ def test_the_disk_playbook_grows_to_the_size_asked_for_and_never_shrinks(volume,
     assert result == expected * gib
 
 
+@pytest.mark.parametrize(("volume", "filled"), [(24, False), (50, True), (80, True)])
+def test_a_volume_that_is_large_enough_still_gets_its_filesystem_filled(volume, filled):
+    """A run that extended the volume and failed on the filesystem left the rest unused for good."""
+    task = _disk_tasks()["Let the filesystem fill a volume that is already large enough"]
+    when = jinja2.Environment().compile_expression(task["when"])
+
+    assert task["command"]["argv"][:2] == ["fsadm", "resize"]
+    assert bool(when(lv_bytes=volume * 1024**3, target_bytes=50 * 1024**3)) is filled
+
+
 def test_the_playbook_that_renders_the_unit_outside_the_role_checks_memory_first():
     (play,) = yaml.safe_load((_ANSIBLE_DIR / "playbooks" / "deploy-backend-env.yml").read_text(encoding="utf-8"))
     tasks = play["tasks"]

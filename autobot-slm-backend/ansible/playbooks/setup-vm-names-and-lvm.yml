@@ -107,6 +107,13 @@
             msg: "{{ root_volume }} already holds {{ vm_resources.disk_gb }}GiB or more: not changed."
           when: (lv_bytes | int) >= (target_bytes | int)
 
+        # An earlier run may have extended the volume and then failed on its filesystem. Nothing to do otherwise.
+        - name: Let the filesystem fill a volume that is already large enough
+          command:
+            argv: [fsadm, resize, "{{ root_volume }}"]
+          when: (lv_bytes | int) >= (target_bytes | int)
+          changed_when: false
+
         - name: Grow the smaller root volume
           when: (lv_bytes | int) < (target_bytes | int)
           block:
