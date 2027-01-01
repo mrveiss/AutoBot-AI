@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The optional speech models: list them, and download or stop one (#24022).
+"""The optional speech models: list them, and download, stop or remove one (#24022).
 
-Every signed-in user reads the list. Download and stop are accepted only from the SLM's speech page of a signed-in
-administrator, with a single-use permission for that one change (#24187, ``security/slm_action_gate.py``).
+Every signed-in user reads the list. Download, stop and remove are accepted only from the SLM's speech page of a
+signed-in administrator, with a single-use permission for that one change (#24187, ``security/slm_action_gate.py``).
 No agent tool calls these routes.
 """
 
@@ -131,4 +131,19 @@ async def stop_speech_model_download(
     """Stop a running download; what arrived is kept."""
     model = _model_or_404(body.model_id)
     await _act(request, current_user, "stop", model.model_id, lambda: job.request_stop(model.model_id))
+    return await _out(model)
+
+
+@router.post("/remove", response_model=SpeechModelOut)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR, operation="remove_speech_model", error_code_prefix="SPEECH_MODELS"
+)
+async def remove_speech_model(
+    body: SpeechModelRequest,
+    request: Request,
+    current_user: dict = Depends(speech_change_gate(slm_action.SPEECH_MODEL_REMOVE)),
+) -> SpeechModelOut:
+    """Delete a model's files; refused while it is downloading or in use. Only a person asks for this."""
+    model = _model_or_404(body.model_id)
+    await _act(request, current_user, "remove", model.model_id, lambda: job.remove_model(model))
     return await _out(model)

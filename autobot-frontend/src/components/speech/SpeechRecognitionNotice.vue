@@ -3,7 +3,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!--
   Speech recognition is set up once, in the SLM admin pages (#24187). Where this application needs it, this says
-  when it is not configured and links there; a user who may not change it is told to ask an administrator. With
+  when it is not configured, or recognition here is chosen and its model is not downloaded (#24022), and links there;
+  a user who may not change it is told to ask an administrator. With
   `showState` it also says, when configured, whether audio leaves AutoBot. Nothing is said while that is unknown.
 -->
 <script setup lang="ts">
@@ -20,18 +21,25 @@ const props = defineProps<{ showState?: boolean }>()
 
 // It sits inside many panels: the user store is asked for, and `$t` used, only once there is something to say.
 const isAdmin = computed(() => useUserStore().isAdmin)
-const status = ref<{ configured: boolean; external: boolean } | null>(null)
+interface SetupStatus {
+  configured: boolean
+  external: boolean
+  local_model_missing?: boolean
+}
+const status = ref<SetupStatus | null>(null)
 
 const settingsUrl = computed(() => `${getSLMAdminUrl()}/settings/admin/speech`)
-const shown = computed(() => !!status.value && (props.showState || !status.value.configured))
+const wanting = computed(() => !status.value?.configured || !!status.value.local_model_missing)
+const shown = computed(() => !!status.value && (props.showState || wanting.value))
 const messageKey = computed(() => {
   if (!status.value?.configured) return 'speechRecognition.notConfigured'
+  if (status.value.local_model_missing) return 'speechRecognition.localModelMissing'
   return status.value.external ? 'speechRecognition.external' : 'speechRecognition.local'
 })
 
 onMounted(async () => {
   try {
-    status.value = (await apiClient.get('/api/voice/speech-setup/status')) as { configured: boolean; external: boolean }
+    status.value = (await apiClient.get('/api/voice/speech-setup/status')) as SetupStatus
   } catch (error) {
     logger.warn('Could not read whether speech recognition is configured', error)
   }
@@ -41,7 +49,7 @@ onMounted(async () => {
 <template>
   <BaseAlert
     v-if="shown && status"
-    :variant="status.configured ? 'info' : 'warning'"
+    :variant="wanting ? 'warning' : 'info'"
     size="compact"
     data-testid="speech-recognition-notice"
   >
@@ -53,7 +61,9 @@ onMounted(async () => {
       rel="noopener noreferrer"
       class="underline"
       data-testid="speech-recognition-slm-link"
-    >{{ $t('speechRecognition.configureLink') }}</a>
-    <p v-else class="m-0" data-testid="speech-recognition-admin-note">{{ $t('speechRecognition.askAdministrator') }}</p>
+    >{{ $t(status.local_model_missing ? 'speechRecognition.modelLink' : 'speechRecognition.configureLink') }}</a>
+    <p v-else class="m-0" data-testid="speech-recognition-admin-note">
+      {{ $t(status.local_model_missing ? 'speechRecognition.modelAskAdministrator' : 'speechRecognition.askAdministrator') }}
+    </p>
   </BaseAlert>
 </template>

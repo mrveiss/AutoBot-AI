@@ -14,9 +14,10 @@ backend reads. Every model is attempted; the exit status is 1 if any failed, and
 the model, its pinned revision, what went wrong and the room left in the cache. A model already in the cache
 costs no network.
 
-The speech model is fetched only where recognition on this host is chosen, on the SLM's speech page or as
-``TRANSCRIBER_ASR_PROVIDER``. ``--speech`` fetches it whatever is chosen: run so on a connected host, with
-``HF_HOME`` set to an empty folder, it gives the cache to copy to a host without internet.
+No speech model is fetched by install, update or a start of the service: a person downloads it on the SLM's
+speech page, or runs this with ``--speech``. Where recognition on this host is chosen and the model is not here,
+the run says so. ``--speech`` on a connected host, with ``HF_HOME`` set to an empty folder, gives the cache to copy
+to a host without internet.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from typing import Callable, Iterator, Sequence
 from autobot_shared.env_utils import env_str
 from autobot_shared.pinned_model_registry import (
     ModelIntegrityError,
+    cached_snapshot,
     get_pinned_revision,
     pinned_weight_files,
     verify_cached_model,
@@ -97,6 +99,13 @@ def _local_recognition_chosen() -> bool:
     if saved is not None and not (isinstance(saved, str) and saved.strip()):
         return False
     return (saved or env_str("TRANSCRIBER_ASR_PROVIDER", "").strip().lower()) in ("none", "local")
+
+
+def _missing_speech_model_note() -> list[str]:
+    """One line where recognition here is chosen but its model is not, since no run fetches it unasked."""
+    if not _local_recognition_chosen() or cached_snapshot(SPEECH_TO_TEXT_MODEL) is not None:
+        return []
+    return [f"SKIPPED {SPEECH_TO_TEXT_MODEL}: not downloaded unasked; download it on the SLM speech page"]
 
 
 def _snapshot(repo_id: str, revision: str, *, local_only: bool) -> None:
@@ -180,17 +189,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--retries", type=int, default=DEFAULT_RETRIES)
     parser.add_argument("--delay", type=float, default=DEFAULT_RETRY_DELAY_S)
     parser.add_argument("--language", help="fetch the speech model of this language instead of the default set")
-    parser.add_argument("--speech", action="store_true", help="fetch the speech model whatever is chosen")
+    parser.add_argument("--speech", action="store_true", help="also fetch the speech model")
     args = parser.parse_args(argv)
     models = PREFETCHED_HF_MODELS
-    if not (args.speech or _local_recognition_chosen()):
+    notes: list[str] = []
+    if not args.speech:
+        notes = [] if args.language else _missing_speech_model_note()
         models = tuple(model for model in models if model != SPEECH_TO_TEXT_MODEL)
     if args.language:
         if (own := language_speech_model(args.language)) is None:
             parser.error(f"language {args.language!r} has no speech model of its own")
         models = (own.model_id,)
     lines = run(models, check_only=args.check, retries=args.retries, delay=args.delay)
-    print("\n".join(lines))  # noqa: print -- the report install reads on stdout
+    print("\n".join(lines + notes))  # noqa: print -- the report install reads on stdout
     return 1 if any(line.startswith("FAILED") for line in lines) else 0
 
 

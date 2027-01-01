@@ -21,9 +21,10 @@ const saveChoice = vi.fn()
 const listModels = vi.fn()
 const downloadModel = vi.fn()
 const stopDownload = vi.fn()
+const removeModel = vi.fn()
 
 vi.mock('@/composables/useSpeechSetupApi', () => ({
-  useSpeechSetupApi: () => ({ getSetup, saveChoice, listModels, downloadModel, stopDownload }),
+  useSpeechSetupApi: () => ({ getSetup, saveChoice, listModels, downloadModel, stopDownload, removeModel }),
 }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -54,6 +55,8 @@ describe('SpeechRecognitionSettings', () => {
     listModels.mockReset().mockResolvedValue({ supported: true, cache_writable: true, free_bytes: 5000, models: [MODEL] })
     downloadModel.mockReset().mockResolvedValue(undefined)
     stopDownload.mockReset()
+    removeModel.mockReset().mockResolvedValue(undefined)
+    vi.unstubAllGlobals()
   })
 
   it('shows an unconfigured install as not configured, saves and downloads nothing', async () => {
@@ -92,6 +95,33 @@ describe('SpeechRecognitionSettings', () => {
     await flushPromises()
 
     expect(downloadModel).toHaveBeenCalledWith('org/model')
+  })
+
+  it('removes only after a confirmation that names the model and its size', async () => {
+    listModels.mockResolvedValue({
+      supported: true,
+      cache_writable: true,
+      free_bytes: 5000,
+      models: [{ ...MODEL, state: 'installed' }],
+    })
+    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    vi.stubGlobal('confirm', ask)
+    const wrapper = await mountView()
+
+    await wrapper.find('[data-test="remove"]').trigger('click')
+    expect(removeModel).not.toHaveBeenCalled()
+    await wrapper.find('[data-test="remove"]').trigger('click')
+    await flushPromises()
+
+    expect(ask.mock.calls[0][0]).toContain('org/model')
+    expect(ask.mock.calls[0][0]).toMatch(/\(.*\d.*\)/)
+    expect(removeModel).toHaveBeenCalledWith('org/model')
+  })
+
+  it('offers no removal of a model that is not there', async () => {
+    const wrapper = await mountView()
+
+    expect(wrapper.find('[data-test="remove"]').exists()).toBe(false)
   })
 
   it('says why an account may not download, in the server words', async () => {

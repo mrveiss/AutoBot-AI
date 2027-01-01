@@ -104,7 +104,7 @@ def hub_repo_folder(model_id: str) -> str:
 
 
 #: What install fetches into the service user's cache, and checks is there afterwards. The speech model is among
-#: them only where recognition on this host is chosen (#24187).
+#: them only when a person asks with ``--speech`` (#24022).
 PREFETCHED_HF_MODELS: tuple[str, ...] = (SPEECH_TO_TEXT_MODEL, CODE_EMBEDDING_MODEL)
 
 

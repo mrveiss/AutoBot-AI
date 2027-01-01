@@ -5717,6 +5717,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/voice/speech-models/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["speech_model_remove_api_voice_speech_models_remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/voice/speech-models/stop": {
         parameters: {
             query?: never;
@@ -25939,6 +25955,33 @@ export interface operations {
         };
     };
     speech_model_download_api_voice_speech_models_download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    model_id: string;
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    speech_model_remove_api_voice_speech_models_remove_post: {
         parameters: {
             query?: never;
             header?: never;

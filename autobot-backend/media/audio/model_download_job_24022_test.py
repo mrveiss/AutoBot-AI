@@ -122,10 +122,10 @@ async def test_the_free_space_asked_for_includes_the_reserve(claims, monkeypatch
     assert refused.value.code == "disk_full"
 
 
-def test_a_model_of_no_language_is_not_marked(monkeypatch):
+def test_a_model_that_cannot_be_removed_is_not_marked(monkeypatch):
     client = MagicMock()
     monkeypatch.setattr(model_use, "get_redis_client", lambda **_: client)
-    with model_use.holding("openai/whisper-base"):
+    with model_use.holding("openai/whisper-small"):
         pass
     client.set.assert_not_called()
 

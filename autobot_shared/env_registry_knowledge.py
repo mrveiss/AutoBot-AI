@@ -287,11 +287,11 @@ register_env_var(
         type=bool,
         default=True,
         description=(
-            "Docker only: whether the backend container's entrypoint fetches the pinned speech-to-text and "
-            "code-embedding models into the model cache volume before starting (docker/backend/entrypoint.sh, "
-            "autobot_shared/model_prefetch.py, #19869, #19738). A model already in the volume costs no network. "
-            "Set false (or 0) for an air-gapped host that places the models itself; a fetch that fails while "
-            "this is on stops the container with a message naming the model and the room left."
+            "Docker only: whether the backend container's entrypoint fetches the pinned code-embedding model into "
+            "the model cache volume (docker/backend/entrypoint.sh, autobot_shared/model_prefetch.py, #19869, "
+            "#19738). No speech model is fetched (#24022). A model already in the volume costs no network. "
+            "Set false (or 0) for an air-gapped host that places the model itself; a fetch that fails is "
+            "logged, with the model and the room left, and does not stop the container."
         ),
         component="backend",
     )

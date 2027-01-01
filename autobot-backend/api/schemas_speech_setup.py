@@ -29,6 +29,8 @@ class SpeechSetupStatus(BaseModel):
     configured: bool
     #: True while audio is sent to a company outside AutoBot.
     external: bool
+    #: True while recognition here is chosen but its model is not downloaded (#24022).
+    local_model_missing: bool = False
 
 
 class SpeechChoice(BaseModel):

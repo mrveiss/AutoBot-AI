@@ -275,8 +275,14 @@ def build_speech_pipeline(model_id: str, revision: str, off_card: bool = False) 
 
 def _swap_pipeline(pipe: Any, fresh: Any) -> None:
     global _whisper_pipeline  # noqa: PLW0603
-    if _whisper_pipeline is pipe:
-        _whisper_pipeline = fresh
+    if _whisper_pipeline is not pipe:
+        return
+    _whisper_pipeline = fresh
+    model_use.forget_pipeline(pipe)
+    if fresh is None:
+        model_use.no_longer_loaded(WHISPER_MODEL)
+    else:
+        model_use.register_pipeline(fresh, WHISPER_MODEL)
 
 
 cpu_fallback.on_unusable(_swap_pipeline)
@@ -302,10 +308,15 @@ def _attempt_load() -> None:
         from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
         from media.audio import recorded_model  # it imports this module
 
-        (_whisper_pipeline,) = load_verified(
-            WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
-        )
+        with model_use.holding(WHISPER_MODEL, from_files=True):  # not removed under the load (#24022)
+            (_whisper_pipeline,) = load_verified(
+                WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
+            )
+            model_use.register_pipeline(_whisper_pipeline, WHISPER_MODEL)
+            model_use.stays_loaded(WHISPER_MODEL)
         logger.info("Whisper pipeline loaded: %s on %s", WHISPER_MODEL, whisper_device())
+    except model_use.BeingRemoved:
+        logger.info("Whisper model not loaded: it is being removed")  # half removed files are no failed load
     except ModelIntegrityError as exc:
         logger.error("SECURITY: Whisper model failed its integrity check; refusing to serve: %s", exc)
         _whisper_integrity_error = exc

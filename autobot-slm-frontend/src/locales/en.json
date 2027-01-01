@@ -2921,6 +2921,8 @@
         "download": "Download",
         "continue": "Continue",
         "stop": "Stop",
+        "remove": "Remove",
+        "confirmRemove": "Remove {model} ({size}) from AutoBot's servers? To use it again it has to be downloaded again.",
         "reason": {
           "no_network": "The download could not reach the model server. Check the network and try again.",
           "disk_full": "There is not enough free disk space.",
@@ -2929,11 +2931,11 @@
           "not_writable": "The server cannot write its model cache.",
           "server": "The model server refused the download. Try again later.",
           "busy": "This model is being changed already.",
-          "in_use": "The model is in use. Try again in a moment.",
+          "in_use": "The model is in use or still loaded. Try again later. The default model stays loaded until AutoBot's backend restarts.",
           "installed": "The model is already installed.",
           "not_running": "No download is running.",
           "unavailable": "This cannot be done right now. Try again in a moment.",
-          "failed": "The download failed. The server log says why."
+          "failed": "That did not work. The server log says why."
         }
       },
       "ttsWorkerSettings": {

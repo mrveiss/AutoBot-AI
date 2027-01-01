@@ -1,7 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-<!-- The optional speech models: size and licence first, downloaded only on a click (#24022, #24187). -->
+<!-- The optional speech models: size and licence first, downloaded and removed only on a click (#24022, #24187). -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -65,6 +65,14 @@ async function load(): Promise<void> {
   schedule()
 }
 
+function remove(model: SpeechModelList['models'][number]): void {
+  const question = t('settings.admin.speechRecognitionSettings.confirmRemove', {
+    model: model.model_id,
+    size: formatBytes(model.size_bytes),
+  })
+  if (confirm(question)) void change(api.removeModel, model.model_id)
+}
+
 async function change(action: (modelId: string) => Promise<void>, modelId: string): Promise<void> {
   refusal.value = ''
   try {
@@ -123,6 +131,14 @@ onBeforeUnmount(() => {
           @click="change(api.downloadModel, model.model_id)"
         >
           {{ t(`settings.admin.speechRecognitionSettings.${model.state === 'not_installed' ? 'download' : 'continue'}`) }}
+        </BaseButton>
+        <BaseButton
+          v-if="model.state !== 'downloading' && model.state !== 'not_installed'"
+          data-test="remove"
+          :disabled="!list.cache_writable"
+          @click="remove(model)"
+        >
+          {{ t('settings.admin.speechRecognitionSettings.remove') }}
         </BaseButton>
       </li>
     </ul>

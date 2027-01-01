@@ -125,6 +125,26 @@ FILES_LOCK = SPEECH_MODEL_FILES_LOCK
 USE_LOCK = ".autobot-use.lock"
 
 
+def delete_model_files(model: SpeechModel) -> None:
+    """Delete everything of *model* in the cache, and its partial download. BLOCKING.
+
+    The caller holds both lock files, which stay: a lock file replaced under its holder would lock nothing.
+    Every path comes from the pinned registry's own id for the model; KeyError for one it does not name.
+    """
+    get_pinned_revision(model.model_id)
+    with os.scandir(model_folder(model.model_id)) as entries:
+        for entry in entries:
+            if entry.name in (FILES_LOCK, USE_LOCK):
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                shutil.rmtree(entry.path)
+            else:
+                os.unlink(entry.path)
+    partial = partial_dir(model.model_id).parent  # every revision's
+    if partial.is_dir():
+        shutil.rmtree(partial)
+
+
 def _existing(path: Path) -> Path:
     while not path.exists() and path != path.parent:
         path = path.parent

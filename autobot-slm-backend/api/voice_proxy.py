@@ -121,6 +121,18 @@ async def speech_model_stop(request: Request, current_user: Annotated[dict, Depe
     )
 
 
+@router.post("/speech-models/remove", openapi_extra=_MODEL_BODY)
+async def speech_model_remove(request: Request, current_user: Annotated[dict, Depends(get_current_user)]) -> Response:
+    """Delete a model's files from AutoBot (admin)."""
+    return await _send_change(
+        request,
+        current_user,
+        slm_action.SPEECH_MODEL_REMOVE,
+        "voice/speech-models/remove",
+        "Speech model removal asked for",
+    )
+
+
 @router.api_route(
     "/{path:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH"],

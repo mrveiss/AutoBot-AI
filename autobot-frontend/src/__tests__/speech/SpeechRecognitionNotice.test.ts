@@ -55,6 +55,25 @@ describe('SpeechRecognitionNotice', () => {
     expect((await mountNotice({ showState: true })).text()).toContain('outside AutoBot')
   })
 
+  it('says the local model is not downloaded and links to the SLM page', async () => {
+    get.mockResolvedValue({ configured: true, external: false, local_model_missing: true })
+
+    const wrapper = await mountNotice()
+
+    expect(wrapper.text()).toContain(en.speechRecognition.localModelMissing)
+    expect(wrapper.find('a').attributes('href')).toBe('https://slm.example/settings/admin/speech')
+  })
+
+  it('tells anybody else to ask an administrator for the missing model', async () => {
+    user.isAdmin = false
+    get.mockResolvedValue({ configured: true, external: false, local_model_missing: true })
+
+    const wrapper = await mountNotice()
+
+    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.text()).toContain(en.speechRecognition.modelAskAdministrator)
+  })
+
   it('claims nothing when the state cannot be read', async () => {
     get.mockRejectedValue(new Error('offline'))
 

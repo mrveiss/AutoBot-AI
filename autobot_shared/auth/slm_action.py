@@ -31,6 +31,7 @@ SLM_ACTION_LIFETIME_SECONDS = 60
 SPEECH_CHOOSE = "speech-setup.choose"
 SPEECH_MODEL_DOWNLOAD = "speech-models.download"
 SPEECH_MODEL_STOP = "speech-models.stop"
+SPEECH_MODEL_REMOVE = "speech-models.remove"
 
 #: Why a permission is refused.
 PERMISSION_EXPIRED = "expired"

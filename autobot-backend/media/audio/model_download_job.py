@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""One download of a speech model at a time, across all processes (#24022).
+"""One change of a speech model's files at a time, across all processes: a download or a removal (#24022).
 
 The shape of the embedding switch (``knowledge/embedding_switch.py``): a claim in the work-claim
 registry, renewed while the job runs, and a state record in Redis that the page reads. A claim that
 lapsed means the process is gone, and the download reads ``stopped``: a person continues it.
+
+Both take the claim, then the files lock; a removal then takes the use lock. None of the three is waited
+for, so whoever comes second is refused and nothing can deadlock.
 """
 
 from __future__ import annotations
@@ -19,13 +22,14 @@ import uuid
 from functools import partial
 from typing import Any
 
-from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.async_compat import fire_and_forget, retain_task
 from autobot_shared.coordination import work_claims
 from autobot_shared.env_registry import env
 from autobot_shared.leader_lease import worker_identity
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.slug import sanitize_token
+from media.audio import model_use
 from media.audio.model_download import (
     CHECKSUM,
     DISK_FULL,
@@ -41,6 +45,7 @@ from media.audio.speech_models import (
     USE_LOCK,
     SpeechModel,
     cache_writable,
+    delete_model_files,
     free_bytes,
     model_folder,
     present_bytes,
@@ -48,6 +53,7 @@ from media.audio.speech_models import (
 )
 
 logger = get_logger(__name__)
+_removals: set[asyncio.Task] = set()  # those whose request was cancelled
 
 CLAIM_TTL_SECONDS = 60
 _BEAT_SECONDS = 2.0
@@ -188,6 +194,47 @@ async def start_download(model: SpeechModel) -> None:
             if lock is not None:
                 os.close(lock)
             await _release(model.model_id, owner)
+
+
+async def _check_not_marked(client: Any, model_id: str) -> None:
+    try:
+        marked = await client.exists(model_use.mark_key(model_id))
+    except Exception as exc:  # what cannot be read is not taken as unused
+        raise Refused("unavailable") from exc
+    if marked:
+        raise Refused("in_use")
+
+
+async def _remove(model: SpeechModel) -> None:
+    client = await _redis()
+    owner = await _claim(model.model_id)
+    locks: list[int] = []
+    try:
+        for name in (FILES_LOCK, USE_LOCK):
+            locks.append(await _lock_off_loop(model.model_id, name))
+        await _check_not_marked(client, model.model_id)  # read only once no new use can start
+        try:
+            await asyncio.to_thread(delete_model_files, model)
+        except OSError as exc:
+            raise Refused(NOT_WRITABLE) from exc
+        await client.delete(_STATE_KEY.format(model.model_id))
+    finally:
+        for lock in locks:
+            os.close(lock)
+        await _release(model.model_id, owner)
+
+
+async def remove_model(model: SpeechModel) -> None:
+    """Delete *model*'s files, partial download and state record, unless it is downloading or in use.
+
+    Runs to its end even when the request is cancelled, so the locks outlast the thread that deletes.
+    """
+    removal = asyncio.create_task(_remove(model), name="speech-model-remove")
+    try:
+        await asyncio.shield(removal)
+    except asyncio.CancelledError:
+        retain_task(removal, _removals, label="speech model removal")
+        raise
 
 
 async def request_stop(model_id: str) -> None:

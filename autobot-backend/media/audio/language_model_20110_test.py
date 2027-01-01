@@ -428,8 +428,15 @@ def test_the_voice_route_asks_for_the_model_of_the_requested_language(monkeypatc
     assert asked == ["lv"]
 
 
-@pytest.mark.parametrize(("argv", "expected"), [([], PREFETCHED_HF_MODELS), (["--language", "lv"], (_LATVIAN,))])
-def test_the_prefetch_fetches_a_language_model_only_when_asked(monkeypatch, argv, expected):
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        ([], tuple(m for m in PREFETCHED_HF_MODELS if m != SPEECH_TO_TEXT_MODEL)),
+        (["--speech"], PREFETCHED_HF_MODELS),
+        (["--language", "lv"], (_LATVIAN,)),
+    ],
+)
+def test_the_prefetch_fetches_a_speech_model_only_when_asked(monkeypatch, argv, expected):
     ran = []
     monkeypatch.setattr(model_prefetch, "run", lambda models, **_: ran.append(tuple(models)) or [])
     assert model_prefetch.main(argv) == 0
@@ -467,6 +474,19 @@ def test_the_prefetch_counts_the_record_beside_the_choice_file(monkeypatch, tmp_
     monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "none")
 
     assert model_prefetch._local_recognition_chosen() is False
+
+
+@pytest.mark.parametrize(("cached", "said"), [(None, True), ("/cache/snapshot", False)])
+def test_the_prefetch_says_the_chosen_model_is_missing_and_fetches_nothing(monkeypatch, capsys, cached, said):
+    ran = []
+    monkeypatch.setattr(model_prefetch, "run", lambda models, **_: ran.extend(models) or [])
+    monkeypatch.setattr(model_prefetch, "_local_recognition_chosen", lambda: True)
+    monkeypatch.setattr(model_prefetch, "cached_snapshot", lambda _id: cached)
+
+    assert model_prefetch.main([]) == 0
+
+    assert SPEECH_TO_TEXT_MODEL not in ran
+    assert (f"SKIPPED {SPEECH_TO_TEXT_MODEL}" in capsys.readouterr().out) is said
 
 
 @pytest.mark.parametrize(("change", "kept"), [(False, True), (True, False)])

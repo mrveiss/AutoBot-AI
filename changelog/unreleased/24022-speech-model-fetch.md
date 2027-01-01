@@ -3,4 +3,4 @@ type: feat
 scope: voice
 issue: 24022
 ---
-The speech model used on AutoBot's own servers is fetched by install, update and container start only where recognition on this server is chosen, and loading it never fetches it. It can be downloaded on the SLM speech page, or brought to a host without internet with model_prefetch --speech.
+No install, update or container start downloads a speech model any more, and loading one never fetches it. A model already on the host keeps working. Where recognition on AutoBot's own servers is chosen and the model is missing, the pages say so and link to the SLM speech page; a host without internet gets it with model_prefetch --speech.

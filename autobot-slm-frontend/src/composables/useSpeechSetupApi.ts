@@ -55,5 +55,8 @@ export function useSpeechSetupApi() {
     stopDownload: async (modelId: string) => {
       await slmApiClient.post('/voice/speech-models/stop', { model_id: modelId })
     },
+    removeModel: async (modelId: string) => {
+      await slmApiClient.post('/voice/speech-models/remove', { model_id: modelId })
+    },
   }
 }

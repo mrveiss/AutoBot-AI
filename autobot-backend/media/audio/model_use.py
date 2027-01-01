@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Which language speech models are being loaded or transcribing, in any process (#24022).
+"""Which downloadable speech models are being loaded or transcribing, in any process (#24022).
 
 A shared file lock while the work runs, and a mark in Redis that outlasts it for a while and expires by
-itself, so a process that dies leaves nothing behind. Removal is refused while either is there.
+itself, so a process that dies leaves nothing behind. Removal is refused while either is there. The default
+model stays in memory once loaded and is not looked at again, so its shared lock is kept as long as that.
 """
 
 from __future__ import annotations
@@ -20,13 +21,14 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.redis_client import get_redis_client
-from autobot_shared.ssot_hf_models import is_language_speech_model
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_speech_model
 from media.audio.speech_models import USE_LOCK, model_folder, try_model_lock
 
 logger = get_logger(__name__)
 
 _KEY = "autobot:speech_models:in_use:{}"
-_model_of_pipe: dict[int, str] = {}  # the language model each loaded pipeline runs
+_model_of_pipe: dict[int, str] = {}  # the model each loaded pipeline runs
+_locks_of_loaded: dict[str, int] = {}  # the shared lock of each model that stays loaded
 
 
 class BeingRemoved(RuntimeError):
@@ -41,6 +43,25 @@ def forget_pipeline(pipe: Any) -> None:
     _model_of_pipe.pop(id(pipe), None)
 
 
+def stays_loaded(model_id: str) -> None:
+    """Keep *model_id*'s shared lock until :func:`no_longer_loaded` or the end of the process.
+
+    Call it inside :func:`holding` with *from_files*, so that no removal can be under way.
+    """
+    if model_id not in _locks_of_loaded and (lock := _use_lock(model_id)) is not None:
+        _locks_of_loaded[model_id] = lock
+
+
+def no_longer_loaded(model_id: str) -> None:
+    if (lock := _locks_of_loaded.pop(model_id, None)) is not None:
+        os.close(lock)
+
+
+def mark_key(model_id: str) -> str:
+    """The Redis key that says *model_id* was in use a moment ago."""
+    return _KEY.format(model_id)
+
+
 def _ttl() -> int:
     return env("AUTOBOT_STT_MODEL_IN_USE_TTL_SECONDS")
 
@@ -50,7 +71,7 @@ def _mark(model_id: str) -> None:
         client = get_redis_client(database="main")
         if client is None:
             raise ConnectionError("no Redis client")
-        client.set(_KEY.format(model_id), "1", ex=_ttl())
+        client.set(mark_key(model_id), "1", ex=_ttl())
     except Exception as exc:  # transcription never fails because the mark could not be written
         log_once(logger, logging.WARNING, "speech-model-use", "Cannot mark a speech model in use: %s", exc)
 
@@ -86,7 +107,7 @@ def _keep_marked(model_id: str, done: threading.Event, lock: int | None) -> None
 
 @contextlib.contextmanager
 def holding(model_id: str | None, *, from_files: bool = False) -> Iterator[None]:
-    """Mark *model_id* in use for the block; anything but a language's own model is not marked.
+    """Mark *model_id* in use for the block; only the default model and a language's own are marked.
 
     The block never waits for Redis. A use takes the shared file lock before it starts and gives it up
     only after its last mark was written or failed; a removal takes that lock exclusively first and reads
@@ -95,7 +116,7 @@ def holding(model_id: str | None, *, from_files: bool = False) -> Iterator[None]
     raises :class:`BeingRemoved`; otherwise the copy already in memory goes on transcribing while its
     files are deleted.
     """
-    if not model_id or not is_language_speech_model(model_id):
+    if not model_id or not (model_id == SPEECH_TO_TEXT_MODEL or is_language_speech_model(model_id)):
         yield
         return
     done = threading.Event()

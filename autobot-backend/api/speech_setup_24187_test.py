@@ -84,3 +84,26 @@ async def test_a_name_that_is_no_providers_is_refused_and_nothing_is_saved(monke
 
     assert refused.value.status_code == 422
     assert saved == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("choice", "supported", "here", "missing"),
+    [
+        ("local", True, False, True),
+        ("local", True, True, False),
+        ("local", False, False, False),
+        ("deepgram", True, False, False),
+        (None, True, False, False),
+    ],
+)
+async def test_the_status_says_when_the_chosen_local_model_is_not_downloaded(
+    monkeypatch, choice, supported, here, missing
+):
+    monkeypatch.setattr(selection, "recognition_choice", lambda: choice)
+    monkeypatch.setattr(speech_setup, "local_models_supported", lambda: supported)
+    monkeypatch.setattr(speech_setup.model_gate, "default_model_here", lambda: here)
+
+    answer = await speech_setup.speech_setup_status({})
+
+    assert answer.local_model_missing is missing

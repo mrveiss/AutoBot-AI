@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""#19869, #19738: install fetches the pinned speech-to-text and code-embedding models, and checks they are there."""
+"""#19869, #19738: install fetches the pinned models, and checks they are there; a speech model only when asked."""
 
 from __future__ import annotations
 

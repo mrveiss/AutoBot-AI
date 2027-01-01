@@ -22,6 +22,8 @@ from auth_middleware import check_admin_permission, get_current_user
 from auth_service_opt_in import service_opt_in
 from autobot_shared.auth import slm_action
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
+from media.audio import model_gate
+from media.audio.speech_models import local_models_supported
 from middleware.audit_middleware import audit_log_from_request
 from security.slm_action_gate import speech_change_gate
 from voice_processing.providers import selection
@@ -43,7 +45,12 @@ async def _setup() -> SpeechSetup:
 async def speech_setup_status(_user: dict = Depends(get_current_user)) -> SpeechSetupStatus:
     """Whether recognition is configured, and whether audio leaves AutoBot; for every signed-in user."""
     choice = await asyncio.to_thread(selection.recognition_choice)
-    return SpeechSetupStatus(configured=choice is not None, external=choice not in (None, selection.LOCAL))
+    missing = choice == selection.LOCAL and local_models_supported()
+    return SpeechSetupStatus(
+        configured=choice is not None,
+        external=choice not in (None, selection.LOCAL),
+        local_model_missing=missing and not await asyncio.to_thread(model_gate.default_model_here),
+    )
 
 
 @router.get("", response_model=SpeechSetup, dependencies=[Depends(check_admin_permission)])

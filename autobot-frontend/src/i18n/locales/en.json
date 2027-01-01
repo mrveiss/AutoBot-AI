@@ -5,6 +5,7 @@
     "external": "Speech is recognised by a provider outside AutoBot: audio is sent to it.",
     "configureLink": "Set it up in the SLM admin pages",
     "askAdministrator": "Ask an administrator to set it up.",
+    "localModelMissing": "Speech is set to be recognised on AutoBot's own servers, but the speech model is not downloaded.",
     "modelMissing": "The speech model for this language is not installed.",
     "modelLink": "Download it in the SLM admin pages",
     "modelAskAdministrator": "Ask an administrator to download it."
