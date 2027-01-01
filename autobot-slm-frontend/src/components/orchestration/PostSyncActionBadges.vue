@@ -24,6 +24,7 @@
  */
 
 import type { PostSyncAction } from '@/composables/useRoles'
+import { ownValue } from '@autobot/ui'
 
 interface Props {
   actions: PostSyncAction[]
@@ -70,14 +71,12 @@ const CATEGORY_STYLES: Record<
 }
 
 function getStyle(category: string) {
-  return (
-    CATEGORY_STYLES[category] ?? {
+  return ownValue(CATEGORY_STYLES, category, {
       bg: 'bg-autobot-bg-tertiary',
       text: 'text-autobot-text-secondary',
       icon: '',
       hoverBg: 'hover:bg-autobot-bg-active',
-    }
-  )
+    })
 }
 
 function isExecuting(

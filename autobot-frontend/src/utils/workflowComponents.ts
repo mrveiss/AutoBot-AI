@@ -7,6 +7,8 @@
  * Reusable functions and types for workflow UI components
  */
 
+import { ownValue } from '@autobot/ui'
+
 // ============================================================================
 // Types and Interfaces
 // ============================================================================
@@ -71,7 +73,7 @@ export function getNotificationIcon(type: WorkflowNotificationType): string {
     'approval': 'fas fa-user-check',
     'progress': 'fas fa-sync fa-spin'
   }
-  return icons[type] || 'fas fa-bell'
+  return ownValue(icons, type, 'fas fa-bell')
 }
 
 /**
@@ -89,7 +91,7 @@ export function getNotificationColor(type: WorkflowNotificationType): string {
     'approval': '#fd7e14',
     'progress': '#6f42c1'
   }
-  return colors[type] || '#6c757d'
+  return ownValue(colors, type, '#6c757d')
 }
 
 // ============================================================================
@@ -222,7 +224,7 @@ export function getClassificationClass(classification: string): string {
     'install': 'classification-install',
     'complex': 'classification-complex'
   }
-  return classes[classification.toLowerCase()] || 'classification-default'
+  return ownValue(classes, classification.toLowerCase(), 'classification-default')
 }
 
 /**
@@ -238,7 +240,7 @@ export function getClassificationColor(classification: string): string {
     'install': '#ffc107',
     'complex': '#dc3545'
   }
-  return colors[classification.toLowerCase()] || '#6c757d'
+  return ownValue(colors, classification.toLowerCase(), '#6c757d')
 }
 
 // ============================================================================

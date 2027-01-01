@@ -15,7 +15,13 @@ from fastapi.testclient import TestClient
 
 from api.realtime_session import ResponseDoneRequest, _record_usage, _token_kinds, router
 from api.user_management.dependencies import get_current_user
-from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record, realtime_price
+from tests.helpers._voice_realtime_fakes import (
+    FakeRedis,
+    bare_telemetry,
+    calls_over_fake_redis,
+    make_record,
+    realtime_price,
+)
 
 _SPLIT = {"audio_input_tokens": 30, "audio_output_tokens": 15, "cached_audio_tokens": 0}
 
@@ -128,6 +134,7 @@ async def test_a_reply_that_is_not_measured_adds_no_counts_to_the_session():
 def call(monkeypatch):
     """A priced session in a shared store, and the endpoint that takes its usage reports."""
     monkeypatch.setattr("services.voice_realtime_telemetry.get_telemetry_settings", lambda: {"enabled": True})
+    calls_over_fake_redis(monkeypatch)
     server = FakeRedis()
     telemetry = bare_telemetry(server)
     telemetry._prom = MagicMock()

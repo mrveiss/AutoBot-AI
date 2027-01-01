@@ -48491,6 +48491,25 @@ export interface components {
         ConversationDistributionResponse: {
             [key: string]: unknown;
         };
+        /** ConversationFileCleanupStatus */
+        ConversationFileCleanupStatus: {
+            /** Pending Cleanup Files */
+            pending_cleanup_files: number;
+            /** Pending Cleanup Bytes */
+            pending_cleanup_bytes: number;
+            /** Stuck Cleanup Files */
+            stuck_cleanup_files: number;
+            /** Stuck Cleanup Bytes */
+            stuck_cleanup_bytes: number;
+            /** Stuck Cleanup */
+            stuck_cleanup: components["schemas"]["StuckConversationFile"][];
+            /** Gone Chat Files */
+            gone_chat_files: number | null;
+            /** Gone Chat Bytes */
+            gone_chat_bytes: number | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** ConversationFileInfo */
         ConversationFileInfo: {
             /** File Id */
@@ -76267,6 +76286,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** StuckConversationFile */
+        StuckConversationFile: {
+            /** File Id */
+            file_id: string;
+            /** File Size */
+            file_size?: number | null;
+            /** Failed Attempts */
+            failed_attempts: number;
+            /** Last Reason */
+            last_reason?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** SubStep */
         SubStep: {
             /** Key */
@@ -88275,9 +88307,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConversationFileCleanupStatus"];
                 };
             };
         };

@@ -199,6 +199,7 @@ def test_the_signature_asset_is_listed_only_when_the_key_is_real() -> None:
     release = _step("Create GitHub Release")["with"]
     lines = [line.strip() for line in release["files"].splitlines() if line.strip()]
     assert lines == [
+        "dist/CHANGELOG-${{ steps.check.outputs.version }}.md",
         "dist/install.sh",
         "dist/install.sh.sha256",
         "${{ steps.signkey.outputs.real == 'true' && 'dist/install.sh.sig' || '' }}",

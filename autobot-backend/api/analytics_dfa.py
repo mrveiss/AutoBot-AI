@@ -45,7 +45,7 @@ from api.schemas_analytics import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
+from autobot_shared.security.path_validator import validate_project_path
 from autobot_shared.status_enums import Severity
 
 logger = get_logger(__name__)
@@ -1029,7 +1029,11 @@ async def analyze_file(request: DFAAnalyzeFileRequest, admin_check: bool = Depen
     import aiofiles
 
     try:
-        safe_path = str(validate_path(request.file_path, allowed_roots=PROJECT_ALLOWED_ROOTS))
+        safe_path = str(validate_project_path(request.file_path))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid or inaccessible file path")
+
+    try:
         async with aiofiles.open(safe_path, "r", encoding="utf-8") as f:
             source_code = await f.read()
 
@@ -1193,12 +1197,7 @@ async def list_taint_sinks(admin_check: bool = Depends(check_admin_permission)):
     """
     return {
         "sinks": [
-            {
-                "name": name,
-                "sink_type": info[0].value,
-                "vulnerability_type": info[1].value,
-                "severity": info[2].value,
-            }
+            {"name": name, "sink_type": info[0].value, "vulnerability_type": info[1].value, "severity": info[2].value}
             for name, info in TAINT_SINKS.items()
         ]
     }

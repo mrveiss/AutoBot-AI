@@ -19,7 +19,7 @@ from api.user_management.dependencies import get_current_user
 from llm_shared.pricing import sync_cache
 from llm_shared.pricing.sources import ModelPricing
 from services.voice_realtime_cost import PriceListUnavailable, complete_price
-from tests.helpers._voice_realtime_fakes import priced_realtime_model
+from tests.helpers._voice_realtime_fakes import calls_over_fake_redis, priced_realtime_model
 
 _MODEL = "gpt-realtime-2"
 _PRICE = ModelPricing(
@@ -37,6 +37,7 @@ _PRICE = ModelPricing(
 def price_list(monkeypatch):
     """A cold price list in this process, and the read that would fill it."""
     sync_cache._reset_for_tests()
+    calls_over_fake_redis(monkeypatch)
     read = AsyncMock(return_value={_MODEL: _PRICE})
     monkeypatch.setattr("llm_shared.pricing.redis_store.PricingRedisStore.get_all_by_model", read)
     monkeypatch.setattr("api.realtime_session._get_model", lambda: _MODEL)
@@ -45,7 +46,7 @@ def price_list(monkeypatch):
 
 
 def _post(provider_field: str = "openai", **extra_fields: str):
-    negotiation = MagicMock(answer=b"v=0", media_type="application/sdp", headers={})
+    negotiation = MagicMock(answer=b"v=0", media_type="application/sdp", headers={}, call_id="rtc_1")
     provider = MagicMock(provider_id="openai", negotiate=AsyncMock(return_value=negotiation))
     app = FastAPI()
     app.include_router(router, prefix="/api/voice/realtime")
