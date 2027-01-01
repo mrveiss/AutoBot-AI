@@ -23,7 +23,7 @@ from _real_orm_import import (  # noqa: E402
     real_modules_swapped,
 )
 
-from autobot_shared.testkit.statement_count import count_statements, selects  # noqa: E402
+from autobot_shared.testkit.statement_count import count_statements, read_statements  # noqa: E402
 
 _API = ("api.code_source", "api.code_sync", "api.errors", "api.nodes", "api.setup_wizard", "api.tls")
 _NODE_EVENTS = {"services.node_events": SLM_ROOT / "services" / "node_events.py"}
@@ -148,7 +148,7 @@ async def test_changed_roles_mark_their_nodes_with_the_same_reads(fleet) -> None
             with count_statements(engine) as sent:
                 assert await code_source._mark_roles_outdated(db, "source", "abc", names) == rows
             await db.commit()
-        counts.append(len(selects(sent)))
+        counts.append(len(read_statements(sent)))
         async with maker() as db:
             with count_statements(engine) as sent:
                 assert await code_source._mark_role_nodes_outdated(db, names[0], "def", "/cache") == 1
@@ -169,7 +169,7 @@ async def test_role_package_upload_marks_many_nodes_with_the_same_reads(fleet) -
                     marked = await code_source._mark_role_nodes_outdated(db, f"pack{rows}", commit, "/cache")
                 await db.commit()
             assert marked == rows
-            counts.append(len(selects(sent)))
+            counts.append(len(read_statements(sent)))
     assert counts == [3, 3, 3, 3]
 
 
@@ -187,7 +187,7 @@ async def test_role_report_reads_the_assignments_at_once(fleet, monkeypatch) -> 
             with real_modules_swapped(), count_statements(engine) as sent:
                 await nodes._process_role_report(db, f"rep{rows}", report)
             await db.commit()
-        counts.append(len(selects(sent)))
+        counts.append(len(read_statements(sent)))
     assert counts == [1, 1]
 
 
@@ -207,7 +207,7 @@ async def test_registering_a_node_checks_its_roles_at_once(fleet) -> None:
         async with maker() as db:
             with real_modules_swapped(), count_statements(engine) as sent:
                 await nodes.create_node(node_data=node, db=db, _={})
-        counts.append(len(selects(sent)))
+        counts.append(len(read_statements(sent)))
     assert counts[0] == counts[1]
 
 
@@ -223,7 +223,7 @@ async def test_wizard_closes_its_deployments_with_one_read(fleet) -> None:
         )
         with real_modules_swapped(), count_statements(engine) as sent:
             await setup_wizard._complete_wizard_deployments(runs, True, "done", None, None)
-        counts.append(len(selects(sent)))
+        counts.append(len(read_statements(sent)))
     assert counts == [1, 1]
 
 

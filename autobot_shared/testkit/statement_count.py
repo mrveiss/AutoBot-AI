@@ -37,6 +37,6 @@ def count_statements(engine: Any) -> Iterator[list[str]]:
         event.remove(target, "after_cursor_execute", _record)
 
 
-def selects(statements: list[str]) -> list[str]:
+def read_statements(statements: list[str]) -> list[str]:
     """The reads among *statements*: for a path that also writes, where the ORM may insert row by row."""
     return [s for s in statements if s.lstrip().upper().startswith(("SELECT", "WITH"))]

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from api import canvas as canvas_api
 from api.schemas_canvas import CanvasPutRequest
-from autobot_shared.testkit.statement_count import count_statements, selects
+from autobot_shared.testkit.statement_count import count_statements, read_statements
 from canvas.models import Canvas, CanvasCell
 from llc.api import work_items
 from llc.kb.inheritance import KbInheritanceResolver
@@ -327,12 +327,12 @@ async def test_extracted_patterns_are_looked_up_at_once(database) -> None:
                 added = await _store_patterns(db, found + found[:1])
             await db.commit()
         assert added == rows
-        counts.append(len(selects(sent)))
+        counts.append(len(read_statements(sent)))
         async with maker() as db:
             with count_statements(engine) as sent:
                 assert await _store_patterns(db, found) == 0
             await db.commit()
-        counts.append(len(selects(sent)))
+        counts.append(len(read_statements(sent)))
     assert counts == [1, 1, 1, 1]
 
 
@@ -350,7 +350,7 @@ async def test_the_parent_chain_of_a_work_item_is_checked_in_one_read(database) 
             bottom = await db.get(LLCWorkItem, items[-1].id)
             with count_statements(engine) as sent:
                 await work_item_hierarchy._assert_no_cycle(db, str(company), None, bottom)
-        counts.append(len(selects(sent)))
+        counts.append(len(read_statements(sent)))
     assert counts == [1, 1]
 
 

@@ -16,7 +16,7 @@ from cachetools import TTLCache
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from autobot_shared.logging_once import reset_log_once
-from autobot_shared.testkit.statement_count import count_statements, selects
+from autobot_shared.testkit.statement_count import count_statements, read_statements
 from chat_workflow import tiered_context_sources as tcs
 from chat_workflow.session_work_item import SessionWorkItemBinding, turn_binding
 from llc.models.enums import WorkItemType
@@ -95,8 +95,8 @@ async def test_a_multi_level_chain_is_one_statement_and_then_none(database) -> N
     with count_statements(engine) as again:
         assert await _chain(maker, item_id) == TITLES
 
-    assert len(selects(first)) == 1
-    assert selects(again) == []
+    assert len(read_statements(first)) == 1
+    assert read_statements(again) == []
 
 
 @pytest.mark.asyncio
@@ -112,7 +112,7 @@ async def test_the_chain_is_read_again_once_it_expires(database) -> None:
         with count_statements(engine) as later:
             assert await _chain(maker, item_id) == TITLES
 
-    assert len(selects(later)) == 1
+    assert len(read_statements(later)) == 1
 
 
 @pytest.mark.asyncio
