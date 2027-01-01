@@ -824,8 +824,7 @@ class AdvancedRAGOptimizer(OptimizedContextMixin, KeywordLegMixin):
             raise
         except Exception as e:
             logger.error("Advanced search failed: %s", e)
-            metrics.total_time = time.time() - start_time
-            return [], metrics
+            raise SearchFailedError("advanced search failed") from e  # #22373: not "no matches"
 
     async def _retrieve_hybrid_results(
         self,

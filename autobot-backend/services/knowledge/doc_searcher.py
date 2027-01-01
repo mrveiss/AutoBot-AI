@@ -98,31 +98,22 @@ class DocumentationSearcher:
         Initialize ChromaDB client and embedding model.
 
         Returns:
-            True if initialization successful, False otherwise
+            True when ready to search. Never raises; ``search`` tells "never built" from "cannot be opened".
         """
+        try:
+            return self._open()
+        except SearchFailedError:
+            return False
+
+    def _open(self) -> bool:
+        """False when no index was built; ``SearchFailedError`` when it cannot be opened or searched."""
         if self._initialized:
             return True
 
         try:
-            from llama_index.embeddings.ollama import OllamaEmbedding
-
-            from knowledge.backends import get_default_client
-
-            # Initialize ChromaDB via pluggable backend seam (#5062, #5194).
-            chromadb_path = chromadb_data_dir()
-            self._client = get_default_client(db_path=str(chromadb_path))
-
-            # Get documentation collection (don't create if not exists)
-            try:
-                self._collection = self._client.get_collection(name=self.collection_name)
-                doc_count = self._collection.count()
-                logger.info(
-                    "DocumentationSearcher initialized: %d documents available",
-                    doc_count,
-                )
-            except Exception:
+            if not self._open_collection():
                 logger.warning(
-                    "Documentation collection '%s' not found. "
+                    "Documentation collection '%s' not indexed. "
                     "Run 'python tools/index_documentation.py --tier 1' to index docs.",
                     self.collection_name,
                 )
@@ -131,15 +122,32 @@ class DocumentationSearcher:
             # #18143: query in the space the collection records for itself, never a model chosen here.
             self._space = self._recorded_space()
             if self._space is None:
-                return False
-            self._embed_model = OllamaEmbedding(model_name=self._space.model_name, base_url=get_ollama_url())
+                raise SearchFailedError("the documentation index cannot be searched in its embedding space")
+            from llama_index.embeddings.ollama import OllamaEmbedding
 
+            self._embed_model = OllamaEmbedding(model_name=self._space.model_name, base_url=get_ollama_url())
             self._initialized = True
             return True
 
+        except SearchFailedError:
+            raise
         except Exception as e:
             logger.error("Failed to initialize DocumentationSearcher: %s", e)
+            raise SearchFailedError("the documentation index could not be opened") from e
+
+    def _open_collection(self) -> bool:
+        """Take the collection; False when it was never created or holds nothing. Errors propagate."""
+        from knowledge.backends import get_default_client
+
+        # Initialize ChromaDB via pluggable backend seam (#5062, #5194).
+        self._client = get_default_client(db_path=str(chromadb_data_dir()))
+        if self.collection_name not in {collection.name for collection in self._client.list_collections()}:
             return False
+        self._collection = self._client.get_collection(name=self.collection_name)
+        doc_count = self._collection.count()
+        if doc_count:
+            logger.info("DocumentationSearcher initialized: %d documents available", doc_count)
+        return doc_count > 0
 
     def _recorded_space(self):
         """The (model, dim) the collection records, else the active model if it matches the stored dimension.
@@ -265,7 +273,7 @@ class DocumentationSearcher:
         Raises:
             SearchFailedError: the search could not run, which is not "nothing found" (#22373).
         """
-        if not self._initialized and not self.initialize():
+        if not self._initialized and not self._open():
             return []
 
         try:

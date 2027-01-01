@@ -13,11 +13,13 @@ Handles initialization, caching, error handling, and graceful degradation.
 import asyncio
 import json
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Tuple
 
 from advanced_rag_optimizer import AdvancedRAGOptimizer, RAGMetrics, RankedResult
 from autobot_shared.logging_manager import get_llm_logger
+from autobot_shared.partial_search import PartialSearch
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.singleton_factory import async_lazy_singleton
 from constants.ttl_constants import TTL_30_DAYS
@@ -419,7 +421,9 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
             query, max_results, enable_reranking, timeout, categories, user_id, session_id, principal, scope
         )
         scope = None if metrics.degraded else scope  # #22373: a degraded answer is not cached
-        results = await self._finish_search(query, results, categories, max_results, principal, scope, plan)
+        results, metrics = await self._finish_search(
+            query, results, metrics, categories, max_results, principal, scope, plan
+        )
         await self._record_search_feedback(query, results, pattern_hash, user_id, session_id)
         return results, metrics
 
@@ -462,21 +466,26 @@ class RAGService(RAGDerivedContextMixin, RAGCacheTiersMixin, RAGLegsMixin, RAGLe
         self,
         query: str,
         results: List[RankedResult],
+        metrics: RAGMetrics,
         categories: List[str] | None,
         max_results: int,
         principal: KbPrincipal,
         scope: str | None,
         plan: RetrievalPlan,
-    ) -> List[RankedResult]:
+    ) -> Tuple[List[RankedResult], RAGMetrics]:
         """Docs merge, then the semantic and topic cache stores, all inside *scope*; every leg drops stale chunks."""
         if plan.docs:
-            results = await self._merge_docs_leg(query, results, categories, max_results, principal)
+            partial = PartialSearch()
+            docs = self._merge_docs_leg(query, results, categories, max_results, principal)
+            results = await partial.leg(docs, results)
+            if partial.degraded:  # a copy: a cache may hold these metrics. A partial answer is not cached.
+                metrics, scope = replace(metrics, degraded=True), None
 
         # Store the filtered results in the semantic + topic caches, inside this scope.
         if scope is not None:
             await self._store_in_semantic_cache(query, results, scope)
             await self._store_in_topic_cache(results, scope)
-        return results
+        return results, metrics
 
     async def _record_search_feedback(
         self,

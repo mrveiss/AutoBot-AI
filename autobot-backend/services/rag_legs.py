@@ -15,7 +15,7 @@ from typing import List, Set, Tuple
 from advanced_rag_optimizer import RAGMetrics, RankedResult
 from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.logging_manager import get_llm_logger
-from autobot_shared.partial_search import settle_search
+from autobot_shared.partial_search import PartialSearch, settle_search
 from knowledge.search_filters import KbPrincipal
 from knowledge.stale_filter import drop_stale
 from services.rag_visibility import VISIBILITY_OVERFETCH, filter_ranked, one_place_ranked
@@ -270,7 +270,8 @@ class RAGLegsMixin:
     ) -> List[RankedResult]:
         """A degraded search gets the docs leg; it raises only when that too found nothing current (#22373)."""
         if metrics.degraded and not results and plan.docs:
-            results = await self._merge_docs_leg(query, results, categories, max_results, principal)
+            docs = self._merge_docs_leg(query, results, categories, max_results, principal)
+            results = await PartialSearch().leg(docs, results)  # degraded already: nothing found raises below
             results = await self._filter_stale_chunks(results)  # the cut that emptied them must hold here too
         return settle_search(results, metrics.degraded)
 
@@ -284,8 +285,8 @@ class RAGLegsMixin:
     ) -> List[RankedResult]:
         """Merge ``autobot_docs`` hits into *results* by hybrid score (Issue #4953).
 
-        Runs when a category is requested or no category filter is active (search-all); a failing
-        docs index is skipped, never fatal.
+        Runs when a category is requested or no category filter is active (search-all). A docs index that
+        fails raises ``SearchFailedError``, for the caller to keep what the other legs found.
         """
         if categories is not None and "autobot_docs" not in categories:
             return results
@@ -293,8 +294,6 @@ class RAGLegsMixin:
             from services.knowledge.doc_indexer import get_doc_indexer_service
 
             doc_svc = get_doc_indexer_service()
-            if not doc_svc._initialized:
-                return results
             doc_results = await doc_svc.search(query, n_results=max_results * VISIBILITY_OVERFETCH)
             # #16664: the docs carry the platform grant, so this keeps them for any signed-in user
             doc_results = await self._filter_stale_chunks(doc_results)
@@ -305,6 +304,5 @@ class RAGLegsMixin:
             combined.sort(key=lambda r: r.hybrid_score, reverse=True)
             logger.debug("autobot_docs merged %d result(s) into search", len(doc_results))
             return one_place_ranked(combined, max_results)
-        except Exception as _doc_exc:
-            logger.debug("autobot_docs search skipped: %s", _doc_exc)
-            return results
+        except Exception as exc:
+            raise SearchFailedError("documentation search failed") from exc

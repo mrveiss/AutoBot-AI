@@ -26,6 +26,7 @@ from services.context_sufficiency import SufficiencyResult, SufficiencyVerdict
 from services.knowledge.service import ChatKnowledgeService
 from services.rag_config import RAGConfig
 from services.rag_service import RAGService
+from services.retrieval_contract import DEFAULT_PLAN
 from tests.fixtures.rag_cache_fakes import make_semantic_cache, make_topic_cache
 
 QUERY = "how do I restart the redis worker"
@@ -150,3 +151,60 @@ async def test_a_failed_agentic_pass_keeps_what_the_earlier_pass_found():
     assert [r.content for r in results] == ["found first"] and metrics["iterations_run"] == 2
     assert results[0].metadata[DEGRADED_KEY] is True
     assert tool._format_results(results).startswith(PARTIAL_SEARCH_NOTE)
+
+
+def _keyword_only(found: list) -> RAGService:
+    """A RAGService whose own search is healthy and finds *found*."""
+    svc = _rag_service()
+    svc.optimizer.advanced_search = AsyncMock(return_value=(found, RAGMetrics()))
+    return svc
+
+
+def _broken_docs():
+    docs = SimpleNamespace(search=AsyncMock(side_effect=SearchFailedError("documentation search failed")))
+    return patch("services.knowledge.doc_indexer.get_doc_indexer_service", return_value=docs)
+
+
+def _fact_hit() -> RankedResult:
+    scores = {"semantic_score": 0.9, "keyword_score": 0.0, "hybrid_score": 0.9, "relevance_rank": 1}
+    return RankedResult(content=FACT["content"], metadata=dict(FACT["metadata"]), source_path="", **scores)
+
+
+@pytest.mark.asyncio
+async def test_a_failing_docs_index_keeps_the_other_hits_marked_partial():
+    with _broken_docs():
+        results, metrics = await _keyword_only([_fact_hit()]).advanced_search(QUERY, principal=SYSTEM_SCOPE)
+
+    assert [r.content for r in results] == [FACT["content"]]
+    assert metrics.degraded is True and results[0].metadata[DEGRADED_KEY] is True
+
+
+@pytest.mark.asyncio
+async def test_a_failing_docs_index_with_nothing_else_is_a_failed_search():
+    with _broken_docs(), pytest.raises(SearchFailedError):
+        await _keyword_only([]).advanced_search(QUERY, principal=SYSTEM_SCOPE)
+
+
+@pytest.mark.asyncio
+async def test_a_partial_answer_is_not_cached_and_the_optimizer_metrics_are_not_changed():
+    svc, metrics = _rag_service(), RAGMetrics()
+    svc._store_in_semantic_cache, svc._store_in_topic_cache = AsyncMock(), AsyncMock()
+
+    with _broken_docs():
+        _, answered = await svc._finish_search(
+            QUERY, [_fact_hit()], metrics, None, 5, SYSTEM_SCOPE, "scope", DEFAULT_PLAN
+        )
+
+    assert answered.degraded is True and metrics.degraded is False
+    svc._store_in_semantic_cache.assert_not_awaited()
+    svc._store_in_topic_cache.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_optimizer_error_after_retrieval_is_a_failed_search():
+    optimizer = AdvancedRAGOptimizer()
+    optimizer._retrieve_hybrid_results = AsyncMock(return_value=[])
+    optimizer._diversify_and_rerank = AsyncMock(side_effect=ValueError("broken"))
+
+    with pytest.raises(SearchFailedError):
+        await optimizer.advanced_search("a query nothing has cached, after retrieval")

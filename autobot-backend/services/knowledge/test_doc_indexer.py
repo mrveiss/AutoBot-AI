@@ -1445,13 +1445,12 @@ class TestDocIndexerSearch:
         assert call_kwargs["n_results"] == 2  # capped to collection count
 
     @pytest.mark.asyncio
-    async def test_search_exception_returns_empty(self) -> None:
-        """query() failure returns [] instead of raising."""
+    async def test_search_exception_is_a_failed_search(self) -> None:
+        """query() failure is not "no matches" (#22373)."""
         svc = _make_service(initialized=True, collection_count=5)
         svc._collection.query = MagicMock(side_effect=RuntimeError("chromadb unavailable"))
 
         stub_mod = MagicMock(RankedResult=MagicMock(side_effect=lambda **kw: kw))
         with patch.dict("sys.modules", {"advanced_rag_optimizer": stub_mod}):
-            result = await svc.search("query")
-
-        assert result == []
+            with pytest.raises(RuntimeError, match="documentation search failed"):
+                await svc.search("query")

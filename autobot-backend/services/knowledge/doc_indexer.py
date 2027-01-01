@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Tuple
 
 from autobot_shared.async_compat import fire_and_forget
+from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.env_utils import env_flag
 from autobot_shared.kb_doc_set import in_doc_set
 from autobot_shared.logging_manager import get_logger
@@ -318,6 +319,8 @@ class DocIndexerService:
 
     COLLECTION_NAME = "autobot_docs"
 
+    _open_failed = False  # the last set-up failed, which is not "nothing indexed" (#22373)
+
     def __init__(
         self,
         llm_service: Any | None = None,
@@ -407,11 +410,12 @@ class DocIndexerService:
                 embed_model_name,
                 self._org_id or "__default__",
             )
-            self._initialized = True
+            self._initialized, self._open_failed = True, False
             return True
 
         except Exception as e:
             logger.error("Failed to initialize DocIndexerService: %s", e)
+            self._open_failed = True  # not "nothing indexed": search() raises
             return False
 
     def _read_collection_provenance(self, name: str):
@@ -1007,36 +1011,31 @@ class DocIndexerService:
         return await get_document_sync_queue().enqueue_sync(document_path, reason_enum)
 
     async def search(self, query: str, n_results: int = 5) -> List[Any]:
-        """Query the autobot_docs ChromaDB collection.
+        """The ``autobot_docs`` hits (#4953); ``[]`` means no matches, or nothing indexed yet.
 
-        Issue #4953: expose doc search so RAGService can merge results with
-        the main KB, giving the agent access to AutoBot's own documentation.
-
-        Returns RankedResult objects (from advanced_rag_optimizer).
-        Returns an empty list if not initialised, collection is empty, or on
-        any error — callers always receive a safe (possibly empty) list.
+        A failed set-up, or a query that cannot run, raises ``SearchFailedError``.
         """
         from advanced_rag_optimizer import RankedResult
 
+        if self._open_failed:
+            raise SearchFailedError("the documentation index could not be opened")
         if not self._initialized or self._collection is None or self._embed_model is None:
             return []
 
-        doc_count = self._collection.count()
-        if doc_count == 0:
-            return []
-
-        k = min(n_results, doc_count)
         try:
+            doc_count = self._collection.count()
+            if doc_count == 0:
+                return []
             embedding: list = await asyncio.to_thread(self._embed_model.get_text_embedding, query)
             raw = await asyncio.to_thread(
                 self._collection.query,
                 query_embeddings=[embedding],
-                n_results=k,
+                n_results=min(n_results, doc_count),
                 include=["documents", "metadatas", "distances"],
             )
         except Exception as exc:
             logger.warning("autobot_docs search failed: %s", exc)
-            return []
+            raise SearchFailedError("documentation search failed") from exc
 
         documents = raw.get("documents", [[]])[0]
         metadatas = raw.get("metadatas", [[]])[0]

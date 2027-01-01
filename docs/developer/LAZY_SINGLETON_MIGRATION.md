@@ -417,7 +417,6 @@ For each file you migrate:
 | `autobot-backend/api/chat.py:66` | `get_chat_history_manager()` | ~11 lines |
 | `autobot-backend/api/chat.py:92` | `get_llm_service()` | ~11 lines |
 | `autobot-backend/api/chat.py:120` | `get_knowledge_base()` | ~11 lines |
-| `autobot-backend/api/chat.py:145` | `get_rag_service()` | ~11 lines |
 | `autobot-backend/api/intelligence.py:45` | `get_intelligent_agent()` | ~11 lines |
 | `autobot-backend/api/tools.py:38` | `get_tool_manager()` | ~11 lines |
 
