@@ -16,7 +16,7 @@ from typing import Optional
 import numpy as np
 
 from autobot_shared.audio_wav import wav_duration_seconds
-from media.audio.decode import decode_audio_bytes
+from media.audio.decode import MIN_WAV_RATE, decode_audio_bytes
 from media.audio.wav_reader import open_wav
 from voice_processing.models import AudioInput
 
@@ -78,14 +78,26 @@ def stated_seconds(audio_input: AudioInput) -> float:
     return 0.0
 
 
+def _refuse_low_rate(data: bytes) -> None:
+    """Raise ``ValueError`` for a WAV below the lowest supported rate, before any sample of it is converted."""
+    try:
+        with open_wav(io.BytesIO(data)) as wav:
+            rate = wav.getframerate()
+    except (wave.Error, EOFError):
+        return  # unreadable: decoding it raises, with the reason
+    if rate < MIN_WAV_RATE:
+        raise ValueError(f"WAV sample rate {rate} Hz is below the lowest supported one, {MIN_WAV_RATE} Hz")
+
+
 def speech_samples(audio_input: AudioInput) -> np.ndarray:
     """*audio_input* as mono float32 at ``STT_SAMPLE_RATE``. BLOCKING.
 
-    Raises ``ValueError`` (or ``wave.Error``) for audio that cannot be read.
+    Raises ``ValueError`` (or ``wave.Error``) for audio that cannot be read, or whose rate is below ``MIN_WAV_RATE``.
     """
     if len(audio_input.audio_data) == 0:
         return np.zeros(0, dtype=np.float32)
     data = wav_bytes(audio_input)
+    _refuse_low_rate(data)
     samples = np.ascontiguousarray(decode_audio_bytes(data), dtype=np.float32)
     if samples.size == 0 and _is_wav(audio_input.audio_data) and len(data) > BARE_WAV_HEADER_BYTES:
         raise UnstatedLengthError("WAV header states no audio length")

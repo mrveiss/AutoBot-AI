@@ -119,7 +119,8 @@ async def detect_speech(audio_input: AudioInput, audio: Optional[SpeechAudio] = 
     *audio* is the recording's shared decoding, when the caller has one. Audio longer than
     ``AUTOBOT_VAD_MAX_SECONDS`` is skipped before any work on it. Raises :class:`SpeechDetectionUnavailable`
     without the package, ``asyncio.TimeoutError`` after ``AUTOBOT_VAD_WAIT_SECONDS``, and ``ValueError`` or
-    ``wave.Error`` for audio that cannot be read.
+    ``wave.Error`` for audio that cannot be read. The wait does not include the decoding, which the length limit
+    bounds.
     """
     if _TIMED_BY_CALLER.get() or stated_seconds(audio_input) > env("AUTOBOT_VAD_MAX_SECONDS"):
         return SpeechDetection(SKIPPED)

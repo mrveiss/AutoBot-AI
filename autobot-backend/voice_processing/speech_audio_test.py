@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
+from media.audio.decode import MIN_WAV_RATE
 from voice_processing import speech_detection, speech_recognition
 from voice_processing.models import AudioInput
 from voice_processing.providers import ProviderFailed
@@ -31,11 +32,11 @@ RATE = 16_000
 TIMESTAMPS = "voice_processing.speech_detection._speech_timestamps"
 
 
-def _audio(data, *, channels: int = 1, width: int = 2) -> AudioInput:
+def _audio(data, *, channels: int = 1, width: int = 2, rate: int = RATE) -> AudioInput:
     return AudioInput(
         audio_id="t",
         audio_data=data,
-        sample_rate=RATE,
+        sample_rate=rate,
         duration=1.0,
         format="raw",
         channels=channels,
@@ -44,13 +45,13 @@ def _audio(data, *, channels: int = 1, width: int = 2) -> AudioInput:
     )
 
 
-def _wav(frames: bytes) -> bytes:
-    """A 16 kHz mono 16-bit WAV file holding *frames*."""
+def _wav(frames: bytes, rate: int = RATE) -> bytes:
+    """A mono 16-bit WAV file holding *frames*."""
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as out:
         out.setnchannels(1)
         out.setsampwidth(2)
-        out.setframerate(RATE)
+        out.setframerate(rate)
         out.writeframes(frames)
     return buffer.getvalue()
 
@@ -137,6 +138,37 @@ async def test_the_provider_refuses_a_placeholder_length(library, tmp_path):
     provider.engine = _engine([])
     with pytest.raises(ProviderFailed, match="states no audio length"):
         await provider.transcribe(str(path), "en")
+
+
+@pytest.mark.parametrize(
+    "audio",
+    [
+        _audio(_wav(b"\x00\x10" * 400, rate=MIN_WAV_RATE - 1)),
+        _audio(b"\x00\x10" * 400, rate=MIN_WAV_RATE - 1),
+        _audio(np.full(400, 0.5, dtype=np.float32), rate=MIN_WAV_RATE - 1),
+    ],
+    ids=["WAV header", "PCM", "floats"],
+)
+def test_a_rate_below_the_lowest_supported_one_is_refused_before_decoding(audio):
+    with patch("voice_processing.speech_audio.decode_audio_bytes") as decode:
+        with pytest.raises(ValueError, match="below the lowest supported one"):
+            speech_samples(audio)
+    decode.assert_not_called()
+
+
+def test_the_lowest_supported_rate_is_read():
+    frames = b"\x00\x10" * 400
+    assert speech_samples(_audio(_wav(frames, rate=MIN_WAV_RATE))).size == 400 * RATE // MIN_WAV_RATE
+
+
+@pytest.mark.asyncio
+async def test_a_cut_off_file_is_as_long_as_the_audio_it_holds(tmp_path):
+    path = tmp_path / "a.wav"
+    whole = _wav(b"\x00\x10" * RATE)  # one second
+    await asyncio.to_thread(path.write_bytes, whole[: len(whole) // 2])
+    audio = await GenericProvider.__new__(GenericProvider)._load_audio_input(str(path))
+    assert "load_error" not in audio.metadata
+    assert audio.duration == pytest.approx(0.5, abs=0.01)
 
 
 @contextlib.asynccontextmanager

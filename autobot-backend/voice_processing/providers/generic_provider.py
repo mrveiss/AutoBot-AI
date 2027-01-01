@@ -10,6 +10,7 @@ for languages without specialized providers.
 Part of Issue MVA-2185.
 """
 
+import asyncio
 import os
 import time
 from typing import List, Optional
@@ -98,7 +99,7 @@ class GenericProvider(SpeechProvider):
             AudioInput; on an unreadable file one with empty data and ``load_error``.
         """
         try:
-            return self._wav_audio_input(audio_path)
+            return await asyncio.to_thread(self._wav_audio_input, audio_path)
         except Exception as e:
             logger.error(f"Failed to load audio file {audio_path}: {e}")
             return AudioInput(
@@ -114,7 +115,7 @@ class GenericProvider(SpeechProvider):
 
     @staticmethod
     def _wav_audio_input(audio_path: str) -> AudioInput:
-        """Read *audio_path* as WAV (RIFF or RF64); raises on a corrupt or non-WAV file."""
+        """Read *audio_path* as WAV (RIFF or RF64); raises on a corrupt or non-WAV file. BLOCKING."""
         with open_wav(audio_path) as wav:
             sample_rate, channels, width = wav.getframerate(), wav.getnchannels(), wav.getsampwidth()
             if sample_rate <= 0:
@@ -125,7 +126,8 @@ class GenericProvider(SpeechProvider):
             if not frames and os.path.getsize(audio_path) > BARE_WAV_HEADER_BYTES:
                 # A streaming placeholder in the header: a failure, never "heard nothing" (#16807).
                 raise ValueError("WAV header states no audio length")
-            duration = wav_duration_seconds(wav)
+            # A cut-off file holds less than its header states: the length is of the audio that is there.
+            duration = wav_duration_seconds(wav, file_bytes=os.path.getsize(audio_path))
         return AudioInput(
             audio_id=os.path.basename(audio_path),
             audio_data=frames,
