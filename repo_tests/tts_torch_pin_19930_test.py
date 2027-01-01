@@ -7,7 +7,7 @@ from __future__ import annotations
 import fcntl
 import os
 import re
-import subprocess  # nosec B404
+import subprocess  # nosec B404  # runs the role's own commands on a temporary folder
 import sys
 from pathlib import Path
 
@@ -502,12 +502,12 @@ def test_the_temporary_folder_is_emptied_only_while_no_pip_holds_the_lock(tmp_pa
     other_run = os.open(tmp_path, os.O_RDONLY)
     try:
         fcntl.flock(other_run, fcntl.LOCK_EX)  # as its pip holds it
-        subprocess.run(argv, check=True, timeout=30)  # nosec B603
+        subprocess.run(argv, check=True, timeout=30)  # nosec B603  # the role's own command, no shell
         assert left.exists()
     finally:
         os.close(other_run)
 
-    subprocess.run(argv, check=True, timeout=30)  # nosec B603
+    subprocess.run(argv, check=True, timeout=30)  # nosec B603  # the role's own command, no shell
 
     assert (tmp_path / "pip-tmp").is_dir() and not list((tmp_path / "pip-tmp").iterdir())
 
