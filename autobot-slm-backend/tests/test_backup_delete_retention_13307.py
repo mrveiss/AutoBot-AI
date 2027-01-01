@@ -188,7 +188,7 @@ async def test_delete_succeeds_when_the_file_is_already_gone(service, tmp_path):
 async def test_delete_never_unlinks_a_path_outside_the_backup_store(service, tmp_path):
     """The dangerous case, and the reason `_unlink_backup_file` is scoped.
 
-    `_complete_backup` records the REMOTE path when the copy to SLM storage
+    An entry from before #24375 holds the REMOTE path when the copy to SLM storage
     failed — for Redis that is the live `/var/lib/redis/dump.rdb` on the target
     node. Unlinking it would destroy the data the backup exists to protect.
     """
@@ -235,6 +235,7 @@ async def _created_with_job(backup_module, backup_id, job):
 
     def _start(coro, name):
         tasks.append(asyncio.create_task(coro, name=name))
+        return tasks[-1]
 
     await backup_jobs.commit_and_start(_fake_db([row]), row, job, _start)
     return _fake_db([row]), row, tasks[0]
@@ -318,6 +319,7 @@ def _restoring(backup_id, node_id):
 
     def _start(coro, name):
         tasks.append(asyncio.create_task(coro, name=name))
+        return tasks[-1]
 
     assert backup_jobs.start_restore(backup_id, node_id, release.wait, _start, f"job-{backup_id}")
     return release, tasks[0]
@@ -401,11 +403,10 @@ async def test_a_restore_that_fails_gives_its_backup_and_node_up():
     async def _fails():
         raise RuntimeError("no such node")
 
-    tasks = []
     backup_jobs.start_restore(
-        "failing", "node-failing", _fails, lambda coro, name: tasks.append(asyncio.create_task(coro)), "job-failing"
+        "failing", "node-failing", _fails, lambda coro, name: asyncio.create_task(coro, name=name), "job-failing"
     )
-    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.gather(*(task for task, _ in backup_jobs.running_restores()), return_exceptions=True)
 
     assert not backup_jobs.restore_running("failing")
     release, task = _restoring("failing", "node-failing")
@@ -413,7 +414,41 @@ async def test_a_restore_that_fails_gives_its_backup_and_node_up():
     await task
 
 
+async def test_a_task_cancelled_before_its_first_step_gives_up_what_it_held(service, backup_module):
+    """#24267: such a task never runs a line of its job, so the job can't give anything up."""
+    db, _, backup_task = await _created_with_job(backup_module, "unstarted", asyncio.Event().wait)
+    _, restore_task = _restoring("unstarted-restore", "node-unstarted")
+
+    backup_task.cancel()
+    restore_task.cancel()
+    await asyncio.gather(backup_task, restore_task, return_exceptions=True)
+
+    ok, message = await service.delete_backup(db, "unstarted")
+    assert ok, message
+    assert not backup_jobs.restore_running("unstarted-restore")
+    release, again = _restoring("another", "node-unstarted")
+    release.set()
+    await again
+
+
 # --- retention -------------------------------------------------------------
+
+
+async def test_old_entries_without_a_file_on_the_server_do_not_push_out_the_last_good_backup(service, tmp_path):
+    """#24375: they say completed, but the path they hold is the node's own data file."""
+    now = datetime.now(timezone.utc)
+    good = _FakeBackup("good", path=str(tmp_path / "good.rdb"), created=now - timedelta(hours=3))
+    await asyncio.to_thread(Path(good.backup_path).write_bytes, b"x")
+    never_copied = [
+        _FakeBackup(f"remote{hours}", path="/var/lib/redis/dump.rdb", created=now - timedelta(hours=hours))
+        for hours in (1, 2)
+    ]
+    db = _fake_db([*never_copied, good])
+
+    removed = await service.apply_retention(db, "n1", "redis", keep_count=1, max_age_days=0)
+
+    assert removed == [] and not db.deleted
+    assert (tmp_path / "good.rdb").exists()
 
 
 async def test_retention_keeps_the_newest_n(service, tmp_path):

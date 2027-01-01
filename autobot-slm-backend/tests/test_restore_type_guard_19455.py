@@ -109,6 +109,7 @@ def _real_restore_route(started: list):
         "BackupServiceType": ENUMS.BackupServiceType,
         "HTTPException": HTTPException,
         "status": SimpleNamespace(HTTP_404_NOT_FOUND=404, HTTP_400_BAD_REQUEST=400),
+        "missing_file_reason": _noop,  # the file is there
         "uuid": __import__("uuid"),
         "functools": functools,
         "fire_and_forget": None,
@@ -121,7 +122,7 @@ def _real_restore_route(started: list):
     return scope["restore_backup"]
 
 
-async def _noop():
+async def _noop(*_):
     return None
 
 
@@ -145,6 +146,6 @@ async def test_contrast_the_route_starts_a_redis_restore():
 def test_the_response_tells_the_gui_where_restore_is_offered():
     """The GUI shows Restore only where ``restorable`` is true (BackupsView.vue)."""
     schemas = (ROOT / "models" / "schemas.py").read_text(encoding="utf-8")
-    assert "def restorable(self) -> bool:\n        return BackupServiceType.is_restorable(self.service_type)" in schemas
+    assert "return not self.error and BackupServiceType.is_restorable(self.service_type)" in schemas
     view = (ROOT.parent / "autobot-slm-frontend" / "src" / "views" / "BackupsView.vue").read_text(encoding="utf-8")
     assert "v-if=\"backup.status === 'completed' && backup.restorable\"" in view

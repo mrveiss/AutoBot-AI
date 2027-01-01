@@ -7,29 +7,54 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import importlib.util
-import os
 import threading
 from pathlib import Path
 
 import pytest
 
+from services import backup_checksum
+
 PAYLOAD = b"dump" * 5000
 
 
-class _GatedPath:
-    """A path whose first question is answered only once the event loop has run something else."""
+class _GatedFile:
+    """An open file whose every read is answered only once the event loop has run something else."""
 
-    def __init__(self, real: Path):
-        self.real = real
-        self.gate = threading.Event()
-        self.loop_ran = False
+    def __init__(self, real, gate: threading.Event, loop_ran: list[bool], error: OSError | None):
+        self._real, self._gate, self._loop_ran, self._error = real, gate, loop_ran, error
 
-    def exists(self) -> bool:
-        self.loop_ran = self.gate.wait(timeout=5)
-        return True
+    def __enter__(self):
+        return self
 
-    def __fspath__(self) -> str:
-        return os.fspath(self.real)
+    def __exit__(self, *_exc):
+        self._real.close()
+
+    def read(self, size: int = -1) -> bytes:
+        self._loop_ran.append(self._gate.wait(timeout=5))
+        if self._error:
+            raise self._error
+        return self._real.read(size)
+
+
+@pytest.fixture()
+def hold_reads(monkeypatch):
+    """Hold up the reads of the file, not the question whether it exists: only the reads take long.
+
+    Returns a function that sets this up; what it returns gets one entry a read, True when the loop ran meanwhile.
+    """
+
+    def _hold(error: OSError | None = None) -> list[bool]:
+        gate, loop_ran = threading.Event(), []
+        monkeypatch.setattr(
+            backup_checksum,
+            "open",
+            lambda path, _mode: _GatedFile(open(path, "rb"), gate, loop_ran, error),
+            raising=False,
+        )
+        asyncio.get_running_loop().call_soon(gate.set)
+        return loop_ran
+
+    return _hold
 
 
 @pytest.fixture()
@@ -49,26 +74,20 @@ def stored(tmp_path) -> Path:
     return path
 
 
-async def test_the_loop_keeps_running_while_the_file_is_hashed(checksum, stored):
-    path = _GatedPath(stored)
-    asyncio.get_running_loop().call_soon(path.gate.set)
+async def test_the_loop_keeps_running_while_the_file_is_read(checksum, stored, hold_reads):
+    loop_ran = hold_reads()
 
-    digest = await checksum(path)
+    digest = await checksum(stored)
 
-    assert path.loop_ran, "the event loop was blocked while the checksum was worked out"
+    assert loop_ran and all(loop_ran), "the event loop was blocked while the file was read"
     assert digest == hashlib.sha256(PAYLOAD).hexdigest()
 
 
-async def test_a_file_that_disappears_meanwhile_gives_no_checksum(checksum, stored):
-    path = _GatedPath(stored)
+async def test_a_file_that_can_no_longer_be_read_gives_no_checksum(checksum, stored, hold_reads):
+    loop_ran = hold_reads(error=OSError("the disk is gone"))
 
-    def _remove_then_answer():
-        stored.unlink()
-        path.gate.set()
-
-    asyncio.get_running_loop().call_soon(_remove_then_answer)
-
-    assert await checksum(path) is None
+    assert await checksum(stored) is None
+    assert loop_ran == [True], "the read was not reached, or blocked the event loop"
 
 
 async def test_a_missing_file_gives_no_checksum(checksum, tmp_path):

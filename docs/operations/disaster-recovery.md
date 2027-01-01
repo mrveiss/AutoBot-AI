@@ -327,7 +327,15 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
 | `secrets` | an SQLite online snapshot of the backend's `secrets.db` | No: operator restore, [below](#secrets-store-backup-and-restore-18281) |
 
 - Storage: `SLM_BACKUP_DIR` (default `/var/lib/slm/backups`) on the SLM host. Each completed backup
-  records a sha256, which `verify_backup_integrity` checks.
+  records a sha256, which `verify_backup_integrity` checks. It answers valid only when the file can be
+  read and equals a recorded sha256.
+- A backup is completed only when its file is on the SLM host and has the sha256 the node gives for the
+  original. If the copy fails or differs, or the node gives no sha256, the backup is failed and the page shows the
+  reason. What arrived of the file stays until you delete the entry; retention does not remove failed backups.
+- A backup from before this rule (#24375) can be completed without a file on the SLM host. The page then shows "The file
+  of this backup is not on the server" and offers no restore. Retention neither counts nor removes an entry whose
+  recorded path lies outside the storage directory. Such entries are not changed: delete them on the page. A damaged
+  copy recorded then can't be recognised, because its own sha256 was stored.
 - Retention (`services/backup.py` `apply_retention`): after each successful `redis` or `postgres`
   backup, older completed backups of that node and type beyond `SLM_BACKUP_RETENTION_COUNT`
   (default 10) or older than `SLM_BACKUP_RETENTION_DAYS` (default 30) are pruned. Secrets backups are
@@ -410,7 +418,9 @@ without touching live data.
 
 A backup that is in progress is not deleted, and neither is a pending one whose job may still start. A
 backup left pending because the SLM server restarted before its job ran has no job any more, and can be
-deleted.
+deleted. This holds only while the SLM runs as one process, as its unit starts it (uvicorn without
+`--workers`): each process knows only its own jobs, so a second one would delete a backup the first is about
+to make.
 
 When the SLM starts, it marks backups that were in progress or pending as failed, with the reason: their job ended with
 the old process (#24368). Nothing is deleted. Such a backup can be deleted like any other failed one.

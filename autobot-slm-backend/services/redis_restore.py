@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from services.backup_checksum import backup_file_checksum
+from services.backup_file import BACKUP_NOT_ON_SERVER, BACKUP_UNREADABLE, path_in_storage
 from services.backup_ssh import COMMAND_TIMED_OUT, run_command, scp_upload_command, ssh_base_command, systemctl_redis
 from services.redis_cli_auth import config_get_values, redis_cli_auth
 from services.role_units import REDIS_UNIT
@@ -128,15 +129,14 @@ async def restore_redis_backup(backup: "Backup", node: "Node", storage_dir: Path
 async def _checked_backup_file(backup: "Backup", storage_dir: Path) -> Tuple[str, str]:
     """(sha256 of the stored file, a remark for the answer); refuses a file that is not there or not the backup.
 
-    A backup whose copy to the SLM failed carries the path on the node, which is Redis's live data file and not
-    the backup any more. No column says so, but only such a path lies outside the storage directory.
+    An old entry whose copy to the SLM failed has no file here, see services/backup_file.py.
     """
-    path = Path(backup.backup_path or "")
-    if not path.is_relative_to(storage_dir):
-        raise _RestoreRefused("The file of this backup is not on the server")
+    path = path_in_storage(backup.backup_path, storage_dir)
+    if path is None:
+        raise _RestoreRefused(BACKUP_NOT_ON_SERVER)
     checksum = await backup_file_checksum(path)
     if checksum is None:
-        raise _RestoreRefused("The file of this backup is missing or cannot be read")
+        raise _RestoreRefused(BACKUP_UNREADABLE)
     if not backup.checksum:
         return checksum, ". This backup has no stored checksum, so nothing tells whether its file is unchanged"
     if checksum != backup.checksum:

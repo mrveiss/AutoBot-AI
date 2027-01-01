@@ -105,10 +105,13 @@ async def test_it_can_then_be_deleted_like_any_failed_backup(db):
 
 async def test_a_backup_that_has_a_job_is_left_alone_and_still_refused(db):
     release, tasks = asyncio.Event(), []
+
+    def _start(coro, name):
+        tasks.append(asyncio.create_task(coro, name=name))
+        return tasks[-1]
+
     row = _models.Backup(backup_id="running-24368", node_id="n1", service_type="redis", status="in_progress")
-    await backup_jobs.commit_and_start(
-        db, row, release.wait, lambda coro, name: tasks.append(asyncio.create_task(coro, name=name))
-    )
+    await backup_jobs.commit_and_start(db, row, release.wait, _start)
 
     await _start_server()
     await db.refresh(row)

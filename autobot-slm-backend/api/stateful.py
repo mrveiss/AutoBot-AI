@@ -37,6 +37,7 @@ from models.schemas import (
 )
 from services import backup_jobs
 from services.auth import get_current_user
+from services.backup_file import mark_missing_files, missing_file_reason
 from services.database import get_db
 from services.redis_cli_auth import redis_cli_auth
 from services.replication import replication_service
@@ -87,7 +88,8 @@ async def list_backups(
     result = await db.execute(query)
     backups = result.scalars().all()
 
-    return BackupListResponse(backups=[BackupResponse.model_validate(b) for b in backups], total=total)
+    answers = await mark_missing_files([BackupResponse.model_validate(b) for b in backups])
+    return BackupListResponse(backups=answers, total=total)
 
 
 @router.get("/backups/{backup_id}", response_model=BackupResponse)
@@ -101,12 +103,9 @@ async def get_backup(
     backup = result.scalar_one_or_none()
 
     if not backup:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Backup not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup not found")
 
-    return BackupResponse.model_validate(backup)
+    return (await mark_missing_files([BackupResponse.model_validate(backup)]))[0]
 
 
 @router.post("/backups", response_model=BackupResponse, status_code=status.HTTP_201_CREATED)
@@ -120,10 +119,7 @@ async def create_backup(
     node_result = await db.execute(select(Node).where(Node.node_id == request.node_id))
     node = node_result.scalar_one_or_none()
     if not node:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Node not found",
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
 
     backup_id = str(uuid.uuid4())[:16]
     backup = Backup(
@@ -183,6 +179,9 @@ async def restore_backup(
     if not BackupServiceType.is_restorable(backup.service_type):
         detail = f"A {backup.service_type} backup is restored by the operator, not by this action"
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+
+    if reason := await missing_file_reason(backup.backup_path):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
 
     job_id = str(uuid.uuid4())[:16]
     job = functools.partial(_run_restore, job_id, backup_id, backup.node_id)

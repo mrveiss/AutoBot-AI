@@ -1,0 +1,162 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""What an entry may say about the file of its backup (#24375).
+
+An entry is ``completed`` only when its file is on the server and is the file the node had. Entries from before that
+rule can be ``completed`` without one: when the copy failed they recorded the path on the node, which for Redis is its
+live data file. They are not changed; they are recognised by that path and say so when they are listed, checked or
+restored. An old entry whose damaged file was recorded with its own checksum can't be recognised by anything.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Dict, List, Tuple
+
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
+from services.backup_checksum import backup_file_checksum
+from status_enums import BackupStatus
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from models.database import Backup
+    from models.schemas import BackupResponse
+
+logger = get_logger(__name__)
+
+BACKUP_NOT_ON_SERVER = "The file of this backup is not on the server"
+BACKUP_UNREADABLE = "The file of this backup is missing or cannot be read"
+
+_ERROR_MAX_CHARS = 500
+#: ``user@host`` in the output of scp: the entry names its node already, and the page shows the reason.
+_LOGIN = re.compile(r"[^\s@]+@[^\s:]+")
+
+
+# --- recording the outcome ---------------------------------------------------
+
+
+async def fail_backup(db: "AsyncSession", backup: "Backup", error: str) -> Tuple[bool, str]:
+    """Mark *backup* as failed with *error*; (False, *error*)."""
+    backup.status = BackupStatus.FAILED.value
+    backup.error = error[:_ERROR_MAX_CHARS]
+    backup.completed_at = datetime.now(timezone.utc)
+    await db.commit()
+    logger.error("Backup %s failed: %s", backup.backup_id, error)
+    return False, error
+
+
+async def record_copied_backup(
+    db: "AsyncSession",
+    backup: "Backup",
+    copied: Tuple[bool, Path, str],
+    original: str | None,
+    ask_node: Callable[[], Awaitable[Tuple[int, str | None]]],
+) -> Tuple[bool, str]:
+    """Mark *backup* completed when its copy arrived and equals the file on the node, else failed with the reason.
+
+    *copied* is (success, path on the server, output of the copy); *original* the checksum the node gave before the
+    copy, and *ask_node* asks it for (size, checksum) once more. A file that arrived but is refused stays, under the
+    failed entry, so that deleting the entry removes it; its checksum is not recorded.
+    """
+    path = copied[1]
+    reason, checksum = await _judge_copy(copied, original, ask_node)
+    if await asyncio.to_thread(os.path.isfile, path):
+        backup.backup_path = str(path)
+        backup.size_bytes = path.stat().st_size
+    if reason:
+        return await fail_backup(db, backup, reason)
+
+    backup.status = BackupStatus.COMPLETED.value
+    backup.checksum = checksum
+    backup.completed_at = datetime.now(timezone.utc)
+    await db.commit()
+    logger.info("Backup %s completed: %s bytes, checksum=%s", backup.backup_id, backup.size_bytes, checksum)
+    return True, "Backup completed successfully"
+
+
+async def _judge_copy(
+    copied: Tuple[bool, Path, str], original: str | None, ask_node: Callable[[], Awaitable[Tuple[int, str | None]]]
+) -> Tuple[str | None, str | None]:
+    """(why the copy is no backup, its checksum); the reason is None for a good copy.
+
+    Redis may save between the first checksum and the copy, which puts a new file in the old one's place. The copy is
+    then that new file, so the node is asked a second time before it counts as damaged.
+    """
+    arrived, path, output = copied
+    if not arrived:
+        why = safe_log_text(_LOGIN.sub("the node", output.strip())) or "no reason was given"
+        return f"The copy to the server failed: {why}", None
+    checksum = await backup_file_checksum(path)
+    if checksum is None:
+        return "The copy on the server cannot be read", None
+    if checksum == original:
+        return None, checksum
+    _, now = await ask_node()
+    if checksum == now:
+        return None, checksum
+    if not (original or now):
+        return "The copy on the server could not be compared: the node gave no checksum of its file", None
+    return "The copy on the server differs from the file on the node (checksum mismatch)", None
+
+
+# --- reading an entry --------------------------------------------------------
+
+
+def path_in_storage(backup_path: str | None, storage_dir: Path) -> Path | None:
+    """The file of an entry on the server, or None when the path it records does not lead into *storage_dir*."""
+    path = Path(backup_path or "")
+    return path if path.is_relative_to(storage_dir) else None
+
+
+async def missing_file_reason(backup_path: str | None) -> str | None:
+    """What to say about a completed entry without a file on the server; None when the file is there."""
+    from services.backup import BACKUP_STORAGE_DIR  # it imports this module
+
+    path = path_in_storage(backup_path, BACKUP_STORAGE_DIR)
+    if path is not None and await asyncio.to_thread(os.path.isfile, path):
+        return None
+    return BACKUP_NOT_ON_SERVER
+
+
+async def mark_missing_files(answers: "List[BackupResponse]") -> "List[BackupResponse]":
+    """Give each completed entry without a file on the server the reason as its ``error``, in the answer only."""
+    for answer in answers:
+        if answer.status == BackupStatus.COMPLETED.value and not answer.error:
+            answer.error = await missing_file_reason(answer.backup_path)
+    return answers
+
+
+async def check_stored_backup(backup: "Backup", storage_dir: Path) -> Dict:
+    """Compare the file with the recorded checksum; ``valid`` is True only when both are there and equal."""
+    answer = {"valid": False, "backup_id": backup.backup_id}
+    path = path_in_storage(backup.backup_path, storage_dir)
+    if path is None:
+        return {**answer, "error": BACKUP_NOT_ON_SERVER}
+    checksum = await backup_file_checksum(path)
+    if checksum is None:
+        return {**answer, "error": BACKUP_UNREADABLE}
+    if not backup.checksum:
+        return {**answer, "checksum": checksum, "error": "No stored checksum to verify against"}
+    if checksum != backup.checksum:
+        return {
+            **answer,
+            "expected_checksum": backup.checksum,
+            "actual_checksum": checksum,
+            "error": "Checksum mismatch - backup may be corrupted",
+        }
+    return {
+        **answer,
+        "valid": True,
+        "checksum": checksum,
+        "size_bytes": backup.size_bytes,
+        "message": "Backup integrity verified",
+    }

@@ -12,8 +12,10 @@ for stateful services (Redis, PostgreSQL, etc).
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, Tuple
@@ -26,12 +28,15 @@ from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
 from services.backup_checksum import backup_file_checksum
+from services.backup_file import check_stored_backup, fail_backup, path_in_storage, record_copied_backup
 from services.backup_jobs import may_still_start, restore_running
 from services.backup_ssh import run_command, scp_download_command, ssh_base_command
 from services.redis_cli_auth import RedisCliAuth, config_get_values, redis_cli_auth
 from services.redis_restore import restore_redis_backup
 
 logger = logging.getLogger(__name__)
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 # Last-resort value if settings.backup_dir turns out to be unusable
 # (#14217). Kept textually identical to config.py's Settings.backup_dir
@@ -138,25 +143,8 @@ class BackupService:
             logger.info("Waiting for BGSAVE to complete...")
             await self._wait_for_bgsave(host, ssh_user, ssh_port, auth)
 
-            # Step 4: Get RDB file size and checksum
-            size_bytes, checksum = await self._get_remote_file_info(host, ssh_user, ssh_port, rdb_path)
-
-            # Step 5: Copy backup to SLM storage
-            copy_success, backup_path, copy_error = await self._copy_backup_to_storage(
-                host, ssh_user, ssh_port, rdb_path, backup_id
-            )
-
-            # Step 6: Complete backup and update record
-            return await self._complete_backup(
-                db,
-                backup,
-                copy_success,
-                backup_path,
-                size_bytes,
-                checksum,
-                host,
-                copy_error,
-            )
+            # Step 4: Copy the dump to SLM storage, compare it and update the record
+            return await self._store_backup(db, backup, (host, ssh_user, ssh_port), rdb_path)
 
         except asyncio.TimeoutError:
             return await self._fail_backup(db, backup, "Backup timed out")
@@ -209,25 +197,7 @@ class BackupService:
             if not success:
                 return await self._fail_backup(db, backup, f"pg_dumpall failed: {output}")
 
-            size_bytes, checksum = await self._get_remote_file_info(host, ssh_user, ssh_port, remote_path)
-            if size_bytes == 0:
-                return await self._fail_backup(db, backup, "pg_dumpall produced an empty dump")
-
-            copy_success, backup_path, copy_error = await self._copy_backup_to_storage(
-                host, ssh_user, ssh_port, remote_path, backup_id, suffix=".sql.gz"
-            )
-
-            return await self._complete_backup(
-                db,
-                backup,
-                copy_success,
-                backup_path,
-                size_bytes,
-                checksum,
-                host,
-                copy_error,
-                remote_path=remote_path,
-            )
+            return await self._store_backup(db, backup, (host, ssh_user, ssh_port), remote_path, suffix=".sql.gz")
 
         except asyncio.TimeoutError:
             return await self._fail_backup(db, backup, "Backup timed out")
@@ -280,36 +250,7 @@ class BackupService:
             if not backup:
                 return {"valid": False, "error": "Backup not found"}
 
-            if not backup.backup_path or not Path(backup.backup_path).exists():
-                return {"valid": False, "error": "Backup file not found"}
-
-            # Calculate current checksum
-            current_checksum = await self._calculate_checksum(Path(backup.backup_path))
-
-            # Compare with stored checksum
-            if backup.checksum and current_checksum == backup.checksum:
-                return {
-                    "valid": True,
-                    "backup_id": backup_id,
-                    "checksum": current_checksum,
-                    "size_bytes": backup.size_bytes,
-                    "message": "Backup integrity verified",
-                }
-            elif backup.checksum:
-                return {
-                    "valid": False,
-                    "backup_id": backup_id,
-                    "expected_checksum": backup.checksum,
-                    "actual_checksum": current_checksum,
-                    "error": "Checksum mismatch - backup may be corrupted",
-                }
-            else:
-                return {
-                    "valid": True,
-                    "backup_id": backup_id,
-                    "checksum": current_checksum,
-                    "warning": "No stored checksum to verify against",
-                }
+            return await check_stored_backup(backup, BACKUP_STORAGE_DIR)
 
     async def _wait_for_bgsave(
         self,
@@ -344,12 +285,7 @@ class BackupService:
 
     async def _fail_backup(self, db: AsyncSession, backup: Backup, error: str) -> Tuple[bool, str]:
         """Mark backup as failed and return error."""
-        backup.status = BackupStatus.FAILED.value
-        backup.error = error[:500]
-        backup.completed_at = datetime.now(timezone.utc)
-        await db.commit()
-        logger.error("Backup %s failed: %s", backup.backup_id, error)
-        return False, error
+        return await fail_backup(db, backup, error)
 
     def _build_ssh_command(self, host: str, user: str, port: int, command: str) -> list:
         """Build SSH command list."""
@@ -393,7 +329,8 @@ class BackupService:
         Helper for execute_redis_backup (Issue #665); also used by the Postgres
         path (#13307), which is why it is no longer named for RDB files.
 
-        Returns (size_bytes, checksum).
+        Returns (size_bytes, checksum). Both are the last line of the output: on a first connection ssh writes a
+        warning above it. Anything there that is no sha256 gives no checksum.
         """
         # Get file size
         size_cmd = self._build_ssh_command(
@@ -417,9 +354,9 @@ class BackupService:
             f"sha256sum {rdb_path} 2>/dev/null | cut -d' ' -f1",
         )
         success, checksum = await self._run_command(checksum_cmd, timeout=60)
-        checksum = checksum.strip() if success else None
+        checksum = checksum.strip().split("\n")[-1].strip()
 
-        return size_bytes, checksum
+        return size_bytes, checksum if success and _SHA256.fullmatch(checksum) else None
 
     async def _copy_backup_to_storage(
         self,
@@ -454,68 +391,21 @@ class BackupService:
         success, scp_output = await self._run_command(scp_cmd, timeout=300)
         return success, backup_path, scp_output
 
-    async def _complete_backup(
-        self,
-        db: AsyncSession,
-        backup: Backup,
-        copy_success: bool,
-        backup_path: Path,
-        size_bytes: int,
-        remote_checksum: str | None,
-        host: str,
-        copy_error: str = "",
-        remote_path: str = "/var/lib/redis/dump.rdb",
+    async def _store_backup(
+        self, db: AsyncSession, backup: Backup, ssh: Tuple[str, str, int], remote_path: str, suffix: str = ".rdb"
     ) -> Tuple[bool, str]:
-        """Update backup record with results and complete the backup.
-
-        Helper for execute_redis_backup (Issue #665).
+        """Copy *remote_path* from the node (*ssh*: host, user, port) and record what came of it (#24375).
 
         Returns (success, message).
         """
-        if not copy_success:
-            # Backup exists on remote but copy failed - still record it
-            backup.status = BackupStatus.COMPLETED.value
-            # #13307: was hardcoded to the Redis data path, so a Postgres backup
-            # whose copy failed would have pointed at Redis's live dump.rdb.
-            backup.backup_path = remote_path
-            backup.size_bytes = size_bytes
-            backup.checksum = remote_checksum
-            backup.extra_data = {
-                "location": "remote",
-                "host": host,
-                "copy_error": copy_error,
-            }
-        else:
-            # Verify local checksum matches
-            local_checksum = await self._calculate_checksum(backup_path)
-            if remote_checksum and local_checksum != remote_checksum:
-                logger.warning(
-                    "Checksum mismatch: remote=%s, local=%s",
-                    remote_checksum,
-                    local_checksum,
-                )
-                backup.extra_data = {"checksum_warning": "mismatch detected"}
-
-            backup.status = BackupStatus.COMPLETED.value
-            backup.backup_path = str(backup_path)
-            backup.size_bytes = backup_path.stat().st_size if backup_path.exists() else size_bytes
-            backup.checksum = local_checksum or remote_checksum
-            backup.extra_data = {
-                "location": "local",
-                "remote_checksum": remote_checksum,
-                "local_checksum": local_checksum,
-            }
-
-        backup.completed_at = datetime.now(timezone.utc)
-        await db.commit()
-
-        logger.info(
-            "Backup %s completed: %s bytes, checksum=%s",
-            backup.backup_id,
-            backup.size_bytes,
-            backup.checksum,
-        )
-        return True, "Backup completed successfully"
+        ask_node = functools.partial(self._get_remote_file_info, *ssh, remote_path)
+        size_bytes, original = await ask_node()
+        if size_bytes == 0:
+            return await self._fail_backup(
+                db, backup, "The file to back up is missing, empty or not readable on the node"
+            )
+        copied = await self._copy_backup_to_storage(*ssh, remote_path, backup.backup_id, suffix=suffix)
+        return await record_copied_backup(db, backup, copied, original, ask_node)
 
     # ------------------------------------------------------------------
     # Deletion and retention (#13307)
@@ -557,7 +447,7 @@ class BackupService:
     def _unlink_backup_file(self, backup: Backup) -> None:
         """Remove a backup's local file, if it has one inside our storage dir.
 
-        Scoped to BACKUP_STORAGE_DIR on purpose. `_complete_backup` records the
+        Scoped to BACKUP_STORAGE_DIR on purpose. Entries from before #24375 hold the
         REMOTE path when the copy to SLM storage failed — for Redis that is the
         live ``/var/lib/redis/dump.rdb`` on the target node, and deleting it
         would destroy the data the backup exists to protect.
@@ -613,7 +503,8 @@ class BackupService:
             )
             .order_by(Backup.created_at.desc())
         )
-        completed = list(result.scalars().all())
+        # #24375: an old entry without a file on the server counts as little as a failed one, and is not pruned.
+        completed = [b for b in result.scalars().all() if path_in_storage(b.backup_path, BACKUP_STORAGE_DIR)]
 
         doomed = {b.backup_id: b for b in completed[keep_count:]} if keep_count > 0 else {}
 
