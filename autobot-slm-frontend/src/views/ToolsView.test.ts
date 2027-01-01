@@ -226,6 +226,30 @@ describe('ToolsView remote-exec transport', () => {
     expect(alert).not.toContain('HTTP 502')
   })
 
+  it("prints a node's health, and the backend's detail when it is refused (#21629)", async () => {
+    const wrapper = await mountTools()
+    const vm = wrapper.vm as unknown as {
+      selectedNode: string
+      selectTool: (id: string) => void
+      runHealthCheck: () => Promise<void>
+    }
+    vm.selectTool('health-check')
+    vm.selectedNode = 'node-a'
+    const health = { status: 'degraded', cpu_percent: 12.34, memory_percent: 5, disk_percent: 6, services: [] }
+    fetchMock.mockResolvedValue(jsonResponse(health))
+    await vm.runHealthCheck()
+    await flushPromises()
+
+    expect(callTo(fetchMock, '/nodes/node-a/health').url).toContain('/api/nodes/node-a/health')
+    expect(wrapper.text()).toContain('12.3')
+
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Node not found' }, 404))
+    await vm.runHealthCheck()
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Node not found')
+  })
+
   // Carried over from the removed FleetToolsTab's spec (#15640, #21629).
   it.each([
     ['an empty journal', '', true],

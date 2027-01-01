@@ -45,10 +45,11 @@ export function useDeployRoles() {
     }
   }
 
-  /** `selected` with `name` taken out, or put in together with the roles it depends on. */
+  /** `selected` with `name` taken out, or put in together with the listed roles it depends on. */
   function toggled(selected: string[], name: string): string[] {
     if (selected.includes(name)) return selected.filter((role) => role !== name)
-    const needed = roles.value.find((role) => role.name === name)?.dependencies ?? []
+    const listed = new Set<string>(roles.value.map((role) => role.name))
+    const needed = (roles.value.find((role) => role.name === name)?.dependencies ?? []).filter((dep) => listed.has(dep))
     return [...new Set([...selected, name, ...needed])]
   }
 

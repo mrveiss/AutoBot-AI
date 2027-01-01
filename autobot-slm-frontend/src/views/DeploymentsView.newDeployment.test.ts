@@ -20,6 +20,7 @@ import DeploymentsView from './DeploymentsView.vue'
 const h = vi.hoisted(() => ({
   nodes: [] as Record<string, unknown>[],
   roles: null as Record<string, unknown>[] | null,
+  nodeReadFails: false,
 }))
 
 // Plain functions rather than `vi.fn`s: the suite runs with `mockReset: true`.
@@ -28,7 +29,10 @@ vi.mock('@/composables/useSlmApi', () => ({
     getDeployments: async () => [],
     getBlueGreenDeployments: async () => ({ deployments: [] }),
     getRoleOwners: async () => ({}),
-    getNodes: async () => [...h.nodes],
+    getNodes: async () => {
+      if (h.nodeReadFails) throw new Error('node list unavailable')
+      return [...h.nodes]
+    },
     getRoles: async () => {
       if (!h.roles) throw new Error('role list unavailable')
       return h.roles
@@ -56,7 +60,8 @@ vi.mock('@/components/AddNodeModal.vue', () => ({
     name: 'AddNodeModal',
     props: ['visible'],
     emits: ['added', 'close'],
-    template: `<button data-testid="stub-register" @click="$emit('added', { node_id: 'node-new' })">register</button>`,
+    data: () => ({ added: { node_id: 'node-new', hostname: 'node-new', ip_address: '10.0.0.1', status: 'pending', roles: [] } }),
+    template: `<button data-testid="stub-register" @click="$emit('added', added)">register</button>`,
   },
 }))
 
@@ -96,6 +101,7 @@ describe('DeploymentsView new deployment dialog (#21629)', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     h.nodes = []
+    h.nodeReadFails = false
     h.roles = [role('backend', ['database']), role('database')]
   })
 
@@ -110,6 +116,48 @@ describe('DeploymentsView new deployment dialog (#21629)', () => {
 
     expect(vm.newDeployment.node_id).toBe('node-new')
     expect(wrapper.get('select').element.value).toBe('node-new')
+  })
+
+  it('keeps a registered node as the target when the node list cannot be read again', async () => {
+    const { wrapper, vm } = await openDialog()
+    await wrapper.get('[data-testid="deploy-add-node"]').trigger('click')
+    h.nodeReadFails = true
+    await wrapper.get('[data-testid="stub-register"]').trigger('click')
+    await flushPromises()
+
+    expect(vm.newDeployment.node_id).toBe('node-new')
+    expect(wrapper.get('select').element.value).toBe('node-new')
+  })
+
+  it('reads the nodes and roles again each time it opens', async () => {
+    const { wrapper, vm } = await openDialog()
+    vm.showWizard = false
+    await flushPromises()
+    h.nodes = [node('node-later', 'online')]
+    h.roles = [role('frontend')]
+    vm.showWizard = true
+    await flushPromises()
+
+    expect(wrapper.get('select').text()).toContain('node-later')
+    expect(wrapper.text()).toContain('frontend role')
+  })
+
+  it('does not choose a needed role that is not listed', async () => {
+    h.roles = [role('backend', ['not-listed'])]
+    const { wrapper, vm } = await openDialog()
+    await wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('backend role'))!.trigger('click')
+
+    expect(vm.newDeployment.roles).toEqual(['backend'])
+  })
+
+  it('takes no new node or role while the deployment is being sent', async () => {
+    const { wrapper, vm } = await openDialog()
+    vm.isCreatingDeployment = true
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="deploy-add-node"]').attributes('disabled')).toBeDefined()
+    await wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('backend role'))!.trigger('click')
+    expect(vm.newDeployment.roles).toEqual([])
   })
 
   it("shows each node's status in the target list", async () => {

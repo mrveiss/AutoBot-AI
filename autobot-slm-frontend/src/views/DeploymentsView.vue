@@ -9,7 +9,7 @@
  * Unified view for standard and blue-green deployments (Issue #726).
  */
 
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AddNodeModal from '@/components/AddNodeModal.vue'
 import { useDeployRoles } from '@/composables/useDeployRoles'
@@ -235,6 +235,13 @@ const nodeOptions = computed(() =>
     roles: node.roles,
   }))
 )
+
+// The dialog reads both again each time it opens: they may have changed since the page was loaded.
+watch(showWizard, (open) => {
+  if (!open) return
+  fleetStore.fetchNodes().catch((err) => logger.warn('Failed to refresh nodes:', err))
+  loadRoles()
+})
 
 // ===== LIFECYCLE =====
 onMounted(async () => {
@@ -554,13 +561,17 @@ function resetDeploymentForm(): void {
 }
 
 function toggleDeploymentRole(role: string): void {
+  if (isCreatingDeployment.value) return
   newDeployment.value.roles = toggled(newDeployment.value.roles, role)
 }
 
 /** A node registered from the deploy dialog becomes its target (#21629). */
 async function handleNodeAdded(node: unknown): Promise<void> {
+  const added = node as SLMNode
   await fleetStore.fetchNodes().catch((err) => logger.warn('Failed to refresh nodes:', err))
-  newDeployment.value.node_id = (node as SLMNode).node_id
+  // A refresh that failed or does not list it yet must not leave the target without a node.
+  if (!fleetStore.getNode(added.node_id)) fleetStore.setNodeLocal(added)
+  newDeployment.value.node_id = added.node_id
 }
 
 // ===== SHARED HELPERS =====
@@ -1126,7 +1137,7 @@ function getNodeHostname(nodeId: string): string {
               {{ opt.label }}
             </option>
           </select>
-          <button type="button" data-testid="deploy-add-node" class="mt-2 text-sm text-autobot-text-link hover:underline" @click="showAddNode = true">
+          <button type="button" data-testid="deploy-add-node" :disabled="isCreatingDeployment" class="mt-2 text-sm text-autobot-text-link hover:underline disabled:opacity-50" @click="showAddNode = true">
             {{ $t('fleetOverview.addNode') }}
           </button>
         </div>
@@ -1154,7 +1165,7 @@ function getNodeHostname(nodeId: string): string {
           <p v-if="availableRoles.length === 0" class="text-sm text-autobot-text-tertiary">
             {{ $t('deploymentsView.loadingAvailableRoles') }}
           </p>
-          <div v-else class="space-y-3">
+          <div v-else :aria-disabled="isCreatingDeployment" :class="['space-y-3', { 'pointer-events-none opacity-50': isCreatingDeployment }]">
             <template v-for="(category, _catKey) in roleCategories" :key="_catKey">
               <div v-if="category.roles.length > 0" class="border border-autobot-border rounded-lg overflow-hidden">
                 <!-- Category Header -->

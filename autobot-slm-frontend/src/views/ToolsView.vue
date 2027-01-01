@@ -22,9 +22,11 @@ import { useFleetStore } from '@/stores/fleet'
 import { slmApiClient } from '@/utils/ApiClient'
 import { REMOTE_EXEC_TIMEOUT_MS } from '@/constants/api-timeouts'
 import { useNodeServices } from '@/composables/useNodeServices'
+import { useSlmApi } from '@/composables/useSlmApi'
 import { useFleetTools } from '@/composables/useFleetTools'
 
 const fleetStore = useFleetStore()
+const api = useSlmApi()
 const { t } = useI18n()
 
 // Tool definitions - all tools integrated into SLM (Issue #729)
@@ -145,16 +147,7 @@ async function runNetworkTest(): Promise<void> {
 async function runHealthCheck(): Promise<void> {
   if (!requireInput(!!selectedNode.value, 'toolsView.pleaseSelectANode')) return
   await runTool(async () => {
-    const response = await slmApiClient.rawRequest(
-      `/nodes/${selectedNode.value}/health`,
-      { timeout: REMOTE_EXEC_TIMEOUT_MS }
-    )
-
-    if (!response.ok) {
-      throw new Error(t('toolsView.healthCheckFailed'))
-    }
-
-    const data = await response.json()
+    const data = await api.getNodeHealth(selectedNode.value)
     return t('toolsView.healthCheckResult', {
       status: data.status || t('toolsView.unknown'),
       cpu: data.cpu_percent?.toFixed(1) || 'N/A',
