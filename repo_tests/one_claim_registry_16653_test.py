@@ -190,6 +190,10 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#7677 — a refreshed JTI's denylist entry, so an old token is one-use.",
     ),
+    "autobot-backend/skills/state_sync.py": (
+        1,
+        "#24534 -- the skill's stored enabled flag, not a claim: `nx` records it only when none exists, so an automatic enable never overwrites an admin's disable. No holder, no expiry.",
+    ),
     "autobot-backend/services/task_claim.py": (
         1,
         "#6468, documented as the one exception in #15957 — task IDENTITY, which a work scope is not.",

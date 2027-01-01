@@ -287,6 +287,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three judging packages; the test-file share drifts.",
     ),
+    "env-alias-census": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "AUTOBOT_* alias names parsed from the ssot*.py sources; no file enumeration measures names. The allowance "
+        "covers one alias retired for good (AUTOBOT_REDIS_ENABLED, #17274).",
+    ),
     "env-file-family-18555-scan": (
         ABSOLUTE,
         "FIXED_INVENTORY",

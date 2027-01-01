@@ -80,9 +80,10 @@ def client(monkeypatch):
     monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=fake))
     monkeypatch.setattr(storage, "get_async_default_client", AsyncMock(return_value=fake))
     monkeypatch.setattr(legacy_removal, "propose_legacy_removal_logged", AsyncMock())
-    # This run holds its claim: a local claim needs no in-flight mark.
+    # This run holds its claim: ownership is confirmed and every in-flight mark is accepted.
     monkeypatch.setattr(index_fence, "run_ownership", AsyncMock(return_value=True))
-    monkeypatch.setattr(index_fence, "holds_local_claim", lambda *_: True)
+    owned = MagicMock(eval=AsyncMock(return_value=1), zrem=AsyncMock())
+    monkeypatch.setattr(index_fence, "claim_redis", AsyncMock(return_value=owned))
     yield fake
     code_generations._RUN_GENERATION.set(None)
     index_fence._current.set(None)
@@ -142,7 +143,6 @@ async def test_a_run_that_lost_its_claim_switches_nothing(client, monkeypatch):
     index_fence.bind_run(SID_A, None, "task")
     code_generations.set_run_generation(SID_A, unfinished)
     # The claim is another run's now: the guarded mark of the pointer write is refused.
-    monkeypatch.setattr(index_fence, "holds_local_claim", lambda *_: False)
     refusing = MagicMock(eval=AsyncMock(return_value=None))
     monkeypatch.setattr(index_fence, "claim_redis", AsyncMock(return_value=refusing))
 

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Tuple
 from uuid import uuid4
 
 from api.knowledge_grounding_models import Conflict
+from autobot_shared.status_enums import Severity
 from services.knowledge_grounding_models import Claim, ClaimStatus, VerifiedClaim
 
 
@@ -111,7 +112,7 @@ def partition_claims(
             unverified_claims.append(claim)
         elif verified.kb_status == ClaimStatus.CONTRADICTS:
             description = f"Claim contradicts KB: {claim.claim_text}"
-            conflicts.append(Conflict(claim_1_id=claim.claim_id, description=description, severity="high"))
+            conflicts.append(Conflict(claim_1_id=claim.claim_id, description=description, severity=Severity.HIGH.value))
             unverified_claims.append(claim)
         else:
             verified_claims.append(verified)
