@@ -77,6 +77,17 @@ def test_the_measuring_job_never_holds_a_write_token() -> None:
     assert "land" not in doc["jobs"], "the PR-opening land job is gone: nothing commits the durations any more"
 
 
+def test_the_measuring_workflow_opens_no_pull_request() -> None:
+    """#19446: the refresh used to open a bot PR with github.token, which never starts CI, so none ever opened.
+
+    The durations are now cached, not committed (#22743), so the workflow has no PR to open and needs no token that
+    could: pinning that keeps the old defect from returning through a re-added `gh pr create`.
+    """
+    text = (WORKFLOWS / "test-durations.yml").read_text(encoding="utf-8")
+    assert "gh pr " not in text and "retry_gh_pr_create" not in text and "/pulls" not in text
+    assert "AUTOBOT_PUSH_TOKEN" not in text and "pull-requests: write" not in text
+
+
 def test_the_restore_action_restores_both_files_by_prefix() -> None:
     steps = _steps(RESTORE)
     restore = [s for s in steps if str(s.get("uses", "")).startswith("actions/cache/restore@")]
