@@ -17,7 +17,7 @@ import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import { errorText } from '@/utils/errorText'
 import type { Deployment, BlueGreenDeployment, BlueGreenDeploymentCreate, BlueGreenStatus, NodeRole } from '@/types/slm'
-import { BaseAlert, BaseModal, useToast, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseModal, useToast, createLogger, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const { showToast } = useToast()
@@ -186,9 +186,9 @@ const roleCategories = computed(() => {
   }
 
   for (const role of roles) {
-    const cat = role.category || 'core'
-    if (categories[cat]) {
-      categories[cat].roles.push({
+    const category = ownValue(categories, role.category || 'core', null)
+    if (category) {
+      category.roles.push({
         name: role.name,
         description: role.description,
         dependencies: role.dependencies || [],
@@ -883,7 +883,7 @@ function getNodeHostname(nodeId: string): string {
                       v-if="deployment.status === 'completed'"
                       @click="handleRollback(deployment.deployment_id)"
                       :disabled="isRollingBack === deployment.deployment_id"
-                      class="text-autobot-warning hover:text-autobot-pill-warn-fg disabled:opacity-50"
+                      class="rounded-sm text-autobot-warning hover:bg-autobot-pill-warn-bg disabled:opacity-50"
                       :title="$t('deploymentsView.rollbackDeployment')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1064,7 +1064,7 @@ function getNodeHostname(nodeId: string): string {
                     <button
                       v-if="deployment.status === 'verifying'"
                       @click="handleBgSwitch(deployment.bg_deployment_id)"
-                      class="text-autobot-success hover:text-autobot-pill-ok-fg"
+                      class="rounded-sm text-autobot-success hover:bg-autobot-pill-ok-bg"
                       :title="$t('deploymentsView.switchToGreen2')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1075,7 +1075,7 @@ function getNodeHostname(nodeId: string): string {
                     <button
                       v-if="deployment.status === 'active'"
                       @click="handleBgRollback(deployment.bg_deployment_id)"
-                      class="text-autobot-warning hover:text-autobot-pill-warn-fg"
+                      class="rounded-sm text-autobot-warning hover:bg-autobot-pill-warn-bg"
                       :title="$t('deploymentsView.rollbackToBlue')"
                     >
                       <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

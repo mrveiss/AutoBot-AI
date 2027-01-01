@@ -22,6 +22,7 @@ from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import TimingConstants
 from dependency_container import inject_services
 from exceptions import LLMResponseError
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER as _RESEARCH_QUARANTINE_FILTER
 from knowledge.search import map_kb_result_to_dict
 from knowledge.search_filters import filter_for_user_id
@@ -249,8 +250,10 @@ class AsyncChatWorkflow:
             if kb is None:
                 logger.warning("Knowledge base unavailable; skipping search for query: %.80s", query)
                 return KnowledgeStatus.MISSING, []
-            raw: List[Dict[str, Any]] = await kb.search(query=query, top_k=5, filters=_RESEARCH_QUARANTINE_FILTER)
-            raw = await filter_for_user_id(raw or [], kb, user_id)
+            raw: List[Dict[str, Any]] = await kb.search(
+                query=query, top_k=5 * VISIBILITY_OVERFETCH, filters=_RESEARCH_QUARANTINE_FILTER
+            )
+            raw = one_place_per_text(await filter_for_user_id(raw or [], kb, user_id), 5)
             if not raw:
                 return KnowledgeStatus.MISSING, []
             results = [map_kb_result_to_dict(r) for r in raw]  # Issue #10740

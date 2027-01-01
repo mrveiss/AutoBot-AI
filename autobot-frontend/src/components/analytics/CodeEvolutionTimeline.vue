@@ -70,16 +70,14 @@
               v-for="metric in availableMetrics"
               :key="metric"
               class="metric-toggle"
-              :class="{ active: selectedMetrics.includes(metric) }"
             >
               <input
                 type="checkbox"
                 :value="metric"
                 v-model="selectedMetrics"
+                :style="{ accentColor: getMetricColor(metric) }"
               >
-              <span :style="{ color: getMetricColor(metric) }">
-                {{ formatMetricName(metric) }}
-              </span>
+              <span>{{ formatMetricName(metric) }}</span>
             </label>
           </div>
         </div>
@@ -560,7 +558,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-change .improving {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-change .declining {
@@ -573,7 +571,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .trend-up {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .trend-down {
@@ -609,18 +607,9 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
   display: flex;
   align-items: center;
   gap: var(--spacing-1);
+  color: var(--text-secondary);
   font-size: var(--text-xs);
   cursor: pointer;
-  opacity: 0.6;
-  transition: opacity var(--duration-200);
-}
-
-.metric-toggle.active {
-  opacity: 1;
-}
-
-.metric-toggle input {
-  display: none;
 }
 
 .chart-wrapper {
@@ -732,7 +721,7 @@ watch([selectedGranularity, selectedDays, sourceId], () => {
 }
 
 .pattern-count.declining {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .pattern-count.increasing {

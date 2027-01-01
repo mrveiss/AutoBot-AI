@@ -144,6 +144,9 @@
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedWithFactsPreserved": "Deleted {count} chats (facts preserved in knowledge base)",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "لم تُحذف المحادثة لتعذّر نقل بعض الملفات. إذا لم تنجح المحاولة مرة أخرى، فاختر مجلدًا آخر أو خيارًا آخر.",
+      "filesNotMoved": "لم تُنقل: {files}.",
+      "filesCopiedKept": "نُسخت لكن الأصل بقي: {files}.",
       "showFallbackChip": "إظهار شارة الاحتياطي"
     },
     "input": {

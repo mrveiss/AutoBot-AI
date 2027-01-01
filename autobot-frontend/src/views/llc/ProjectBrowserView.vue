@@ -432,7 +432,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/ui/Icon.vue'
 import LlcBreadcrumb, { type BreadcrumbItem } from '@/components/llc/LlcBreadcrumb.vue'
 import Sparkline from '@/components/llc/Sparkline.vue'
-import { BaseAlert, BaseButton, BaseInput, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseInput, BaseModal, ownValue } from '@autobot/ui'
 import ListEmptyState from '@/components/llc/ListEmptyState.vue'
 import { secretsApiClient } from '@/utils/SecretsApiClient'
 
@@ -600,7 +600,7 @@ const findingsEnabled = computed(() => findingsPolicy.value === 'enabled')
 const findingsError = ref<Record<string, string>>({})
 
 function velocityFor(projectId: string): number[] {
-  return velocities.value[projectId] ?? []
+  return ownValue(velocities.value, projectId, [])
 }
 
 const breadcrumb = computed<BreadcrumbItem[]>(() => [
@@ -1276,7 +1276,7 @@ onMounted(async () => {
 }
 
 .repo-status-ready {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
@@ -1286,7 +1286,7 @@ onMounted(async () => {
 }
 
 .repo-status-syncing {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 
@@ -1335,12 +1335,12 @@ onMounted(async () => {
 }
 
 .lifecycle-active {
-  color: var(--color-success);
+  color: var(--ok-fg);
   background: var(--color-success-bg);
 }
 
 .lifecycle-archived {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   background: var(--color-warning-bg);
 }
 

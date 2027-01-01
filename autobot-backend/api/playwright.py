@@ -121,14 +121,9 @@ async def probe_playwright(
     error_code_prefix="PLAYWRIGHT",
 )
 async def web_search(request: PlaywrightSearchRequest):
-    """
-    Perform web search using embedded Playwright
-
-    This endpoint provides the same functionality as direct container access
-    but integrated into the main API
-    """
+    """Perform web search using embedded Playwright; a refused query answers 400."""
     try:
-        logger.info(f"Web search request: '{request.query}' via {request.search_engine}")
+        logger.info("Web search request: %d characters via %s", len(request.query), request.search_engine)
 
         result = await search_web_embedded(
             query=request.query,
@@ -140,12 +135,13 @@ async def web_search(request: PlaywrightSearchRequest):
             return result
         else:
             logger.warning("Web search failed: %s", result.get("error", "Unknown error"))
-            raise HTTPException(status_code=500, detail=result.get("error", "Web search failed"))
+            status = 400 if result.get("reason") == "query_blocked" else 500
+            raise HTTPException(status_code=status, detail=result.get("error", "Web search failed"))
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Web search error: %s", e)
+        logger.error("Web search error: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail="Web search failed")
 
 

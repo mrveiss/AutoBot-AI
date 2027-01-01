@@ -46,7 +46,7 @@ from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
-from knowledge.organization_write import organization_checked_writes, require_writable_organization
+from knowledge.organization_write import organization_checked_writes, require_writable_ownership
 
 # Import Pydantic models from dedicated module
 from knowledge.schemas import (
@@ -1298,7 +1298,7 @@ async def import_knowledge(
     Returns:
     - success: Boolean status
     - total_facts, imported, skipped, overwritten: Numbers of facts
-    - errors: Any import errors; a fact that names an organization the caller may not write for is one (#24050)
+    - errors: Any import errors; a fact naming an organization or new team the caller may not name is one (#24137)
     - validation_errors: Any validation errors
     """
     kb = await get_or_create_knowledge_base(req.app, force_refresh=False)
@@ -1416,7 +1416,7 @@ async def update_fact(
     - fact_id: UUID of the fact to update
     - content (optional): New text content
     - category (optional): New category
-    - metadata (optional): Metadata updates (title, source), merged into the stored metadata: a key left out stays
+    - metadata (optional): merged into the stored metadata, a key left out stays; every team named is checked
 
     Returns:
     - status and message: success or error
@@ -1430,8 +1430,8 @@ async def update_fact(
     content_status = "provided" if request.content else "unchanged"
     metadata = _metadata_update(request)
     metadata_status = "provided" if metadata else "unchanged"
-    if organization_id := (metadata or {}).get("organization_id"):  # #24050
-        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
+    if (metadata or {}).keys() & {"organization_id", "group_ids"}:  # #24050, #24137
+        await require_writable_ownership(get_auth_middleware().get_user_from_request(req), metadata)
     logger.info(f"Updating fact {fact_id}: content={content_status}, metadata={metadata_status}")
 
     result = await kb.update_fact(fact_id=fact_id, content=request.content, metadata=metadata)

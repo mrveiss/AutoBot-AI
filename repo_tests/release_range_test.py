@@ -18,6 +18,7 @@ never happened looked like one that did.
 
 import subprocess
 
+import pytest
 import yaml
 from repo_tests._paths import repo_root
 
@@ -169,3 +170,39 @@ def test_the_extracted_logic_matches_the_workflow():
 
     for line in ("git describe --tags --abbrev=0", "rev-list --count", 'RANGE="${CURRENT_TAG}..HEAD"'):
         assert line in body, f"the workflow no longer contains: {line}"
+
+
+# -------------------------------- the notes are cut for the release being made (#24340)
+
+
+def test_the_notes_step_is_given_the_range_and_the_new_version():
+    """The tag does not exist yet, so ``--latest`` would print the previous release's commits."""
+    args = _step("cliff_notes")["with"]["args"]
+
+    assert args == "${{ steps.check.outputs.notes_range }} --tag ${{ steps.check.outputs.version }} --strip header"
+    assert "--latest" not in args
+
+
+@pytest.mark.parametrize(
+    ("tags", "current", "expected"),
+    [
+        (["v0.11.0"], "v0.11.0", "v0.11.0..HEAD"),
+        (["v0.11.0", "v0.13.0"], "v0.11.0", "v0.13.0..HEAD"),  # the monotonic guard fires (#11861)
+        ([], "", ""),
+    ],
+)
+def test_the_version_check_states_the_notes_range(tmp_path, tags, current, expected):
+    """Runs the workflow's own check step."""
+    make_repo(tmp_path)
+    (tmp_path / "f.txt").write_text("1\n", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "feat: one")
+    for tag in tags:
+        _git(tmp_path, "tag", tag)
+    out = tmp_path / "out.txt"
+    env = isolated_git_env()
+    env.update(GITHUB_OUTPUT=str(out), CLIFF_CONTENT="v0.12.0", CURRENT_TAG=current, COMMIT_COUNT="1")
+
+    subprocess.run(["bash", "-c", _step("check")["run"]], cwd=str(tmp_path), check=True, env=env)
+
+    assert f"notes_range={expected}" in out.read_text(encoding="utf-8").splitlines()

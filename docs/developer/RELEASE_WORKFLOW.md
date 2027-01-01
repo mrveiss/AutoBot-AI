@@ -22,16 +22,17 @@ How AutoBot versions, tags, and changelogs are produced. Issue refs: #1296 (desi
 | Full history index | `CHANGELOG.md` (repo root) | Auto-generated wholesale by git-cliff — **never hand-edit entries** |
 | Human-written fragments | `changelog/unreleased/*.md` | One file per notable PR (copy `TEMPLATE.md`, name `{issue}-{slug}.md`) |
 | Fragment compiler | `scripts/compile_changelog.py` | Merges fragments + git-cliff notes into `changelog/{version}.md` at release time |
-| Per-version notes | `changelog/{version}.md` + `changelog/_index.md` | Release-notes body for the GitHub Release |
+| Per-version notes | `changelog/{version}.md` + `changelog/_index.md` | Full release notes, attached to the GitHub Release (its page text is a bounded summary of them) |
 
 ## What happens on a push to `release`
 
 1. **Determine next version** — `orhun/git-cliff-action` runs `git-cliff --bumped-version`: scans conventional commits since the last `v*` tag (`feat` → minor, `fix` → patch, breaking → major).
 2. **Check if release needed** — reads the bumped version from the action's `content` output, validates `^v[0-9]+\.[0-9]+\.[0-9]+$`, and skips if that tag already exists (no bump → git-cliff echoes the *current* version).
-3. **Generate release notes** — `git-cliff --latest --strip header` → `RELEASE_NOTES.md`.
-4. **Compile fragments** — `compile_changelog.py` writes `changelog/{version}.md` (fragments first, git-cliff commit log after) and archives fragments to `changelog/{version}/fragments/`. A fragment without frontmatter or with an unknown `type:` stops the run by name; the pre-commit gate runs the same check (`--check`) on every pull request (#23992). `pr:` may stay `0000`: the compiler links the pull request whose merge brought the fragment to `main`, and links none when that merge bundled several or cannot be found (#16588).
+3. **Generate release notes** — `git-cliff <previous tag>..HEAD --tag <version> --strip header` → `RELEASE_NOTES.md`. Never `--latest`: the new tag does not exist yet, so it means the previous release (#24340).
+4. **Compile fragments** — `compile_changelog.py` writes `changelog/{version}.md` (fragments first, git-cliff commit log after) and archives fragments to `changelog/{version}/fragments/`. A fragment without frontmatter or with an unknown `type:` stops the run by name; the pre-commit gate runs the same check (`--check`) on every pull request (#23992). `pr:` may stay `0000`: the compiler links the pull request whose merge brought the fragment to `main`, and links none when that merge bundled several or cannot be found (#16588). With `--release-body` it also writes the release page text: GitHub cuts a long one, so breaking changes (`breaking: true` in a fragment, or a `!` / `BREAKING CHANGE` commit) and Security come first, it ends at a whole entry, and it links to the full file (#18538).
 5. **Regenerate `CHANGELOG.md`** — git-cliff (`--tag`) rewrites the full history index from scratch, cutting a `## [X.Y.Z]` section; `scripts/finalize_changelog.py` then dates every released section from its `changelog/v<X>.md` and dedupes entries in every section (#22752, #23035).
-6. **Commit + tag + release** — bot commits the changelog files, tags `vX.Y.Z`, pushes, and creates a GitHub Release with the compiled notes as body.
+6. **Commit + tag + release** — bot commits the changelog files, tags `vX.Y.Z`, pushes, and creates a GitHub Release with that bounded text as body and the full notes attached as `CHANGELOG-vX.Y.Z.md` (the tag is made on the commit before the changelog, so no file at the tag has them).
+7. **Changelog pull request** — the bot pushes `changelog-vX.Y.Z` and opens a pull request against `main`, not `release`. Land it with a merge commit, never a squash; the next promotion carries it to `release` (#22757).
 
 `release` only receives pushes via `main` promotions (Dependabot security merges now land on `main` directly, like everything else, since `main` is the default branch), so releases are cut at promotion time.
 
@@ -92,7 +93,7 @@ read needs `administration: read`, which the workflow now declares.
 The shared shape with #9870 is worth naming: in both cases the release kept
 succeeding visibly while the changelog silently did not arrive, because the failing
 work happened after the parts anyone watches. A release that reports success is not
-evidence that the changelog landed — check `release` for the version's entry.
+evidence that the changelog landed — check `main` for the version's entry.
 
 ## Rules of thumb
 

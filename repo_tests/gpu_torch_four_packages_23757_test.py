@@ -23,6 +23,21 @@ def _lines(relative: str) -> list[str]:
     return [line for line in found if line]
 
 
+def _unnamed(lines: list[str]) -> set[str]:
+    return set(_PACKAGES) - set(lines)
+
+
+def _pin_counts(lines: list[str]) -> list[int]:
+    pinned = [line.split("==")[0] for line in lines if "==" in line]
+    return [pinned.count(name) for name in _PACKAGES]
+
+
+def _cuda_comes_last(names: list[str]) -> bool:
+    """Whether the CUDA install runs after the step that can take torch from the default index."""
+    media = next(i for i, name in enumerate(names) if name.startswith("Backend | Install media libraries"))
+    return media < next(i for i, name in enumerate(names) if name.startswith("Backend | Install CUDA torch req"))
+
+
 def _tasks(tasks: list[dict]):
     for task in tasks:
         yield task
@@ -35,24 +50,30 @@ def _role_tasks(path: str = _TASKS) -> list[dict]:
 
 
 def test_the_gpu_file_names_all_four() -> None:
-    assert set(_PACKAGES) <= set(_lines("requirements-gpu-torch.txt"))
+    assert _unnamed(_lines("requirements-gpu-torch.txt")) == set()
 
 
 def test_all_four_are_pinned_once_in_the_shared_constraints() -> None:
-    pinned = [line.split("==")[0] for line in _lines("constraints/shared.txt") if "==" in line]
+    assert _pin_counts(_lines("constraints/shared.txt")) == [1, 1, 1, 1]
 
-    assert [pinned.count(name) for name in _PACKAGES] == [1, 1, 1, 1]
+
+def test_the_checks_tell_a_wrong_file_from_a_right_one() -> None:
+    pins = [f"{name}==1.0" for name in _PACKAGES]
+    steps = ["Backend | Install media libraries (x)", "Backend | Install CUDA torch requirements (y)"]
+
+    assert _unnamed([*_PACKAGES, "numpy"]) == set() and _unnamed(list(_PACKAGES[:3])) == {"torchcodec"}
+    assert _pin_counts([*pins, "torchmetrics>=1"]) == [1, 1, 1, 1] and _pin_counts([*pins, pins[0]]) == [2, 1, 1, 1]
+    assert _cuda_comes_last(steps) and not _cuda_comes_last(steps[::-1])
 
 
 def test_the_cuda_install_after_the_media_step_replaces_all_four_on_a_gpu_host() -> None:
     """So whatever the media step took from the default index on this run is replaced."""
     tasks = provision_tasks()
     names = [str(task.get("name", "")) for task in tasks]
-    media = next(i for i, name in enumerate(names) if name.startswith("Backend | Install media libraries"))
     cuda = next(i for i, name in enumerate(names) if name.startswith("Backend | Install CUDA torch requirements"))
     argv = tasks[cuda]["ansible.builtin.command"]["argv"]
 
-    assert media < cuda
+    assert _cuda_comes_last(names)
     # The file holding it is reached only through the block that runs on a GPU host that needs it.
     gated = [
         t

@@ -1074,6 +1074,34 @@
       when: "'backend' in group_names"
       tags: [always]
 
+    # The copy is the venv as it was, which may have been broken: that can be what the interrupted install repaired.
+    # The GPU torch step asks again after it, but not under `--tags restart` or `--skip-tags deps`.
+    - name: "[PLAY 2] Backend | See that the venv put back imports torch (#23757)"
+      ansible.builtin.command:
+        argv:
+          - "{{ autobot.base_dir }}/autobot-backend/venv/bin/python"
+          - -c
+          - "import importlib.util as u, torch; [__import__(n) for n in ('torchvision', 'torchaudio') if u.find_spec(n)]"
+      register: _backend_venv_after_put_back
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      become: true
+      become_user: autobot
+      when: "'backend' in group_names and backend_venv_put_back | bool"
+      tags: [always]
+
+    - name: "[PLAY 2] Backend | Keep a backend from restarting on a venv that does not import (#23757)"
+      ansible.builtin.set_fact:
+        backend_venv_imports: false
+        gpu_torch_report: >-
+          {{ inventory_hostname }}: the venv put back after an interrupted install does not import torch; until it
+          does, the backend is not restarted and its database not migrated
+      when:
+        - "'backend' in group_names and backend_venv_put_back | bool"
+        - _backend_venv_after_put_back.rc | default(1) != 0
+      tags: [always]
+
     - name: "[PLAY 2] Backend | Deploy autobot-backend"
       unarchive:
         src: "{{ deploy_tmp }}/backend.tar.gz"
@@ -1175,6 +1203,18 @@
         shared_link_component: autobot-backend
       when: "'backend' in group_names"
       tags: [backend, shared, symlink]
+
+    # #23815: after the autobot_shared link, so the script and the backend see the same package.
+    - name: "[PLAY 2] Backend | Move config.yaml values to the config home (#23815)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: config_adopt
+        apply:
+          tags: [backend]
+      vars:
+        backend_code_dir: "{{ autobot.base_dir }}/autobot-backend"
+      when: "'backend' in group_names"
+      tags: [backend]
 
     - name: "[PLAY 2] Backend | Remove legacy backend symlink"
       file:
@@ -2909,6 +2949,7 @@
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
+          - "  config.yaml move: {{ groups['backend'] | default([]) | map('extract', hostvars, 'backend_config_move_report') | select('defined') | join(' | ') or 'nothing to move' }}"
           - "  Certificates: {{ node_cert_lines | default([]) | join(' | ') or 'none looked at' }}"
           - "  Fleet CA: {{ node_ca_lines | default([]) | join(' | ') or 'not looked at' }}"
           - "  SLM signing key: {{ slm_service_key_lines | default([]) | join(' | ') or 'not looked at' }}"

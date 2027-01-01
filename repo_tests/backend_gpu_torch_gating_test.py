@@ -30,9 +30,10 @@ from typing import Any
 
 import pytest
 from repo_tests._paths import repo_root
-from repo_tests.backend_role_tasks import provision_tasks
 
 yaml = pytest.importorskip("yaml")
+
+from repo_tests.backend_role_tasks import provision_tasks  # noqa: E402  # it imports yaml itself
 
 REPO_ROOT = repo_root()
 ANSIBLE_TASKS = REPO_ROOT / "autobot-slm-backend" / "ansible" / "roles" / "backend" / "tasks" / "main.yml"

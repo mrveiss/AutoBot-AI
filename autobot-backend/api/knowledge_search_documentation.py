@@ -27,6 +27,7 @@ from autobot_shared.embedding_model import SearchFailedError
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_across
 
 logger = get_logger(__name__)
 
@@ -55,14 +56,13 @@ def get_documentation_searcher():
         try:
             from services.chat_knowledge_service import DocumentationSearcher
 
-            _documentation_searcher = DocumentationSearcher()
-            if _documentation_searcher.initialize():
-                logger.info("Documentation searcher initialized for multi-source API")
-                return _documentation_searcher
-            else:
+            searcher = DocumentationSearcher()
+            if not searcher.initialize():
                 logger.warning("Documentation searcher failed to initialize")
-                _documentation_searcher = None
                 return None
+            _documentation_searcher = searcher  # published only when ready: the check above takes no lock
+            logger.info("Documentation searcher initialized for multi-source API")
+            return searcher
         except Exception as e:
             logger.warning("Could not initialize documentation searcher: %s", e)
             return None
@@ -99,18 +99,25 @@ def process_documentation_context(
     context_parts: List[str],
     citations: List[Dict],
     total_length: int,
+    shown: List[Dict] | None = None,
 ) -> int:
-    """Process documentation search into context. (Issue #315 - extracted)"""
+    """Documentation search into context (#315), without a text the *shown* facts already hold (#24060)."""
     doc_searcher = get_documentation_searcher()
     if not doc_searcher or not doc_searcher.is_documentation_query(query):
         return total_length
 
-    doc_results = doc_searcher.search(query=query, n_results=2, score_threshold=RAG_SCORE_THRESHOLD)
+    n = 2 * VISIBILITY_OVERFETCH
+    found = doc_searcher.search(query=query, n_results=n, score_threshold=RAG_SCORE_THRESHOLD)
+    parts, limits = {"facts": shown or [], "documentation": found or []}, {
+        "facts": len(shown or []),
+        "documentation": 2,
+    }
+    doc_results = one_place_across(parts, limits)["documentation"]
     if not doc_results:
         return total_length
 
     context_parts.append("## AutoBot Documentation\n")
-    for doc in doc_results[:2]:
+    for doc in doc_results:
         total_length = _process_single_doc_result(doc, total_length, max_length, context_parts, citations)
     return total_length
 

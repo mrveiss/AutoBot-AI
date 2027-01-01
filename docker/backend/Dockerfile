@@ -168,6 +168,9 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 RUN mkdir -p /app/data /app/logs /app/huggingface /app/config "${AUTOBOT_MEDIA_WORK_DIR}" /app/autobot-backend/data /opt/autobot/data \
     # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
     && mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}" \
+    # #23815: the saved worker list lives in the /app/config volume; one from the build context is the entrypoint's seed
+    && if [ -f /app/autobot-backend/config/npu_workers.yaml ]; then mv /app/autobot-backend/config/npu_workers.yaml /app/npu_workers.seed.yaml; fi \
+    && ln -s /app/config/npu_workers.yaml /app/autobot-backend/config/npu_workers.yaml \
     && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}" "${AUTOBOT_MEDIA_WORK_DIR}"
 
 # Symlink for legacy import compatibility (database only)

@@ -1462,7 +1462,7 @@ class MonitoringStatus(BaseModel):
     active: bool
     uptime_seconds: float
     collection_interval: float
-    hardware_acceleration: Dict[str, bool]
+    hardware_acceleration: Dict[str, bool]  # a kind whose detection failed is left out (#22160)
     metrics_collected: int
     alerts_count: int
 
@@ -1511,7 +1511,7 @@ class VncMCPTool(BaseModel):
 
 
 class VNCStatusRequest(BaseModel):
-    vnc_type: str = Field("browser", description="VNC type: 'desktop' or 'browser'")
+    vnc_type: str = Field("browser", pattern="^(browser|desktop)$", description="VNC type: 'desktop' or 'browser'")
 
 
 class VNCObservationRequest(BaseModel):

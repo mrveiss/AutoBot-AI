@@ -20,7 +20,7 @@ import { onUnmounted, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useEventBus } from '@/composables/useEventBus'
 import { useNotificationBus } from '@/composables/useNotificationBus'
-import { getEnvPositiveInt } from '@autobot/ui'
+import { getEnvPositiveInt, ownValue } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import type { LiveEvent } from '@/services/LiveEventService'
 
@@ -102,7 +102,7 @@ export function resolveNotice(ev: Pick<LiveEvent, 'event_type' | 'payload'>): No
   if (type === 'heartbeat_missed' && noticeFields(ev).reason === 'recovery_unfiled') {
     return { key: 'llc.notices.heartbeatRecoveryUnfiled', level: 'warning' }
   }
-  const exact = EXACT_NOTICES[type]
+  const exact = ownValue(EXACT_NOTICES, type, null)
   if (exact) return exact
   const prefixed = PREFIX_NOTICES.find(([prefix]) => type.startsWith(prefix))
   return prefixed ? prefixed[1] : GENERIC_NOTICE

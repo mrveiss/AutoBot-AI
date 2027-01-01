@@ -248,12 +248,13 @@ async def test_web_research(request: Request, query: str = "test query", _: bool
     """Test web research functionality"""
     integration = _require_web_researcher(request)
     try:
-        logger.info("Testing web research with query: %s", query)
+        logger.info("Testing web research with a query of %d characters", len(query))
 
         # Conduct test research
         result = await integration.conduct_research(
             query=query,
             max_results=3,
+            connection_test=True,  # saves nothing and takes nothing off the daily limit
             # Remove timeout - let research complete naturally
         )
 
@@ -358,7 +359,7 @@ async def get_usage_stats(request: Request):
             "rate_limiter": cache_stats["rate_limiter"],
             "circuit_breakers": circuit_status,
             "enabled": integration.enabled,
-            "preferred_method": "advanced",
+            "preferred_method": _saved_method(),
         }
 
         return JSONResponse(

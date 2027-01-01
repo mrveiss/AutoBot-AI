@@ -23,7 +23,7 @@ Ansible role for deploying Loki + Promtail centralized logging infrastructure ac
 ### Loki Server Settings
 
 ```yaml
-loki_version: "2.9.3"
+# loki_version: read from roles/_shared/files/tool-images.yml
 loki_http_port: 3100
 loki_grpc_port: 9095
 loki_data_dir: "/var/lib/loki"
@@ -34,7 +34,7 @@ loki_log_level: "info"
 ### Promtail Settings
 
 ```yaml
-promtail_version: "2.9.3"
+# promtail_version: read from roles/_shared/files/tool-images.yml
 promtail_http_port: 9080
 promtail_positions_file: "/var/lib/promtail/positions.yaml"
 ```

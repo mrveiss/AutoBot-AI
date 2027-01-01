@@ -1,0 +1,67 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# #23815: the installed config.yaml has one home, {{ backend_config_home }}. Earlier installs
+# also had one in the code folder; an operator's values there are moved once. A task file of
+# its own so that update-all-nodes.yml can apply it with `tasks_from`.
+---
+- name: "Backend | Stat the config.yaml in the code folder (#23815)"
+  ansible.builtin.stat:
+    path: "{{ backend_code_dir }}/config/config.yaml"
+  register: _backend_old_config
+  become: true
+
+- name: "Backend | Ensure the config home exists (#23815)"
+  ansible.builtin.file:
+    path: "{{ backend_config_home }}"
+    state: directory
+    mode: "0755"
+    owner: "{{ backend_user }}"
+    group: "{{ backend_group }}"
+  become: true
+
+- name: "Backend | Check which worker units are installed (#23815)"
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ item.unit }}.service"
+  loop:
+    - {unit: autobot-celery, handler: restart celery}
+    - {unit: autobot-celery-beat, handler: restart celery beat}
+  register: _backend_worker_units
+  become: true
+
+# Every save of the backend and its workers reads the file and merges into it under the lock the
+# script takes, so one made before the restart keeps the moved values. The restart makes them live.
+- name: "Backend | Move an operator's values to the config home (#23815)"
+  ansible.builtin.script:
+    cmd: >-
+      ../files/adopt_config_yaml.py
+      "{{ backend_code_dir }}/config/config.yaml" "{{ backend_config_home }}/config.yaml"
+    executable: "{{ backend_code_dir }}/venv/bin/python"
+  environment:
+    PYTHONPATH: "{{ backend_install_dir | dirname }}"
+    # Empty when the code source has no copy (an install from an archive): the script then moves nothing.
+    SHIPPED_CONFIG_YAML: >-
+      {{ lookup('file', code_source_dir ~ '/autobot-backend/config/config.yaml', errors='ignore') | default('', true) }}
+  register: _backend_config_adopted
+  changed_when: "_backend_config_adopted.stdout is match('moved: (?!none;)')"
+  notify: >-
+    {{ ['restart backend']
+       + (_backend_worker_units.results | selectattr('stat.exists') | map(attribute='item.handler') | list) }}
+  become: true
+  become_user: "{{ backend_user }}"
+  when: _backend_old_config.stat.exists
+
+# The update's final summary prints this (key names only, never values).
+- name: "Backend | Report what was moved (#23815)"
+  ansible.builtin.set_fact:
+    backend_config_move_report: "{{ inventory_hostname }}: {{ _backend_config_adopted.stdout | trim }}"
+  when:
+    - _backend_config_adopted.stdout is defined  # not set when the script was skipped
+    - _backend_config_adopted.stdout | trim != 'nothing to move'
+
+- name: "Backend | Show what was moved (#23815)"
+  ansible.builtin.debug:
+    msg: "{{ 'WARNING: ' if _backend_config_adopted.stdout is match('NOT moved') else '' }}{{ backend_config_move_report }}"
+  when: backend_config_move_report is defined

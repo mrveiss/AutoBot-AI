@@ -306,7 +306,7 @@ onMounted(loadConfig)
   font-weight: 500;
 }
 
-.status-row--ok { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--color-success); }
+.status-row--ok { background: color-mix(in srgb, var(--color-success) 15%, transparent); color: var(--ok-fg); }
 .status-row--off { background: var(--bg-tertiary); color: var(--text-tertiary); }
 
 .info-box {

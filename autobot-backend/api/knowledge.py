@@ -88,7 +88,7 @@ from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
-from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_organization
+from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_ownership
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -642,8 +642,8 @@ async def add_text_to_knowledge(
         board_id,
     ) = _extract_add_text_fields(request)
 
-    if organization_id:  # GH#8598, #24050
-        await require_writable_organization(get_auth_middleware().get_user_from_request(req), organization_id)
+    user = get_auth_middleware().get_user_from_request(req) if organization_id or group_ids else None
+    await require_writable_ownership(user, {"organization_id": organization_id, "group_ids": group_ids})  # #24137
 
     metadata = _build_ownership_metadata(
         title,
@@ -921,12 +921,7 @@ async def add_facts_to_knowledge(
 
 
 async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, str]":
-    """Fetch HTML from a URL and return (content, title). Ref: #2735, #6533.
-
-    Uses fetch_safe_url which enforces: scheme validation, DNS resolution to
-    public IPs only, pinned resolver (defeats DNS-rebind), allow_redirects=False.
-    Raises HTTPException on SSRF rejection, HTTP error, or connection failure.
-    """
+    """Return (content, title) of a page as it may be stored; public hosts only, no redirects (#6533, #23753)."""
     import aiohttp
 
     from autobot_shared.security.ssrf_guard import SSRFError, fetch_safe_url
@@ -935,6 +930,7 @@ async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, s
     # WatchFolderConfig), so a module-level import would be silently shadowed there. Kept outside the try so an
     # ImportError surfaces as itself instead of as a fetch failure.
     from autobot_shared.ssot_config import config
+    from web_fetch.ingest import storable_page_text
 
     try:
         status, body_bytes, _ = await fetch_safe_url(url, timeout=config.timeout.default_request)
@@ -947,10 +943,11 @@ async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, s
         raise HTTPException(status_code=400, detail=f"HTTP {status}")
 
     html_content = body_bytes.decode("utf-8", errors="replace")
-    # Use safe HTML parser instead of regex (Issue #549 Code Review)
-    content, extracted_title = _sanitize_html_content(html_content)
-    title = fallback_title or extracted_title or url
-    return content, title
+    content, extracted_title = _sanitize_html_content(html_content)  # safe HTML parser, not regex (#549)
+    content = await storable_page_text(content, url, fallback_title or extracted_title)
+    if content is None:
+        raise HTTPException(status_code=400, detail="Not stored: the page has no text or failed the content check")
+    return content, fallback_title or extracted_title or url
 
 
 @router.post("/url", response_model=AddUrlResponse)

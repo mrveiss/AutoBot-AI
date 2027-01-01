@@ -317,7 +317,7 @@ def test_an_unauthenticated_request_is_refused_without_the_admin_override(monkey
     anonymous = AsyncMock(return_value=None)
     monkeypatch.setattr(real, "admit_opted_in_service", anonymous)
     monkeypatch.setattr(real, "resolve_human_user", anonymous)
-    monkeypatch.setattr(real, "warn_if_key_without_session", lambda _request: None)
+    monkeypatch.setattr("services.mcp_admin_access.warn_if_key_without_session", lambda _request: None)
     app = FastAPI()
     app.include_router(route.router, prefix="/code-intelligence")
     assert TestClient(app).get("/code-intelligence/history").status_code in (401, 403)

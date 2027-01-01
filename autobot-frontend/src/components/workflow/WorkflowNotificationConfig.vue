@@ -458,7 +458,7 @@ watch(saveSuccess, (val) => {
 
 .save-success {
   font-size: 0.8125rem;
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-weight: 500;
 }
 

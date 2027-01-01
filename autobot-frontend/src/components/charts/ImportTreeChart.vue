@@ -1143,12 +1143,12 @@ onUnmounted(() => {
 }
 
 .detail-value.node-type-hub {
-  color: var(--color-warning);
+  color: var(--warn-fg);
   font-weight: var(--font-semibold);
 }
 
 .detail-value.node-type-importer {
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-weight: var(--font-semibold);
 }
 
@@ -1229,7 +1229,7 @@ onUnmounted(() => {
 }
 
 .imports-out {
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-weight: var(--font-medium);
 }
 

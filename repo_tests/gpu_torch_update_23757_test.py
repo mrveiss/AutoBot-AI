@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
@@ -196,7 +197,32 @@ def test_one_unforced_command_names_all_four_and_only_the_step_before_it_forces(
     assert not {"--force-reinstall", "--no-deps"} & set(pips[1])
     assert [word.partition("==")[0] for word in pips[1] if "==" in word] == list(_PINS)
     assert _install_step("_gpu_torch_install")["when"] == "_gpu_torch_forced is not failed"
-    assert [w[-1] for w in words if "-c" in w] == ["import torch, torchvision, torchaudio", "import torchcodec"]
+    asked = [w[w.index("-c") + 1] for w in words if "-c" in w]
+    assert asked[:2] == ["import torch, torchvision, torchaudio", "import torchcodec"]
+    assert len(asked) == 3 and "check_gpu_torch_build.py" in asked[2]
+    # A later run waits for a pip that outlived this one before it puts the venv back.
+    assert all(argv[:5] == ["flock", "-w", "60", "{{ backend_code_dir }}", "timeout"] for argv in pips)
+
+
+@_needs_ansible
+@pytest.mark.parametrize(("line", "refused"), [("fits: torch 1", False), ("differs: torch 1", True), ("", True)])
+def test_builds_that_do_not_fit_are_refused_while_the_venv_can_be_put_back(
+    tmp_path: Path, line: str, refused: bool
+) -> None:
+    facts = {"_gpu_torch_fit": {"stdout": line}}
+
+    assert _holds(tmp_path, _install_step("_gpu_torch_fit")["failed_when"], facts) is refused
+
+
+@_needs_ansible
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [("Import torch from it", True), ("See that the new builds fit together: x", True), ("Name the failed", False)],
+)
+def test_only_a_refused_build_is_remembered(tmp_path: Path, error: str, kept: bool) -> None:
+    step = next(t for t in provision_tasks("gpu_torch.yml") if "Remember a build" in str(t.get("name")))
+
+    assert _holds(tmp_path, step["when"], {"venv_install_error": f"Backend | {error}"}) is kept
 
 
 @_needs_ansible
@@ -263,27 +289,57 @@ def test_a_failed_step_asks_the_venv_before_it_counts_as_importing(tmp_path: Pat
 
 @_needs_ansible
 @pytest.mark.parametrize(
-    ("before", "counted"),
+    ("earlier", "before", "imports"),
     [
-        ("differs: torch 2.14.1+cu130; torch does not import (OSError: x)", True),
-        ("differs: torch 2.14.1+cu130; torchvision does not import (OSError: x); vllm installed", True),
-        ("differs: torch not installed, torchvision not installed", True),
-        ("fits: torch 2.14.1+cu132; torchcodec does not import (OSError: x)", False),
-        ("differs: torch 2.14.1+cu130; vllm installed", False),
+        (True, "differs: torch 2.14.1+cu130; torch does not import (OSError: x)", False),
+        (True, "differs: torch 2.14.1+cu130; torchvision does not import (OSError: x); vllm installed", False),
+        (True, "differs: torch not installed, torchvision not installed", False),
+        (True, "fits: torch 2.14.1+cu132; torchcodec does not import (OSError: x)", True),
+        (True, "differs: torch 2.14.1+cu130; vllm installed", True),
+        (None, None, True),
+        (False, None, False),
+        (False, "fits: torch 2.14.1+cu132", True),
     ],
-    ids=["torch", "vision", "no-torch", "codec-alone", "imports"],
+    ids=["torch", "vision", "no-torch", "codec-alone", "imports", "not-asked", "recovery-stays", "asked-again"],
 )
-def test_a_failed_import_the_check_found_counts_also_where_nothing_is_installed(
-    tmp_path: Path, before: str, counted: bool
+def test_the_venv_counts_as_importing_by_the_last_answer_there_is(
+    tmp_path: Path, earlier: bool | None, before: str | None, imports: bool
 ) -> None:
-    step = next(
-        t
-        for t in walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml"))
-        if t["name"].startswith("Backend | Count a build that")
-    )
+    """Also where nothing is installed; without a GPU answer, what the recovery found is the last one."""
+    steps = list(walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
+    count = next(t for t in steps if t["name"].startswith("Backend | Count a build that"))
+    value = steps[0]["ansible.builtin.set_fact"]["backend_venv_imports"]
+    tasks = [
+        *([] if earlier is None else [{"ansible.builtin.set_fact": {"backend_venv_imports": earlier}}]),
+        {"ansible.builtin.set_fact": {"backend_venv_imports": value}},
+        {"ansible.builtin.set_fact": count["ansible.builtin.set_fact"], "when": count["when"]},
+        {"ansible.builtin.debug": {"msg": "IMPORTS={{ backend_venv_imports | bool }}"}},
+    ]
+    facts = {"_gpu_torch_before": {"skipped": True} if before is None else {"stdout": before}}
 
-    assert step["ansible.builtin.set_fact"] == {"backend_venv_imports": False}
-    assert _holds(tmp_path, step["when"], {"_gpu_torch_before": {"stdout": before}}) is counted
+    assert f"IMPORTS={imports}" in _play(tmp_path, tasks, facts)
+
+
+@_needs_ansible
+@pytest.mark.parametrize(("body", "imports"), [("exit 0", True), ("exit 1", False)], ids=["repaired", "still-broken"])
+def test_a_repaired_venv_starts_the_backend_on_a_node_without_a_gpu(tmp_path: Path, body: str, imports: bool) -> None:
+    """The dependency steps after the recovery can install torch, and the GPU check asks nothing there."""
+    steps = list(walk(load_role_tasks(f"{ROLE}/tasks/gpu_torch.yml")))
+    again = next(i for i, task in enumerate(steps) if task.get("register") == "_gpu_torch_again")
+    python = tmp_path / "venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    python.chmod(0o755)
+    tasks = [
+        {"ansible.builtin.set_fact": {"backend_venv_imports": False}},
+        *steps[again : again + 2],
+        {"ansible.builtin.debug": {"msg": "IMPORTS={{ backend_venv_imports | bool }}"}},
+    ]
+    facts = {"backend_code_dir": str(tmp_path), "backend_user": "nobody", "ansible_become": False}
+    question = next(t for t in steps if t.get("register") == "_gpu_torch_still")["ansible.builtin.command"]
+
+    assert steps[again]["ansible.builtin.command"] == question
+    assert f"IMPORTS={imports}" in _play(tmp_path, tasks, facts | {"_gpu_torch_before": {"skipped": True}})
 
 
 def test_vllm_in_the_venv_is_said_so_that_an_update_leaves_torch(tmp_path: Path) -> None:
@@ -316,6 +372,13 @@ def test_the_update_runs_the_role_file_before_it_restarts_the_backend() -> None:
     assert step < restart
     recover = names.index("[PLAY 2] Backend | Put back a venv an interrupted install left (#23757)")
     assert recover < names.index("[PLAY 2] Backend | Clear venv husks before pip (#17339)")
+    # What was put back is asked at once, by the role's own question: a restart-only run asks nothing after it.
+    ask, keep = tasks[recover + 1 : recover + 3]
+    assert ask["tags"] == keep["tags"] == ["always"] and "backend_venv_put_back" in ask["when"]
+    assert keep["ansible.builtin.set_fact"]["backend_venv_imports"] is False
+    assert "_backend_venv_after_put_back.rc" in str(keep["when"])
+    question = next(t for t in provision_tasks("gpu_torch.yml") if t.get("register") == "_gpu_torch_still")
+    assert ask["ansible.builtin.command"]["argv"][1:] == question["ansible.builtin.command"]["argv"][1:]
     install = names.index("[PLAY 2] Backend | Install Python dependencies")
     assert recover < install < step
     # A venv put back lacks what was installed since its copy; a venv a failed put-back lost takes no pip step.
@@ -489,6 +552,26 @@ def test_every_interrupted_state_ends_with_the_venv_that_worked(tmp_path: Path, 
     assert f"SAID=[] BACK={int('venv.previous' in state)}" in done.stdout
     assert (tmp_path / "venv/package").read_text(encoding="utf-8") == "before"
     assert sorted(name for name in os.listdir(tmp_path) if name.startswith("venv")) == ["venv"]
+
+
+@_needs_ansible
+def test_nothing_is_put_back_while_an_earlier_install_still_runs(tmp_path: Path) -> None:
+    _venv_at(tmp_path / "venv", "half installed")
+    _venv_at(tmp_path / "venv.previous", "before")
+    shared = repo_root() / _ANSIBLE / "roles/_shared/tasks/venv_recover_interrupted.yml"
+    said = "BLOCKED={{ venv_unrecovered_paths | default([]) | length }}"
+    tasks = [{"ansible.builtin.include_tasks": str(shared)}, {"ansible.builtin.debug": {"msg": said}}]
+    facts = {"venv_path": str(tmp_path / "venv"), "ansible_become": False, "venv_lock_wait": 1}
+
+    folder = os.open(tmp_path, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        assert "BLOCKED=1" in _play(tmp_path, tasks, facts)
+        assert (tmp_path / "venv/package").read_text(encoding="utf-8") == "half installed"
+    finally:
+        os.close(folder)  # the install ends
+    assert "BLOCKED=0" in _play(tmp_path, tasks, facts)
+    assert (tmp_path / "venv/package").read_text(encoding="utf-8") == "before"
 
 
 def test_a_provision_clears_the_update_copies_only_once_the_venv_imports() -> None:

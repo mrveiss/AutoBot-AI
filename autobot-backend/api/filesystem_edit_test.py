@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 import api.filesystem_edit as fs_edit
 import api.filesystem_mcp as fs_mcp
+import api.filesystem_mcp_io as fs_io
 from api.filesystem_edit import detect_line_ending, find_closest_span
 
 #: Wall-clock bound for a capped miss on a large file, well above the search budget; uncapped it takes ~60 s.
@@ -37,6 +38,7 @@ def workspace(tmp_path, monkeypatch):
     target.write_text(_SOURCE, encoding="utf-8", newline="")
     monkeypatch.setattr(fs_mcp, "ALLOWED_DIRECTORIES", [f"{tmp_path}/"])
     monkeypatch.setattr(fs_mcp, "_EXCLUDED_ROOTS", [])
+    monkeypatch.setattr(fs_io, "TEMP_WRITE_DIR", str(tmp_path))  # writable for this test
     return tmp_path
 
 

@@ -121,6 +121,15 @@ async def test_probe_all_lists_live_backends():
     assert live == {"web_search": ["a"]}
 
 
+@pytest.mark.asyncio
+async def test_probe_all_leaves_out_a_backend_the_settings_skip():
+    """``fetch`` never asks such a backend, so a source with no other one is dead (#19225)."""
+    skipped = StubBackend("a")
+    skipped.skip_reason = lambda: "not used under the saved settings"
+    assert await _registry(skipped).probe_all() == {"web_search": []}
+    assert await _registry(skipped, StubBackend("b")).probe_all() == {"web_search": ["b"]}
+
+
 def test_list_sources():
     reg = _registry(StubBackend("a"), StubBackend("b"))
     assert reg.list_sources() == {"web_search": ["a", "b"]}
