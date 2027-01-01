@@ -94,20 +94,10 @@ class Chain:
     ended: ChainEnd
 
 
-async def require_holder_in_company(session: AsyncSession, company_id: uuid.UUID, holder: Holder, role: str) -> None:
-    """Reject a holder that does not belong to this company (IDOR, CWE-639).
+async def holder_in_company(session: AsyncSession, company_id: uuid.UUID, holder: Holder) -> bool:
+    """Whether the person or agent is in this company now.
 
-    ``_require_placeable`` checks only the discriminator and that an id is
-    present — both caller-supplied. Without this, an administrator of one
-    company could name a user or agent from another and the edge would be
-    stored under *their* company: the foreign holder would then appear in
-    reporting reads, and once the hierarchy grants authority (#15765) a
-    holder from outside the company could hold edit rights inside it.
-
-    Membership is the company's own record for a person, and
-    ``agent_org_nodes.company_id`` is it for an agent. Both are checked
-    against the **path** company rather than anything in the body, so the
-    caller cannot widen their own scope by naming a different one.
+    Membership is the company's own record for a person, and ``agent_org_nodes.company_id`` is it for an agent.
     """
     if holder.type == RoleHolderType.USER.value:
         found = await session.execute(
@@ -128,7 +118,23 @@ async def require_holder_in_company(session: AsyncSession, company_id: uuid.UUID
                 AgentOrgNode.company_id == company_id,
             )
         )
-    if found.scalar_one_or_none() is None:
+    return found.scalar_one_or_none() is not None
+
+
+async def require_holder_in_company(session: AsyncSession, company_id: uuid.UUID, holder: Holder, role: str) -> None:
+    """Reject a holder that does not belong to this company (IDOR, CWE-639).
+
+    ``_require_placeable`` checks only the discriminator and that an id is
+    present — both caller-supplied. Without this, an administrator of one
+    company could name a user or agent from another and the edge would be
+    stored under *their* company: the foreign holder would then appear in
+    reporting reads, and since the hierarchy grants authority (#15765) a
+    holder from outside the company could hold edit rights inside it.
+
+    The check is against the **path** company rather than anything in the body,
+    so the caller cannot widen their own scope by naming a different one.
+    """
+    if not await holder_in_company(session, company_id, holder):
         raise CompanyOsError(f"{role} {holder.type}:{holder.id} does not belong to this company")
 
 
@@ -181,6 +187,20 @@ class ReportingLineService(LLCServiceBase):
             if row.subject_id is not None:
                 reports.append(Holder(type=row.subject_type, id=row.subject_id))
         return reports
+
+    async def is_line_ancestor(
+        self, session: AsyncSession, company_id: uuid.UUID, ancestor: Holder, of: Holder
+    ) -> bool:
+        """Whether *ancestor* is above *of* in line management, at any height and by explicit or default lines."""
+        seen, pending = {of}, [of]
+        while pending:
+            for manager in (await self.chain_up(session, company_id, pending.pop(), max_depth=1)).managers:
+                if manager == ancestor:
+                    return True
+                if manager not in seen:
+                    seen.add(manager)
+                    pending.append(manager)
+        return False
 
     async def _owners(self, session: AsyncSession, company_id: uuid.UUID) -> List[Holder]:
         """Every owner of the company. Peers with identical standing (#15763)."""

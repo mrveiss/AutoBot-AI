@@ -4045,6 +4045,7 @@
       "inactive": "Neaktīvs",
       "inactiveHint": "Deaktivizēts vai noņemts — joprojām redzams, jo darba vienības un loma paliek, taču jaunu darbu piešķirt nevar.",
       "editAriaLabel": "Rediģēt {name}",
+      "editNotAllowed": "Jūs nevarat rediģēt šo kontaktpersonu. To var uzņēmuma īpašnieks vai administrators.",
       "fullNameLabel": "Pilns vārds",
       "roleTitleLabel": "Loma / amats",
       "emailLabel": "E-pasts",

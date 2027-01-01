@@ -25,7 +25,7 @@ from ..models.activity import ActorType
 from ..models.enums import ActivityEventType, ProjectWorkStatus, RoleHolderType
 from ..models.project_team import LLCProjectMember
 from ..models.sprint import LLCProject
-from .authz import require_company_admin
+from .authz import require_company_admin, require_company_admin_unless_platform
 from .base import LLCServiceBase
 from .company_os.errors import CompanyOsError, CompanyOsNotFound
 from .reporting_line import Holder, require_holder_in_company
@@ -99,6 +99,10 @@ class ProjectTeamService(LLCServiceBase):
             raise CompanyOsNotFound("Project not found")
         return project
 
+    async def locked_project(self, session: AsyncSession, company_id: uuid.UUID, project_id: uuid.UUID) -> LLCProject:
+        """The company's project, re-read and locked until the caller's transaction ends."""
+        return await self._project(session, company_id, project_id, lock=True)
+
     async def team(self, session: AsyncSession, company_id: uuid.UUID, project_id: uuid.UUID) -> ProjectTeam:
         project = await self._project(session, company_id, project_id)
         stmt = (
@@ -134,10 +138,13 @@ class ProjectTeamService(LLCServiceBase):
         holder: Optional[Holder],
         *,
         actor_user_id: uuid.UUID,
+        platform_admin: bool = False,
     ) -> None:
         """Name, replace or (None) clear the project lead. Their role in the company is not looked at."""
         event = ActivityEventType.PROJECT_LEAD_SET
-        await self._designate(session, company_id, project_id, "lead", holder, event, actor_user_id)
+        await self._designate(
+            session, company_id, project_id, "lead", holder, event, actor_user_id, platform_admin=platform_admin
+        )
 
     async def _designate(
         self,
@@ -148,9 +155,13 @@ class ProjectTeamService(LLCServiceBase):
         holder: Optional[Holder],
         event: ActivityEventType,
         actor_user_id: uuid.UUID,
+        *,
+        platform_admin: bool = False,
     ) -> None:
         # The actor's membership row is locked before the project row, so the role cannot be taken away mid-write.
-        await require_company_admin(session, company_id, actor_user_id, for_update=True)
+        await require_company_admin_unless_platform(
+            session, company_id, actor_user_id, platform_admin=platform_admin, for_update=True
+        )
         if holder is not None:
             _require_member_type(holder)
             await require_holder_in_company(session, company_id, holder, f"project {position}")
@@ -258,6 +269,19 @@ class ProjectTeamService(LLCServiceBase):
             for project in (await session.execute(stmt)).scalars().all()
             if self.is_live(project)
         ]
+
+    async def leads_over_manager(self, session: AsyncSession, company_id: uuid.UUID, holder: Holder) -> List[Holder]:
+        """The leads of the live projects *holder* is the manager of. Derived on every call."""
+        column = LLCProject.manager_user_id if holder.type == RoleHolderType.USER.value else LLCProject.manager_agent_id
+        stmt = (
+            select(LLCProject).where(LLCProject.company_id == company_id, column == holder.id).order_by(LLCProject.id)
+        )
+        leads = (
+            designated_holder(project.lead_user_id, project.lead_agent_id)
+            for project in (await session.execute(stmt)).scalars().all()
+            if self.is_live(project)
+        )
+        return [lead for lead in leads if lead is not None and lead != holder]
 
     async def _record(
         self,

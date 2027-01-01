@@ -35684,6 +35684,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llc/projects/{project_id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_project_grants_api_llc_projects__project_id__grants_get"];
+        put?: never;
+        post: operations["issue_project_grant_api_llc_projects__project_id__grants_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llc/projects/{project_id}/grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revoke_project_grant_api_llc_projects__project_id__grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llc/work-items/hierarchy-rules": {
         parameters: {
             query?: never;
@@ -48245,6 +48277,8 @@ export interface components {
             role_title?: string | null;
             /** Notes */
             notes?: string | null;
+            /** Project Id */
+            project_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -48294,6 +48328,13 @@ export interface components {
              * @default false
              */
             is_creator: boolean;
+            /** Project Id */
+            project_id?: string | null;
+            /**
+             * Can Edit
+             * @default false
+             */
+            can_edit: boolean;
             /**
              * Created At
              * Format: date-time
@@ -69261,6 +69302,34 @@ export interface components {
             } | null;
             /** Auto Rollover */
             auto_rollover?: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectGrantCreate */
+        ProjectGrantCreate: {
+            holder: components["schemas"]["ProjectHolder"];
+            /** Capability */
+            capability: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectGrantResponse */
+        ProjectGrantResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            holder: components["schemas"]["ProjectHolder"];
+            /** Capability */
+            capability: string;
+            /** Granted By User Id */
+            granted_by_user_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         } & {
             [key: string]: unknown;
         };
@@ -151826,6 +151895,96 @@ export interface operations {
             path: {
                 project_id: string;
                 member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_grants_api_llc_projects__project_id__grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectGrantResponse"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_project_grant_api_llc_projects__project_id__grants_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectGrantCreate"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectGrantResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_project_grant_api_llc_projects__project_id__grants__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                grant_id: string;
             };
             cookie?: never;
         };

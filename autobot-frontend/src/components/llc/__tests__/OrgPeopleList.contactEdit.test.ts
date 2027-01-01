@@ -248,3 +248,33 @@ describe('the edit affordance survives an RTL locale (#14603)', () => {
     expect(button.text()).not.toBe(en.common.edit)
   })
 })
+
+describe('a contact the server says is not editable (#15765)', () => {
+  const REFUSED = groupPeopleByTeam(
+    buildOrgPeople([], [{ id: CONTACT_ID, full_name: CONTACT_NAME, can_edit: false }]),
+    [],
+  )
+
+  function mountRefused() {
+    return mount(OrgPeopleList, {
+      props: { groups: REFUSED, counts: { agent: 0, user: 0, contact: 1 }, hasTeams: false },
+      global: { plugins: [makeI18n('en')] },
+    })
+  }
+
+  it('disables the edit control and says why', async () => {
+    const wrapper = mountRefused()
+    const edit = wrapper.get(`[data-testid="org-person-edit-${CONTACT_KEY}"]`)
+
+    expect(edit.attributes('disabled')).toBeDefined()
+    expect(row(wrapper, CONTACT_KEY).text()).toContain(en.llc.orgPeople.editNotAllowed)
+    await edit.trigger('click')
+    expect(wrapper.find(`[data-testid="org-person-edit-save-${CONTACT_KEY}"]`).exists()).toBe(false)
+  })
+
+  it('leaves the control of a contact without the flag enabled', () => {
+    const edit = mountList().get(`[data-testid="org-person-edit-${CONTACT_KEY}"]`)
+
+    expect(edit.attributes('disabled')).toBeUndefined()
+  })
+})

@@ -38,7 +38,7 @@ def test_a_near_miss_project_status_is_refused_with_the_allowed_values(wrong):
 
 @pytest.mark.parametrize("status", [s.value for s in ProjectWorkStatus])
 def test_every_project_status_is_accepted_and_stored_as_its_value(status):
-    resp = _patch("projects", {"status": status})
+    resp = _patch("projects", {"status": status}, platform_admin=True)  # a status change needs authority
     assert resp.status_code == 200
     assert resp.json()["status"] == status
 

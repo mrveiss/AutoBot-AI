@@ -55,7 +55,6 @@ from user_management.services import TenantContext
 from ..models.enums import (
     ApprovalType,
     PlanGroupStatus,
-    ProjectWorkStatus,
     SprintStatus,
     WorkItemRelationType,
     WorkItemStatus,
@@ -74,6 +73,14 @@ from ..services.work_item_references import require_company_goal
 from ._common import actor_id
 from ._named_agent import require_member_targets
 from ._patch_body import PatchBody
+from ._project_authority import (
+    apply_project_patch,
+    authorised_project,
+    name_project_lead,
+    requested_lead,
+    require_project_authority,
+)
+from .project_schemas import CodeSourceSummary, ProjectCreate, ProjectResponse, ProjectUpdate
 from .sprint_access import require_sprint_in_org
 
 logger = get_logger(__name__)
@@ -137,68 +144,6 @@ class ProgramResponse(BaseModel):
     updated_at: datetime
     # Card enrichment (#10232) — populated by list endpoints; 0 on detail reads.
     project_count: int = 0
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class CodeSourceSummary(BaseModel):
-    id: str
-    repo: Optional[str] = None
-    branch: Optional[str] = None
-    clone_path: Optional[str] = None
-    status: Optional[str] = None
-    error_message: Optional[str] = None
-
-
-class ProjectCreate(BaseModel):
-    # No company_id: the tenant comes from the route/parent (#18846).
-    program_id: Optional[uuid.UUID] = None
-    goal_id: Optional[uuid.UUID] = None
-    name: str
-    description: Optional[str] = None
-    lead_agent_id: Optional[uuid.UUID] = None
-    lead_user_id: Optional[uuid.UUID] = None
-    target_date: Optional[date] = None
-    env: Optional[dict] = None
-    auto_rollover: Optional[bool] = None
-
-
-class ProjectUpdate(PatchBody):
-    name: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[ProjectWorkStatus] = None
-    lead_agent_id: Optional[uuid.UUID] = None
-    lead_user_id: Optional[uuid.UUID] = None
-    target_date: Optional[date] = None
-    env: Optional[dict] = None
-    auto_rollover: Optional[bool] = None
-
-
-class ProjectResponse(BaseModel):
-    id: uuid.UUID
-    company_id: uuid.UUID
-    program_id: Optional[uuid.UUID]
-    goal_id: Optional[uuid.UUID]
-    name: str
-    description: Optional[str]
-    status: str
-    lead_agent_id: Optional[uuid.UUID]
-    lead_user_id: Optional[uuid.UUID]
-    target_date: Optional[date]
-    auto_rollover: Optional[bool]
-    created_at: datetime
-    updated_at: datetime
-    # Card enrichment (#10232) — populated by list endpoints; defaults on detail reads.
-    open_work_item_count: int = 0
-    active_sprint_name: Optional[str] = None
-    # Company OS ↔ codebase-analytics link (#11129).
-    code_source_id: Optional[str] = None
-    code_source: Optional[CodeSourceSummary] = None
-    # Archive→dispose lifecycle (#11129 P2).
-    lifecycle_state: str = "active"
-    archived_at: Optional[datetime] = None
-    disposal_scheduled_at: Optional[datetime] = None
-    disposal_approval_id: Optional[uuid.UUID] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -576,11 +521,15 @@ async def create_project(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProject:
+    """Open to members; naming a lead needs an owner or admin."""
+    lead = requested_lead(body.lead_user_id, body.lead_agent_id)
     # IDOR guard (#10148): verify the program belongs to the caller's org before creating.
     prog = await load_in_org(session, LLCProgram, program_id, ctx.org_id, "Program", lock="keep")
     await require_member_targets(session, prog.company_id, body.lead_user_id, body.lead_agent_id)
     if body.goal_id:
         await require_company_goal(session, prog.company_id, body.goal_id)
+    if lead is not None:
+        await require_project_authority(session, ctx, _current_user, prog.company_id)
     project = LLCProject(
         # #10261: tenant comes from the path or the validated parent row.
         company_id=prog.company_id,
@@ -588,13 +537,14 @@ async def create_project(
         goal_id=body.goal_id,
         name=body.name,
         description=body.description,
-        lead_agent_id=body.lead_agent_id,
-        lead_user_id=body.lead_user_id,
         target_date=body.target_date,
         env=body.env,
         auto_rollover=body.auto_rollover,
     )
     session.add(project)
+    if lead is not None:
+        await session.flush()
+        await name_project_lead(session, ctx, _current_user, project, lead)
     await session.commit()
     await session.refresh(project)
     return project
@@ -691,8 +641,9 @@ async def update_project(
     ctx: TenantContext = Depends(require_org_context),
 ) -> LLCProject:
     project = await _load_owned_project(project_id, session, ctx)
+    """Open to members, except a change of lead or status, which needs an owner or admin."""
     await require_member_targets(session, project.company_id, body.lead_user_id, body.lead_agent_id)
-    body.apply_to(project)
+    await apply_project_patch(session, ctx, _current_user, project, body)
     await session.commit()
     await session.refresh(project)
     return project
@@ -707,6 +658,7 @@ async def archive_project(
 ) -> ProjectResponse:
     """Move a project to the archived lifecycle state (#11129 P2)."""
     project = await _load_owned_project(project_id, session, ctx)
+    project = await authorised_project(session, ctx, _current_user, project)
     project.lifecycle_state = "archived"
     project.archived_at = datetime.now(timezone.utc)
     await session.commit()
@@ -723,6 +675,7 @@ async def restore_project(
 ) -> ProjectResponse:
     """Restore an archived / pending-disposal project to active (#11129 P2)."""
     project = await _load_owned_project(project_id, session, ctx)
+    project = await authorised_project(session, ctx, _current_user, project)
     if project.lifecycle_state not in ("archived", "pending_disposal"):
         raise HTTPException(status_code=409, detail="Project is not archived")
     project.lifecycle_state = "active"
@@ -743,6 +696,7 @@ async def dispose_project(
 ) -> dict:
     """Dispose an archived project (immediate / scheduled / approval-gated per SLM policy; #11129 P2)."""
     project = await _load_owned_project(project_id, session, ctx)
+    project = await authorised_project(session, ctx, current_user, project)
     if project.lifecycle_state != "archived":
         raise HTTPException(status_code=409, detail="Project must be archived before disposal")
     return await _apply_disposal(project, session, ctx, current_user)
@@ -786,6 +740,7 @@ async def delete_project(
 ) -> None:
     """Delete a project — must be archived first; routes through the disposal workflow (#11129 P2)."""
     project = await _load_owned_project(project_id, session, ctx)
+    project = await authorised_project(session, ctx, current_user, project)
     if project.lifecycle_state != "archived":
         raise HTTPException(status_code=409, detail="Archive the project before deleting")
     await _apply_disposal(project, session, ctx, current_user)

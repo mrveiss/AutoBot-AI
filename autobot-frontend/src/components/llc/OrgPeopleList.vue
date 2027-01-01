@@ -449,13 +449,23 @@ function groupLabel(group: OrgPeopleGroup): string {
             <button
               v-if="!isEditingContact(person) && person.kind === 'contact'"
               type="button"
-              class="shrink-0 rounded border border-autobot-border px-2 py-1 text-xs text-autobot-text-muted hover:text-autobot-text-primary"
+              class="shrink-0 rounded border border-autobot-border px-2 py-1 text-xs text-autobot-text-muted hover:text-autobot-text-primary disabled:opacity-50"
               :data-testid="`org-person-edit-${person.key}`"
               :aria-label="t('llc.orgPeople.editAriaLabel', { name: person.name })"
+              :aria-describedby="person.editRefused ? `org-person-edit-refused-${person.key}` : undefined"
+              :disabled="person.editRefused"
               @click="startEditingContact(person)"
             >
               {{ t('common.edit') }}
             </button>
+            <span
+              v-if="!isEditingContact(person) && person.editRefused"
+              :id="`org-person-edit-refused-${person.key}`"
+              class="text-xs text-autobot-text-muted"
+              :data-testid="`org-person-edit-refused-${person.key}`"
+            >
+              {{ t('llc.orgPeople.editNotAllowed') }}
+            </span>
 
             <!-- #14105: removal, contact-only for the same reason as edit. Two
                  steps, because a contact deleted by mis-click cannot be undone

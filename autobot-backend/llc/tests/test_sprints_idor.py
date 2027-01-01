@@ -145,6 +145,7 @@ def _make_app(
     program_exists: bool = True,
     project_exists: bool = True,
     sprint_exists: bool = True,
+    platform_admin: bool = False,
 ) -> TestClient:
     """Build a FastAPI test client for IDOR tests.
 
@@ -175,7 +176,7 @@ def _make_app(
         return TenantContext(
             org_id=uuid.UUID(caller_org_id),
             user_id=_FIXED_USER_ID,
-            is_platform_admin=False,
+            is_platform_admin=platform_admin,
         )
 
     app.dependency_overrides[get_current_user] = _fake_user

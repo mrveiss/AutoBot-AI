@@ -46,6 +46,7 @@ class ContactService(LLCServiceBase):
         role_title: Optional[str] = None,
         notes: Optional[str] = None,
         actor: Optional[uuid.UUID] = None,
+        project_id: Optional[uuid.UUID] = None,
     ) -> LLCContact:
         contact = LLCContact(
             id=uuid.uuid4(),
@@ -56,6 +57,7 @@ class ContactService(LLCServiceBase):
             role_title=role_title,
             notes=notes,
             created_by_user_id=actor,
+            project_id=project_id,
         )
         session.add(contact)
         await session.flush()

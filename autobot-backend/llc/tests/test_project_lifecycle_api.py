@@ -32,7 +32,7 @@ def _mk_client(project):
     app.dependency_overrides[get_session] = _sess
     app.dependency_overrides[get_current_user] = lambda: {"id": str(_USER)}
     app.dependency_overrides[require_org_context] = lambda: TenantContext(
-        org_id=project.company_id, user_id=_USER, is_platform_admin=False
+        org_id=project.company_id, user_id=_USER, is_platform_admin=True  # lifecycle routes need authority
     )
     return TestClient(app), session
 

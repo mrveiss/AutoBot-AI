@@ -5247,6 +5247,7 @@
       "inactive": "Inaktiv",
       "inactiveHint": "Deaktiviert oder entfernt — weiterhin angezeigt, da Arbeitselemente und Rolle bestehen bleiben, aber es kann keine neue Arbeit zugewiesen werden.",
       "editAriaLabel": "{name} bearbeiten",
+      "editNotAllowed": "Sie dürfen diesen Kontakt nicht bearbeiten. Ein Inhaber oder Administrator des Unternehmens kann es.",
       "fullNameLabel": "Vollständiger Name",
       "roleTitleLabel": "Rolle / Titel",
       "emailLabel": "E-Mail",

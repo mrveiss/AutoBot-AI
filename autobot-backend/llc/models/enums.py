@@ -462,6 +462,8 @@ class ActivityEventType(str, Enum):
     PROJECT_MANAGER_SET = "project.manager_set"
     PROJECT_LEAD_SET = "project.lead_set"
     PROJECT_MEMBER_ADDED = "project.member_added"
+    PROJECT_GRANT_ISSUED = "project.grant_issued"
+    PROJECT_GRANT_REVOKED = "project.grant_revoked"
     PROJECT_MEMBER_REMOVED = "project.member_removed"
     AGENT_ASSIGNED = "agent.assigned"
     AGENT_UNASSIGNED = "agent.unassigned"

@@ -10149,6 +10149,7 @@
       "inactive": "Inactive",
       "inactiveHint": "Deactivated or removed — still shown because their work items and role remain, but they cannot be given new work.",
       "editAriaLabel": "Edit {name}",
+      "editNotAllowed": "You may not edit this contact. A company owner or admin can.",
       "fullNameLabel": "Full name",
       "roleTitleLabel": "Role / title",
       "emailLabel": "Email",

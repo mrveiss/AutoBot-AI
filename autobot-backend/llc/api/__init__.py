@@ -37,6 +37,7 @@ from .health import router as health_router
 from .labels import router as labels_router
 from .portability import router as portability_router
 from .project_backfill import router as project_backfill_router
+from .project_grants import router as project_grants_router
 from .project_team import router as project_team_router
 from .replay import router as replay_router
 from .reporting_lines import router as reporting_lines_router
@@ -82,6 +83,7 @@ router.include_router(roles_router)
 router.include_router(tools_router)
 router.include_router(sprints_router)
 router.include_router(project_team_router)
+router.include_router(project_grants_router)
 # Before work_items_router: its /{work_item_id} would swallow the literal hierarchy-* paths (#20936).
 router.include_router(work_item_hierarchy_router)
 router.include_router(work_items_router)

@@ -12,7 +12,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import event, select
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from llc.models.activity import LLCActivityLog
 from llc.models.enums import MembershipRole

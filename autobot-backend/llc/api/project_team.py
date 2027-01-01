@@ -96,7 +96,7 @@ def _member(row: LLCProjectMember) -> ProjectMemberResponse:
 
 
 @asynccontextmanager
-async def _refusals() -> AsyncIterator[None]:
+async def team_refusals() -> AsyncIterator[None]:
     """The service's refusals as 403, 404 and 422."""
     try:
         yield
@@ -116,7 +116,7 @@ async def get_project_team(
     ctx: TenantContext = Depends(require_org_context),
 ) -> ProjectTeamResponse:
     project = await load_owned_project(project_id, session, ctx)
-    async with _refusals():
+    async with team_refusals():
         team = await _get_teams().team(session, project.company_id, project_id)
     return ProjectTeamResponse(
         project_id=project_id,
@@ -137,7 +137,7 @@ async def set_project_manager(
 ) -> None:
     """Owner or admin of the company (``require_company_admin``)."""
     project = await load_owned_project(project_id, session, ctx)
-    async with _refusals():
+    async with team_refusals():
         await _get_teams().set_manager(
             session, project.company_id, project_id, _holder(body.holder), actor_user_id=actor_id(current_user)
         )
@@ -154,7 +154,7 @@ async def set_project_lead(
 ) -> None:
     """Owner or admin of the company (``require_company_admin``)."""
     project = await load_owned_project(project_id, session, ctx)
-    async with _refusals():
+    async with team_refusals():
         await _get_teams().set_lead(
             session, project.company_id, project_id, _holder(body.holder), actor_user_id=actor_id(current_user)
         )
@@ -175,7 +175,7 @@ async def add_project_member(
 ) -> ProjectMemberResponse:
     """Owner or admin of the company (``require_company_admin``). Adding a member twice changes nothing."""
     project = await load_owned_project(project_id, session, ctx)
-    async with _refusals():
+    async with team_refusals():
         row = await _get_teams().add_member(
             session, project.company_id, project_id, _holder(body.holder), actor_user_id=actor_id(current_user)
         )
@@ -194,7 +194,7 @@ async def remove_project_member(
 ) -> None:
     """Owner or admin of the company (``require_company_admin``)."""
     project = await load_owned_project(project_id, session, ctx)
-    async with _refusals():
+    async with team_refusals():
         await _get_teams().remove_member(
             session, project.company_id, project_id, member_id, actor_user_id=actor_id(current_user)
         )

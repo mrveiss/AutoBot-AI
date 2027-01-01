@@ -96,8 +96,9 @@ class Permission(str, Enum):
     ADMIN_CONFIG_READ = "admin.config.read"
     ADMIN_CONFIG_WRITE = "admin.config.write"
     ADMIN_SYSTEM = "admin.system"
-    # Authority-granting (#15765): grant explicitly, never derive from hierarchy
-    # position -- a project-scoped grant (#15767) must never confer it (#15766).
+    # Authority-granting (#15765): grant explicitly, never derive from hierarchy position (#15766).
+    # Project-scoped grants also exist (#15767, autobot-backend/llc/services/project_scope.py): contact.write
+    # inside one project. They are a vocabulary of their own and can never confer a member of this one.
     ADMIN_REPORTING_LINE_WRITE = "admin.reporting_line.write"
 
     # === MCP (Model Context Protocol) ===

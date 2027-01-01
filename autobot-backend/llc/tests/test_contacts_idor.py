@@ -22,6 +22,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from llc.services.card_authz import EditDecision
 from testkit.canonical_gate import unauthenticated_canonical_gate
 from user_management.services import TenantContext
 
@@ -41,6 +42,8 @@ def _make_contact_dict(company_id: str, contact_id: str) -> dict:
         "created_by_user_id": None,
         "created_by_agent_id": None,
         "is_creator": False,
+        "project_id": None,
+        "can_edit": False,
         "created_at": "2026-08-11T00:00:00+00:00",
         "updated_at": "2026-08-11T00:00:00+00:00",
     }
@@ -71,6 +74,10 @@ def _make_client(caller_company_id: str, is_platform_admin: bool = False) -> Tes
     for key, value in _make_contact_dict(caller_company_id, contact_id).items():
         setattr(created, key, value)
 
+    # Who may edit is test_card_edit_rule_15765; here every caller may, so only the company scoping is under test.
+    patch("llc.api.contacts.lock_card_rights", new=AsyncMock()).start()
+    allowed = AsyncMock(return_value=EditDecision(True, "company_admin"))
+    patch("llc.services.card_authz.CardAccess.decide", new=allowed).start()
     patch("llc.api.contacts.ContactService.list_by_company", new=AsyncMock(return_value=[])).start()
     patch("llc.api.contacts.ContactService.create", new=AsyncMock(return_value=created)).start()
     patch("llc.api.contacts.ContactService.get", new=AsyncMock(return_value=created)).start()
@@ -225,15 +232,18 @@ class TestContactsActorDerivation:
         _, kwargs = ContactDirectoryService.delete.call_args
         assert kwargs["actor_user_id"] == _FIXED_USER_ID
 
-    def test_client_supplied_actor_field_in_body_is_ignored_not_500(self):
+    def test_client_supplied_actor_field_in_body_is_refused(self):
         """Before the fix, an unparseable client-supplied ``actor`` reached
         ``uuid.UUID(actor_id)`` inside ``ActivityLogService.record`` unguarded
-        — an unhandled 500. The field no longer exists on the schema at all,
-        so pydantic silently drops it as an unknown extra key."""
+        — an unhandled 500. The body refuses fields it does not declare
+        (#15764), so it is a 422 and nothing is created."""
+        from llc.api.contacts import ContactService  # noqa: PLC0415
+
         company_id = str(uuid.uuid4())
         client = _make_client(company_id)
         resp = client.post(
             f"/api/llc/contacts/{company_id}",
             json={"full_name": "Ada Lovelace", "actor": "not-a-uuid-at-all"},
         )
-        assert resp.status_code == 201
+        assert resp.status_code == 422
+        ContactService.create.assert_not_awaited()

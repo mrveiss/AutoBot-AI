@@ -4426,6 +4426,7 @@
       "inactive": "Inativo",
       "inactiveHint": "Desativado ou removido — ainda apresentado porque os seus itens de trabalho e função permanecem, mas não lhe pode ser atribuído trabalho novo.",
       "editAriaLabel": "Editar {name}",
+      "editNotAllowed": "Não pode editar este contacto. Um proprietário ou administrador da empresa pode.",
       "fullNameLabel": "Nome completo",
       "roleTitleLabel": "Função / cargo",
       "emailLabel": "E-mail",

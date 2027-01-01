@@ -65,6 +65,7 @@ and leans on the platform for memory, inference, and governance.
 |----------|-------------|
 | [Company OS PRD](../planning/PRD_AutoBot_LLC_Module.md) | Full product requirements: hierarchy, features, data model, API, phases |
 | [Budget token mode](budget-token-mode.md) | Token-based budget accounting for Company OS agents |
+| [Card edit rights](card-edit-rights.md) | Who may edit a contact card: creator, managers, owners and project grants |
 | [GitHub PR integration](github-pr-integration.md) | PR ↔ work-item linking, branch naming convention, webhook setup |
 | [Project timeline (Gantt)](project-timeline.md) | Timeline view, scheduled dates, dependency arrows, critical path |
 | [Tenant-context resolution](tenant-context.md) | How Company OS API endpoints derive/enforce `X-Organization-Id` and company scoping |

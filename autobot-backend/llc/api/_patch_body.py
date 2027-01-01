@@ -32,7 +32,7 @@ class PatchBody(BaseModel):
             raise ValueError(f"cannot be cleared: {', '.join(cleared)}")
         return self
 
-    def apply_to(self, row: Any) -> None:
-        """Set every field the caller sent, ``null`` included, on *row*."""
-        for field, value in self.model_dump(exclude_unset=True).items():
+    def apply_to(self, row: Any, *, skip: frozenset[str] = frozenset()) -> None:
+        """Set every field the caller sent, ``null`` included, on *row*; those in *skip* are written elsewhere."""
+        for field, value in self.model_dump(exclude_unset=True, exclude=set(skip)).items():
             setattr(row, field, value)

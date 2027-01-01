@@ -4734,6 +4734,7 @@
       "inactive": "Inactif",
       "inactiveHint": "Désactivé ou supprimé — toujours affiché car ses tâches et son rôle subsistent, mais aucun nouveau travail ne peut lui être attribué.",
       "editAriaLabel": "Modifier {name}",
+      "editNotAllowed": "Vous ne pouvez pas modifier ce contact. Un propriétaire ou un administrateur de l'entreprise le peut.",
       "fullNameLabel": "Nom complet",
       "roleTitleLabel": "Rôle / titre",
       "emailLabel": "E-mail",

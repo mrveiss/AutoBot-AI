@@ -5219,6 +5219,7 @@
       "inactive": "Inactivo",
       "inactiveHint": "Desactivado o eliminado: se sigue mostrando porque sus elementos de trabajo y su rol permanecen, pero no se le puede asignar trabajo nuevo.",
       "editAriaLabel": "Editar a {name}",
+      "editNotAllowed": "No puede editar este contacto. Un propietario o administrador de la empresa sí puede.",
       "fullNameLabel": "Nombre completo",
       "roleTitleLabel": "Rol / cargo",
       "emailLabel": "Correo electrónico",

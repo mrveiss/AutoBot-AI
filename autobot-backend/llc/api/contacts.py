@@ -8,7 +8,7 @@ Route group: /llc/contacts/{company_id}
   GET    /                  — list a company's contacts
   POST   /                  — create a contact
   GET    /{contact_id}      — get one contact
-  PATCH  /{contact_id}      — update contact fields
+  PATCH  /{contact_id}      — update contact fields (creator, their managers, owner/admin or project grant)
   DELETE /{contact_id}      — permanently delete a contact and its PII
 
 A contact is a human in a process (supplier, customer) with no account and
@@ -44,14 +44,16 @@ from api.user_management.dependencies import get_current_user, require_org_conte
 from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.http_refusal import http_refusal
 from autobot_shared.singleton_factory import lazy_singleton
-from llc.deps import SESSION_DEP, assert_company_access
+from llc.deps import SESSION_DEP, assert_company_access, load_owned_project
 from user_management.services import TenantContext
 
-from ..services.authz import NotAuthorisedError
-from ..services.card_authz import is_creator
+from ..services.authz import GRANTING_ROLES, NotAuthorisedError, membership_role
+from ..services.card_authz import CardAccess, CardEditRefused, CardRef, is_creator, lock_card_rights, may_edit_card
 from ..services.contact import ContactService
 from ..services.contact_directory import ContactDirectoryService, ContactInUseError
 from ..services.delete_guard import keep_company
+from ..services.project_scope import holds_capability
+from ..services.reporting_line import Holder
 from ._common import acting_user_id, actor_id, bad_request, forbidden
 
 router = APIRouter(prefix="/contacts", tags=["llc-contacts"])
@@ -90,6 +92,9 @@ class ContactCreate(BaseModel):
     role_title: Optional[str] = Field(None, max_length=255)
     notes: Optional[str] = Field(None, max_length=_NOTES_MAX_LENGTH)
 
+    #: The project the card belongs to; needs an owner, an admin or a contact grant on that project (#15767).
+    project_id: Optional[uuid.UUID] = None
+
     _strip_full_name = field_validator("full_name")(_strip_full_name)
 
 
@@ -117,6 +122,9 @@ class ContactResponse(BaseModel):
     created_by_agent_id: Optional[uuid.UUID]
     #: Whether the signed-in user made this card.
     is_creator: bool = False
+    project_id: Optional[uuid.UUID] = None
+    #: Whether the signed-in user may edit this card now (#15765). The write checks again.
+    can_edit: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -131,11 +139,51 @@ def _response(contact: object, current_user: dict, company_id: Optional[uuid.UUI
     """
     response = ContactResponse.model_validate(contact)
     if response.company_id != company_id:
-        response.created_by_user_id = response.created_by_agent_id = None
+        response.created_by_user_id = response.created_by_agent_id = response.project_id = None
         return response
     actor = requester_id(acting_user_id(current_user))
     response.is_creator = is_creator(response.created_by_user_id, actor)
     return response
+
+
+def _card(contact: object) -> CardRef:
+    """The check's view of a contact."""
+    creator = contact.created_by_user_id
+    return CardRef(
+        entity_type="contact",
+        company_id=contact.company_id,
+        created_by=None if creator is None else Holder(type="user", id=creator),
+        project_id=contact.project_id,
+    )
+
+
+async def _responses(
+    session: AsyncSession, contacts: list, current_user: dict, ctx: TenantContext, company_id: uuid.UUID
+) -> List[ContactResponse]:
+    """Contacts as read from *company_id*, each saying whether the caller may edit it."""
+    actor = requester_id(acting_user_id(current_user))
+    access = CardAccess(company_id, actor, platform_admin=ctx.is_platform_admin)
+    responses = [_response(contact, current_user, company_id) for contact in contacts]
+    for response in responses:
+        if response.company_id == company_id:
+            response.can_edit = (await access.decide(session, _card(response))).allowed
+    return responses
+
+
+async def _require_filing_right(
+    session: AsyncSession, company_id: uuid.UUID, project_id: uuid.UUID, current_user: dict, ctx: TenantContext
+) -> None:
+    """A new card may go into a project for an owner, an admin or a holder of that project's contact grant."""
+    actor = actor_id(current_user)
+    await lock_card_rights(session, company_id, actor)
+    project = await load_owned_project(project_id, session, ctx)
+    if project.company_id != company_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+    if ctx.is_platform_admin or await membership_role(session, company_id, actor, for_update=False) in GRANTING_ROLES:
+        return
+    holder = Holder(type="user", id=actor)
+    if not await holds_capability(session, company_id, holder, project_id, "contact.write"):
+        raise forbidden(CardEditRefused("no contact grant on the project"))
 
 
 # ------------------------------------------------------------------ Routes
@@ -212,7 +260,7 @@ async def merge_contacts(
     except ValueError as exc:
         raise bad_request(exc) from exc
     await session.commit()
-    return _response(survivor, current_user, company_id)
+    return (await _responses(session, [survivor], current_user, ctx, company_id))[0]
 
 
 async def _delete_via_directory(
@@ -296,8 +344,8 @@ async def list_involved_contacts(
     assert_company_access(ctx, company_id)
     groups = await _get_directory().list_for_department(session, company_id)
     return DepartmentContacts(
-        with_role=[_response(c, _current_user, company_id) for c in groups["with_role"]],
-        unassigned=[_response(c, _current_user, company_id) for c in groups["unassigned"]],
+        with_role=await _responses(session, groups["with_role"], _current_user, ctx, company_id),
+        unassigned=await _responses(session, groups["unassigned"], _current_user, ctx, company_id),
     )
 
 
@@ -310,7 +358,7 @@ async def list_contacts(
 ) -> List[ContactResponse]:
     assert_company_access(ctx, company_id)
     contacts = await _svc().list_by_company(session, company_id)
-    return [_response(c, _current_user, company_id) for c in contacts]
+    return await _responses(session, contacts, _current_user, ctx, company_id)
 
 
 @router.post("/{company_id}", response_model=ContactResponse, status_code=status.HTTP_201_CREATED)
@@ -323,6 +371,8 @@ async def create_contact(
 ) -> ContactResponse:
     assert_company_access(ctx, company_id)
     await keep_company(session, company_id)
+    if body.project_id is not None:
+        await _require_filing_right(session, company_id, body.project_id, _current_user, ctx)
     contact = await _svc().create(
         session,
         company_id,
@@ -332,9 +382,10 @@ async def create_contact(
         role_title=body.role_title,
         notes=body.notes,
         actor=actor_id(_current_user),
+        project_id=body.project_id,
     )
     await session.commit()
-    return _response(contact, _current_user, company_id)
+    return (await _responses(session, [contact], _current_user, ctx, company_id))[0]
 
 
 @router.get("/{company_id}/{contact_id}", response_model=ContactResponse)
@@ -349,7 +400,7 @@ async def get_contact(
     contact = await _svc().get(session, company_id, contact_id)
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
-    return _response(contact, _current_user, company_id)
+    return (await _responses(session, [contact], _current_user, ctx, company_id))[0]
 
 
 @router.patch("/{company_id}/{contact_id}", response_model=ContactResponse)
@@ -361,13 +412,22 @@ async def update_contact(
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),
 ) -> ContactResponse:
+    """The creator, their managers, an owner or admin, or a project grant (``may_edit_card``)."""
     assert_company_access(ctx, company_id)
+    actor = actor_id(_current_user)
+    await lock_card_rights(session, company_id, actor)
+    contact = await _svc().get(session, company_id, contact_id)
+    if contact is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
+    decision = await may_edit_card(session, company_id, actor, _card(contact), platform_admin=ctx.is_platform_admin)
+    if not decision.allowed:
+        raise forbidden(CardEditRefused(decision.reason))
     updates = body.model_dump(exclude_unset=True)
-    contact = await _svc().update(session, company_id, contact_id, actor=actor_id(_current_user), **updates)
+    contact = await _svc().update(session, company_id, contact_id, actor=actor, **updates)
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Contact not found")
     await session.commit()
-    return _response(contact, _current_user, company_id)
+    return (await _responses(session, [contact], _current_user, ctx, company_id))[0]
 
 
 @router.delete("/{company_id}/{contact_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
