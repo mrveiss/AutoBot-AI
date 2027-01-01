@@ -7,7 +7,7 @@
   failed read never ends in a save that replaces it.
 -->
 <script setup lang="ts">
-import { computed, onMounted, ref, useId } from 'vue'
+import { computed, nextTick, onMounted, ref, useId } from 'vue'
 import { getApiBase } from '@/config/ssot-config'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
@@ -26,6 +26,7 @@ const external = ref(false)
 const draft = ref('')
 const saving = ref(false)
 const errorKey = ref('')
+const input = ref<HTMLInputElement | null>(null)
 
 const full = computed(() => !!stored.value && stored.value.terms.length >= stored.value.max_terms)
 const canAdd = computed(() => !!stored.value && !saving.value && !full.value && !!draft.value.trim())
@@ -33,6 +34,7 @@ const canAdd = computed(() => !!stored.value && !saving.value && !full.value && 
 const url = () => `${getApiBase()}/users/me/speech-terms`
 
 async function load(): Promise<void> {
+  errorKey.value = ''
   try {
     stored.value = await apiClient.get<SpeechTerms>(url())
   } catch (error) {
@@ -67,12 +69,16 @@ async function save(terms: string[]): Promise<boolean> {
 
 async function add(): Promise<void> {
   if (!canAdd.value || !stored.value) return
-  if (await save([...stored.value.terms, draft.value.trim()])) draft.value = ''
+  const submitted = draft.value
+  const saved = await save([...stored.value.terms, submitted.trim()])
+  if (saved && draft.value === submitted) draft.value = '' // what was typed during the save stays
 }
 
 async function remove(term: string): Promise<void> {
   if (!stored.value || saving.value) return
   await save(stored.value.terms.filter((kept) => kept !== term))
+  await nextTick() // the input is enabled again once the shorter list is shown
+  input.value?.focus() // the button that had the focus is gone
 }
 
 onMounted(() => Promise.all([load(), readProvider()]))
@@ -104,6 +110,7 @@ onMounted(() => Promise.all([load(), readProvider()]))
       <label :for="inputId" class="text-sm">{{ $t('speechTerms.newTerm') }}</label>
       <input
         :id="inputId"
+        ref="input"
         v-model="draft"
         type="text"
         class="form-input"
@@ -115,5 +122,8 @@ onMounted(() => Promise.all([load(), readProvider()]))
     </form>
     <p v-if="full && stored" class="text-sm text-secondary">{{ $t('speechTerms.full', { max: stored.max_terms }) }}</p>
     <p v-if="errorKey" class="text-sm" role="alert">{{ $t(errorKey) }}</p>
+    <button v-if="errorKey && !stored" type="button" class="cancel-btn" data-testid="speech-terms-retry" @click="load">
+      {{ $t('common.retry') }}
+    </button>
   </section>
 </template>

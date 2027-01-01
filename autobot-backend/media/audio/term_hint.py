@@ -36,14 +36,13 @@ def hinting(terms: Sequence[str]) -> Iterator[None]:
 
 
 def _fitting_ids(get_prompt_ids: Callable[..., Any], terms: tuple[str, ...]) -> Any:
-    """The prompt ids of the terms that fit, in the user's order; None when not one does."""
-    chosen: list[str] = []
+    """The prompt ids of the first terms that fit together; the first that does not fit ends the list."""
     fitting = None
-    for term in terms:
-        ids = get_prompt_ids(", ".join([*chosen, term]), return_tensors="pt")
-        if len(ids) <= MAX_PROMPT_TOKENS:
-            chosen.append(term)
-            fitting = ids
+    for count in range(1, len(terms) + 1):
+        ids = get_prompt_ids(", ".join(terms[:count]), return_tensors="pt")
+        if len(ids) > MAX_PROMPT_TOKENS:
+            break
+        fitting = ids
     return fitting
 
 
