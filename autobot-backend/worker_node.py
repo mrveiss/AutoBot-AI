@@ -40,7 +40,7 @@ TORCH_AVAILABLE = modules_available("torch")
 if not TORCH_AVAILABLE:
     logger.warning("PyTorch not available or CUDA libraries missing")
 
-from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_client import get_async_redis_client, get_redis_client
 
 # Import the centralized ConfigManager and Redis client utility.
 # NOTE: must be `config_manager` (config/manager.py's ConfigManager, backed by
@@ -429,24 +429,38 @@ class WorkerNode:
         In local mode: Runs indefinitely without external task listening.
         """
         if self.redis_client:
-            pubsub = self.redis_client.pubsub()
-            pubsub.subscribe(LEGACY_TASK_CHANNEL)
+            await self._listen_on_legacy_channel()
+        else:
+            logger.info(f"Worker {self.worker_id} running in local task execution mode. " "No external task listening.")
+            while True:
+                await asyncio.sleep(TimingConstants.ERROR_RECOVERY_DELAY * 2)
+
+    async def _listen_on_legacy_channel(self) -> None:
+        """Read the legacy channel with the async client, so waiting does not hold the event loop (#24525)."""
+        client = await get_async_redis_client(database="main")
+        if client is None:
+            logger.error("Worker %s has no async Redis client; it is not listening", self.worker_id)
+            return
+        pubsub = client.pubsub()
+        try:
+            await pubsub.subscribe(LEGACY_TASK_CHANNEL)
             logger.warning(
                 "Worker %s subscribed to the legacy channel '%s'; nothing publishes to it, so no task will arrive",
                 self.worker_id,
                 LEGACY_TASK_CHANNEL,
             )
-
-            for message in pubsub.listen():
-                if message["type"] == "message":
-                    task_payload = json.loads(message["data"])
-                    task_id = task_payload.get("task_id", "N/A")
-                    logger.info("Worker %s received task: %s", self.worker_id, task_id)
-                    fire_and_forget(self._process_and_respond(task_payload), name="worker-task-process")
-        else:
-            logger.info(f"Worker {self.worker_id} running in local task execution mode. " "No external task listening.")
             while True:
-                await asyncio.sleep(TimingConstants.ERROR_RECOVERY_DELAY * 2)
+                # Its own timeout: an idle listen() would end at the connection's socket timeout.
+                message = await pubsub.get_message(
+                    ignore_subscribe_messages=True, timeout=TimingConstants.STANDARD_DELAY
+                )
+                if message is None or message["type"] != "message":
+                    continue
+                task_payload = json.loads(message["data"])
+                logger.info("Worker %s received task: %s", self.worker_id, task_payload.get("task_id", "N/A"))
+                fire_and_forget(self._process_and_respond(task_payload), name="worker-task-process")
+        finally:
+            await pubsub.aclose()
 
     async def _process_and_respond(self, task_payload: Dict[str, Any]):
         """

@@ -10,6 +10,7 @@ all original functionality while reducing nesting depth.
 """
 
 import ast
+import asyncio
 import importlib
 import inspect
 import sys
@@ -399,24 +400,51 @@ if __name__ == "__main__":
     pytest.main([__file__, "-v"])
 
 
-@pytest.mark.asyncio
-async def test_the_legacy_listener_does_not_claim_readiness():
-    """Nothing publishes to the channel (#17290): the log must say so, not that the worker is listening."""
-    pubsub = MagicMock()
-    pubsub.listen.return_value = iter(())
-    log = MagicMock()
+def _listening_worker(*messages):
+    """A worker in Redis mode whose async pubsub yields *messages*, then is cancelled."""
+    pubsub = MagicMock(subscribe=AsyncMock(), aclose=AsyncMock())
+    pubsub.get_message = AsyncMock(side_effect=[*messages, asyncio.CancelledError()])
     with patch("worker_node.get_redis_client", return_value=None):
         worker = WorkerNode()
     worker.redis_client = MagicMock()
-    worker.redis_client.pubsub.return_value = pubsub
+    client = MagicMock()
+    client.pubsub.return_value = pubsub
+    return worker, pubsub, AsyncMock(return_value=client)
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_listener_does_not_claim_readiness():
+    """Nothing publishes to the channel (#17290): the log must say so, not that the worker is listening."""
+    worker, pubsub, get_client = _listening_worker()
+    log = MagicMock()
     module_globals = WorkerNode.listen_for_tasks.__globals__
 
-    with patch.dict(module_globals, {"logger": log}):
-        await worker.listen_for_tasks()
+    with patch.dict(module_globals, {"logger": log, "get_async_redis_client": get_client}):
+        with pytest.raises(asyncio.CancelledError):
+            await worker.listen_for_tasks()
 
     channel = module_globals["LEGACY_TASK_CHANNEL"]
-    pubsub.subscribe.assert_called_once_with(channel)
+    pubsub.subscribe.assert_awaited_once_with(channel)
+    pubsub.aclose.assert_awaited_once_with()
     log.info.assert_not_called()
     log.warning.assert_called_once()
     assert "nothing publishes to it" in log.warning.call_args.args[0]
     assert channel in log.warning.call_args.args
+
+
+@pytest.mark.asyncio
+async def test_the_legacy_listener_reads_with_the_async_client_and_its_own_timeout():
+    """#24525: the synchronous subscribe/listen held the event loop."""
+    message = {"type": "message", "data": '{"task_id": "t1"}'}
+    worker, pubsub, get_client = _listening_worker(None, message)
+    worker._process_and_respond = AsyncMock()
+
+    with patch.dict(WorkerNode.listen_for_tasks.__globals__, {"get_async_redis_client": get_client}):
+        with pytest.raises(asyncio.CancelledError):
+            await worker.listen_for_tasks()
+    await asyncio.sleep(0)
+
+    get_client.assert_awaited_once_with(database="main")
+    worker.redis_client.pubsub.assert_not_called()
+    assert pubsub.get_message.await_args.kwargs["timeout"] > 0
+    worker._process_and_respond.assert_awaited_once_with({"task_id": "t1"})

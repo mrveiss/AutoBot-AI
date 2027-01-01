@@ -180,7 +180,7 @@ async def test_delete_task_events_removes_payloads_whose_stream_entry_was_trimme
 
     await manager.delete_task_events("t1")
 
-    deleted = {c.args[0] for c in redis.delete.await_args_list}
+    deleted = {key for c in redis.delete.await_args_list for key in c.args}
     assert {f"{config.event_hash_prefix}kept", f"{config.event_hash_prefix}trimmed"} <= deleted
     assert f"{config.task_index_prefix}t1" in deleted
 

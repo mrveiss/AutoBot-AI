@@ -40,6 +40,13 @@ def _files_in(directory) -> list:
     return sorted(p.name for p in directory.iterdir())
 
 
+def _capture_succeeds(func, *args, **kwargs):
+    """``asyncio.to_thread`` stand-in: the capture command succeeds, every other call runs."""
+    if func is subprocess.run:
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+    return func(*args, **kwargs)
+
+
 class TestScreenshotTempFileCleanup:
     """Every exit path of desktop_screenshot_mcp must remove its temp file."""
 
@@ -68,11 +75,9 @@ class TestScreenshotTempFileCleanup:
     @pytest.mark.asyncio
     async def test_no_leak_when_reading_the_png_fails(self, vnc_mcp_module, isolated_tempdir):  # noqa: F811
         """Capture succeeds but the read raises — the temp PNG must still go (#13208)."""
-        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-
         with (
-            patch("asyncio.to_thread", new_callable=AsyncMock, return_value=ok),
-            patch("builtins.open", side_effect=OSError("unreadable")),
+            patch("asyncio.to_thread", new_callable=AsyncMock, side_effect=_capture_succeeds),
+            patch("pathlib.Path.read_bytes", side_effect=OSError("unreadable")),
         ):
             response = await vnc_mcp_module.desktop_screenshot_mcp()
 
@@ -84,9 +89,7 @@ class TestScreenshotTempFileCleanup:
     @pytest.mark.asyncio
     async def test_no_leak_on_the_success_path(self, vnc_mcp_module, isolated_tempdir):  # noqa: F811
         """The already-working success path keeps working (#13208 guard)."""
-        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
-
-        with patch("asyncio.to_thread", new_callable=AsyncMock, return_value=ok):
+        with patch("asyncio.to_thread", new_callable=AsyncMock, side_effect=_capture_succeeds):
             response = await vnc_mcp_module.desktop_screenshot_mcp()
 
         assert response["success"] is True
