@@ -42264,6 +42264,11 @@ export interface components {
             finding_counts: {
                 [key: string]: number;
             };
+            /**
+             * This Process Only
+             * @default false
+             */
+            this_process_only: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -82541,6 +82546,7 @@ export interface operations {
                 to_ts?: number | null;
                 limit?: number;
                 offset?: number;
+                chain_seq?: number | null;
             };
             header?: never;
             path?: never;
