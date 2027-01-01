@@ -16,6 +16,9 @@
 # Never an empty credential (#20730's rule): the SLM's key is checked BEFORE the claim, so a run that
 # can't read it neither spends the approval nor renders anything.
 #
+# Every request is also signed with the SLM's service key (sign_slm_request.yml): the backend's middleware
+# admits /api/internal/... only with a signature, and the key above is the route's own second check.
+#
 # Caller sets `internal_api_key_loaded_file`, the env file the backend process loads, and
 # `internal_api_key_backend_url`, the backend on the node's own loopback (its port is bound there, #11455).
 ---
@@ -31,6 +34,7 @@
   ansible.builtin.set_fact:
     internal_api_key_realign_can_apply: >-
       {{ (autobot_restart_services | default(true) | bool)
+         and not (backend_venv_blocked | default(false) | bool) and (backend_venv_imports | default(true) | bool)
          and (['backend', 'env', 'restart', 'celery'] | intersect(ansible_skip_tags | default([])) | length == 0)
          and ((['all', 'backend'] | intersect(ansible_run_tags | default(['all'])) | length > 0)
               or (['env', 'restart'] | difference(ansible_run_tags | default([])) | length == 0)) }}
@@ -44,12 +48,21 @@
 # the line is templated again) as `internal_api_key_realign_report`, which the update summary prints.
 - name: "Internal key | Propose or claim the realign without ever failing the update (#21343)"
   block:
+    - name: "Internal key | Sign the proposal (#20750)"
+      ansible.builtin.import_tasks: sign_slm_request.yml
+      vars:
+        slm_sign_method: POST
+        slm_sign_path: /api/internal/slm/credential-proposals
+      when:
+        - internal_api_key_mismatch is defined
+        - internal_api_key_mismatch | bool
+        - internal_api_key_loaded_file in internal_api_key_by_file
+
     - name: "Internal key | Propose re-aligning the backend's key to the SLM's (#20750)"
       ansible.builtin.uri:
         url: "{{ internal_api_key_backend_url }}/api/internal/slm/credential-proposals"
         method: POST
-        headers:
-          X-Internal-API-Key: "{{ internal_api_key_by_file[internal_api_key_loaded_file] }}"
+        headers: "{{ slm_signed_headers | combine({'X-Internal-API-Key': internal_api_key_by_file[internal_api_key_loaded_file]}) }}"
         body_format: json
         body:
           action: slm_backend_internal_key_realign
@@ -69,7 +82,9 @@
           FINDING #20750: re-aligning this node's backend key to the SLM's is
           {{ 'awaiting a decision in the Approvals inbox (approval ' ~ _internal_key_realign_proposal.json.approval_id ~ ')'
              if _internal_key_realign_proposal.json.status | default('') == 'pending'
-             else ('approved; applying it in this run' if _internal_key_realign_proposal.json.status | default('') == 'approved'
+             else (('approved; applying it in this run'
+                    if internal_api_key_realign_can_apply | bool and internal_api_key_canonical | length > 0
+                    else 'approved; left for a later run') if _internal_key_realign_proposal.json.status | default('') == 'approved'
              else 'NOT recorded: the backend did not take the proposal (HTTP ' ~ (_internal_key_realign_proposal.status | default('?')) ~ ')') }}.
       when: _internal_key_realign_proposal.status is defined
 
@@ -78,12 +93,21 @@
         msg: "{{ internal_api_key_realign_report }}"
       when: internal_api_key_realign_report is defined
 
+    - name: "Internal key | Sign the claim (#20750)"
+      ansible.builtin.import_tasks: sign_slm_request.yml
+      vars:
+        slm_sign_method: POST
+        slm_sign_path: "/api/internal/slm/credential-approvals/{{ _internal_key_realign_proposal.json.approval_id }}/claim"
+      when:  # the claim's own conditions
+        - _internal_key_realign_proposal.json.status | default('') == 'approved'
+        - internal_api_key_realign_can_apply | bool
+        - internal_api_key_canonical | length > 0
+
     - name: "Internal key | Claim the approved realign (#20750)"
       ansible.builtin.uri:
         url: "{{ internal_api_key_backend_url }}/api/internal/slm/credential-approvals/{{ _internal_key_realign_proposal.json.approval_id }}/claim"
         method: POST
-        headers:
-          X-Internal-API-Key: "{{ internal_api_key_by_file[internal_api_key_loaded_file] }}"
+        headers: "{{ slm_signed_headers | combine({'X-Internal-API-Key': internal_api_key_by_file[internal_api_key_loaded_file]}) }}"
         body_format: json
         body:
           action: slm_backend_internal_key_realign
@@ -99,14 +123,22 @@
         # Never an empty credential: with no SLM key to render, the approval is not spent.
         - internal_api_key_canonical | length > 0
 
+    # The report so far says "applying it in this run": the summary prints the last one, so say what happened.
+    - name: "Internal key | Keep for the summary that the claim was refused (#20750)"
+      ansible.builtin.set_fact:
+        internal_api_key_realign_report: >-
+          FINDING #20750: the approved realign of this node's backend key was refused at claim
+          (HTTP {{ _internal_key_realign_claim.status | default('?') }}), so nothing changed: each file keeps its key.
+      when:
+        - _internal_key_realign_claim is not skipped
+        - _internal_key_realign_claim.status | default(0) != 200
+
     - name: "Internal key | WARNING: the approved realign could not be claimed, so nothing changes (#20750)"
       ansible.builtin.debug:
-        msg: >-
-          FINDING #20750: the approved realign of this node's backend key was refused at claim
-          (HTTP {{ _internal_key_realign_claim.status | default('?') }}), so this run keeps each file's key.
+        msg: "{{ internal_api_key_realign_report }}"
       when:
-        - _internal_key_realign_claim.status is defined
-        - _internal_key_realign_claim.status != 200
+        - _internal_key_realign_claim is not skipped
+        - _internal_key_realign_claim.status | default(0) != 200
 
   rescue:
     - name: "Internal key | WARNING: the realign could not be proposed or claimed; the update continues (#21343)"

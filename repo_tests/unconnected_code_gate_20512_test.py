@@ -28,10 +28,11 @@ stated set of referencing files is exactly the live one.
 
 WHAT IT CANNOT SEE (each detector's module docstring has the full list)
 ------------------------------------------------------------------------
-* Dead code that is *referenced*: A imported only by an unused B counts A as connected. A
-  function nobody calls inside a module somebody imports is invisible. Only module, route, queue
-  and table granularity exists; a new function in an old module is not seen.
-* A caller that is itself dead, or that builds its path or key at runtime.
+* A function nobody calls inside a module somebody imports. Only module, route, queue and table
+  granularity exists; a new function in an old module is not seen.
+* A caller of a route, queue or table that is itself dead, and modules that import only each other. (A chain of
+  modules that ends in one nobody imports is reported whole.)
+* A caller that builds its path or key at runtime.
 * Loading by directory scan (plugins, ``skills/builtin``, migrations): no textual reference.
 * Redis keys held in a variable or another module's constant; non-list/stream Redis types.
 * Anything outside the trees named in the detectors. Ansible and shell code that is never called is not
@@ -307,8 +308,23 @@ def test_the_baseline_states_what_it_cannot_see() -> None:
 
 
 _MODULE = {"autobot-backend/pkg/planted.py": "VALUE = 1\n"}
+#: A package's own declaration that its module fills a connection point (#23842).
+_DECLARED = {"autobot-backend/pkg/connection_points.json": '{"planted.point": "pkg.planted:VALUE"}\n'}
 _HOOK = {"autobot-backend/api/planted_hook.py": _ROUTER.format(prefix="webhooks", verb="post", path="planted")}
 _QUEUE = {"autobot-backend/services/planted_queue.py": 'async def put(r, x):\n    await r.lpush("planted:work", x)\n'}
+#: A class that runs one Lua command on the key its method is given.
+_LUA_HELPER = """SCRIPT = '''
+return redis.call('{command}', KEYS[1], ARGV[1])
+'''
+
+
+class Worker:
+    async def _run(self, key):
+        return await self.r.eval(SCRIPT, 1, key, "x")
+
+    async def step(self):
+        return await self._run("{key}")
+"""
 _TABLE = {"autobot-backend/database/schemas/planted.sql": "CREATE TABLE IF NOT EXISTS planted_jobs (id INTEGER);\n"}
 
 
@@ -338,6 +354,11 @@ def test_a_planted_unconnected_case_fires(tmp_path: Path, label: str, files: dic
         ),
         ("module launched by a unit file", _MODULE, {"deploy/x.service": "ExecStart=python -m pkg.planted\n"}),
         (
+            "module declared for a point the code asks for",
+            {**_MODULE, **_DECLARED},
+            {"scripts/use.py": 'P = "planted.point"\n'},
+        ),
+        (
             "module is a __main__ script",
             {"autobot-backend/pkg/planted.py": 'if __name__ == "__main__":\n    pass\n'},
             {},
@@ -351,6 +372,11 @@ def test_a_planted_unconnected_case_fires(tmp_path: Path, label: str, files: dic
         ("route called by a script", {**_ROUTE, **_WIRED}, {"scripts/probe.py": 'URL = "/api/planted/orphan"\n'}),
         ("route under a declared external prefix", {**_HOOK, **_WIRED}, {}),
         ("queue read by a consumer", {**_QUEUE, **_WIRED}, {"scripts/w.py": 'x = await r.brpop("planted:work")\n'}),
+        (
+            "queue read by a Lua script through a helper",
+            {**_QUEUE, **_WIRED},
+            {"scripts/w.py": _LUA_HELPER.format(command="LPOP", key="planted:work")},
+        ),
         ("table read by production code", _TABLE, {"scripts/j.py": 'q = "SELECT * FROM planted_jobs"\n'}),
     ],
 )
@@ -363,6 +389,17 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
     assert not {k for k in fired if k.startswith("module:autobot-backend/pkg")}, label
 
 
+def test_a_role_file_needs_both_its_deploying_task_and_its_importing_template(tmp_path: Path) -> None:
+    role = "autobot-slm-backend/ansible/roles/w"
+    module = {f"{role}/files/planted.py": "VALUE = 1\n"}
+    task = {f"{role}/tasks/main.yml": "- copy:\n    src: planted.py\n"}
+    template = {f"{role}/templates/worker.py.j2": "import planted\n"}
+    alone = {f"module:{role}/files/planted.py"}
+    assert _fired(tmp_path, {**module, **task, **template}) == set()
+    assert _fired(tmp_path, {**module, **task}) == alone
+    assert _fired(tmp_path, {**module, **template}) == alone
+
+
 @pytest.mark.parametrize(
     ("label", "files", "decoy", "kind"),
     [
@@ -370,6 +407,16 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a test importing the module",
             _MODULE,
             {"autobot-backend/pkg/planted_test.py": "from pkg import planted\n"},
+            "module:",
+        ),
+        ("a declaration for a point nothing asks for", _MODULE, _DECLARED, "module:"),
+        (
+            "a declaration by another package",
+            _MODULE,
+            {
+                "autobot-backend/other/connection_points.json": _DECLARED["autobot-backend/pkg/connection_points.json"],
+                "scripts/use.py": 'P = "planted.point"\n',
+            },
             "module:",
         ),
         (
@@ -398,6 +445,21 @@ def test_the_connected_twin_of_each_planted_case_is_clean(
             "a test reading the queue",
             {**_QUEUE, **_WIRED},
             {"scripts/w_test.py": 'r.brpop("planted:work")\n'},
+            "queue:",
+        ),
+        (
+            "a Lua script that only pushes to the queue",
+            {**_QUEUE, **_WIRED},
+            {"scripts/w.py": _LUA_HELPER.format(command="RPUSH", key="planted:work")},
+            "queue:",
+        ),
+        (
+            "a push beside a Lua script that reads another key",
+            {**_QUEUE, **_WIRED},
+            {
+                "scripts/w.py": _LUA_HELPER.format(command="LPOP", key="planted:other")
+                + '\n    async def back(self):\n        await self.r.rpush("planted:work", "x")\n'
+            },
             "queue:",
         ),
         (
@@ -480,6 +542,24 @@ def test_a_parenthesised_import_with_comments_keeps_every_name_20907() -> None:
     )
     refs = modules.import_refs("autobot-backend/x.py", text)
     assert {"autobot_shared.alpha", "autobot_shared.beta", "autobot_shared.gamma"} <= refs, refs
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import os; marker = '#'; import sys, pkg.planted",
+        'import os; marker = "; it\'s"; from pkg import planted  # last',
+        "import os; from pkg import (  # noqa: F401\n    planted,\n)",
+        "from os import (\n    path,\n); import sys, pkg.planted",
+    ],
+)
+def test_a_statement_after_an_import_on_its_line_is_read_too_21146(line: str) -> None:
+    assert "pkg.planted" in modules.import_refs("autobot-backend/x.py", line + "\n")
+
+
+def test_an_import_inside_a_quoted_text_on_such_a_line_is_not_one_21146() -> None:
+    line = "import os; script = 'import sys; import pkg.planted'\n"
+    assert "pkg.planted" not in modules.import_refs("autobot-backend/x.py", line)
 
 
 _DEAD_LEAF = "autobot-backend/services/dead_leaf.py"

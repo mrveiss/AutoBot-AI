@@ -443,7 +443,7 @@ onMounted(() => {
 }
 
 .state-error {
-  color: var(--color-danger);
+  color: var(--alert-text);
 }
 
 .routines-grid-wrapper {
@@ -560,7 +560,7 @@ onMounted(() => {
 }
 
 .btn-danger {
-  color: var(--color-danger);
+  color: var(--alert-text);
   border-color: var(--color-danger-subtle, var(--routines-danger-border));
 }
 
@@ -637,8 +637,8 @@ onMounted(() => {
 }
 
 .status-run-failed {
-  background: var(--color-danger-subtle, var(--routines-run-failed-bg));
-  color: var(--color-danger);
+  background: var(--bad-bg);
+  color: var(--bad-fg);
 }
 
 .status-run-running {

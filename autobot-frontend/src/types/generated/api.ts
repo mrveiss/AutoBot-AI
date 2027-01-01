@@ -1812,6 +1812,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/env-secret-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_env_secret_copies_api_settings_env_secret_copies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/env-secret-copies/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_env_secret_copy_removal_api_settings_env_secret_copies_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/": {
         parameters: {
             query?: never;
@@ -6782,7 +6814,7 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["switch_llm_provider_api_llm_switch_post"];
-        delete?: never;
+        delete: operations["clear_llm_provider_switch_api_llm_switch_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -25948,7 +25980,7 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_permission_mode_api_permissions_mode_get"];
-        put: operations["set_permission_mode_api_permissions_mode_put"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -25965,8 +25997,8 @@ export interface paths {
         };
         get: operations["get_permission_rules_api_permissions_rules_get"];
         put?: never;
-        post: operations["add_permission_rule_api_permissions_rules_post"];
-        delete: operations["remove_permission_rule_api_permissions_rules_delete"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -42224,6 +42256,14 @@ export interface components {
             from_seq: number;
             /** Findings */
             findings: components["schemas"]["AuditIntegrityFinding"][];
+            /** Tail Check */
+            tail_check: string;
+            /** Mark Rebuilt At */
+            mark_rebuilt_at?: string | null;
+            /** Finding Counts */
+            finding_counts: {
+                [key: string]: number;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -45196,6 +45236,7 @@ export interface components {
             session_id: string;
             /** Deleted */
             deleted: unknown;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -48450,6 +48491,25 @@ export interface components {
         ConversationDistributionResponse: {
             [key: string]: unknown;
         };
+        /** ConversationFileCleanupStatus */
+        ConversationFileCleanupStatus: {
+            /** Pending Cleanup Files */
+            pending_cleanup_files: number;
+            /** Pending Cleanup Bytes */
+            pending_cleanup_bytes: number;
+            /** Stuck Cleanup Files */
+            stuck_cleanup_files: number;
+            /** Stuck Cleanup Bytes */
+            stuck_cleanup_bytes: number;
+            /** Stuck Cleanup */
+            stuck_cleanup: components["schemas"]["StuckConversationFile"][];
+            /** Gone Chat Files */
+            gone_chat_files: number | null;
+            /** Gone Chat Bytes */
+            gone_chat_bytes: number | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** ConversationFileInfo */
         ConversationFileInfo: {
             /** File Id */
@@ -48597,6 +48657,17 @@ export interface components {
          * @enum {string}
          */
         ConversionStatus: "preview" | "committed";
+        /** CopyRemovalRequestResponse */
+        CopyRemovalRequestResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** CorrelationChainResponse */
         CorrelationChainResponse: {
             /** Success */
@@ -53134,6 +53205,7 @@ export interface components {
             errors: string[];
             /** Success */
             success: boolean;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -60866,6 +60938,11 @@ export interface components {
             sources_searched: string[];
             /** Total Results */
             total_results: number;
+            /**
+             * Sources Failed
+             * @default []
+             */
+            sources_failed: string[];
         } & {
             [key: string]: unknown;
         };
@@ -62103,6 +62180,16 @@ export interface components {
              * @default
              */
             active_provider: string;
+            /**
+             * Switched
+             * @default false
+             */
+            switched: boolean;
+            /**
+             * Switch Error
+             * @default
+             */
+            switch_error: string;
             /** Providers */
             providers?: {
                 [key: string]: unknown;
@@ -64404,6 +64491,25 @@ export interface components {
             days_kept: number;
             /** Timestamp */
             timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MemoryCleanupResult */
+        MemoryCleanupResult: {
+            /**
+             * Verbatim Turns Deleted
+             * @default 0
+             */
+            verbatim_turns_deleted: number;
+            /** Verbatim Error */
+            verbatim_error?: string | null;
+            /**
+             * Past Questions Deleted
+             * @default 0
+             */
+            past_questions_deleted: number;
+            /** Past Questions Error */
+            past_questions_error?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -67676,25 +67782,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** PermissionAddRuleRequest */
-        PermissionAddRuleRequest: {
-            /**
-             * Tool
-             * @default Bash
-             */
-            tool: string;
-            /** Pattern */
-            pattern: string;
-            /** Action */
-            action: string;
-            /**
-             * Description
-             * @default
-             */
-            description: string;
-        } & {
-            [key: string]: unknown;
-        };
         /** PermissionClearApprovalsResponse */
         PermissionClearApprovalsResponse: {
             /** Status */
@@ -67733,13 +67820,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** PermissionModeRequest */
-        PermissionModeRequest: {
-            /** Mode */
-            mode: string;
-        } & {
-            [key: string]: unknown;
-        };
         /** PermissionModeResponse */
         PermissionModeResponse: {
             /** Mode */
@@ -67750,27 +67830,6 @@ export interface components {
             is_admin_only: boolean;
             /** Allowed Modes */
             allowed_modes: string[];
-        } & {
-            [key: string]: unknown;
-        };
-        /** PermissionRemoveRuleRequest */
-        PermissionRemoveRuleRequest: {
-            /**
-             * Tool
-             * @default Bash
-             */
-            tool: string;
-            /** Pattern */
-            pattern: string;
-        } & {
-            [key: string]: unknown;
-        };
-        /** PermissionRuleMutateResponse */
-        PermissionRuleMutateResponse: {
-            /** Status */
-            status: string;
-            /** Message */
-            message: string;
         } & {
             [key: string]: unknown;
         };
@@ -68241,6 +68300,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * PlanGroupStatus
+         * @enum {string}
+         */
+        PlanGroupStatus: "active" | "paused" | "archived";
         /** PlanPresentationRequest */
         PlanPresentationRequest: {
             /** Workflow Id */
@@ -68477,6 +68541,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** PluginDiscoverResponse */
+        PluginDiscoverResponse: {
+            /** Discovered */
+            discovered: {
+                [key: string]: unknown;
+            }[];
+            /** Count */
+            count: number;
+            /** Refused */
+            refused: components["schemas"]["RefusedPlugin"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** PluginEnvStatusEntry */
         PluginEnvStatusEntry: {
             /** Configured */
@@ -68645,8 +68722,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["PlanGroupStatus"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -69051,8 +69127,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["PlanGroupStatus"] | null;
             /** Portfolio Id */
             portfolio_id?: string | null;
         } & {
@@ -69376,8 +69451,7 @@ export interface components {
             name?: string | null;
             /** Description */
             description?: string | null;
-            /** Status */
-            status?: string | null;
+            status?: components["schemas"]["ProjectWorkStatus"] | null;
             /** Lead Agent Id */
             lead_agent_id?: string | null;
             /** Lead User Id */
@@ -69393,6 +69467,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * ProjectWorkStatus
+         * @enum {string}
+         */
+        ProjectWorkStatus: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
         /** PrometheusMCPExecuteResponse */
         PrometheusMCPExecuteResponse: {
             [key: string]: unknown;
@@ -70323,7 +70402,7 @@ export interface components {
          * RedisDatabase
          * @enum {integer}
          */
-        RedisDatabase: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 13 | 14 | 15 | 8 | 0;
+        RedisDatabase: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 8 | 0;
         /** RedisFileScanRequest */
         RedisFileScanRequest: {
             /** File Path */
@@ -70511,6 +70590,15 @@ export interface components {
             message: string;
             /** Poll Url */
             poll_url: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RefusedPlugin */
+        RefusedPlugin: {
+            /** Name */
+            name: string;
+            /** Reason */
+            reason: string;
         } & {
             [key: string]: unknown;
         };
@@ -70953,6 +71041,8 @@ export interface components {
              * @default 0
              */
             facts_stored: number;
+            /** Not Checked */
+            not_checked?: string[];
         } & {
             [key: string]: unknown;
         };
@@ -72291,6 +72381,11 @@ export interface components {
              * @default 0
              */
             items_stored: number;
+            /**
+             * Items Failed
+             * @default 0
+             */
+            items_failed: number;
             /**
              * Parsed Count
              * @default 0
@@ -74140,6 +74235,7 @@ export interface components {
             kb_cleanup?: components["schemas"]["KbCleanupResult"] | null;
             transcript_cleanup?: components["schemas"]["TranscriptCleanupResult"] | null;
             knowledge_context_cleanup?: components["schemas"]["KnowledgeContextCleanupResult"] | null;
+            memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -75976,6 +76072,24 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** StoredCopiesResponse */
+        StoredCopiesResponse: {
+            /** Copies */
+            copies: components["schemas"]["StoredCopy"][];
+            /** Scope */
+            scope: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** StoredCopy */
+        StoredCopy: {
+            /** File */
+            file: string;
+            /** Key */
+            key: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** StreamingSessionRequest */
         StreamingSessionRequest: {
             /** User Id */
@@ -76161,6 +76275,19 @@ export interface components {
             cognitive_flow?: {
                 [key: string]: unknown;
             }[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** StuckConversationFile */
+        StuckConversationFile: {
+            /** File Id */
+            file_id: string;
+            /** File Size */
+            file_size?: number | null;
+            /** Failed Attempts */
+            failed_attempts: number;
+            /** Last Reason */
+            last_reason?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -85886,6 +86013,44 @@ export interface operations {
             };
         };
     };
+    list_env_secret_copies_api_settings_env_secret_copies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredCopiesResponse"];
+                };
+            };
+        };
+    };
+    propose_env_secret_copy_removal_api_settings_env_secret_copies_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CopyRemovalRequestResponse"];
+                };
+            };
+        };
+    };
     get_settings_api_settings__get: {
         parameters: {
             query?: never;
@@ -86021,7 +86186,9 @@ export interface operations {
     };
     save_backend_settings_api_settings_backend_post: {
         parameters: {
-            query?: never;
+            query?: {
+                remove?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -86077,7 +86244,9 @@ export interface operations {
     };
     save_full_config_api_settings_config_post: {
         parameters: {
-            query?: never;
+            query?: {
+                remove?: string[];
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -88130,9 +88299,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConversationFileCleanupStatus"];
                 };
             };
         };
@@ -89314,11 +89481,9 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["SearchRequest"];
             };
         };
         responses: {
@@ -95987,6 +96152,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_llm_provider_switch_api_llm_switch_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_LLMProviderSwitchData_"];
                 };
             };
         };
@@ -106558,11 +106742,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: {
-                            [key: string]: unknown;
-                        }[];
-                    };
+                    "application/json": components["schemas"]["PluginDiscoverResponse"];
                 };
             };
         };
@@ -131767,9 +131947,7 @@ export interface operations {
     };
     get_permission_mode_api_permissions_mode_get: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -131782,47 +131960,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PermissionModeResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_permission_mode_api_permissions_mode_put: {
-        parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionModeRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionModeResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -131846,75 +131983,9 @@ export interface operations {
             };
         };
     };
-    add_permission_rule_api_permissions_rules_post: {
-        parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionAddRuleRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionRuleMutateResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_permission_rule_api_permissions_rules_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PermissionRemoveRuleRequest"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PermissionRuleMutateResponse"];
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     check_command_api_permissions_check_post: {
         parameters: {
-            query?: {
-                is_admin?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;

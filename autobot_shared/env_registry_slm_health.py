@@ -102,6 +102,7 @@ register_env_var(
         default=8080,
         description="Host port the compose SLM GUI publishes plain HTTP on; the frontend holds 80 (#20620).",
         component="slm",
+        range=(1, 65535),
     )
 )
 register_env_var(
@@ -161,5 +162,20 @@ register_env_var(
         ),
         component="slm",
         range=(60, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_UNIT_SETTLE_SECONDS",
+        type=float,
+        default=30.0,
+        description=(
+            "Seconds a just-restarted service without a health URL must keep running before code sync "
+            "calls it confirmed. Raising it catches a later crash; each resolve then takes that much longer "
+            "(autobot-slm-backend/services/restart_outcome.py, #24021)."
+        ),
+        component="slm",
+        range=(1.0, 600.0),
     )
 )

@@ -474,7 +474,7 @@ onMounted(() => {
   padding: var(--spacing-2) var(--spacing-4);
   background: var(--color-error-bg);
   border-bottom: 1px solid var(--color-error-border);
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-sm);
 }
 

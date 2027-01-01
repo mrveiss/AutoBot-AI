@@ -53,7 +53,11 @@ from pydantic import BaseModel, ValidationError  # noqa: E402
 
 from autobot_shared.async_compat import run_or_schedule  # noqa: E402
 from autobot_shared.auth.jwt_core import JWTDecodeError, JWTExpiredError  # noqa: E402
+from autobot_shared.auth.mcp_tool_permissions import required_permission  # noqa: E402
+from autobot_shared.auth.permissions import is_admin_role, role_has_permission  # noqa: E402
 from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
+from autobot_shared.security.failure_description import describe_failure  # noqa: E402
+from autobot_shared.security.redaction import safe_log_text  # noqa: E402
 from autobot_shared.ssot_config import config  # noqa: E402
 from services.mcp_isolation_config import (  # noqa: E402
     RESULT_TOO_LARGE_CODE,
@@ -61,7 +65,15 @@ from services.mcp_isolation_config import (  # noqa: E402
     apply_rlimits,
     renew_cpu_allowance,
 )
-from services.mcp_tool_routes import GET_TOOLS, TOOL_ROUTE_NAMES, WRITE_REFUSAL  # noqa: E402
+from services.mcp_tool_routes import (  # noqa: E402
+    ADMIN_GATED_BRIDGES,
+    GET_TOOLS,
+    TOOL_ROUTE_NAMES,
+    WRITE_REFUSAL,
+    invalid_arguments_text,
+    run_task_id,
+)
+from services.worker_call_context import sent_call_context  # noqa: E402
 from utils.workspaces_root import bind_workspace_claim  # noqa: E402
 
 logger = get_logger("mcp_worker")
@@ -80,6 +92,10 @@ _JSONRPC = "2.0"
 
 class ToolArgumentsError(Exception):
     """The arguments do not fit the tool's body model; the message names fields only."""
+
+
+class CallerRefusedError(Exception):
+    """No caller was passed with the call, or it may not use the tool."""
 
 
 def _apply_rlimits() -> None:
@@ -126,43 +142,60 @@ def _body_argument(annotation: Any, tool_name: str, arguments: Dict[str, Any]) -
     try:
         return annotation.model_validate(arguments)
     except ValidationError as exc:
-        fields = sorted({".".join(str(part) for part in error["loc"]) or "body" for error in exc.errors()})
-        raise ToolArgumentsError(f"invalid arguments for {tool_name}: {', '.join(fields)}") from None
+        raise ToolArgumentsError(invalid_arguments_text(tool_name, [error["loc"] for error in exc.errors()])) from None
 
 
-def _endpoint_kwargs(bridge: Any, endpoint: Callable, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+def _require_caller(bridge_name: str, tool_name: str, caller: Any) -> str:
+    """The role of the call's caller; raises unless that role may use *tool_name*.
+
+    This stands in for the route's and router's dependencies, which do not run here: the tool's declared
+    permission (``check_mcp_tool_permission``) and, on an admin-only bridge, an administrator
+    (``check_admin_permission``). *caller* is what the dispatcher judged, never anything from the arguments.
+    """
+    role = caller.get("role") if isinstance(caller, dict) else None
+    permission = required_permission(tool_name)
+    allowed = isinstance(role, str) and permission is not None and role_has_permission(role, permission.value)
+    if allowed and bridge_name in ADMIN_GATED_BRIDGES:
+        allowed = is_admin_role(role)
+    if not allowed:
+        raise CallerRefusedError(f"{tool_name}: no caller who may use this tool")
+    return str(role)
+
+
+def _endpoint_kwargs(
+    bridge: Any, endpoint: Callable, tool_name: str, arguments: Dict[str, Any], role: str
+) -> Dict[str, Any]:
     """The keyword arguments for *endpoint*, as FastAPI would build them from a JSON body.
 
-    No route or router dependency runs here, so none of them checks this call. It is authorised before it
-    reaches the worker: the dispatcher judges the role (for an admin-only bridge the turn's and the account's)
-    and commits the ``admitted`` record, and when run tokens are enforced ``_validate_run_jwt_param`` has
-    verified this request's token. An admin-gate parameter therefore gets None. Any other dependency supplies a
-    value the handler needs and that does not exist here, so the call is refused.
+    A parameter filled by ``Depends`` gets the value the dependency would return, or the call is refused; it is
+    never left to its default. The admin gate returns True for an administrator, so it gets True when *role* is
+    one. Any other dependency supplies a value that does not exist here.
     """
     admin_gate = getattr(bridge, "check_admin_permission", None)
     kwargs: Dict[str, Any] = {}
     for name, parameter in inspect.signature(endpoint, eval_str=True).parameters.items():
         if not isinstance(parameter.default, Depends):
             kwargs[name] = _body_argument(parameter.annotation, tool_name, arguments)
-        elif admin_gate is not None and parameter.default.dependency is admin_gate:
-            kwargs[name] = None
+        elif admin_gate is not None and parameter.default.dependency is admin_gate and is_admin_role(role):
+            kwargs[name] = True
         else:
             raise RuntimeError(f"tool {tool_name} needs a request dependency a worker cannot supply")
     return kwargs
 
 
-async def _invoke_tool(bridge: Any, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
-    """Dispatch *tool_name* on *bridge* module.
+async def _invoke_tool(bridge: Any, tool_name: str, arguments: Dict[str, Any], caller: Any = None) -> Dict[str, Any]:
+    """Dispatch *tool_name* on *bridge* module for *caller* (``{"role": ...}``).
 
-    Prefers a module-level ``mcp_call_tool(name, arguments)`` coroutine.
-    Otherwise calls the handler of the tool's route (GET for the tools in ``GET_TOOLS``) with its arguments
-    built by :func:`_endpoint_kwargs`.
+    A call without a caller who may use the tool is refused first. Then a module-level
+    ``mcp_call_tool(name, arguments)`` coroutine is preferred; otherwise the handler of the tool's route (GET for
+    the tools in ``GET_TOOLS``) is called with its arguments built by :func:`_endpoint_kwargs`.
     """
+    role = _require_caller(bridge.__name__.rsplit(".", 1)[-1], tool_name, caller)
     if hasattr(bridge, "mcp_call_tool"):
         return await bridge.mcp_call_tool(tool_name, arguments)
 
     endpoint = _tool_endpoint(bridge, tool_name)
-    result = endpoint(**_endpoint_kwargs(bridge, endpoint, tool_name, arguments))
+    result = endpoint(**_endpoint_kwargs(bridge, endpoint, tool_name, arguments, role))
     if inspect.isawaitable(result):
         result = await result
     return jsonable_encoder(result)
@@ -219,9 +252,11 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     try:
-        await _validate_run_jwt_param(params)
+        claims = await _validate_run_jwt_param(params)
+        if claims is not None and claims.get("task_id") != run_task_id(str(params.get("tool"))):
+            raise PermissionError("run_jwt: the token is for another tool")
     except PermissionError as exc:
-        logger.warning("worker: JWT auth rejected: %s", exc)
+        logger.warning("worker: JWT auth rejected: %s", safe_log_text(exc))
         return _error(req_id, -32001, "run_jwt: the call's token was not accepted")
 
     # #22474: what the main process verified in this call's token; rebound every call, so none outlives its own
@@ -229,16 +264,20 @@ async def _handle_request(bridge: Any, req: Dict[str, Any]) -> Dict[str, Any]:
     tool = params.get("tool")
     args = params.get("arguments") or {}
     try:
-        result = await _invoke_tool(bridge, tool, args)
+        with sent_call_context(params.get("call_context")):  # #24191: what the backend read; no Redis here
+            result = await _invoke_tool(bridge, tool, args, params.get("caller"))
         return {"jsonrpc": _JSONRPC, "id": req_id, "result": result}
     except ToolArgumentsError as exc:
         return _error(req_id, -32602, str(exc))
-    except HTTPException as exc:  # the handler's own refusal: its detail stays in the log
-        logger.info("worker: tool %s refused with %s: %s", tool, exc.status_code, exc.detail)
-        fixed = exc.detail == WRITE_REFUSAL  # a fixed public text; any other detail stays in the log
+    except CallerRefusedError as exc:
+        logger.warning("worker: tool %s refused: %s", tool, type(exc).__name__)
+        return _error(req_id, -32000, str(exc))
+    except HTTPException as exc:  # the handler's own refusal: neither the caller nor the log gets its detail
+        logger.info("worker: tool %s refused with %s: %s", tool, exc.status_code, describe_failure(exc))
+        fixed = exc.detail == WRITE_REFUSAL  # a fixed public text, the only detail that is passed on
         return _error(req_id, -32000, WRITE_REFUSAL if fixed else f"{tool}: refused with status {exc.status_code}")
-    except Exception:
-        logger.exception("worker: tool %s raised", tool)
+    except Exception as exc:
+        logger.error("worker: tool %s raised %s", tool, describe_failure(exc))
         return _error(req_id, -32000, f"{tool}: the tool failed")
 
 

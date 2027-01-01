@@ -34,6 +34,12 @@ from eval.store import GoldenTrajectory
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _no_memory_stores(monkeypatch):
+    """#23894: the eval also purges its session's saved memory; the stores are tested apart."""
+    monkeypatch.setattr("api.chat_memory_cleanup.purge_chat_memory", AsyncMock())
+
+
 class _Redis:
     async def set(self, k, v, ex=None):
         pass

@@ -493,15 +493,12 @@ class RealtimeMCPBridge:
 
     async def _screened_inprocess(self, name: str, arguments: dict[str, Any]) -> Any:
         """:meth:`_call_inprocess`, its result and error text checked as the MCP client's are (#23752)."""
-        from skills.sync.mcp_client import RAN_NOTE, screened_value  # noqa: PLC0415
+        from skills.sync.mcp_client import RAN_NOTE, raise_checked, screened_value  # noqa: PLC0415
 
         try:
             result = await self._call_inprocess(name, arguments)
         except Exception as exc:
-            text = str(exc)
-            if (safe := await screened_value(text, label=name, what="error")) != text:
-                raise RuntimeError(safe) from None
-            raise
+            await raise_checked(exc, label=name)
         return await screened_value(result, label=name, what="tool output", note=RAN_NOTE)
 
     @staticmethod

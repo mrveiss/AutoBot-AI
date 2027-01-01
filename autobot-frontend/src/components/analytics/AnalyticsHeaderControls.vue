@@ -32,32 +32,32 @@
         </BaseButton>
 
         <!-- Enhanced Debug Controls -->
-        <div class="debug-controls" style="margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap;">
-          <button @click="emit('test-declarations')" class="btn-debug btn-debug-success">{{ $t('analytics.codebase.buttons.testDeclarations') }}</button>
-          <button @click="emit('test-duplicates')" class="btn-debug btn-debug-warning">{{ $t('analytics.codebase.buttons.testDuplicates') }}</button>
-          <button @click="emit('test-hardcodes')" class="btn-debug btn-debug-error">{{ $t('analytics.codebase.buttons.testHardcodes') }}</button>
-          <button @click="emit('test-npu')" class="btn-debug btn-debug-purple">{{ $t('analytics.codebase.buttons.testNpu') }}</button>
-          <button @click="emit('test-data-state')" class="btn-debug btn-debug-info">{{ $t('analytics.codebase.buttons.debugState') }}</button>
-          <button @click="emit('reset-state')" class="btn-debug btn-debug-orange">{{ $t('analytics.codebase.buttons.resetState') }}</button>
-          <button @click="emit('test-all-endpoints')" class="btn-debug btn-debug-cyan">{{ $t('analytics.codebase.buttons.testAllApis') }}</button>
+        <div class="debug-controls">
+          <button @click="emit('test-declarations')" class="btn-debug">{{ $t('analytics.codebase.buttons.testDeclarations') }}</button>
+          <button @click="emit('test-duplicates')" class="btn-debug">{{ $t('analytics.codebase.buttons.testDuplicates') }}</button>
+          <button @click="emit('test-hardcodes')" class="btn-debug">{{ $t('analytics.codebase.buttons.testHardcodes') }}</button>
+          <button @click="emit('test-npu')" class="btn-debug">{{ $t('analytics.codebase.buttons.testNpu') }}</button>
+          <button @click="emit('test-data-state')" class="btn-debug">{{ $t('analytics.codebase.buttons.debugState') }}</button>
+          <button @click="emit('reset-state')" class="btn-debug">{{ $t('analytics.codebase.buttons.resetState') }}</button>
+          <button @click="emit('test-all-endpoints')" class="btn-debug">{{ $t('analytics.codebase.buttons.testAllApis') }}</button>
           <!-- Issue #527: API Endpoint Checker -->
-          <button @click="emit('api-coverage')" :disabled="loadingApiEndpoints" class="btn-debug btn-debug-indigo">
+          <button @click="emit('api-coverage')" :disabled="loadingApiEndpoints" class="btn-debug">
             <Icon :name="loadingApiEndpoints ? 'spinner' : 'plug'" :spin="loadingApiEndpoints" />
             {{ loadingApiEndpoints ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.buttons.apiCoverage') }}
           </button>
           <!-- Code Intelligence / Anti-Pattern Detection -->
-          <button @click="emit('code-smells')" :disabled="analyzingCodeSmells" class="btn-debug btn-debug-pink">
+          <button @click="emit('code-smells')" :disabled="analyzingCodeSmells" class="btn-debug">
             <Icon :name="analyzingCodeSmells ? 'spinner' : 'bug'" :spin="analyzingCodeSmells" />
             {{ analyzingCodeSmells ? $t('analytics.codebase.buttons.scanning') : $t('analytics.codebase.buttons.codeSmells') }}
           </button>
-          <button @click="emit('health-score')" :disabled="analyzingCodeSmells" class="btn-debug btn-debug-violet">
+          <button @click="emit('health-score')" :disabled="analyzingCodeSmells" class="btn-debug">
             <Icon name="heartbeat" /> {{ $t('analytics.codebase.buttons.healthScore') }}
           </button>
-          <button @click="emit('export-report')" :disabled="exportingReport" class="btn-debug btn-debug-secondary">
+          <button @click="emit('export-report')" :disabled="exportingReport" class="btn-debug">
             <Icon :name="exportingReport ? 'spinner' : 'file-export'" :spin="exportingReport" />
             {{ exportingReport ? $t('analytics.codebase.buttons.exporting') : $t('analytics.codebase.buttons.exportReport') }}
           </button>
-          <button @click="emit('clear-cache')" :disabled="clearingCache" class="btn-debug btn-debug-brown">
+          <button @click="emit('clear-cache')" :disabled="clearingCache" class="btn-debug">
             <Icon :name="clearingCache ? 'spinner' : 'trash-alt'" :spin="clearingCache" />
             {{ clearingCache ? $t('analytics.codebase.buttons.clearing') : $t('analytics.codebase.buttons.clearCache') }}
           </button>
@@ -127,7 +127,7 @@ const emit = defineEmits<{
 
 .header-content h2 {
   margin: var(--spacing-0) var(--spacing-0) var(--spacing-4) var(--spacing-0);
-  color: var(--text-on-primary);
+  color: var(--text-primary);
   font-size: 1.5em;
   font-weight: var(--font-semibold);
 }
@@ -141,11 +141,14 @@ const emit = defineEmits<{
 
 .btn-debug {
   padding: var(--spacing-2-5) var(--spacing-5);
-  border: none;
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  font-weight: var(--font-semibold);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.85em;
+  font-weight: 500;
   cursor: pointer;
-  transition: var(--transition-all);
+  transition: all var(--duration-200);
   display: flex;
   align-items: center;
   gap: var(--spacing-2);
@@ -164,24 +167,43 @@ const emit = defineEmits<{
 }
 
 .btn-back:hover {
-  color: var(--color-info);
+  color: var(--text-primary);
   background: var(--bg-tertiary);
 }
 
 .debug-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2-5);
   width: 100%;
+  margin-top: var(--spacing-2-5);
   padding-top: var(--spacing-3);
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-top: 1px solid var(--border-default);
 }
 
-.btn-debug {
-  font-size: 0.85em;
-  font-weight: 500;
-  transition: all var(--duration-200);
+.btn-debug:hover:not(:disabled) {
+  background: var(--bg-tertiary);
 }
 
-.btn-debug:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-md);
+.btn-debug:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+@media (max-width: 768px) {
+  .header-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .debug-controls {
+    flex-direction: column;
+    gap: var(--spacing-2);
+  }
+
+  .btn-debug {
+    justify-content: center;
+    width: 100%;
+  }
 }
 </style>

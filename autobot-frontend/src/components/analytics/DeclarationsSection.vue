@@ -1,5 +1,5 @@
 <template>
-  <div class="declarations-section analytics-section">
+  <div class="declarations-section analytics-section plain-section">
     <h3>
       <Icon name="code" /> {{ $t('analytics.declarations.title') }}
       <span v-if="declarations && declarations.length > 0" class="total-count">
@@ -34,7 +34,6 @@
           v-for="(typeData, type) in declarationsByType"
           :key="type"
           class="summary-card"
-          :class="getDeclarationTypeClass(String(type))"
         >
           <div class="summary-value">{{ typeData.declarations.length.toLocaleString() }}</div>
           <div class="summary-label">{{ formatDeclarationType(String(type)) }}</div>
@@ -146,7 +145,7 @@ const isExpandedType = typeExpansion.isExpanded
 // Issue #4036: Memoized type grouping with export counts
 const declarationsByType = useGroupingMemo(
   () => {
-    const groups: Record<string, { declarations: Declaration[], exportedCount: number }> = {}
+    const groups: Record<string, { declarations: Declaration[], exportedCount: number }> = Object.create(null)
     props.declarations.forEach(d => {
       const type = d.declaration_type || 'unknown'
       if (!groups[type]) {
@@ -171,137 +170,14 @@ const formatDeclarationType = (type: string): string => {
   // Fall back to capitalized type name if key not found
   return translated !== key ? translated : type.charAt(0).toUpperCase() + type.slice(1)
 }
-
-const getDeclarationTypeClass = (type: string): string => {
-  const classes: Record<string, string> = {
-    function: 'type-function',
-    class: 'type-class',
-    method: 'type-method',
-    variable: 'type-variable',
-    constant: 'type-constant',
-    interface: 'type-interface',
-    type: 'type-type'
-  }
-  return classes[type] || 'type-other'
-}
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
-.declarations-section {
-  margin-bottom: var(--spacing-6);
-}
-
-.declarations-section h3 {
-  color: var(--color-info);
-  margin-bottom: var(--spacing-4);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  flex-wrap: wrap;
-}
-
-.total-count {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.section-content {
-  background: var(--bg-active);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-4);
-}
-
-/* #5368: loading state shown during scan in progress */
-.section-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-6);
-  background: var(--bg-active);
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
 
 .section-loading i {
-  color: var(--color-info);
-}
-
-.summary-cards {
-  display: flex;
-  gap: var(--spacing-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--spacing-5);
-}
-
-.summary-card {
-  padding: var(--spacing-3) var(--spacing-5);
-  border-radius: var(--radius-lg);
-  text-align: center;
-  min-width: 80px;
-}
-
-.summary-card.total { background: var(--bg-active); }
-.summary-card.type-function { background: var(--chart-green-bg); }
-.summary-card.type-class { background: var(--chart-purple-bg); }
-.summary-card.type-method { background: var(--chart-blue-bg); }
-.summary-card.type-variable { background: var(--chart-orange-bg); }
-.summary-card.type-constant { background: var(--chart-red-bg); }
-.summary-card.type-interface { background: var(--color-info-bg); }
-.summary-card.type-type { background: var(--color-primary-bg); }
-.summary-card.type-other { background: var(--bg-hover); }
-
-.summary-value {
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  color: var(--text-primary);
-}
-
-.summary-label {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.accordion-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-}
-
-.accordion-group {
-  background: var(--bg-hover);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.accordion-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--spacing-3) var(--spacing-4);
-  cursor: pointer;
-  transition: background var(--duration-200) var(--ease-in-out);
-}
-
-.accordion-header:hover {
-  background: var(--bg-active);
-}
-
-.header-info {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.header-name {
-  font-weight: var(--font-semibold);
-  color: var(--text-primary);
-}
-
-.header-count {
-  color: var(--text-tertiary);
-  font-size: var(--text-sm);
+  color: var(--info-fg);
 }
 
 .export-badge {
@@ -309,8 +185,8 @@ const getDeclarationTypeClass = (type: string): string => {
   border-radius: var(--radius-default);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
-  background: var(--color-info-bg);
-  color: var(--color-info);
+  background: var(--info-bg);
+  color: var(--info-fg);
 }
 
 .export-badge.small {
@@ -318,75 +194,7 @@ const getDeclarationTypeClass = (type: string): string => {
   padding: var(--spacing-px) var(--spacing-1-5);
 }
 
-.accordion-items {
-  padding: 0 var(--spacing-4) var(--spacing-4);
-}
-
-.list-item {
-  background: var(--bg-active);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-2-5) var(--spacing-3);
-  margin-bottom: var(--spacing-1-5);
-  border-left: 3px solid var(--border-default);
-}
-
 .list-item.item-exported {
   border-left-color: var(--color-info);
-}
-
-.item-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-1);
-}
-
-.item-name {
-  color: var(--text-primary);
-  font-weight: var(--font-medium);
-  font-family: var(--font-mono);
-}
-
-.item-location {
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
-}
-
-.accordion-enter-active,
-.accordion-leave-active {
-  transition: all var(--duration-300) var(--ease-in-out);
-}
-
-.accordion-enter-from,
-.accordion-leave-to {
-  opacity: 0;
-  max-height: 0;
-}
-
-.section-export-buttons {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-left: auto;
-}
-
-.export-btn {
-  padding: var(--spacing-1) var(--spacing-2-5);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-md);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: 0.8em;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  transition: all var(--duration-150) var(--ease-out);
-}
-
-.export-btn:hover {
-  background: var(--bg-card);
-  border-color: var(--color-info-dark);
-  color: var(--text-primary);
 }
 </style>

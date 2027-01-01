@@ -4,7 +4,7 @@
 # Author: mrveiss
 """No MCP path hands on a server's text without a content firewall verdict (#23752).
 
-Covers every module named ``*mcp*`` under ``services`` and ``skills/sync``, so a new one is read as it is added.
+Covers every module named ``*mcp*`` under ``services``, ``skills`` and ``skills/sync``, so a new one is read as it is added.
 ``repo_tests/_mcp_text_flow.py`` states what the detector follows and what it cannot see.
 """
 
@@ -17,13 +17,15 @@ from repo_tests._paths import repo_root
 from autobot_shared.testfile_names import is_test_filename
 
 _BACKEND = repo_root() / "autobot-backend"
-#: 21 modules when this was written; far fewer means a folder moved and the guard reads next to nothing.
+#: 23 modules when this was written; far fewer means a folder moved and the guard reads next to nothing.
 _MIN_MODULES = 15
 #: Below the judgement by design, with the number of exits that may be: each hands the server's answer to a caller
 #: that this guard reads. A further raw exit in one of them fails too.
 _RAW_BY_DESIGN = {
-    ("services/mcp_isolated_runtime.py", "IsolatedBridgeClient._raw_request"): 1,  # the worker's wire itself
+    ("services/mcp_isolated_runtime.py", "IsolatedBridgeClient._drain_and_read"): 1,  # the worker's wire itself
+    ("services/mcp_isolated_runtime.py", "IsolatedBridgeClient._raw_request"): 1,  # the same, parsed
     ("services/mcp_isolated_runtime.py", "IsolatedBridgeClient.call_tool"): 2,  # read by the dispatcher
+    ("skills/mcp_process.py", "MCPProcessManager._recv"): 1,  # the skill's wire: read by every method there
     ("skills/sync/mcp_transport.py", "StdioTransport.receive"): 1,  # the server's wire: read by the client
     ("skills/sync/mcp_client.py", "MCPClient._reply"): 1,  # read by ``_call``
     ("skills/sync/mcp_client.py", "MCPClient._call"): 1,  # its result: read by every method that returns one
@@ -32,7 +34,7 @@ _RAW_BY_DESIGN = {
 
 
 def _modules() -> list[str]:
-    found = [*_BACKEND.glob("services/*mcp*.py"), *_BACKEND.glob("skills/sync/mcp*.py")]
+    found = [f for folder in ("services", "skills", "skills/sync") for f in (_BACKEND / folder).glob("*mcp*.py")]
     return sorted(f.relative_to(_BACKEND).as_posix() for f in found if not is_test_filename(f.name))
 
 
@@ -61,6 +63,7 @@ def test_two_methods_of_one_name_are_each_reported() -> None:
         ("services/realtime_mcp_bridge.py", "screened_value"),
         ("skills/sync/mcp_client.py", "screened_value"),
         ("skills/sync/mcp_client.py", "_screened"),
+        ("skills/mcp_process.py", "_checked_answer"),
     ],
 )
 def test_each_path_fails_the_guard_without_its_check(module: str, screen: str) -> None:

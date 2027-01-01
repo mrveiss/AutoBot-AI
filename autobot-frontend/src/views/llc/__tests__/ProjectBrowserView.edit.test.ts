@@ -11,8 +11,8 @@
  * it", which was exactly right.
  *
  * WHY THESE ASSERT THE REQUEST BODY AND NOT THE RENDERED CARD. `update_project`
- * applies `model_dump(exclude_none=True)`, so an unchanged value is a silent
- * no-op write and a `null` does nothing at all (#17694). A test that only
+ * writes every field the request holds, so an unchanged value is a silent no-op
+ * write and a `null` clears the field (#17694). A test that only
  * checked the card updated would pass against a handler that sent every field
  * every time -- which works, and quietly rewrites values the user did not
  * touch. The body is the thing under test.
@@ -127,10 +127,9 @@ describe('ProjectBrowserView edit (#17681)', () => {
   })
 
   it('offers exactly the five values of the projectstatus enum', async () => {
-    // Read off `llc/models/sprint.py:118-131`. A sixth option, or a missing
-    // one, means the form and the column have drifted -- and the API takes an
-    // unvalidated string, so the database is the only thing that would object
-    // (#17694).
+    // `ProjectWorkStatus` in `llc/models/enums.py`. A sixth option, or a missing
+    // one, means the form and the API have drifted, and the API answers 422 to a
+    // value it does not know (#17694).
     const wrapper = await openEditor()
 
     const options = wrapper.find('select').findAll('option').map(o => o.attributes('value'))
@@ -154,6 +153,25 @@ describe('ProjectBrowserView edit (#17681)', () => {
     // The whole point: description, status, target_date and auto_rollover are
     // untouched and must not be in the request.
     expect(body).toEqual({ name: 'New name' })
+  })
+
+  it('clears the target date with null, because an empty string is not a date', async () => {
+    get.mockImplementation((url?: string) => {
+      if (url?.endsWith('/projects')) return Promise.resolve([{ ...PROJECT, target_date: '2026-03-01' }])
+      if (url?.includes('/velocity')) return Promise.resolve({ sprints: [] })
+      return Promise.resolve([])
+    })
+    patch.mockResolvedValue({ ...PROJECT })
+    const wrapper = mount(ProjectBrowserView, mountOpts)
+    await flushPromises()
+    await byText(wrapper, P.edit)!.trigger('click')
+    await flushPromises()
+
+    await wrapper.find('#edit-project-target-date').setValue('')
+    await byText(wrapper, P.saveAction)!.trigger('click')
+    await flushPromises()
+
+    expect(patch.mock.calls[0][1]).toEqual({ target_date: null })
   })
 
   it('sends nothing at all when nothing was changed', async () => {

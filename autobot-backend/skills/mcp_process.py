@@ -24,6 +24,7 @@ from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
 from skills.mcp_trace import MCPSpan, new_span, write_span
+from skills.sync.mcp_client import MAY_HAVE_RUN_NOTE, RAN_NOTE, MCPContentWithheld, screened_value
 
 logger = get_logger(__name__)
 
@@ -39,6 +40,16 @@ class _MCPProcess:
     proc: asyncio.subprocess.Process
     tmpfile: str
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
+
+
+async def _checked_answer(value: Any, *, label: str, what: str, note: str = "") -> Any:
+    """*value* from a skill's server as the MCP client's check lets it travel on (#23752); RuntimeError if withheld."""
+    if value is None:
+        return None
+    try:
+        return await screened_value(value, label=label, what=what, note=note)
+    except MCPContentWithheld as exc:
+        raise RuntimeError(str(exc)) from None
 
 
 class MCPProcessManager:
@@ -111,10 +122,11 @@ class MCPProcessManager:
             )
             resp = await asyncio.wait_for(self._recv(entry), timeout=STARTUP_TIMEOUT)
             if "error" in resp:
-                raise RuntimeError(f"Skill '{name}' failed to start: {resp['error']}")
-        except asyncio.TimeoutError as exc:
+                error = await _checked_answer(resp["error"], label="initialize", what="error")
+                raise RuntimeError(f"Skill '{name}' failed to start: {error}")
+        except asyncio.TimeoutError:
             await self.stop(name)
-            raise RuntimeError(f"Skill '{name}' failed to start: timeout") from exc
+            raise RuntimeError(f"Skill '{name}' failed to start: timeout") from None
         except RuntimeError:
             await self.stop(name)
             raise
@@ -127,7 +139,7 @@ class MCPProcessManager:
         return entry.proc.returncode is None
 
     async def list_tools(self, name: str) -> List[Dict[str, Any]]:
-        """Call tools/list on the skill server and return tool descriptors."""
+        """Call tools/list on the skill server and return its tool descriptors, checked as one text (#23752)."""
         entry = self._get_entry(name)
         async with entry._lock:
             await self._send(
@@ -135,12 +147,13 @@ class MCPProcessManager:
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
             )
             resp = await asyncio.wait_for(self._recv(entry), timeout=CALL_TIMEOUT)
-        return resp.get("result", {}).get("tools", [])
+        tools = resp.get("result", {}).get("tools", [])
+        return await _checked_answer(tools, label="tools/list", what="tool definition")
 
     async def call_tool(self, name: str, tool: str, args: Dict[str, Any]) -> Any:
-        """Call a named tool on the skill server and return its result.
+        """Call a named tool on the skill server and return its result as the content check lets it travel on.
 
-        Raises RuntimeError if the tool call returns an error.
+        Raises RuntimeError if the tool call returns an error or its answer is withheld (#23752).
         Each call produces an MCPSpan written to Redis fire-and-forget (Issue #4413).
         """
         entry = self._get_entry(name)
@@ -167,12 +180,10 @@ class MCPProcessManager:
                 )
                 resp = await asyncio.wait_for(self._recv(entry), timeout=CALL_TIMEOUT)
             if "error" in resp:
-                error_str = str(resp["error"])
-                raise RuntimeError(f"Tool call failed: {resp['error']}")
-            result = resp.get("result")
+                error = await _checked_answer(resp["error"], label=tool, what="error", note=MAY_HAVE_RUN_NOTE)
+                raise RuntimeError(f"Tool call failed: {error}")
+            result = await _checked_answer(resp.get("result"), label=tool, what="tool output", note=RAN_NOTE)
             return result
-        except RuntimeError:
-            raise
         except Exception as exc:
             error_str = str(exc)
             raise

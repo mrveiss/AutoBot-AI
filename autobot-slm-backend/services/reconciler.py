@@ -24,12 +24,12 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_once import log_once
 from autobot_shared.service_discovery import SERVICE_DISCOVERY_TTL_S
+from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso, utc_timestamp
 from config import settings
 from models.database import (
     Deployment,
     DeploymentStatus,
-    EventSeverity,
     Node,
     NodeEvent,
     NodeEventType,
@@ -57,6 +57,7 @@ from services.node_health_status import (
     strip_reserved,
 )
 from services.node_reachability import ping_all
+from services.node_run import undo_declared_roles
 from services.pending_role_provisioning import provisioner_holds, set_role_status_if_unchanged
 from services.remediation_pass import (
     NodeSelection,
@@ -68,28 +69,20 @@ from services.remediation_pass import (
 from services.self_model_store import apply_heartbeat_extra_data
 from services.service_extra_data import engine_degraded_fields, is_managed_autobot_service
 from services.service_remediation_tracker import (
+    NOT_STARTED,
+    attempts_after_failure,
     clear_service_remediation,
     log_restart_result,
     read_service_remediation,
     settle_remediation,
     tracker_after_restart,
+    which_attempt,
     write_service_remediation,
 )
 from services.service_upsert import load_node_services, remove_stale_services, upsert_service
 from services.unit_names import discovered_unit_name_ok
 
 logger = logging.getLogger(__name__)
-
-# Role to systemd service mapping
-ROLE_SERVICE_MAP: Dict[str, list] = {
-    "slm-agent": ["slm-agent"],
-    "redis": ["redis-stack-server", "redis-server", "redis"],  # canonical 1st (#16060)
-    "backend": ["autobot-backend", "autobot"],
-    "frontend": ["autobot-frontend"],
-    "npu-worker": ["autobot-npu-worker"],
-    "browser-automation": ["playwright-server", "browser-automation"],
-    "monitoring": ["prometheus", "grafana-server", "node_exporter"],
-}
 
 # Maximum remediation attempts before requiring human intervention
 MAX_REMEDIATION_ATTEMPTS = 3
@@ -153,11 +146,10 @@ REMEDIATION_PLAYBOOK_TIMEOUT_S = env_int_clamped("AUTOBOT_REMEDIATION_PLAYBOOK_T
 # found the decoupling unsafe for reasons independent of timing: (a)
 # `_restart_service_via_ansible` goes through the SINGLETON
 # `get_playbook_executor()`, and `execute_playbook` always runs
-# `_update_code_source()` first -- a `git checkout`/`fetch`/`reset --hard` in
-# the ONE shared `code_source` working tree, with nothing to serialise a
-# concurrent node-pass call against a concurrent sweep call; worst case one
-# run rewrites roles/templates under a live `ansible-playbook` whose `cwd` is
-# that same tree. (b) `AUTOBOT_SERVICE_PATTERNS` includes `^slm-`, so the
+# `_update_code_source()` first -- a `git checkout`/`fetch`/`checkout -B` in
+# the ONE shared `code_source` working tree, and nothing serialised a
+# node-pass call against a sweep call, so one could change it under the other
+# (solved: #14570, `services/code_tree_lock.py`). (b) `AUTOBOT_SERVICE_PATTERNS` includes `^slm-`, so the
 # sweep (which skips only OFFLINE nodes) can restart the SAME `slm-agent`
 # unit `_remediate_node` is independently restarting on a DEGRADED node --
 # `_heartbeat_returned` cannot attribute a resulting heartbeat to either
@@ -171,8 +163,8 @@ REMEDIATION_PLAYBOOK_TIMEOUT_S = env_int_clamped("AUTOBOT_REMEDIATION_PLAYBOOK_T
 # is capped at the SAME 180s as `REMEDIATION_PLAYBOOK_TIMEOUT_S` above. A
 # legitimate multi-minute backup/rotation restart is then killed early and
 # escalates for human review: the lesser of the two known bad outcomes. The
-# real fix (a lock on the executor, or a per-unit budget from the unit's own
-# `TimeoutStartSec`) is a design decision: #14570.
+# real fix (a per-unit budget from the unit's own `TimeoutStartSec`, or a sweep
+# that leaves `slm-agent` to the node pass) is a design decision: #14570.
 SERVICE_RESTART_PLAYBOOK_TIMEOUT_S = env_int_clamped(
     "AUTOBOT_SERVICE_RESTART_PLAYBOOK_TIMEOUT_S", REMEDIATION_PLAYBOOK_TIMEOUT_S, min_v=1
 )
@@ -260,7 +252,7 @@ def _effective_tracker_expiry_s() -> int:
     worst case, and to run the service-restart sweep off the node pass
     entirely, was reverted (review round 3 re-review): the sweep change
     introduced two Criticals of its own -- a singleton `PlaybookExecutor`
-    left with two concurrent callers racing `git reset --hard` in the one
+    left with two concurrent callers racing a forced checkout in the one
     shared `code_source` tree, and a sweep that can restart the SAME
     `slm-agent` unit `_remediate_node` is independently restarting (`^slm-`
     is itself one of `AUTOBOT_SERVICE_PATTERNS`), letting the sweep's
@@ -478,10 +470,10 @@ def _node_status_and_reason(
 def _status_change_severity(new_status: str) -> str:
     """Event severity for a heartbeat-driven status change (#665)."""
     if new_status in [NodeStatus.ERROR.value, NodeStatus.OFFLINE.value]:
-        return EventSeverity.ERROR.value
+        return Severity.ERROR.value
     if new_status == NodeStatus.DEGRADED.value:
-        return EventSeverity.WARNING.value
-    return EventSeverity.INFO.value
+        return Severity.WARNING.value
+    return Severity.INFO.value
 
 
 def _status_change_event(node, old: tuple, new: tuple, metrics: tuple) -> NodeEvent:
@@ -590,7 +582,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.HEALTH_CHECK.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=f"Node {node.hostname} reachable but agent not responding",
             details={"old_status": old_status, "reason": REASON_NO_HEARTBEAT},
         )
@@ -613,7 +605,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.HEALTH_CHECK.value,
-            severity=EventSeverity.ERROR.value,
+            severity=Severity.ERROR.value,
             message=f"Node {node.hostname} is unreachable",
             details={"old_status": old_status, "reason": "unreachable"},
         )
@@ -857,7 +849,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=(
                 f"Node {node.hostname} requires human intervention after "
                 f"{MAX_REMEDIATION_ATTEMPTS} failed remediation attempts"
@@ -952,7 +944,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=(
                 f"Node {node.hostname} still requires human intervention "
                 f"({tracker['count']} failed remediation attempts)"
@@ -967,7 +959,13 @@ class ReconcilerService:
         await db.commit()
 
     async def _record_remediation_result(
-        self, db: AsyncSession, node: Node, success: bool, tracker: dict, restarted: bool = True
+        self,
+        db: AsyncSession,
+        node: Node,
+        success: bool,
+        tracker: dict,
+        restarted: bool = True,
+        cause: str | None = None,
     ) -> None:
         """Create completion event and broadcast for remediation result.
 
@@ -986,7 +984,7 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node_id,
                 event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-                severity=EventSeverity.INFO.value,
+                severity=Severity.INFO.value,
                 message=f"SLM agent on {node.hostname} restarted and resumed heartbeating",
                 details={"action": "restart_agent", "success": True, "verified_by": "heartbeat"},
             )
@@ -1003,7 +1001,7 @@ class ReconcilerService:
             # to restart" after the event learned to distinguish the stages.
             stage = "restart" if not restarted else "heartbeat"
             failure_message = (
-                f"Failed to restart SLM agent on {node.hostname}"
+                f"Failed to restart SLM agent on {node.hostname}" + (f": {cause}" if cause == NOT_STARTED else "")
                 if not restarted
                 else f"SLM agent on {node.hostname} restarted but did not resume heartbeating"
             )
@@ -1011,13 +1009,13 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node_id,
                 event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-                severity=EventSeverity.WARNING.value,
+                severity=Severity.WARNING.value,
                 message=failure_message,
                 details={
                     "action": "restart_agent",
                     "success": False,
                     "failed_at": stage,
-                    "attempts_remaining": MAX_REMEDIATION_ATTEMPTS - tracker["count"] - 1,
+                    "attempts_remaining": MAX_REMEDIATION_ATTEMPTS - attempts_after_failure(tracker["count"], cause),
                 },
             )
             logger.warning("Remediation failed for node %s at the %s stage", node_id, stage)
@@ -1083,7 +1081,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node_id,
             event_type=NodeEventType.REMEDIATION_STARTED.value,
-            severity=EventSeverity.INFO.value,
+            severity=Severity.INFO.value,
             message=f"Starting auto-remediation for {node.hostname}",
             details={"attempt": tracker["count"] + 1, "action": "restart_agent"},
         )
@@ -1097,12 +1095,9 @@ class ReconcilerService:
             message=f"Attempting to restart SLM agent on {node.hostname}",
         )
 
-        # Try to restart the SLM agent via Ansible (#1814: prefer ansible_name)
-        ansible_target = node.ansible_target
-        restarted, _cause = await self._restart_service_via_ansible(
-            ansible_target,
-            "slm-agent",
-            timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S,
+        # Restart the SLM agent via Ansible. The run's inventory lists nodes by ID (#23972).
+        restarted, cause = await self._restart_service_via_ansible(
+            node.node_id, "slm-agent", address=node.ip_address, timeout_s=REMEDIATION_PLAYBOOK_TIMEOUT_S
         )
 
         # #14344: the restart exiting 0 is not remediation. A node whose agent
@@ -1115,12 +1110,12 @@ class ReconcilerService:
 
         # Update tracker (reset on success, increment on failure)
         self._remediation_tracker[node_id] = {
-            "count": tracker["count"] + 1 if not success else 0,
+            "count": 0 if success else attempts_after_failure(tracker["count"], cause),
             "last_attempt": now,
         }
 
         # Record result and broadcast
-        await self._record_remediation_result(db, node, success, tracker, restarted=restarted)
+        await self._record_remediation_result(db, node, success, tracker, restarted=restarted, cause=cause)
         return True
 
     async def _heartbeat_returned(self, node: Node, restarted_at: datetime) -> bool:
@@ -1162,13 +1157,14 @@ class ReconcilerService:
         hostname: str,
         service_name: str,
         timeout_s: int,
+        address: str | None = None,
     ) -> tuple[bool, str | None]:
         """Restart a systemd service on a remote node via Ansible playbook.
 
-        A timed-out run comes back `success=False` (#14524), so this always
-        returns False for it too -- what makes the timeout safe for both
-        callers (`_remediate_node`, `_remediate_failed_service`) to advance
-        their attempt counters toward escalation instead of resetting.
+        A timed-out run comes back `success=False` (#14524), so this returns False for it too, and both
+        callers (`_remediate_node`, `_remediate_failed_service`) advance their attempt counters toward
+        escalation instead of resetting. A restart refused because of a running copy never started (#23746), so
+        it does not count; `address` says whether the node is this machine, where such copies run.
 
         `timeout_s` is REQUIRED, not defaulted (review, round 2): the two
         callers restart very different shapes of unit -- `_remediate_node`
@@ -1180,22 +1176,20 @@ class ReconcilerService:
         """
         try:
             from services.playbook_executor import get_playbook_executor
+            from services.service_restart import agreed_action
 
-            executor = get_playbook_executor()
-            result = await executor.execute_playbook(
-                playbook_name="manage-service.yml",
-                limit=[hostname],
-                extra_vars={
-                    "service_name": service_name,
-                    "service_action": "restarted",
-                },
-                timeout_s=timeout_s,
-            )
+            with agreed_action(address, "restart", [service_name]):
+                result = await get_playbook_executor().execute_playbook(
+                    playbook_name="manage-service.yml",
+                    limit=[hostname],
+                    extra_vars={"service_name": service_name, "service_action": "restarted"},
+                    timeout_s=timeout_s,
+                )
             return log_restart_result(service_name, hostname, timeout_s, result)
 
         except Exception as e:
             logger.warning("Error restarting %s on %s: %s", service_name, hostname, e)
-            return False, str(e)
+            return False, NOT_STARTED if hasattr(e, "operator_message") else str(e)
 
     def reset_remediation_tracker(self, node_id: str) -> None:
         """Reset remediation tracker for a node (e.g., after manual intervention)."""
@@ -1319,7 +1313,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.REMEDIATION_COMPLETED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=(
                 f"Service {service.service_name} on {node.hostname} requires "
                 f"human intervention after {MAX_SERVICE_RESTART_ATTEMPTS} failed restart attempts: {cause}"
@@ -1341,6 +1335,7 @@ class ReconcilerService:
         service: Service,
         success: bool,
         tracker: dict,
+        cause: str | None = None,
     ) -> None:
         """Handle success/failure after service restart attempt.
 
@@ -1357,22 +1352,14 @@ class ReconcilerService:
                 message=f"Successfully restarted {service.service_name}",
             )
         else:
-            logger.warning(
-                "Failed to restart service %s on %s (attempt %d/%d)",
-                service.service_name,
-                node.node_id,
-                tracker["count"] + 1,
-                MAX_SERVICE_RESTART_ATTEMPTS,
-            )
+            which = which_attempt(tracker["count"], cause, MAX_SERVICE_RESTART_ATTEMPTS)
+            logger.warning("Failed to restart service %s on %s (%s)", service.service_name, node.node_id, which)
             await self._broadcast_service_remediation(
                 node.node_id,
                 service.service_name,
                 "completed",
                 success=False,
-                message=(
-                    f"Failed to restart {service.service_name} "
-                    f"(attempt {tracker['count'] + 1}/{MAX_SERVICE_RESTART_ATTEMPTS})"
-                ),
+                message=f"Failed to restart {service.service_name} ({which})",
             )
         await db.commit()
 
@@ -1415,12 +1402,12 @@ class ReconcilerService:
             message=f"Attempting to restart {service.service_name} on {node.hostname}",
         )
 
-        # Try to restart via Ansible (#1814: prefer ansible_name). This can be ANY
+        # Restart via Ansible, by the node's ID (#23972). This can be ANY
         # ServiceCategory.AUTOBOT unit, so it has its own timeout setting.
-        ansible_target = node.ansible_target
         success, cause = await self._restart_service_via_ansible(
-            ansible_target,
+            node.node_id,
             service.service_name,
+            address=node.ip_address,
             timeout_s=SERVICE_RESTART_PLAYBOOK_TIMEOUT_S,
         )
 
@@ -1433,7 +1420,7 @@ class ReconcilerService:
         # #20796: a start counts until it settles; #16712 AC: exhaustion names the cause.
         write_service_remediation(service, tracker_after_restart(fresh_tracker, success, cause))
 
-        await self._handle_service_restart_result(db, node, service, success, fresh_tracker)
+        await self._handle_service_restart_result(db, node, service, success, fresh_tracker, cause)
         return True
 
     async def _broadcast_service_remediation(
@@ -1534,7 +1521,7 @@ class ReconcilerService:
             event_id=str(uuid.uuid4())[:16],
             node_id=node.node_id,
             event_type=NodeEventType.ROLLBACK_STARTED.value,
-            severity=EventSeverity.WARNING.value,
+            severity=Severity.WARNING.value,
             message=f"Auto-rollback triggered for deployment {deployment.deployment_id}",
             details={
                 "deployment_id": deployment.deployment_id,
@@ -1564,11 +1551,11 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node.node_id,
                 event_type=NodeEventType.ROLLBACK_COMPLETED.value,
-                severity=EventSeverity.INFO.value,
+                severity=Severity.INFO.value,
                 message=f"Auto-rollback completed for deployment {deployment.deployment_id}",
                 details={
                     "deployment_id": deployment.deployment_id,
-                    "roles_removed": deployment.roles,
+                    "roles_removed": deployment.extra_data["auto_rollback_roles"],
                     "success": True,
                 },
             )
@@ -1584,7 +1571,7 @@ class ReconcilerService:
                 event_id=str(uuid.uuid4())[:16],
                 node_id=node.node_id,
                 event_type=NodeEventType.ROLLBACK_COMPLETED.value,
-                severity=EventSeverity.ERROR.value,
+                severity=Severity.ERROR.value,
                 message=f"Auto-rollback failed for deployment {deployment.deployment_id}",
                 details={
                     "deployment_id": deployment.deployment_id,
@@ -1622,19 +1609,17 @@ class ReconcilerService:
         Returns True if successful, False otherwise.
         """
         try:
+            removed = await undo_declared_roles(db, deployment)
+
             # Mark deployment as rolled back
             deployment.status = DeploymentStatus.ROLLED_BACK.value
             deployment.extra_data = {
                 **(deployment.extra_data or {}),
                 "auto_rollback_attempted": True,
+                "auto_rollback_roles": removed,
                 "auto_rollback_reason": f"Node status: {node.status}",
                 "auto_rollback_time": utc_timestamp(),
             }
-
-            # Remove deployed roles from node
-            current_roles = set(node.roles or [])
-            deployed_roles = set(deployment.roles or [])
-            node.roles = list(current_roles - deployed_roles)
 
             await db.commit()
 
@@ -1642,7 +1627,7 @@ class ReconcilerService:
                 "Auto-rollback completed for deployment %s on node %s - removed roles: %s",
                 deployment.deployment_id,
                 node.node_id,
-                deployment.roles,
+                removed,
             )
             return True
 
@@ -2134,7 +2119,7 @@ class ReconcilerService:
             threshold = loader.get_tls_rotate_days_before(role_name)
             if days_left <= threshold:
                 logger.warning(
-                    "TLS cert for %s expires in %d day(s) (threshold: %d). " "Run rotate-certs.yml to renew.",
+                    "TLS cert for %s expires in %d day(s) (threshold: %d). Update the node to renew it.",
                     role_name,
                     days_left,
                     threshold,

@@ -54,6 +54,7 @@ import AnalyticsView from '@/views/AnalyticsView.vue'
 import NotFoundView from '@/views/NotFoundView.vue'
 import PermissionDeniedView from '@/views/PermissionDeniedView.vue'
 import AboutView from '@/views/AboutView.vue'
+import { secretsDeepLink } from '@/utils/secretsDeepLink'
 import OnboardingWizard from '@/views/OnboardingWizard.vue'
 
 // Route configuration - Issue #729: Business-only routes, infrastructure moved to slm-admin
@@ -792,10 +793,9 @@ export const routes: RouteRecordRaw[] = [
         path: '',
         name: 'secrets-manager',
         component: () => import('@/components/security/SecretsManager.vue'),
-        meta: {
-          title: 'Secrets Manager',
-          hideInNav: true
-        }
+        // #21909: ?vault= and ?type= open one part of the list
+        props: (route) => secretsDeepLink(route.query),
+        meta: { title: 'Secrets Manager', hideInNav: true }
       },
       // Issue #6590/#10488: Virtual LLM API Keys — relocated under Secrets section
       {
@@ -1107,8 +1107,8 @@ router.beforeEach(async (to, from) => {
       }
     }
 
-    // If user is authenticated and trying to access login page, redirect to home
-    if (to.name === 'login' && userStore.isAuthenticated) {
+    // If user is authenticated and trying to access login page, redirect to home. An expired session ends below.
+    if (to.name === 'login' && userStore.isAuthenticated && !userStore.isTokenExpired()) {
       logger.debug('User already authenticated, redirecting to home')
       return { path: '/home' }
     }
@@ -1150,7 +1150,7 @@ router.beforeEach(async (to, from) => {
     }
 
     // Check for expired tokens
-    if (userStore.isAuthenticated && userStore.isTokenExpired) {
+    if (userStore.isAuthenticated && userStore.isTokenExpired()) {
       logger.debug('Token expired, logging out user')
       userStore.logout()
 

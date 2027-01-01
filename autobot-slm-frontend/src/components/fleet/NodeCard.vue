@@ -14,7 +14,7 @@ import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { SLMNode } from '@/types/slm'
 import { useFleetStore } from '@/stores/fleet'
-import { BaseAlert, createRecencyFormatter } from '@autobot/ui'
+import { BaseAlert, createRecencyFormatter, DEFAULT_SSH_PORT } from '@autobot/ui'
 
 const props = defineProps<{
   node: SLMNode
@@ -253,7 +253,7 @@ const hasFailedServices = computed(() => (serviceSummary.value?.failed ?? 0) > 0
     <div class="flex items-center justify-between mb-3">
       <div class="text-sm text-autobot-text-tertiary">
         {{ node.ip_address }}
-        <span v-if="node.ssh_port && node.ssh_port !== 22" class="text-autobot-text-tertiary">:{{ node.ssh_port }}</span>
+        <span v-if="node.ssh_port && node.ssh_port !== DEFAULT_SSH_PORT" class="text-autobot-text-tertiary">:{{ node.ssh_port }}</span>
       </div>
       <span
         :class="['px-2 py-0.5 text-xs font-medium rounded-sm', authMethodBadge.class]"

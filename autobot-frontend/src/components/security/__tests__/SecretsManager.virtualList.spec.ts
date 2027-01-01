@@ -54,6 +54,7 @@ vi.mock('@/stores/useChatStore', () => ({
 // ── Imports after mocks ──────────────────────────────────────────────────────
 
 import SecretsManager from '../SecretsManager.vue'
+import type { SecretsDeepLink } from '@/utils/secretsDeepLink'
 
 const i18n = createI18n({
   legacy: false,
@@ -71,8 +72,9 @@ const SECRETS = [
   { id: 's3', name: 'backup-key', type: 'ssh_key', scope: 'general' },
 ]
 
-async function mountManager(): Promise<VueWrapper> {
+async function mountManager(props: SecretsDeepLink = {}): Promise<VueWrapper> {
   const wrapper = mount(SecretsManager, {
+    props,
     global: {
       plugins: [i18n],
       stubs: {
@@ -118,6 +120,37 @@ describe('SecretsManager credential list (#16513)', () => {
     // `visibleItems`, not from the raw array.
     expect(styles.every(s => s.includes('translateY(') && s.includes('absolute'))).toBe(true)
     expect(styles[0]).toContain('translateY(0px)')
+  })
+
+  it('opens at the type or the scope a link names, and at everything otherwise (#21909)', async () => {
+    getSecrets.mockResolvedValue({ secrets: [...SECRETS, { id: 's4', name: 'chat-token', type: 'token', scope: 'chat' }] })
+
+    expect(names(await mountManager({ type: 'ssh_key' }))).toEqual(['deploy-key', 'backup-key'])
+    expect(names(await mountManager({ vault: 'chat' }))).toEqual(['chat-token'])
+    expect(names(await mountManager({ vault: 'system' }))).toHaveLength(4)
+    // Hosts are a category for administrators only, so the link shows this user the whole list, not an empty one.
+    const wrapper = await mountManager({ type: 'infrastructure_host' })
+    expect(names(wrapper)).toHaveLength(4)
+
+    await wrapper.setProps({ type: 'api_key' })
+    expect(names(wrapper)).toEqual(['openai-key'])
+  })
+
+  it('a link clears the filters set before, and a new credential starts in the vault it opened (#21909)', async () => {
+    const wrapper = await mountManager({ type: 'api_key' })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const vm = wrapper.vm as any
+    vm.showExpiredOnly = true
+    vm.searchQuery = 'nothing has this name'
+    await wrapper.setProps({ type: 'ssh_key' })
+    expect([vm.showExpiredOnly, vm.searchQuery]).toEqual([false, ''])
+
+    await wrapper.setProps({ type: undefined, vault: 'chat' })
+    await wrapper.find('.btn-create').trigger('click')
+    expect(vm.secretForm.scope).toBe('chat')
+    await wrapper.setProps({ vault: undefined })
+    await wrapper.find('.btn-create').trigger('click')
+    expect(vm.secretForm.scope).toBe('general')
   })
 
   it('renders only the filtered credentials, in both modes', async () => {

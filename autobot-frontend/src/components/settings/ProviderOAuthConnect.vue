@@ -305,7 +305,7 @@ const formatExpiry = (ts: number): string => createDateFormatter({ unit: 'second
 .status-dot.connected { background: var(--color-success); }
 .status-dot.disconnected { background: var(--color-error); }
 .status-text { font-size: 0.85rem; color: var(--text-secondary); }
-.connected-text { color: var(--color-success); }
+.connected-text { color: var(--ok-fg); }
 .expiry-note { font-size: 0.75rem; color: var(--text-muted); }
 
 .tos-notice { font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.5rem; }
@@ -316,5 +316,5 @@ const formatExpiry = (ts: number): string => createDateFormatter({ unit: 'second
 .device-instruction { padding: 0.75rem; background: var(--bg-surface); border-radius: 6px; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.85rem; }
 .device-code { font-size: 1.4rem; font-weight: 700; letter-spacing: 0.15em; text-align: center; padding: 0.25rem; }
 
-.error-msg { color: var(--color-error); font-size: 0.8rem; }
+.error-msg { color: var(--alert-text); font-size: 0.8rem; }
 </style>

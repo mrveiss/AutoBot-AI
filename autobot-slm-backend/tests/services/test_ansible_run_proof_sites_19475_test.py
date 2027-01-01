@@ -15,9 +15,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from services.code_tree_lock import tree_for_run
+
 _BACKEND = Path(__file__).resolve().parents[2]
 _HOST = "192.0.2.10"
-_NO_HOSTS = "[WARNING]: No inventory was parsed, only implicit localhost is available\nskipping: no hosts matched\nPLAY RECAP ****\n"
+_NO_HOSTS = (
+    "[WARNING]: No inventory was parsed, only implicit localhost is available\n"
+    "skipping: no hosts matched\nPLAY RECAP ****\n"
+)
 _GOOD = f"PLAY RECAP ****\n{_HOST}   : ok=3  changed=1  unreachable=0  failed=0  skipped=0\n"
 
 
@@ -75,6 +80,13 @@ def test_multi_host_check_fails_on_any_bad_recap_line_or_marker_but_needs_no_tar
     assert utils.ansible_run_failure("anything", None, 2) == "anything"
 
 
+@pytest.mark.parametrize("code", [2, -9, None])
+@pytest.mark.parametrize("output", ["", " \n"])
+def test_a_failed_run_that_printed_nothing_is_still_a_failure(utils, code, output) -> None:
+    """The callers test the answer for truth, so an empty output must not read as success (#23989)."""
+    assert str(code) in utils.ansible_run_failure(output, None, code)
+
+
 def test_ansible_config_env_names_the_repo_cfg(utils, tmp_path) -> None:
     expected = {
         "ANSIBLE_CONFIG": str(tmp_path / "ansible.cfg"),
@@ -119,11 +131,13 @@ def test_blue_green_and_replication_runners_name_the_ansible_cfg(load, monkeypat
         seen["env"] = kw.get("env")
         return _Proc()
 
+    (tmp_path / "inventory" / "group_vars").mkdir(parents=True)  # the role deploy links it (#15348)
+    (tmp_path / "inventory" / "group_vars" / "all.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "deploy.yml").write_text("---\n", encoding="utf-8")
     (tmp_path / "purge.yml").write_text("---\n", encoding="utf-8")
     bsvc, rsvc = bg.BlueGreenService(), rep.ReplicationService()
     bsvc.ansible_dir = rsvc.ansible_dir = tmp_path
-    node = SimpleNamespace(ip_address=_HOST, ssh_user="autobot", ssh_port=22, node_id="n1")
+    node = SimpleNamespace(ip_address=_HOST, ssh_user="autobot", ssh_port=22, node_id="n1", roles=[], detected_roles=[])
     calls = {
         "blue_green_deploy": (bg, lambda: bsvc._deploy_roles_to_node(node, ["redis"])),
         "blue_green_purge": (bg, lambda: bsvc._execute_purge_playbook(_HOST, "autobot", 22, ["redis"])),
@@ -156,12 +170,13 @@ def _infra_run(load, monkeypatch, tmp_path, output: str):
         "api.setup_wizard",
         types.SimpleNamespace(_generate_dynamic_inventory=_async_value(tmp_path / "inv.ini")),
     )
+    monkeypatch.setattr(infra, "resolve_deploy_secrets", _async_value({}))
+
+    # Without this the real executor would sync the code checkout of the machine that runs the test (#14570).
+    held = tree_for_run(tmp_path, "p.yml", _async_value(None))
+    executor = SimpleNamespace(code_tree=lambda _name: held)
     monkeypatch.setitem(
-        sys.modules,
-        "services.ansible_secrets",
-        types.SimpleNamespace(
-            resolve_deploy_secrets=_async_value({}), DeploySecretUnavailable=RuntimeError, refusal_result=dict
-        ),
+        sys.modules, "services.playbook_executor", SimpleNamespace(get_playbook_executor=lambda: executor)
     )
 
     class _Proc:
@@ -230,3 +245,30 @@ def test_an_inventory_level_marker_in_an_early_play_still_fails_a_multi_play_run
     output = "[WARNING]: No inventory was parsed\n" + _recap(_HOST)
     assert utils.ansible_run_failure(output, None, 0)
     assert utils.ansible_run_failure(output, _HOST, 0)
+
+
+# --- what a failed run puts into the log (#23989) -----------------------------------------
+
+
+def _log_text(utils, output: str) -> str:
+    with pytest.raises(utils.AnsibleRunFailed) as failed:
+        utils.require_run_success(output, _HOST, 2, "Enrollment playbook failed")
+    return utils.failure_log_text(failed.value)
+
+
+def test_a_failed_run_logs_the_task_that_failed_and_not_the_banner(utils) -> None:
+    fatal = f'TASK [Install | Agent]\nfatal: [{_HOST}]: FAILED! => {{"changed": false, "msg": "no such package"}}\n'
+    text = _log_text(utils, "PLAY [all]\n" + "ok: [banner]\n" * 200 + fatal)
+    assert "Install | Agent" in text and "no such package" in text and "banner" not in text
+
+
+def test_a_failed_run_masks_a_credential_in_its_output(utils) -> None:
+    value = "hunter2-Correct-Horse"
+    fatal = f'TASK [x]\nfatal: [{_HOST}]: FAILED! => {{"msg": "login refused, password={value}"}}\n'
+    assert value not in _log_text(utils, fatal)
+    padding = "x" * (utils.PLAYBOOK_FAILURE_TAIL_CHARS - len(value) - 1)
+    assert value not in _log_text(utils, f"no task ran, password={value} {padding}")
+
+
+def test_any_other_failure_logs_its_class_and_not_its_text(utils) -> None:
+    assert utils.failure_log_text(RuntimeError("hunter2")) == "RuntimeError"

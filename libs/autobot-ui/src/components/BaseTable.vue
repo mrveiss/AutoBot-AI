@@ -472,7 +472,7 @@ watchEffect(() => {
 
 [data-slot="table-caption"] {
   padding: var(--aui-space-3) var(--aui-table-cell-px);
-  text-align: left;
+  text-align: start;
   font-weight: var(--aui-font-weight-semibold);
   color: var(--aui-color-text);
 }
@@ -512,9 +512,12 @@ tbody [data-slot="table-check"] { background: transparent; border-bottom: var(--
   overflow-wrap: anywhere;
 }
 
-.aui-table__cell--left { text-align: left; }
+/* `left` and `right` are the reading start and end, so a table follows the text direction (#14779). */
+.aui-table__cell--left { text-align: start; }
 .aui-table__cell--center { text-align: center; }
-.aui-table__cell--right { text-align: right; }
+.aui-table__cell--right { text-align: end; }
+/* Digits line up on the right in every language. */
+.aui-table__cell--numeric.aui-table__cell--right { text-align: right; }
 
 .aui-table__cell--numeric,
 .aui-table__cell--mono { font-family: var(--aui-font-mono); }
@@ -530,7 +533,7 @@ tbody [data-slot="table-check"] { background: transparent; border-bottom: var(--
 .aui-table__row--info { background: color-mix(in srgb, var(--aui-color-info) var(--aui-table-row-tint), transparent); }
 [data-slot="table-row"]:hover { background: var(--aui-table-row-hover); }
 .aui-table__row--selected { background: var(--aui-table-row-selected); }
-.aui-table__row--selected > :first-child { border-left: var(--aui-table-row-selected-edge); }
+.aui-table__row--selected > :first-child { border-inline-start: var(--aui-table-row-selected-edge); }
 
 [data-slot="table-state"] { padding: var(--aui-space-4); text-align: center; }
 
@@ -588,6 +591,7 @@ tbody [data-slot="table-check"] { background: transparent; border-bottom: var(--
 .aui-table__arrow--on { opacity: 1; }
 .aui-table__arrow--asc { transform: rotate(180deg); }
 .aui-table__arrow--closed { transform: rotate(-90deg); }
+[dir='rtl'] .aui-table__arrow--closed { transform: rotate(90deg); }
 
 @media (prefers-reduced-motion: no-preference) {
   [data-slot="table-arrow"] { transition: transform var(--aui-transition-fast); }

@@ -5,6 +5,7 @@
 """#20639: the SLM's databases move to their own Postgres, once, with the originals untouched.
 
 Runs the real script against two real Postgres clusters. Skipped where the binaries aren't installed.
+A database whose audit rows are guarded by triggers (#22004) is copied here too, and restored from a backup.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from pathlib import Path
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+
+from autobot_shared.audit_chain_guard import INSTALL_STATEMENTS
 
 _ROOT = repo_root()
 _SCRIPT = _ROOT / "docker" / "postgres" / "copy-slm-databases.sh"
@@ -198,6 +201,75 @@ def test_a_custom_slm_role_exists_afterwards_and_can_read_the_copy(clusters) -> 
     done = _copy(old, new, old.data, SLM_POSTGRES_USER="slm_app")
     assert done.returncode == 0, done.stderr
     assert new.sql("autobot_slm", "SET ROLE slm_app; SELECT v FROM t") == "node-1"
+
+
+_DIGEST = "repeat('0', 64)"
+#: A database with one row from before the chain and two chained ones, and the guard on.
+_GUARDED = (
+    "CREATE TABLE audit_logs (chain_seq bigint, actor text, row_hash text, row_mac text, user_id uuid, org_id uuid)",
+    "CREATE TABLE audit_chain_anchors (kind text, seq bigint)",
+    *INSTALL_STATEMENTS,
+    f"INSERT INTO audit_logs SELECT v.*, {_DIGEST}, {_DIGEST} FROM (VALUES (NULL, 'old'), (1, 'a'), (2, 'b')) v",
+    "INSERT INTO audit_chain_anchors VALUES ('genesis', 0), ('guard', 2)",
+)
+
+
+def _guard(cluster: _Cluster) -> None:
+    for statement in _GUARDED:
+        cluster.sql("slm_users", statement)
+
+
+def _assert_guarded(cluster: _Cluster) -> None:
+    """The rows of ``_GUARDED``, and only those, are there and cannot be removed."""
+    assert cluster.sql("slm_users", "SELECT string_agg(actor, ',' ORDER BY actor) FROM audit_logs") == "a,b,old"
+    for verb, statement in (("DELETE", "DELETE FROM audit_logs"), ("TRUNCATE", "TRUNCATE audit_logs")):
+        with pytest.raises(subprocess.CalledProcessError) as raised:
+            cluster.sql("slm_users", statement)
+        assert f"{verb} is refused" in raised.value.stderr
+
+
+def _client(cluster: _Cluster, program: str, *options: str, stdin: str = "") -> subprocess.CompletedProcess:
+    command = [_BIN / program, "-h", "127.0.0.1", "-p", str(cluster.port), "-U", _USER, *options]
+    env = {**os.environ, "PGPASSWORD": _PASSWORD}
+    return subprocess.run(command, input=stdin, env=env, check=True, capture_output=True, text=True)
+
+
+def test_a_guarded_audit_log_is_copied_also_over_a_guarded_partial_copy(clusters) -> None:
+    """#22004: ``pg_restore --clean`` takes the triggers away before the rows and puts them back after."""
+    old, new = clusters
+    _seed_old(old)
+    _guard(old)
+    new.sql("postgres", "CREATE DATABASE slm_users")
+    _guard(new)
+    new.sql("slm_users", f"INSERT INTO audit_logs VALUES (3, 'only in the partial copy', {_DIGEST}, {_DIGEST})")
+    done = _copy(old, new, old.data)
+    assert done.returncode == 0, done.stderr
+    _assert_guarded(new)
+
+
+def test_a_backup_is_restored_over_a_guarded_audit_log(clusters) -> None:
+    """#22004: the restore of ``docs/operations/disaster-recovery.md``, onto the cluster the backup came from."""
+    old, _ = clusters
+    _seed_old(old)
+    _guard(old)
+    dump = _client(old, "pg_dumpall", "--clean", "--if-exists").stdout
+    old.sql("slm_users", f"INSERT INTO audit_logs VALUES (3, 'after the backup', {_DIGEST}, {_DIGEST})")
+    errors = [
+        line for line in _client(old, "psql", "-X", "postgres", stdin=dump).stderr.splitlines() if "ERROR" in line
+    ]
+    assert len(errors) == 2, errors
+    assert "current user cannot be dropped" in errors[0] and "already exists" in errors[1], errors
+    _assert_guarded(old)
+
+
+def test_loading_only_the_data_into_a_guarded_audit_log_is_refused_and_says_what_to_read(clusters) -> None:
+    old, _ = clusters
+    _seed_old(old)
+    _guard(old)
+    data = _client(old, "pg_dump", "--data-only", "-t", "audit_logs", "slm_users").stdout
+    errors = _client(old, "psql", "-X", "slm_users", stdin=data).stderr
+    assert "a row without a chain entry is refused" in errors and "AUDIT_SYSTEMS.md" in errors
+    _assert_guarded(old)
 
 
 def _services() -> dict:

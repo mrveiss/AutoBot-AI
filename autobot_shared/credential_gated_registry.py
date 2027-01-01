@@ -96,7 +96,7 @@ def gated_registry_singleton(
         try:
             populate(registry)
         except Exception as exc:  # config issues must never break callers
-            _log.warning("%s auto-registration failed: %s", type(registry).__name__, exc)
+            _log.warning("%s auto-registration failed: %s", type(registry).__name__, type(exc).__name__)
         if post_populate is not None:
             post_populate(registry)
         return registry

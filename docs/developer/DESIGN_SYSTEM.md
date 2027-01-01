@@ -38,7 +38,8 @@ All base tokens are defined once, in `src/assets/css/design-tokens.css`; per-the
 | `var(--color-warning)` | `#f59e0b` | Warning states, caution indicators |
 | `var(--color-warning-light)` | `#fbbf24` | Warning tint |
 | `var(--color-warning-dark)` | `#d97706` | Warning pressed |
-| `var(--color-error)` | `#ef4444` | Error states, destructive actions |
+| `var(--color-error)` | `#ef4444` | Fills and borders of error states and destructive actions, never words |
+| `var(--alert-text)` | `#9a3412` | Error words, on every surface and over a red tint (`text-autobot-error`) |
 | `var(--color-error-light)` | `#f87171` | Error tint |
 | `var(--color-error-dark)` | `#dc2626` | Error pressed |
 | `var(--color-info)` | `#3b82f6` | Informational states, neutral indicators |
@@ -119,7 +120,7 @@ background-color: #10b981;
 border-color: #3b82f6;
 
 /* After */
-color: var(--color-error);
+color: var(--alert-text);
 background-color: var(--color-success);
 border-color: var(--color-info);
 ```
@@ -167,9 +168,37 @@ five forms, each caught by exactly one check, so a sixth found later has an obvi
 | `!important` in a component `<style>` | the same file as hex-in-script, `TestTheImportantPopulationOnlyShrinks` (#17567) | whole tree, both apps, shrink-only |
 | a token declared as a base value in two files, or a stylesheet nothing imports | `autobot-frontend/scripts/canonical/rules/ds_duplicate_base_declaration.mjs`, `ds_unloaded_stylesheet.mjs` (#14785, #17613) | whole tree, blocking |
 
+The status red as a text colour is a sixth: it is a design value in a place where it can't be read (3.3:1 to
+3.8:1 on the light surfaces). `ds-error-red-text` (`autobot-frontend/scripts/canonical/rules/ds_error_red_text.mjs`,
+#23967) refuses it in both apps and the kit, and `scripts/check_token_contrast.py` measures the colour that
+replaces it on every surface of every theme. Error words are `text-autobot-error` or `var(--alert-text)`; on a
+status pill `bg-autobot-pill-bad-bg` with `text-autobot-pill-bad-fg`; on the control plane's dark bar
+`--slm-bar-alert`. Don't mix the two pairs: in High Contrast and Mono the pill's background is the colour of
+`--alert-text`, and the pill's text is the colour of the page. A box with more than the error words in it, and every
+`card` (it paints its own background in High Contrast), takes the tint `bg-autobot-error-bg` instead. A theme
+with its own surfaces must set `--alert-text`.
+
+The status green, amber and blue are the same case (as little as 1.9:1 on a light card), and `ds-status-colour-text`
+(`rules/ds_status_colour_text.mjs`, #24016) refuses them. Good, warning and info words are `text-autobot-success`,
+`text-autobot-warning` and `text-autobot-info`, or `var(--ok-fg)`, `var(--warn-fg)` and `var(--info-fg)`; in the kit
+`--aui-color-success-text` and its kind. They read on every surface and on a tint of their own colour of up to 20 %.
+On a ground that is dark in every theme they don't: use a colour made for it, such as `--slm-bar-ok` or
+`--terminal-log-ok`.
+
+Two more checks came from the code analysis panels. `ds-fixed-dark-surface` (`rules/ds_fixed_dark_surface.mjs`,
+#24014) refuses a background in one of the old dark theme's slate colours: it stays dark in the light themes while
+the text on it follows the theme. Use `var(--bg-card)`, and `var(--bg-tertiary)` for a second level. Good, warning
+and info words are `--ok-fg`, `--warn-fg` and `--info-fg`, on their own pill or straight on a surface; the contrast
+script measures both in every theme. `ds-analysis-panel-unstyled` (`rules/ds_analysis_panel_unstyled.mjs`, #24015)
+refuses a component under `components/analytics` that uses a class of `analysis-panel-shared.css` without loading it
+or styling the class itself.
+
 A token redefined inside a component's `<style>` is not on this list on purpose: #17567 measured
 it and found zero (the component-local custom properties are aliases assigned *from* tokens, the
 pattern the system is for).
+
+`--text-on-primary` is for text on a filled button. `ds-button-text-on-surface` refuses it in a rule that paints a
+surface of the theme behind it (#24096); it doesn't see a surface that another rule paints.
 
 Each ratchet freezes the measured population in a baseline module and fails only on growth, with
 a message that names the token to use. Baselines move one way: when a count falls, lower its
@@ -177,6 +206,18 @@ entry. The SLM control plane is the exception: its raw-palette count reached zer
 `raw_palette_class_ratchet_14580_test.py` holds it there for `.vue`, `.ts` and `.css` sources alike, `<style>`
 blocks and `@apply` lines included (#17567); no baseline entry or allowlist is allowed for it. The stylelint step is not yet whole-tree: that switch waits until the `<style>` hex
 population reaches zero (#17567).
+
+## White in the SLM frontend (#22340)
+
+`bg-white` and `background: white` are white in every theme, and so are `var(--color-white)` and `#fff` as a
+background, so a panel that uses one of them stays bright in dark. Use
+`bg-autobot-bg-secondary` for a card or panel, `bg-autobot-bg-input` for a form control and `bg-autobot-bg-elevated`
+for a dropdown or popover. In a `<style>` block, use the matching `var(--bg-secondary)`.
+
+The thumb of a switch and the dot of a radio button are the surface colour too, as in the kit's `BaseSwitch`: dark on
+the light "on" colour of the dark theme, where white would be hard to see. There is no exception:
+`raw_palette_class_ratchet_14580_test.py` refuses all of these in the app's `.vue`, `.ts` and `.css` files and in
+`index.html`.
 
 ## Palette-step to token mapping for the SLM frontend (#17566)
 
@@ -190,11 +231,40 @@ table exists in both files; none is invented. Token meanings: [REFINED_TOKEN_MAP
 (`repo_tests/_raw_palette_detect.py`, `<style>` blocks excluded, opacity suffix `/NN` folded into its step):
 
 ```python
+# python -I <this file>, from the repository root, with the python-suite venv's interpreter
+import sys
+from collections import Counter
 from pathlib import Path
-from repo_tests._raw_palette_detect import scan_tree
-c = scan_tree(Path("autobot-slm-frontend/src"))   # run with the python-suite venv's interpreter: python -I
-sum(c.values())  # 5300 occurrences, 195 distinct classes, 103 of 113 .vue files, 105 family-step pairs
+
+sys.path.insert(0, ".")  # -I leaves the current folder out, and repo_tests is imported from it
+from repo_tests._raw_palette_detect import RAW_PALETTE_CLASS, scan_tree
+
+app = Path("autobot-slm-frontend/src")
+classes = scan_tree(app)
+steps: dict[str, Counter] = {}
+for name, count in classes.items():
+    role, family, step = name.split("/")[0].rsplit("-", 2)
+    steps.setdefault(f"{family}-{step}", Counter())[role] += count
+for step, roles in sorted(steps.items(), key=lambda row: (row[0].rsplit("-", 1)[0], int(row[0].rsplit("-", 1)[1]))):
+    print(f"| `{step}` | {sum(roles.values())} |", "; ".join(f"{role} ({n})" for role, n in roles.most_common()))
+files = [f for f in app.rglob("*.vue") if RAW_PALETTE_CLASS.search(f.read_text(encoding="utf-8"))]
+print(sum(classes.values()), "occurrences,", len(classes), "classes,", len(steps), "steps,", len(files), "files at most")
 ```
+
+At `250ddc4554` that was 5300 occurrences, 195 distinct classes, 105 family-step pairs, in 103 of 113 `.vue` files.
+The file count reads whole files, `<style>` blocks included, so it can be a little higher than the files behind the
+table.
+
+The sweep has since brought the SLM to 0, so the counts in the table are a record and are not taken again. Its
+utilities stay in use for what is left, which is in the main frontend. To rebuild the list of what is left, and to
+extend the table for it:
+
+1. Point `app` at `autobot-frontend/src` and run the snippet. It prints one line per step, with the count of each role.
+2. For each line, look up the step and the role in the table. The utility there replaces the class.
+3. A step or role that the table lacks gets a row, or a place in its row, with the count 0 and the utility that its
+   neighbours in the same family have for that role. If no `--color-autobot-*` token fits, write **no token yet** with
+   the reason; do not invent a name.
+4. Check that every utility you add is declared in both theme files.
 
 Control: `RAW_PALETTE_CLASS.search("bg-gray-800")` matches, and `raw_palette_class_ratchet_14580_test.py`
 plants a class in a temporary SLM tree and sees it under the `slm:` key. The ratchet in
@@ -213,6 +283,12 @@ Judgement calls, stated once:
 - Status hues fold onto the four semantic variants: `red` is error, `green` and `emerald` success, `amber`,
   `yellow` and `orange` warning, `blue` and `cyan` info. `orange` has no variant of its own; folding it into
   warning is a decision the sweep PR should confirm.
+- A filled background and the text on it are chosen together. `bg-yellow-500 text-yellow-800` would become
+  `bg-autobot-warning text-autobot-warning`, one colour on itself, and vanish. On a filled status background use the
+  token made for text on it: `bg-autobot-warning text-(--text-on-warning)` and `bg-autobot-success
+  text-(--text-on-success)`. Error and info carry their text on the darker solid shade only:
+  `bg-autobot-error-solid text-(--text-on-error)` and `bg-autobot-info-solid text-(--text-on-info)`.
+  `text-autobot-<status>` belongs on `bg-autobot-<status>-bg`, or on a surface.
 - Contrast is not verified by this table. A step 700/800 text becomes the one `text-autobot-<status>` colour, so each
   sweep batch carries the screenshot pair #17566 asks for.
 - **no token yet** means no existing `--color-autobot-*` fits the role. It is a gap to decide, never a licence to keep the
@@ -328,7 +404,7 @@ Judgement calls, stated once:
 
 Totals: 105 rows; 14 rows have no token for any of their roles (every `pink` and `purple` step, plus the
 dark status fills `amber-900` and `red-900`); 6 more have no token for one role (the solid mid-grey fills
-`gray-400` to `gray-700`, and the dark fills of `blue-900` and `red-800`). Rebuild the table with the snippet above when the baseline moves.
+`gray-400` to `gray-700`, and the dark fills of `blue-900` and `red-800`). How to rebuild it is described above the table.
 
 ## SLM token vocabulary (#17566)
 
@@ -356,7 +432,8 @@ other name that exists only in the SLM, and on a name here that no longer exists
 
 | Name | Why it is not shared |
 |---|---|
-| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. |
+| `--slm-bar`, `--slm-bar-fg`, `--slm-bar-muted`, `--slm-bar-hover`, `--slm-bar-line`, `--slm-bar-on`, `--slm-bar-alert`, `--slm-bar-ok`, `--slm-bar-warn` | The SLM control plane always wears a dark identity bar in every theme so it is told apart from the user frontend. The user frontend has no such surface, so there is nothing to share. Read by `Sidebar.vue` and the language picker. The last three are the colours of error, good and warning words on that bar, where the themes' own cannot be read. |
+| `--terminal-log-task`, `--terminal-log-ok`, `--terminal-log-warn` | The words of the setup wizard's provision log, which is dark in every theme. The user frontend has no such log. |
 | `--slm-stripe`, `--slm-badge-bg`, `--slm-badge-fg` | The same identity: stripe and badge accents of that bar. Declared per scheme and not yet read by a component; kept, not deleted, because the SLM identity bar that applies them is deferred to Refined UI step 5f. |
 | `--color-white`, `--color-black` | Tailwind's own theme variables, restated so the scheme has them when the build tree-shakes the theme. Framework names, not tokens. |
 
@@ -368,7 +445,7 @@ counterpart); otherwise declare the shared name with the SLM's value.
 | Side | Sources read | Not read |
 |---|---|---|
 | SLM declarations | every `*.css` under `autobot-slm-frontend/src`; the `<style>` blocks and inline `style` values of every `*.vue`; `index.html`; `setProperty('--x')` and `{'--x': v}` in `*.ts` / `*.vue`. Same-line declarations count (`a{--x:1;--y:2}`). | declarations built from a runtime string (`setProperty(name, ...)` with a variable name) |
-| Shared names | the user frontend's `design-tokens.css`, `tailwind.css`, `themes/*.css`, and the kit's `tokens/contract.css` and `tokens/adapter.css` | a name declared only in some other user-frontend component or view is **not** shared |
+| Shared names | the user frontend's `design-tokens.css`, `tailwind.css`, `themes/*.css`, and the kit's `tokens/contract.css`, `tokens/density.css` and `tokens/adapter.css` | a name declared only in some other user-frontend component or view is **not** shared |
 
 Three checks run over that population: an SLM-only name must be in the table above; every `var(--x)` in SLM source must
 resolve to a declared name; and no class list may give a state variant (`hover:`, `focus:`, `active:`,
@@ -401,7 +478,7 @@ entry that is not yet decided says so in a `note` with an issue link, and a deli
 carries a stated `reason`.
 
 The canonical-check harness (`node autobot-frontend/scripts/canonical_check.mjs --all`, also the
-pre-commit hook and the weekly `canonical-audit.yml`, which fails on a `block`) runs two rules, each
+pre-commit hook and the weekly `canonical-audit.yml`, which fails on a `block`) runs, among others, two rules
 derived from the kit's component listing rather than from the registry:
 
 | Violation | Rule | Population frozen in |

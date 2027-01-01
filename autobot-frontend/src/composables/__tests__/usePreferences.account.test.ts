@@ -18,7 +18,12 @@ vi.mock('@/utils/ApiClient', () => ({
     put: vi.fn(),
   },
 }))
-vi.mock('@/i18n', () => ({ setLocale: () => Promise.resolve() }))
+vi.mock('@/i18n', () => ({
+  setLocale: () => Promise.resolve(true),
+  applyLocale: () => Promise.resolve(true),
+  startingLocale: () => ({ locale: 'en', chosen: false }),
+  forgetStoredLocale: () => {},
+}))
 vi.mock('../useThemeRegistry', () => ({ fetchInstalledThemes: () => Promise.resolve([]) }))
 
 async function fresh() {
@@ -174,6 +179,14 @@ describe('every appearance field follows the sign-in rule', () => {
     expect(usePreferences().layoutDensity.value).toBe('spacious')
     expect(usePreferences().fontSize.value).toBe('large')
     expect(localStorage.getItem('autobot-theme')).toBe('dark')
+  })
+
+  it('reads an account density this app does not know as comfortable (#22008)', async () => {
+    apiGet.mockResolvedValue({ data: { preferences: { layout_density: 'dense' } } })
+    const { prefs } = await fresh()
+    prefs.setLayoutDensity('compact')
+    await prefs.loadAppearanceFromBackend({ freshSignIn: true })
+    expect(prefs.layoutDensity.value).toBe('comfortable')
   })
 })
 

@@ -235,7 +235,7 @@ watch(() => props.source, (source) => {
 }
 
 .modal-title-inner .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Source info bar */
@@ -252,7 +252,7 @@ watch(() => props.source, (source) => {
 .source-info-bar .icon {
   width: var(--text-xl);
   height: var(--text-xl);
-  color: var(--color-info);
+  color: var(--info-fg);
   flex-shrink: 0;
 }
 
@@ -288,7 +288,7 @@ watch(() => props.source, (source) => {
   background: var(--bg-tertiary-alpha);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
-  color: var(--text-on-primary);
+  color: var(--text-primary);
   font-size: var(--text-sm);
   font-family: var(--font-mono, monospace);
   resize: vertical;
@@ -325,7 +325,7 @@ watch(() => props.source, (source) => {
   align-items: center;
   gap: var(--spacing-1);
   background: rgba(59, 130, 246, 0.12);
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-xs);
   padding: var(--spacing-1) var(--spacing-2-5);
   border-radius: var(--radius-full);

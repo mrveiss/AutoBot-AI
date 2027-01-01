@@ -118,6 +118,26 @@ class TestAnAdmittedWriteRecordsItsAuthor:
         """#16333: the key is not an admin, so a key-bearing write is the session's admin's."""
         assert self._recorded_author(internal_key=True) == "test-user"
 
+    @pytest.mark.parametrize(
+        ("claims", "author"),
+        [({"user_id": "u-7", "sub": "s-7"}, "u-7"), ({"sub": "s-7"}, "s-7")],
+        ids=["user_id", "sub"],
+    )
+    def test_a_session_without_a_username_is_recorded_by_its_next_claim(self, claims, author):
+        """#16468: a stored session is admitted on its role alone, so it may carry no username."""
+        with patch.object(settings_config, "get_current_user", AsyncMock(return_value={"role": "admin", **claims})):
+            assert self._recorded_author(internal_key=False) == author
+
+    def test_a_session_with_no_identity_claim_writes_nothing(self):
+        with (
+            patch.object(settings_config, "get_current_user", AsyncMock(return_value={"role": "admin"})),
+            patch.object(settings_config, "ConfigService") as config,
+            patch.object(settings_config, "ConfigRevisionService") as revisions,
+        ):
+            assert _client().post("/api/settings/", json={"key": "value"}).status_code == 401
+        config.save_full_config.assert_not_called()
+        revisions.assert_not_called()
+
 
 # Built at runtime: it looks like a credential to a reader and to a scanner, and is never stored.
 SENTINEL = "-".join(["sk", "live", "sentinel", "18207"])

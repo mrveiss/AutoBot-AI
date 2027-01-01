@@ -181,6 +181,9 @@
       "deletedWithFactsRemoved": "{count}-Chats gelöscht und zugehörige Fakten entfernt",
       "deletedWithFactsPreserved": "Gelöschte {count}-Chats (Fakten bleiben in der Wissensdatenbank erhalten)",
       "deletedSuccess": "Gelöschte {count}-Chats",
+      "filesKept": "Der Chat wurde nicht gelöscht, weil einige Dateien nicht verschoben werden konnten. Wenn ein neuer Versuch nicht hilft, wählen Sie einen anderen Ordner oder eine andere Option.",
+      "filesNotMoved": "Nicht verschoben: {files}.",
+      "filesCopiedKept": "Kopiert, aber das Original ist geblieben: {files}.",
       "deleteFailed": "Einige Chats konnten nicht gelöscht werden",
       "sharedSuccess": "Chat erfolgreich geteilt",
       "showFallbackChip": "Fallback-Badge anzeigen"
@@ -305,6 +308,8 @@
       "riskLevel": "Risikostufe",
       "purpose": "Zweck",
       "reasons": "Gründe",
+      "calls": "Aufrufe",
+      "unnamedTool": "(unbenanntes Werkzeug)",
       "interactiveCommand": "Interaktiver Befehl",
       "interactiveInfo": "Dieser Befehl erfordert möglicherweise eine Benutzereingabe während der Ausführung. Es wird in einer interaktiven Terminalsitzung ausgeführt.",
       "inputRequired": "Eingabe erforderlich für",
@@ -4837,8 +4842,6 @@
       "loading": "Wird geladen...",
       "noPending": "Keine Genehmigungen ausstehend",
       "requestedBy": "Angefordert von: {id}",
-      "showPayload": "Payload anzeigen",
-      "hidePayload": "Payload ausblenden",
       "approve": "Genehmigen",
       "reject": "Ablehnen",
       "requestChanges": "Änderungen anfordern",
@@ -4853,7 +4856,7 @@
       "loadFailed": "Die Genehmigungen konnten nicht geladen werden"
     },
     "boards": {
-      "count": "{count} Boards",
+      "count": "{count} Board | {count} Boards",
       "loading": "Boards werden geladen…",
       "empty": "Noch keine Boards",
       "created": "Erstellt am {date}",
@@ -4866,7 +4869,22 @@
       "creating": "Wird erstellt…",
       "create": "Board erstellen",
       "loadFailed": "Die Boards konnten nicht geladen werden",
-      "emptyHint": "Erstellen Sie ein Board, um zu sehen, wie die Arbeitselemente eines Projekts vom Backlog bis zur Fertigstellung wandern."
+      "emptyHint": "Erstellen Sie ein Board, um zu sehen, wie die Arbeitselemente eines Projekts vom Backlog bis zur Fertigstellung wandern.",
+      "kinds": "Kanban pro Projekt, Sprint pro Sprint",
+      "newSprint": "Neues Sprint-Board",
+      "createSprintTitle": "Sprint-Board erstellen",
+      "selectSprint": "Sprint auswählen…",
+      "loadingSprints": "Sprints werden geladen…",
+      "noSprints": "Dieses Projekt hat keinen offenen Sprint — erstellen Sie zuerst einen.",
+      "sprintsFailed": "Die Sprints konnten nicht geladen werden",
+      "projectsFailed": "Die Projekte konnten nicht geladen werden",
+      "createFailed": "Das Board konnte nicht erstellt werden",
+      "renameFailed": "Das Board konnte nicht umbenannt werden",
+      "rename": "Board umbenennen",
+      "nameLabel": "Name des Boards",
+      "actionsFor": "Weitere Aktionen für {name}",
+      "typeKanbanHint": "Kanban: stetiger Fluss mit WIP-Limits, ohne Sprints",
+      "typeSprintHint": "Sprint: zeitlich begrenztes Board für die zugesagten Elemente eines Sprints"
     },
     "kanban": {
       "title": "Kanban-Board",
@@ -6090,6 +6108,8 @@
         "token_unreadable": "HF_TOKEN ist gespeichert, kann aber nicht gelesen werden. Prüfen Sie die Seite „Secrets“.",
         "licence_not_accepted": "Die Modelllizenz wurde für dieses Token nicht akzeptiert. Akzeptieren Sie sie auf huggingface.co.",
         "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
+        "not_enough_memory": "Der Server hatte nicht genug freien Speicher, um die Sprecher einer so langen Aufnahme zu trennen. Der Text ist vollständig.",
+        "disk_full": "Der Server hatte nicht genug freien Speicherplatz, um die Sprecher zu trennen. Der Text ist vollständig.",
         "error": "Die Ursache steht in den Serverprotokollen."
       },
       "failedTurns": "Nicht transkribierte Redebeiträge: {count}.",
@@ -6293,7 +6313,6 @@
     "failure": {
       "stopped": "Der Lauf wurde ohne Ergebnis beendet. Starten Sie ihn erneut.",
       "diskFull": "Es ist nicht genug freier Speicherplatz vorhanden. Geben Sie Speicherplatz frei und starten Sie den Lauf erneut.",
-      "tooLong": "Die Aufnahme ist zu lang zum Dekodieren (höchstens etwa 37 Stunden). Teilen Sie sie in kürzere Teile und laden Sie diese hoch.",
       "decodingStalled": "Das Dekodieren der Datei kam nicht mehr voran. Prüfen Sie, ob sich die Datei abspielen lässt, und starten Sie den Lauf erneut.",
       "modelStalled": "Das Laden des Sprachmodells kam nicht mehr voran. Prüfen Sie das Netzwerk und starten Sie den Lauf erneut.",
       "engineHung": "Die Sprachengine reagiert nicht. Bitten Sie Ihre Administration, sie neu zu starten, und starten Sie den Lauf erneut.",
@@ -6490,5 +6509,24 @@
     "label": "Sandbox-Dateibaum",
     "empty": "Die Sandbox ist leer",
     "loading": "Wird geladen…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Diese Anfrage hat sich geändert, nachdem du sie geöffnet hast. Lies sie erneut und entscheide dann.",
+      "read": "Ich habe die neue Version gelesen",
+      "reload": "Lade die Seite neu, bevor du entscheidest. Diese Seite hat nicht die aktuelle Version der Anfrage.",
+      "settled": "Über diese Anfrage wurde bereits entschieden oder sie wurde zurückgezogen. Die Liste wurde aktualisiert.",
+      "reviewInInbox": "Im Posteingang prüfen",
+      "fields": "Geänderte Felder: {fields}"
+    },
+    "details": {
+      "show": "Details anzeigen",
+      "hide": "Details ausblenden",
+      "openToApprove": "Öffne die Details, bevor du genehmigst.",
+      "label": "Details der Anfrage"
+    },
+    "requester": {
+      "named": "{id} (nennt sich: {name})"
+    }
   }
 }

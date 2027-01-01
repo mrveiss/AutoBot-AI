@@ -84,8 +84,7 @@ def test_shared_formula_matches_the_live_hybrid_scorer(avg):
 
 
 def test_pinned_ranking_order_is_unchanged():
-    for row in _PINNED_AVG50:
-        shared = _table(_memory_graph_via_shared, 50.0)[_PINNED_AVG50.index(row)]
+    for row, shared in zip(_PINNED_AVG50, _table(_memory_graph_via_shared, 50.0), strict=True):
         assert sorted(range(5), key=lambda i: -shared[i]) == sorted(range(5), key=lambda i: -row[i])
 
 
@@ -94,6 +93,12 @@ def test_knowledge_scorer_uses_the_shared_tf_component():
     text = "cat cat dog"
     expected = scorer.idf("cat") * bm25_tf_component(2, 3, 7.0, 1.2, 0.75)
     assert scorer.score(["cat"], text, 3) == expected
+
+
+@pytest.mark.parametrize("avg", [0.0, -3.0])
+def test_an_average_length_of_nothing_counts_as_one_token(avg):
+    """#18369: the shared formula itself divided by zero; only its callers guarded it."""
+    assert bm25_tf_component(2, 3, avg, 1.2, 0.75) == bm25_tf_component(2, 3, 1.0, 1.2, 0.75)
 
 
 def test_contrast_a_different_constant_changes_the_score():

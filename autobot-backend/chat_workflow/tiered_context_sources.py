@@ -23,6 +23,7 @@ import uuid
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from module_connections import CHAT_GOAL_SERVICE, CHAT_MEMBERSHIP_SERVICE, CHAT_WORK_ITEM_SERVICE, connections
 
 logger = get_logger(__name__)
 
@@ -134,13 +135,16 @@ async def _authorisation_still_holds(company_id: str, user_id: str | None) -> bo
         logger.debug("Goal ancestry: binding predates user recording (#13729); treating as unauthorised")
         return False
 
-    from llc.services.membership_service import MembershipService
+    membership = connections.provider(CHAT_MEMBERSHIP_SERVICE)
+    if membership is None:
+        return False  # nothing can say who is in the company, so not even an admin gets its goal chain
+
     from user_management.database import get_async_session_factory
     from user_management.platform_admin import is_platform_admin
 
     factory = get_async_session_factory()
     async with factory() as session:
-        if await MembershipService().is_member(session, company_id, user_id):
+        if await membership().is_member(session, company_id, user_id):
             return True
         if await is_platform_admin(session, user_id):
             return True
@@ -152,8 +156,8 @@ async def _authorisation_still_holds(company_id: str, user_id: str | None) -> bo
 async def _query_goal_ancestry(work_item_id: str, company_id: str | None) -> list | None:
     """Resolve work item -> goal_id -> ancestry chain, scoped to *company_id*.
 
-    Split out to keep the LLC imports lazy (the stack is optional at import
-    time) and both functions inside the 30-line limit. ``user_management``
+    Split out to keep both functions inside the 30-line limit; the work item and
+    goal services come from whatever module offers them (#23842). ``user_management``
     (``database`` and ``platform_admin``, which imports it) stays lazy for the
     same reason: ``database`` pulls in ``config_manager`` and the DB pool settings,
     and no other import in this module loads them at import time.
@@ -165,17 +169,20 @@ async def _query_goal_ancestry(work_item_id: str, company_id: str | None) -> lis
         logger.debug("Ignoring malformed work_item_id for goal ancestry: %r", work_item_id)
         return None
 
-    from llc.services.accessors import get_work_item_service
-    from llc.services.goal import GoalService
+    work_items = connections.provider(CHAT_WORK_ITEM_SERVICE)
+    goals = connections.provider(CHAT_GOAL_SERVICE)
+    if work_items is None or goals is None:
+        return None
+
     from user_management.database import get_async_session_factory
 
     factory = get_async_session_factory()
     async with factory() as session:
-        work_item = await get_work_item_service().get(session, work_item_id, company_id=company_id)
+        work_item = await work_items().get(session, work_item_id, company_id=company_id)
         goal_id = getattr(work_item, "goal_id", None) if work_item else None
         if not goal_id:
             return None
-        chain = await GoalService().get_goal_ancestry_for_work_item(session, goal_id, company_id=company_id)
+        chain = await goals().get_goal_ancestry_for_work_item(session, goal_id, company_id=company_id)
         return chain or None
 
 

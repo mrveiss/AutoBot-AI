@@ -31,9 +31,11 @@ from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import CategoryDefaults
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 from llm_shared.provider_egress import switch_refusal
 from llm_shared.types import LLMType
+from services.llm_default_route import route_request
 from services.llm_usage_recording import recorded_stream, spend_attribution
 
 logger = get_logger(__name__)
@@ -96,8 +98,12 @@ async def _resolve_provider(model_spec: str, llm_request):
     from llm_shared import get_provider_registry
 
     provider_name, _ = _parse_provider_model(model_spec)
+    registry = get_provider_registry()
+    if not provider_name:  # #23730: a spec naming no provider follows the switch
+        registry, failure = await route_request(registry, llm_request, named_model=llm_request.model_name)
+        if failure:
+            return None, _sse({"model": model_spec, "error": failure, "done": True})
     try:
-        registry = get_provider_registry()
         provider = await registry.get_provider_for_request(
             provider_name=provider_name or None,
             request=llm_request,
@@ -239,7 +245,7 @@ async def compare_models(
     if body.context:
         user_content = f"{body.context}\n\n{user_content}"
 
-    messages = [{"role": "user", "content": user_content}]
+    messages = [{"role": CategoryDefaults.ROLE_USER, "content": user_content}]
     user_id = resolve_principal_id(current_user)
     # Before the SSE headers go out: a refusal is a 402, not a 200 stream of per-model errors (#16845).
     await enforce_chat_budget(user_id, str(current_user.get("org_id") or ""))

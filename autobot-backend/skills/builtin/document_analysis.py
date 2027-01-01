@@ -139,6 +139,8 @@ class DocumentAnalysisSkill(BaseSkill):
             return None, {"success": False, "error": str(exc)}
 
         unreadable = self._unreadable_error(extracted)
+        if unreadable:
+            logger.warning("Nothing to read in %s: %s", path.name, unreadable["error"])
         return (None, unreadable) if unreadable else (extracted, None)
 
     def _resolve_path(self, raw_path: Any) -> Tuple[Path | None, Dict[str, Any] | None]:
@@ -240,7 +242,7 @@ class DocumentAnalysisSkill(BaseSkill):
     def _render(self, extracted: Any, pages: Tuple[Any, ...], output_format: str) -> Dict[str, Any]:
         """Render extracted content in the configured output format."""
         from media.document.extraction import render_pages
-        from media.document.provenance import strip_page_markers
+        from media.document.ingest_text import strip_page_markers
 
         if not pages:
             # Unpaginated formats carry their whole body in ``text``.

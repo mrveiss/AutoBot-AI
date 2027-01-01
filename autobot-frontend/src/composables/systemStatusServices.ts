@@ -17,6 +17,7 @@ import apiEndpointMapper from '@/utils/ApiEndpointMapper.js'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('systemStatusServices')
 
@@ -107,7 +108,7 @@ export function serviceLabel(id: string): LocalText {
 export function stateText(raw: string): LocalText {
   const normalized = raw.trim().toLowerCase()
   if (SHARED_STATES.has(normalized)) return { key: `status.${normalized}` }
-  if (normalized in OWN_STATES) return { key: `systemStatus.state.${OWN_STATES[normalized]}` }
+  if (Object.hasOwn(OWN_STATES, normalized)) return { key: `systemStatus.state.${OWN_STATES[normalized]}` }
   const http = /^http (\d{3})$/.exec(normalized)
   if (http) return { key: 'systemStatus.state.http', params: { code: http[1] } }
   return { raw }
@@ -152,7 +153,7 @@ export async function fetchVmStatus(): Promise<[ServiceRow[], boolean]> {
   try {
     const [data, fellBack] = await probe<VmStatusResponse>('/service-monitor/vms/status')
     const rows = (data.vms ?? []).map((vm): ServiceRow => {
-      const id = VM_NAME_IDS[vm.name] ?? vm.name
+      const id = ownValue(VM_NAME_IDS, vm.name, vm.name)
       return { id, label: serviceLabel(id), status: toHealthStatus(vm.status), text: stateText(vm.message || vm.status) }
     })
     return [rows, fellBack]

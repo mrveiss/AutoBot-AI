@@ -7,9 +7,10 @@ import { ref, nextTick } from 'vue'
 const get = vi.fn()
 const post = vi.fn()
 const rawRequest = vi.fn()
-vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post, rawRequest }) }))
+vi.mock('@/plugins/api', () => ({ useApiClient: () => typedApiStub({ get, post, rawRequest }) }))
 vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 
+import { typedApiStub } from '@/test/utils/typedApiStub'
 import { useConversationFiles } from '../useConversationFiles'
 
 const entry = (id: string, mime = 'text/plain') => ({
@@ -30,7 +31,7 @@ describe('useConversationFiles latest-request ownership (#21159)', () => {
     vi.spyOn(window, 'open').mockReturnValue({ location: { href: '' }, close: vi.fn() } as unknown as Window)
     window.URL.createObjectURL = vi.fn(() => 'blob:x')
     window.URL.revokeObjectURL = vi.fn()
-    rawRequest.mockResolvedValue({ blob: async () => new Blob(['x']) })
+    rawRequest.mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) })
   })
 
   it('text then image before the reply leaves no loading pane', async () => {
@@ -86,15 +87,18 @@ describe('useConversationFiles latest-request ownership (#21159)', () => {
     expect(f.files.value.map((x) => x.file_id)).toEqual(['b'])
   })
 
-  it('resetForSession clears files, stats, selection and the preview at once', async () => {
-    get.mockResolvedValueOnce(listing('a'))
+  it('resetForSession clears files, stats, selection, the error and the preview at once', async () => {
+    get.mockResolvedValueOnce(listing('a')).mockRejectedValueOnce(new Error('boom'))
     const f = useConversationFiles('s1')
     await f.loadFiles()
+    await f.loadFiles()
+    expect(f.error.value).toBe('boom')
     f.toggleFileSelection('a')
     f.resetForSession()
     expect(f.files.value).toEqual([])
     expect(f.stats.value.total_files).toBe(0)
     expect(f.selectedCount.value).toBe(0)
+    expect(f.error.value).toBeNull()
     expect(f.preview.value).toBeNull()
   })
 

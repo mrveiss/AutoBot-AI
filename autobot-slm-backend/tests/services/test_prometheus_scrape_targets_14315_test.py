@@ -162,7 +162,7 @@ def test_distributed_scrapes_the_tls_front():
     job = _backend_job(_render(**{_TOPOLOGY_FACT: False}))
     assert job["scheme"] == "https"
     assert job["static_configs"][0]["targets"] == ["backend-node:8443"]
-    assert job["tls_config"]["insecure_skip_verify"] is True
+    assert "insecure_skip_verify" not in str(job), "the backend's certificate is always verified (#23858)"
 
 
 def test_neither_topology_targets_a_port_the_other_needs():

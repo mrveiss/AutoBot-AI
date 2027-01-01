@@ -3,6 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 import { ref } from 'vue'
+import { ownValue } from '@autobot/ui'
 
 /**
  * Names being typed into a list whose rows are replaced by every answer from the server.
@@ -11,7 +12,7 @@ import { ref } from 'vue'
 export function useNameDrafts() {
   const drafts = ref<Record<number, string>>({})
 
-  const shownName = (id: number, saved: string) => drafts.value[id] ?? saved
+  const shownName = (id: number, saved: string) => ownValue(drafts.value, id, saved)
 
   function typeName(id: number, event: Event) {
     drafts.value[id] = (event.target as HTMLInputElement).value

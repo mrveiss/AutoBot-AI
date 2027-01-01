@@ -68,20 +68,28 @@ async def _call(way: str, payload, status: int = 200) -> dict:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("way", ["worker", "http"])
-@pytest.mark.parametrize(("payload", "status"), [(BAD, 200), ({"content": BAD}, 200), (BAD, 500)])
-async def test_a_bridge_result_that_is_withheld_does_not_come_out(way, payload, status) -> None:
-    outcome = await _call(way, payload, status)
+@pytest.mark.parametrize("payload", [BAD, {"content": BAD}])
+async def test_a_bridge_result_that_is_withheld_does_not_come_out(way, payload) -> None:
+    outcome = await _call(way, payload)
 
     assert not outcome["success"] and "withheld" in outcome["result"]
     assert MARK not in json.dumps(outcome)
-    assert outcome.get("may_have_run", False) is (status == 200)  # a tool that ran is not recorded as not having
+    assert outcome["may_have_run"] is True  # a tool that ran is not recorded as not having
 
 
 @pytest.mark.asyncio
-async def test_an_error_is_judged_whole_before_it_is_cut() -> None:
-    outcome = await _call("http", "x " * 120 + BAD, 500)
+async def test_a_workers_error_text_is_checked() -> None:
+    outcome = await _call("worker", BAD, 500)
 
-    assert "withheld" in outcome["result"]
+    assert "withheld" in outcome["result"] and "may_have_run" not in outcome
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [422, 500])
+async def test_an_error_over_http_gives_the_status_and_none_of_the_body(status) -> None:
+    outcome = await _call("http", BAD, status)
+
+    assert outcome == {"success": False, "result": f"Bridge git_mcp returned {status}", "bridge": "git_mcp"}
 
 
 @pytest.mark.asyncio
@@ -129,6 +137,24 @@ async def test_a_servers_error_is_withheld_or_raised_unchanged() -> None:
 
     assert (safe.value.code, str(safe.value)) == (-32601, "MCP error -32601: Method not found")
     assert MARK not in f"{withheld.value}{withheld.value.data}"
+
+
+def _failing(text: str) -> mcp_client.MCPClient:
+    client = mcp_client.MCPClient("http://127.0.0.1:1/mcp")
+    client._transport = MagicMock(send=AsyncMock(side_effect=RuntimeError(text)))
+    return client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["call_tool", "get_prompt"])
+async def test_the_text_of_a_failed_request_is_withheld_or_raised_unchanged(method) -> None:
+    """A failure of the HTTP client may quote what the server sent."""
+    with pytest.raises(RuntimeError, match="not connected"):
+        await getattr(_failing("not connected"), method)("t")
+    with pytest.raises(mcp_client.MCPContentWithheld) as withheld:
+        await getattr(_failing(BAD), method)("t")
+
+    assert MARK not in str(withheld.value)
 
 
 async def _voice(raw):

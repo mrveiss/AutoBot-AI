@@ -10,6 +10,7 @@ The firewall is the real one; the servers and streams are stand-ins.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,6 +18,7 @@ import pytest
 
 from security.content_firewall import get_content_firewall
 from security.structured_content import plain_text
+from security.withheld_notices import note_withheld, withheld_listener
 from services.mcp_result_screen import screened_outcome
 from skills.sync import mcp_client, mcp_transport
 
@@ -69,6 +71,14 @@ async def test_the_detector_runs_off_the_event_loop() -> None:
         await screened_outcome({"success": True, "result": "three files", "bridge": "git_mcp"}, "git_status")
 
     assert threads and threading.current_thread() not in threads
+
+
+@pytest.mark.asyncio
+async def test_a_notice_from_the_check_is_told_on_the_listeners_own_thread_before_the_check_returns() -> None:
+    told: list[threading.Thread] = []
+    with withheld_listener(lambda _kind, _reason: told.append(threading.current_thread())):
+        await asyncio.to_thread(note_withheld, "mcp")
+        assert told == [threading.current_thread()]
 
 
 @pytest.mark.asyncio

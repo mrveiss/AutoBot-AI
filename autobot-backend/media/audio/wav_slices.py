@@ -15,11 +15,12 @@ from typing import Iterator
 
 import numpy as np
 
+from media.audio.wav_reader import open_wav
 from voice_processing.hallucination_filter import peak_window_rms
 
 
 def _read_frames(wav_path: str, start: float, end: float) -> tuple[object, bytes]:
-    with wave.open(wav_path, "rb") as source:
+    with open_wav(wav_path) as source:
         params = source.getparams()
         first = min(int(start * params.framerate), params.nframes)
         source.setpos(first)
@@ -37,7 +38,7 @@ def turn_slice(wav_path: str, start: float, end: float) -> Iterator[tuple[str, f
         path = handle.name
     try:
         with wave.open(path, "wb") as out:
-            out.setparams(params)
+            out.setparams(params._replace(nframes=0))  # counted as written; the source's may not fit
             out.writeframes(frames)
         yield path, rms
     finally:

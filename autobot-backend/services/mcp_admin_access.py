@@ -12,6 +12,9 @@ the one bridge tool it was minted for.
 from __future__ import annotations
 
 import asyncio
+import json
+import time
+from dataclasses import replace
 from typing import Any, Awaitable, Callable, Dict, Optional
 
 from fastapi import HTTPException, Request, status
@@ -22,15 +25,25 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.request_loss import lost_after_sending
 from middleware.audit_actor import record_principal
-from services.audit.audit import record_committed
+from services.audit import audit as audit_store
+from services.audit.outcome import record_audit_outcome
 from services.audit.taxonomy import AuditAction, AuditCategory, AuditEvent, action_name
-from services.mcp_tool_routes import closed_to_chat, run_agent_id, run_task_id, tool_endpoint
+from services.mcp_tool_routes import (
+    ADMIN_GATED_BRIDGES,
+    WRITE_REFUSAL,
+    closed_to_chat,
+    invalid_arguments_text,
+    run_agent_id,
+    run_task_id,
+    tool_endpoint,
+)
 from services.run_jwt import run_jwt_principal, validate_run_jwt
 from services.run_jwt_bridge_routes import RUN_JWT_BRIDGE_ROUTES
 
 logger = get_logger(__name__)
 
 _NOT_RECORDED = "The tool call could not be recorded; try again"
+_ROLE_GONE = "Permission denied: the caller may no longer use this tool"
 
 
 async def current_role_of(user_id: str) -> Optional[str]:
@@ -63,7 +76,14 @@ async def role_for_dispatch(user_id: Optional[str], role: str, bridge: str, tool
     return role if current is not None and is_admin_role(current) else ""
 
 
-async def record_admin_tool(
+async def refusal_at_send(user_id: Optional[str], role: str, bridge: str, tool: str) -> Optional[dict]:
+    """Asked again when a queued worker call is about to be sent: the refusal, or None while *role* still stands."""
+    if bridge not in ADMIN_GATED_BRIDGES or await role_for_dispatch(user_id, role, bridge, tool):
+        return None
+    return {"success": False, "result": _ROLE_GONE, "bridge": bridge, "denied": True}
+
+
+def _admin_tool_event(
     user_id: Optional[str],
     tool: str,
     bridge: str,
@@ -71,9 +91,9 @@ async def record_admin_tool(
     *,
     session_id: Optional[str] = None,
     run_id: Optional[str] = None,
-) -> bool:
-    """One committed audit row for a call to an admin-only tool; argument values are never recorded."""
-    event = AuditEvent(
+) -> AuditEvent:
+    """The audit row of a call to an admin-only tool; argument values are never recorded."""
+    return AuditEvent(
         category=AuditCategory.SECURITY,
         action=action_name(AuditAction.MCP_ADMIN_TOOL),
         actor_id=str(user_id or "system"),
@@ -83,7 +103,11 @@ async def record_admin_tool(
         session_id=session_id,
         outcome=outcome,
     )
-    return await record_committed(event)
+
+
+async def record_admin_tool(user_id: Optional[str], tool: str, bridge: str, outcome: str, **ids: Optional[str]) -> bool:
+    """Commit one row (*ids*: ``session_id``, ``run_id``); whether it was written."""
+    return await audit_store.record_committed(_admin_tool_event(user_id, tool, bridge, outcome, **ids))
 
 
 def _succeeded(result: dict) -> bool:
@@ -104,28 +128,54 @@ async def recorded_call(
 
     A call that cannot be recorded first does not run. The outcome is recorded also when *call* raises or is
     cancelled. A call that may have run but gave no result back is ``unknown``, not ``failure`` (#22474).
+    The outcome names the ``admitted`` row by ``attempt_id``. If it cannot be written, that id and the outcome
+    are logged under ``OUTCOME_MISSING_MARKER``; the answer stays as it is, for the tool has already run.
     """
-    if not await record_admin_tool(user_id, tool, bridge, "admitted", session_id=session_id):
+    admitted = _admin_tool_event(user_id, tool, bridge, "admitted", session_id=session_id)
+    if not await audit_store.record_committed(admitted):
         return {"success": False, "result": _NOT_RECORDED, "bridge": bridge}
     outcome = "failure"
     try:
         result = await call()
         outcome = "success" if _succeeded(result) else "unknown" if result.get("may_have_run") else "failure"
+        outcome = "denied" if result.get("denied") else outcome  # refused after it was admitted
         return result
     except asyncio.CancelledError:
         outcome = "cancelled"
         raise
     finally:
-        await asyncio.shield(record_admin_tool(user_id, tool, bridge, outcome, session_id=session_id))
+        await asyncio.shield(record_audit_outcome(replace(admitted, occurred_at=time.time()), outcome))
 
 
 def bridge_call_failure(bridge: str, exc: BaseException) -> dict:
-    """The dispatch result of a bridge request that raised *exc*."""
-    message = f"Bridge call failed: {str(exc) or type(exc).__name__}"
+    """The dispatch result of a bridge request that raised *exc*: its kind, never its text."""
+    message = f"Bridge call failed: {type(exc).__name__}"
     failed = {"success": False, "result": message, "bridge": bridge}
     if not lost_after_sending(exc):
         return failed
     return {**failed, "result": f"{message}; the call may have run", "may_have_run": True}
+
+
+def _refused_arguments(tool: str, body: str) -> str:
+    """The fields a 422 *body* names, as a worker words them; empty when the body cannot be read."""
+    try:
+        locations = [error["loc"][1:] for error in json.loads(body)["detail"]]  # the first part says "body"
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return f": {invalid_arguments_text(tool, locations)}" if locations else ""
+
+
+def bridge_refusal(bridge: str, tool: str, status_code: int, body: str) -> dict:
+    """The dispatch result of a bridge that answered with an error: its status, and for a 422 the refused fields.
+
+    The body itself goes nowhere, not into the log either: it may repeat what was sent (#23752).
+    """
+    size = len(body)
+    logger.error("MCPDispatcher: bridge %s returned %s for %s (%d characters)", bridge, status_code, tool, size)
+    fixed = f": {WRITE_REFUSAL}" if WRITE_REFUSAL in body else ""  # the one fixed text passed on
+    if status_code == status.HTTP_422_UNPROCESSABLE_CONTENT:
+        fixed = _refused_arguments(tool, body) or fixed
+    return {"success": False, "result": f"Bridge {bridge} returned {status_code}{fixed}", "bridge": bridge}
 
 
 def _token_tool(principal: Dict[str, Any], path: str) -> Optional[str]:

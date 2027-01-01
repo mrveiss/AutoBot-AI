@@ -146,8 +146,14 @@ defineExpose({ focus: () => inputRef.value?.focus(), blur: () => inputRef.value?
   outline-offset: 1px;
 }
 [data-slot="checkbox-input"][aria-invalid="true"] {
-  border-color: var(--aui-color-error);
+  border-color: var(--aui-color-error-border);
   border-width: 2px;
+}
+/* A ticked box is filled. A gap keeps the edge apart from the fill where a theme gives both one colour (mono). */
+[data-slot="checkbox-input"][aria-invalid="true"]:checked,
+[data-slot="checkbox-input"][aria-invalid="true"]:indeterminate {
+  padding: 1px;
+  background-clip: content-box;
 }
 
 [data-slot="checkbox-mark"] {

@@ -226,9 +226,9 @@ const formatDate = createDateFormatter({ kind: 'date', emptyText: '-' })
 .history-item:hover { border-color: var(--color-primary); box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
 
 .item-status { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: var(--text-base); flex-shrink: 0; }
-.item-status.success { background: var(--color-success-bg); color: var(--color-success); }
-.item-status.failed { background: var(--color-error-bg); color: var(--color-error); }
-.item-status.cancelled { background: var(--color-warning-bg); color: var(--color-warning); }
+.item-status.success { background: var(--color-success-bg); color: var(--ok-fg); }
+.item-status.failed { background: var(--color-error-bg); color: var(--alert-text); }
+.item-status.cancelled { background: var(--color-warning-bg); color: var(--warn-fg); }
 
 .item-info { flex: 1; min-width: 0; }
 .item-name { display: block; font-size: 15px; font-weight: 500; color: var(--text-primary); margin-bottom: var(--spacing-0-5); }
@@ -239,8 +239,8 @@ const formatDate = createDateFormatter({ kind: 'date', emptyText: '-' })
 .item-stats { display: flex; gap: var(--spacing-3); }
 .item-stats .stat { font-size: var(--text-xs); padding: var(--spacing-1) var(--spacing-2-5); border-radius: var(--radius-xl); }
 .item-stats .stat span { font-weight: 600; }
-.item-stats .success { background: var(--color-success-bg); color: var(--color-success); }
-.item-stats .failed { background: var(--color-error-bg); color: var(--color-error); }
+.item-stats .success { background: var(--color-success-bg); color: var(--ok-fg); }
+.item-stats .failed { background: var(--color-error-bg); color: var(--alert-text); }
 .item-stats .skipped { background: var(--bg-tertiary); color: var(--text-tertiary); }
 
 .item-actions { display: flex; gap: var(--spacing-2); }

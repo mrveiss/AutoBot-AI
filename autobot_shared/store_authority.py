@@ -120,7 +120,8 @@ STORE_AUTHORITY: dict[str, Concept] = {
         ),
         rebuilt_by="FactsMixin.rebuild_fact_projections() replays knowledge_facts rows into the "
         "fact:* hashes and their indexes; the ChromaDB vectors are rebuilt by re-embedding "
-        "the row content (background_vectorization reconciles what is missing).",
+        "the row content (background_vectorization reconciles what is missing). The other direction, "
+        "adopt_legacy_facts() at every start, writes the row of a fact found only on Redis.",
         note="Redis with RDB snapshots was the only durable home a fact had, and #12733 lost 43 of "
         "them. The row is the fact; the hash is a read cache and the vector is an index. The "
         "content_hash:<h> dedup index (and the content_hash column) is derived from "
@@ -272,6 +273,9 @@ STORE_AUTHORITY: dict[str, Concept] = {
             # #21003: the per-source run record (type run_status), under `owner_source`
             # so the per-source delete in chromadb_storage leaves it alone.
             "autobot-backend/api/codebase_analytics/run_status.py",
+            # #24434: run records and live pointers (autobot_code_runs), and the switch between generations.
+            "autobot-backend/knowledge/code_generations.py",
+            "autobot-backend/api/codebase_analytics/collection_retirement.py",
         ),
         rebuilt_by="Every findings row is derived from the repository by re-running the analysis. "
         "The run record is not: it is the only account of how a run ended and when the last "
@@ -379,6 +383,15 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "(slm_vnc_registry._pick_desktop: hostname, then node id).",
         note="Deliberate exception. The pin is a preference for the last chosen desktop node, shared by "
         "every worker so a viewer and its controls agree; the nodes themselves are the SLM registry's.",
+    ),
+    "llm_provider_switch": Concept(
+        name="llm_provider_switch",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/llm_provider_switch.py",),
+        rebuilt_by="Nothing to rebuild: an administrator switches again.",
+        note="Deliberate exception (#23730). One operator override shared by every worker, kept until cleared; "
+        "the configured providers it chooses between live in settings.",
     ),
     "agent_work_claims": Concept(
         name="agent_work_claims",

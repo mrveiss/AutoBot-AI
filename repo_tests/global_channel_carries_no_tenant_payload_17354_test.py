@@ -93,9 +93,9 @@ _MIN_GLOBAL_PUBLISHES_SEEN = 15
 #: fixed detector, not across a change to what it can see.
 #:
 #: 5 -> 6 when a conditional channel with a `global` branch began to count
-#: (#17043): `agent_loop/loop.py`'s verifier verdict falls back to `global`
-#: when the loop has no task; #23888 takes it back to 5.
-_MAX_OPAQUE_GLOBAL_PUBLISHES = 6
+#: (#17043), then 6 -> 5 when `agent_loop/loop.py`'s verifier verdict stopped
+#: falling back to `global` (#23888).
+_MAX_OPAQUE_GLOBAL_PUBLISHES = 5
 
 #: Pre-existing literal offenders, recorded so this guard blocks NEW ones today
 #: rather than waiting for a 6-site campaign. Each is a `task_id` or
@@ -111,30 +111,20 @@ _MAX_OPAQUE_GLOBAL_PUBLISHES = 6
 #: (#17363). Both are a human-decision notification -- an approval awaiting a
 #: reviewer, a research checkpoint awaiting a decision -- so the fix is an
 #: admin/owner-scoped channel plus its frontend subscriber, not a payload trim,
-#: and that is #17373 rather than this PR. The three `agent_loop/loop.py` entries
-#: arrived the same way -- they publish through the `_bus_publish_event` alias,
-#: which the name-only matcher never recognised -- and carry `task_id` only, the
-#: same shape as the six original entries.
-#:
-#: The entries for `_drain_steering_inbox` and `_wait_for_answer` in
-#: `agent_loop/loop.py` arrived when a conditional channel began to count (#17043).
-#: Both publish to `task:{id}` and fall back to `global` when
-#: the loop has no task, where `task_id` is empty but the steering guidance and
-#: the human's answer are still in the payload. #23888 removes them.
+#: and that is #17373 rather than this PR. The `agent_loop/loop.py` entry
+#: arrived the same way -- it publishes through the `_bus_publish_event` alias,
+#: which the name-only matcher never recognised. It is the approval request, which
+#: the chat page reads on `global`.
 _KNOWN_TENANT_KEYS_ON_GLOBAL = frozenset(
     {
         "diagnostics.py:157",
         "orchestration/workflow_runner.py:691",
         "task_handlers/communication_handlers.py:54",
         "task_handlers/communication_handlers.py:83",
-        "worker_node.py:396",
-        "worker_node.py:412",
-        "services/autoresearch/auto_research_agent.py:1093",
-        "agent_loop/loop.py:372",
-        "agent_loop/loop.py:658",
-        "agent_loop/loop.py:804",
-        "agent_loop/loop.py:1220",
-        "agent_loop/loop.py:1780",
+        "worker_node.py:393",
+        "worker_node.py:409",
+        "services/autoresearch/auto_research_agent.py:1088",
+        "agent_loop/loop.py:1760",
     }
 )
 
@@ -181,23 +171,67 @@ def _local_publish_names(tree: ast.Module) -> frozenset[str]:
     return frozenset(_PUBLISH_NAMES | renamed)
 
 
-def _is_global_publish(node: ast.AST, names: frozenset[str]) -> bool:
+def _assigned_values(tree: ast.Module) -> dict[str, list[ast.expr]]:
+    """Every value each plain name is assigned anywhere in the module (#23888).
+
+    Module-wide on purpose: a name that names `global` in one function and a
+    scoped channel in another is counted, which errs toward looking.
+    """
+    values: dict[str, list[ast.expr]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+            targets = [node.target]
+        else:
+            targets = []
+        for target in targets:
+            if isinstance(target, ast.Name) and node.value is not None:
+                values.setdefault(target.id, []).append(node.value)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            for name, default in _defaults(node.args):
+                values.setdefault(name, []).append(default)
+    return values
+
+
+def _defaults(args: ast.arguments) -> list[tuple[str, ast.expr]]:
+    """Each parameter that has a default, with it."""
+    positional = [*args.posonlyargs, *args.args]
+    pairs = list(zip(positional[len(positional) - len(args.defaults) :], args.defaults))
+    pairs += [(arg, value) for arg, value in zip(args.kwonlyargs, args.kw_defaults) if value is not None]
+    return [(arg.arg, value) for arg, value in pairs]
+
+
+def _is_global_publish(node: ast.AST, names: frozenset[str], assigned: dict[str, list[ast.expr]]) -> bool:
     if not isinstance(node, ast.Call):
         return False
     name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
     if name not in names:
         return False
-    return _may_be_global(_argument(node, 0, _CHANNEL_PARAM))
+    return _may_be_global(_argument(node, 0, _CHANNEL_PARAM), assigned)
 
 
-def _may_be_global(channel: ast.AST | None) -> bool:
-    """Whether the channel expression names `global`, in either branch of a conditional, nested or not (#17043)."""
+def _may_be_global(channel: ast.AST | None, assigned: dict[str, list[ast.expr]]) -> bool:
+    """Whether the channel expression names `global`, in either branch of a conditional, nested or not (#17043),
+    either side of `or` / `and`, an f-string that is nothing else, or through a variable or a parameter default
+    it was put in first (#23888)."""
     if isinstance(channel, ast.IfExp):
-        return _may_be_global(channel.body) or _may_be_global(channel.orelse)
+        return _may_be_global(channel.body, assigned) or _may_be_global(channel.orelse, assigned)
+    if isinstance(channel, ast.BoolOp):
+        return any(_may_be_global(value, assigned) for value in channel.values)
+    if isinstance(channel, ast.JoinedStr):
+        if len(channel.values) == 1 and isinstance(channel.values[0], ast.FormattedValue):
+            return _may_be_global(channel.values[0].value, assigned)
+        return all(isinstance(part, ast.Constant) for part in channel.values) and (
+            "".join(str(part.value) for part in channel.values) == "global"
+        )
     if isinstance(channel, ast.Constant):
         return channel.value == "global"
     if isinstance(channel, ast.Name):
-        return channel.id == _BROADCAST_CONSTANT
+        if channel.id == _BROADCAST_CONSTANT:
+            return True
+        rest = {name: values for name, values in assigned.items() if name != channel.id}  # no cycles
+        return any(_may_be_global(value, rest) for value in assigned.get(channel.id, []))
     return isinstance(channel, ast.Attribute) and channel.attr == _BROADCAST_CONSTANT
 
 
@@ -212,8 +246,9 @@ def _scan_source(source: str, label: str) -> tuple[list[str], int, int]:
     seen = 0
     tree = parse_cache.parse(source)
     names = _local_publish_names(tree)
+    assigned = _assigned_values(tree)
     for node in ast.walk(tree):
-        if not _is_global_publish(node, names):
+        if not _is_global_publish(node, names, assigned):
             continue
         seen += 1
         where = f"{label}:{node.lineno}"
@@ -531,3 +566,31 @@ def test_a_conditional_channel_with_a_global_branch_is_scanned(source: str) -> N
 
 def test_a_conditional_between_scoped_channels_is_not_scanned() -> None:
     assert _scan_source(_CONDITIONAL_SCOPED, "fixture.py") == ([], 0, 0)
+
+
+_VARIABLE_SCOPED = 'channel = f"task:{t}"\nchannel = channel\npublish_event(channel, "x", {"task_id": t})\n'
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'c = f"task:{t}" if t else "global"\npublish_event(c, "x", {"task_id": t})\n',
+        'a = "global"\nb: str = a\npublish_event(b, "x", {"task_id": "t1"})\n',
+        'c = t or "global"\npublish_event(c, "x", {"task_id": t})\n',
+        'publish_event(c or "global", "x", {"task_id": t})\n',
+        'publish_event(f"global", "x", {"task_id": t})\n',
+        'publish_event(f"{t or \'global\'}", "x", {"task_id": t})\n',
+        'def send(t, channel="global"):\n    publish_event(channel, "x", {"task_id": t})\n',
+        'def send(t, *, channel="global"):\n    publish_event(channel, "x", {"task_id": t})\n',
+    ],
+)
+def test_the_other_ways_to_name_global_are_scanned(source: str) -> None:
+    """#23888: through a variable, a parameter default, `or`, or an f-string."""
+    offenders, _, seen = _scan_source(source, "fixture.py")
+
+    assert seen == 1 and "task_id" in offenders[0]
+
+
+def test_a_scoped_variable_or_prefixed_fstring_is_not_scanned() -> None:
+    assert _scan_source(_VARIABLE_SCOPED, "fixture.py") == ([], 0, 0)
+    assert _scan_source('publish_event(f"task:{t or \'global\'}", "x", {"task_id": t})\n', "f.py") == ([], 0, 0)

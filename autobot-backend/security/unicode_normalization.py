@@ -68,6 +68,9 @@ _CONFUSABLES = str.maketrans(
 )  # fmt: skip
 
 
+# Tag characters U+E0020-U+E007E and the printable ASCII they encode.
+_TAGS_AS_ASCII = {code: code - 0xE0000 for code in range(0xE0020, 0xE007F)}
+
 # Distinct invisible characters named in one finding.
 _MAX_LISTED = 10
 
@@ -77,13 +80,19 @@ def is_suspicious_invisible(ch: str) -> bool:
     return unicodedata.category(ch) == "Cf" and ch not in LOCALE_FORMAT_CHARS
 
 
+def _suspicious_in(text: str) -> set[str]:
+    """The distinct suspicious characters of *text*; judged once each, not once per occurrence (#23752)."""
+    return set() if text.isascii() else {ch for ch in set(text) if is_suspicious_invisible(ch)}
+
+
 def find_suspicious_invisible(text: str) -> list[str]:
     """``"<Name> (U+XXXX) x<count>"`` for each suspicious invisible character in *text*.
 
     One entry per character however often it occurs, and at most :data:`_MAX_LISTED` of them: the result
     is logged and published (#23706).
     """
-    counts = Counter(ch for ch in text if is_suspicious_invisible(ch))
+    hidden = _suspicious_in(text)
+    counts = Counter(ch for ch in text if ch in hidden) if hidden else Counter()
     listed = [
         f"{unicodedata.name(ch, 'unnamed format character').title()} (U+{ord(ch):04X})"
         + (f" x{count}" if count > 1 else "")
@@ -96,7 +105,8 @@ def find_suspicious_invisible(text: str) -> list[str]:
 
 def strip_suspicious_invisible(text: str) -> str:
     """*text* without suspicious invisible characters; locale spelling kept intact."""
-    return "".join(ch for ch in text if not is_suspicious_invisible(ch))
+    hidden = _suspicious_in(text)
+    return text.translate(dict.fromkeys(map(ord, hidden))) if hidden else text
 
 
 def _invisible_for_matching(ch: str) -> bool:
@@ -111,7 +121,7 @@ def _decode_tags(text: str) -> str:
     would remove the hidden instruction from matching, so it would never meet a
     pattern -- decoding hands the pattern exactly what the model receives.
     """
-    return "".join(chr(ord(ch) - 0xE0000) if 0xE0020 <= ord(ch) <= 0xE007E else ch for ch in text)
+    return text.translate(_TAGS_AS_ASCII)
 
 
 def normalize_for_matching(text: str, invisible_as_space: bool = False) -> str:
@@ -122,8 +132,13 @@ def normalize_for_matching(text: str, invisible_as_space: bool = False) -> str:
     sees whole words; NFKC runs before folding so fullwidth and mathematical
     Cyrillic letters reach their plain form, which :data:`_CONFUSABLES` is keyed on.
     """
+    # No tag, format or filler character is ASCII, and NFKC and the folding leave ASCII as it is (#23752).
+    if text.isascii():
+        return text
     gap = " " if invisible_as_space else ""
-    visible = "".join(gap if _invisible_for_matching(ch) else ch for ch in _decode_tags(text))
+    decoded = _decode_tags(text)
+    hidden = {ord(ch): gap for ch in set(decoded) if _invisible_for_matching(ch)}
+    visible = decoded.translate(hidden) if hidden else decoded
     return unicodedata.normalize("NFKC", visible).translate(_CONFUSABLES)
 
 

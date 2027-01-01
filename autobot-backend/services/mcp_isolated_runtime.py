@@ -10,12 +10,12 @@ import asyncio
 import json
 import os
 import sys
-import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Awaitable, Callable, Dict
 
 from autobot_shared.env_utils import env_float_clamped
+from autobot_shared.log_dir import temp_base
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.prometheus_metrics import get_metrics_manager
 from autobot_shared.ssot_config import config
@@ -36,10 +36,11 @@ _JSONRPC = "2.0"
 _STOP_GRACE_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_STOP_GRACE_S", 3.0, min_v=0.1, max_v=60.0)
 # Extra seconds the first request to a fresh worker gets: it is also waiting for the worker to import its bridge.
 _START_ALLOWANCE_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_START_ALLOWANCE_S", 60.0, min_v=0.0, max_v=600.0)
+# How long the backend may take to read what goes with a call (#24191); on expiry the worker gets nothing.
+_CALL_CONTEXT_TIMEOUT_S = env_float_clamped("AUTOBOT_MCP_CALL_CONTEXT_TIMEOUT_S", 15.0, min_v=0.1, max_v=120.0)
 # Faults further apart than this do not add up, and a bridge turned off for too many of them is tried again.
 _FAULT_WINDOW_S = env_float_clamped("AUTOBOT_MCP_ISOLATED_FAULT_WINDOW_S", 600.0, min_v=1.0, max_v=86400.0)
 _WORKER_SCRIPT = str(Path(__file__).parent / "mcp_bridge_workers" / "worker_entrypoint.py")
-_BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 _WORKER_ENV_ALLOW = frozenset(
     {
@@ -96,16 +97,14 @@ class _OutOfStep(ValueError):
 
 def _resolved_paths_env(inherited_pythonpath: str) -> Dict[str, str]:
     """The roots this process resolved, so a worker excludes and imports what this process does (#22474)."""
-    root = ssot_project_root()
+    root = ssot_project_root()  # project_root(), with the shared fallback
     return {
         "AUTOBOT_PROJECT_ROOT": str(root),
         "AUTOBOT_BASE_DIR": str(config.base_dir),
         "AUTOBOT_DATA_DIR": str(config.path.data_path),
         "AUTOBOT_WORKSPACES_DIR": config.path.workspaces_dir,  # where the worker may write; empty stays empty
-        "TMPDIR": tempfile.gettempdir(),  # this process may have found it another way than by TMPDIR
-        "PYTHONPATH": os.pathsep.join(
-            filter(None, [str(_BACKEND_ROOT), str(_BACKEND_ROOT.parent), inherited_pythonpath])
-        ),
+        "TMPDIR": str(temp_base()),  # this process may have found it another way than by TMPDIR
+        "PYTHONPATH": os.pathsep.join(filter(None, [str(root / "autobot-backend"), str(root), inherited_pythonpath])),
     }
 
 
@@ -270,9 +269,8 @@ class IsolatedBridgeClient:
         if len(line) > RPC_LINE_LIMIT_BYTES:
             raise _RequestTooLarge()
         self._proc.stdin.write(line)
-        await self._proc.stdin.drain()
-        try:
-            raw = await asyncio.wait_for(self._proc.stdout.readline(), timeout=timeout)
+        try:  # one limit for the write and the reply: the lock is held for both
+            raw = await asyncio.wait_for(self._drain_and_read(), timeout=timeout)
         except asyncio.TimeoutError:
             raise TimeoutError("bridge " + self._bridge + " did not respond within " + str(timeout) + "s")
         if not raw:
@@ -280,12 +278,57 @@ class IsolatedBridgeClient:
         resp = json.loads(raw.decode("utf-8"))
         if not isinstance(resp, dict) or resp.get("id") != req_id:
             raise _OutOfStep("bridge " + self._bridge + " answered another request")
+        if "result" not in resp and "error" not in resp:
+            raise _OutOfStep("bridge " + self._bridge + " answered with neither a result nor an error")
         return resp
+
+    async def _drain_and_read(self) -> bytes:
+        await self._proc.stdin.drain()
+        return await self._proc.stdout.readline()
 
     def _failure(self, message: str, *, may_have_run: bool = False) -> Dict[str, Any]:
         """A failed call; *may_have_run* when the tool may have run although no result came back."""
         failed = {"success": False, "result": message, "bridge": self._bridge}
         return {**failed, "may_have_run": True} if may_have_run else failed
+
+    async def _await_start(self, tool_name: str, timeout: float) -> Dict[str, Any] | None:
+        """Ping a fresh worker, which answers once its bridge is loaded; the failed call when it does not."""
+        try:
+            await self._exchange({"method": "ping"}, timeout)
+        except (TimeoutError, EOFError, ValueError, OSError) as exc:
+            logger.error("mcp_isolation: bridge %s did not start: %s", self._bridge, type(exc).__name__)
+            get_metrics_manager().set_mcp_circuit_breaker_activated(self._bridge, True)
+            return self._failure(f"{tool_name}: the tool's worker did not start")
+        return None
+
+    async def _read_context(self, tool_name: str, read: Callable[[], Awaitable[Dict[str, Any]]]) -> Dict[str, Any]:
+        """What goes with the call; empty when it is not read in time, so what needs it refuses."""
+        try:
+            return await asyncio.wait_for(read(), timeout=_CALL_CONTEXT_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            logger.error("mcp_isolation: the call context of %s was not read in time", tool_name)
+            return {}
+
+    async def _prepare(
+        self,
+        tool_name: str,
+        params: Dict[str, Any],
+        timeout: float,
+        call_context: Callable[[], Awaitable[Dict[str, Any]]] | None,
+        recheck: Callable[[], Awaitable[Dict[str, Any] | None]] | None,
+    ) -> Dict[str, Any] | None:
+        """The steps between the lock and the write; a result here ends the call without sending it."""
+        if (call_context or recheck) and self._fresh:
+            if failed := await self._await_start(tool_name, timeout):
+                return failed
+        if call_context:
+            params["call_context"] = await self._read_context(tool_name, call_context)
+        if recheck is None:
+            return None
+        try:
+            return await asyncio.wait_for(recheck(), timeout=_CALL_CONTEXT_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return {**self._failure(f"{tool_name}: the caller's role could not be checked"), "denied": True}
 
     async def call_tool(
         self,
@@ -294,6 +337,9 @@ class IsolatedBridgeClient:
         timeout: float = config.timeout.mcp_call,
         run_jwt: str | None = None,
         workspace_claim: Dict[str, str] | None = None,
+        caller: Dict[str, str] | None = None,
+        call_context: Callable[[], Awaitable[Dict[str, Any]]] | None = None,
+        recheck: Callable[[], Awaitable[Dict[str, Any] | None]] | None = None,
     ) -> Dict[str, Any]:
         """Invoke a tool on the isolated bridge.
 
@@ -307,6 +353,10 @@ class IsolatedBridgeClient:
                 JWT enforcement enabled will reject calls with an invalid or
                 missing token.
             workspace_claim: The chat whose own workspace the call may use, checked by the dispatcher (#22474).
+            caller: The ``role`` the dispatcher judged; the worker refuses a call without it.
+            call_context: Reads what the worker needs from the backend, just before the request is sent; a fresh
+                worker is waited for first, so its start does not come between the read and the call (#24191).
+            recheck: Asked last, after any wait for the worker: a result it returns is the call's (#22474).
         """
         async with self._lock:
             await self._ensure_alive()
@@ -315,6 +365,10 @@ class IsolatedBridgeClient:
                 params["run_jwt"] = run_jwt
             if workspace_claim:
                 params["workspace_claim"] = workspace_claim
+            if caller:
+                params["caller"] = caller
+            if stopped := await self._prepare(tool_name, params, timeout, call_context, recheck):
+                return stopped
             try:
                 resp = await self._exchange({"method": "call", "params": params}, timeout)
             except _RequestTooLarge:

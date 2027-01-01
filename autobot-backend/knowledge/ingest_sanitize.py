@@ -31,6 +31,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_content, redact_url_credentials
 from knowledge.query_sanitizer import sanitize_for_storage
+from knowledge.utils import lists_not_in_force
 from knowledge.write_scope import KbWriteDenied, current_caller_write, guard_caller_metadata
 
 logger = get_logger(__name__)
@@ -142,11 +143,16 @@ def sanitize_update_metadata(metadata: Dict[str, Any]) -> Dict[str, Any]:
 def merge_update_metadata(current: Dict[str, Any], update: Dict[str, Any] | None, *, touch: bool = True) -> None:
     """Merge a caller's already-sanitized *update* into the stored *current* metadata in place; stamp ``updated_at``.
 
+    A merge, not a replacement: a stored key that *update* does not name keeps its value, so an edit of the title
+    leaves a fact's connector or Claude-memory provenance, and its retention exemption, in place (#22348).
     The caller runs ``sanitize_update_metadata`` first (``update_fact`` does: #13708 round 4, #19517).
     ``touch=False`` skips the stamp: ``updated_at`` is how a user edit protects a fact from sync replacement,
     so a machine-owned flag must not set it (#22384).
+    A new visibility brings back no share the stored one ignored: such a list is emptied, not kept (#24137).
     """
     if update is not None:
+        if update.get("visibility", current.get("visibility")) != current.get("visibility"):
+            current.update({name: [] for name in lists_not_in_force(current.get("visibility")) if current.get(name)})
         current.update(update)
     if touch:
         current["updated_at"] = datetime.now(tz=timezone.utc).isoformat()

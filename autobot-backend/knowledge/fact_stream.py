@@ -14,18 +14,19 @@ import json
 import logging
 from typing import Any, AsyncIterator, Callable, Dict, List
 
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.fact_key_families import fact_keys_only, is_fact_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once, reset_log_once
-from knowledge.provenance import CONNECTOR, document_origin
+from knowledge.provenance import reserved_provenance_keys
 from knowledge.quarantine import not_quarantined
 from knowledge.serving import not_superseded
 
 logger = get_logger(__name__)
 FACT_KEY_PATTERN = "fact:*"
 _EXEMPTION_LOG_KEY = "retention-exemption-rules-unloadable"
-FACT_SCAN_BATCH_SIZE: int = env_int("AUTOBOT_FACT_SCAN_BATCH_SIZE", 200)
+#: A value outside 1..10,000 is limited to that range, and a warning says so: Redis refuses a scan with 0.
+FACT_SCAN_BATCH_SIZE: int = env_int_clamped("AUTOBOT_FACT_SCAN_BATCH_SIZE", 200, 1, 10_000)
 
 FactProcessor = Callable[[Any, Any, "str | None"], "Dict[str, Any] | None"]
 
@@ -64,11 +65,13 @@ def is_retention_exempt(raw_metadata: Any) -> bool:
     its connector origin (read via ``document_origin``), and the importer stamps ``category`` (``CATEGORY``). That
     covers ``ext:`` and ``stream:`` facts too, since the external adapter ingests through the same path. One
     predicate for the retention task and the admin count, so the count excludes exactly what retention keeps.
+    No other write can set those values: ``knowledge.write_scope`` drops them (#22348). A crawl that a person asked
+    for goes through the connector path too, so its pages are exempt as well; #24001 asks whether they should be.
 
     Fail-safe direction: if the rules cannot be loaded (:func:`retention_exemption_rules`) this raises
     ``ImportError`` rather than answering "not exempt" -- an unloadable memory rule must never become a deletion.
     """
-    category = retention_exemption_rules()
+    retention_exemption_rules()
 
     if isinstance(raw_metadata, (bytes, str)):
         try:
@@ -76,7 +79,7 @@ def is_retention_exempt(raw_metadata: Any) -> bool:
         except ValueError:
             return False
     meta = raw_metadata if isinstance(raw_metadata, dict) else {}
-    return document_origin(meta).leg == CONNECTOR or meta.get("category") == category
+    return bool(reserved_provenance_keys(meta))
 
 
 def scan_fact_keys(client: Any, cursor: Any, count: int) -> "tuple[Any, List[Any]]":

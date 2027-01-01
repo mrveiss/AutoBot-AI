@@ -5,9 +5,10 @@
  * Provides graceful fallback handling and caching for API endpoint calls
  */
 
-import { HttpError } from '@autobot/ui';
+import { HttpError, ownValue } from '@autobot/ui';
 import { createLogger } from '@/utils/debugUtils';
 import { fetchWithAuth } from '@/utils/fetchWithAuth';
+import { silenceLimit } from '@/utils/silenceLimit';
 
 // Create scoped logger for ApiEndpointMapper
 const logger = createLogger('ApiEndpointMapper');
@@ -41,17 +42,12 @@ class ApiEndpointMapper {
       return this._createFallbackResponse(cachedData.data, false)
     }
 
+    const silence = silenceLimit(timeout) // for the headers and for a body that stalls (#23996)
     try {
-      // Create abort controller for timeout
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), timeout)
-
-      const response = await fetchWithAuth(url, {
+      const response = silence.follow(await fetchWithAuth(url, {
         ...fetchOptions,
-        signal: controller.signal
-      })
-
-      clearTimeout(timeoutId)
+        signal: silence.signal
+      }))
 
       if (!response.ok) {
         throw new HttpError(response.status, response.statusText)
@@ -84,6 +80,8 @@ class ApiEndpointMapper {
       // Use fallback data if available
       const fallback = this.fallbackData.get(endpoint) || this._getDefaultFallback(endpoint)
       return this._createFallbackResponse(fallback, true)
+    } finally {
+      silence.stop()
     }
   }
 
@@ -128,7 +126,7 @@ class ApiEndpointMapper {
       }
     }
 
-    return defaults[endpoint] || { error: 'No fallback data available' }
+    return ownValue(defaults, endpoint, { error: 'No fallback data available' })
   }
 
   /**

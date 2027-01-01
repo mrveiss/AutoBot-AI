@@ -63,6 +63,8 @@ class GraphProvenance:
     extractor_version: int = 0
     # #21316: JSON of the tree-sitter runtime + grammar versions that parsed the graph; "" = unknown.
     grammar_versions: str = ""
+    # #23514: the model that embedded the graph; "" = written before the name was recorded.
+    embedding_model: str = ""
     files_with_extractor: int = 0
     files_total: int = 0
     nodes: int = 0
@@ -91,6 +93,22 @@ class GraphProvenance:
     def is_current_extractor(self) -> bool:
         """Whether the graph was built by the extractor AND the grammars this process is running (#21316)."""
         return self.extractor_version == EXTRACTOR_VERSION and self.grammar_versions == grammar_versions_json()
+
+
+def _log_provenance(provenance: GraphProvenance) -> None:
+    """Log the graph totals and the run's own outcome beside them (#13508)."""
+    logger.info(
+        "code_indexer: graph provenance commit=%s coverage=%d/%d nodes=%d edges=%d "
+        "resolved=%d run(stored=%d failed=%d)",
+        provenance.indexed_at_commit[:12] or "unknown",
+        provenance.files_with_extractor,
+        provenance.files_total,
+        provenance.nodes,
+        provenance.edges,
+        provenance.resolved_edges,
+        provenance.last_run_nodes_stored,
+        provenance.last_run_failures,
+    )
 
 
 async def load_graph_provenance(collection: Any, source_id: str) -> "GraphProvenance | None":

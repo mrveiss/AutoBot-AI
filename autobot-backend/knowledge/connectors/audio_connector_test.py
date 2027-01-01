@@ -204,6 +204,7 @@ async def test_detect_changes_incremental_still_returns_all():
 @pytest.mark.asyncio
 async def test_fetch_content_uses_the_canonical_pipeline():
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp:
+        tmp.write(b"\xff\xfb\x90\x00" + bytes(16))  # the content is checked against the name (#17993)
         tmp_path = tmp.name
 
     try:
@@ -231,6 +232,7 @@ async def test_fetch_content_uses_the_canonical_pipeline():
 @pytest.mark.asyncio
 async def test_fetch_content_raises_when_the_pipeline_cannot_transcribe():
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+        tmp.write(b"RIFF\x00\x00\x00\x00WAVE")  # the content is checked against the name (#17993)
         tmp_path = tmp.name
 
     try:

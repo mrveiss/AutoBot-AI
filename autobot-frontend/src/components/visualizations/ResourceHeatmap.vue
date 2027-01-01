@@ -94,6 +94,7 @@ import type { ApexOptions, ApexChartEventOpts } from 'apexcharts'
 import { useResourceMetrics } from '@/composables/visualizations/useResourceMetrics'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { getCssVar } from '@/composables/useCssVars'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -279,7 +280,7 @@ function getMetricLabel(): string {
     disk: t('visualizations.resourceHeatmap.diskIo'),
     network: t('visualizations.resourceHeatmap.networkIo')
   }
-  return labels[selectedMetric.value] || t('visualizations.resourceHeatmap.usage')
+  return ownValue(labels, selectedMetric.value, t('visualizations.resourceHeatmap.usage'))
 }
 
 function getValueClass(value: number): string {
@@ -322,7 +323,7 @@ defineExpose({
 <!-- Issue #704: Migrated to design tokens -->
 <style scoped>
 .resource-heatmap {
-  background: var(--bg-secondary-alpha);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
   padding: var(--spacing-5);
   border: 1px solid var(--border-subtle);
@@ -353,7 +354,7 @@ defineExpose({
 .metric-select,
 .time-select {
   padding: var(--spacing-2) var(--spacing-3);
-  background: var(--bg-tertiary-alpha);
+  background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   color: var(--text-primary);
@@ -384,9 +385,9 @@ defineExpose({
 }
 
 .refresh-btn:hover:not(:disabled) {
-  background: var(--color-info-bg);
-  border-color: var(--chart-blue);
-  color: var(--chart-blue);
+  background: var(--bg-tertiary);
+  border-color: var(--border-default);
+  color: var(--text-primary);
 }
 
 .refresh-btn:disabled {
@@ -407,22 +408,22 @@ defineExpose({
 }
 
 .error-state {
-  color: var(--color-error-light);
+  color: var(--alert-text);
 }
 
 .retry-btn {
   margin-top: var(--spacing-2);
   padding: var(--spacing-2) var(--spacing-4);
-  background: var(--color-info-bg-hover);
-  border: 1px solid var(--chart-blue);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--chart-blue);
+  color: var(--text-primary);
   cursor: pointer;
   transition: background var(--duration-200);
 }
 
 .retry-btn:hover {
-  background: rgba(59, 130, 246, 0.3);
+  background: var(--bg-tertiary);
 }
 
 .heatmap-container {
@@ -456,7 +457,7 @@ defineExpose({
   gap: var(--spacing-8);
   margin-top: var(--spacing-5);
   padding-top: var(--spacing-4);
-  border-top: 1px solid rgba(71, 85, 105, 0.3);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .stat-item {
@@ -480,11 +481,11 @@ defineExpose({
 }
 
 .stat-value.peak {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .stat-value.low {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Tooltip styles */
@@ -522,19 +523,19 @@ defineExpose({
 }
 
 :deep(.tooltip-value.critical) {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 :deep(.tooltip-value.high) {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 :deep(.tooltip-value.medium) {
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 :deep(.tooltip-value.low) {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Responsive */

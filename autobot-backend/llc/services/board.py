@@ -20,8 +20,9 @@ import logging
 import uuid
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from autobot_shared.redis_client import get_async_redis_client
 
@@ -44,6 +45,21 @@ _DEFAULT_COLUMNS: List[Dict[str, Any]] = [
     {"name": "In Review", "position": 3, "status_filter": [WorkItemStatus.IN_REVIEW.value], "wip_limit": None},
     {"name": "Done", "position": 4, "status_filter": [WorkItemStatus.DONE.value], "wip_limit": None},
 ]
+
+
+def _board_scope(board: LLCBoard) -> List[Any]:
+    """Which work items a board shows: its project's or its sprint's.
+
+    A board whose sprint or project was deleted shows none (#12695); without a scope it would show the whole company's.
+    """
+    if board.sprint_id is None and (board.type == BoardType.SPRINT or board.project_id is None):
+        return [false()]
+    scope: List[Any] = []
+    if board.project_id is not None:
+        scope.append(LLCWorkItem.project_id == board.project_id)
+    if board.sprint_id is not None:
+        scope.append(LLCWorkItem.sprint_id == board.sprint_id)
+    return scope
 
 
 class BoardService(LLCServiceBase):
@@ -220,12 +236,7 @@ class BoardService(LLCServiceBase):
         for col in board.columns:
             all_statuses.extend(col.status_filter)
 
-        # Build scope filter (project or sprint).
-        scope_filter = []
-        if board.project_id is not None:
-            scope_filter.append(LLCWorkItem.project_id == board.project_id)
-        if board.sprint_id is not None:
-            scope_filter.append(LLCWorkItem.sprint_id == board.sprint_id)
+        scope_filter = _board_scope(board)
 
         items_result = await session.execute(
             select(LLCWorkItem).where(
@@ -277,11 +288,7 @@ class BoardService(LLCServiceBase):
         """Raise WipLimitExceeded when *column* is at its limit."""
         if column.wip_limit is None:
             return
-        scope_filter = []
-        if board.project_id is not None:
-            scope_filter.append(LLCWorkItem.project_id == board.project_id)
-        if board.sprint_id is not None:
-            scope_filter.append(LLCWorkItem.sprint_id == board.sprint_id)
+        scope_filter = _board_scope(board)
 
         count_result = await session.execute(
             select(func.count(LLCWorkItem.id)).where(
@@ -352,6 +359,41 @@ class BoardService(LLCServiceBase):
             actor_id=actor_id,
         )
         return updated_item
+
+    async def announce_item(self, session: AsyncSession, item: LLCWorkItem, actor_id: Optional[str]) -> None:
+        """Tell the boards that show *item* which column it is in now, after a write that skipped ``move_item``.
+
+        Call it after the commit. Never raises: the write has already landed.
+        """
+        scope = []
+        if item.project_id is not None:
+            scope.append(LLCBoard.project_id == item.project_id)
+        if item.sprint_id is not None:
+            scope.append(LLCBoard.sprint_id == item.sprint_id)
+        if not scope:  # no board shows an item with neither
+            return
+        try:
+            query = select(LLCBoard).options(selectinload(LLCBoard.columns))
+            query = query.where(LLCBoard.company_id == item.company_id, or_(*scope))
+            boards = (await session.execute(query)).scalars().all()
+            for board in boards:
+                await self._announce_on(session, board, item, actor_id)
+        except Exception:
+            logger.exception("Failed to announce work item %s on its boards", item.id)
+
+    async def _announce_on(
+        self, session: AsyncSession, board: LLCBoard, item: LLCWorkItem, actor_id: Optional[str]
+    ) -> None:
+        column = next((c for c in board.columns if item.status in (c.status_filter or [])), None)
+        if column is None:
+            return
+        shown = await session.execute(select(LLCWorkItem.id).where(LLCWorkItem.id == item.id, *_board_scope(board)))
+        if shown.scalar_one_or_none() is None:
+            return
+        status = WorkItemStatus(item.status).value
+        await self._publish_board_event(
+            str(board.id), "llc:board_updated", str(item.id), str(column.id), status, actor_id
+        )
 
     # ------------------------------------------------------------------
     # Internal

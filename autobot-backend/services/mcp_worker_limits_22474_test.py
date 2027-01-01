@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
+from services.audit.outcome import OUTCOME_MISSING_MARKER
 from services.mcp_admin_access import bridge_call_failure, recorded_call
 from services.mcp_bridge_workers.worker_entrypoint import _apply_rlimits
 from services.mcp_isolated_runtime import IsolatedBridgeClient
@@ -61,10 +62,27 @@ def test_the_cpu_allowance_starts_from_what_the_process_has_used() -> None:
 @pytest.mark.asyncio
 async def test_a_call_that_may_have_run_is_recorded_as_unknown() -> None:
     lost = {"success": False, "result": "no answer", "may_have_run": True}
-    with patch("services.mcp_admin_access.record_admin_tool", AsyncMock(return_value=True)) as recorded:
+    with patch("services.audit.audit.record_committed", AsyncMock(return_value=True)) as recorded:
         await recorded_call("user", "write_file", "filesystem_mcp", None, AsyncMock(return_value=lost))
 
-    assert [call.args[3] for call in recorded.await_args_list] == ["admitted", "unknown"]
+    assert [call.args[0].outcome for call in recorded.await_args_list] == ["admitted", "unknown"]
+    admitted, unknown = (call.args[0] for call in recorded.await_args_list)
+    assert unknown.metadata["attempt_id"] == admitted.id != unknown.id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lost", [False, OSError("store down")], ids=["refused", "raises"])
+async def test_an_outcome_that_cannot_be_recorded_is_logged_with_its_attempt_and_the_tool_runs_once(lost) -> None:
+    done, call = {"success": True, "result": "x"}, AsyncMock(return_value={"success": True, "result": "x"})
+    with (
+        patch("services.audit.audit.record_committed", AsyncMock(side_effect=[True, lost])) as recorded,
+        patch("services.audit.outcome.logger") as log,
+    ):
+        assert await recorded_call("user", "write_file", "filesystem_mcp", None, call) == done
+
+    call.assert_awaited_once()
+    logged = log.error.call_args.args
+    assert {OUTCOME_MISSING_MARKER, recorded.await_args_list[0].args[0].id, "write_file", "success"} <= set(logged)
 
 
 @pytest.mark.parametrize(
@@ -80,6 +98,10 @@ async def test_a_call_that_may_have_run_is_recorded_as_unknown() -> None:
 )
 def test_only_a_request_that_may_have_been_sent_may_have_run(error: BaseException, lost: bool) -> None:
     assert bridge_call_failure("git_mcp", error).get("may_have_run", False) is lost
+
+
+def test_a_failed_bridge_request_answers_with_its_kind_and_not_its_text() -> None:
+    assert bridge_call_failure("git_mcp", ValueError("inner text"))["result"] == "Bridge call failed: ValueError"
 
 
 @pytest.mark.asyncio

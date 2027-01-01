@@ -7,10 +7,19 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
-from content_reach.base import ContentBackend
+from content_reach.base import ContentBackend, ContentRequest
+from services.web_search_privacy import outbound_query
 from source_attribution import SourceKind
+
+
+def outbound_request(request: ContentRequest) -> ContentRequest:
+    """*request* with the query that may be sent (``anonymize_requests``, #19225)."""
+    if request.prepared:
+        return request
+    return replace(request, query=outbound_query(request.query), prepared=True)
 
 
 @dataclass
@@ -20,6 +29,8 @@ class ContentSourceChain:
     source: str
     source_type: SourceKind
     backends: list[ContentBackend]
+    #: Applied to a request before any backend of this chain sees it.
+    prepare: Callable[[ContentRequest], ContentRequest] | None = None
 
     def backend_names(self) -> list[str]:
         """Return backend names in execution order."""
@@ -30,19 +41,11 @@ class ContentSourceChain:
         env_key = f"AUTOBOT_CONTENT_CHAIN_{self.source.upper()}"
         spec = os.environ.get(env_key, "").strip()
         if not spec:
-            return ContentSourceChain(
-                source=self.source,
-                source_type=self.source_type,
-                backends=list(self.backends),
-            )
+            return replace(self, backends=list(self.backends))
 
         wanted = [n.strip() for n in spec.split(",") if n.strip()]
         by_name = {b.name: b for b in self.backends}
         promoted = [by_name[n] for n in wanted if n in by_name]
         promoted_names = {b.name for b in promoted}
         remainder = [b for b in self.backends if b.name not in promoted_names]
-        return ContentSourceChain(
-            source=self.source,
-            source_type=self.source_type,
-            backends=promoted + remainder,
-        )
+        return replace(self, backends=promoted + remainder)

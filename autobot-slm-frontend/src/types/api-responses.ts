@@ -163,6 +163,7 @@ export interface TLSBulkRenewResult {
   node_id: string
   success: boolean
   deployed?: boolean
+  deployment_message?: string | null
   error?: string
 }
 
@@ -245,11 +246,14 @@ export type LogsResponse = components['schemas']['LogsResponse']
 // Application-log viewer (Issue #11302) — tails allowlisted on-node log files
 // (backend-error.log, celery-error.log, etc.) via GET /monitoring/app-logs.
 
-/** Entry of `AppLogsResponse.entries` (monitoring.py:149). */
+/** Entry of `AppLogsResponse.entries` (app_logs.py). */
 export type AppLogEntry = components['schemas']['AppLogEntry']
 
-/** Response model of GET `/monitoring/app-logs` (monitoring.py:158). */
+/** Response model of GET `/monitoring/app-logs` (app_logs.py). */
 export type AppLogsResponse = components['schemas']['AppLogsResponse']
+
+/** Response model of GET `/monitoring/app-logs/services` (app_logs.py). */
+export type AppLogServicesResponse = components['schemas']['AppLogServicesResponse']
 
 // =============================================================================
 // Blue-Green Deployments (Issue #726 Phase 3)

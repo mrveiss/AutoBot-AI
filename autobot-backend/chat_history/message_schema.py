@@ -64,24 +64,34 @@ signal to split them out rather than to keep widening this module.
 
 from typing import Any, Dict, List
 
+from autobot_shared.ssot_constants import CategoryDefaults
 from type_defs.common import MessageTypes
 
 _UNKNOWN_ROLE = "unknown"
 
-# The roles a conversation turn can carry into a provider request.
-_CALLER_ROLE = "user"
-_RESPONDER_ROLE = "assistant"
-_CONVERSATION_ROLES = frozenset({_CALLER_ROLE, _RESPONDER_ROLE})
+#: Set in the metadata of a stored reply that is whole, never an unfinished streaming state; it is never
+#: merged away as a copy of another (#21904).
+COMPLETED_KEY = "completed"
+
+#: The roles a conversation turn can carry into a provider request, by their one definition (#14902).
+CONVERSATION_ROLES = frozenset({CategoryDefaults.ROLE_USER, CategoryDefaults.ROLE_ASSISTANT})
 
 #: A stored notice shown to the user about an attached file (#21006). It is a record OF the turn, never a turn: a
 #: model asked to continue or distil the conversation must not read it as something said in it.
 ATTACHMENT_NOTICE_TYPE = "attachment_notice"
 
+#: A stored notice that the content firewall held something back (#17820). Shown to the user, never a turn.
+CONTENT_NOTICE_TYPE = "content_notice"
+
+#: Every stored notice kind: what a model never reads as conversation.
+NOTICE_MESSAGE_TYPES = frozenset({ATTACHMENT_NOTICE_TYPE, CONTENT_NOTICE_TYPE})
+
 #: Stored kinds that record what a turn DID (a command's output, a request for approval), not what was said in
 #: it (#21228). ``as_llm_messages`` skips them, so skill distillation never reads them as dialogue.
-RECORD_MESSAGE_TYPES = frozenset(
-    {ATTACHMENT_NOTICE_TYPE, MessageTypes.TERMINAL_OUTPUT.value, MessageTypes.COMMAND_APPROVAL_REQUEST.value}
-)
+RECORD_MESSAGE_TYPES = NOTICE_MESSAGE_TYPES | {
+    MessageTypes.TERMINAL_OUTPUT.value,
+    MessageTypes.COMMAND_APPROVAL_REQUEST.value,
+}
 
 
 def message_role(message: Dict[str, Any], default: str = _UNKNOWN_ROLE) -> str:
@@ -170,7 +180,7 @@ def message_text(message: Dict[str, Any]) -> str:
     return _resolved_body(message.get("content")) or _resolved_body(message.get("text"))
 
 
-def llm_role(message: Dict[str, Any], default: str = _CALLER_ROLE) -> str:
+def llm_role(message: Dict[str, Any], default: str = CategoryDefaults.ROLE_USER) -> str:
     """The speaker as a role a provider will actually accept (#14305).
 
     `message_role` answers *who spoke*, faithfully — and a chat session records
@@ -207,7 +217,7 @@ def llm_role(message: Dict[str, Any], default: str = _CALLER_ROLE) -> str:
     Callers that genuinely carry a system prompt add it themselves.
     """
     role = message_role(message, default=default)
-    return role if role in _CONVERSATION_ROLES else default
+    return role if role in CONVERSATION_ROLES else default
 
 
 def as_llm_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
@@ -216,7 +226,7 @@ def as_llm_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     The single call for "give me this conversation as the model would see it",
     whichever schema it was stored in. Non-dict entries are skipped rather than
     raising: malformed history is data, not a programming error. A stored record of a turn
-    (``RECORD_MESSAGE_TYPES``: the attachment notice #21006, terminal output and approval requests #21228) is not
+    (``RECORD_MESSAGE_TYPES``: the stored notices #21006/#17820, terminal output and approval requests #21228) is not
     conversation and is skipped, so skill distillation and every other reader of this function never see it.
     """
     normalised: List[Dict[str, str]] = []

@@ -55,6 +55,19 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_MCP_CALL_CONTEXT_TIMEOUT_S",
+        type=float,
+        default=15.0,
+        description=(
+            "Seconds the backend may take to read what goes with a worker-run MCP call, before the call is sent "
+            "without it (services/mcp_isolated_runtime.py, #24191)."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_MCP_ISOLATED_FAULT_WINDOW_S",
         type=float,
         default=600.0,

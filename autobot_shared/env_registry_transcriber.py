@@ -79,6 +79,34 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_LEFTOVER_MIN_AGE_SECONDS",
+        type=float,
+        default=86400.0,
+        description=(
+            "Seconds an audio file that no recording names must be unchanged before it is listed for removal, and "
+            "again before an approved removal takes it (transcriber/leftover_audio_proposal.py, #23906)."
+        ),
+        component="voice",
+        range=(0.0, 31536000.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SEPARATION_MEMORY_SHARE",
+        type=float,
+        default=0.8,
+        description=(
+            "Share of the available host memory speaker separation may take for clustering. A recording that "
+            "needs more is transcribed without speakers (media/audio/separation_memory.py, #23731)."
+        ),
+        component="voice",
+        range=(0.1, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_STORE_HOLD_WAIT_SECONDS",
         type=float,
         default=30.0,
@@ -381,20 +409,6 @@ register_env_var(
         ),
         component="voice",
         range=(0.01, 2592000.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND",
-        type=float,
-        default=16000.0,
-        description=(
-            "Lowest bit rate a compressed file is assumed to have: its size over this is the audio length its "
-            "inference budget is taken from (#23121)."
-        ),
-        component="voice",
-        range=(500.0, 10000000.0),
     )
 )
 

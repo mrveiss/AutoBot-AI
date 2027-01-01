@@ -168,7 +168,7 @@ async def test_pull_invalidates_stale_components_cache(monkeypatch, tmp_path):
     cs._stale_components_cache._value = []
 
     class _FakeOrchestrator:
-        async def pull_from_source(self):
+        async def pull_from_source(self, wait_s=None):
             return True, "ok", "deadbeef"
 
     monkeypatch.setattr(cs, "get_sync_orchestrator", lambda: _FakeOrchestrator())

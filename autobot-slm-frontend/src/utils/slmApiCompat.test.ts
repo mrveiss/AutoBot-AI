@@ -104,6 +104,14 @@ describe('makeAxiosCompatClient — envelope + routing', () => {
     })
   })
 
+  it('passes a per-call post() and delete() timeout through too (#23971)', async () => {
+    mockRaw.mockResolvedValue(makeResponse(200, {}))
+    const client = makeAxiosCompatClient()
+    await client.post('/tls/credentials/a/renew', undefined, { timeout: 300_000 })
+    await client.delete('/nodes/n1', { timeout: 300_000 })
+    expect(mockRaw.mock.calls.map(([, opts]) => (opts as { timeout?: number }).timeout)).toEqual([300_000, 300_000])
+  })
+
   it('leaves the timeout undefined, so rawRequest applies its own default, when the call omits it', async () => {
     mockRaw.mockResolvedValue(makeResponse(200, {}))
     const client = makeAxiosCompatClient()

@@ -111,7 +111,8 @@ async def _mcp_bridge(n, base):
     isolated = MagicMock(get_or_create=AsyncMock(return_value=None))
     n.monkeypatch.setattr("services.mcp_isolated_runtime.get_isolated_registry", lambda: isolated)
     # the registry emits a relative endpoint, anchored to the configured backend origin (#18355)
-    n.monkeypatch.setattr(mcp_dispatch, "config", SimpleNamespace(backend_url=base))
+    cfg = SimpleNamespace(backend_url=base, timeout=SimpleNamespace(connect=5))
+    n.monkeypatch.setattr(mcp_dispatch, "config", cfg)
     await mcp_dispatch.MCPDispatcher()._call_bridge("tool", "bridge", "/api/x/mcp/tool", {})
 
 

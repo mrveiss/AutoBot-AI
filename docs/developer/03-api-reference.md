@@ -556,13 +556,20 @@ Authentication is currently disabled by default. The system includes a security 
 **Response**: Backend settings object
 
 ### POST `/api/settings/backend`
-**Description**: Save backend-specific settings
+**Description**: Merge into the backend-specific settings; a key the body leaves out stays
+**Query**: `remove` (repeatable) - dotted path of a stored key to remove; a stored credential is refused
 **Request Body**: JSON object with backend settings
 **Response**: Save result
 
 ### GET `/api/settings/config`
 **Description**: Get complete application configuration
 **Response**: Full configuration object
+
+### POST `/api/settings/config`
+**Description**: Merge into the stored configuration; a key the body leaves out stays
+**Query**: `remove` (repeatable) - dotted path of a stored key to remove; a stored credential is refused
+**Request Body**: JSON object with the settings to change
+**Response**: Save result
 
 ---
 

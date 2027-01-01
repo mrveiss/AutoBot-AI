@@ -19,6 +19,8 @@ import {
   usePagination,
   useFormValidation,
 } from '@autobot/ui'
+import { createI18n } from 'vue-i18n'
+import en from '@/locales/en.json'
 import CodeSourceModal from '@/components/CodeSourceModal.vue'
 
 vi.mock('@/composables/useSlmApi', () => ({
@@ -41,9 +43,10 @@ describe('@autobot/ui kit wiring (#12019)', () => {
   })
 
   it('renders a migrated SLM modal through the kit BaseModal (#14777)', async () => {
+    const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
     const wrapper = mount(CodeSourceModal, {
       // BaseModal teleports to body; stub the teleport so the dialog renders inline
-      global: { plugins: [createPinia()], mocks: { $t: (key: string) => key }, stubs: { teleport: true } },
+      global: { plugins: [createPinia(), i18n], stubs: { teleport: true } },
     })
     await flushPromises()
     const dialog = wrapper.find('[role="dialog"]')

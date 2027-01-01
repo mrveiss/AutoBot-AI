@@ -99,11 +99,15 @@
         enabled: true
         state: started
 
+    - name: Close the development port to everyone
+      ansible.builtin.include_tasks: ../roles/frontend/tasks/close_dev_port.yml
+
     - name: Configure firewall for development frontend
       ufw:
         rule: allow
         port: "5173"
         proto: tcp
+        from_ip: "{{ network_subnet }}"  # a development server is not for the open network (#17849)
         comment: "Vite development server"
 
     - name: Wait for frontend to be ready

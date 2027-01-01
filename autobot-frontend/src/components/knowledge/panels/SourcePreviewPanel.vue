@@ -20,7 +20,7 @@ import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { BaseButton, BaseDrawer } from '@autobot/ui'
+import { BaseButton, BaseDrawer, ownValue } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('SourcePreviewPanel')
@@ -144,7 +144,9 @@ function startResize(event: MouseEvent): void {
 function handleResize(event: MouseEvent): void {
   if (!isResizing.value) return
 
-  const newWidth = window.innerWidth - event.clientX
+  // The panel sits at the reading end, so its free edge faces the other way in RTL.
+  const rightToLeft = document.documentElement.dir === 'rtl'
+  const newWidth = rightToLeft ? event.clientX : window.innerWidth - event.clientX
   panelWidth.value = Math.max(300, Math.min(800, newWidth))
 }
 
@@ -163,7 +165,7 @@ function getTypeIcon(type?: string): IconName {
     'guide': 'book',
     'reference': 'book-open'
   }
-  return icons[type || 'document'] || 'file'
+  return ownValue(icons, type || 'document', 'file')
 }
 
 // Another document resets the copy feedback instead of inheriting it.
@@ -265,7 +267,7 @@ onUnmounted(() => {
 /* Resize Handle */
 .resize-handle {
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   bottom: 0;
   width: 4px;
@@ -292,7 +294,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
   border-radius: var(--radius-lg);
   font-size: var(--text-lg);
   flex-shrink: 0;
@@ -358,11 +360,11 @@ onUnmounted(() => {
 }
 
 .meta-item.relevance {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .meta-item.relevance .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 /* Content */
@@ -391,7 +393,7 @@ onUnmounted(() => {
 }
 
 .panel-footer .success {
-  color: var(--color-success);
+  color: var(--ok-fg);
   border-color: var(--color-success);
 }
 

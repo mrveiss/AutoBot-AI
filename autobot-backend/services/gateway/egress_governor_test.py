@@ -14,11 +14,18 @@ adapter inherits it without per-adapter work — the same structural argument
 #14028 makes for the inbound side.
 """
 
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from services.gateway.egress_governor import EgressGovernor, EgressVerdict, mask_email
+from services.gateway.egress_governor import (
+    EgressGovernor,
+    EgressVerdict,
+    RecipientKind,
+    mask_email,
+    reduced_recipient,
+)
 from services.gateway.ingest_governor import IngestVerdict
 from services.gateway.types import GovernanceVerdict
 
@@ -174,3 +181,73 @@ class TestMaskEmail:
     @pytest.mark.parametrize("value", ["@@", "<<a@b", 'x"y@', "a@b,,;,c"])
     def test_malformed_input_does_not_raise(self, value):
         assert isinstance(mask_email(value), str)
+
+
+class TestTheGateDecidesWhatIsRecorded:
+    """#14901: a seam names the kind of its recipient, and the gate reduces it."""
+
+    @pytest.mark.parametrize(
+        "kind, recipient, shown",
+        [
+            (RecipientKind.OPAQUE, "C0123456", "C0123456"),
+            (RecipientKind.OPAQUE, "", "<none>"),
+            (RecipientKind.PHONE, "+15551234567", "***4567"),
+            (RecipientKind.PHONE, "", "<none>"),
+            (RecipientKind.EMAIL, "alice@example.com, bob@example.com", "a***@example.com+1"),
+            (RecipientKind.EMAIL, "", "<none>"),
+            (RecipientKind.URL, "https://hooks.example.invalid/secret-token", "hooks.example.invalid"),
+            (RecipientKind.URL, "https://[broken/secret-token", "unknown"),
+            (RecipientKind.URL, "", "<none>"),
+        ],
+    )
+    def test_each_kind_is_reduced_its_own_way(self, kind, recipient, shown):
+        assert reduced_recipient(recipient, kind) == shown
+
+    def test_every_kind_has_a_rule(self):
+        for kind in RecipientKind:
+            assert isinstance(reduced_recipient("someone@example.com", kind), str)
+
+    @pytest.mark.asyncio
+    async def test_a_new_seam_is_governed_recorded_and_reduced(self, governor, caplog):
+        """A seam nobody has written yet: it calls the gate and sends only when allowed."""
+        sent = []
+
+        async def new_seam(number):
+            verdict = await governor.gate(
+                platform="sms", recipient=number, kind=RecipientKind.PHONE, what="SMS send", require_approval=True
+            )
+            if not verdict.allowed:
+                return governor.denial_payload(verdict)
+            sent.append(number)
+            return {"ok": True}
+
+        audit = AsyncMock()
+        with caplog.at_level(logging.WARNING):
+            with patch("services.gateway.egress_governor.get_audit_logger", return_value=audit):
+                refused = await new_seam("+15551234567")
+                governor.register_approver("sms", AsyncMock(return_value=True))
+                allowed = await new_seam("+15551234567")
+
+        assert (refused["error"], allowed, sent) == ("egress_denied", {"ok": True}, ["+15551234567"])
+        assert [c.kwargs["result"] for c in audit.log.await_args_list] == ["denied", "success"]
+        assert {c.kwargs["resource"] for c in audit.log.await_args_list} == {"sms:***4567"}
+        assert "SMS send to ***4567 blocked" in caplog.text and "5551234567" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_recipient_cannot_start_a_log_line_of_its_own(self, governor, caplog):
+        """A channel id is recorded whole and comes from the caller's request."""
+        with caplog.at_level(logging.WARNING):
+            with patch("services.gateway.egress_governor.get_audit_logger", return_value=AsyncMock()):
+                await governor.gate(
+                    platform="slack",
+                    recipient="C1\nWARNING made up",
+                    kind=RecipientKind.OPAQUE,
+                    what="slack send",
+                    require_approval=True,
+                )
+        assert "slack send to C1" in caplog.text and "C1\n" not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_a_seam_that_does_not_name_the_kind_cannot_send(self, governor):
+        with pytest.raises(TypeError):
+            await governor.gate(platform="sms", recipient="+15551234567", what="SMS send")

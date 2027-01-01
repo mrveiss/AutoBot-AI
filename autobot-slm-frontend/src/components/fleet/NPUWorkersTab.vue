@@ -15,6 +15,8 @@ import { BaseAlert } from '@autobot/ui'
 
 import { ref, computed, onMounted, watch } from 'vue'
 import { useFleetStore } from '@/stores/fleet'
+import { meanOfReported } from '@/composables/fleetMetricsModel'
+import { useFigureText } from '@/composables/useFigureText'
 import NPUNodeCard from './NPUNodeCard.vue'
 import NPUDetailsPanel from './NPUDetailsPanel.vue'
 import AssignNPURoleModal from './AssignNPURoleModal.vue'
@@ -61,21 +63,11 @@ const totalModels = computed(() => {
   return count
 })
 
-const avgUtilization = computed(() => {
-  const nodes = npuNodes.value
-  if (nodes.length === 0) return 0
+const avgUtilization = computed(() =>
+  meanOfReported(npuNodes.value.map((node) => fleetStore.getNpuStatus(node.node_id)?.capabilities?.utilization))
+)
 
-  let total = 0
-  let counted = 0
-  for (const node of nodes) {
-    const status = fleetStore.getNpuStatus(node.node_id)
-    if (status?.capabilities?.utilization !== undefined) {
-      total += status.capabilities.utilization
-      counted++
-    }
-  }
-  return counted > 0 ? Math.round(total / counted) : 0
-})
+const shown = useFigureText()
 
 const healthyNpuNodes = computed(() => {
   return npuNodes.value.filter(n => n.status === 'online').length
@@ -177,7 +169,7 @@ watch(() => fleetStore.nodeList, () => {
           </div>
           <div>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('fleet.nPUWorkersTab.avgUtilization') }}</p>
-            <p class="text-2xl font-semibold text-autobot-text-primary">{{ avgUtilization }}%</p>
+            <p class="text-2xl font-semibold text-autobot-text-primary">{{ shown(avgUtilization, 1, '%') }}</p>
           </div>
         </div>
       </div>

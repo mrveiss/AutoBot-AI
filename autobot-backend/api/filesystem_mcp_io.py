@@ -10,18 +10,19 @@ The routes validate paths; the callables here are handed validated paths, or the
 from __future__ import annotations
 
 import contextlib
+import io
 import logging
 import os
 import stat
-import tempfile
 from pathlib import Path
-from typing import Callable, List, Tuple
+from typing import List
 from uuid import UUID
 
 import aiofiles
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from autobot_shared.generated_file_output import write_atomically
+from autobot_shared.log_dir import temp_base
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_config import config
@@ -40,7 +41,8 @@ from utils.workspaces_root import (
 logger = get_logger(__name__)
 
 #: The bridge's temporary folder: writable, as is a chat's own workspace. A worker gets the same ``TMPDIR``.
-TEMP_WRITE_DIR = os.path.join(tempfile.gettempdir(), "autobot", "")
+#: By name only: an import touches nothing on disk.
+TEMP_WRITE_DIR = os.path.join(temp_base(), "autobot", "")
 
 
 def workspaces_write_root() -> Path | None:
@@ -150,13 +152,21 @@ async def replace_file(path: str, content: str) -> None:
     await run_in_file_executor(_replace_file, path, content)
 
 
-async def _read_one(path: str, validate: Callable[[str], str], max_bytes: int, left: int) -> dict:
-    """One file of a batch: ``{"result": ...}`` or ``{"error": ...}``; *left* is what the batch may still read."""
+def _decoded(path: str, raw: bytes) -> dict:
+    """What the batch answers for the bytes read from *path*, and how many they were."""
     try:
-        safe_path = validate(path)
-    except HTTPException:
-        return {"error": {"path": path, "error": "Access denied"}}
+        content = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read()  # newlines as a text read gives them
+    except UnicodeDecodeError:
+        return {"error": {"path": path, "error": "Not a UTF-8 text file"}, "read": len(raw)}
+    return {"result": {"path": path, "content": content, "size_bytes": len(raw)}, "read": len(raw)}
 
+
+async def read_one(path: str, safe_path: str, max_bytes: int, left: int) -> dict:
+    """One file of a batch: ``{"result": ...}`` or ``{"error": ...}``, with ``read`` when bytes were read.
+
+    *safe_path* is what the caller's check returned for *path*, which only names the file in the answer. *left* is
+    what the batch may still read.
+    """
     try:
         if not await run_in_file_executor(os.path.exists, safe_path):
             return {"error": {"path": path, "error": "File not found"}}
@@ -165,27 +175,13 @@ async def _read_one(path: str, validate: Callable[[str], str], max_bytes: int, l
         file_size = await run_in_file_executor(os.path.getsize, safe_path)
         if file_size > max_bytes:
             return {"error": {"path": path, "error": f"File too large ({file_size} bytes)"}}
+        over = {"error": {"path": path, "error": f"Not read: a batch is limited to {max_bytes} bytes in total"}}
         if file_size > left:
-            return {"error": {"path": path, "error": f"Not read: a batch is limited to {max_bytes} bytes in total"}}
-        async with aiofiles.open(safe_path, "r", encoding="utf-8") as f:
-            content = await f.read()
-        return {"result": {"path": path, "content": content, "size_bytes": file_size}}
+            return over
+        async with aiofiles.open(safe_path, "rb") as f:
+            raw = await f.read(left + 1)  # no more than is left, and one byte to see that the file has grown
+        return {**over, "read": len(raw)} if len(raw) > left else _decoded(path, raw)
     except OSError:
         return {"error": {"path": path, "error": "Failed to read file"}}
     except Exception:
         return {"error": {"path": path, "error": "Internal server error"}}
-
-
-async def read_batch(paths: List[str], validate: Callable[[str], str], max_bytes: int) -> Tuple[list, list]:
-    """Read *paths* in order into ``(results, errors)``, never more than *max_bytes* of file content in all."""
-    results: list = []
-    errors: list = []
-    left = max_bytes
-    for path in paths:
-        item = await _read_one(path, validate, max_bytes, left)
-        if "result" in item:
-            left -= item["result"]["size_bytes"]
-            results.append(item["result"])
-        else:
-            errors.append(item["error"])
-    return results, errors

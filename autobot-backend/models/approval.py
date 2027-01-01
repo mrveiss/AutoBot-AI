@@ -257,6 +257,18 @@ Index(
 ).ddl_if(dialect="postgresql")
 
 
+#: One PENDING request to remove leftover transcriber audio (#23906): every worker proposes at startup, and only a
+#: unique index makes the second insert fail. PostgreSQL only, like the file-cleanup index above.
+PENDING_LEFTOVER_AUDIO_INDEX = "uq_approvals_pending_transcriber_leftover_audio"
+PENDING_LEFTOVER_AUDIO_WHERE = "status = 'pending' AND context ->> 'action' = 'transcriber_leftover_audio_remove'"
+Index(
+    PENDING_LEFTOVER_AUDIO_INDEX,
+    Approval.context["action"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_LEFTOVER_AUDIO_WHERE),
+).ddl_if(dialect="postgresql")
+
+
 #: One PENDING knowledge-base cleanup proposal per target, enforced by the database (#20992): the connector
 #: credential strip (per connector) and the empty-collection delete (per collection). The proposers read for an
 #: open proposal and then create one; only a unique index makes the second concurrent insert fail.
@@ -379,4 +391,32 @@ Index(
     Approval.context["scope"].astext,
     unique=True,
     postgresql_where=text(PENDING_KB_SYNC_REMOVAL_WHERE),
+).ddl_if(dialect="postgresql")
+
+
+#: One PENDING request to remove stored copies of environment-supplied secrets (#23716), and one to re-seal
+#: field-sealed values (#20744): each covers everything it is about, so its ``scope`` marker has one value.
+#: Full predicates, for a new database. An upgraded one that already held duplicates carries a ``created_at`` cutoff
+#: as well (``migrations.pending_unique``).
+PENDING_ENV_SECRET_COPY_INDEX = (
+    "uq_approvals_pending_env_secret_copy_removal"  # nosec B105  # pragma: allowlist secret -- an index name
+)
+PENDING_ENV_SECRET_COPY_WHERE = (
+    "status = 'pending' AND context ->> 'action' = "
+    "'env_secret_copy_removal'"  # nosec B105  # pragma: allowlist secret -- an index predicate
+)
+Index(
+    PENDING_ENV_SECRET_COPY_INDEX,
+    Approval.context["scope"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_ENV_SECRET_COPY_WHERE),
+).ddl_if(dialect="postgresql")
+
+PENDING_FIELD_RESEAL_INDEX = "uq_approvals_pending_field_seal_reseal"
+PENDING_FIELD_RESEAL_WHERE = "status = 'pending' AND context ->> 'action' = 'field_seal_reseal'"
+Index(
+    PENDING_FIELD_RESEAL_INDEX,
+    Approval.context["scope"].astext,
+    unique=True,
+    postgresql_where=text(PENDING_FIELD_RESEAL_WHERE),
 ).ddl_if(dialect="postgresql")

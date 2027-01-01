@@ -30,7 +30,29 @@
   }
 }
 
+/* #24116: the one border of every status pill, from the theme: none in Light and Dark, 1.5px in
+   Contrast, 1px in Mono. It follows the pill fills, so no pill has to ask for it; an element with a
+   border of its own keeps that. The classes are pills that take their fill from their own styles. The last
+   line is the small tags, such as a node's roles: their tint is white in Contrast. */
+@layer components {
+  :is(
+    [class^='bg-autobot-pill-'], [class*=' bg-autobot-pill-'], .status-badge, .source-badge, .role-badge, .health-badge,
+    span[class*='px-']:is([class*='bg-autobot-illus-'], [class*='bg-autobot-primary-bg'])
+  ):not([class*='border']) {
+    border: var(--pill-b);
+  }
+
+  /* The design's `.dot`: a thin outline in every theme. In Contrast the dot of what is off is white, and only
+     the outline shows it. A dot has one of these widths: bars, counts, toggles and round buttons have not. The
+     round mark inside a chosen option has the colour of the card and stays as it is. */
+  .rounded-full:is(.w-1\.5, .w-2, .w-2\.5, .w-3, .w-4):not([class*='border'], [class*='bg-autobot-bg-']) {
+    border: 1px solid var(--stroke);
+  }
+}
+
+/* Every button has the border of its theme, so that all are of one height; only the secondary one shows it. */
 @utility btn {
+  border: var(--bw) solid transparent;
   @apply px-4 py-2 rounded-lg font-medium transition-colors duration-200;
 }
 
@@ -39,7 +61,12 @@
 }
 
 @utility btn-secondary {
-  @apply bg-autobot-bg-active text-autobot-text-secondary enabled:hover:bg-autobot-border-strong;
+  @apply bg-autobot-bg-secondary text-autobot-text-primary enabled:hover:bg-autobot-bg-hover;
+
+  /* Named together with .btn, so that it wins over the clear border whichever rule comes last. */
+  &.btn {
+    border-color: var(--border);
+  }
 }
 
 @utility btn-success {
@@ -115,7 +142,8 @@
  * uses (autobot-frontend design-tokens.css) so both frontends are consistent and
  * SLM components can migrate hardcoded px onto tokens (Task 4). */
 :root {
-  /* Spacing (0.25rem step) + semantic aliases */
+  /* Spacing (0.25rem step). --spacing-xs to --spacing-2xl follow the layout density:
+     libs/autobot-ui/src/tokens/density.css (#22007). */
   --spacing-0: 0;
   --spacing-1: 0.25rem;
   --spacing-2: 0.5rem;
@@ -127,12 +155,6 @@
   --spacing-10: 2.5rem;
   --spacing-12: 3rem;
   --spacing-16: 4rem;
-  --spacing-xs: var(--spacing-1);
-  --spacing-sm: var(--spacing-2);
-  --spacing-md: var(--spacing-4);
-  --spacing-lg: var(--spacing-6);
-  --spacing-xl: var(--spacing-8);
-  --spacing-2xl: var(--spacing-12);
   /* Border radius */
   --radius-none: 0;
   --radius-sm: 0.125rem;
@@ -181,8 +203,8 @@
 
 /* ─── High contrast (#754, folded into the Refined `contrast` theme, #18239) ───
  * The legacy yellow-on-black `high-contrast` palette is gone: `contrast` is the one
- * high-contrast theme and its palette lives in slm-scheme.css. What stays here maps the
- * raw palette classes that views still use onto the Refined tokens of that theme. */
+ * high-contrast theme and its palette lives in slm-scheme.css. What stays here maps shared
+ * classes and bare elements onto the Refined tokens of that theme. */
 
 :root[data-theme='contrast'] body {
   background-color: var(--bg);
@@ -195,28 +217,24 @@
   color: var(--text);
 }
 
-:root[data-theme='contrast'] .bg-white {
-  background-color: var(--surface) !important;
-}
-
 :root[data-theme='contrast'] .input {
   background-color: var(--surface);
   border-color: var(--border);
   color: var(--text);
 }
 
-:root[data-theme='contrast'] select {
+:root[data-theme='contrast'] select:not([data-slot]) {
   background-color: var(--surface);
   border-color: var(--border);
   color: var(--text);
 }
 
-:root[data-theme='contrast'] table thead {
+:root[data-theme='contrast'] table:not([data-slot]) thead {
   background-color: var(--surface2) !important;
 }
 
-:root[data-theme='contrast'] table th,
-:root[data-theme='contrast'] table td {
+:root[data-theme='contrast'] table th:not([data-slot]),
+:root[data-theme='contrast'] table td:not([data-slot]) {
   color: var(--text) !important;
   border-color: var(--border) !important;
 }
@@ -234,10 +252,6 @@
   color: var(--text);
 }
 
-:root[data-theme='dark'] .bg-white {
-  background-color: var(--surface) !important;
-}
-
 :root[data-theme='dark'] .btn-secondary {
   background-color: var(--surface2) !important;
   color: var(--text) !important;
@@ -250,20 +264,21 @@
   color: var(--text);
 }
 
-:root[data-theme='dark'] select,
-:root[data-theme='dark'] input,
-:root[data-theme='dark'] textarea {
+/* Plain controls only: a shared kit control takes its colours from its own tokens (#14778). */
+:root[data-theme='dark'] select:not([data-slot]),
+:root[data-theme='dark'] input:not([data-slot]),
+:root[data-theme='dark'] textarea:not([data-slot]) {
   background-color: var(--surface) !important;
   border-color: var(--border) !important;
   color: var(--text) !important;
 }
 
-:root[data-theme='dark'] table thead {
+:root[data-theme='dark'] table:not([data-slot]) thead {
   background-color: var(--surface2) !important;
 }
 
-:root[data-theme='dark'] table th,
-:root[data-theme='dark'] table td {
+:root[data-theme='dark'] table th:not([data-slot]),
+:root[data-theme='dark'] table td:not([data-slot]) {
   color: var(--text) !important;
   border-color: var(--border) !important;
 }
@@ -328,8 +343,11 @@ p {
  * `view-header`/`view-title`/`view-description` to its heading (Task 3.2). */
 :root {
   --content-max-width: 1400px;
-  --content-padding-x: var(--spacing-6);
-  --content-padding-y: var(--spacing-6);
+  /* Page edges and card padding in spacing units; the kit's density.css derives the sizes (#22007).
+     5 units is the 1.25rem the kit card always used here (#17564). */
+  --content-padding-x-steps: 6;
+  --content-padding-y-steps: 6;
+  --card-padding-steps: 5;
 }
 
 .view-container {

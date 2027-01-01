@@ -15,15 +15,67 @@ tts_app_log_dir: "{{ tts_install_dir }}/logs"
 tts_models_dir: /var/lib/autobot/models/tts
 tts_voices_dir: /var/lib/autobot/voices
 
+# The four pip time limits are left as text: tasks/pip_limits.yml refuses one that is not a positive whole number.
+# Longest the pip upgrade in the worker's venv may take, in seconds (#2835, #23921).
+tts_pip_upgrade_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_UPGRADE_TIMEOUT') | default(120, true) }}"
+
 # Server settings
 tts_host: "0.0.0.0"
 tts_port: 8083  # Issue #3431: 8082 is WSL2/Hyper-V reserved (Windows NPU worker)
 
-# Model (#10566, #19734): names what the engine runs. Pocket TTS's load_model() takes no model id and
-# loads its own Kyutai checkpoints, so this does not choose a model. It is a label for logs and health,
-# and its namespace decides whether a token is demanded. Without a token the engine falls back to its
-# public weights, so this namespace is not treated as gated.
-tts_model_id: "kyutai/pocket-tts"
+# Which torch build the node gets (#13766): "auto" asks nvidia-smi, "true"/"false" override. It follows the
+# backend's setting, so one host answers the question once.
+tts_has_gpu: "{{ backend_has_gpu | default('auto') }}"
+# Free memory on the card, in MiB, needed before the speech model is loaded onto it; with less it runs on the
+# processor, so the language model and speech recognition keep the card. An allowance, not a measurement.
+tts_gpu_min_free_mb: 2048
+# Seconds the card rests after it was left before the worker tries it again; 0 leaves it until a restart.
+tts_gpu_retry_seconds: 300
+
+# Free disk space, in MiB, needed before torch is downloaded, where the venv and the temporary folder are
+# (#19930). The CUDA build brings NVIDIA's libraries with it, a few GB. Allowances, not measurements.
+tts_torch_cuda_free_mb: 10240
+tts_torch_cpu_free_mb: 2048
+
+# False once a failed install kept a torch of another version than the pin: a pip step that depends on torch would
+# then replace it from pip's default index, so it is left out.
+tts_torch_pin_held: >-
+  {{ _tts_torch_kept is not defined or _tts_torch_kept.stdout.split('+')[0] == _tts_torch_pin.split('==')[1] }}
+
+# What the worker imports, as one statement the venv's python can run: a venv is only called working when it does.
+tts_worker_import_check: >-
+  import torch, pocket_tts, fastapi, uvicorn, numpy, multipart, soundfile, huggingface_hub{{
+  ', audioseal' if tts_watermark_enabled | bool else '' }}
+# pip's temporary folder, beside the venv: one file system to have room on, not a small /tmp as well.
+tts_pip_tmp_dir: "{{ tts_install_dir }}/pip-tmp"
+
+# The longest one pip run may take on the node, in seconds. A CUDA build of torch is several times larger than the
+# other packages; AudioSeal pulls omegaconf and einops.
+tts_pip_torch_cuda_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TORCH_CUDA_TIMEOUT') | default(1800, true) }}"
+tts_pip_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_TIMEOUT') | default(600, true) }}"
+tts_pip_watermark_timeout: "{{ lookup('env', 'AUTOBOT_TTS_PIP_WATERMARK_TIMEOUT') | default(900, true) }}"
+# Longest a pip run, or the recovery of an interrupted update, waits for an earlier one's folder lock, in seconds.
+venv_lock_wait: 60
+
+# What the venv is filled with besides torch. These follow constraints/shared.txt:
+tts_constrained_python_packages:
+  # #15568: numpy carries no floor here -- constraints/shared.txt is its single source of truth (#10524), and
+  # `autobot-tts-worker/requirements.txt` lists it bare against that constraint.
+  - numpy
+  # #18060: the server dependencies' floors live in constraints/shared.txt too, passed to pip as `-c`.
+  - fastapi
+  - uvicorn[standard]
+  - python-multipart
+  - aiofiles
+  - scipy
+# These have their own floor or pin, and are not in constraints/shared.txt:
+tts_speech_python_packages:
+  # One exact version, stated once, in autobot-tts-worker/requirements.txt (#13766): the worker moves the model to
+  # the card, which the library does not document, and calls load_model, generate_audio and generate_audio_stream
+  # (#12501). A new version is checked against those before the pin moves.
+  - "{{ _tts_manifest_requirements['pocket-tts'] }}"
+  # #15598: the floor `autobot-tts-worker/requirements.txt` declares for this worker.
+  - soundfile>=0.14.0
 
 # Pre-download the model into tts_models_dir at provision time (#10566) so the
 # built-in voices are available immediately instead of failing on first start
@@ -32,7 +84,7 @@ tts_model_id: "kyutai/pocket-tts"
 # the download on its own first start.
 tts_predownload_model: true
 
-# HuggingFace token (required for gated models — the default model IS gated)
+# HuggingFace token (needed for the engine's gated voice-cloning weights)
 tts_hf_token: "{{ vault_hf_token | default('') }}"
 
 # Redis connection

@@ -108,18 +108,32 @@ load_virtualenv_section() {
     fi
 }
 
-# True (0) if PATH is covered by a `!` negation prefix.
-is_negated() {
-    local path="$1" prefix
-    for prefix in "${NEGATED_PREFIXES[@]:-}"; do
-        [ -z "$prefix" ] && continue
-        case "$path" in
-            "$prefix"|"$prefix"/*)
-                return 0
-                ;;
-        esac
-    done
-    return 1
+# One awk pass over every tracked path (#24335): a shell loop per path took
+# tens of seconds. Prints "<path><TAB><name>" for each shadowing path.
+find_shadows() {
+    NAMES_LIST="$(printf '%s\n' "${NAMES[@]}")" \
+    NEGATED_LIST="$(printf '%s\n' "${NEGATED_PREFIXES[@]:-}")" \
+    awk '
+        BEGIN {
+            n = split(ENVIRON["NAMES_LIST"], list, "\n")
+            for (i = 1; i <= n; i++) if (list[i] != "") names[list[i]] = 1
+            negated_count = split(ENVIRON["NEGATED_LIST"], negated, "\n")
+        }
+        $0 == "" { next }
+        {
+            for (i = 1; i <= negated_count; i++) {
+                p = negated[i]
+                if (p != "" && ($0 "" == p "" || index($0, p "/") == 1)) next
+            }
+            count = split($0, segs, "/")
+            for (i = 1; i <= count; i++) {
+                if (segs[i] in names) {
+                    print $0 "\t" segs[i]
+                    next
+                }
+            }
+        }
+    '
 }
 
 main() {
@@ -130,27 +144,16 @@ main() {
     tracked="$(git ls-files)"
     [ -z "$tracked" ] && exit 0
 
-    while IFS= read -r path; do
-        [ -z "$path" ] && continue
-        is_negated "$path" && continue
-
-        local -a segs
-        IFS='/' read -ra segs <<< "$path"
-        local seg name matched=""
-        for seg in "${segs[@]}"; do
-            for name in "${NAMES[@]}"; do
-                if [ "$seg" = "$name" ]; then
-                    matched="$name"
-                    break 2
-                fi
-            done
-        done
-
-        if [ -n "$matched" ]; then
-            printf "%b✗ %s%b — shadows '%s' in .gitignore's virtualenv section\n" "$RED" "$path" "$NC" "$matched"
-            violations=$((violations + 1))
-        fi
-    done <<< "$tracked"
+    local shadows path matched
+    shadows="$(find_shadows <<< "$tracked")" || {
+        echo "FATAL: could not scan the tracked paths — refusing to report clean" >&2
+        exit 1
+    }
+    while IFS=$'\t' read -r path matched; do
+        [ -n "$path" ] || continue
+        printf "%b✗ %s%b — shadows '%s' in .gitignore's virtualenv section\n" "$RED" "$path" "$NC" "$matched"
+        violations=$((violations + 1))
+    done <<< "$shadows"
 
     if [ "$violations" -gt 0 ]; then
         printf "\n%b%bBLOCKED: %d tracked path(s) shadow a virtualenv-section ignore name%b\n\n" \

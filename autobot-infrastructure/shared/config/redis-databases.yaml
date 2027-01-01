@@ -42,6 +42,9 @@ redis_databases:
     db: 11
     description: "Codebase analytics and code analysis results"
   # codebase: removed — was unused alias of analytics (DB 11). See #2810.
+  mcp_tracker:
+    db: 12
+    description: "MCP tracker: tracked chats, tasks, errors and health checks (#19389)"
   testing:
     db: 13
     description: "Test suite isolation database (#2720)"

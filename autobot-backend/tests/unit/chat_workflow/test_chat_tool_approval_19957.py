@@ -370,12 +370,14 @@ def test_a_refused_result_fails_the_plan_step():
 async def test_a_pass_where_every_call_was_refused_settles_the_plan_step():
     from unittest.mock import AsyncMock
 
+    from chat_workflow import graph_planner
+
     graph = _graph()
     settle = AsyncMock(return_value={"plan_progress": {"block": "", "step_id": None}})
     state = _state(
         [dict(CLICK, needs_approval=True)], approval_decision={"approved": False, "reason": "no", "bound": []}
     )
-    with patch.object(graph, "advance_after_tools", settle):
+    with patch.object(graph_planner, "advance_after_tools", settle):
         out = await graph.execute_tools(state, {"configurable": {"manager": object()}})
     (_manager_arg, _state_arg, entries), _ = settle.await_args
     assert [e["status"] for e in entries] == ["refused"]

@@ -17,6 +17,11 @@ def test_audit_tasks_are_critical_priority():
         assert cp.PRIORITY_TASK_ROUTES[name]["priority"] == cp.PRIORITY_CRITICAL, name
 
 
+def test_the_audit_chain_tasks_are_critical_priority():
+    for name in ("tasks.verify_audit_chain", "tasks.publish_audit_chain_head"):  # #22005
+        assert cp.PRIORITY_TASK_ROUTES[name]["priority"] == cp.PRIORITY_CRITICAL, name
+
+
 def test_cleanup_tasks_are_low_priority():
     for name in (
         "tasks.cleanup_expired_chats",

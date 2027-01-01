@@ -447,7 +447,7 @@ onMounted(() => {
 }
 
 .error-state {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .retry-btn {
@@ -456,7 +456,7 @@ onMounted(() => {
   background: transparent;
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
-  color: var(--color-error);
+  color: var(--alert-text);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -568,19 +568,19 @@ onMounted(() => {
 
 .health-card.healthy .health-status {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .health-card.degraded .health-status,
 .health-card.unavailable .health-status {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .health-card.unhealthy .health-status,
 .health-card.unknown .health-status {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .health-components {
@@ -602,9 +602,9 @@ onMounted(() => {
   height: var(--text-xs);
 }
 
-.text-success { color: var(--color-success); }
-.text-warning { color: var(--color-warning); }
-.text-error { color: var(--color-error); }
+.text-success { color: var(--ok-fg); }
+.text-warning { color: var(--warn-fg); }
+.text-error { color: var(--alert-text); }
 .text-muted { color: var(--text-tertiary); }
 
 /* Activity Section */
@@ -654,12 +654,12 @@ onMounted(() => {
 
 .activity-status.success {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .activity-status.error {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 @media (max-width: 768px) {

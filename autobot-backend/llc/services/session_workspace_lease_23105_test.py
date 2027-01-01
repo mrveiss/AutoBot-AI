@@ -99,11 +99,19 @@ async def test_the_lease_is_released_only_when_the_last_holder_on_any_worker_let
     mine = _lease("chat:a", "/ws-root/x", holders=["agent:s-1", "terminal:t-1", "overseer:s-1"])
     db = FakeAsyncSession(results=[FakeResult([mine])] * 3, default_result=FakeResult([]))
 
-    assert await svc.release_holder(db, "chat:a", "agent:s-1", svc.SESSION_RELEASE_REASON, now=NOW) == []
-    assert await svc.release_holder(db, "chat:a", "overseer:s-1", svc.SESSION_RELEASE_REASON, now=NOW) == []
+    assert (
+        await svc.release_holder(db, "chat:a", "agent:s-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=COMPANY)
+        == []
+    )
+    assert (
+        await svc.release_holder(db, "chat:a", "overseer:s-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=COMPANY)
+        == []
+    )
     assert mine.released_at is None and mine.holders == ["terminal:t-1"]
 
-    assert await svc.release_holder(db, "chat:a", "terminal:t-1", svc.SESSION_RELEASE_REASON, now=NOW) == [mine]
+    assert await svc.release_holder(
+        db, "chat:a", "terminal:t-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=COMPANY
+    ) == [mine]
     assert mine.released_at == NOW and mine.release_reason == svc.SESSION_RELEASE_REASON
 
 
@@ -129,7 +137,7 @@ async def test_acquiring_records_the_holder_on_the_lease_under_the_row_lock(monk
 def _pool_count(runs, chats):
     """The count for each selector value: the run pool (False), the chat pool (True), and everything (None)."""
 
-    async def count(_session, company_id=None, now=None, session_pool=None):
+    async def count(_session, *, company_id, now=None, session_pool=None):
         return {False: runs, True: chats, None: runs + chats}[session_pool]
 
     return count
@@ -305,13 +313,12 @@ async def test_releasing_for_one_company_never_touches_the_same_owners_lease_in_
 
     await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW, company_id=other)
     scoped = db.execute.await_args.args[0].compile()
-    await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW)
-    unscoped = db.execute.await_args.args[0].compile()
 
     assert "company_id" in str(scoped.params.keys()) and other in scoped.params.values()
     assert COMPANY not in scoped.params.values()
     assert "llc_workspace_leases.company_id =" in str(scoped)
-    assert "llc_workspace_leases.company_id =" not in str(unscoped)
+    with pytest.raises(TypeError, match="company_id"):
+        await svc.release_holder(db, "user:u", "h-1", svc.SESSION_RELEASE_REASON, now=NOW)
 
 
 @pytest.mark.asyncio
@@ -327,7 +334,7 @@ async def test_the_live_lease_count_filters_each_pool_in_sql():
 
     db = MagicMock(execute=execute)
     for pool in (True, False, None):
-        await svc.live_lease_count(db, now=NOW, session_pool=pool)
+        await svc.live_lease_count(db, now=NOW, session_pool=pool, company_id=None)
 
     chats, runs, everything = statements
     assert "owner LIKE" in chats and "NOT" not in chats

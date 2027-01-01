@@ -38,7 +38,10 @@ def client(monkeypatch):
     monkeypatch.setattr(
         chat_sessions,
         "get_chat_history_manager",
-        lambda _r: MagicMock(get_session_message_count=AsyncMock(return_value=0)),
+        lambda _r: MagicMock(
+            get_session_message_count=AsyncMock(return_value=0),
+            chats_directory=MagicMock(return_value="no-chat-files-here"),
+        ),
     )
     monkeypatch.setattr(chat_sessions, "get_auth_middleware", lambda: MagicMock())
     monkeypatch.setattr(chat_sessions, "publish_session_deleted", AsyncMock())

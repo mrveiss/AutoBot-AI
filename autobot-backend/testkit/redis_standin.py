@@ -15,6 +15,9 @@ replaced, and there are two swaps, made and undone together:
   module globals on every call, so the copies answer None too, whatever imported them first.
 
 A client built by calling ``RedisConnectionManager()`` directly goes through neither swap.
+
+A test that wants a client of its own uses ``hand_out`` (#23954): an ``AsyncMock(return_value=fake)`` in place
+of a factory accepts any call, so it passes on code that awaits the synchronous client.
 """
 
 from __future__ import annotations
@@ -28,6 +31,8 @@ from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
+from autobot_shared.env_utils import env_flag
+from autobot_shared.live_service_probe import LIVE_TESTS_ENV
 from testkit.module_stub_loaders import mark_catch_all
 
 REDIS_CLIENT_KEY = "autobot_shared.redis_client"  # pragma: allowlist secret  -- a module name, not a credential
@@ -49,6 +54,16 @@ def import_real_redis_client() -> types.ModuleType | None:
     except Exception:  # bare env without the redis package — stand-in only
         return None
     return vars(mod).get("__stub_delegate__", mod)
+
+
+def wants_live_redis(item: Any) -> bool:
+    """True when *item* runs without the stand-in (#14932).
+
+    Only a test marked ``integration`` or ``distributed``, which the PR unit gate deselects, and only in a run
+    that opted into live services (#19479): on a machine with an install, the configured Redis is the user's.
+    """
+    marked = any(item.get_closest_marker(name) for name in ("integration", "distributed"))
+    return marked and env_flag(LIVE_TESTS_ENV)
 
 
 class _SocketFreeManager:
@@ -135,6 +150,38 @@ def make_redis_client_standin(real: types.ModuleType | None) -> types.ModuleType
         setattr(mod, name, _fresh_factory(fn, genuine))
     mark_catch_all(mod, _delegate, delegate=real)
     return mod
+
+
+def hand_out(monkeypatch: Any, client: Any, *modules: types.ModuleType) -> list[str]:
+    """Make both factories hand out *client*, as strictly as the genuine ones; return the databases asked for.
+
+    ``get_redis_client`` stays synchronous (awaiting *client* raises ``TypeError``) unless ``async_client`` is
+    set, ``get_async_redis_client`` must be awaited, and both refuse an argument the genuine signature lacks.
+    *modules* are those that imported a factory by name; none means ``autobot_shared.redis_client`` itself,
+    which is what a function-level import reads.
+    """
+    real = import_real_redis_client()
+    sync_signature = inspect.signature(real.get_redis_client)
+    async_signature = inspect.signature(real.get_async_redis_client)
+    asked: list[str] = []
+
+    async def get_async_redis_client(*args: Any, **kwargs: Any) -> Any:
+        asked.append(async_signature.bind(*args, **kwargs).arguments.get("database", "main"))
+        return client
+
+    def get_redis_client(*args: Any, **kwargs: Any) -> Any:
+        given = sync_signature.bind(*args, **kwargs).arguments
+        database = given.get("database", "main")
+        if given.get("async_client"):
+            return get_async_redis_client(database)
+        asked.append(database)
+        return client
+
+    for module in modules or (importlib.import_module(REDIS_CLIENT_KEY),):
+        for factory in (get_redis_client, get_async_redis_client):
+            if hasattr(module, factory.__name__):
+                monkeypatch.setattr(module, factory.__name__, factory)
+    return asked
 
 
 class ScopedRedisClient:

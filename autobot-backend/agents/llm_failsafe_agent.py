@@ -19,13 +19,12 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Dict, List
 
-from agents.failsafe_models import failsafe_answer, failsafe_primary_model, failsafe_secondary_model
+from agents.failsafe_models import failsafe_answer, failsafe_call, failsafe_primary_model, failsafe_secondary_model
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import (
     get_agent_endpoint_explicit,
     get_agent_provider_explicit,
 )
-from llm_shared.types import LLMType
 
 from .base_agent import AgentDeploymentMode
 from .standardized_agent import ActionHandler, StandardizedAgent
@@ -495,7 +494,7 @@ class LLMFailsafeAgent(StandardizedAgent):
                 try:
                     messages = self._create_structured_messages(prompt, context)
                     response_data = await asyncio.wait_for(
-                        llm.chat(messages, model_name=model, llm_type=LLMType.TASK),
+                        llm.chat(messages, **failsafe_call(model, self.llm_provider)),
                         timeout=self.timeouts[LLMTier.PRIMARY],
                     )
                     response = failsafe_answer(response_data)
@@ -526,7 +525,7 @@ class LLMFailsafeAgent(StandardizedAgent):
                 try:
                     messages = [{"role": "user", "content": simplified_prompt}]
                     response_data = await asyncio.wait_for(
-                        llm.chat(messages, model_name=model, llm_type=LLMType.TASK),
+                        llm.chat(messages, **failsafe_call(model, self.llm_provider)),
                         timeout=self.timeouts[LLMTier.SECONDARY],
                     )
                     response = failsafe_answer(response_data)

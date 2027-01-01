@@ -22,7 +22,7 @@ from auth_middleware import authenticate_websocket
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from chat_history.message_schema import ATTACHMENT_NOTICE_TYPE
+from chat_history.message_schema import NOTICE_MESSAGE_TYPES
 from events.bus import get_event_bus
 from events.client_sender import log_broadcast_send_failure
 from security.session_company import connection_company, session_in_company
@@ -276,9 +276,9 @@ MESSAGE_TYPE_FORMATTERS: Dict[str, Callable[[dict], Tuple[str, str]]] = {
 # evict real dialogue from a message_limit-bounded window. `user_message` and
 # `llm_response` are the two keys in this table that ARE a conversation turn
 # (the user's own text; the assistant's own reply) and stay eligible.
-NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES: frozenset[str] = frozenset(  # + the stored attachment notice (#21006)
+NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES: frozenset[str] = frozenset(  # + the stored notices (#21006, #17820)
     MESSAGE_TYPE_FORMATTERS
-).union({ATTACHMENT_NOTICE_TYPE}) - {"user_message", "llm_response"}
+).union(NOTICE_MESSAGE_TYPES) - {"user_message", "llm_response"}
 
 
 def _format_event_for_chat(message_type: str, raw_data: dict) -> Tuple[str | None, str]:
@@ -519,7 +519,7 @@ async def _event_is_for_user(event_data: dict, current_user_id: str, owner_cache
     Issue #14814 made ``/ws`` delivery additive so several clients could receive
     events. That fixed delivery but widened an existing leak: this endpoint has
     no channel scoping, so every connected client would otherwise see every
-    ``PersistStrategy.NONE`` event, including other users' sessions.
+    ``PersistStrategy.BOTH`` event, including other users' sessions.
 
     Scoping rules, in order:
 

@@ -16,7 +16,7 @@
 import type { IconName } from '@/components/ui/Icon.vue'
 import { ref, computed, onScopeDispose, getCurrentScope } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { createRecencyFormatter } from '@autobot/ui'
+import { createRecencyFormatter, ownValue } from '@autobot/ui'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
@@ -161,9 +161,7 @@ export function useDocumentChanges() {
     }
 
     recentChanges.value.forEach(change => {
-      if (grouped[change.change_type]) {
-        grouped[change.change_type].push(change)
-      }
+      ownValue(grouped, change.change_type, null)?.push(change)
     })
 
     return grouped

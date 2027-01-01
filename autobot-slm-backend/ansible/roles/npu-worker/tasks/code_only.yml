@@ -37,6 +37,16 @@
     group: "{{ npu_group }}"
   notify: restart npu-worker
 
+- name: "NPU Worker | Keep the Redis address in use, or take the fleet's (#24030)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_redis_address.yml
+  vars:
+    redis_address_for: NPU worker
+    redis_address_var: npu_redis_host
+    redis_address_files:
+      - "{{ npu_install_dir }}/.env"
+      - /etc/autobot/autobot-npu-worker.env
+
 - name: Deploy NPU worker configuration
   ansible.builtin.template:
     src: npu-worker.env.j2
@@ -46,6 +56,7 @@
     group: "{{ npu_group }}"
   diff: false  # the file carries secrets (#20941)
   notify: restart npu-worker
+  when: redis_address_readable | default(true) | bool  # #24030: left alone when its address cannot be read
 
 - name: Deploy NPU worker systemd service
   ansible.builtin.template:

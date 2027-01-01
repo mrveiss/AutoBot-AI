@@ -1,0 +1,60 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# The CA that Prometheus and Alertmanager verify the backend against (#23809, #23858), copied to where they can
+# read it. The one in this node's certificate directory wins. Without it, the fleet CA from the SLM manager, as
+# soon as the backend's own certificate comes from it: these two talk to the backend only, so they do not wait
+# for the rest of the fleet. With neither, an existing copy is left alone.
+#
+# Inputs: backend_ca_dest, backend_ca_group.
+---
+
+- name: "Backend CA | Stat the fleet CA on this node (#23809)"
+  ansible.builtin.stat:
+    path: "{{ autobot_tls_remote_cert_dir }}/ca-cert.pem"
+    follow: true
+  register: _backend_ca_on_node
+
+- name: "Backend CA | Copy it to where the service can read it (#23809)"
+  ansible.builtin.copy:
+    src: "{{ autobot_tls_remote_cert_dir }}/ca-cert.pem"
+    dest: "{{ backend_ca_dest }}"
+    remote_src: true
+    owner: root
+    group: "{{ backend_ca_group }}"
+    mode: "0644"
+  when: _backend_ca_on_node.stat.exists
+
+- name: "Backend CA | Ask the SLM manager whether the backend's certificate comes from the fleet CA (#23858)"
+  ansible.builtin.script: ../../../_shared/files/node_cert.sh waiting
+  environment:
+    NODE_CERT_CA_DIR: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}"
+    NODE_CERT_ROWS: >-
+      {{ groups['backend'][:1] | map('extract', hostvars, 'slm_node_id') | select('defined')
+         | map('urlencode') | map('replace', '/', '%2F') | join(',') }}
+  register: _backend_ca_ready
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  changed_when: false
+  failed_when: false  # no CA or no record yet: the backend is then verified without it
+  ignore_unreachable: true
+  when:
+    - not _backend_ca_on_node.stat.exists
+    - groups['backend'] | default([]) | length > 0
+
+- name: "Backend CA | Read the fleet CA from the SLM manager (#23858)"
+  ansible.builtin.slurp:
+    src: "{{ autobot_fleet_ca_dir | default('/etc/autobot/ca') }}/ca-cert.pem"
+  register: _backend_ca_from_slm
+  delegate_to: "{{ slm_manager_inventory_host }}"
+  when: "'ready' in _backend_ca_ready.stdout_lines | default([])"
+
+- name: "Backend CA | Write it to where the service can read it (#23858)"
+  ansible.builtin.copy:
+    content: "{{ _backend_ca_from_slm.content | b64decode }}"
+    dest: "{{ backend_ca_dest }}"
+    owner: root
+    group: "{{ backend_ca_group }}"
+    mode: "0644"
+  when: _backend_ca_from_slm.content is defined

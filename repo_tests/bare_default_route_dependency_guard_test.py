@@ -59,15 +59,14 @@ comfortably below that.
 from __future__ import annotations
 
 import ast
-import subprocess
 from pathlib import Path
 from typing import Iterator, List, Tuple
 
 import pytest
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO = repo_root()
 
@@ -147,15 +146,7 @@ def _tracked_python_files() -> List[Path]:
     a scan narrower than its own claim is a defect in the guard, not a clean
     result.
     """
-    listing = subprocess.run(
-        ["git", "ls-files", "-z"],
-        cwd=_REPO,
-        capture_output=True,
-        text=True,
-        check=True,
-        env=scrubbed_git_env(),
-    ).stdout
-    paths = (_REPO / rel for rel in listing.split("\0") if rel.endswith(".py"))
+    paths = (_REPO / rel for rel in tracked_paths(_REPO, "*.py"))
     return [path for path in paths if not _SKIP_PARTS & set(path.relative_to(_REPO).parts)]
 
 

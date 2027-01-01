@@ -12,6 +12,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from api.knowledge_readable_ids import readable_fact_ids
 from api.schemas_knowledge import (
     KnowledgeOrganizationCleanupResponse,
     KnowledgeOrganizationPolicyResponse,
@@ -233,6 +234,7 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
     try:
         # Get all organization facts
         fact_ids = await kb.ownership_manager.get_organization_facts(organization_id=str(org_id))
+        fact_ids = await readable_fact_ids(kb, fact_ids, current_user, stored_only=True)  # #16654
 
         # Analyze facts
         analysis = await _analyze_organization_facts(kb, fact_ids)
@@ -258,6 +260,8 @@ async def get_organization_knowledge_stats(request: Request, current_user: Dict 
             top_contributors=top_contributors,
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Error retrieving organization stats: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
@@ -270,6 +274,7 @@ async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> int:
     Helper for cleanup_organization_knowledge. Ref: #1088.
     """
     from autobot_shared.time_utils import parse_utc_iso
+    from background_vectorization import PENDING_SET_KEY  # local, as in facts.py: it imports the KB stack
 
     deleted_count = 0
     for fact_id in fact_ids:
@@ -293,6 +298,7 @@ async def _delete_expired_facts(kb, fact_ids: list, cutoff_date) -> int:
             if created_at < cutoff_date:
                 await kb.ownership_manager.cleanup_ownership_indexes(fact_id, metadata)
                 await kb.redis().delete(f"fact:{fact_id}")
+                await kb.redis().srem(PENDING_SET_KEY, fact_id)  # #21522: nothing left to vectorize
                 deleted_count += 1
         except (ValueError, TypeError):
             # Skip if date parsing fails

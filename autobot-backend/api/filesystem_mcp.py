@@ -110,7 +110,7 @@ import os
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import aiofiles
 from fastapi import APIRouter, Depends, HTTPException
@@ -121,7 +121,7 @@ from api.filesystem_mcp_io import (
     bind_chat_workspace,
     chat_workspace_folder,
     reaches_another_workspace,
-    read_batch,
+    read_one,
     replace_file,
     write_roots,
 )
@@ -385,15 +385,37 @@ def is_path_allowed(path: str) -> bool:
     Uses shared path validator (#1721) to resolve symlinks and
     verify containment within allowed directories.
     """
+    if _passes_read_rule(path):
+        return True
+    logger.warning("Access denied to path outside allowed directories: %s", path)
+    return False
+
+
+def _passes_read_rule(path: str) -> bool:
+    """:func:`_resolve_allowed_path` as a yes or no."""
     try:
         _resolve_allowed_path(path)
-        return True
     except ValueError:
-        logger.warning(
-            "Access denied to path outside allowed directories: %s",
-            path,
-        )
         return False
+    return True
+
+
+def _listable_names(directory: str) -> List[str]:
+    """The names in *directory* that a listing may show: each is judged where it really leads (#22474)."""
+    names = os.listdir(directory)
+    return [name for name in names if _passes_read_rule(os.path.realpath(os.path.join(directory, name)))]
+
+
+def _search_tree(directory: str, pattern: str, exclude_patterns: list) -> list:
+    """The matching files below *directory*; a folder or file that may not be listed is left out (#22474)."""
+    matches = []
+    for root, dirs, files in os.walk(directory):
+        dirs[:] = [name for name in dirs if _passes_read_rule(os.path.realpath(os.path.join(root, name)))]
+        for filename in files:
+            found = os.path.join(root, filename)
+            if _should_include_file(filename, pattern, exclude_patterns) and _passes_read_rule(os.path.realpath(found)):
+                matches.append(found)
+    return matches
 
 
 def _validated_path(path: str, *, write: bool = False) -> str:
@@ -932,6 +954,26 @@ async def read_media_file_mcp(
         raise_internal_error("Error reading media file")
 
 
+async def _read_files_within(paths: List[str], max_bytes: int) -> Tuple[list, list]:
+    """Read *paths* in order into ``(results, errors)``, never more than *max_bytes* of file content in all."""
+    results: list = []
+    errors: list = []
+    left = max_bytes
+    for path in paths:
+        try:
+            safe_path = _validated_path(path)
+        except HTTPException:
+            errors.append({"path": path, "error": "Access denied"})
+            continue
+        item = await read_one(path, safe_path, max_bytes, left)
+        left = max(0, left - item.get("read", 0))  # a file that was read counts, whatever came of it
+        if "result" in item:
+            results.append(item["result"])
+        else:
+            errors.append(item["error"])
+    return results, errors
+
+
 @router.post("/mcp/read_multiple_files", response_model=FilesystemReadMultipleResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -949,7 +991,7 @@ async def read_multiple_files_mcp(
     Issue #620: Refactored to use helper functions.
     """
     # #22474: the batch is bounded as one file is, so its result always fits a worker's reply line
-    results, errors = await read_batch(request.paths, _validated_path, MAX_FILE_SIZE)
+    results, errors = await _read_files_within(request.paths, MAX_FILE_SIZE)
 
     return {
         "success": True,
@@ -1134,20 +1176,7 @@ async def list_directory_mcp(
         raise_invalid_input("path", f"not a directory: {request.path}")
 
     try:
-        dir_contents = await run_in_file_executor(os.listdir, safe_path)
-
-        # Check all entries in parallel - eliminates N+1 sequential I/O
-        # Issue #718: Use dedicated file I/O executor
-        full_paths = [os.path.join(safe_path, name) for name in dir_contents]
-        is_dir_checks = await asyncio.gather(*[run_in_file_executor(os.path.isdir, fp) for fp in full_paths])
-
-        entries = []
-        for name, entry_is_dir in zip(dir_contents, is_dir_checks):
-            prefix = "[DIR]" if entry_is_dir else "[FILE]"
-            entries.append(f"{prefix} {name}")
-
-        entries.sort()
-
+        entries = await run_in_file_executor(contextvars.copy_context().run, _prefixed_entries, safe_path)
         return {
             "success": True,
             "path": request.path,
@@ -1156,6 +1185,12 @@ async def list_directory_mcp(
         }
     except Exception:
         raise_internal_error("Error listing directory")
+
+
+def _prefixed_entries(directory: str) -> List[str]:
+    """What *directory* holds, sorted, each name behind ``[DIR]`` or ``[FILE]``; a link that leads nowhere is a file."""
+    found = [(name, os.path.isdir(os.path.join(directory, name))) for name in _listable_names(directory)]
+    return sorted(f"{'[DIR]' if is_dir else '[FILE]'} {name}" for name, is_dir in found)
 
 
 async def _validate_directory_path(path: str) -> str:
@@ -1199,7 +1234,7 @@ async def _build_directory_entries_with_sizes(path: str) -> list:
     Returns:
         List of entry dictionaries with name, type, size_bytes, path
     """
-    dir_contents = await run_in_file_executor(os.listdir, path)
+    dir_contents = await run_in_file_executor(contextvars.copy_context().run, _listable_names, path)
     full_paths = [os.path.join(path, name) for name in dir_contents]
 
     # Batch check all entries in parallel - eliminates N+1 sequential I/O
@@ -1336,17 +1371,9 @@ async def search_files_mcp(
         exclude_patterns = request.exclude_patterns or []
         pattern = request.pattern
 
-        def _search_files() -> list:
-            """Blocking file search wrapped for thread executor"""
-            matches = []
-            for root, dirs, files in os.walk(safe_path):
-                for filename in files:
-                    # Check pattern + exclusions using helper (Issue #315 - reduces nesting)
-                    if _should_include_file(filename, pattern, exclude_patterns):
-                        matches.append(os.path.join(root, filename))
-            return matches
-
-        matches = await run_in_file_executor(_search_files)
+        matches = await run_in_file_executor(
+            contextvars.copy_context().run, _search_tree, safe_path, pattern, exclude_patterns
+        )
 
         return {
             "success": True,
@@ -1385,7 +1412,7 @@ async def directory_tree_mcp(
         raise_invalid_input("path", f"not a directory: {request.path}")
 
     def build_tree(path):
-        """Recursively build directory tree (blocking, runs in thread)"""
+        """Recursively build directory tree (blocking, runs in thread); a linked folder is named, not entered"""
         tree = {
             "name": os.path.basename(path),
             "type": "directory",
@@ -1394,11 +1421,11 @@ async def directory_tree_mcp(
         }
 
         try:
-            for name in sorted(os.listdir(path)):
+            for name in sorted(_listable_names(path)):
                 full_path = os.path.join(path, name)
-                # #22474: a linked folder is entered only if it is readable itself, not another chat's workspace
-                if os.path.isdir(full_path) and (not os.path.islink(full_path) or is_path_allowed(full_path)):
-                    tree["children"].append(build_tree(full_path))
+                if os.path.isdir(full_path):
+                    linked = {"name": name, "type": "directory", "path": full_path, "children": []}
+                    tree["children"].append(linked if os.path.islink(full_path) else build_tree(full_path))
                 else:
                     tree["children"].append({"name": name, "type": "file", "path": full_path})
         except PermissionError:
@@ -1516,27 +1543,33 @@ async def list_resources_mcp(
     resources = []
 
     for allowed_dir in ALLOWED_DIRECTORIES:
-        # Check if directory exists
-        dir_exists = await run_in_file_executor(os.path.exists, allowed_dir)
-        if dir_exists:
-            is_dir = await run_in_file_executor(os.path.isdir, allowed_dir)
-            if is_dir:
-                # Create resource for directory
-                dir_name = os.path.basename(allowed_dir.rstrip("/")) or "root"
-                resources.append(
-                    {
-                        "uri": f"file://{allowed_dir}",
-                        "name": dir_name,
-                        "description": f"Directory: {allowed_dir}",
-                        "mime_type": "inode/directory",
-                    }
-                )
+        # is_path_allowed is the read route's own check: nothing is offered that it refuses
+        if is_path_allowed(allowed_dir) and await run_in_file_executor(os.path.isdir, allowed_dir):
+            resources.append(
+                {
+                    "uri": f"file://{allowed_dir}",
+                    "name": os.path.basename(allowed_dir.rstrip("/")) or "root",
+                    "description": f"Directory: {allowed_dir}",
+                    "mime_type": "inode/directory",
+                }
+            )
 
     return {
         "success": True,
         "resources": resources,
         "total": len(resources),
     }
+
+
+async def _directory_as_resource(uri: str, directory: str) -> Metadata:
+    """The answer of the read route for a directory: its entries, one on a line."""
+    try:
+        listed = await run_in_file_executor(contextvars.copy_context().run, _prefixed_entries, directory)
+        content = "\n".join(listed)
+    except OSError:
+        raise_internal_error("Failed to read resource")
+    size = len(content.encode("utf-8", errors="replace"))
+    return {"success": True, "uri": uri, "content": content, "mime_type": "inode/directory", "size_bytes": size}
 
 
 @router.post("/mcp/resources/read", response_model=FilesystemResourceReadResponse)
@@ -1556,8 +1589,7 @@ async def read_resource_mcp(
     Issue #744: Requires admin authentication.
 
     Supports file:// URI scheme for accessing filesystem paths.
-    The URI is converted to a filesystem path and validated against
-    allowed directories before reading.
+    The path is validated against the allowed directories. A directory is answered as a list of its entries (#23956).
     """
     # Parse file:// URI
     if not request.uri.startswith("file://"):
@@ -1573,6 +1605,9 @@ async def read_resource_mcp(
     path_exists = await run_in_file_executor(os.path.exists, safe_path)
     if not path_exists:
         raise_not_found("Resource", request.uri)
+
+    if await run_in_file_executor(os.path.isdir, safe_path):
+        return await _directory_as_resource(request.uri, safe_path)
 
     # Check if it's a file
     is_file = await run_in_file_executor(os.path.isfile, safe_path)

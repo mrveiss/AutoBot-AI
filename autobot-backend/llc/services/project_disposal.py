@@ -22,6 +22,7 @@ from llc.models.work_item import LLCWorkItem
 from llc.services.accessors import get_attachment_service
 from llc.services.after_commit import defer_until_commit
 from llc.services.code_source_removal import drain_source_removals, enqueue_source_removal
+from llc.services.delete_guard import lock_row, release_project_boards, release_sprints
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ async def dispose(project: LLCProject, session: AsyncSession) -> Removals:
     project_id = project.id
     code_source_id = project.code_source_id
 
+    await lock_row(session, LLCProject, project_id)  # #12695: no sprint or board is added while this runs
     # #13920: collect the child ids BEFORE the bulk deletes — afterwards there is
     # nothing left to derive the collection names from, and the collections would
     # be stranded with no entity to trace them back to.
@@ -60,7 +62,12 @@ async def dispose(project: LLCProject, session: AsyncSession) -> Removals:
         session, str(project.company_id), list(child_work_items)
     )
     await session.execute(delete(LLCWorkItem).where(LLCWorkItem.project_id == project_id))
+    if child_sprints:
+        await release_sprints(
+            session, child_sprints
+        )  # #12695; after the items, so an assign in progress cannot deadlock
     await session.execute(delete(LLCSprint).where(LLCSprint.project_id == project_id))
+    await release_project_boards(session, project_id)
     await session.execute(delete(LLCProject).where(LLCProject.id == project_id))
 
     # #22642: the source removal is recorded here and performed after the commit, retried until it succeeds.

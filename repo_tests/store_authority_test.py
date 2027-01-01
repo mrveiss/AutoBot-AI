@@ -34,16 +34,15 @@ for.
 from __future__ import annotations
 
 import ast
-import subprocess  # nosec B404  # fixed argv, no shell, no caller input
 from pathlib import Path
 
 from repo_tests._paths import repo_root
 
-from autobot_shared.paths import scrubbed_git_env
 from autobot_shared.store_authority import STORE_AUTHORITY, Store, system_of_record
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._comment_syntax import code_lines
+from tools.lint._scan_helpers import tracked_paths
 
 REPO_ROOT = repo_root()
 
@@ -62,7 +61,7 @@ _BASELINE = Path(__file__).parent / "store_authority_baseline.txt"
 #: `python_file_size_ratchet_test.py` grew this exact ceiling test after a
 #: change slipped 509 entries in that way. Lower it when an entry leaves; never
 #: raise it to admit a new one.
-MAX_BASELINE_ENTRIES = 8
+MAX_BASELINE_ENTRIES = 7
 
 
 # Methods that put bytes somewhere outliving the process, per store. Paired with
@@ -136,10 +135,7 @@ def stores_written(source: str) -> set[Store]:
 
 
 def _tracked_python_files() -> list[Path]:
-    result = subprocess.run(  # nosec B603 B607
-        ["git", "ls-files", "*.py"], cwd=REPO_ROOT, capture_output=True, text=True, check=False, env=scrubbed_git_env()
-    )
-    return [REPO_ROOT / line for line in result.stdout.splitlines() if line]
+    return [REPO_ROOT / line for line in tracked_paths(REPO_ROOT, "*.py")]
 
 
 def _is_test(relative: str) -> bool:

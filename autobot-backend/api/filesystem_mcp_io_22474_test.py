@@ -4,12 +4,15 @@
 # Author: mrveiss
 """The filesystem bridge's writes replace a file in one step, and its batch read is bounded (#22474)."""
 
+import asyncio
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from api.filesystem_mcp_io import _new_file_mode, read_batch, replace_file
+from api import filesystem_mcp as fs_mcp
+from api.filesystem_mcp_io import _new_file_mode, replace_file
 
 
 @pytest.fixture
@@ -66,7 +69,8 @@ def test_the_umask_is_read_without_setting_it(tmp_path) -> None:
 
 
 @pytest.fixture
-def batch(tmp_path):
+def batch(tmp_path, monkeypatch):
+    monkeypatch.setattr(fs_mcp, "ALLOWED_DIRECTORIES", [f"{tmp_path}/"])
     for name, size in (("a", 6), ("b", 6), ("c", 3)):
         (tmp_path / name).write_text("x" * size, encoding="utf-8")
     return [str(tmp_path / name) for name in ("a", "b", "c")]
@@ -74,7 +78,40 @@ def batch(tmp_path):
 
 @pytest.mark.asyncio
 async def test_a_batch_read_stops_at_its_total_size(batch) -> None:
-    results, errors = await read_batch(batch, str, 10)
+    results, errors = await fs_mcp._read_files_within(batch, 10)
 
     assert [item["path"] for item in results] == [batch[0], batch[2]]  # the second does not fit what is left
     assert [item["path"] for item in errors] == [batch[1]]
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_grew_after_its_size_was_read_stays_within_the_batch(batch) -> None:
+    with patch("api.filesystem_mcp_io.os.path.getsize", return_value=1):
+        results, errors = await fs_mcp._read_files_within(batch, 4)
+
+    assert results == []  # the first used up what the batch may read
+    assert [item["path"] for item in errors] == batch
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_no_text_counts_towards_the_batch(batch) -> None:
+    await asyncio.to_thread(Path(batch[0]).write_bytes, b"\xff" * 6)
+
+    results, errors = await fs_mcp._read_files_within(batch, 10)
+
+    assert [item["path"] for item in results] == [batch[2]]
+    assert [item["error"] for item in errors] == [
+        "Not a UTF-8 text file",
+        "Not read: a batch is limited to 10 bytes in total",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_reads_no_file_outside_the_allowed_folders(batch, tmp_path_factory) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "d"
+    await asyncio.to_thread(outside.write_text, "x", encoding="utf-8")
+
+    results, errors = await fs_mcp._read_files_within([str(outside), batch[2]], 10)
+
+    assert [item["path"] for item in results] == [batch[2]]
+    assert errors == [{"path": str(outside), "error": "Access denied"}]

@@ -102,12 +102,14 @@ async def test_agent_attachment_refuses_a_bad_name(name, monkeypatch):
     await _refused(agent_api.agent_upload_attachment("w1", FakeUpload(name), SimpleNamespace()))
 
 
+async def _own_item(_session, _work_item_id, *, company_id):
+    """The scoped ``WorkItemService.get``: the item for its own company only."""
+    return SimpleNamespace(company_id="org") if company_id == "org" else None
+
+
 @pytest.mark.asyncio
 async def test_work_item_attachment_refuses_a_non_person_before_reading_the_body(monkeypatch):
-    async def get(session, work_item_id):
-        return SimpleNamespace(company_id="org")
-
-    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=get))
+    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=_own_item))
     upload = FakeUpload("notes.txt")
 
     async def read(size=-1):
@@ -129,10 +131,7 @@ async def test_work_item_attachment_refuses_a_non_person_before_reading_the_body
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", BAD)
 async def test_work_item_attachment_refuses_a_bad_name(name, monkeypatch):
-    async def get(session, work_item_id):
-        return SimpleNamespace(company_id="org")
-
-    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=get))
+    monkeypatch.setattr(work_items, "_service", lambda: SimpleNamespace(get=_own_item))
     ctx = SimpleNamespace(org_id="org")
     await _refused(
         work_items.upload_attachment(
@@ -176,8 +175,8 @@ async def test_theme_install_refuses_a_bad_name(name):
 
 # Real callers: (caller, allow-list the route uses, names that caller actually sends).
 LEGITIMATE = [
-    # autobot-frontend/src/composables/useVoiceConversation.ts:648 -- blob named speech.wav (voice/transcribe)
-    ("voice transcribe", policy.AUDIO_EXTENSIONS, ["speech.wav"]),
+    # autobot-frontend/src/composables/localSpeech.ts -- named after the recording's type (voice/transcribe)
+    ("voice transcribe", policy.AUDIO_EXTENSIONS, ["speech.wav", "speech.webm", "speech.mp4", "speech.ogg"]),
     # autobot-frontend/src/composables/useVoiceProfiles.ts:123 via VoiceSettingsPanel.vue:221 -- recording.webm or a picked audio/* file
     ("voice create", policy.AUDIO_EXTENSIONS, ["recording.webm", "ref.wav", "me.mp3", "me.m4a", "me.ogg", "me.flac"]),
     # autobot-frontend/src/components/transcriber/UploadModal.vue:20 ACCEPT list
@@ -222,7 +221,7 @@ async def test_a_real_wav_clears_the_voice_gate_and_reaches_the_audio_read(monke
 
 
 # What the frontend producers really name their audio (#19088 follow-up):
-#   useVoiceConversation.ts:648/668   -> "speech.wav" (also for the webm/opus fallback recorder's blob)
+#   localSpeech.ts                    -> "speech.wav", ".webm", ".mp4" or ".ogg", after the recording's type
 #   VoiceSettingsPanel.vue:221        -> "recording.webm" (MediaRecorder blob, every browser), or the picked file's own name
 #   UploadModal.vue:20 ACCEPT         -> wav mp3 mp4 m4a ogg flac webm
 _FRONTEND_AUDIO_NAMES = [
@@ -240,6 +239,10 @@ _FRONTEND_AUDIO_NAMES = [
 @pytest.mark.parametrize("name", _FRONTEND_AUDIO_NAMES)
 def test_every_audio_name_the_frontend_produces_passes(name):
     assert policy.require_safe_upload(name, policy.AUDIO_EXTENSIONS) == name
+
+
+#: A WebM header, and the names of it that claim nothing or claim WebM (#17993: the content is read).
+_AUDIO = b"\x1a\x45\xdf\xa3" + bytes(12)
 
 
 @pytest.mark.parametrize("name", ["blob", "audio", "speech", "recording", ""])
@@ -341,13 +344,13 @@ async def test_general_file_upload_refuses_a_bad_name_before_reading_the_body(na
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["blob", "clip", "", None, "speech.wav", "recording.webm"])
+@pytest.mark.parametrize("name", ["blob", "clip", "", None, "speech.webm", "recording.webm"])
 async def test_transcribe_accepts_a_recorder_blob_with_no_audio_extension(name):
     from media.audio.upload_limits import read_capped_audio
 
     assert (
-        await read_capped_audio(FakeUpload(name, "audio/webm;codecs=opus", b"RIFFdata"), name_from_mime="audio/webm")
-        == b"RIFFdata"
+        await read_capped_audio(FakeUpload(name, "audio/webm;codecs=opus", _AUDIO), name_from_mime="audio/webm")
+        == _AUDIO
     )
 
 

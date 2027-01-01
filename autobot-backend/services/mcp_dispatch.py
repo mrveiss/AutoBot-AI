@@ -34,14 +34,29 @@ from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, role_value
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.node_proxy import key_headers
+from autobot_shared.node_proxy import key_headers_for
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
-from services.mcp_admin_access import bridge_call_failure, record_admin_tool, recorded_call, role_for_dispatch
+from services.mcp_admin_access import (
+    bridge_call_failure,
+    bridge_refusal,
+    record_admin_tool,
+    recorded_call,
+    refusal_at_send,
+    role_for_dispatch,
+)
 from services.mcp_approval_grant import grant_headers, grant_refusal
 from services.mcp_bridge_body import bridge_body
 from services.mcp_external_merge import merge_external_tools
 from services.mcp_result_screen import screened_outcome
-from services.mcp_tool_routes import ADMIN_GATED_BRIDGES, GET_TOOLS, IN_PROCESS_ONLY_BRIDGES, run_agent_id, run_task_id
+from services.mcp_tool_routes import (
+    ADMIN_GATED_BRIDGES,
+    GET_TOOLS,
+    IN_PROCESS_ONLY_BRIDGES,
+    run_agent_id,
+    run_task_id,
+)
+from services.worker_call_context import read_call_context
 
 logger = get_logger(__name__)
 
@@ -71,9 +86,9 @@ class MCPDispatcher:
 
     Cache refreshes automatically after CACHE_TTL_SECONDS (#2598).
 
-    #14523: the original admin gate was ``_ADMIN_ONLY_TOOLS`` — a frozenset of
-    seven Redis command substrings (#2598) — checked before every real tool
-    lookup. It is retired here: ``dispatch()`` now denies on the same
+    #14523: the original admin gate was a blocklist of seven Redis command
+    substrings (#2598), checked before every real tool lookup. It is retired
+    here: ``dispatch()`` now denies on the same
     canonical-RBAC verdict ``_would_deny`` already computed for stage 2's
     shadow log, rather than a second, hand-maintained pattern list. Proven
     equivalent for the blocklist's real targets before removal — every live
@@ -118,7 +133,7 @@ class MCPDispatcher:
             http_client = get_http_client()
             async with await http_client.get(
                 f"{backend_url}/api/mcp/tools",
-                headers=key_headers(),  # #22474: the listing route names this caller (service_opt_in)
+                headers=await key_headers_for(backend_url),  # #22474: the listing route names this caller
                 timeout=aiohttp.ClientTimeout(total=5),
                 guard_egress=EGRESS_POLICY,
             ) as response:
@@ -284,6 +299,7 @@ class MCPDispatcher:
             Dict with keys: success (bool), result (str | dict), bridge (str | None).
         """
         from chat_workflow.cot_events import emit_tool_call, emit_tool_result
+        from chat_workflow.typed_values import scrub_result
 
         await self._ensure_cache_fresh()
 
@@ -310,7 +326,6 @@ class MCPDispatcher:
         bridge = tool.get("bridge", "unknown")
         endpoint = tool.get("endpoint", "")
 
-        # Issue #3232: emit CoT events around bridge call.
         _cot_start = emit_tool_call(tool_name, arguments, session_id=session_id)
         call = partial(
             self._call_bridge,
@@ -324,6 +339,7 @@ class MCPDispatcher:
             person_approved=person_approved,
         )
         result = await (recorded_call(user_id, tool_name, admin_bridge, session_id, call) if admin_bridge else call())
+        result = scrub_result(tool_name, arguments, result)  # #24000: a result may repeat a typed password
         emit_tool_result(
             tool_name,
             result.get("result", ""),
@@ -491,8 +507,15 @@ class MCPDispatcher:
             # It cannot read one from its environment (_WORKER_ENV_ALLOW scrubs
             # MCP_RUN_JWT by design), so it must be passed per request.
             # The worker's token stays unbound (#23347); what was just checked goes beside it (#22474)
+            # #24191: no route dependency or Redis there, so the caller and what it reads are sent from here
             outcome = await isolated.call_tool(
-                tool_name, arguments, run_jwt=self._mint_bridge_jwt(bridge, tool_name), workspace_claim=claim
+                tool_name,
+                arguments,
+                run_jwt=self._mint_bridge_jwt(bridge, tool_name),
+                workspace_claim=claim,
+                caller={"role": role_value(role)},
+                call_context=partial(read_call_context, bridge, tool_name, arguments),
+                recheck=partial(refusal_at_send, user_id, role, bridge, tool_name),
             )
             return await screened_outcome(outcome, tool_name)  # #23752: before anything reads or logs it
 
@@ -515,20 +538,10 @@ class MCPDispatcher:
                 if response.status == 200:
                     outcome = {"success": True, "result": await response.json(), "bridge": bridge}
                     return await screened_outcome(outcome, tool_name)
-                # the whole text is checked, then cut: a cut could part what the check looks for
-                outcome = {"success": False, "result": await response.text(), "bridge": bridge}
-                status = response.status
-            screened = await screened_outcome(outcome, tool_name)
-            text = screened["result"][:200]
-            size = len(outcome["result"])  # the body itself is logged nowhere: it may repeat what was typed
-            logger.error(
-                "MCPDispatcher: bridge %s returned %s for tool %s (%d characters)", bridge, status, tool_name, size
-            )
-            return {**screened, "result": f"Bridge {bridge} returned {status}: {text}"}
+                return bridge_refusal(bridge, tool_name, response.status, await response.text())
         except Exception as exc:
-            failed = await screened_outcome(bridge_call_failure(bridge, exc), tool_name)
-            logger.error("MCPDispatcher: error calling %s via %s: %s", tool_name, bridge, type(exc).__name__)
-            return failed
+            logger.error("MCPDispatcher: error calling %s via %s: %s", tool_name, bridge, describe_failure(exc))
+            return bridge_call_failure(bridge, exc)
 
     # ------------------------------------------------------------------
     # Tool definition export

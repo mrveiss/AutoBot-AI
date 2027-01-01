@@ -22,6 +22,7 @@ _VARIABLES = (
     "AUTOBOT_OLLAMA_HOST",
     "AUTOBOT_OLLAMA_PORT",
     "OLLAMA_HOST",
+    "OLLAMA_URL",
 )
 
 
@@ -299,3 +300,55 @@ def test_the_chosen_host_is_remembered_from_an_env_file(monkeypatch, tmp_path, l
     )
 
     assert chosen_ollama_host(config) == chosen
+
+
+_LEGACY = "http://legacy.example.test:11434"
+
+
+@pytest.mark.parametrize(
+    ("env", "url"),
+    [
+        ({"OLLAMA_URL": _LEGACY}, _LEGACY),
+        ({"OLLAMA_URL": _LEGACY, "AUTOBOT_OLLAMA_HOST": "node.example.test"}, "http://node.example.test:11434"),
+        ({"OLLAMA_URL": _LEGACY, "OLLAMA_HOST": "bind.example.test"}, _LEGACY),
+        (
+            {"OLLAMA_URL": _LEGACY, "AUTOBOT_OLLAMA_URL": "http://url.example.test:11434"},
+            "http://url.example.test:11434",
+        ),
+        (
+            {"OLLAMA_URL": "http://127.0.0.1:11434", "OLLAMA_HOST": "bind.example.test"},
+            "http://bind.example.test:11434",
+        ),
+        (
+            {"OLLAMA_URL": "ftp://legacy.example.test", "OLLAMA_HOST": "bind.example.test"},
+            "http://bind.example.test:11434",
+        ),
+    ],
+)
+def test_the_legacy_ollama_url_ranks_below_an_explicit_host_and_above_ollama_host(monkeypatch, env, url):
+    assert _config(monkeypatch, **env).ollama_url == url
+
+
+@pytest.mark.parametrize(
+    ("legacy_url", "node"),
+    [(_LEGACY, "legacy.example.test"), ("https://gw.example.test/llm", "127.0.0.1")],
+)
+def test_the_legacy_ollama_url_names_the_node_only_when_it_is_a_node(monkeypatch, legacy_url, node):
+    assert _config(monkeypatch, OLLAMA_URL=legacy_url).vm.ollama == node
+
+
+@pytest.mark.parametrize("field", ["llamaindex_llm_endpoint", "llamaindex_embedding_endpoint"])
+@pytest.mark.parametrize(
+    "written, expected",
+    [
+        (None, "http://node.example.test:11434"),
+        ("http://127.0.0.1:11434", "http://node.example.test:11434"),
+        ("http://vectors.example.test:7", "http://vectors.example.test:7"),
+    ],
+)
+def test_a_knowledge_endpoint_nobody_chose_takes_the_resolved_address(monkeypatch, field, written, expected):
+    name = "AUTOBOT_" + field.upper()
+    monkeypatch.delenv(name, raising=False)
+    env = {"AUTOBOT_OLLAMA_HOST": "node.example.test"} | ({name: written} if written else {})
+
+    assert getattr(_config(monkeypatch, **env).llm, field) == expected

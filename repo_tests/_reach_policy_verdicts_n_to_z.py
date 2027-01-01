@@ -125,6 +125,11 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Tracked .js under three roots is a subset of those trees; the unrelated-script share drifts.",
     ),
+    "one-browser-server-launch-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test deployment files by extension under the deployment trees; the other-code share drifts.",
+    ),
     "one-system-knowledge-template-tree": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -165,6 +170,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
+    ),
+    "secret-names-out-of-logs-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python files named after secrets, credentials or a vault, plus a short list, under three roots; "
+        "all tracked Python grows at its own rate, so a share would sink with nothing wrong (#21900).",
     ),
     "session-ownership-validator-scan": (
         ABSOLUTE,
@@ -277,8 +288,8 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
     "severity-enum-fork-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Tracked Python under three roots against all tracked Python: the other roots (frontend "
-        "tooling, SLM, tests, docs scripts) grow independently, so a share of the whole sinks "
+        "Tracked Python under four roots against all tracked Python: the other roots (frontend "
+        "tooling, tests, docs scripts) grow independently, so a share of the whole sinks "
         "with nothing wrong. The guard needs the roots reached, not a share of the repository.",
     ),
     "slm-frontend-locale-keys": (

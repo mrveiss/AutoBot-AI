@@ -17,7 +17,6 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime
 from typing import Any, Dict, List, NamedTuple
 from uuid import uuid4
 
@@ -25,6 +24,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
+from api.chat_memory_cleanup import memory_cleanup_of
 from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
@@ -63,17 +63,22 @@ from api.schemas_common import DataResponse
 from api.user_management.dependencies import require_org_context
 from api.websockets import NON_CONVERSATIONAL_WEBSOCKET_MESSAGE_TYPES
 from auth_middleware import get_current_user
+from autobot_shared.embedding_model import failed_search_note
+from autobot_shared.env_utils import truthy
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail, user_facing_detail
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from autobot_shared.partial_search import PartialSearch
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.time_utils import utc_timestamp
-from chat_history.deduplication import parse_message_timestamp, timestamp_sort_key
-from chat_history.message_schema import llm_role, message_text, message_type
+from chat_history.deduplication import timestamp_sort_key
+from chat_history.message_schema import COMPLETED_KEY, llm_role, message_text, message_type
 
 # Import context overflow protection (#9043)
 from chat_history.overflow_integration import create_summary_message, handle_message_completion
+from chat_history.partial_copies import with_longer_stored_versions, without_partial_copies, without_sent
 from chat_history.session_merge import dropped_keys
 from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, effort_context, resolve_reasoning_effort
 from chat_workflow.session_work_item import SessionWorkItemService
@@ -85,6 +90,7 @@ from dependencies import provide_config_manager, provide_knowledge_base
 
 # Import shared exception classes (Issue #292 - Eliminate duplicate code)
 from exceptions import get_exceptions_lazy
+from knowledge.identical_passages import VISIBILITY_OVERFETCH, one_place_per_text
 from knowledge.quarantine import RESEARCH_QUARANTINE_FILTER
 from knowledge.search_filters import filter_for_user_id
 from llm_shared.run_credentials import llm_principal_scope_for
@@ -94,6 +100,7 @@ from security.chat_message_safety import scan_chat_message
 from security.session_ownership import build_owner_metadata, validate_session_ownership
 from services.ai_stack_client import AIStackError, get_ai_stack_client
 from services.chat_budget_gate import budget_refusal_reply
+from services.llm_default_route import PinnedProviderChat, user_error_text
 from services.llm_service import get_llm_service  # process-wide singleton (#18689)
 from type_defs.common import STREAMING_MESSAGE_TYPES, Metadata
 
@@ -118,13 +125,11 @@ async def validate_chat_ownership(chat_id: str, request: Request) -> Dict:
     """
     Wrapper dependency that validates chat ownership by mapping chat_id to session_id.
 
-    Args:
-        chat_id: Chat ID from URL path parameter
-        request: FastAPI request object
-
     Returns:
         Dict with authorization status and user data
     """
+    if not validate_chat_session_id(chat_id):  # a chat id is checked before it is used
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
     # chat_id IS the session_id - just pass it through with the correct name
     return await validate_session_ownership(session_id=chat_id, request=request)
 
@@ -170,31 +175,6 @@ def handle_api_error(error: Exception, request_id: str = "unknown") -> Dict[str,
 # ====================================================================
 
 
-def _should_start_new_streaming_group(current_ts: datetime, last_streaming_ts: datetime | None) -> bool:
-    """Check if a new streaming group should start (Issue #315)."""
-    if last_streaming_ts is None:
-        return False
-    time_diff = abs((current_ts - last_streaming_ts).total_seconds())
-    return time_diff > 120  # 2 minutes = new streaming session
-
-
-def _has_longer_streaming_response(
-    msg: Dict,
-    msg_sender: str,
-    msg_content_len: int,
-    messages: List[Dict],
-    is_streaming_fn,
-) -> bool:
-    """Check if any message has longer streaming content (Issue #315)."""
-    return any(
-        m.get("sender", "") == msg_sender
-        and is_streaming_fn(m)
-        and len(m.get("text", "") or m.get("content", "")) > msg_content_len
-        for m in messages
-        if m is not msg
-    )
-
-
 def _is_streaming_response(msg: Dict) -> bool:
     """Check if message is a streaming LLM response (Issue #281: module-level helper)."""
     return message_type(msg) in STREAMING_MESSAGE_TYPES
@@ -208,121 +188,37 @@ def _get_message_signature(msg: Dict) -> tuple:
     Previously, streaming messages with same content but different IDs would
     both be kept, causing duplicate "Hello there!" type issues.
 
-    For user messages, use sender + content for deduplication.
-    For assistant messages, use sender + content (truncated) for deduplication.
-    For terminal/system messages, use ID if available, else timestamp + content prefix.
+    For user and assistant messages, use sender + content for deduplication.
+    For terminal/system messages, use ID if available, else timestamp + content.
+    The whole content counts: two messages that only begin alike are different (#24478).
     """
     msg_type = message_type(msg)
     sender = msg.get("sender", "")
     text_content = msg.get("text", "") or msg.get("content", "")
 
     # For USER messages: deduplicate by sender + content
-    if sender == "user":
-        return ("user", text_content[:200])
+    if sender == CategoryDefaults.ROLE_USER:
+        return (CategoryDefaults.ROLE_USER, text_content)
 
-    # Issue #716: For ASSISTANT messages, use content for deduplication
-    # This prevents duplicate messages with same content but different IDs
-    if sender == "assistant":
-        # Use first 300 chars of content - enough to identify unique messages
-        # while handling minor whitespace differences
-        normalized_content = text_content.strip()[:300]
-        return ("assistant", msg_type, normalized_content)
+    # Issue #716: ASSISTANT messages by content, so one with the same content and another ID is a duplicate
+    if sender == CategoryDefaults.ROLE_ASSISTANT:
+        # Whitespace at its ends aside
+        return (CategoryDefaults.ROLE_ASSISTANT, msg_type, text_content.strip())
 
     # For TERMINAL/SYSTEM messages: use ID if available
     msg_id = msg.get("id") or msg.get("messageId")
     if msg_id:
         return ("id", msg_id)
 
-    return (msg.get("timestamp", ""), sender, text_content[:100])
-
-
-def _filter_preserved_messages(existing: List[Dict], new: List[Dict], new_sigs: set, new_by_id: Dict) -> List[Dict]:
-    """Filter existing messages to preserve backend-added ones (Issue #281: extracted)."""
-    preserved = []
-    for msg in existing:
-        sig = _get_message_signature(msg)
-        msg_id = msg.get("id") or msg.get("messageId")
-
-        # If message has an ID and new set has same ID, skip (use new version)
-        if msg_id and msg_id in new_by_id:
-            continue
-
-        # If signature matches, skip (deduplicate)
-        if sig in new_sigs:
-            continue
-
-        # For streaming responses without IDs, check if there's a longer version
-        if _is_streaming_response(msg):
-            msg_sender = msg.get("sender", "")
-            msg_content_len = len(msg.get("text", "") or msg.get("content", ""))
-
-            has_longer_existing = _has_longer_streaming_response(
-                msg, msg_sender, msg_content_len, existing, _is_streaming_response
-            )
-            has_longer_new = _has_longer_streaming_response(
-                msg, msg_sender, msg_content_len, new, _is_streaming_response
-            )
-            if has_longer_existing or has_longer_new:
-                continue
-
-        preserved.append(msg)
-    return preserved
-
-
-def _process_streaming_groups(merged: List[Dict]) -> List[Dict]:
-    """
-    Process merged messages, grouping streaming responses by time window (Issue #281: extracted).
-
-    Groups streaming messages by 2-minute windows and keeps only the longest per group.
-    This preserves multiple LLM responses across different conversation turns.
-    """
-    final_merged = []
-    streaming_groups: List[List[Dict]] = []
-    current_group: List[Dict] = []
-    last_streaming_ts = None
-
-    for msg in merged:
-        if _is_streaming_response(msg):
-            msg_ts_str = msg.get("timestamp", "")
-            current_ts = parse_message_timestamp(msg_ts_str)
-
-            if current_ts and _should_start_new_streaming_group(current_ts, last_streaming_ts):
-                if current_group:
-                    streaming_groups.append(current_group)
-                current_group = []
-
-            if current_ts:
-                last_streaming_ts = current_ts
-
-            current_group.append(msg)
-        else:
-            # Non-streaming message - finalize current streaming group
-            if current_group:
-                streaming_groups.append(current_group)
-                current_group = []
-                last_streaming_ts = None
-            final_merged.append(msg)
-
-    # Don't forget the last group
-    if current_group:
-        streaming_groups.append(current_group)
-
-    # Keep only the longest streaming message from each group
-    for group in streaming_groups:
-        if group:
-            longest = max(group, key=lambda m: len(m.get("text", "") or m.get("content", "")))
-            final_merged.append(longest)
-
-    return final_merged
+    return (msg.get("timestamp", ""), sender, text_content)
 
 
 # ====================================================================
 # Router Configuration
 # ====================================================================
 
-# Phase 4 (#7590): feature flag — default-off; enable in staging then flip to default-on.
-# Reads env at import time (process restart required to change).
-_CHAT_SSOT_STRICT = config.chat_ssot_strict.lower() == "true"
+# Phase 4 (#7590): feature flag, off by default. Read at import: a change needs a process restart.
+_CHAT_SSOT_STRICT = truthy(config.chat_ssot_strict)
 
 router = APIRouter(tags=["chat"])
 logger = get_logger(__name__)
@@ -403,7 +299,7 @@ def _to_persisted_message(api_data: Dict[str, Any], default_type: str) -> Dict[s
         + sources ← [] (RAG citations; populated elsewhere)
         authorId → authorId (preserved for shared-session attribution, #3282)
     """
-    sender = api_data.get("role") or api_data.get("sender") or "system"
+    sender = api_data.get("role") or api_data.get("sender") or CategoryDefaults.ROLE_SYSTEM
     persisted: Dict[str, Any] = {
         "id": api_data["id"],
         "sender": sender,
@@ -419,6 +315,8 @@ def _to_persisted_message(api_data: Dict[str, Any], default_type: str) -> Dict[s
     }
     if "authorId" in api_data:
         persisted["authorId"] = api_data["authorId"]
+    if default_type == "response":  # stored whole, never an unfinished streaming state (#24478)
+        persisted["metadata"] = {**persisted["metadata"], COMPLETED_KEY: True}
     return persisted
 
 
@@ -500,10 +398,7 @@ async def _store_and_log_user_message(
 
 
 async def _get_chat_context(chat_history_manager, session_id: str, model_name: str | None) -> List[Dict]:
-    """
-    Get chat context from history with model-aware retrieval.
-
-    Issue #281: Extracted helper for context retrieval.
+    """Get chat context from history with model-aware retrieval (#281).
 
     Args:
         chat_history_manager: Chat history manager instance
@@ -532,10 +427,7 @@ def _build_llm_context(
     chat_history_manager,
     model_name: str | None,
 ) -> List[Dict]:
-    """
-    Build LLM context with model-aware message limits.
-
-    Issue #281: Extracted helper for LLM context building.
+    """Build LLM context with model-aware message limits (#281).
 
     Args:
         chat_context: Chat history context
@@ -635,16 +527,14 @@ async def _generate_ai_response(
             return refusal, None
         if response.error:
             logger.warning("LLM returned error for request %s: %s", request_id, response.error)
-            return {
-                "content": "I encountered an error processing your message. Please try again.",
-                "role": "assistant",
-            }, None
-        return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
+            return {"content": user_error_text(response.error), "role": CategoryDefaults.ROLE_ASSISTANT}, None
+        metadata = reply_metadata_of(response)
+        return {"content": response.content, "role": CategoryDefaults.ROLE_ASSISTANT, "metadata": metadata}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
         return {
             "content": "I encountered an error processing your message. Please try again.",
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
         }, None
 
 
@@ -672,7 +562,7 @@ async def _store_and_log_ai_response(
     ai_message_data = {
         "id": ai_message_id,
         "content": ai_response.get("content", ""),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "timestamp": utc_timestamp(),
         "metadata": ai_response.get("metadata", {}),
         "session_id": session_id,
@@ -850,7 +740,10 @@ async def process_chat_message(
         metadata["context_warning"] = _context_warning(overflow_status)
 
     # Issue #10548: RAG grounding -- structured citations by default; #16665: the author's readable facts only.
-    citations = await retrieve_citations(message, knowledge_base, author_id, session_id)
+    partial = PartialSearch()  # #22373: the reply stands; it says its citations could not be searched
+    citations = await partial.leg(retrieve_citations(message, knowledge_base, author_id, session_id))
+    if partial.degraded:
+        metadata["citation_search_failed"] = True
 
     grounding = GroundingStatus(grounded=bool(citations), strategy="rag" if citations else None)
     # Surface citations in metadata so CitationsDisplay.vue can consume them
@@ -862,7 +755,7 @@ async def process_chat_message(
 
     return ChatMessageData(
         content=ai_response.get("content", ""),
-        role="assistant",
+        role=CategoryDefaults.ROLE_ASSISTANT,
         session_id=session_id,
         message_id=ai_message_id,
         timestamp=utc_timestamp(),
@@ -1532,7 +1425,8 @@ async def merge_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
     backend-added messages that don't exist in the new message set.
 
     CRITICAL FIX: Uses message ID for deduplication when available to handle
-    streaming scenarios where text content accumulates progressively.
+    streaming scenarios where text content accumulates progressively. An earlier state
+    of a streaming reply is dropped by the rule of ``chat_history.partial_copies``.
 
     Args:
         existing: Existing messages from file/cache (may include backend-added messages)
@@ -1541,27 +1435,11 @@ async def merge_messages(existing: List[Dict], new: List[Dict]) -> List[Dict]:
     Returns:
         Merged message list, sorted by timestamp, with duplicates removed
     """
-    # Build set of new message signatures (Issue #281: uses helper)
-    new_sigs = {_get_message_signature(msg) for msg in new}
-
-    # Track new messages by ID for update detection
-    new_by_id = {}
-    for msg in new:
-        msg_id = msg.get("id") or msg.get("messageId")
-        if msg_id:
-            new_by_id[msg_id] = msg
-
-    # Filter preserved messages (Issue #281: uses helper)
-    preserved = _filter_preserved_messages(existing, new, new_sigs, new_by_id)
-
-    # Combine: preserved messages + new messages
-    merged = preserved + new
-
-    # Process streaming groups (Issue #281: uses helper)
-    final_merged = _process_streaming_groups(merged)
-
-    # Sort by timestamp to maintain chronological order
-    final_merged.sort(key=timestamp_sort_key)  # #21846: old and new timestamp formats order together
+    new = with_longer_stored_versions(existing, new, _is_streaming_response)
+    merged = without_sent(existing, new, _get_message_signature) + new
+    merged.sort(key=timestamp_sort_key)  # #21846: old and new timestamp formats order together
+    # In time order, so that a message between two replies keeps them apart (#24478)
+    final_merged = without_partial_copies(merged, _is_streaming_response)
 
     logger.debug(
         f"Merged messages: {len(existing)} existing + {len(new)} new = "
@@ -1715,10 +1593,9 @@ async def delete_chat_by_id(
     request_id = generate_request_id()
     log_request_context(request, "delete_chat_by_id", request_id)
 
-    # One delete implementation: the canonical session-delete route owns the
-    # verify-then-cleanup ordering, file/KB/terminal cleanup and audit (#18316).
-    # A missing session surfaces as the canonical not-found error.
-    await _canonical_delete_session(
+    # One delete implementation: the canonical route owns ordering, cleanup and audit
+    # (#18316), and a missing session surfaces as its not-found error.
+    canonical = await _canonical_delete_session(
         session_id=chat_id,
         request=request,
         ownership=ownership,
@@ -1731,7 +1608,7 @@ async def delete_chat_by_id(
         media_type="application/json; charset=utf-8",
         content={
             "success": True,
-            "data": {"session_id": chat_id, "deleted": True},
+            "data": {"session_id": chat_id, "deleted": True, **memory_cleanup_of(canonical)},
             "message": "Chat deleted successfully",
             "request_id": request_id,
         },
@@ -1861,12 +1738,13 @@ async def _enhance_with_knowledge_base(
     """Enhance context with knowledge base search."""
     enhanced_context = None
     knowledge_sources = []
-
     if message.use_knowledge_base and knowledge_base:
         try:
             # Issue #13009: exclude quarantined research facts (#12622).
-            kb_results = await knowledge_base.search(query=message.content, top_k=5, filters=RESEARCH_QUARANTINE_FILTER)
-            kb_results = await filter_for_user_id(kb_results, knowledge_base, author_id)  # #16665
+            fetch = 5 * VISIBILITY_OVERFETCH
+            found = await knowledge_base.search(query=message.content, top_k=fetch, filters=RESEARCH_QUARANTINE_FILTER)
+            found = await filter_for_user_id(found, knowledge_base, author_id)  # #16665
+            kb_results = one_place_per_text(found, 5)
             if kb_results:
                 knowledge_sources = kb_results
                 kb_summary = "\n".join([f"- {item.get('content', '')[:300]}..." for item in kb_results[:3]])
@@ -1874,7 +1752,7 @@ async def _enhance_with_knowledge_base(
                 logger.info("Enhanced context with %s KB results", len(kb_results))
         except Exception as e:
             logger.warning("Knowledge base context enhancement failed: %s", e)
-
+            enhanced_context = failed_search_note(e) or None
     return enhanced_context, knowledge_sources
 
 
@@ -1932,7 +1810,7 @@ async def _generate_ai_stack_chat_response(
 
         return {
             "content": ai_stack_response.get("response", ai_stack_response.get("content", "")),
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
             "metadata": ai_stack_reply_metadata(ai_stack_response, bool(preferences and preferences.include_reasoning)),
         }
 
@@ -1943,7 +1821,7 @@ async def _generate_ai_stack_chat_response(
                 "I apologize, but I'm experiencing technical difficulties with my "
                 "enhanced AI capabilities. Please try again in a moment."
             ),
-            "role": "assistant",
+            "role": CategoryDefaults.ROLE_ASSISTANT,
             "metadata": {"source": "fallback", "error": "ai_stack_unavailable"},
         }
 
@@ -1954,7 +1832,7 @@ def _create_basic_chat_response() -> Metadata:
         "content": (
             "Thank you for your message. I'm currently running in basic mode " "without enhanced AI capabilities."
         ),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "metadata": {"source": "basic_chat"},
     }
 
@@ -1989,7 +1867,7 @@ async def _store_ai_stack_ai_response(
     ai_message_data = {
         "id": ai_message_id,
         "content": ai_response.get("content", ""),
-        "role": "assistant",
+        "role": CategoryDefaults.ROLE_ASSISTANT,
         "timestamp": utc_timestamp(),
         "metadata": ai_response.get("metadata", {}),
         "session_id": session_id,
@@ -2053,7 +1931,7 @@ async def _execute_ai_stack_chat_pipeline(
 
     return ChatData(
         content=ai_response.get("content", ""),
-        role="assistant",
+        role=CategoryDefaults.ROLE_ASSISTANT,
         session_id=session_id,
         message_id=ai_message_id,
         timestamp=utc_timestamp(),
@@ -2503,12 +2381,12 @@ async def summarize_conversation(
     # Validate session ownership
     await validate_chat_ownership(body.session_id, request)
 
-    # Get chat history manager and retrieve messages
-    chat_history = get_chat_history_manager()
-    all_messages = await chat_history.get_messages(body.session_id)
+    # limit=0 reads every message: the default limit drops the oldest, which are the ones asked for (#23911).
+    all_messages = await get_chat_history_manager(request).get_session_messages(body.session_id, limit=0)
 
-    # Filter to requested message IDs
-    messages_to_summarize = [msg for msg in all_messages if msg.get("message_id") in body.message_ids]
+    # A stored message's identifier is ``id``; one saved by the client may also be asked for by its ``message_id``.
+    wanted = set(body.message_ids)
+    messages_to_summarize = [msg for msg in all_messages if wanted & {msg.get("id"), msg.get("message_id")}]
 
     if not messages_to_summarize:
         raise HTTPException(status_code=404, detail="No messages found with the provided IDs")
@@ -2518,7 +2396,7 @@ async def summarize_conversation(
     from chat_history.summarization_prompt import SUMMARIZER_DEFAULT_MAX_TOKENS
 
     try:
-        summary = await ConversationSummarizer().summarize_with_usage(
+        summary = await ConversationSummarizer(gateway=PinnedProviderChat("ollama")).summarize_with_usage(
             messages_to_summarize,
             provide_config_manager().get_selected_model(),
             max_tokens=body.target_length or SUMMARIZER_DEFAULT_MAX_TOKENS,

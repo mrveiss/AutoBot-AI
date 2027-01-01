@@ -239,30 +239,43 @@ elif docker ps -a --format '{{.Names}}' | grep -q '^autobot-playwright$'; then
 fi
 
 if [ -n "$PLAYWRIGHT_CONTAINER" ]; then
-    if docker inspect -f '{{.State.Running}}' "$PLAYWRIGHT_CONTAINER" | grep -q 'true'; then
-        echo "✅ '$PLAYWRIGHT_CONTAINER' container is already running."
-    else
-        echo "🔄 '$PLAYWRIGHT_CONTAINER' container found but not running. Starting it..."
-        docker start "$PLAYWRIGHT_CONTAINER" || {
-            echo "❌ Failed to start '$PLAYWRIGHT_CONTAINER' container."
-            echo "   This may be due to mount issues. Try removing and recreating the container:"
-            echo "   docker rm $PLAYWRIGHT_CONTAINER"
-            echo "   Then run setup_agent.sh again to recreate it."
-            exit 1
-        }
-        echo "✅ '$PLAYWRIGHT_CONTAINER' container started."
-
-        # Wait for service to be ready
-        echo "⏳ Waiting for Playwright service to be ready..."
-        for i in {1..15}; do
-            if curl -sf http://localhost:3000/health > /dev/null 2>&1; then
-                echo "✅ Playwright service is ready."
-                break
-            fi
-            echo "⏳ Waiting for Playwright service... (attempt $i/15)"
-            sleep 2
-        done
+    # #16562: `docker compose up -d`, never `docker start`: a container made before the egress proxy has
+    # neither its mount nor its sidecar, and compose recreates it when the file has changed.
+    PLAYWRIGHT_COMPOSE_DIR="$PROJECT_ROOT/autobot-infrastructure/shared/docker/compose"
+    PLAYWRIGHT_COMPOSE="$PLAYWRIGHT_COMPOSE_DIR/docker-compose.playwright.yml"
+    if [ "$PLAYWRIGHT_CONTAINER" = "autobot-playwright-vnc" ]; then
+        PLAYWRIGHT_COMPOSE="$PLAYWRIGHT_COMPOSE_DIR/docker-compose.playwright-vnc.yml"
     fi
+    PLAYWRIGHT_ENV_ARGS=()
+    if [ -f "$PROJECT_ROOT/docker/.env.secrets" ]; then
+        PLAYWRIGHT_ENV_ARGS=(--env-file "$PROJECT_ROOT/docker/.env.secrets")
+    fi
+    docker compose "${PLAYWRIGHT_ENV_ARGS[@]}" -f "$PLAYWRIGHT_COMPOSE" up -d || {
+        # A running container may keep the backend starting only if it says its egress guard runs.
+        if curl -sf --max-time 5 "http://localhost:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health" 2>/dev/null \
+            | grep -q '"egress_guard":"running"'; then
+            echo "⚠️  Could not update '$PLAYWRIGHT_CONTAINER'; continuing with the running container."
+        else
+            echo "❌ Failed to bring up '$PLAYWRIGHT_CONTAINER' with its egress guard."
+            echo "   A container created outside this compose file has to be removed once. Recreate it with:"
+            echo "   docker rm -f $PLAYWRIGHT_CONTAINER"
+            echo "   docker compose ${PLAYWRIGHT_ENV_ARGS[*]} -f $PLAYWRIGHT_COMPOSE up -d"
+            echo "   then run this script again. The VNC worker needs docker/.env.secrets first:"
+            echo "   bash docker/generate-secrets.sh"
+            exit 1
+        fi
+    }
+
+    # Wait for service to be ready
+    echo "⏳ Waiting for Playwright service to be ready..."
+    for i in {1..15}; do
+        if curl -sf "http://localhost:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health" > /dev/null 2>&1; then
+            echo "✅ Playwright service is ready."
+            break
+        fi
+        echo "⏳ Waiting for Playwright service... (attempt $i/15)"
+        sleep 2
+    done
 else
     echo "❌ Playwright container not found. Please run setup_agent.sh to deploy it."
     echo "   Or manually start the VNC-enabled container with:"

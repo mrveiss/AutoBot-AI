@@ -9,11 +9,17 @@
   button's accessible name is the caller's translated `dismissLabel`.
 
   error/critical announce assertively (role=alert); the rest politely
-  (role=status). Dismissing hides the alert AND emits `dismiss`, so a caller
+  (role=status). A live region is announced when something changes inside it, and
+  callers mount this one with its text already set. So each time it appears, its
+  content is kept out of the accessibility tree for a moment and shown once the
+  empty region is there (#23085). A region elsewhere on the page would not do: inside an
+  open dialog (`aria-modal`) screen readers may ignore everything outside it.
+  Dismissing hides the alert AND emits `dismiss`, so a caller
   that clears its own ref works as well as one that does not.
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, warn, watch, watchEffect } from 'vue'
+import { ownValue } from '../utils/ownValue'
 
 export type AlertVariant = 'success' | 'info' | 'warning' | 'error' | 'critical'
 export type AlertSize = 'default' | 'compact'
@@ -30,7 +36,7 @@ export interface BaseAlertProps {
   dismissible?: boolean
   dismissLabel?: string
   bordered?: boolean
-  /** Milliseconds until the alert dismisses itself; 0 keeps it. */
+  /** Milliseconds for which the content is shown before the alert dismisses itself; 0 keeps it. */
   autoDismiss?: number
 }
 
@@ -58,17 +64,34 @@ const ICON_PATHS: Record<AlertVariant, string> = {
 }
 const CLOSE_PATH = 'M6 18L18 6M6 6l12 12'
 
+/** How long the live region stands empty, so that it is known before its content is shown. */
+const REGION_SETTLE_MS = 100
+
 const dismissed = ref(false)
+const settling = ref(true)
 let timer: ReturnType<typeof setTimeout> | undefined
+let settleTimer: ReturnType<typeof setTimeout> | undefined
 
 function clearTimer(): void {
   if (timer !== undefined) clearTimeout(timer)
   timer = undefined
 }
 
+/** The delay counts from the moment the content is shown, so while it is withheld settleRegion() starts it later. */
 function startTimer(): void {
   clearTimer()
+  if (settling.value) return
   timer = props.autoDismiss > 0 ? setTimeout(dismiss, props.autoDismiss) : undefined
+}
+
+/** The region was just inserted: withhold its content until the region is known, so that showing it is a change. */
+function settleRegion(): void {
+  clearTimeout(settleTimer)
+  settling.value = true
+  settleTimer = setTimeout(() => {
+    settling.value = false
+    startTimer()
+  }, REGION_SETTLE_MS)
 }
 
 // A new message is a new alert: it shows again after an earlier dismissal and gets
@@ -76,6 +99,7 @@ function startTimer(): void {
 watch(
   () => props.message,
   () => {
+    if (dismissed.value) settleRegion() // shown again, so the region is a new one
     dismissed.value = false
     startTimer()
   },
@@ -93,17 +117,22 @@ watchEffect(() => {
 })
 
 const assertive = computed(() => props.variant === 'error' || props.variant === 'critical')
-const iconPath = computed(() => ICON_PATHS[props.variant] ?? ICON_PATHS.info)
+const iconPath = computed(() => ownValue(ICON_PATHS, props.variant, ICON_PATHS.info))
 
 function dismiss(): void {
-  clearTimer() // a manual dismissal must not be followed by the timer's second `dismiss`
+  // a manual dismissal must not be followed by the timer's second `dismiss`, also not while settling
+  clearTimeout(settleTimer)
+  clearTimer()
   dismissed.value = true
   emit('dismiss')
 }
 
-onMounted(startTimer)
+onMounted(settleRegion)
 
-onBeforeUnmount(clearTimer)
+onBeforeUnmount(() => {
+  clearTimeout(settleTimer)
+  clearTimer()
+})
 </script>
 
 <template>
@@ -113,7 +142,7 @@ onBeforeUnmount(clearTimer)
       'aui-alert',
       `aui-alert--${variant}`,
       `aui-alert--${size}`,
-      { 'aui-alert--bordered': bordered },
+      { 'aui-alert--bordered': bordered, 'aui-alert--settling': settling },
     ]"
     :role="assertive ? 'alert' : 'status'"
     :aria-live="assertive ? 'assertive' : 'polite'"
@@ -150,7 +179,9 @@ onBeforeUnmount(clearTimer)
 
 <style scoped>
 .aui-alert {
+  /* The status colour is for the fill, border and icon; the words take its readable partner (#24016). */
   --aui-alert-color: var(--aui-color-info);
+  --aui-alert-text: var(--aui-color-info-text);
   display: flex;
   align-items: flex-start;
   gap: var(--aui-space-3);
@@ -158,7 +189,7 @@ onBeforeUnmount(clearTimer)
   border: 1px solid transparent;
   border-radius: var(--aui-radius-md);
   background-color: color-mix(in srgb, var(--aui-alert-color) 12%, var(--aui-color-surface));
-  color: color-mix(in srgb, var(--aui-alert-color) 70%, var(--aui-color-text));
+  color: var(--aui-alert-text);
   font-family: var(--aui-font-sans);
   font-size: var(--aui-text-sm);
   line-height: 1.5;
@@ -172,25 +203,35 @@ onBeforeUnmount(clearTimer)
 
 .aui-alert--success {
   --aui-alert-color: var(--aui-color-success);
+  --aui-alert-text: var(--aui-color-success-text);
 }
 .aui-alert--info {
   --aui-alert-color: var(--aui-color-info);
+  --aui-alert-text: var(--aui-color-info-text);
 }
 .aui-alert--warning {
   --aui-alert-color: var(--aui-color-warning);
+  --aui-alert-text: var(--aui-color-warning-text);
 }
 .aui-alert--error,
 .aui-alert--critical {
   --aui-alert-color: var(--aui-color-error);
+  --aui-alert-text: var(--aui-color-error-text);
 }
-/* Critical is the more severe error: darker text. */
+/* Critical is the more severe error: its words are closer to the plain text colour. */
 .aui-alert--critical {
-  color: color-mix(in srgb, var(--aui-alert-color) 45%, var(--aui-color-text));
+  color: color-mix(in srgb, var(--aui-alert-text) 45%, var(--aui-color-text));
 }
 
 .aui-alert--bordered {
   border-color: color-mix(in srgb, var(--aui-alert-color) 40%, transparent);
   border-inline-start: 4px solid var(--aui-alert-color);
+}
+
+/* Keeps its place on screen, but stays out of the accessibility tree: text, icon and buttons, so that no reader
+   announces the buttons alone. */
+.aui-alert--settling > * {
+  visibility: hidden;
 }
 
 .aui-alert__icon {

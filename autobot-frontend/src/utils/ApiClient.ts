@@ -1,12 +1,13 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
-import { ApiClientBase, httpErrorFrom, type RawRequestOptions, type TransportRequestOptions } from '@autobot/ui'
+import { ApiClientBase, httpErrorFrom, requireOk, type RawRequestOptions, type TransportRequestOptions } from '@autobot/ui'
 import type { paths } from '@/types/generated/api';
 import appConfig from '@/config/AppConfig.js';
 import { createLogger } from '@/utils/debugUtils';
 import { getApiBase, getBackendUrl } from '@/config/ssot-config';
 import { getRequestCompanyId } from '@/utils/orgContext';
-import { clearStoredAuth, readStoredAuthToken } from '@/utils/authToken';
+import { readStoredAuthToken } from '@/utils/authToken';
+import { forgetRejectedSession } from '@/utils/rejectedSession';
 import { CircuitBreakerError, runWithCircuitBreaker } from '@/utils/apiCircuitBreaker';
 import { monitorApiCall } from '@/utils/apiCallMonitor';
 
@@ -15,14 +16,7 @@ const logger = createLogger('ApiClient');
 
 // Type definitions for API client
 
-export interface UploadProgressEvent {
-  loaded: number;
-  total?: number;
-  lengthComputable?: boolean;
-}
-
 export interface ApiRequestOptions extends TransportRequestOptions {
-  onUploadProgress?: (progressEvent: UploadProgressEvent) => void;
   /** Opt in to fail-fast circuit breaking, keyed by the dependency name (#11682). */
   circuitBreaker?: string;
 }
@@ -247,11 +241,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
       return;
     }
     logger.warn('401 Unauthorized, clearing auth:', endpoint);
-    clearStoredAuth();
-    // Also clear Pinia store to prevent stale isAuthenticated blocking login redirect (#972)
-    import('@/stores/useUserStore').then(({ useUserStore }) => {
-      try { useUserStore().logout(); } catch { /* ignore if store unavailable */ }
-    });
+    forgetRejectedSession();
     if (
       typeof window !== 'undefined' &&
       !window.location.pathname.includes('/login')
@@ -385,7 +375,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
       `${getApiBase()}/chat/sessions/${sessionId}/export?format=${format}`,
       { method: 'GET' }
     );
-    return response.blob();
+    return (await requireOk(response)).blob();
   }
 
   async getChatStats(): Promise<Record<string, unknown>> {

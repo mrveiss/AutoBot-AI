@@ -186,6 +186,9 @@
       "deletedWithFactsRemoved": "Bate-papos {count} excluídos e fatos associados removidos",
       "deletedWithFactsPreserved": "Bate-papos {count} excluídos (fatos preservados na base de conhecimento)",
       "deletedSuccess": "Bate-papos {count} excluídos",
+      "filesKept": "O bate-papo não foi excluído porque alguns arquivos não puderam ser movidos. Se tentar novamente não ajudar, escolha outra pasta ou outra opção.",
+      "filesNotMoved": "Não movidos: {files}.",
+      "filesCopiedKept": "Copiados, mas o original permaneceu: {files}.",
       "deleteFailed": "Falha ao excluir alguns bate-papos",
       "sharedSuccess": "Bate-papo compartilhado com sucesso",
       "showFallbackChip": "Mostrar selo de reserva"
@@ -311,6 +314,8 @@
       "riskLevel": "Nível de risco",
       "purpose": "Propósito",
       "reasons": "Razões",
+      "calls": "Chamadas",
+      "unnamedTool": "(ferramenta sem nome)",
       "interactiveCommand": "Comando interativo",
       "interactiveInfo": "Este comando pode exigir a entrada do usuário durante a execução. Ele será executado em uma sessão de terminal interativa.",
       "inputRequired": "Entrada necessária para",
@@ -4003,8 +4008,6 @@
       "loading": "Carregando...",
       "noPending": "Nenhuma aprovação aguardando",
       "requestedBy": "Solicitado por: {id}",
-      "showPayload": "Mostrar payload",
-      "hidePayload": "Ocultar payload",
       "approve": "Aprovar",
       "reject": "Rejeitar",
       "requestChanges": "Solicitar alterações",
@@ -4020,7 +4023,7 @@
     },
     "boards": {
       "title": "Quadros",
-      "count": "{count} quadros",
+      "count": "{count} quadro | {count} quadros",
       "loading": "Carregando quadros…",
       "empty": "Ainda não há quadros",
       "created": "Criado em {date}",
@@ -4033,7 +4036,22 @@
       "creating": "Criando…",
       "create": "Criar quadro",
       "loadFailed": "Não foi possível carregar os quadros",
-      "emptyHint": "Crie um quadro para ver os itens de trabalho de um projeto passarem de pendentes a concluídos."
+      "emptyHint": "Crie um quadro para ver os itens de trabalho de um projeto passarem de pendentes a concluídos.",
+      "kinds": "Kanban por projeto, Sprint por sprint",
+      "newSprint": "Novo quadro de sprint",
+      "createSprintTitle": "Criar quadro de sprint",
+      "selectSprint": "Selecione um sprint…",
+      "loadingSprints": "Carregando sprints…",
+      "noSprints": "Este projeto não tem nenhum sprint aberto — crie um primeiro.",
+      "sprintsFailed": "Não foi possível carregar os sprints",
+      "projectsFailed": "Não foi possível carregar os projetos",
+      "createFailed": "Não foi possível criar o quadro",
+      "renameFailed": "Não foi possível renomear o quadro",
+      "rename": "Renomear quadro",
+      "nameLabel": "Nome do quadro",
+      "actionsFor": "Mais ações para {name}",
+      "typeKanbanHint": "Kanban: fluxo contínuo com limites WIP, sem sprints",
+      "typeSprintHint": "Sprint: quadro com duração fixa para os itens comprometidos de um sprint"
     },
     "kanban": {
       "title": "Quadro Kanban",
@@ -5299,6 +5317,8 @@
         "token_unreadable": "O HF_TOKEN está guardado mas não pode ser lido. Verifique a página de segredos.",
         "licence_not_accepted": "A licença do modelo não foi aceite para este token. Aceite-a em huggingface.co.",
         "model_integrity": "Os ficheiros do modelo não correspondem aos resumos fixados; nada foi carregado.",
+        "not_enough_memory": "O servidor não tinha memória livre suficiente para separar os oradores de uma gravação tão longa. O texto está completo.",
+        "disk_full": "O servidor não tinha espaço livre suficiente no disco para separar os oradores. O texto está completo.",
         "error": "Consulte os registos do servidor para saber a causa."
       },
       "failedTurns": "Intervenções não transcritas: {count}.",
@@ -5502,7 +5522,6 @@
     "failure": {
       "stopped": "O processamento parou sem resultado. Execute novamente.",
       "diskFull": "Não há espaço livre suficiente no disco. Liberte espaço e execute novamente.",
-      "tooLong": "A gravação é demasiado longa para descodificar (no máximo cerca de 37 horas). Divida-a em partes mais curtas e carregue-as.",
       "decodingStalled": "A descodificação do ficheiro deixou de avançar. Verifique se o ficheiro é reproduzido e execute novamente.",
       "modelStalled": "O carregamento do modelo de voz deixou de avançar. Verifique a rede e execute novamente.",
       "engineHung": "O motor de voz não responde. Peça a um administrador que o reinicie e execute novamente.",
@@ -5700,5 +5719,24 @@
     "label": "Árvore de arquivos do sandbox",
     "empty": "O sandbox está vazio",
     "loading": "Carregando…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Este pedido mudou depois de o ter aberto. Leia-o novamente e depois decida.",
+      "read": "Li a nova versão",
+      "reload": "Recarregue a página antes de decidir. Esta página não tem a versão atual do pedido.",
+      "settled": "Este pedido já foi decidido ou retirado. A lista foi atualizada.",
+      "reviewInInbox": "Rever na caixa de entrada",
+      "fields": "Campos alterados: {fields}"
+    },
+    "details": {
+      "show": "Mostrar detalhes",
+      "hide": "Ocultar detalhes",
+      "openToApprove": "Abra os detalhes antes de aprovar.",
+      "label": "Detalhes do pedido"
+    },
+    "requester": {
+      "named": "{id} (identifica-se como: {name})"
+    }
   }
 }

@@ -87,7 +87,7 @@ _ALLOWED_ROWS = (
         _EVENT,
     ),
     (
-        "autobot-backend/llc/scheduler/base.py",
+        "autobot_shared/poll_loop_scheduler.py",
         "_wait_between_polls",
         "await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_interval)",
         1,
@@ -129,11 +129,18 @@ _ALLOWED_ROWS = (
         _EVENT,
     ),
     (
-        "autobot-slm-backend/api/_rsync_paths.py",
-        "communicate_or_leave_running",
-        "stdout, _ = await asyncio.wait_for(_shielded(proc.communicate(), finished), timeout=timeout)",
+        "autobot-slm-backend/api/_tree_copies.py",
+        "_stopped",
+        "await asyncio.wait_for(use.ended.wait(), timeout=GRACE_SECONDS)",
         1,
-        "a deploy or rollback rsync killed halfway leaves a mixed release tree; one left running completes",
+        _EVENT,
+    ),
+    (
+        "autobot-slm-backend/api/_tree_copies.py",
+        "_start_writing",
+        "await asyncio.wait_for(uses[0].ended.wait(), timeout=deadline - asyncio.get_running_loop().time())",
+        1,
+        _EVENT,
     ),
     (
         "autobot_shared/subprocess_reap.py",

@@ -182,6 +182,9 @@
       "deletedWithFactsRemoved": "Discussions {count} supprimées et faits associés supprimés",
       "deletedWithFactsPreserved": "Chats {count} supprimés (faits conservés dans la base de connaissances)",
       "deletedSuccess": "Discussions {count} supprimées",
+      "filesKept": "La discussion n'a pas été supprimée, car certains fichiers n'ont pas pu être déplacés. Si un nouvel essai n'aide pas, choisissez un autre dossier ou une autre option.",
+      "filesNotMoved": "Non déplacés : {files}.",
+      "filesCopiedKept": "Copiés, mais l'original est resté : {files}.",
       "deleteFailed": "Échec de la suppression de certaines discussions",
       "sharedSuccess": "Chat partagé avec succès",
       "showFallbackChip": "Afficher le badge de secours"
@@ -306,6 +309,8 @@
       "riskLevel": "Niveau de risque",
       "purpose": "But",
       "reasons": "Raisons",
+      "calls": "Appels",
+      "unnamedTool": "(outil sans nom)",
       "interactiveCommand": "Commande interactive",
       "interactiveInfo": "Cette commande peut nécessiter une intervention de l'utilisateur lors de l'exécution. Il s'exécutera dans une session de terminal interactif.",
       "inputRequired": "Entrée requise pour",
@@ -4324,8 +4329,6 @@
       "loading": "Chargement...",
       "noPending": "Aucune approbation en attente",
       "requestedBy": "Demandé par : {id}",
-      "showPayload": "Afficher la charge utile",
-      "hidePayload": "Masquer la charge utile",
       "approve": "Approuver",
       "reject": "Rejeter",
       "requestChanges": "Demander des modifications",
@@ -4341,7 +4344,7 @@
     },
     "boards": {
       "title": "Tableaux",
-      "count": "{count} tableaux",
+      "count": "{count} tableau | {count} tableaux",
       "loading": "Chargement des tableaux…",
       "empty": "Aucun tableau pour le moment",
       "created": "Créé le {date}",
@@ -4354,7 +4357,22 @@
       "creating": "Création…",
       "create": "Créer le tableau",
       "loadFailed": "Impossible de charger les tableaux",
-      "emptyHint": "Créez un tableau pour voir les éléments de travail d'un projet passer du backlog à terminé."
+      "emptyHint": "Créez un tableau pour voir les éléments de travail d'un projet passer du backlog à terminé.",
+      "kinds": "Kanban par projet, Sprint par sprint",
+      "newSprint": "Nouveau tableau de sprint",
+      "createSprintTitle": "Créer un tableau de sprint",
+      "selectSprint": "Sélectionnez un sprint…",
+      "loadingSprints": "Chargement des sprints…",
+      "noSprints": "Ce projet n'a aucun sprint ouvert — créez-en un d'abord.",
+      "sprintsFailed": "Impossible de charger les sprints",
+      "projectsFailed": "Impossible de charger les projets",
+      "createFailed": "Impossible de créer le tableau",
+      "renameFailed": "Impossible de renommer le tableau",
+      "rename": "Renommer le tableau",
+      "nameLabel": "Nom du tableau",
+      "actionsFor": "Plus d'actions pour {name}",
+      "typeKanbanHint": "Kanban : flux continu avec limites WIP, sans sprints",
+      "typeSprintHint": "Sprint : tableau à durée fixe pour les éléments engagés d'un sprint"
     },
     "kanban": {
       "title": "Tableau Kanban",
@@ -5590,6 +5608,8 @@
         "token_unreadable": "HF_TOKEN est enregistré mais illisible. Vérifiez la page Secrets.",
         "licence_not_accepted": "La licence du modèle n’est pas acceptée pour ce jeton. Acceptez-la sur huggingface.co.",
         "model_integrity": "Les fichiers du modèle ne correspondent pas aux empreintes épinglées ; rien n’a été chargé.",
+        "not_enough_memory": "Le serveur n’avait pas assez de mémoire libre pour séparer les locuteurs d’un enregistrement aussi long. Le texte est complet.",
+        "disk_full": "Le serveur n’avait pas assez d’espace disque libre pour séparer les locuteurs. Le texte est complet.",
         "error": "Consultez les journaux du serveur pour connaître la cause."
       },
       "failedTurns": "Prises de parole non transcrites : {count}.",
@@ -5793,7 +5813,6 @@
     "failure": {
       "stopped": "Le traitement s’est arrêté sans résultat. Relancez-le.",
       "diskFull": "L’espace disque libre est insuffisant. Libérez de l’espace, puis relancez le traitement.",
-      "tooLong": "L’enregistrement est trop long pour être décodé (environ 37 heures au maximum). Divisez-le en parties plus courtes et téléversez-les.",
       "decodingStalled": "Le décodage du fichier n’avançait plus. Vérifiez que le fichier se lit, puis relancez le traitement.",
       "modelStalled": "Le chargement du modèle vocal n’avançait plus. Vérifiez le réseau, puis relancez le traitement.",
       "engineHung": "Le moteur vocal ne répond pas. Demandez à un administrateur de le redémarrer, puis relancez le traitement.",
@@ -5988,5 +6007,24 @@
     "label": "Arborescence des fichiers du bac à sable",
     "empty": "Le bac à sable est vide",
     "loading": "Chargement…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Cette demande a changé depuis que vous l’avez ouverte. Relisez-la, puis décidez.",
+      "read": "J’ai lu la nouvelle version",
+      "reload": "Rechargez la page avant de décider. Cette page n’a pas la version actuelle de la demande.",
+      "settled": "Cette demande a déjà été tranchée ou retirée. La liste a été mise à jour.",
+      "reviewInInbox": "Examiner dans la boîte de réception",
+      "fields": "Champs modifiés : {fields}"
+    },
+    "details": {
+      "show": "Afficher les détails",
+      "hide": "Masquer les détails",
+      "openToApprove": "Ouvrez les détails avant d’approuver.",
+      "label": "Détails de la demande"
+    },
+    "requester": {
+      "named": "{id} (se présente comme : {name})"
+    }
   }
 }

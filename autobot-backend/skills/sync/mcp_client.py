@@ -22,7 +22,7 @@ import asyncio
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Dict, Iterator, List
+from typing import Any, AsyncIterator, Dict, Iterator, List, NoReturn
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.request_loss import lost_after_sending
@@ -32,12 +32,14 @@ from security import mcp_binary_fields as binary
 from security.content_firewall import (
     ContentSource,
     ContentWithheld,
+    TextMode,
     apply_verdict,
     get_content_firewall,
     result_text,
 )
 from security.mcp_binary_fields import SCREEN_MAX_CHARS
 from security.structured_content import plain_text
+from security.withheld_notices import UNCHECKED, WITHHELD_STATUS, note_withheld
 from services.mcp_isolation_config import BridgePolicy
 from skills.sync.mcp_transport import MCPTransport, create_transport, is_reply
 from type_defs.mcp import (
@@ -141,11 +143,16 @@ async def screened_value(value: Any, *, label: str, what: str, note: str = "", b
     return await _screened(value, label=label, what=what, note=note, bridge=bridge)
 
 
-def _over_limit(result: Any, data: int) -> str:
-    """Why *result* is too long to be let through, or nothing: its text, and apart from it its binary data.
+async def raise_checked(exc: Exception, *, label: str) -> NoReturn:
+    """Raise *exc* again; where its text may not travel on as it is, an error with what may (#23752)."""
+    text = str(exc)
+    if (safe := await screened_value(text, label=label, what="error")) != text:
+        raise MCPError(code=-32603, message=safe) from None
+    raise exc
 
-    The text is counted as the strings it holds; what the detector reads renders some of them more than once.
-    """
+
+def _over_limit(result: Any, data: int) -> str:
+    """Why *result* is too long to be let through, or nothing: its strings, and apart from them its binary data."""
     if data > binary.BINARY_MAX_CHARS:
         return f"{data} characters of binary data, over the limit of {binary.BINARY_MAX_CHARS}"
     size = len(plain_text(result))
@@ -157,12 +164,19 @@ def _over_limit(result: Any, data: int) -> str:
 
 
 async def _checked(result: Any, text: str, *, label: str) -> tuple[Any, str]:
-    """``(what the firewall lets travel on, "")``, or ``(None, why not)``. The detector runs off the loop."""
-    verdict = await get_content_firewall().inspect(text, source=ContentSource.MCP, context_label=label)
-    if verdict.blocked or verdict.escalated:
-        return None, f"risk={verdict.risk.value}"
-    # Cleaning a flagged structure runs the detector again, so this is off the loop too (#23752).
-    return await asyncio.to_thread(apply_verdict, verdict, result), ""
+    """``(what the firewall lets travel on, "")``, or ``(None, why not)``."""
+    verdict = await get_content_firewall().inspect(
+        text,
+        source=ContentSource.MCP,
+        context_label=label,
+        mode=TextMode.READ,
+        structured=not isinstance(result, str),
+    )
+    if not (verdict.blocked or verdict.escalated):
+        safe = await asyncio.to_thread(lambda: apply_verdict(verdict, result))
+        if not verdict.unclean:  # withheld is raised: a replaced mapping would count as a successful call
+            return safe, ""
+    return None, "flagged"
 
 
 def _listed_strings(value: Any) -> Iterator[str]:
@@ -300,9 +314,10 @@ class MCPClient:
                 await self._transport.send(payload)
                 response = await self._reply(req_id)
             except Exception as exc:
-                if method != "tools/call" or not lost_after_sending(exc):
-                    raise
-                raise MCPCallLost(f"no reply to the tool call ({type(exc).__name__}). {MAY_HAVE_RUN_NOTE}") from None
+                if method == "tools/call" and lost_after_sending(exc):
+                    lost = f"no reply to the tool call ({type(exc).__name__}). {MAY_HAVE_RUN_NOTE}"
+                    raise MCPCallLost(lost) from None
+                await raise_checked(exc, label=method)  # its text may quote what the server sent
 
         if "error" in response:
             note = MAY_HAVE_RUN_NOTE if method == "tools/call" else ""
@@ -545,15 +560,19 @@ async def _screened(result: Any, *, label: str, what: str, note: str = "", bridg
         data = binary.binary_fields(result, what=what, bridge=bridge, tool=label)
         read = binary.with_values(result, dict.fromkeys(data, "")) if data else result
         reason = _over_limit(read, sum(map(len, data.values())))
-        if not reason:
+        if reason:
+            note_withheld(ContentSource.MCP.value, UNCHECKED)
+        else:
             safe, reason = await _checked(read, result_text(read), label=label)
             if not reason:
                 return result if safe is read else binary.with_values(safe, data)
+        detail = "" if reason == "flagged" else f" ({reason})"
     except Exception as exc:  # noqa: BLE001 -- any failure must withhold, and its message may quote the result
         logger.warning("MCPClient: inspection of %s failed: %s", label, type(exc).__name__)
-        reason = "inspection failed"
-    message = f"MCP {what} withheld by content firewall ({reason})"
-    withheld = MCPContentWithheld(code=-32603, message=f"{message}. {note}" if note else message)
+        note_withheld(ContentSource.MCP.value, UNCHECKED)
+        detail = " (inspection failed)"
+    message = f"MCP {what}: {WITHHELD_STATUS}{detail}"
+    withheld = MCPContentWithheld(code=-32603, message=f"{message} {note}" if note else message)
     withheld.may_have_run = bool(note)  # a note is given only for the answer to a tool call
     raise withheld
 
@@ -575,3 +594,5 @@ class MCPError(Exception):
 
 class MCPContentWithheld(MCPError, ContentWithheld):
     """The server answered, and the content firewall withheld the answer (#23706)."""
+
+    may_have_run = False

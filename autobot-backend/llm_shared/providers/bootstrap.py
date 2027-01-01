@@ -39,11 +39,13 @@ import os
 from typing import TYPE_CHECKING, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_config import get_config as get_ssot_config
 from autobot_shared.ssot_hosted_models import NOUS_HERMES2_MIXTRAL_DPO, hosted_default_model
+from config.manager import default_ollama_url, get_config_manager
 from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.bedrock import BedrockProvider
+from llm_shared.providers.bedrock_credentials import bedrock_credentials_found
 from llm_shared.providers.custom_openai import CustomOpenAIProvider
 from llm_shared.providers.groq import GroqProvider
 from llm_shared.providers.huggingface import HuggingFaceProvider
@@ -65,11 +67,9 @@ def _register_local(registry: "ProviderRegistry", fallback: List[str]) -> None:
     """Ollama, which needs no credential and so always registers."""
     # Ollama (local) — always registered, highest priority
     try:
-        ssot = get_ssot_config()
-        ollama_url = ssot.ollama_url if ssot else config.ollama_endpoint
         from llm_shared.providers.ollama_provider import OllamaProvider
 
-        ollama_provider = OllamaProvider(settings={"base_url": ollama_url})
+        ollama_provider = OllamaProvider(settings={"base_url": default_ollama_url(get_config_manager)})
         registry.register(ollama_provider)
         fallback.append(ollama_provider.provider_name)
     except Exception as exc:
@@ -254,7 +254,7 @@ def _register_hosted_inference(registry: "ProviderRegistry", fallback: List[str]
 
 
 def _register_cloud_providers(registry: "ProviderRegistry", fallback: List[str]) -> None:
-    """The two providers authenticated by cloud project or role rather than key."""
+    """The two providers authenticated by cloud project or AWS credentials rather than an API key."""
     # Vertex AI — registered when GCP project is configured (GH#9009)
     vertex_project = config.vertex_ai_project
     if vertex_project:
@@ -269,47 +269,32 @@ def _register_cloud_providers(registry: "ProviderRegistry", fallback: List[str])
             registry.register(vertex_provider)
             fallback.append(vertex_provider.provider_name)
         except Exception as exc:
-            logger.debug("Vertex AI provider not registered: %s", exc)
+            logger.debug("Vertex AI provider not registered: %s", describe_failure(exc))
     else:
         logger.debug("VERTEX_AI_PROJECT not set — Vertex AI provider not registered")
 
-    # AWS Bedrock — registered when AWS credentials are available (GH#9010)
-    # Credentials can come from env vars (AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY)
-    # or IAM role (automatic in EC2/ECS). Region defaults to us-east-1.
-    aws_access_key = os.getenv("AWS_ACCESS_KEY_ID")
-    aws_secret_key = os.getenv("AWS_SECRET_ACCESS_KEY")
-    aws_region = os.getenv("AWS_DEFAULT_REGION", "us-east-1")
+    _register_bedrock(registry, fallback)
 
-    # Register if credentials are explicitly provided OR if we're in an AWS environment
-    # (IAM role will be used automatically by boto3)
-    if aws_access_key and aws_secret_key:
-        try:
-            bedrock_provider = BedrockProvider(
-                settings={
-                    "aws_access_key_id": aws_access_key,
-                    "aws_secret_access_key": aws_secret_key,
-                    "region": aws_region,
-                    "default_model": hosted_default_model("bedrock"),  # #15501 review
-                }
-            )
-            registry.register(bedrock_provider)
-            fallback.append(bedrock_provider.provider_name)
-        except Exception as exc:
-            logger.debug("Bedrock provider not registered: %s", exc)
-    else:
-        # Try IAM role registration (will work in EC2/ECS without explicit credentials)
-        try:
-            bedrock_provider = BedrockProvider(
-                settings={
-                    "region": aws_region,
-                    "default_model": hosted_default_model("bedrock"),  # #15501 review
-                }
-            )
-            registry.register(bedrock_provider)
-            fallback.append(bedrock_provider.provider_name)
-            logger.debug("Bedrock provider registered with IAM role authentication")
-        except Exception as exc:
-            logger.debug("Bedrock provider not registered (no credentials or IAM role): %s", exc)
+
+def _register_bedrock(registry: "ProviderRegistry", fallback: List[str]) -> None:
+    """AWS Bedrock (GH#9010), only when a credential is found: in the vault or by the AWS chain (#22417).
+
+    The provider resolves the credential itself on use: vault, then environment, then the chain (IAM role).
+    """
+    if not bedrock_credentials_found():
+        logger.debug("No AWS credentials found — Bedrock provider not registered")
+        return
+    try:
+        bedrock_provider = BedrockProvider(
+            settings={
+                "region": os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
+                "default_model": hosted_default_model("bedrock"),  # #15501 review
+            }
+        )
+        registry.register(bedrock_provider)
+        fallback.append(bedrock_provider.provider_name)
+    except Exception as exc:
+        logger.debug("Bedrock provider not registered: %s", describe_failure(exc))
 
 
 def register_default_providers(registry: "ProviderRegistry") -> List[str]:

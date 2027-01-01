@@ -17,10 +17,15 @@ Loaded via importlib to dodge the conftest's session-global stubs (#11248).
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from services.temp_inventory import GroupVarsMissing
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,6 +42,7 @@ _STUBS = [
     "services.playbook_output_stream",  # #23144
     "services.process_group",  # #23144
     "services.rollback_target",  # #23144
+    "services.code_tree_lock",  # #14570
     "services.role_settings",  # #23461: the executor merges stored role vars through it
 ]
 
@@ -107,3 +113,18 @@ def test_missing_group_vars_source_is_noop(tmp_path):
     inv.write_text("all: {}\n", encoding="utf-8")
     _executor(ansible_dir)._link_group_vars(inv)  # must not raise
     assert not (tmp_path / "group_vars").exists()
+
+
+def test_missing_shared_settings_refuse_the_run_instead_of_taking_the_static_inventory(tmp_path):
+    """#15348: no play loads the file by itself any more, and the static file names other hosts."""
+    ex = _executor(_fake_ansible_dir(tmp_path))
+    ex.inventory_path = ex.ansible_dir / "inventory" / "slm-nodes.yml"
+    ex.inventory_path.write_text("all: {}\n", encoding="utf-8")
+    ex._build_dynamic_inventory = AsyncMock(side_effect=GroupVarsMissing("no group_vars"))
+    with pytest.raises(GroupVarsMissing):
+        asyncio.run(ex._select_inventory(None, None))
+    ex._build_dynamic_inventory = AsyncMock(side_effect=RuntimeError("no database"))
+    assert asyncio.run(ex._select_inventory(None, None)) == (ex.inventory_path, None), "other failures still fall back"
+    (ex.ansible_dir / "inventory" / "group_vars" / "all.yml").unlink()
+    with pytest.raises(GroupVarsMissing):
+        asyncio.run(ex._select_inventory(None, None))

@@ -1,5 +1,5 @@
 <template>
-  <div class="hardcodes-section analytics-section">
+  <div class="hardcodes-section analytics-section plain-section">
     <h3>
       <Icon name="bolt" /> {{ $t('analytics.hardcodes.title') }}
       <span v-if="hardcodes && hardcodes.length > 0" class="total-count">
@@ -92,7 +92,7 @@
                   </div>
                   <div v-if="hc.suggested_env_var" class="item-row">
                     <span class="item-label">{{ $t('analytics.hardcodes.suggestedEnvVar') }}:</span>
-                    <code class="item-code item-suggestion">{{ hc.suggested_env_var }}</code>
+                    <code class="item-code item-env-var">{{ hc.suggested_env_var }}</code>
                   </div>
                 </div>
               </div>
@@ -182,155 +182,21 @@ const formatSeverityGroup = (severity: string): string => {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
-.hardcodes-section {
-  margin-bottom: var(--spacing-6);
-}
-
-.hardcodes-section h3 {
-  color: var(--color-warning);
-  margin-bottom: var(--spacing-4);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  flex-wrap: wrap;
-}
-
-.total-count {
-  font-size: 0.8em;
-  color: var(--text-muted);
-}
-
-.section-content {
-  background: var(--bg-primary-alpha);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-4);
-}
-
-/* #5368: loading state shown during scan in progress */
-.section-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-6);
-  background: var(--bg-primary-alpha);
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
 
 .section-loading i {
-  color: var(--color-warning);
-}
-
-.summary-cards {
-  display: flex;
-  gap: var(--spacing-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--spacing-5);
-}
-
-.summary-card {
-  padding: var(--spacing-3) var(--spacing-5);
-  border-radius: var(--radius-lg);
-  text-align: center;
-  min-width: 80px;
-}
-
-.summary-card.total { background: var(--bg-tertiary-alpha); }
-.summary-card.high { background: var(--color-error-bg); }
-.summary-card.medium { background: var(--color-warning-bg); }
-.summary-card.low { background: var(--color-success-bg); }
-.summary-card.info { background: var(--color-info-bg); }
-
-.summary-value {
-  font-size: var(--text-2xl);
-  font-weight: var(--font-bold);
-  color: var(--text-on-primary);
-}
-
-.summary-label {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.accordion-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-}
-
-.accordion-group {
-  background: var(--bg-tertiary-alpha);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.accordion-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--spacing-3) var(--spacing-4);
-  cursor: pointer;
-  transition: background var(--duration-200);
-}
-
-.accordion-header:hover {
-  background: var(--bg-hover);
-}
-
-.header-info {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-}
-
-.header-name {
-  font-weight: var(--font-semibold);
-  color: var(--text-on-primary);
-}
-
-.header-count {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+  color: var(--warn-fg);
 }
 
 .severity-badge {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-default);
-  font-size: var(--text-xs);
-  font-weight: var(--font-semibold);
   text-transform: capitalize;
 }
 
-.severity-badge.high { background: var(--color-error-bg); color: var(--color-error); }
-.severity-badge.medium { background: var(--color-warning-bg); color: var(--color-warning); }
-.severity-badge.low { background: var(--color-success-bg); color: var(--color-success); }
-
-.accordion-items {
-  padding: 0 var(--spacing-4) var(--spacing-4);
-}
-
-.list-item {
-  background: var(--bg-primary-alpha);
-  border-radius: var(--radius-md);
-  padding: var(--spacing-3);
-  margin-bottom: var(--spacing-2);
-  border-left: 3px solid var(--text-tertiary);
-}
-
-.list-item.item-high { border-left-color: var(--color-error); }
-.list-item.item-medium { border-left-color: var(--color-warning); }
-.list-item.item-low { border-left-color: var(--color-success); }
-
 .item-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--spacing-2);
-  gap: var(--spacing-2);
   flex-wrap: wrap;
+  gap: var(--spacing-2);
 }
 
 .item-type {
@@ -338,15 +204,9 @@ const formatSeverityGroup = (severity: string): string => {
   border-radius: var(--radius-default);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
-  background: var(--bg-tertiary-alpha);
-  color: var(--text-secondary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
   text-transform: capitalize;
-}
-
-.item-location {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
 }
 
 .item-body {
@@ -371,51 +231,14 @@ const formatSeverityGroup = (severity: string): string => {
 .item-code {
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  background: var(--bg-tertiary-alpha);
+  background: var(--bg-tertiary);
   padding: var(--spacing-0-5) var(--spacing-1);
   border-radius: var(--radius-default);
   word-break: break-all;
 }
 
-.item-code.item-suggestion {
-  color: var(--color-success);
-  background: var(--color-success-bg);
-}
-
-.accordion-enter-active,
-.accordion-leave-active {
-  transition: all var(--duration-300) var(--ease-in-out);
-}
-
-.accordion-enter-from,
-.accordion-leave-to {
-  opacity: 0;
-  max-height: 0;
-}
-
-.section-export-buttons {
-  display: flex;
-  gap: var(--spacing-2);
-  margin-left: auto;
-}
-
-.export-btn {
-  padding: var(--spacing-1) var(--spacing-2-5);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-md);
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  font-size: 0.8em;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  transition: all var(--duration-150) var(--ease-out);
-}
-
-.export-btn:hover {
-  background: var(--bg-card);
-  border-color: var(--color-warning-dark);
-  color: var(--text-primary);
+.item-code.item-env-var {
+  color: var(--ok-fg);
+  background: var(--ok-bg);
 }
 </style>

@@ -70,6 +70,9 @@ class TestVideoPipelineFormatDetection:
         pipe = VideoPipeline()
         assert pipe._detect_format(_FAKE_MKV_MAGIC, "") == "mkv"
 
+    def test_a_wav_is_not_a_video(self):
+        assert VideoPipeline()._detect_format(b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 16, "audio/wav") == "unknown"
+
     def test_avi_by_magic(self):
         pipe = VideoPipeline()
         assert pipe._detect_format(_FAKE_AVI_MAGIC, "") == "avi"

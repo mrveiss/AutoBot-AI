@@ -575,7 +575,6 @@
   "3e6953cc",
   "5be770cc",
   "73f02816",
-  "80c02779",
   "b984c1cd",
   "f4353b87"
  ],
@@ -788,10 +787,6 @@
   "a7a4ec78",
   "ebf2ee40",
   "f66d9184"
- ],
- "autobot-slm-frontend/src/components/monitoring/GrafanaDashboard.vue": [
-  "640d369f",
-  "9942d16f"
  ],
  "autobot-slm-frontend/src/components/orchestration/RestartConfirmDialog.vue": [
   "dd2f7d75"

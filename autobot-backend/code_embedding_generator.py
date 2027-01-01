@@ -22,6 +22,7 @@ import numpy as np
 
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.paths import shared_cache_path
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_hf_models import CODE_EMBEDDING_MODEL
 from knowledge.embedding_cache import get_embedding_cache
 from worker_node import WorkerNode
@@ -74,7 +75,7 @@ class CodeEmbeddingGenerator:
         self.npu_available = False
         self.gpu_available = False
         self.initialized = False
-        self._init_lock = asyncio.Lock()
+        self._init_flight: SingleFlight[None, None] = SingleFlight()
         # Issue #3290: track actual OpenVINO compiled device for accurate metrics
         self._openvino_device = "cpu"
         # #10689: True when NPU hardware is present but embeddings run elsewhere.
@@ -82,27 +83,27 @@ class CodeEmbeddingGenerator:
 
     async def initialize(self) -> None:
         """Initialize the CodeBERT model with hardware detection."""
-        async with self._init_lock:
-            if self.initialized:
-                return
+        if not self.initialized:
+            await self._init_flight.run(None, self._set_up_model)
 
-            logger.info("Initializing CodeBERT embedding generator...")
-            start_time = time.time()
+    async def _set_up_model(self) -> None:
+        logger.info("Initializing CodeBERT embedding generator...")
+        start_time = time.time()
 
-            try:
-                await self._detect_hardware()
-                await self._load_model()
-                self.initialized = True
-                init_time = (time.time() - start_time) * 1000
-                logger.info(
-                    "CodeBERT initialized in %.2fms (NPU: %s, GPU: %s)",
-                    init_time,
-                    self.npu_available,
-                    self.gpu_available,
-                )
-            except Exception as e:
-                logger.error("Failed to initialize CodeBERT: %s", e)
-                raise
+        try:
+            await self._detect_hardware()
+            await self._load_model()
+            self.initialized = True
+            init_time = (time.time() - start_time) * 1000
+            logger.info(
+                "CodeBERT initialized in %.2fms (NPU: %s, GPU: %s)",
+                init_time,
+                self.npu_available,
+                self.gpu_available,
+            )
+        except Exception as e:
+            logger.error("Failed to initialize CodeBERT: %s", e)
+            raise
 
     async def _detect_hardware(self) -> None:
         """Detect available hardware accelerators."""

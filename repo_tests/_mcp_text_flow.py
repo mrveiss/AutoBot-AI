@@ -29,12 +29,14 @@ from tools.lint._parse_cache import parse
 
 #: Methods whose result is what a server sent.
 SOURCES = frozenset(
-    {"json", "text", "read", "readline", "receive", "call_tool", "_call", "_call_inprocess", "_exchange", "_reply"}
+    {"json", "text", "read", "readline", "receive", "call_tool"}
+    | {"_call", "_call_inprocess", "_exchange", "_reply", "_drain_and_read", "_recv"}
 )
-#: What judges it: the MCP client's shared check, and the two that call nothing else.
-SCREENS = frozenset({"_screened", "screened_value", "screened_outcome"})
-#: Calls whose result says nothing of what they were given.
+#: What judges it: the MCP client's shared check, and the ones that call nothing else.
+SCREENS = frozenset({"_screened", "screened_value", "screened_outcome", "_checked_answer"})
+#: Calls whose result says nothing of what they were given: for the bridge ones a status, field names or a kind.
 _OPAQUE = frozenset({"len", "isinstance", "type", "bool"})
+_KIND_ONLY = frozenset({"bridge_refusal", "bridge_call_failure", "describe_failure"})
 _LOGGERS = frozenset({"debug", "info", "warning", "error", "exception", "critical"})
 
 
@@ -65,7 +67,7 @@ def _is_source(call: ast.Call, checked: set[str]) -> bool:
 
 def _unchecked(node: ast.AST, held: set[str], checked: set[str]) -> bool:
     if isinstance(node, ast.Call):
-        if _name(node.func) in SCREENS | _OPAQUE:
+        if _name(node.func) in SCREENS | _OPAQUE | _KIND_ONLY:
             return False
         if _is_source(node, checked):
             return True

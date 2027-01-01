@@ -188,6 +188,9 @@
       "deletedWithFactsRemoved": "Izdzēstas {count} tērzēšanas sarunas un noņemti saistītie fakti",
       "deletedWithFactsPreserved": "Izdzēstas {count} tērzēšanas sarunas (fakti saglabāti zināšanu bāzē)",
       "deletedSuccess": "Izdzēstas {count} tērzēšanas sarunas",
+      "filesKept": "Tērzēšana netika izdzēsta, jo dažus failus neizdevās pārvietot. Ja atkārtots mēģinājums nepalīdz, izvēlieties citu mapi vai citu iespēju.",
+      "filesNotMoved": "Nav pārvietoti: {files}.",
+      "filesCopiedKept": "Nokopēti, bet oriģināls palika: {files}.",
       "deleteFailed": "Neizdevās izdzēst dažas tērzēšanas sarunas",
       "sharedSuccess": "Tērzēšana veiksmīgi kopīgota",
       "showFallbackChip": "Rādīt rezerves atzīmi"
@@ -313,6 +316,8 @@
       "riskLevel": "Riska līmenis",
       "purpose": "Mērķis",
       "reasons": "Iemesli",
+      "calls": "Izsaukumi",
+      "unnamedTool": "(rīks bez nosaukuma)",
       "interactiveCommand": "Interaktīvā komanda",
       "interactiveInfo": "Šī komanda izpildes laikā var prasīt lietotāja ievadi. Tas darbosies interaktīvā termināļa sesijā.",
       "inputRequired": "Nepieciešama ievade",
@@ -4328,7 +4333,36 @@
     "boards": {
       "loadFailed": "Neizdevās ielādēt tāfeles",
       "empty": "Vēl nav nevienas tāfeles",
-      "emptyHint": "Izveidojiet tāfeli, lai redzētu, kā projekta darba vienumi virzās no neizpildīto saraksta līdz pabeigtiem."
+      "emptyHint": "Izveidojiet tāfeli, lai redzētu, kā projekta darba vienumi virzās no neizpildīto saraksta līdz pabeigtiem.",
+      "count": "Tāfeles: {count}",
+      "kinds": "Kanban katram projektam, sprinta tāfele katram sprintam",
+      "newSprint": "Jauna sprinta tāfele",
+      "createSprintTitle": "Izveidot sprinta tāfeli",
+      "sprint": "Sprints",
+      "selectSprint": "Izvēlieties sprintu…",
+      "loadingSprints": "Ielādē sprintus…",
+      "noSprints": "Šim projektam nav atvērta sprinta — vispirms izveidojiet to.",
+      "sprintsFailed": "Neizdevās ielādēt sprintus",
+      "projectsFailed": "Neizdevās ielādēt projektus",
+      "createFailed": "Neizdevās izveidot tāfeli",
+      "renameFailed": "Neizdevās pārdēvēt tāfeli",
+      "rename": "Pārdēvēt tāfeli",
+      "nameLabel": "Tāfeles nosaukums",
+      "actionsFor": "Citas darbības: {name}",
+      "typeSprint": "sprints",
+      "typeKanbanHint": "Kanban: nepārtraukta plūsma ar WIP ierobežojumiem, bez sprintiem",
+      "typeSprintHint": "Sprints: laikā ierobežota tāfele viena sprinta apņemtajiem vienumiem",
+      "loading": "Ielādē tāfeles…",
+      "created": "Izveidota {date}",
+      "newKanban": "Jauna Kanban tāfele",
+      "createTitle": "Izveidot Kanban tāfeli",
+      "project": "Projekts",
+      "selectProject": "Izvēlieties projektu…",
+      "loadingProjects": "Ielādē projektus…",
+      "noProjects": "Vēl nav neviena projekta — vispirms izveidojiet projektu.",
+      "creating": "Izveido…",
+      "create": "Izveidot tāfeli",
+      "title": "Tāfeles"
     },
     "approvals": {
       "noPending": "Neviens apstiprinājums negaida",
@@ -4937,6 +4971,8 @@
         "token_unreadable": "HF_TOKEN ir saglabāts, bet to nevar nolasīt. Pārbaudiet noslēpumu lapu.",
         "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
         "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
+        "not_enough_memory": "Serverim nepietika brīvas atmiņas, lai tik garā ierakstā nošķirtu runātājus. Teksts ir pilnīgs.",
+        "disk_full": "Serverim nepietika brīvas vietas diskā, lai nošķirtu runātājus. Teksts ir pilnīgs.",
         "error": "Cēloni skatiet servera žurnālos."
       },
       "failedTurns": "Netranskribēti runas posmi: {count}.",
@@ -5140,7 +5176,6 @@
     "failure": {
       "stopped": "Apstrāde apstājās bez rezultāta. Palaidiet vēlreiz.",
       "diskFull": "Diskā nepietiek brīvas vietas. Atbrīvojiet vietu un palaidiet vēlreiz.",
-      "tooLong": "Ieraksts ir pārāk garš, lai to atkodētu (ne vairāk kā aptuveni 37 stundas). Sadaliet to īsākās daļās un augšupielādējiet tās.",
       "decodingStalled": "Faila atkodēšana vairs nevirzījās uz priekšu. Pārbaudiet, vai failu var atskaņot, un palaidiet vēlreiz.",
       "modelStalled": "Runas modeļa ielāde vairs nevirzījās uz priekšu. Pārbaudiet tīklu un palaidiet vēlreiz.",
       "engineHung": "Runas dzinējs neatbild. Lūdziet administratoram to restartēt un palaidiet vēlreiz.",
@@ -5339,5 +5374,24 @@
     "label": "Smilšu kastes failu koks",
     "empty": "Smilšu kaste ir tukša",
     "loading": "Notiek ielāde…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "Šis pieprasījums mainījās pēc tam, kad to atvērāt. Izlasiet to vēlreiz un tad izlemiet.",
+      "read": "Esmu izlasījis jauno versiju",
+      "reload": "Pirms lemšanas pārlādējiet lapu. Šajā lapā nav pašreizējās pieprasījuma versijas.",
+      "settled": "Par šo pieprasījumu jau ir izlemts, vai tas ir atsaukts. Saraksts ir atjaunināts.",
+      "reviewInInbox": "Pārskatīt iesūtnē",
+      "fields": "Mainītie lauki: {fields}"
+    },
+    "details": {
+      "show": "Rādīt detaļas",
+      "hide": "Paslēpt detaļas",
+      "openToApprove": "Pirms apstiprināšanas atveriet detaļas.",
+      "label": "Pieprasījuma detaļas"
+    },
+    "requester": {
+      "named": "{id} (dēvē sevi: {name})"
+    }
   }
 }

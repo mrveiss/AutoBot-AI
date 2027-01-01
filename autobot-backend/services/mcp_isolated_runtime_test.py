@@ -100,6 +100,15 @@ class TestIsolatedBridgeClient:
         assert "boom" in result["result"]
 
     @pytest.mark.asyncio
+    async def test_a_reply_with_neither_result_nor_error_is_no_success(self) -> None:
+        fake_proc = _make_fake_proc(b'{"jsonrpc": "2.0", "id": 1}\n')
+        client = IsolatedBridgeClient("filesystem_mcp", _make_policy())
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+            result = await client.call_tool("read_file", {})
+        assert result["success"] is False
+        assert result["may_have_run"] is True
+
+    @pytest.mark.asyncio
     async def test_worker_restart_on_crash(self) -> None:
         """If the worker exited, next call respawns it."""
         resp = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {}}) + "\n"
@@ -328,7 +337,8 @@ class TestIsolatedBridgeRegistry:
 
 
 def test_a_worker_gets_the_temporary_folder_this_process_uses(monkeypatch, tmp_path) -> None:
-    monkeypatch.delenv("TMPDIR", raising=False)
-    monkeypatch.setattr(mcp_isolated_runtime.tempfile, "tempdir", str(tmp_path))
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
 
     assert mcp_isolated_runtime._resolved_paths_env("")["TMPDIR"] == str(tmp_path)
