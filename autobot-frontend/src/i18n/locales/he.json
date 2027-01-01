@@ -339,7 +339,37 @@
       },
       "reasonUnknown": "לא דווחה סיבה"
     },
+    "projectionRepair": {
+      "title": "בנייה מחדש של רשומות העובדות",
+      "description": "כותב מחדש מתוך מסד הנתונים את רשומות החיפוש, הרשימות והמונים של העובדות השמורות. דבר אינו נמחק. וקטורים חסרים נוצרים ברקע.",
+      "start": "בנה מחדש",
+      "requestFailed": "לא ניתן היה להריץ את הבנייה מחדש.",
+      "restored": "עובדות ששוחזרו: {count}",
+      "failed": "עובדות שלא ניתן היה לשחזר: {count}",
+      "counters": {
+        "consistent": "המונים כבר היו נכונים.",
+        "corrected": "המונים תוקנו.",
+        "unchecked": "לא ניתן היה לבדוק את המונים."
+      },
+      "notRestored": "לא ניתן לשחזר ממסד הנתונים:",
+      "kinds": {
+        "category_membership": "הקטגוריה שאליה שויכה עובדה",
+        "access_lists": "רשימות הבעלים, השיתוף, הארגון והקבוצות"
+      }
+    },
     "connectors": {
+      "loadingHistory": "טוען היסטוריה...",
+      "noSyncHistory": "אין עדיין היסטוריית סנכרון.",
+      "history": {
+        "title": "היסטוריית סנכרון",
+        "running": "פועל",
+        "sources": "{done} / {total} מקורות",
+        "failedSources": "נכשלו: {count}",
+        "errorCount": "שגיאות: {count}",
+        "warningCount": "אזהרות: {count}",
+        "errorsHeading": "שגיאות",
+        "warningsHeading": "אזהרות"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes."
     },
     "entries": {

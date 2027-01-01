@@ -679,7 +679,6 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         metadata: Dict[str, Any],
         *,
         hash_content: str | None = None,
-        is_new: bool = True,
     ) -> Dict[str, Any]:
         """Record the fact durably, then project it into Redis and ChromaDB.
 
@@ -692,7 +691,6 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             hash_content: raw, pre-redaction content for the dedup content-hash
                 (#13708 round 4) -- see _check_for_duplicates for why. Defaults
                 to `content` (post-redaction) when not given.
-            is_new: False when *fact_id* had a text before, so that it is not counted twice (#23881).
         """
         # Lazy: see knowledge/fact_projection.py on why fact_store is not imported at module scope.
         from knowledge import fact_store
@@ -702,10 +700,10 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
         # which is also update_fact()'s credential chokepoint (knowledge/ingest_sanitize.py).
         # Redacting again here would be a same-call-chain no-op, not defense in depth.
         resolved_hash_content = hash_content if hash_content is not None else content
-        await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
+        inserted = await fact_store.persist_fact(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._project_fact_to_redis(fact_id, content, metadata, hash_content=resolved_hash_content)
         await self._vectorize_fact_in_chromadb(fact_id, content, metadata)
-        if is_new:
+        if inserted:  # a text that replaces one is not counted twice (#23881, #24338)
             await asyncio.gather(self._increment_stat("total_facts"), self._increment_stat("total_vectors"))
         self._schedule_bm25_refresh()
         # #13708 round 4: callers that need to do something ELSE with the content
@@ -747,9 +745,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return duplicate_result
 
             async with self._replacing(fact_id, replaced, metadata):
-                return await self._store_and_vectorize_fact(
-                    fact_id, content, metadata, hash_content=raw_content, is_new=replaced is None
-                )
+                return await self._store_and_vectorize_fact(fact_id, content, metadata, hash_content=raw_content)
 
         except Exception as e:
             logger.error("Failed to store fact: %s", e)

@@ -1,0 +1,45 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+/** ProjectionRepairManager (#24338): starts the rebuild and shows what it could and could not restore. */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
+import ProjectionRepairManager from '../ProjectionRepairManager.vue'
+import apiClient from '@/utils/ApiClient'
+
+vi.mock('@/utils/ApiClient', () => ({ default: { call: vi.fn() } }))
+
+async function started() {
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
+  const wrapper = mount(ProjectionRepairManager, { global: { plugins: [i18n] } })
+  await wrapper.find('[data-testid="projection-repair-start"]').trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
+describe('ProjectionRepairManager', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('calls the rebuild route and says what it restored and what it cannot', async () => {
+    vi.mocked(apiClient.call).mockResolvedValue({
+      status: 'success', rebuilt: 12, failed: 0, counters: 'corrected', not_rebuilt: ['category_membership']
+    })
+
+    const report = (await started()).find('[data-testid="projection-repair-report"]').text()
+
+    expect(apiClient.call).toHaveBeenCalledWith('post', '/api/knowledge-maintenance/rebuild-projections')
+    expect(report).toContain('Facts restored: 12')
+    expect(report).toContain(en.knowledge.projectionRepair.counters.corrected)
+    expect(report).toContain(en.knowledge.projectionRepair.kinds.category_membership)
+  })
+
+  it('says that the rebuild did not run', async () => {
+    vi.mocked(apiClient.call).mockRejectedValue(new Error('down'))
+
+    const wrapper = await started()
+
+    expect(wrapper.find('[data-testid="projection-repair-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="projection-repair-report"]').exists()).toBe(false)
+  })
+})

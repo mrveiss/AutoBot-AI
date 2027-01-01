@@ -149,15 +149,17 @@ class FactDeleteMixin:
     ) -> bool:
         """The projections of a fact whose row was seen to before. No row is deleted here (#24249).
 
-        A write may have stored the id again since: the hash, the vectors and the mappings its row owns stay,
-        and nothing is uncounted, since that write found the hash and counted nothing. ``False`` when there was
-        neither a row nor a hash.
+        A write may have stored the id again since: the hash, the vectors and the mappings its row owns stay.
+        The removed row still gives up its count, as the newer one counted itself when it was inserted (#24338).
+        ``False`` when there was neither a row nor a hash.
         """
         content = decoded.get("content", "")
         try:
             newer, taken, category_id = await self._take_hash_without_row(fact_id, decoded)
             if newer is not None:
                 await self._cleanup_replaced_mappings(content, metadata, newer)
+                if row_removed:
+                    await self._uncount_fact()
                 return True
         except Exception as exc:
             raise _ProjectionCleanupFailed(str(exc)) from exc
@@ -180,12 +182,16 @@ class FactDeleteMixin:
         except Exception as exc:
             logger.error("Fact %s: could not look for a newer row after its delete: %s", fact_id, type(exc).__name__)
 
+    async def _uncount_fact(self) -> None:
+        """One fact, and its vector, less on ``kb:stats``."""
+        await asyncio.gather(self._decrement_stat("total_facts"), self._decrement_stat("total_vectors"))
+
     async def _drop_projections(
         self, fact_id: str, content: str, metadata: Dict[str, Any], category_id: str | None
     ) -> None:
         try:
             await self._cleanup_fact_mappings(fact_id, content, metadata)
-            await asyncio.gather(self._decrement_stat("total_facts"), self._decrement_stat("total_vectors"))
+            await self._uncount_fact()
         except Exception as exc:
             raise _ProjectionCleanupFailed(str(exc)) from exc
         await unindex_deleted_fact(self.redis(), fact_id, category_id)  # #21984: last; logs, never fails the delete

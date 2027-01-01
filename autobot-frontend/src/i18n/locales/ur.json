@@ -339,7 +339,37 @@
       },
       "reasonUnknown": "کوئی وجہ رپورٹ نہیں ہوئی"
     },
+    "projectionRepair": {
+      "title": "حقائق کے اندراجات دوبارہ بنائیں",
+      "description": "محفوظ حقائق کے تلاش کے اندراجات، فہرستیں اور شمار کنندے ڈیٹا بیس سے دوبارہ لکھتا ہے۔ کچھ بھی حذف نہیں ہوتا۔ غائب ویکٹر پس منظر میں بنائے جاتے ہیں۔",
+      "start": "دوبارہ بنائیں",
+      "requestFailed": "دوبارہ بنانے کا عمل نہیں چل سکا۔",
+      "restored": "بحال شدہ حقائق: {count}",
+      "failed": "جو حقائق بحال نہ ہو سکے: {count}",
+      "counters": {
+        "consistent": "شمار کنندے پہلے ہی درست تھے۔",
+        "corrected": "شمار کنندے درست کر دیے گئے۔",
+        "unchecked": "شمار کنندوں کی جانچ نہیں ہو سکی۔"
+      },
+      "notRestored": "ڈیٹا بیس سے بحال نہیں کیا جا سکتا:",
+      "kinds": {
+        "category_membership": "حقیقت کس زمرے میں رکھی گئی تھی",
+        "access_lists": "مالک، اشتراک شدہ، تنظیم اور گروپ کی فہرستیں"
+      }
+    },
     "connectors": {
+      "loadingHistory": "تاریخ لوڈ ہو رہی ہے...",
+      "noSyncHistory": "ابھی تک مطابقت پذیری کی کوئی تاریخ نہیں۔",
+      "history": {
+        "title": "مطابقت پذیری کی تاریخ",
+        "running": "جاری ہے",
+        "sources": "ماخذ: {done} / {total}",
+        "failedSources": "ناکام: {count}",
+        "errorCount": "خرابیاں: {count}",
+        "warningCount": "انتباہات: {count}",
+        "errorsHeading": "خرابیاں",
+        "warningsHeading": "انتباہات"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes."
     },
     "entries": {

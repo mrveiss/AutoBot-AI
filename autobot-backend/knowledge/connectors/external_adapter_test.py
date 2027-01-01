@@ -83,6 +83,7 @@ async def test_connection_returns_true_on_succeeded(adapter):
         }
     )
     proc = MagicMock()
+    proc.returncode = 0
     proc.communicate = AsyncMock(
         return_value=(
             (check_msg + "\n").encode("utf-8"),
@@ -104,6 +105,7 @@ async def test_connection_returns_false_on_failed(adapter):
         }
     )
     proc = MagicMock()
+    proc.returncode = 0
     proc.communicate = AsyncMock(
         return_value=(
             (check_msg + "\n").encode("utf-8"),
@@ -132,6 +134,7 @@ async def test_connection_logs_stderr_as_warning(adapter):
         }
     )
     proc = MagicMock()
+    proc.returncode = 0
     proc.communicate = AsyncMock(
         return_value=(
             (check_msg + "\n").encode("utf-8"),
@@ -220,7 +223,7 @@ async def test_a_status_trace_is_no_error_and_the_cursor_is_saved(adapter):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exit_code, status", [(0, "success"), (1, "partial"), (-9, "partial")])
+@pytest.mark.parametrize("exit_code, status", [(0, "success"), (1, "failed"), (-9, "failed")])
 async def test_a_process_that_stopped_before_its_end_is_no_success(adapter, exit_code, status):
     """#24245: its stream ends the same way as one that was read to the end; only the exit code tells."""
     proc = _make_process_mock([])
@@ -306,6 +309,7 @@ async def test_discover_sources_filters_by_selected_streams(adapter):
         }
     )
     proc = MagicMock()
+    proc.returncode = 0
     proc.communicate = AsyncMock(
         return_value=(
             (catalog_msg + "\n").encode("utf-8"),

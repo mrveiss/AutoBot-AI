@@ -504,28 +504,24 @@ class FactProjectionMixin:
         return await fact_store.persist_fact(fact_id, decoded["content"], metadata, only_if_new=True)
 
     async def rebuild_fact_projections(self, batch_size: int = 500) -> Dict[str, Any]:
-        """Rebuild every Redis projection from the durable rows (#15663 rule 2).
+        """Rebuild the Redis projections from the durable rows (#15663 rule 2, ``store_authority.py``).
 
-        This is the claim ``store_authority.py`` makes about knowledge facts,
-        made executable: the ``fact:*`` hashes, the dedup and unique-key indexes,
-        the session links and the ownership sets are all derivable from
-        ``knowledge_facts``, so losing them costs a rebuild rather than the data.
-        Had this existed in #12733, the 43 lost facts would have been one call
-        away instead of gone.
-
-        Idempotent — a fact already projected is simply rewritten.
+        Idempotent. Each row is projected under its lock, so a fact deleted meanwhile is not brought back, and is
+        queued so that a missing vector is made (#24338). ``knowledge.fact_repair`` starts it for an administrator.
         """
-        # Lazy: see the module docstring on why fact_store is not imported at module scope.
-        from knowledge import fact_store
+        from knowledge import fact_store  # lazy: see the module docstring
 
-        rebuilt = 0
+        rebuilt = failed = 0
         async for batch in fact_store.iter_facts(batch_size=batch_size):
             for fact in batch:
-                await self._project_fact_to_redis(fact["fact_id"], fact["content"], fact["metadata"])
-                rebuilt += 1
+                try:
+                    rebuilt += await project_again_if_stored(self, fact["fact_id"])
+                except Exception as exc:  # noqa: BLE001 - counted and reported, the other facts still run
+                    logger.warning("Could not rebuild the entries of fact %s: %s", fact["fact_id"], type(exc).__name__)
+                    failed += 1
         self._schedule_bm25_refresh()
-        logger.info("Rebuilt Redis projections for %d facts from knowledge_facts", rebuilt)
-        return {"status": "success", "rebuilt": rebuilt}
+        logger.info("Rebuilt Redis projections for %d facts from knowledge_facts, %d failed", rebuilt, failed)
+        return {"status": "incomplete" if failed else "success", "rebuilt": rebuilt, "failed": failed}
 
     async def backfill_document_visibility(self, batch_size: int = 500) -> Dict[str, Any]:
         """Make every ownerless ingested document explicitly SYSTEM (#16693).

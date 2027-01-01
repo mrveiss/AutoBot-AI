@@ -24,6 +24,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Qu
 
 from api.knowledge_error_mapping import raise_fact_error
 from api.knowledge_lint_chunks import _fetch_all_chunks  # noqa: F401 -- stays importable from here (#16707)
+from api.knowledge_projection_repair import router as projection_repair_router
 from api.quarantine_read_audit import audit_admin_quarantine_read, request_actor, request_person
 from api.schemas_knowledge import (
     BackupRequest,
@@ -48,8 +49,6 @@ from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
 from knowledge.ingestion_visibility import INGESTED_DOCUMENT_VISIBILITY
 from knowledge.organization_write import organization_checked_writes, require_writable_ownership
-
-# Import Pydantic models from dedicated module
 from knowledge.schemas import (
     BulkCategoryUpdateResponse,
     BulkDeleteResponse,
@@ -84,10 +83,10 @@ from services.knowledge.contradiction_detector import ContradictionDetector, gen
 from services.knowledge.stats_service import fetch_kb_core_stats  # Issue #11554 canonical stats
 from services.knowledge.synthesis_provenance import SynthesisProvenanceLog
 
-# Set up logging
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["knowledge_maintenance"])
+router.include_router(projection_repair_router)  # #24338
 
 
 def _process_fact_metadata(metadata_str, fact_key, created_at) -> dict | None:

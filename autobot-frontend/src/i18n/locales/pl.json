@@ -1900,7 +1900,35 @@
       },
       "reasonUnknown": "nie podano przyczyny"
     },
+    "projectionRepair": {
+      "title": "Odbuduj wpisy faktów",
+      "description": "Ponownie zapisuje z bazy danych wpisy wyszukiwania, listy i liczniki zapisanych faktów. Nic nie jest usuwane. Brakujące wektory są tworzone w tle.",
+      "start": "Odbuduj",
+      "requestFailed": "Nie udało się przeprowadzić odbudowy.",
+      "restored": "Przywrócone fakty: {count}",
+      "failed": "Fakty, których nie udało się przywrócić: {count}",
+      "counters": {
+        "consistent": "Liczniki były już poprawne.",
+        "corrected": "Liczniki zostały poprawione.",
+        "unchecked": "Nie udało się sprawdzić liczników."
+      },
+      "notRestored": "Nie da się przywrócić z bazy danych:",
+      "kinds": {
+        "category_membership": "Kategoria, w której umieszczono fakt",
+        "access_lists": "Listy właściciela, udostępnionych, organizacji i grup"
+      }
+    },
     "connectors": {
+      "history": {
+        "title": "Historia synchronizacji",
+        "running": "W toku",
+        "sources": "Źródła: {done} / {total}",
+        "failedSources": "Nieudane: {count}",
+        "errorCount": "Błędy: {count}",
+        "warningCount": "Ostrzeżenia: {count}",
+        "errorsHeading": "Błędy",
+        "warningsHeading": "Ostrzeżenia"
+      },
       "syncNotStarted": "The sync didn't start. This connector may already be syncing; try again when it finishes.",
       "title": "Konektory źródeł",
       "addConnector": "Dodaj konektor",

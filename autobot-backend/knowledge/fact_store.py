@@ -74,14 +74,16 @@ async def persist_fact(
 ) -> bool:
     """Write the durable row. Raises when the fact could not be recorded.
 
-    With *only_if_new* an existing row is left as it is and the answer is ``False``. A row that another writer adds
+    ``True`` when a row was inserted, which is what a fact is counted by (#24338); ``False`` when there was one.
+    With *only_if_new* an existing row is left as it is. A row that another writer adds
     between the look and the commit makes the insert fail, and that raises: neither case replaces what is there.
     """
     factory = get_async_session_factory()
     async with factory() as session:
         row = await session.get(KnowledgeFact, fact_id)
         row_values = _row_values(content, metadata, hash_content=hash_content)
-        if row is None:
+        inserted = row is None
+        if inserted:
             session.add(KnowledgeFact(id=fact_id, **row_values))
         elif only_if_new:
             return False
@@ -90,7 +92,7 @@ async def persist_fact(
                 setattr(row, column, value)
         await session.commit()
     await _note_for_embedding_switch(fact_id)
-    return True
+    return inserted
 
 
 #: The metadata key carrying a filesystem locator, as `knowledge/source_liveness`

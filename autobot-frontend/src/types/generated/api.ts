@@ -3716,6 +3716,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge_base/rebuild-projections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_projection_repair_api_knowledge_base_rebuild_projections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge_base/deduplicate": {
         parameters: {
             query?: never;
@@ -29636,6 +29652,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge-maintenance/rebuild-projections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_projection_repair_api_knowledge_maintenance_rebuild_projections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-maintenance/deduplicate": {
         parameters: {
             query?: never;
@@ -47994,6 +48026,8 @@ export interface components {
             deleted?: number | null;
             /** Errors */
             errors?: string[] | number | null;
+            /** Warnings */
+            warnings?: string[] | null;
             /** Duration Seconds */
             duration_seconds?: number | null;
             /** Sources Total */
@@ -69472,6 +69506,27 @@ export interface components {
          * @enum {string}
          */
         ProjectWorkStatus: "backlog" | "planned" | "in_progress" | "completed" | "cancelled";
+        /** ProjectionRepairResponse */
+        ProjectionRepairResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "success" | "incomplete";
+            /** Rebuilt */
+            rebuilt: number;
+            /** Failed */
+            failed: number;
+            /**
+             * Counters
+             * @enum {string}
+             */
+            counters: "consistent" | "corrected" | "unchecked";
+            /** Not Rebuilt */
+            not_rebuilt: ("category_membership" | "access_lists")[];
+        } & {
+            [key: string]: unknown;
+        };
         /** PrometheusMCPExecuteResponse */
         PrometheusMCPExecuteResponse: {
             [key: string]: unknown;
@@ -89870,6 +89925,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_projection_repair_api_knowledge_base_rebuild_projections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectionRepairResponse"];
                 };
             };
         };
@@ -138626,6 +138700,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeRebuildIndexData"];
+                };
+            };
+        };
+    };
+    start_projection_repair_api_knowledge_maintenance_rebuild_projections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectionRepairResponse"];
                 };
             };
         };

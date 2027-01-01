@@ -161,14 +161,8 @@ class StatsMixin:
         return sum([1 async for key in self.redis().scan_iter(match=FACT_KEY_PATTERN, count=1000) if is_fact_key(key)])
 
     def _count_actual_vectors(self) -> int:
-        """Count actual vectors from ChromaDB (Issue #398: extracted)."""
-        if not self.vector_store:
-            return 0
-        try:
-            return self.vector_store._collection.count()
-        except Exception as e:
-            logger.debug("Could not get actual vector count: %s", e)
-            return 0
+        """The vectors ChromaDB holds. Raises when it cannot be asked: that is no count of zero (#24338)."""
+        return self.vector_store._collection.count()
 
     async def _correct_stats_drift(self, actual_facts: int, actual_vectors: int) -> None:
         """Correct stats counters to actual values (Issue #398: extracted)."""

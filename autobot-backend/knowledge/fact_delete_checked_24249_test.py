@@ -122,7 +122,7 @@ async def test_a_fact_stored_again_before_the_clean_up_keeps_all_it_owns(stored,
     assert kb.redis_client.get("content_hash:%s" % fact_dedup_key(content)) == b"f1"
     assert kb.vectors == ["f1"]
     kb._durable_delete.assert_not_awaited()
-    kb._decrement_stat.assert_not_awaited()
+    assert kb._decrement_stat.await_count == 2, "the removed row gives up its count (#24338)"
     assert bool(kb.redis_client.exists("content_hash:%s" % fact_dedup_key("old"))) == (content == "old")
 
 
