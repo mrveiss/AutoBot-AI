@@ -54,6 +54,7 @@ def _load_api_module(dotted: str):
     with real_modules_swapped(_REAL_MODULES):
         sys.modules.pop(dotted, None)
         sys.modules.pop("services.node_events", None)  # re-bind to the real models (#17856)
+        sys.modules.pop("services.restore_record", None)  # the same (#24387)
         return importlib.import_module(dotted)
 
 

@@ -14,7 +14,7 @@ itself (#816). Background tasks run *after* the response, which is after
 (``services/database.py``). A job therefore cannot borrow that session, and it
 cannot borrow a row loaded through it either: the boundary carries plain
 identifiers only, and ``restart_slm_services`` opens and owns its own session
-here — the idiom ``_run_backup``/``_run_restore`` (``api/stateful.py``) and
+here — the idiom ``_run_backup`` (``api/stateful.py``), ``run_restore`` (``services/restore_record.py``) and
 ``_run_deployment`` (``services/deployment.py``) already follow.
 
 The failure this replaces was silent rather than loud. ``expire_on_commit=False``

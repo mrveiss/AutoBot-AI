@@ -5253,6 +5253,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/stateful/restores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_restores_api_stateful_restores_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/stateful/secrets-backup-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_secrets_backup_rules_api_stateful_secrets_backup_rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stateful/secrets-backups/{backup_id}": {
         parameters: {
             query?: never;
@@ -10351,6 +10383,35 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** RestoreRecord */
+        RestoreRecord: {
+            /** Backup Id */
+            backup_id: string;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Job Id */
+            job_id: string;
+            /** Message */
+            message: string;
+            /** Node Id */
+            node_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** State */
+            state: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RestoreRecordList */
+        RestoreRecordList: {
+            /** Restores */
+            restores: components["schemas"]["RestoreRecord"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** RewriteRequest */
         RewriteRequest: {
             /**
@@ -11113,6 +11174,17 @@ export interface components {
             description?: string | null;
             /** Value */
             value?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SecretsBackupRules */
+        SecretsBackupRules: {
+            /** Clock Skew Tolerance S */
+            clock_skew_tolerance_s: number;
+            /** Node Roles */
+            node_roles: string[];
+            /** Server Time */
+            server_time: string;
         } & {
             [key: string]: unknown;
         };
@@ -24915,6 +24987,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataVerifyResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_restores_api_stateful_restores_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreRecordList"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_secrets_backup_rules_api_stateful_secrets_backup_rules_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretsBackupRules"];
                 };
             };
             422: {

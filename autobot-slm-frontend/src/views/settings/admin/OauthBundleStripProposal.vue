@@ -14,6 +14,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { autobotApiErrorMessage } from '@/composables/useAutobotApi'
+import { useBackupRecordsApi, type SecretsBackupRules } from '@/composables/useBackupRecordsApi'
 import { useOauthBundleStripApi } from '@/composables/useOauthBundleStripApi'
 import { useSlmApi } from '@/composables/useSlmApi'
 import { formatFleetDateTime } from '@/composables/useTimezone'
@@ -23,14 +24,19 @@ import { BaseAlert, BaseButton, BaseSelectMenu, createLogger, httpErrorText } fr
 /** The server's default for the oldest backup it accepts (services/secrets_backup_verifier.py). */
 const MAX_AGE_HOURS = 24
 const MS_PER_HOUR = 3_600_000
+const MS_PER_SECOND = 1000
 
 const logger = createLogger('OauthBundleStripProposal')
 const { t } = useI18n()
 const { getBackups } = useSlmApi()
 const { proposeOauthBundleStrip } = useOauthBundleStripApi()
+const { getSecretsBackupRules } = useBackupRecordsApi()
 
-const backups = ref<Backup[]>([]) // completed and recent enough, newest first
-const hasOldOnes = ref(false)
+const completed = ref<Backup[]>([]) // as the server lists them, newest first
+const backups = ref<Backup[]>([]) // those of them the server would accept now
+const rules = ref<SecretsBackupRules | null>(null)
+/** How far the server's clock is ahead of the browser's, in milliseconds. */
+const clockOffset = ref(0)
 const loading = ref(true)
 const loadError = ref('')
 const chosen = ref('')
@@ -40,19 +46,47 @@ const approvalId = defineModel<string>('approvalId', { default: '' })
 /** True while the proposal is being sent: a new count would take this component, and the answer with it, away. */
 const proposing = defineModel<boolean>('proposing', { default: false })
 
-function isRecent(backup: Backup): boolean {
-  const age = Date.now() - Date.parse(backup.completed_at ?? '')
-  return age <= MAX_AGE_HOURS * MS_PER_HOUR // false as well when there is no time to read
+/** Milliseconds since *backup* completed, by the server's clock; NaN with no time. */
+function age(backup: Backup): number {
+  return Date.now() + clockOffset.value - Date.parse(backup.completed_at ?? '')
 }
+
+/** Ahead of the server's clock by more than it tolerates: the verifier refuses that one too (#24267). */
+function isAhead(backup: Backup): boolean {
+  return age(backup) < -(rules.value?.clock_skew_tolerance_s ?? 0) * MS_PER_SECOND
+}
+
+function isRecent(backup: Backup): boolean {
+  return !isAhead(backup) && age(backup) <= MAX_AGE_HOURS * MS_PER_HOUR // false as well with no time to read
+}
+
+function offerRecent(): void {
+  backups.value = completed.value.filter(isRecent)
+  if (!backups.value.some((backup) => backup.backup_id === chosen.value)) {
+    chosen.value = backups.value[0]?.backup_id ?? ''
+  }
+}
+
+/** Why none is offered, although the list may not be empty. */
+const noneOffered = computed(() => {
+  const key = 'dataHygiene.oauthBundles.proposal'
+  if (completed.value.length === 0) return t(`${key}.backupMissing`)
+  if (completed.value.every(isAhead)) return t(`${key}.backupAhead`)
+  return t(`${key}.backupTooOld`, { hours: MAX_AGE_HOURS })
+})
 
 async function loadBackups(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    const completed = await getBackups({ service_type: 'secrets', status: 'completed' })
-    backups.value = completed.filter(isRecent)
-    hasOldOnes.value = completed.length > 0
-    chosen.value = backups.value[0]?.backup_id ?? ''
+    const [listed, found] = await Promise.all([
+      getBackups({ service_type: 'secrets', status: 'completed' }),
+      getSecretsBackupRules(),
+    ])
+    completed.value = listed
+    rules.value = found
+    clockOffset.value = Date.parse(found.server_time) - Date.now()
+    offerRecent()
   } catch (err) {
     loadError.value = httpErrorText(err, t('dataHygiene.oauthBundles.proposal.loadErrorFallback'))
     logger.error('Error loading the backups of the secrets store:', err)
@@ -72,8 +106,15 @@ const options = computed(() =>
 )
 
 async function propose(): Promise<void> {
-  proposing.value = true
   proposeError.value = ''
+  // Judged again now: the list may have been read long ago (#24267).
+  const named = completed.value.find((backup) => backup.backup_id === chosen.value)
+  if (!named || !isRecent(named)) {
+    offerRecent()
+    proposeError.value = t('dataHygiene.oauthBundles.proposal.noLongerUsable')
+    return
+  }
+  proposing.value = true
   try {
     approvalId.value = (await proposeOauthBundleStrip(chosen.value)).approval_id
   } catch (err) {
@@ -106,9 +147,7 @@ onMounted(loadBackups)
     </template>
     <template v-else-if="backups.length === 0">
       <BaseAlert variant="warning" class="mb-3">
-        {{ hasOldOnes
-          ? $t('dataHygiene.oauthBundles.proposal.backupTooOld', { hours: MAX_AGE_HOURS })
-          : $t('dataHygiene.oauthBundles.proposal.backupMissing') }}
+        {{ noneOffered }}
         <router-link :to="{ name: 'backups' }" class="font-medium underline">
           {{ $t('dataHygiene.oauthBundles.proposal.toBackups') }}
         </router-link>

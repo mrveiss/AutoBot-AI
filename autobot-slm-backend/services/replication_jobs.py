@@ -18,7 +18,7 @@ nondeterministically instead of raising.
 
 So the boundary carries plain identifiers only, and the job opens and owns its
 own session here — the idiom ``_run_deployment`` (``services/deployment.py``),
-``_run_backup``/``_run_restore`` (``api/stateful.py``) and ``_lag_monitor_loop``
+``_run_backup`` (``api/stateful.py``), ``run_restore`` (``services/restore_record.py``) and ``_lag_monitor_loop``
 (``services/replication.py``) already follow. ``ReplicationService`` keeps the
 steps; this module keeps the lifetime.
 """

@@ -24,6 +24,7 @@ from urllib.parse import quote
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.node_proxy import INTERNAL_KEY_HEADER, internal_api_key, node_client
+from autobot_shared.secrets_backup_rules import SECRETS_BACKUP_CLOCK_SKEW_S
 from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.slm_rest_url import rest_url
 from autobot_shared.ssot_config import config
@@ -33,8 +34,6 @@ logger = get_logger(__name__)
 #: Oldest accepted backup. Default one day: it spans human-approval latency, yet few secrets can
 #: have changed since. Env-backed and registered (AUTOBOT_SECRETS_BACKUP_MAX_AGE_S).
 SECRETS_BACKUP_MAX_AGE_S = env_int_clamped("AUTOBOT_SECRETS_BACKUP_MAX_AGE_S", 86400, 60, 2592000)
-#: Tolerated SLM-vs-backend clock skew before a "future" completion time is distrusted.
-CLOCK_SKEW_S = 120
 STATUS_PATH = "/api/stateful/secrets-backups/{backup_id}"
 _COMPLETED = "completed"
 _SECRETS = "secrets"  # pragma: allowlist secret
@@ -48,7 +47,7 @@ def _fresh(completed_at: object) -> bool:
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=timezone.utc)
     age = (datetime.now(timezone.utc) - stamp).total_seconds()
-    return -CLOCK_SKEW_S <= age <= SECRETS_BACKUP_MAX_AGE_S
+    return -SECRETS_BACKUP_CLOCK_SKEW_S <= age <= SECRETS_BACKUP_MAX_AGE_S
 
 
 def _acceptable(record: object) -> bool:

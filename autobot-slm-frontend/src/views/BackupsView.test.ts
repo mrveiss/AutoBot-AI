@@ -24,13 +24,22 @@
  * test that renders a real API payload catches it, which is what this is.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { enableAutoUnmount, mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import BackupsView from './BackupsView.vue'
+import { BACKUP_POLL_MS } from '@/constants/api-timeouts'
 import { useAuthStore } from '@/stores/auth'
 import en from '@/locales/en.json'
+
+const showToast = vi.hoisted(() => vi.fn())
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useToast: () => ({ showToast }),
+}))
+
+enableAutoUnmount(afterEach)
 
 const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
 
@@ -67,7 +76,11 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+const RULES = { node_roles: ['backend', 'main'], clock_skew_tolerance_s: 120, server_time: '2026-08-04T12:00:00Z' }
+
 function routeBody(url: string) {
+  if (url.includes('/stateful/secrets-backup-rules')) return RULES
+  if (url.includes('/stateful/restores')) return { restores: [] }
   if (url.includes('/stateful/backups')) return { backups: [COMPLETED_BACKUP, IN_PROGRESS_BACKUP], total: 2 }
   return { nodes: [], total: 0 }
 }
@@ -198,7 +211,7 @@ describe('BackupsView (#13307)', () => {
   })
 
   it('shows the whole ID of a backup and starts one of the secrets store (#24102)', async () => {
-    const node = { node_id: 'node-a', hostname: 'backend', ip_address: '192.0.2.1', status: 'online', roles: [] }
+    const node = { node_id: 'node-a', hostname: 'backend', ip_address: '192.0.2.1', status: 'online', roles: ['backend'] }
     fetchMock.mockImplementation(async (url: string) =>
       jsonResponse(String(url).includes('/nodes') ? { nodes: [node], total: 1, page: 1, per_page: 100 } : routeBody(String(url))),
     )
@@ -220,7 +233,6 @@ describe('BackupsView (#13307)', () => {
     const posted = fetchMock.mock.calls.find((c) => (c[1] as RequestInit)?.method === 'POST')
     expect(String(posted?.[0])).toContain('/stateful/backups')
     expect(JSON.parse(String((posted?.[1] as RequestInit).body))).toEqual({ node_id: 'node-a', service_type: 'secrets' })
-    wrapper.unmount()
   })
 
   it('shows the knowledge backup to administrators only, whom alone its route answers (#22665)', async () => {
@@ -231,5 +243,223 @@ describe('BackupsView (#13307)', () => {
     useAuthStore().user = { username: 'admin', isAdmin: true }
     expect((await mountBackups()).find('[data-testid="knowledge-backup"]').exists()).toBe(true)
     expect(asked()).toBe(true)
+  })
+})
+
+const NODES = [
+  { node_id: 'node-a', hostname: 'app-host', ip_address: '192.0.2.1', status: 'online', roles: ['backend'] },
+  { node_id: 'node-b', hostname: 'cache-host', ip_address: '192.0.2.2', status: 'online', roles: ['redis'] },
+]
+
+const restoreRecord = (state: string, message: string) => ({
+  job_id: 'job-1',
+  backup_id: COMPLETED_BACKUP.backup_id,
+  node_id: 'node-b',
+  state,
+  message,
+  started_at: '2026-08-04T11:00:00Z',
+  ended_at: state === 'running' ? null : '2026-08-04T11:01:00Z',
+})
+
+/** A server whose answers a test changes as it goes. */
+function server(given: { backups?: unknown[]; restores?: unknown[]; nodes?: unknown[] } = {}) {
+  const state = {
+    backups: given.backups ?? [COMPLETED_BACKUP],
+    restores: given.restores ?? [],
+    nodes: given.nodes ?? NODES,
+    listFails: false,
+    refuse: '',
+  }
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url)
+    if (init?.method && init.method !== 'GET') {
+      if (state.refuse) return jsonResponse({ detail: state.refuse }, 409)
+      return init.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse({ success: true })
+    }
+    if (path.includes('/stateful/secrets-backup-rules')) return jsonResponse(RULES)
+    if (path.includes('/stateful/restores')) {
+      return state.listFails ? jsonResponse({ detail: 'db away' }, 500) : jsonResponse({ restores: state.restores })
+    }
+    if (path.includes('/stateful/backups')) {
+      return state.listFails ? jsonResponse({ detail: 'db away' }, 500) : jsonResponse({ backups: state.backups })
+    }
+    return jsonResponse({ nodes: state.nodes, total: state.nodes.length, page: 1, per_page: 100 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const reads = (part: string) =>
+    fetchMock.mock.calls.filter((c) => String(c[0]).includes(part) && (c[1]?.method ?? 'GET') === 'GET').length
+  return { state, reads }
+}
+
+async function settle(ms = 0) {
+  await vi.advanceTimersByTimeAsync(ms)
+  await flushPromises()
+  await flushPromises()
+}
+
+async function openPage() {
+  const wrapper = mount(BackupsView, { global: { plugins: [i18n] } })
+  await settle()
+  return wrapper
+}
+
+type Page = Awaited<ReturnType<typeof openPage>>
+const button = (wrapper: Page, text: string) => wrapper.findAll('button').find((b) => b.text() === text)!
+const inBody = <T extends Element>(selector: string) => [...document.body.querySelectorAll<T>(selector)]
+
+async function choose(select: HTMLSelectElement, value: string) {
+  select.value = value
+  select.dispatchEvent(new Event('change'))
+  await settle()
+}
+
+async function openDialog(wrapper: Page, service: string) {
+  await button(wrapper, en.backupsView.createBackup).trigger('click')
+  await settle()
+  const [nodes, types] = inBody<HTMLSelectElement>('select')
+  await choose(types!, service)
+  return nodes!
+}
+
+const ACTIONS = {
+  start: {
+    unlisted: en.backupsView.createdButNotListed,
+    failed: en.backupsView.createFailed,
+    run: async (wrapper: Page) => {
+      await choose(await openDialog(wrapper, 'redis'), 'node-b')
+      inBody<HTMLButtonElement>('[data-testid="create-backup-submit"]')[0]!.click()
+    },
+  },
+  restore: {
+    unlisted: en.backupsView.restoreStartedButNotListed,
+    failed: en.backupsView.restoreFailed,
+    run: async (wrapper: Page) => button(wrapper, en.backupsView.restore).trigger('click'),
+  },
+  delete: {
+    unlisted: en.backupsView.deletedButNotListed,
+    failed: en.backupsView.deleteFailed,
+    run: async (wrapper: Page) => button(wrapper, en.backupsView.delete).trigger('click'),
+  },
+}
+
+describe('BackupsView: actions, and work that ends later (#24267, #24387)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    setActivePinia(createPinia())
+    showToast.mockClear()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it.each(Object.entries(ACTIONS))('after a %s that worked, says that only the list could not be read', async (_n, action) => {
+    const { state } = server()
+    const wrapper = await openPage()
+    state.listFails = true
+    await action.run(wrapper)
+    await settle()
+
+    expect(showToast.mock.calls).toEqual([[action.unlisted, 'warning']])
+    expect(wrapper.get('[data-testid="backups-error"]').text()).toContain('db away')
+  })
+
+  it.each(Object.entries(ACTIONS))("a refused %s says the server's reason and reads the list again", async (_n, action) => {
+    const { state, reads } = server()
+    const wrapper = await openPage()
+    state.refuse = 'Backup is being restored'
+    const before = reads('/stateful/backups')
+    await action.run(wrapper)
+    await settle()
+
+    expect(showToast.mock.calls).toEqual([[`${action.failed}: Backup is being restored`, 'error']])
+    expect(reads('/stateful/backups')).toBe(before + 1)
+  })
+
+  it('offers a secrets backup only for nodes with the backend role', async () => {
+    server()
+    const nodes = await openDialog(await openPage(), 'secrets')
+
+    expect([...nodes.options].map((option) => option.value)).toEqual(['', 'node-a'])
+    expect(document.body.textContent).not.toContain(en.backupsView.noBackendNode)
+  })
+
+  it('says so when no node has the backend role', async () => {
+    server({ nodes: [NODES[1]] })
+    const nodes = await openDialog(await openPage(), 'secrets')
+
+    expect([...nodes.options].map((option) => option.value)).toEqual([''])
+    expect(document.body.textContent).toContain(en.backupsView.noBackendNode)
+  })
+
+  it.each(['pending', 'in_progress'])('follows a %s backup until it has ended, and no longer', async (status) => {
+    const { state, reads } = server({ backups: [{ ...COMPLETED_BACKUP, status }] })
+    const wrapper = await openPage()
+    state.backups = [COMPLETED_BACKUP]
+    await settle(BACKUP_POLL_MS)
+    expect(wrapper.get('tbody').text()).toContain('completed')
+
+    const ended = reads('/stateful/backups')
+    await settle(BACKUP_POLL_MS * 3)
+    expect(reads('/stateful/backups')).toBe(ended)
+  })
+
+  it('stops following once the page is left', async () => {
+    const { reads } = server({ backups: [IN_PROGRESS_BACKUP] })
+    const wrapper = await openPage()
+    const followed = reads('/stateful/backups')
+    await settle(BACKUP_POLL_MS)
+    expect(reads('/stateful/backups')).toBeGreaterThan(followed)
+
+    wrapper.unmount()
+    const left = reads('/stateful/backups')
+    await settle(BACKUP_POLL_MS * 3)
+    expect(reads('/stateful/backups')).toBe(left)
+  })
+
+  it('shows a running restore with its backup and node, then how it ended', async () => {
+    const { state, reads } = server({ restores: [restoreRecord('running', 'Restore is running')] })
+    const wrapper = await openPage()
+    const shown = () => wrapper.get('[data-testid="restore"]').text()
+    expect(shown()).toContain(en.backupsView.restores.state.running)
+    expect(shown()).toContain(`Backup ${COMPLETED_BACKUP.backup_id} to cache-host`)
+
+    state.restores = [restoreRecord('succeeded', 'Restore completed. Redis status: PONG')]
+    await settle(BACKUP_POLL_MS)
+    expect(shown()).toContain(en.backupsView.restores.state.succeeded)
+    expect(shown()).toContain('Redis status: PONG')
+
+    const ended = reads('/stateful/restores')
+    await settle(BACKUP_POLL_MS * 3)
+    expect(reads('/stateful/restores')).toBe(ended)
+  })
+
+  it.each([
+    ['failed', 'Redis was not stopped and its data is unchanged'],
+    ['failed', 'Redis runs on the data it had before'],
+    ['interrupted', 'The server was restarted while this restore was running'],
+  ] as const)('shows a %s restore with its message when the page is opened', async (state, message) => {
+    server({ restores: [restoreRecord(state, message)] })
+    const wrapper = await openPage()
+
+    const shown = wrapper.get('[data-testid="restore"]').text()
+    expect(shown).toContain(en.backupsView.restores.state[state])
+    expect(shown).toContain(message)
+    expect(shown).not.toContain(en.backupsView.restores.state.running)
+  })
+
+  it('tells restores that could not be read from none', async () => {
+    const { state } = server()
+    state.listFails = true
+    const wrapper = await openPage()
+    expect(wrapper.get('[data-testid="restores-error"]').text()).toContain('db away')
+    expect(wrapper.text()).not.toContain(en.backupsView.restores.empty)
+
+    state.listFails = false
+    await wrapper.get('[data-testid="restores-error"] button').trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain(en.backupsView.restores.empty)
   })
 })

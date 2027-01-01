@@ -337,6 +337,7 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
         reason = str(exc) if isinstance(exc, _StepFailed) else "The restore was interrupted"
         logger.error("Restore failed: %s. %s", reason, outcome)
         if not isinstance(exc, Exception):
+            exc.args = (f"{reason}. {outcome}",)  # #24387: the job records it before it ends
             raise
         return False, f"{reason}. {outcome}"
     logger.info("Restore completed on %s", ssh.host)

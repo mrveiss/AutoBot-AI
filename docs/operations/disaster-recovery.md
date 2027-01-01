@@ -384,9 +384,11 @@ on the node:
   and its previous data can't be made live by a start either: the answer says which file Redis uses now. The
   previous data is then in the `before-restore` file, since Redis may write over `dump.rdb`. Run `CONFIG REWRITE`, or
   correct the file, before you restore.
-- **The outcome** is a line in the SLM's log. It says whether Redis runs, on which data, and names every file the restore
-  left with what that file may hold. What the node did not answer is said to be unknown. The Backups page shows only
-  that the restore was started.
+- **The outcome** is shown on the Backups page, under **Restores**, and written to the SLM's log. It says whether Redis
+  runs, on which data, and names every file the restore left with what that file may hold. What the node did not answer
+  is said to be unknown. A restore is shown as **Running** until it ends, then as **Succeeded**, **Failed** (refused
+  before Redis was stopped, or failed after) or **Interrupted**. The result stays after a reload and after a restart of
+  the SLM. It is kept in the node's event log, and clearing alerts or old errors does not remove it.
 - **What stays on the node.** After a restore the previous data stays as `dump.rdb.before-restore-<token>`. After a failed
   one a `dump.rdb.failed-restore-<token>-<n>` stays for each try that found something in the data file's place. It holds
   the restored data, or data Redis wrote during the restore when something else had started it: compare it before you
@@ -401,7 +403,8 @@ on the node:
   with that reason; make it again when the restore has ended. PostgreSQL and secrets backups are not affected.
 - **If the SLM stops or restarts during a restore**, it undoes the restore first. Its unit allows 45 seconds for a stop.
   If that is too short, or the SLM is killed, nothing is left to start Redis again: start it on the node. If Redis does
-  not run on `dump.rdb`, the previous data is in the `before-restore` file.
+  not run on `dump.rdb`, the previous data is in the `before-restore` file. The Backups page shows such a restore as
+  **Interrupted**; when the SLM was killed, it can't say what had been done.
 - `AUTOBOT_SLM_REDIS_RESTORE_STEP_TIMEOUT_S` (default 300) is the time for the copy, again for Redis to stop, and again
   for it to load the data. Raise it for a large dataset: a restore that takes longer there is undone. The save of step 4
   has `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S`, as a backup does.

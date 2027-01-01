@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from autobot_shared.secrets_backup_rules import SECRETS_BACKUP_CLOCK_SKEW_S
 from testkit.fake_async_session import FakeAsyncSession
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -131,6 +132,18 @@ def test_integrity_is_false_unless_everything_holds(client_for, monkeypatch, row
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", KEY)
     body = client_for(row, integrity).get(URL, headers={"X-Internal-API-Key": KEY}).json()
     assert body["integrity_ok"] is False
+
+
+def test_the_rules_name_the_roles_the_tolerance_and_the_servers_clock(client_for, monkeypatch):
+    """#24267: the pages offer only what the backup job and the verifier will accept."""
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", KEY)
+    client = client_for(None)
+    body = client.get("/api/stateful/secrets-backup-rules", headers={"X-Internal-API-Key": KEY}).json()
+
+    assert body["node_roles"] == ["backend", "main"]
+    assert body["clock_skew_tolerance_s"] == SECRETS_BACKUP_CLOCK_SKEW_S
+    assert datetime.fromisoformat(body["server_time"]).tzinfo is not None
+    assert client.get("/api/stateful/secrets-backup-rules").status_code in (401, 403)
 
 
 def test_it_is_mounted_behind_the_internal_gate_in_main():

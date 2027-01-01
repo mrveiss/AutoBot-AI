@@ -15,6 +15,7 @@ logger = get_logger(__name__)
 async def startup_reconcile() -> None:
     """Lifespan step (#16375 extraction): reconcile jobs a crash or restart interrupted."""
     await _fail_interrupted_backups()  # before the import below, whose failure ends this function
+    await _mark_interrupted_restores()
 
     # One import of api.code_sync: a failed first import is never re-run by a second ``from api.code_sync import``
     # (#22946), and every step below needs it anyway.
@@ -70,6 +71,20 @@ async def _fail_interrupted_backups() -> None:
             logger.warning("Marked %d backup(s) as failed that a restart interrupted", len(orphaned))
     except Exception:
         logger.exception("Failed to mark the backups a restart interrupted")
+
+
+async def _mark_interrupted_restores() -> None:
+    """Mark the restores a restart interrupted as interrupted; never fatal (#24387)."""
+    try:
+        from services.database import db_service
+        from services.restore_record import mark_restores_interrupted
+
+        async with db_service.session() as db:
+            marked = await mark_restores_interrupted(db)
+        if marked:
+            logger.warning("Marked %d restore(s) as interrupted by a restart", marked)
+    except Exception:
+        logger.exception("Failed to mark the restores a restart interrupted")
 
 
 async def _reconcile_component_sync_jobs() -> None:

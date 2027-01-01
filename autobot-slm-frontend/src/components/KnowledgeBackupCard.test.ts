@@ -72,6 +72,23 @@ describe('KnowledgeBackupCard (#22665)', () => {
     expect(wrapper.text()).not.toContain(L.stopped)
   })
 
+  it('asks again on Retry while the backup is not started (#24267)', async () => {
+    let up = false
+    const fetchMock = await open(() => json(up ? RUNNING : { status: 'unavailable', timestamp: RUNNING.timestamp }))
+    up = true
+    await wrapper.get('[data-testid="knowledge-backup-problem"] button').trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain(L.running)
+    expect(has('knowledge-backup-problem')).toBe(false)
+  })
+
+  it('offers no Retry for a backup that stopped', async () => {
+    await open(() => json({ ...RUNNING, status: 'stopped' }))
+    expect(wrapper.find('[data-testid="knowledge-backup-problem"] button').exists()).toBe(false)
+  })
+
   it('a state that cannot be read is an error with a retry, not a stopped backup', async () => {
     let up = false
     await open(() => (up ? json(RUNNING) : json({ detail: 'no' }, 403)))

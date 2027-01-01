@@ -42,6 +42,7 @@ from services.database import get_db
 from services.redis_cli_auth import redis_cli_auth
 from services.replication import replication_service
 from services.replication_jobs import setup_replication
+from services.restore_record import RestoreRecordList, list_restores, start_recorded_restore
 from services.secrets_store_snapshot import secrets_runner
 from services.ssh_utils import ssh_destination_args, ssh_options
 
@@ -185,15 +186,24 @@ async def restore_backup(
         if reason := await missing_file_reason(backup):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
 
-        job_id = str(uuid.uuid4())[:16]
-        job = functools.partial(_run_restore, job_id, backup_id, backup.node_id)
-        if not backup_jobs.start_restore(backup_id, backup.node_id, job, fire_and_forget, job_id):
+        job_id = await start_recorded_restore(db, backup_id, backup.node_id, fire_and_forget)
+        if job_id is None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT, detail="A Redis backup or restore is already running"
             )
 
     logger.info("Restore started: %s from backup %s", job_id, backup_id)
     return BackupRestoreResponse(success=True, message="Restore job started", job_id=job_id)
+
+
+@router.get("/restores", response_model=RestoreRecordList)
+async def get_restores(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    _: Annotated[dict, Depends(get_current_user)],  # as the list of backups: a message can name paths on a node
+    limit: int = Query(20, ge=1, le=200),
+) -> RestoreRecordList:
+    """The latest restores: running ones, and how the ended ones ended (#24387)."""
+    return await list_restores(db, limit)
 
 
 # =============================================================================
@@ -567,27 +577,6 @@ async def _run_backup(backup_id: str, host: str, service_type: BackupServiceType
             backup.completed_at = datetime.now(timezone.utc)
             await db.commit()
             logger.warning("Backup %s failed: unsupported service type", backup_id)
-
-
-async def _run_restore(job_id: str, backup_id: str, node_id: str) -> None:
-    """Execute restore operation asynchronously using the backup service."""
-    from services.backup import backup_service
-    from services.database import db_service
-
-    logger.info("Running restore %s from backup %s to node %s", job_id, backup_id, node_id)
-
-    async with db_service.session() as db:
-        node_result = await db.execute(select(Node).where(Node.node_id == node_id))
-        node = node_result.scalar_one_or_none()
-        if not node:
-            logger.error("Target node %s not found for restore", node_id)
-            return
-
-        success, message = await backup_service.execute_restore(db, backup_id, node)
-        if success:
-            logger.info("Restore %s completed: %s", job_id, message)
-        else:
-            logger.error("Restore %s failed: %s", job_id, message)
 
 
 # NOTE: Replication is now handled by services/replication.py using Ansible

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import ast
 import contextlib
-import functools
 import importlib.util
 import logging
 import sys
@@ -111,14 +110,9 @@ def _real_restore_route(started: list):
         "HTTPException": HTTPException,
         "status": SimpleNamespace(HTTP_404_NOT_FOUND=404, HTTP_400_BAD_REQUEST=400),
         "missing_file_reason": _noop,  # the file is there
-        "uuid": __import__("uuid"),
-        "functools": functools,
         "fire_and_forget": None,
-        "backup_jobs": SimpleNamespace(
-            restore_asked=lambda _: contextlib.nullcontext(True),
-            start_restore=lambda *args, **_: started.append(args) or True,
-        ),
-        "_run_restore": lambda *a: _noop(),
+        "backup_jobs": SimpleNamespace(restore_asked=lambda _: contextlib.nullcontext(True)),
+        "start_recorded_restore": _recording(started),
         "logger": logging.getLogger("stateful-restore-test"),
         "BackupRestoreResponse": lambda **kw: SimpleNamespace(**kw),
     }
@@ -128,6 +122,14 @@ def _real_restore_route(started: list):
 
 async def _noop(*_):
     return None
+
+
+def _recording(started: list):
+    async def _start(*args):
+        started.append(args)
+        return "job"
+
+    return _start
 
 
 @pytest.mark.parametrize("service_type", ["postgres", "secrets"])

@@ -14,16 +14,18 @@
  * stop, verify-sync, promote). /backups/replications now redirects there.
  */
 
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useSlmApi } from '@/composables/useSlmApi'
 import KnowledgeBackupCard from '@/components/KnowledgeBackupCard.vue'
+import CreateBackupDialog from '@/components/stateful/CreateBackupDialog.vue'
+import RestoreList from '@/components/stateful/RestoreList.vue'
+import { useBackupActivity } from '@/composables/useBackupActivity'
 import { useAuthStore } from '@/stores/auth'
 import { useFleetStore } from '@/stores/fleet'
 import { formatFleetDateTime } from '@/composables/useTimezone'
-import { errorText } from '@/utils/errorText'
 import { useI18n } from 'vue-i18n'
-import type { Backup, BackupRequest } from '@/types/slm'
-import { BaseModal, formatBytes, useToast } from '@autobot/ui'
+import type { BackupRequest } from '@/types/slm'
+import { BaseAlert, BaseButton, PollingPausedAlert, formatBytes, httpErrorText, useToast } from '@autobot/ui'
 const { showToast } = useToast()
 // #13307: confirm/error strings go through i18n like the rest of the view;
 // they were the only hardcoded English left in this file.
@@ -32,56 +34,49 @@ const { t } = useI18n()
 const api = useSlmApi()
 const authStore = useAuthStore()
 const fleetStore = useFleetStore()
+const { backups: backupList, restores: restoreList, reload, poller } = useBackupActivity()
+const { rows: backups, loading: isLoadingBackups, error: backupsError } = backupList
+const { rows: restores, wasRead: restoresRead, error: restoresError } = restoreList
 
-// Backups state
-const backups = ref<Backup[]>([])
-const isLoadingBackups = ref(false)
 const showCreateBackupDialog = ref(false)
-const newBackup = ref<BackupRequest>({
-  node_id: '',
-  service_type: 'redis',
-})
 const isCreatingBackup = ref(false)
 
-// Node list for dropdowns
-const nodeOptions = computed(() =>
-  fleetStore.nodeList.map((node) => ({
-    value: node.node_id,
-    label: `${node.hostname} (${node.ip_address})`,
-  }))
-)
-
-// Service types
-const serviceTypes = ['redis', 'chromadb', 'sqlite', 'secrets']
-
 onMounted(async () => {
-  await Promise.all([fetchBackups(), fleetStore.fetchNodes()])
+  await Promise.all([reload(), fleetStore.fetchNodes()])
 })
 
 // =============================================================================
 // Backups
 // =============================================================================
 
-async function fetchBackups(): Promise<void> {
-  isLoadingBackups.value = true
+/**
+ * Run an action and read the lists again. The two fail apart (#24267): a refused action says the server's
+ * reason, and a list that can't be read after an action that worked says that, not that the action failed.
+ * The lists are read after a refusal too, since a refusal often means they are out of date.
+ */
+async function act(action: () => Promise<unknown>, failedKey: string, unlistedKey: string): Promise<boolean> {
   try {
-    backups.value = await api.getBackups()
-  } finally {
-    isLoadingBackups.value = false
+    await action()
+  } catch (e) {
+    showToast(`${t(failedKey)}: ${httpErrorText(e, t('common.errors.unknown'))}`, 'error')
+    await reload()
+    return false
   }
+  if (!(await reload())) showToast(t(unlistedKey), 'warning')
+  return true
 }
 
-async function handleCreateBackup(): Promise<void> {
-  if (!newBackup.value.node_id) return
-
+async function handleCreateBackup(request: BackupRequest): Promise<void> {
   isCreatingBackup.value = true
   try {
-    await api.createBackup(newBackup.value)
-    showCreateBackupDialog.value = false
-    newBackup.value = { node_id: '', service_type: 'redis' }
-    await fetchBackups()
-  } catch (e) {
-    showToast(`${t('backupsView.createFailed')}: ${errorText(e)}`, 'error')
+    await act(
+      async () => {
+        await api.createBackup(request)
+        showCreateBackupDialog.value = false
+      },
+      'backupsView.createFailed',
+      'backupsView.createdButNotListed',
+    )
   } finally {
     isCreatingBackup.value = false
   }
@@ -91,13 +86,7 @@ async function handleRestore(backupId: string): Promise<void> {
   if (!confirm(t('backupsView.confirmRestore'))) {
     return
   }
-
-  try {
-    await api.restoreBackup(backupId)
-    await fetchBackups()
-  } catch (e) {
-    showToast(`${t('backupsView.restoreFailed')}: ${errorText(e)}`, 'error')
-  }
+  await act(() => api.restoreBackup(backupId), 'backupsView.restoreFailed', 'backupsView.restoreStartedButNotListed')
 }
 
 // #13307: deletion is irreversible and removes the stored file, so it is
@@ -107,13 +96,7 @@ async function handleDeleteBackup(backupId: string): Promise<void> {
   if (!confirm(t('backupsView.confirmDelete'))) {
     return
   }
-
-  try {
-    await api.deleteBackup(backupId)
-    await fetchBackups()
-  } catch (e) {
-    showToast(`${t('backupsView.deleteFailed')}: ${errorText(e)}`, 'error')
-  }
+  await act(() => api.deleteBackup(backupId), 'backupsView.deleteFailed', 'backupsView.deletedButNotListed')
 }
 
 // =============================================================================
@@ -156,6 +139,23 @@ function getNodeHostname(nodeId: string): string {
     <!-- #22665: the main backend's own daily backup; its route takes administrators only -->
     <KnowledgeBackupCard v-if="authStore.isAdmin" class="mb-6" />
 
+    <PollingPausedAlert
+      :poller="poller"
+      :message="t('common.polling.paused')"
+      :retry-label="t('common.polling.retry')"
+      class="mb-6"
+      @retry="poller.start('')"
+    />
+
+    <RestoreList
+      class="mb-6"
+      :restores="restores"
+      :was-read="restoresRead"
+      :error="restoresError"
+      :node-name="getNodeHostname"
+      @retry="reload"
+    />
+
     <!-- Backups Header -->
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('backupsView.backupHistory') }}</h2>
@@ -169,6 +169,11 @@ function getNodeHostname(nodeId: string): string {
         {{ $t('backupsView.createBackup') }}
       </button>
     </div>
+
+    <BaseAlert v-if="backupsError" variant="error" :title="t('backupsView.listUnreadable')" class="mb-4" data-testid="backups-error">
+      <p>{{ backupsError }}</p>
+      <BaseButton class="mt-3" variant="secondary" size="sm" @click="reload">{{ t('backupsView.retry') }}</BaseButton>
+    </BaseAlert>
 
     <!-- Backups Table -->
     <div class="card overflow-hidden">
@@ -235,7 +240,7 @@ function getNodeHostname(nodeId: string): string {
               <span v-if="backup.status === 'in_progress'" class="text-autobot-text-tertiary">-</span>
             </td>
           </tr>
-          <tr v-if="backups.length === 0 && !isLoadingBackups">
+          <tr v-if="backups.length === 0 && !isLoadingBackups && !backupsError">
             <td colspan="8" class="px-6 py-12 text-center text-autobot-text-tertiary">
               {{ $t('backupsView.noBackupsYetClick') }}
             </td>
@@ -245,62 +250,10 @@ function getNodeHostname(nodeId: string): string {
     </div>
 
     <!-- Backups Loading -->
-    <div v-if="isLoadingBackups" class="flex items-center justify-center py-12">
+    <div v-if="isLoadingBackups && backups.length === 0" class="flex items-center justify-center py-12">
       <div class="animate-spin w-8 h-8 border-4 border-autobot-primary border-t-transparent rounded-full"></div>
     </div>
 
-    <!-- Create Backup Dialog -->
-    <BaseModal
-      :close-on-esc="!isCreatingBackup"
-      v-model="showCreateBackupDialog"
-      :title="$t('backupsView.createBackup')"
-      size="sm"
-      :close-label="$t('ui.modal.closeDialog')"
-    >
-      <div class="space-y-4">
-        <!-- Node Selection -->
-        <div>
-          <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('backupsView.node') }}</label>
-          <select
-            v-model="newBackup.node_id"
-            class="w-full px-3 py-2 border border-autobot-border-strong rounded-md focus:ring-autobot-primary focus:border-autobot-primary"
-          >
-            <option value="">{{ $t('backupsView.selectANode') }}</option>
-            <option v-for="opt in nodeOptions" :key="opt.value" :value="opt.value">
-              {{ opt.label }}
-            </option>
-          </select>
-        </div>
-
-        <!-- Service Type Selection -->
-        <div>
-          <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('backupsView.serviceType') }}</label>
-          <select
-            v-model="newBackup.service_type"
-            class="w-full px-3 py-2 border border-autobot-border-strong rounded-md focus:ring-autobot-primary focus:border-autobot-primary"
-          >
-            <option v-for="svc in serviceTypes" :key="svc" :value="svc">
-              {{ svc }}
-            </option>
-          </select>
-        </div>
-      </div>
-      <template #actions>
-        <button
-          @click="showCreateBackupDialog = false"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-tertiary rounded-md hover:bg-autobot-bg-active"
-        >
-          {{ $t('backupsView.cancel') }}
-        </button>
-        <button
-          @click="handleCreateBackup"
-          :disabled="!newBackup.node_id || isCreatingBackup"
-          class="px-4 py-2 text-sm font-medium text-autobot-text-on-primary bg-autobot-primary rounded-md hover:bg-autobot-primary-hover disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-        >
-          <div v-if="isCreatingBackup" class="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full"></div>
-          {{ $t('backupsView.createBackup') }}
-        </button>
-      </template>
-    </BaseModal>
+    <CreateBackupDialog v-model="showCreateBackupDialog" :busy="isCreatingBackup" @create="handleCreateBackup" />
   </div>
 </template>

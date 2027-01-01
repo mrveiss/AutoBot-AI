@@ -8,7 +8,7 @@
  * backup of the secrets store chosen from those the server would accept.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { BaseSelectMenu, HttpError } from '@autobot/ui'
@@ -17,11 +17,15 @@ import { backendClient } from '@/testing/mockAutobotBackendClient'
 import en from '@/locales/en.json'
 
 const getBackups = vi.hoisted(() => vi.fn())
+const getSecretsBackupRules = vi.hoisted(() => vi.fn())
 
 vi.mock('@/utils/ApiClient', async (importOriginal) =>
   (await import('@/testing/mockAutobotBackendClient')).withMockedBackendClient(importOriginal),
 )
 vi.mock('@/composables/useSlmApi', () => ({ useSlmApi: () => ({ getBackups }) }))
+vi.mock('@/composables/useBackupRecordsApi', () => ({
+  useBackupRecordsApi: () => ({ getSecretsBackupRules }),
+}))
 vi.mock('@/composables/useTimezone', () => ({ formatFleetDateTime: (d: string) => d }))
 
 const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })
@@ -29,6 +33,13 @@ const texts = en.dataHygiene.oauthBundles.proposal
 const RouterLinkStub = { props: ['to'], template: '<a class="rl"><slot /></a>' }
 
 const HOUR = 3_600_000
+const TOLERANCE_S = 120
+/** The server's clock may be ahead of the browser's by *aheadMs*. */
+const rules = (aheadMs = 0) => ({
+  node_roles: ['backend'],
+  clock_skew_tolerance_s: TOLERANCE_S,
+  server_time: new Date(Date.now() + aheadMs).toISOString(),
+})
 const backup = (id: string, hoursOld: number) => ({
   backup_id: id,
   service_type: 'secrets',
@@ -53,6 +64,7 @@ async function propose(wrapper: VueWrapper): Promise<void> {
 describe('OauthBundleStripProposal (#24102)', () => {
   beforeEach(() => {
     getBackups.mockReset().mockResolvedValue([backup('backup-new-00001', 1), backup('backup-mid-00002', 20)])
+    getSecretsBackupRules.mockReset().mockImplementation(async () => rules())
     backendClient.get.mockReset()
     backendClient.post.mockReset().mockResolvedValue({ approval_id: 'appr-7', status: 'pending', action: 'strip' })
   })
@@ -138,5 +150,65 @@ describe('OauthBundleStripProposal (#24102)', () => {
     await wrapper.findAll('button').find((button) => button.text() === texts.retry)!.trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="oauth-bundle-propose"]').exists()).toBe(true)
+  })
+
+  const offered = (wrapper: VueWrapper) =>
+    wrapper.getComponent(BaseSelectMenu).props('options').map((option) => option.value)
+  const inFuture = (seconds: number) => -seconds / 3600
+
+  it('offers no backup whose time is further ahead than the server tolerates (#24267)', async () => {
+    getBackups.mockResolvedValue([
+      backup('far-ahead', inFuture(TOLERANCE_S + 60)),
+      backup('a-little-ahead', inFuture(TOLERANCE_S - 60)),
+    ])
+    expect(offered(await mountProposal())).toEqual(['a-little-ahead'])
+  })
+
+  it('says why when every backup is ahead', async () => {
+    getBackups.mockResolvedValue([backup('far-ahead', inFuture(TOLERANCE_S + 60))])
+    const wrapper = await mountProposal()
+
+    expect(wrapper.text()).toContain(texts.backupAhead)
+    expect(wrapper.find('[data-testid="oauth-bundle-propose"]').exists()).toBe(false)
+  })
+
+  it("judges by the server's clock, not the browser's", async () => {
+    getBackups.mockResolvedValue([backup('stamped-by-the-server', -1)])
+    getSecretsBackupRules.mockImplementation(async () => rules(HOUR))
+    expect(offered(await mountProposal())).toEqual(['stamped-by-the-server'])
+  })
+
+  describe('when time passes between the list and the proposal (#24267)', () => {
+    beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }))
+    afterEach(() => vi.useRealTimers())
+
+    it('sends nothing for a backup that has grown too old, and chooses another', async () => {
+      getBackups.mockResolvedValue([backup('backup-mid-00002', 20), backup('backup-new-00001', 1)])
+      const wrapper = await mountProposal()
+      vi.setSystemTime(Date.now() + 5 * HOUR)
+      await propose(wrapper)
+
+      expect(backendClient.post).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain(texts.noLongerUsable)
+      expect(offered(wrapper)).toEqual(['backup-new-00001'])
+    })
+
+    it('offers nothing once the only backup has grown too old', async () => {
+      getBackups.mockResolvedValue([backup('backup-mid-00002', 20)])
+      const wrapper = await mountProposal()
+      vi.setSystemTime(Date.now() + 5 * HOUR)
+      await propose(wrapper)
+
+      expect(backendClient.post).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain(texts.backupTooOld.replace('{hours}', '24'))
+    })
+  })
+
+  it('offers nothing when what the server tolerates cannot be read', async () => {
+    getSecretsBackupRules.mockRejectedValueOnce(new HttpError(500, undefined, { detail: 'no rules' }))
+    const wrapper = await mountProposal()
+
+    expect(wrapper.text()).toContain('no rules')
+    expect(wrapper.find('[data-testid="oauth-bundle-propose"]').exists()).toBe(false)
   })
 })

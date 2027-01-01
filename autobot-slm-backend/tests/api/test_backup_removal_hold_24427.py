@@ -25,12 +25,13 @@ from services import backup_jobs
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 _real_orm = importlib.import_module("_real_orm_import")
 _SVC = _real_orm.SLM_ROOT / "services"
-_, _, backup_service, stateful = _real_orm.import_modules_with_real_orm(
+_, _, backup_service, _, stateful = _real_orm.import_modules_with_real_orm(
     ("api.stateful",),
     path_loaded={
         "services.service_restart": _SVC / "service_restart.py",
         "services.redis_restore": _SVC / "redis_restore.py",
         "services.backup": _SVC / "backup.py",
+        "services.restore_record": _SVC / "restore_record.py",  # the restore route records what it starts
     },
 )
 _models = _real_orm.REAL_MODULES["models.database"]

@@ -60,6 +60,9 @@ export const POLLED_READ_MAX_RETRIES = 1
 export const SYNC_RUN_POLL_MS = getEnvPositiveInt(import.meta.env, 'VITE_SLM_SYNC_RUN_POLL_MS', 3_000)
 export const SYNC_RUN_ERROR_LIMIT = getEnvPositiveInt(import.meta.env, 'VITE_SLM_SYNC_RUN_ERROR_LIMIT', 40)
 
+/** The pause between two reads while the Backups page follows a backup or a restore to its end (#24267, #24387). */
+export const BACKUP_POLL_MS = getEnvPositiveInt(import.meta.env, 'VITE_SLM_BACKUP_POLL_MS', 5_000)
+
 /**
  * Consecutive failed ticks after which an SLM dashboard poller stops and shows the
  * paused alert with Retry, instead of polling a down backend forever (#19482,

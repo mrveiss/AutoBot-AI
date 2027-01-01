@@ -16,7 +16,13 @@
       <BaseSpinner size="sm" />{{ t(`${NS}.loading`) }}
     </p>
     <template v-else>
-      <BaseAlert v-if="problem" class="mb-4" variant="warning" :message="problem" data-testid="knowledge-backup-problem" />
+      <BaseAlert v-if="problem" class="mb-4" variant="warning" data-testid="knowledge-backup-problem">
+        <p>{{ problem }}</p>
+        <!-- #24267: "not started" is also what a backend that is still starting up answers, so ask again -->
+        <BaseButton v-if="schedule === 'notStarted'" class="mt-3" variant="secondary" size="sm" :loading="loading" @click="load">
+          {{ t(`${NS}.retry`) }}
+        </BaseButton>
+      </BaseAlert>
       <dl class="grid gap-4 sm:grid-cols-3 text-sm">
         <div>
           <dt class="text-autobot-text-tertiary">{{ t(`${NS}.schedule`) }}</dt>
@@ -47,7 +53,7 @@ import { formatFleetDateTime } from '@/composables/useTimezone'
 
 const NS = 'backupsView.knowledge'
 const { t } = useI18n()
-const { backup, error, load } = useKnowledgeBackupStatus()
+const { backup, loading, error, load } = useKnowledgeBackupStatus()
 
 const isRunning = computed(() => backup.value?.status === 'running')
 /** Not started is no stop: the backend answers it too while it is still starting up. */
