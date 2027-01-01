@@ -30,9 +30,7 @@
           :key="n"
           class="flex items-start gap-2 text-autobot-text-secondary"
         >
-          <svg class="w-4 h-4 mt-0.5 shrink-0 text-autobot-primary" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
-            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
-          </svg>
+          <Icon name="check-circle" size="sm" class="mt-0.5 text-autobot-primary" />
           <span>{{ $t(`views.about.capability${n}`) }}</span>
         </li>
       </ul>
@@ -53,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import Icon from '@/components/ui/Icon.vue'
 
 // Read version from Vite's env injection (set in vite.config.ts via define)
 // Falls back to '—' if not injected

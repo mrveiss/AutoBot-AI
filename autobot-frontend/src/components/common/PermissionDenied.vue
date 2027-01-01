@@ -12,18 +12,7 @@
   <div class="permission-denied">
     <div class="permission-denied__content">
       <div class="permission-denied__icon">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <circle cx="12" cy="12" r="10" />
-          <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
-        </svg>
+        <Icon name="ban" />
       </div>
 
       <h2 class="permission-denied__title">
@@ -71,6 +60,7 @@
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePermissions } from '@/composables/usePermissions'
+import Icon from '@/components/ui/Icon.vue'
 
 interface Props {
   title?: string
@@ -122,6 +112,7 @@ function goHome(): void {
 }
 
 .permission-denied__icon {
+  display: flex;
   width: 80px;
   height: 80px;
   margin: 0 auto var(--spacing-6);

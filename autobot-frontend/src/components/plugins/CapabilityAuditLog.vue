@@ -15,56 +15,23 @@
           :placeholder="$t('plugins.capabilities.filterByPlugin')"
         />
         <button class="btn-refresh" @click="fetchAuditLog" :disabled="loading">
-          <svg
-            class="refresh-icon"
-            :class="{ spinning: loading }"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-            />
-          </svg>
+          <Icon name="refresh" class="refresh-icon" :class="{ spinning: loading }" />
         </button>
       </div>
     </div>
 
     <div v-if="loading && entries.length === 0" class="loading-state">
-      <svg class="spinner" fill="none" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-        <path
-          class="opacity-75"
-          fill="currentColor"
-          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-        />
-      </svg>
+      <Icon name="spinner" size="lg" :stroke-width="4" class="spinner" />
       <span>{{ $t('plugins.capabilities.loadingAudit') }}</span>
     </div>
 
     <div v-else-if="error" class="error-banner">
-      <svg fill="currentColor" viewBox="0 0 20 20">
-        <path
-          fill-rule="evenodd"
-          d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
-          clip-rule="evenodd"
-        />
-      </svg>
+      <Icon name="exclamation-circle" />
       <span>{{ error }}</span>
     </div>
 
     <div v-else-if="filteredEntries.length === 0" class="empty-state">
-      <svg class="empty-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="1.5"
-          d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-        />
-      </svg>
+      <Icon name="file-alt" :stroke-width="1.5" class="empty-icon" />
       <p>{{ $t('plugins.capabilities.noAuditEntries') }}</p>
     </div>
 
@@ -92,6 +59,7 @@ import { useI18n } from 'vue-i18n'
 import { BaseBadge, BaseTable, type BaseTableColumn, type TableRow, type TableRowVariant } from '@autobot/ui'
 import { usePlugins, type PluginAuditEntry } from '@/composables/usePlugins'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import Icon from '@/components/ui/Icon.vue'
 
 const { getAuditLog } = usePlugins()
 const { t } = useI18n()
@@ -189,6 +157,7 @@ onMounted(() => {
 }
 
 .btn-refresh {
+  display: flex;
   padding: 0.5rem;
   background: none;
   border: 1px solid var(--border-default);
@@ -264,7 +233,7 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 
-.empty-icon {
+svg.empty-icon {
   width: var(--spacing-12);
   height: var(--spacing-12);
   margin-bottom: 1rem;

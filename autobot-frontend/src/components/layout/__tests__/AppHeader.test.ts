@@ -12,6 +12,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createMemoryHistory } from 'vue-router'
 import en from '@/i18n/locales/en.json'
 import AppHeader from '../AppHeader.vue'
+import Icon from '@/components/ui/Icon.vue'
 import { useSystemStatus } from '@/composables/useSystemStatus'
 import { SYSTEM_STATUS_KEY } from '@/composables/systemStatusContext'
 import { useUiMode } from '@/composables/useUiMode'
@@ -157,5 +158,18 @@ describe('AppHeader Minimal note (#22098)', () => {
   it('moves focus to the menu button where the toggle is not displayed', async () => {
     const { wrapper } = await showAll(true)
     expect(document.activeElement).toBe(wrapper.get('[aria-controls="mobile-nav"]').element)
+  })
+})
+
+describe('AppHeader menu button (#12729)', () => {
+  it('swaps the menu icon for the close icon while the mobile menu is open', async () => {
+    const wrapper = await mountHeader('admin')
+    const button = wrapper.get('[aria-controls="mobile-nav"]')
+    const icon = () => wrapper.get('[aria-controls="mobile-nav"]').findComponent(Icon).props('name')
+    expect(icon()).toBe('bars')
+    await button.trigger('click')
+    expect(icon()).toBe('times')
+    await button.trigger('click')
+    expect(icon()).toBe('bars')
   })
 })

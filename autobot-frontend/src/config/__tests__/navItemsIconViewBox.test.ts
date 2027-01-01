@@ -6,7 +6,7 @@
 // (nav.home reached y=21.29 in a 20-high box).
 
 import { describe, expect, it } from 'vitest'
-import { navIconItems, navItems } from '../navItems'
+import { adminMenuItems, navIconItems, navItems, profileMenuItems } from '../navItems'
 import { ICONS } from '@/components/ui/Icon.vue'
 import { bounds } from '@/test/utils/svgPath'
 
@@ -57,5 +57,27 @@ describe('nav icon viewBox (GH#12729)', () => {
     expect(home?.iconPaths).toEqual([ICONS.home])
     expect(home?.iconViewBox).toBe('0 0 24 24')
     expect(home?.iconStroke).toBe(true)
+  })
+})
+
+// #12729: an outline drawing shown without `iconStroke` is filled, and comes out
+// as a solid blot. A drawing made to be filled closes every one of its subpaths.
+// An outline whose subpaths are all closed (four squares) looks the same to this
+// check as a solid drawing, so it is not caught.
+const MENU_ITEMS = [...ALL_ITEMS, ...profileMenuItems, ...adminMenuItems]
+
+const closesEverySubpath = (d: string) => d.split(/(?=[Mm])/).every((subpath) => /[Zz]\s*$/.test(subpath))
+
+describe('nav icon fill (#12729)', () => {
+  it('tells an outline drawing from a solid one', () => {
+    expect(closesEverySubpath('M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z')).toBe(false)
+    expect(closesEverySubpath('M2 10a8 8 0 018-8v8h8a8 8 0 11-16 0z')).toBe(true)
+  })
+
+  it('fills only drawings that close every subpath', () => {
+    const filledOutlines = MENU_ITEMS.filter((item) => !item.iconStroke)
+      .filter((item) => !(item.iconPaths ?? (item.icon ? [item.icon] : [])).every(closesEverySubpath))
+      .map((item) => item.labelKey)
+    expect(filledOutlines).toEqual([])
   })
 })

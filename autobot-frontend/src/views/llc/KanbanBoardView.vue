@@ -56,10 +56,7 @@
           <!-- Human swimlane -->
           <div class="swimlane">
             <div class="swimlane-label">
-              <svg class="lane-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-              </svg>
+              <Icon name="user" class="lane-icon" />
               {{ $t('llc.kanban.human') }}
             </div>
             <div class="lane-cards">
@@ -82,10 +79,7 @@
           <!-- Agent swimlane -->
           <div class="swimlane">
             <div class="swimlane-label">
-              <svg class="lane-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-              </svg>
+              <Icon name="desktop" class="lane-icon" />
               {{ $t('llc.kanban.agent') }}
             </div>
             <div class="lane-cards">
@@ -172,6 +166,7 @@ const companyId = computed(() => route.params.companyId as string)
 const boardId = computed(() => route.params.boardId as string)
 
 import type { BoardCard, WorkItem, WorkItemSummary } from './workItemTypes'
+import Icon from '@/components/ui/Icon.vue'
 
 
 const columns = ref<BoardColumn[]>([])
@@ -492,7 +487,7 @@ onMounted(async () => {
   margin-bottom: 0.375rem;
 }
 
-.lane-icon {
+svg.lane-icon {
   width: 0.875rem;
   height: 0.875rem;
 }

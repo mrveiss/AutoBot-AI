@@ -12,6 +12,7 @@ import ScrapeTab from '@/components/knowledge/web-research/ScrapeTab.vue'
 import CrawlTab from '@/components/knowledge/web-research/CrawlTab.vue'
 import SiteMapTab from '@/components/knowledge/web-research/SiteMapTab.vue'
 import ExtractTab from '@/components/knowledge/web-research/ExtractTab.vue'
+import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
 
@@ -72,10 +73,7 @@ const tabs: Tab[] = [
     <div class="wrp-header">
       <div class="wrp-header__content">
         <h2 class="wrp-header__title">
-          <svg class="wrp-header__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
+          <Icon name="search" class="wrp-header__icon" />
           {{ t('knowledge.webResearch.title') }}
         </h2>
         <p class="wrp-header__subtitle">{{ t('knowledge.webResearch.subtitle') }}</p>
@@ -84,10 +82,7 @@ const tabs: Tab[] = [
 
     <!-- Pre-flight banner (#11665) -->
     <div v-if="researchBlocked && !bannerDismissed" class="wrp-banner" role="alert">
-      <svg class="wrp-banner__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-      </svg>
+      <Icon name="exclamation-triangle" class="wrp-banner__icon" />
       <span class="wrp-banner__text">{{ bannerText }}</span>
       <button
         type="button"
@@ -95,9 +90,7 @@ const tabs: Tab[] = [
         :aria-label="t('knowledge.webResearch.banner.dismiss')"
         @click="bannerDismissed = true"
       >
-        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true" class="wrp-banner__dismiss-icon">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-        </svg>
+        <Icon name="times" size="sm" class="wrp-banner__dismiss-icon" />
       </button>
     </div>
 
@@ -172,7 +165,7 @@ const tabs: Tab[] = [
   color: var(--text-primary);
 }
 
-.wrp-header__icon {
+svg.wrp-header__icon {
   width: 22px;
   height: 22px;
   color: var(--color-primary);
@@ -200,7 +193,7 @@ const tabs: Tab[] = [
   color: var(--text-primary);
 }
 
-.wrp-banner__icon {
+svg.wrp-banner__icon {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
@@ -550,7 +543,7 @@ const tabs: Tab[] = [
   color: var(--alert-text);
 }
 
-.wr-error__icon {
+svg.wr-error__icon.icon {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
@@ -582,7 +575,7 @@ const tabs: Tab[] = [
   text-align: center;
 }
 
-.wr-empty__icon {
+svg.wr-empty__icon.icon {
   width: var(--spacing-12);
   height: var(--spacing-12);
   opacity: 0.4;
@@ -725,7 +718,7 @@ const tabs: Tab[] = [
   flex-shrink: 0;
 }
 
-.wr-url-list__tree-icon {
+svg.wr-url-list__tree-icon.icon {
   width: var(--spacing-3-5);
   height: var(--spacing-3-5);
   flex-shrink: 0;

@@ -10,6 +10,7 @@ import { useWebResearch } from '@/composables/knowledge/useWebResearch'
 import type { CrawlResponse, CrawlPageEntry } from '@/composables/knowledge/useWebResearch'
 import { usePermissions } from '@/composables/usePermissions'
 import { createLogger } from '@/utils/debugUtils'
+import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('CrawlTab')
 const { t } = useI18n()
@@ -179,20 +180,14 @@ function reset() {
 
     <!-- Error -->
     <div v-else-if="errorMsg" class="wr-error" role="alert">
-      <svg class="wr-error__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-      </svg>
+      <Icon name="exclamation-triangle" class="wr-error__icon" />
       <span>{{ errorMsg }}</span>
       <button class="wr-error__retry" @click="submit">{{ t('knowledge.webResearch.retry') }}</button>
     </div>
 
     <!-- Empty state -->
     <div v-else-if="!result" class="wr-empty">
-      <svg class="wr-empty__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-          d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
+      <Icon name="globe" :stroke-width="1.5" class="wr-empty__icon" />
       <p>{{ t('knowledge.webResearch.crawl.emptyState') }}</p>
     </div>
 

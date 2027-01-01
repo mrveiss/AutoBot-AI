@@ -45,10 +45,7 @@
         @click="showMobileNav = !showMobileNav"
       >
         <span class="sr-only">{{ $t('nav.openMainMenu') }}</span>
-        <svg class="block h-6 w-6" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-          <path v-if="!showMobileNav" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-          <path v-else stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-        </svg>
+        <Icon :name="showMobileNav ? 'times' : 'bars'" size="lg" />
       </button>
     </div>
 
@@ -89,6 +86,7 @@ import TopNavLinks from '@/components/layout/TopNavLinks.vue'
 import NavIconCluster from '@/components/layout/NavIconCluster.vue'
 import ProfileMenu from '@/components/layout/ProfileMenu.vue'
 import MobileNavPanel from '@/components/layout/MobileNavPanel.vue'
+import Icon from '@/components/ui/Icon.vue'
 
 const emit = defineEmits<{ 'open-profile': []; 'open-status': [] }>()
 

@@ -5,6 +5,7 @@
 
 import { useI18n } from 'vue-i18n'
 import { companyStatusColor } from '@/composables/llc/llcStatus'
+import Icon from '@/components/ui/Icon.vue'
 
 export interface CompanyNode {
   id: string
@@ -45,9 +46,7 @@ const budgetBarColor = (node: CompanyNode) => {
         class="w-5 h-5 flex items-center justify-center text-autobot-text-muted hover:text-autobot-text-secondary flex-shrink-0"
         @click.stop="emit('toggle', node)"
       >
-        <svg class="w-4 h-4 transition-transform" :class="node.expanded ? 'rotate-90' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-        </svg>
+        <Icon name="chevron-right" size="sm" class="transition-transform" :class="node.expanded ? 'rotate-90' : ''" />
       </button>
       <span v-else class="w-5 flex-shrink-0" />
 
@@ -62,9 +61,7 @@ const budgetBarColor = (node: CompanyNode) => {
       </div>
 
       <span v-if="node.agent_count != null" class="text-xs text-autobot-text-muted">{{ t('llc.companyTree.agentCount', { count: node.agent_count }) }}</span>
-      <svg class="w-4 h-4 text-autobot-text-muted group-hover:text-indigo-400 transition-colors flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-      </svg>
+      <Icon name="chevron-right" size="sm" class="text-autobot-text-muted group-hover:text-indigo-400 transition-colors" />
     </div>
 
     <template v-if="node.expanded && node.children.length > 0">

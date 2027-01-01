@@ -19,16 +19,7 @@
         class="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-autobot-primary text-autobot-text-on-primary text-[10px] font-bold leading-[18px] text-center"
         aria-hidden="true"
       >{{ items.length }}</span>
-      <svg
-        class="w-3 h-3 transition-transform duration-150"
-        :class="open ? 'rotate-180' : ''"
-        fill="none"
-        stroke="currentColor"
-        viewBox="0 0 20 20"
-        aria-hidden="true"
-      >
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8l5 5 5-5" />
-      </svg>
+      <Icon name="chevron-down" size="xs" class="transition-transform duration-150" :class="open ? 'rotate-180' : ''" />
     </button>
 
     <Teleport to="body">
@@ -51,32 +42,7 @@
           class="flex items-center gap-2 px-3 py-2 text-sm transition-colors duration-150 hover:bg-autobot-bg-tertiary text-autobot-text-primary"
           @click="close"
         >
-          <svg
-            class="w-4 h-4 shrink-0"
-            :fill="item.iconStroke ? 'none' : 'currentColor'"
-            :stroke="item.iconStroke ? 'currentColor' : undefined"
-            viewBox="0 0 20 20"
-            aria-hidden="true"
-          >
-            <template v-if="item.iconPaths">
-              <path
-                v-for="(p, pi) in item.iconPaths"
-                :key="pi"
-                :d="p"
-                :fill-rule="item.iconRule"
-                :clip-rule="item.iconRule"
-              />
-            </template>
-            <path
-              v-else
-              :d="item.icon"
-              :fill-rule="item.iconRule"
-              :clip-rule="item.iconRule"
-              :stroke-linecap="item.iconStroke ? 'round' : undefined"
-              :stroke-linejoin="item.iconStroke ? 'round' : undefined"
-              :stroke-width="item.iconStroke ? '2' : undefined"
-            />
-          </svg>
+          <NavItemIcon :item="item" class="w-4 h-4 shrink-0" />
           <span>{{ $t(item.labelKey) }}</span>
         </router-link>
       </div>
@@ -87,6 +53,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
+import Icon from '@/components/ui/Icon.vue'
+import NavItemIcon from '@/components/layout/NavItemIcon.vue'
 
 type SvgFillRule = 'evenodd' | 'nonzero' | 'inherit'
 

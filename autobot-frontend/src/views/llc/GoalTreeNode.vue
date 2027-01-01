@@ -4,6 +4,7 @@
 // Author: mrveiss
 
 import { useI18n } from 'vue-i18n'
+import Icon from '@/components/ui/Icon.vue'
 
 export interface Goal {
   id: string
@@ -52,9 +53,7 @@ const statusBadgeClass = (status: string) => {
         class="w-4 h-4 flex items-center justify-center text-autobot-text-muted hover:text-autobot-text-secondary flex-shrink-0"
         @click.stop="emit('toggle', goal)"
       >
-        <svg class="w-3 h-3 transition-transform" :class="goal.expanded ? 'rotate-90' : ''" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-        </svg>
+        <Icon name="chevron-right" size="xs" class="transition-transform" :class="goal.expanded ? 'rotate-90' : ''" />
       </button>
       <span v-else class="w-4 flex-shrink-0" />
 

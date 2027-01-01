@@ -327,6 +327,7 @@ REACH_ROOTS = {
         "scripts",
         "tools",
     ),
+    "repo_tests/inline_svg_icon_ratchet_12729_test.py": ("autobot-frontend/src", "libs/autobot-ui/src"),
     "repo_tests/internal_paths_denied_at_edge_20046_test.py": (
         "autobot-infrastructure",
         "autobot-slm-backend",

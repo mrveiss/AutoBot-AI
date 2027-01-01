@@ -39,6 +39,12 @@ MID: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "One frontend tree's `.vue` files, against all tracked `.vue` including the other frontend and the kit.",
     ),
+    "inline-svg-icon-source-files": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test `.vue`, `.ts` and `.tsx` of one frontend and the kit (#12729), a subset of all tracked ones; the "
+        "other frontend grows at its own rate.",
+    ),
     "primary-fill-white-label-files": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

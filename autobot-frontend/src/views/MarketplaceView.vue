@@ -8,41 +8,20 @@
           <p class="page-subtitle">{{ $t('views.marketplace.subtitle') }}</p>
         </div>
         <BaseButton variant="outline" size="sm" :disabled="loading" @click="load" :title="$t('views.marketplace.refresh')" :aria-label="$t('views.marketplace.refresh')">
-          <svg
-            class="refresh-icon"
-            :class="{ spinning: loading }"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-            />
-          </svg>
+          <Icon name="refresh" size="sm" class="refresh-icon" :class="{ spinning: loading }" />
         </BaseButton>
       </div>
 
       <!-- Error Banner -->
       <div v-if="error" class="error-banner">
-        <svg class="error-icon" fill="currentColor" viewBox="0 0 20 20">
-          <path
-            fill-rule="evenodd"
-            d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
-            clip-rule="evenodd"
-          />
-        </svg>
+        <Icon name="exclamation-circle" size="sm" class="error-icon" />
         <span>{{ error }}</span>
       </div>
 
       <!-- Filters -->
       <div class="filters-bar">
         <div class="search-wrapper">
-          <svg class="search-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
+          <Icon name="search" size="sm" class="search-icon" />
           <input
             v-model="searchQuery"
             class="search-input"
@@ -97,23 +76,13 @@
 
       <!-- Loading -->
       <div v-if="loading" class="loading-state">
-        <svg class="spinner" fill="none" viewBox="0 0 24 24">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-        </svg>
+        <Icon name="spinner" size="xl" :stroke-width="4" class="spinner" />
         <span>{{ $t('views.marketplace.loading') }}</span>
       </div>
 
       <!-- Empty -->
       <div v-else-if="visibleEntries.length === 0" class="empty-state">
-        <svg class="empty-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="1.5"
-            d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"
-          />
-        </svg>
+        <Icon name="inbox" :stroke-width="1.5" class="empty-icon size-12!" />
         <p class="empty-title">{{ $t('views.marketplace.noResults') }}</p>
         <p class="empty-subtitle">{{ $t('views.marketplace.noResultsHint') }}</p>
       </div>
@@ -123,14 +92,7 @@
         <div v-for="entry in visibleEntries" :key="entry.name" class="plugin-card">
           <div class="card-header">
             <div class="plugin-icon">
-              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  stroke-width="2"
-                  d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z"
-                />
-              </svg>
+              <Icon name="puzzle-piece" />
             </div>
             <span :class="['status-badge', installedNames.has(entry.name) ? 'status-installed' : 'status-available']">
               {{ installedNames.has(entry.name) ? $t('views.marketplace.installed') : $t('views.marketplace.available') }}
@@ -144,15 +106,11 @@
 
             <div class="plugin-stats">
               <span class="stat-item">
-                <svg class="stat-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
+                <Icon name="download" size="xs" class="stat-icon" />
                 {{ entry.downloads.toLocaleString() }}
               </span>
               <span class="stat-item">
-                <svg class="stat-icon star-icon" fill="currentColor" viewBox="0 0 20 20">
-                  <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                </svg>
+                <Icon name="star" filled size="xs" class="stat-icon star-icon" />
                 {{ entry.rating.toFixed(1) }}
               </span>
               <span class="category-tag">{{ entry.category }}</span>
@@ -180,9 +138,7 @@
               :disabled="actionLoading[entry.name]"
               @click="handleInstall(entry.name)"
             >
-              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" class="btn-icon">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
+              <Icon name="download" class="btn-icon" />
               {{ $t('views.marketplace.install') }}
             </button>
             <button
@@ -217,6 +173,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useMarketplaceSources } from '@/composables/useMarketplaceSources'
 import MarketplaceSourcesModal from '@/components/plugins/MarketplaceSourcesModal.vue'
+import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
 const logger = createLogger('MarketplaceView')
@@ -632,7 +589,12 @@ onMounted(async () => {
   transition: opacity var(--duration-150) var(--ease-in-out);
 }
 
-.btn-icon {
+/* The button label is an inline span: an inline-block icon in it would make the button taller. */
+svg.refresh-icon {
+  display: block;
+}
+
+svg.btn-icon {
   width: 14px;
   height: 14px;
 }

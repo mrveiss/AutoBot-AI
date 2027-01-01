@@ -284,7 +284,7 @@ export const ICONS = {
     'M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9 M3 3l18 18',
   fire: 'M17.657 18.657A8 8 0 016.343 7.343S7 9 9 10c0-2 .5-5 2.986-7C14 5 16.09 5.777 17.657 7.343A7.975 7.975 0 0120 13a7.975 7.975 0 01-2.343 5.657zM9.879 16.121A3 3 0 1012.015 11L11 14H9c0 .768.293 1.536.879 2.121z',
   'power-off': 'M5.636 5.636a9 9 0 1012.728 0M12 3v9',
-  square: 'M5 5h14a1 1 0 011 1v12a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z',
+  square: 'M6 4h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2z',
   'i-cursor': 'M12 5v14M9 4c1.5 0 2.5.5 3 1.5.5-1 1.5-1.5 3-1.5M9 20c1.5 0 2.5-.5 3-1.5.5 1 1.5 1.5 3 1.5',
   'window-maximize': 'M4 6a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm0 4h16',
   flag: 'M3 21v-4m0 0V5a2 2 0 012-2h6.5l1 1H21l-3 6 3 6h-8.5l-1-1H5a2 2 0 00-2 2z',
@@ -306,6 +306,15 @@ export const ICONS = {
   archive:
     'M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4',
   'box-open': 'M5 11v7l7 3 7-3v-7M12 13v8M5 11l7 2 7-2-7-3zM5 11L2 8l7-3 3 3M19 11l3-3-7-3-3 3',
+  // Drawings that components held inline before #12729, moved unchanged: each
+  // reads better at 16 pixels than a newer drawing of the same thing.
+  microchip: 'M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z',
+  map: 'M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7',
+  'signal-slash': 'M18.364 5.636a9 9 0 010 12.728M15.536 8.464a5 5 0 010 7.072M12 12h.01M3 3l18 18',
+  // The switch between the simple and the full interface.
+  layout: 'M6 4h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2zM4 9h16M9 9v11M12.5 12.5h4v4h-4z',
+  // Bars of a timeline view.
+  timeline: 'M3 6h8M3 12h14M3 18h5',
 } as const
 
 export type IconName = keyof typeof ICONS

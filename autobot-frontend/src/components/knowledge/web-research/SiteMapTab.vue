@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { useWebResearch } from '@/composables/knowledge/useWebResearch'
 import type { SiteMapResponse, SiteMapUrlEntry } from '@/composables/knowledge/useWebResearch'
 import { createLogger } from '@/utils/debugUtils'
+import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('SiteMapTab')
 const { t } = useI18n()
@@ -128,20 +129,14 @@ function reset() {
 
     <!-- Error -->
     <div v-else-if="errorMsg" class="wr-error" role="alert">
-      <svg class="wr-error__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-      </svg>
+      <Icon name="exclamation-triangle" class="wr-error__icon" />
       <span>{{ errorMsg }}</span>
       <button class="wr-error__retry" @click="submit">{{ t('knowledge.webResearch.retry') }}</button>
     </div>
 
     <!-- Empty state -->
     <div v-else-if="!result" class="wr-empty">
-      <svg class="wr-empty__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-          d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
-      </svg>
+      <Icon name="map" :stroke-width="1.5" class="wr-empty__icon" />
       <p>{{ t('knowledge.webResearch.siteMap.emptyState') }}</p>
     </div>
 
@@ -176,10 +171,7 @@ function reset() {
           class="wr-url-list__item"
           :style="{ paddingLeft: entry.depth * 16 + 'px' }"
         >
-          <svg class="wr-url-list__tree-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-          </svg>
+          <Icon name="link" class="wr-url-list__tree-icon" />
           <div class="wr-url-list__content">
             <a :href="entry.url" target="_blank" rel="noopener noreferrer" class="wr-url-list__link">{{ entry.url }}</a>
             <span v-if="entry.title" class="wr-url-list__title">{{ entry.title }}</span>

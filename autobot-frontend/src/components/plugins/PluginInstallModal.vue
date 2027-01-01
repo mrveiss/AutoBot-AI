@@ -38,20 +38,7 @@
             class="file-input"
             @change="onFileChange"
           />
-          <svg
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-            class="drop-icon"
-            aria-hidden="true"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1.5"
-              d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-            />
-          </svg>
+          <Icon name="cloud-upload-alt" size="xl" :stroke-width="1.5" class="drop-icon" />
           <span v-if="!zipFile" class="drop-label">
             {{ $t('views.plugins.install.zipPickFile') }}
           </span>
@@ -116,6 +103,7 @@ import { useI18n } from 'vue-i18n'
 import { BaseModal, BaseButton } from '@autobot/ui'
 import { usePlugins } from '@/composables/usePlugins'
 import { useTabs } from '@/composables/useTabs'
+import Icon from '@/components/ui/Icon.vue'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{

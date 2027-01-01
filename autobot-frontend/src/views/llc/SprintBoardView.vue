@@ -24,11 +24,7 @@
           :title="$t('llc.sprint.switchToTimeline')"
           @click="switchToTimeline"
         >
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="2" y="4" width="6" height="2" fill="currentColor" />
-            <rect x="2" y="8" width="10" height="2" fill="currentColor" />
-            <rect x="2" y="12" width="4" height="2" fill="currentColor" />
-          </svg>
+          <Icon name="timeline" size="sm" :stroke-width="3" />
           {{ $t('llc.sprint.timelineView') }}
         </button>
       </div>
@@ -168,6 +164,7 @@ const CHART_W = 200
 const CHART_H = 100
 
 import type { BoardCard, WorkItem, WorkItemSummary } from './workItemTypes'
+import Icon from '@/components/ui/Icon.vue'
 
 
 interface Sprint {

@@ -24,6 +24,7 @@ import { useWebSocket } from '@/composables/useWebSocket'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { usePollingJob } from '@/composables/usePollingJob'
 import type { Board, SourceCard } from './knowledgeResearchTypes'
+import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('KnowledgeResearchPanel')
 
@@ -386,10 +387,7 @@ onUnmounted(() => {
         <!-- Query bar -->
         <div class="query-bar">
           <div class="query-input-wrap">
-            <svg class="query-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
+            <Icon name="search" size="sm" class="query-icon" />
             <input
               v-model="query"
               type="text"
@@ -412,9 +410,7 @@ onUnmounted(() => {
             class="btn-stop"
             @click="stopResearch"
           >
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-              <rect x="4" y="4" width="16" height="16" rx="2" stroke-width="2" />
-            </svg>
+            <Icon name="square" class="size-3.5!" />
             {{ $t('knowledge.research.btnStop') }}
           </button>
         </div>
@@ -440,15 +436,10 @@ onUnmounted(() => {
 
         <!-- Error -->
         <div v-if="errorMsg" class="error-banner">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+          <Icon name="exclamation-triangle" size="sm" />
           <span>{{ errorMsg }}</span>
           <button class="error-dismiss" @click="errorMsg = null" :aria-label="$t('common.dismiss')">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <Icon name="times" class="size-3.5!" />
           </button>
         </div>
 
@@ -462,19 +453,13 @@ onUnmounted(() => {
         <div class="sources-list">
           <!-- Empty state -->
           <div v-if="!sources.length && !isResearching" class="sources-empty">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="40" height="40" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-                d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-            </svg>
+            <Icon name="lightbulb" :stroke-width="1.5" class="size-10!" />
             <p>{{ $t('knowledge.research.emptyState') }}</p>
           </div>
 
           <!-- Searching spinner -->
           <div v-if="!sources.length && isResearching" class="sources-searching">
-            <svg class="spin-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
+            <Icon name="refresh" size="lg" class="spin-icon" />
             <span>{{ $t('knowledge.research.searching') }}</span>
           </div>
 
@@ -505,24 +490,17 @@ onUnmounted(() => {
 
             <div class="card-footer">
               <a :href="card.url" target="_blank" rel="noopener noreferrer" class="card-link">
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                    d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                </svg>
+                <Icon name="external-link-alt" size="xs" />
                 {{ $t('knowledge.research.open') }}
               </a>
 
               <div class="card-actions" v-if="!card.decision">
                 <button v-if="ACCEPT_SOURCE_ENABLED" class="btn-accept" @click="acceptSource(card)" :title="$t('knowledge.research.acceptTitle')">
-                  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
-                  </svg>
+                  <Icon name="check" class="size-3.5!" />
                   {{ $t('knowledge.research.accept') }}
                 </button>
                 <button class="btn-reject" @click="rejectSource(card)" :title="$t('knowledge.research.rejectTitle')">
-                  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                  </svg>
+                  <Icon name="times" class="size-3.5!" />
                   {{ $t('knowledge.research.reject') }}
                 </button>
               </div>
@@ -556,18 +534,7 @@ onUnmounted(() => {
             :title="$t('knowledge.research.refreshScreenshot')"
             @click="fetchScreenshot"
           >
-            <svg
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-              width="14"
-              height="14"
-              :class="{ 'spin-icon': screenshotLoading }"
-              aria-hidden="true"
-            >
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
+            <Icon name="refresh" class="size-3.5!" :class="{ 'spin-icon': screenshotLoading }" />
           </button>
         </div>
 
@@ -586,10 +553,7 @@ onUnmounted(() => {
 
           <!-- No screenshot yet -->
           <div v-else class="viewport-empty">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" width="48" height="48" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-                d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-            </svg>
+            <Icon name="desktop" :stroke-width="1.5" class="size-12!" />
             <p>{{ isResearching ? $t('knowledge.research.waitingBrowser') : $t('knowledge.research.startQuery') }}</p>
           </div>
         </div>

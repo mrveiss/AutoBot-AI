@@ -3,10 +3,7 @@
     <!-- Header -->
     <div class="explorer-header">
       <div class="header-title">
-        <svg class="header-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
-        </svg>
+        <Icon name="database" size="xl" class="header-icon" />
         <h1>ChromaDB Explorer</h1>
       </div>
       <p class="header-subtitle">{{ $t('knowledge.chromaExplorer.subtitle') }}</p>
@@ -14,15 +11,10 @@
 
     <!-- Error Alert -->
     <div v-if="errorMessage" class="error-alert" role="alert">
-      <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
+      <Icon name="exclamation-circle" />
       <span>{{ errorMessage }}</span>
       <button @click="clearError()" :aria-label="'Close error'">
-        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-        </svg>
+        <Icon name="times" />
       </button>
     </div>
 
@@ -38,10 +30,7 @@
             class="refresh-btn"
             :aria-label="'Refresh collections'"
           >
-            <svg :class="{ spinning: isLoading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
+            <Icon name="refresh" :class="{ spinning: isLoading }" />
           </button>
         </div>
 
@@ -51,10 +40,7 @@
         </div>
 
         <div v-else-if="collections.length === 0" class="empty-state">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-              d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
-          </svg>
+          <Icon name="inbox" />
           <p>No collections found</p>
         </div>
 
@@ -71,9 +57,7 @@
         <!-- Collection Header -->
         <div class="details-header">
           <button @click="selectedCollection = null" class="back-btn">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-            </svg>
+            <Icon name="chevron-left" />
             <span>Back</span>
           </button>
           <h2>{{ selectedCollection.name }}</h2>
@@ -115,10 +99,7 @@
               :disabled="!searchQuery || isSearching"
               class="search-btn"
             >
-              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
+              <Icon name="search" />
               <span>Search</span>
             </button>
           </div>
@@ -160,9 +141,7 @@
                 :disabled="currentPage === 0 || isLoadingDocuments"
                 class="page-btn"
               >
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                </svg>
+                <Icon name="chevron-left" />
               </button>
               <span class="page-info">
                 Page {{ currentPage + 1 }} ({{ currentOffset + 1 }}-{{ Math.min(currentOffset + pageSize, selectedCollection.count) }} of {{ selectedCollection.count }})
@@ -172,9 +151,7 @@
                 :disabled="currentOffset + pageSize >= selectedCollection.count || isLoadingDocuments"
                 class="page-btn"
               >
-                <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                </svg>
+                <Icon name="chevron-right" />
               </button>
             </div>
           </div>
@@ -204,9 +181,7 @@
               <p v-if="doc.document" class="document-content">{{ doc.document }}</p>
               <div v-if="doc.metadata && Object.keys(doc.metadata).length > 0" class="document-metadata">
                 <button @click="toggleMetadata(idx)" class="metadata-toggle">
-                  <svg :class="{ rotated: expandedDocs.has(idx) }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                  </svg>
+                  <Icon name="chevron-right" :class="{ rotated: expandedDocs.has(idx) }" />
                   <span>Metadata</span>
                 </button>
                 <pre v-if="expandedDocs.has(idx)" class="metadata-content">{{ JSON.stringify(doc.metadata, null, 2) }}</pre>
@@ -218,10 +193,7 @@
 
       <!-- Empty State (no collection selected) -->
       <div v-else class="empty-selection">
-        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-            d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-        </svg>
+        <Icon name="layer-group" />
         <p>Select a collection to explore its documents</p>
       </div>
     </div>
@@ -235,6 +207,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { useTransientError } from '@/composables/useTransientError'
 import ResearchQuarantineBadge from './ResearchQuarantineBadge.vue'
+import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('ChromaDBExplorer')
 const apiClient = useApiClient()
@@ -550,6 +523,7 @@ onMounted(loadCollections)
 }
 
 .error-alert button {
+  display: flex;
   background: none;
   border: none;
   color: var(--alert-text);

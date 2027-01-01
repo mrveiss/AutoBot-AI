@@ -7,9 +7,7 @@
     <div class="panel-header">
       <h3 class="text-sm font-semibold text-autobot-text-primary">{{ $t('desktop.contextPanel.title') }}</h3>
       <button @click="refresh" :disabled="loading" class="refresh-btn" :title="$t('desktop.contextPanel.title')">
-        <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
+        <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
       </button>
     </div>
 
@@ -95,6 +93,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { createDateFormatter } from '@/utils/formatHelpers'
 import type { components } from '@/types/generated/api'
+import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
 const logger = createLogger('DesktopContextPanel')
@@ -151,7 +150,7 @@ onMounted(() => {
 }
 
 .refresh-btn {
-  @apply p-1 text-autobot-text-muted hover:text-autobot-text-primary transition-colors;
+  @apply flex p-1 text-autobot-text-muted hover:text-autobot-text-primary transition-colors;
 }
 
 .error-message {

@@ -72,14 +72,10 @@
 
     <!-- Error banner -->
     <div v-if="error" class="error-banner" role="alert">
-      <svg class="error-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-11.25a.75.75 0 00-1.5 0v4.5a.75.75 0 001.5 0v-4.5zm-.75 7a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd" />
-      </svg>
+      <Icon name="exclamation-circle" class="error-icon" />
       <span>{{ error }}</span>
       <button class="btn-dismiss" :aria-label="$t('common.dismiss')" @click="error = null">
-        <svg viewBox="0 0 20 20" fill="currentColor" class="dismiss-icon" aria-hidden="true">
-          <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-        </svg>
+        <Icon name="times" size="sm" class="dismiss-icon" />
       </button>
     </div>
 
@@ -226,9 +222,7 @@
 
     <!-- Empty state -->
     <div v-else-if="!loading && !error" class="empty-state">
-      <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
+      <Icon name="times-circle" :stroke-width="1.5" class="empty-icon" />
       <p>{{ $t('analytics.failureAnalysis.empty') }}</p>
     </div>
   </div>
@@ -238,6 +232,7 @@
 import { ref } from 'vue'
 import { BaseBadge, RiskBadge, type BadgeVariant, BaseSpinner, ownValue } from '@autobot/ui'
 import { useFailureAnalysis } from '@/composables/useFailureAnalysis'
+import Icon from '@/components/ui/Icon.vue'
 
 const { loading, error, result, analyzeFailure, clearResult } = useFailureAnalysis()
 
@@ -421,13 +416,14 @@ const COST_VARIANT: Record<string, BadgeVariant> = { low: 'success', medium: 'wa
   font-size: var(--text-sm);
 }
 
-.error-icon {
+svg.error-icon {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
 }
 
 .btn-dismiss {
+  display: flex;
   margin-left: auto;
   background: none;
   border: none;
@@ -760,7 +756,7 @@ const COST_VARIANT: Record<string, BadgeVariant> = { low: 'success', medium: 'wa
   text-align: center;
 }
 
-.empty-icon {
+svg.empty-icon {
   width: var(--spacing-12);
   height: var(--spacing-12);
   color: var(--border-default);

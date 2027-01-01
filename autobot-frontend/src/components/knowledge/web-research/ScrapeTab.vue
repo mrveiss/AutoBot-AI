@@ -10,6 +10,7 @@ import { useWebResearch } from '@/composables/knowledge/useWebResearch'
 import type { ScrapeResponse } from '@/composables/knowledge/useWebResearch'
 import { usePermissions } from '@/composables/usePermissions'
 import { createLogger } from '@/utils/debugUtils'
+import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('ScrapeTab')
 const { t } = useI18n()
@@ -135,20 +136,14 @@ function reset() {
 
     <!-- Error -->
     <div v-else-if="errorMsg" class="wr-error" role="alert">
-      <svg class="wr-error__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
-      </svg>
+      <Icon name="exclamation-triangle" class="wr-error__icon" />
       <span>{{ errorMsg }}</span>
       <button class="wr-error__retry" @click="submit">{{ t('knowledge.webResearch.retry') }}</button>
     </div>
 
     <!-- Empty state -->
     <div v-else-if="!result" class="wr-empty">
-      <svg class="wr-empty__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-          d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-      </svg>
+      <Icon name="link" :stroke-width="1.5" class="wr-empty__icon" />
       <p>{{ t('knowledge.webResearch.scrape.emptyState') }}</p>
     </div>
 

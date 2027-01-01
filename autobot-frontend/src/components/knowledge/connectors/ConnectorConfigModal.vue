@@ -20,6 +20,7 @@ import { BaseModal, BaseButton, BaseSegmented, type SegmentedOption } from '@aut
 import ConnectorOAuthButton from '@/components/knowledge/connectors/ConnectorOAuthButton.vue'
 import { createLogger } from '@/utils/debugUtils'
 import { useI18n } from 'vue-i18n'
+import Icon from '@/components/ui/Icon.vue'
 
 const logger = createLogger('ConnectorConfigModal')
 const { t } = useI18n()
@@ -622,62 +623,10 @@ function closeModal() {
           @click="selectType(card.type)"
         >
           <!-- Type Icons -->
-          <svg
-            v-if="card.type === 'file_server'"
-            class="type-card-icon"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
-            />
-          </svg>
-          <svg
-            v-else-if="card.type === 'web_crawler'"
-            class="type-card-icon"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"
-            />
-          </svg>
-          <svg
-            v-else-if="card.type === 'database'"
-            class="type-card-icon"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"
-            />
-          </svg>
-          <svg
-            v-else
-            class="type-card-icon"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="2"
-              d="M12 3v12m0 0l-4-4m4 4l4-4M3 17a2 2 0 002 2h14a2 2 0 002-2"
-            />
-          </svg>
+          <Icon v-if="card.type === 'file_server'" name="folder" size="xl" class="type-card-icon" />
+          <Icon v-else-if="card.type === 'web_crawler'" name="globe" size="xl" class="type-card-icon" />
+          <Icon v-else-if="card.type === 'database'" name="database" size="xl" class="type-card-icon" />
+          <Icon v-else name="download" size="xl" class="type-card-icon" />
           <span class="type-card-label">{{ card.label }}</span>
           <span class="type-card-desc">{{ card.description }}</span>
         </button>

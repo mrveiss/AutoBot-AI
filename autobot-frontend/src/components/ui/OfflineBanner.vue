@@ -16,20 +16,7 @@
     >
       <div class="flex items-center gap-2">
         <!-- Offline icon -->
-        <svg
-          class="w-4 h-4 shrink-0"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            d="M18.364 5.636a9 9 0 010 12.728M15.536 8.464a5 5 0 010 7.072M12 12h.01M3 3l18 18"
-          />
-        </svg>
+        <Icon name="signal-slash" size="sm" />
         <span>
           {{ t('ui.offlineBanner.backendLost') }}
           <span v-if="pendingCount > 0">
@@ -53,6 +40,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { useActionQueue } from '@/composables/useActionQueue'
+import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
 const { isOnline, isChecking } = useNetworkStatus()

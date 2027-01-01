@@ -21,11 +21,7 @@
         @click="onToggle"
       >
         <template #icon-left>
-          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-            <path d="M6 4h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2z" />
-            <path d="M4 9h16M9 9v11" />
-            <path d="M12.5 12.5h4v4h-4z" />
-          </svg>
+          <Icon name="layout" />
         </template>
         <span class="hidden xl:inline">{{ $t('nav.uiMode.label') }}</span>
       </BaseButton>
@@ -37,6 +33,7 @@
 import { computed, ref, type ComponentPublicInstance } from 'vue'
 import { BaseButton, BaseTooltip } from '@autobot/ui'
 import { useUiMode, useUiModeAnnouncer } from '@/composables/useUiMode'
+import Icon from '@/components/ui/Icon.vue'
 
 const { uiMode, toggle } = useUiMode()
 const announceMode = useUiModeAnnouncer()

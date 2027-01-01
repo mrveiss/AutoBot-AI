@@ -8,9 +8,7 @@
         class="btn-primary flex items-center gap-2"
         @click="showIssueModal = true"
       >
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-        </svg>
+        <Icon name="plus" size="sm" />
         {{ t('llmKeys.issueKey') }}
       </button>
     </div>
@@ -179,6 +177,7 @@ import { useI18n } from 'vue-i18n'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { BaseModal } from '@autobot/ui'
+import Icon from '@/components/ui/Icon.vue'
 
 const { t } = useI18n()
 const formatKeyExpiry = createDateFormatter({ kind: 'date', unit: 'seconds' })

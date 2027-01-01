@@ -59,12 +59,9 @@ test.describe('AutoBot GUI Functionality', () => {
     await expect(page.locator('#app.min-h-screen')).toBeVisible();
 
     // Check for hamburger menu button in mobile view
-    const hamburgerButton = page.locator('button svg.w-6.h-6, button[aria-label="menu"]').first();
-    if (await hamburgerButton.isVisible()) {
-      await hamburgerButton.click();
-      // Verify menu opens
-      await page.waitForTimeout(300);
-    }
+    const hamburgerButton = page.locator('button[aria-controls="mobile-nav"]');
+    await hamburgerButton.click();
+    await expect(page.locator('#mobile-nav')).toBeVisible();
   });
 
   test('should handle navigation between sections', async ({ page }) => {
