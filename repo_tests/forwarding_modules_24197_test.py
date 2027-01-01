@@ -77,8 +77,9 @@ def is_forwarding_module(source: str) -> bool:
     for node in parse_cache.parse(source).body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             imports += getattr(node, "module", None) != "__future__"
-        elif isinstance(node, ast.Assign):
-            if not all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if not all(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
                 return False
         elif not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)):
             return False
@@ -116,6 +117,12 @@ def test_a_forwarding_module_is_recognised() -> None:
     assert is_forwarding_module('"""Doc."""\nfrom __future__ import annotations\nfrom a import b\n__all__ = ["b"]\n')
 
 
+def test_every_way_of_writing_the_export_list_is_recognised() -> None:
+    assert is_forwarding_module('from a import b\n__all__: list[str] = ["b"]\n')
+    assert is_forwarding_module('from a import b\n__all__ = []\n__all__ += ["b"]\n')
+
+
 def test_a_module_with_code_of_its_own_is_not() -> None:
+    assert not is_forwarding_module("from a import b\nc: int = 1\n")
     assert not is_forwarding_module("from a import b\nc = b()\n")
     assert not is_forwarding_module('"""Only a docstring."""\n')

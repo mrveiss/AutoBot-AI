@@ -62,12 +62,12 @@ def _has_toplevel_logging_manager_import(path: Path) -> bool:
     return False
 
 
-@pytest.mark.parametrize("module_path", INIT_PATH_MODULES, ids=lambda p: str(p.relative_to(BACKEND_ROOT)))
+@pytest.mark.parametrize("module_path", INIT_PATH_MODULES, ids=lambda p: str(p.relative_to(BACKEND_ROOT.parent)))
 def test_no_logging_manager_import(module_path: Path) -> None:
     """Each config-manager init-path module must not import logging_manager at top level."""
     assert module_path.exists(), f"Module not found: {module_path}"
     assert not _has_toplevel_logging_manager_import(module_path), (
-        f"{module_path.relative_to(BACKEND_ROOT)} imports logging_manager at module level. "
+        f"{module_path.relative_to(BACKEND_ROOT.parent)} imports logging_manager at module level. "
         "Use stdlib logging.getLogger(__name__) instead to avoid circular imports "
         "(GH#7765 pattern, GH#8766)."
     )
