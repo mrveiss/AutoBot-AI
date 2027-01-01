@@ -237,10 +237,12 @@ const nodeOptions = computed(() =>
 )
 
 // The dialog reads both again each time it opens: they may have changed since the page was loaded.
-watch(showWizard, (open) => {
+watch(showWizard, async (open) => {
   if (!open) return
-  fleetStore.fetchNodes().catch((err) => logger.warn('Failed to refresh nodes:', err))
   loadRoles()
+  const read = await fleetStore.fetchNodes().then(() => true, (err) => (logger.warn('Failed to refresh nodes:', err), false))
+  // A target chosen earlier may be gone; only a complete list says so.
+  if (read && !fleetStore.incomplete && !fleetStore.getNode(newDeployment.value.node_id)) newDeployment.value.node_id = ''
 })
 
 // ===== LIFECYCLE =====
@@ -1129,7 +1131,7 @@ function getNodeHostname(nodeId: string): string {
         <div>
           <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('deploymentsView.targetNode') }}</label>
           <select
-            v-model="newDeployment.node_id"
+            v-model="newDeployment.node_id" :disabled="isCreatingDeployment"
             class="w-full px-3 py-2 border border-autobot-border-strong rounded-md focus:ring-autobot-primary focus:border-autobot-primary"
           >
             <option value="">{{ $t('deploymentsView.selectANode') }}</option>
@@ -1257,7 +1259,7 @@ function getNodeHostname(nodeId: string): string {
           <input
             type="checkbox"
             id="force-deploy"
-            v-model="newDeployment.force"
+            v-model="newDeployment.force" :disabled="isCreatingDeployment"
             class="w-4 h-4 text-autobot-primary border-autobot-border-strong rounded-sm focus:ring-autobot-primary"
           />
           <label for="force-deploy" class="text-sm text-autobot-text-secondary">{{ $t('deploymentsView.forceDeploymentSkipChecksAndRedeploy') }}</label>

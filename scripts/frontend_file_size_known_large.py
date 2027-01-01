@@ -154,7 +154,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-frontend/src/types/slm.ts": 829,
     "autobot-slm-frontend/src/views/AgentsView.vue": 709,
     "autobot-slm-frontend/src/views/CodeSyncView.vue": 1918,  # #18819: 2080 -> 2069; #20201: poll loop extracted
-    "autobot-slm-frontend/src/views/DeploymentsView.vue": 1605,  # #18819 + #14777: 1703 -> 1623; #21629: -> 1605
+    "autobot-slm-frontend/src/views/DeploymentsView.vue": 1607,  # #18819 + #14777: 1703 -> 1623; #21629: -> 1607
     "autobot-slm-frontend/src/views/FleetOverview.vue": 703,  # #14780: 786 -> 708
     "autobot-slm-frontend/src/views/MaintenanceView.vue": 782,  # #14777 batch 2: 817 -> 794; #20003: -> 790
     "autobot-slm-frontend/src/views/OrchestrationView.vue": 2182,

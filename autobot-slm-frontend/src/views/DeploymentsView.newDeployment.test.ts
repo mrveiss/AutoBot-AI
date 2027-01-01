@@ -150,12 +150,35 @@ describe('DeploymentsView new deployment dialog (#21629)', () => {
     expect(vm.newDeployment.roles).toEqual(['backend'])
   })
 
-  it('takes no new node or role while the deployment is being sent', async () => {
+  it('forgets a target that is gone when it opens again, unless the list could not be read', async () => {
+    h.nodes = [node('node-a', 'online')]
+    const { wrapper, vm } = await openDialog()
+    await wrapper.get('select').setValue('node-a')
+    const reopen = async () => {
+      vm.showWizard = false
+      await flushPromises()
+      vm.showWizard = true
+      await flushPromises()
+    }
+
+    h.nodes = []
+    h.nodeReadFails = true
+    await reopen()
+    expect(vm.newDeployment.node_id).toBe('node-a')
+
+    h.nodeReadFails = false
+    await reopen()
+    expect(vm.newDeployment.node_id).toBe('')
+  })
+
+  it('takes no change while the deployment is being sent', async () => {
     const { wrapper, vm } = await openDialog()
     vm.isCreatingDeployment = true
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="deploy-add-node"]').attributes('disabled')).toBeDefined()
+    for (const control of ['[data-testid="deploy-add-node"]', 'select', '#force-deploy']) {
+      expect(wrapper.get(control).attributes('disabled'), control).toBeDefined()
+    }
     await wrapper.findAll('div.cursor-pointer').find((d) => d.text().includes('backend role'))!.trigger('click')
     expect(vm.newDeployment.roles).toEqual([])
   })
