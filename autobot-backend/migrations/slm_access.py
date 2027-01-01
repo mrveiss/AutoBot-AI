@@ -15,10 +15,12 @@ them was refused ("permission denied for table users") wherever the two roles di
 
 Only the tables those pages use are named, each with the rights their services need. The SLM hides users and
 teams and removes none, so it gets no DELETE on them, and no right on any other table. Each run may repeat
-the grants. Where both programs use one role (docker compose), or the SLM's role does not exist on this
-server, there is nothing to grant.
+the grants. Where both programs use one role (docker compose) there is nothing to grant. The role's name comes
+from ``SLM_POSTGRES_USER``, which the update sets from the inventory; a name this server does not know is told,
+because the SLM would stay refused under the name it really uses.
 
-Exit codes: 0 done or nothing to do, 2 operational error, 5 a right is still missing (each one is named).
+Exit codes: 0 done or nothing to do, 2 operational error, 5 a right is still missing (each one is named),
+6 the SLM's role does not exist on this server.
 """
 
 import asyncio
@@ -38,6 +40,7 @@ logger = logging.getLogger("migrations.slm_access")
 EXIT_OK = 0
 EXIT_ERROR = 2
 EXIT_INCOMPLETE = 5
+EXIT_NO_SLM_ROLE = 6
 
 #: Table -> the rights the SLM's user and team services need on it.
 SLM_TABLE_RIGHTS: dict[str, tuple[str, ...]] = {
@@ -52,19 +55,22 @@ SLM_TABLE_RIGHTS: dict[str, tuple[str, ...]] = {
 }
 
 
+class SlmRoleMissing(LookupError):
+    """The role that should get the rights does not exist on this server."""
+
+
 def _slm_role() -> str:
     return env_str("SLM_POSTGRES_USER", postgres_identity.SLM_DB_ROLE) or postgres_identity.SLM_DB_ROLE
 
 
 async def _needs_grants(conn: AsyncConnection, role: str) -> bool:
-    """Whether *role* is a login of its own on this server."""
+    """Whether *role* is not the one this runs as; raises :class:`SlmRoleMissing` when the server has no such role."""
     if (await conn.execute(text("SELECT current_user"))).scalar_one() == role:
         logger.info("The SLM uses the backend's own database role: nothing to grant.")
         return False
     known = await conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :role"), {"role": role})
     if known.first() is None:
-        logger.info("The SLM's database role does not exist on this server: nothing to grant.")
-        return False
+        raise SlmRoleMissing(role)
     return True
 
 
@@ -97,7 +103,10 @@ async def _missing_rights(conn: AsyncConnection, role: str) -> list[str]:
 
 
 async def grant_slm_rights(url: str, role: str) -> list[str]:
-    """Give *role* its rights in the database at *url*; returns those it still lacks."""
+    """Give *role* its rights in the database at *url*; returns those it still lacks.
+
+    Raises :class:`SlmRoleMissing` when the server has no such role.
+    """
     engine = create_async_engine(as_async_url(url))
     try:
         async with engine.begin() as conn:
@@ -113,8 +122,16 @@ async def grant_slm_rights(url: str, role: str) -> list[str]:
 def main() -> int:
     """Grant the rights and say what is still missing."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)-5.5s [%(name)s] %(message)s")
+    role = _slm_role()
     try:
-        missing = asyncio.run(grant_slm_rights(get_url(), _slm_role()))
+        missing = asyncio.run(grant_slm_rights(get_url(), role))
+    except SlmRoleMissing:
+        logger.warning(
+            "No rights were granted: the SLM's database role %s does not exist on this server. If the SLM uses "
+            "another role, name it as db_user in the inventory.",
+            role,
+        )
+        return EXIT_NO_SLM_ROLE
     except Exception as exc:
         logger.error("The SLM's rights on the user tables could not be settled: %s", type(exc).__name__)
         return EXIT_ERROR

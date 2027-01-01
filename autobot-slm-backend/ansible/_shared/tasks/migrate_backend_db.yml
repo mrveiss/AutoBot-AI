@@ -21,12 +21,14 @@
 #
 # Last, the SLM's own database role gets its rights on the user tables (migrations/slm_access.py): only here
 # do the tables exist for certain, and only the role that made them can grant. A missing right stops the SLM's
-# pages for AutoBot users and teams, not the backend, so it is reported by name and does not end the update.
+# pages for AutoBot users and teams, not the backend, so it is reported by name and does not end the update. The
+# same goes for a role the server does not know. `slm_access_report` carries either into the update's summary.
 #
 # Caller must set:
 #   migration_code_dir  — absolute path to the backend checkout (chdir/PYTHONPATH).
 #   migration_user      — the user that owns the checkout / runs alembic.
 # Caller may set:
+#   db_user             — the SLM's database role, the variable the postgresql role makes it from (default slm_app).
 #   migration_name_prefix — task-name prefix for log readability (default "").
 #   migration_become      — whether to `become` for the run-as user (default true).
 
@@ -82,11 +84,20 @@
   become_user: "{{ migration_user }}"
   environment:
     PYTHONPATH: "{{ migration_code_dir }}"
+    SLM_POSTGRES_USER: "{{ db_user | default('slm_app') }}"
   register: slm_access_result
   changed_when: false
-  failed_when: slm_access_result.rc not in [0, 5]  # 5: a right is missing, named by the next task
+  failed_when: slm_access_result.rc not in [0, 5, 6]  # 5: a right is missing, 6: the role is; both are told below
 
-- name: "{{ migration_name_prefix }}Report the rights the SLM still lacks on the user tables"
+- name: "{{ migration_name_prefix }}Keep what the SLM still lacks on the user tables"
+  ansible.builtin.set_fact:
+    slm_access_report: >-
+      {{ inventory_hostname }}:
+      {{ slm_access_result.stderr_lines | default([]) | select('match', '^WARN') | join(' ')
+         | default('exit ' ~ slm_access_result.rc, true) }}
+  when: slm_access_result.rc | default(0) in [5, 6]
+
+- name: "{{ migration_name_prefix }}Report what the SLM still lacks on the user tables"
   ansible.builtin.debug:
-    msg: "{{ slm_access_result.stderr_lines | default([]) }}"
-  when: slm_access_result.rc | default(0) == 5
+    msg: "{{ slm_access_report }}"
+  when: slm_access_result.rc | default(0) in [5, 6]

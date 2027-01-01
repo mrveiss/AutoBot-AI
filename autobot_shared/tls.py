@@ -15,7 +15,7 @@ import os
 import ssl
 from typing import Optional
 
-from autobot_shared.env_utils import env_flag
+from autobot_shared.env_utils import env_flag, env_str
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 
@@ -71,6 +71,18 @@ def _project_ca_fallback() -> str:
     project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cert_dir = os.environ.get("AUTOBOT_TLS_CERT_DIR", DEFAULT_TLS_CERT_DIR)
     return os.path.join(project_root, cert_dir, "ca", "ca-cert.pem")
+
+
+def fleet_ca_path() -> str:
+    """The fleet CA's certificate in this node's certificate directory; there may be no such file (yet).
+
+    An update puts it there (``place_fleet_ca.yml``) once every node has a certificate from that CA. It is in no
+    system trust store, and the backend's environment names it only from the next time that file is rendered.
+    """
+    from autobot_shared.env_registry_tls import DEFAULT_TLS_REMOTE_CERT_DIR
+
+    cert_dir = env_str("AUTOBOT_TLS_REMOTE_CERT_DIR", DEFAULT_TLS_REMOTE_CERT_DIR) or DEFAULT_TLS_REMOTE_CERT_DIR
+    return os.path.join(cert_dir, "ca-cert.pem")
 
 
 def get_internal_tls_context(

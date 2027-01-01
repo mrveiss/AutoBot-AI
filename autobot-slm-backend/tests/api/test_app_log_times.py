@@ -47,7 +47,7 @@ def on_node(monkeypatch):
     answers: dict[str, tuple[int, str, str]] = {}
 
     async def run(_node, tokens):
-        return answers[tokens[0]]
+        return answers.get(tokens[0], (127, "", "not found"))
 
     monkeypatch.setattr(_api, "_run_on_node", run)
     return answers
@@ -105,9 +105,38 @@ def test_an_old_traceback_is_filtered_out_with_its_line():
     ("answer", "hours"),
     [((0, "+0200\n", ""), 2), ((0, "-0500\n", ""), -5), ((0, "no offset", ""), 0), ((127, "", "not found"), 0)],
 )
-async def test_the_zone_is_the_offset_the_node_gives_else_utc(on_node, answer, hours):
+async def test_without_a_name_the_zone_is_the_offset_the_node_gives_else_utc(on_node, answer, hours):
     on_node["date"] = answer
     assert (await _api._node_time_zone(_NODE)).utcoffset(None) == timedelta(hours=hours)
+
+
+async def test_a_line_from_before_a_clock_change_has_the_offset_of_its_own_day(on_node):
+    """Read in summer with the offset of that day alone, every winter line was an hour off."""
+    on_node["readlink"] = (0, "/usr/share/zoneinfo/Europe/Riga\n", "")
+    on_node["date"] = (0, "+0300\n", "")
+    zone = await _api._node_time_zone(_NODE)
+    lines = ["2026-01-10 12:00:00 INFO in winter", "2026-07-10 12:00:00 INFO in summer"]
+    assert [entry.timestamp for entry in _api._build_app_log_entries(lines, zone)] == [
+        datetime(2026, 7, 10, 9, tzinfo=timezone.utc),
+        datetime(2026, 1, 10, 10, tzinfo=timezone.utc),
+    ]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (0, "/etc/localtime\n", ""),
+        (0, "/usr/share/zoneinfo/No/Such_Zone\n", ""),
+        (0, "/usr/share/zoneinfo/../../../etc/passwd\n", ""),
+        (0, "/usr/share/zoneinfo/\n", ""),
+        (1, "", ""),
+    ],
+    ids=["no name", "unknown here", "no zone's name", "empty", "refused"],
+)
+async def test_a_zone_that_cannot_be_named_falls_back_to_the_offset(on_node, answer):
+    on_node["readlink"] = answer
+    on_node["date"] = (0, "+0200\n", "")
+    assert (await _api._node_time_zone(_NODE)).utcoffset(None) == timedelta(hours=2)
 
 
 async def test_a_line_just_written_on_a_node_west_of_utc_is_shown(on_node, monkeypatch):

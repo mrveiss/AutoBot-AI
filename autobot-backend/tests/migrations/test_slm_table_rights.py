@@ -130,9 +130,11 @@ async def test_a_role_that_may_not_grant_reports_each_missing_right(slm_login):
 
 
 async def test_nothing_is_granted_to_an_unknown_role_or_to_the_owner_itself(owner, fresh_db_url, monkeypatch):
+    """An unknown role is not "nothing to do": the SLM uses another name and stays refused under it."""
     granted = AsyncMock()
     monkeypatch.setattr(slm_access, "_grant", granted)
-    assert await slm_access.grant_slm_rights(fresh_db_url, f"nobody_{uuid.uuid4().hex[:12]}") == []
+    with pytest.raises(slm_access.SlmRoleMissing):
+        await slm_access.grant_slm_rights(fresh_db_url, f"nobody_{uuid.uuid4().hex[:12]}")
     assert await slm_access.grant_slm_rights(fresh_db_url, make_url(fresh_db_url).username) == []
     granted.assert_not_awaited()
 
@@ -143,9 +145,12 @@ async def test_nothing_is_granted_to_an_unknown_role_or_to_the_owner_itself(owne
         (AsyncMock(return_value=[]), 0),
         (AsyncMock(return_value=["users: SELECT"]), 5),
         (AsyncMock(side_effect=OSError), 2),
+        (AsyncMock(side_effect=slm_access.SlmRoleMissing("slm_other")), 6),
     ),
 )
 def test_the_exit_code_tells_the_update_what_happened(monkeypatch, outcome, code):
+    monkeypatch.setenv("SLM_POSTGRES_USER", "slm_other")
     monkeypatch.setattr(slm_access, "grant_slm_rights", outcome)
     monkeypatch.setattr(slm_access, "get_url", lambda: "postgresql+asyncpg://unused")
     assert slm_access.main() == code
+    assert outcome.await_args.args[1] == "slm_other"

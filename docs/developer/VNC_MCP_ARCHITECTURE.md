@@ -87,17 +87,19 @@ through its own origin, because its strict CSP (`connect-src 'self'`) blocks a d
 - The upstream connect passes `assert_egress_policy` (the credential origins are registered as internal origins)
   and refuses redirects. TLS to the node is verified unless `SLM_VERIFY_SSL=false`, as every SLM node call.
   Nodes have their certificate from the fleet's own CA, which is in no system trust store: both proxies trust the
-  `ca-cert.pem` that an update puts into the node's certificate directory.
+  `ca-cert.pem` that an update puts into the node's certificate directory (`fleet_ca_path` in `autobot_shared/tls.py`).
+  The main app's proxy takes the file `AUTOBOT_TLS_CA_PATH` names first. Both see a CA that is placed or replaced
+  while they run, without a restart. Without a CA the system's trust store decides, for a loopback address too.
 - In the browser, the SLM's tab (`NoVNCTool.vue`) opens that path with the sign-in in the `bearer` subprotocol and
   draws the desktop in its own page: `VncScreen` of `@autobot/vnc` with the `@novnc/novnc` client, which the SLM
   frontend installs. It opens no address of a node, so the strict CSP stays as it is. The close code tells the
   user what is wrong (4001 sign-in, 4003 not allowed, 4404 no credential, 1011 node not reached).
+- `vnc_credentials` returns this relative path as `websocket_url`, never the node address.
 
 **Whether a desktop can be viewed** (`autobot-backend/api/desktop_page_availability.py`, #22146): `novnc_available`
 in Advanced Control's capabilities, health and status is the answer of the desktop node itself, through the proxy's
 status probe. It is null when the SLM's registry cannot be read. What is installed next to the backend does not
 count: only the node with the `vnc` role has the noVNC client.
-- `vnc_credentials` returns this relative path as `websocket_url`, never the node address.
 
 **Observation Recording**:
 ```python

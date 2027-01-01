@@ -72,6 +72,7 @@ def cert_dir(tmp_path, monkeypatch) -> Path:
     directory = tmp_path / "certs"
     directory.mkdir()
     monkeypatch.setenv("AUTOBOT_TLS_REMOTE_CERT_DIR", str(directory))
+    monkeypatch.setenv("AUTOBOT_TLS_CERT_DIR", str(tmp_path / "no-project-ca"))
     return directory
 
 
@@ -88,3 +89,8 @@ async def test_any_other_certificate_is_still_refused(tmp_path, cert_dir, placed
         await asyncio.to_thread(shutil.copyfile, fleet / "ca-cert.pem", cert_dir / "ca-cert.pem")
     with pytest.raises(ssl.SSLCertVerificationError):
         await _shake_hands(_node_listener(_authority(tmp_path / "other"), tmp_path))
+
+
+def test_without_a_fleet_ca_verification_stays_on(cert_dir):
+    context = vnc_proxy_target.upstream_ssl_context()
+    assert (context.verify_mode, context.check_hostname) == (ssl.CERT_REQUIRED, True)

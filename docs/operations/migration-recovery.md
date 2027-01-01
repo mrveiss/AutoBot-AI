@@ -23,6 +23,9 @@ pipeline now runs, in order:
    module). Without them the SLM answers 503 for AutoBot users and teams.
    Exit 5 names the rights that are still missing and does not end the
    deploy: run the command by hand as the role that owns the tables.
+   Exit 6 says that the SLM's role does not exist on this server. The name
+   is the inventory's `db_user` (default `slm_app`): set it to the role the
+   SLM uses. Both are repeated in the summary at the end of an update.
 
 A refused adoption (exit 3/4) is **recoverable** — nothing was written.
 A wrong stamp would silently corrupt every future migration. That is why

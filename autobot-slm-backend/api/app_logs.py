@@ -17,6 +17,7 @@ import asyncio
 import re
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Dict, Iterable, List
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
@@ -200,8 +201,26 @@ async def _tail_app_log_file(node: Node, filename: str) -> List[str] | None:
     return None
 
 
+async def _named_node_zone(node: Node) -> tzinfo | None:
+    """The zone the node's clock is set to, with its clock changes; None when it gives no name known here."""
+    exit_code, stdout, _ = await _run_on_node(node, ["readlink", "-f", "/etc/localtime"])
+    _, found, name = stdout.strip().partition("/zoneinfo/")
+    if exit_code != 0 or not found:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (LookupError, ValueError, OSError):  # not in this machine's zone data, or no zone's name at all
+        return None
+
+
 async def _node_time_zone(node: Node) -> tzinfo:
-    """The node's offset from UTC: the services write local time without naming a zone. UTC when it does not say."""
+    """The node's time zone: the services write local time without naming one.
+
+    The zone by its name, so that a line from before a clock change has the offset of its own day. Without a name
+    the offset the node has now, and UTC when it does not give that either.
+    """
+    if zone := await _named_node_zone(node):
+        return zone
     exit_code, stdout, _ = await _run_on_node(node, ["date", "+%z"])
     try:
         if exit_code == 0:
