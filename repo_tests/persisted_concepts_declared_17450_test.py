@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import functools
 import re
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -221,7 +222,12 @@ def test_the_scan_is_not_empty() -> None:
     REACH.examined(REPO_ROOT)
     REACH.completed(read, REPO_ROOT)
     assert {concept.split()[0] for concept in found} == {"redis", "table", "process"}
-    assert _baseline(), "an empty backlog from a non-empty tree means the file was not read"
+
+
+def test_an_empty_backlog_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every concept declared or listed as a cache is the goal; the scan's reach is what must not be empty."""
+    monkeypatch.setattr(sys.modules[__name__], "_baseline", set)
+    test_the_scan_is_not_empty()
 
 
 @pytest.mark.parametrize("module", ["autobot-backend/mcp_server/auth_throttle.py", "autobot_shared/idempotency.py"])
@@ -308,6 +314,25 @@ def test_the_two_concepts_of_the_issue_are_findings_without_their_declarations(m
             "class B:\n    items = {}\n    def f(self, k):\n        self.items[k] = 1\n",
             {"process m.py:B.items"},
         ),
+        ("_seen = {}\ndef f(k):\n    [_seen for _seen in range(2)]\n    _seen[k] = 1\n", {"process m.py:_seen"}),
+        ("_seen = {}\ndef f(k):\n    def g(_seen):\n        pass\n    _seen[k] = 1\n", {"process m.py:_seen"}),
+        (
+            "_seen = {}\ndef f(k):\n    _seen = {}\n    def g():\n        global _seen\n        _seen[k] = 1\n",
+            {"process m.py:_seen"},
+        ),
+        (
+            "class S:\n    if True:\n        seen = {}\n    def f(self, k):\n        S.seen[k] = 1\n",
+            {"process m.py:S.seen"},
+        ),
+        (
+            "class S:\n    try:\n        with x():\n            seen = {}\n    finally:\n        pass\n"
+            "    def f(self, k):\n        self.seen[k] = 1\n",
+            {"process m.py:S.seen"},
+        ),
+        (
+            "import asyncio\n_records = {}\ndef f(k):\n    _records[k] = (asyncio.Lock(), {'records': [k]})\n",
+            {"process m.py:_records"},
+        ),
         ("def f(redis, ns):\n    redis.set(f\"{ns or 'default'}:x\", 1)\n", {"redis ?m.py"}),
         ("ns = 'jobs'\ndef f(redis, ns):\n    redis.set(f'{ns}:x', 1)\n", {"redis ?m.py"}),
     ],
@@ -338,6 +363,12 @@ def test_the_two_concepts_of_the_issue_are_findings_without_their_declarations(m
         "dict-under-except",
         "class-store-written-outside",
         "another-class-task-set-name",
+        "comprehension-target-does-not-shadow",
+        "nested-parameter-does-not-shadow",
+        "nested-global",
+        "class-store-under-if",
+        "class-store-under-try-with",
+        "record-beside-a-lock",
         "runtime-or-default",
         "parameter-over-constant",
     ],
@@ -362,6 +393,10 @@ def test_known_positive(source: str, expected: set[str]) -> None:
         "_kinds = {}\ndef kind(cls):\n    _kinds[cls.name] = cls\n@kind\nclass A:\n    name = 'a'\n",
         "_hooks = []\ndef add(h):\n    _hooks.append(h)\nadd(1)\n",
         "_kinds = {}\ndef register_kind(name, cls: type[Base]):\n    _kinds[name] = cls\n",
+        "def f(client: RedisSettings):\n    client.set('orders:new', 1)\n",
+        "import asyncio, time\n_locks = {}\ndef f(k):\n    _locks[k] = (asyncio.Lock(), time.monotonic())\n",
+        "_seen = {}\ndef f(k):\n    _seen = {}\n    def g():\n        _seen[k] = 1\n",
+        "_seen = {}\ndef f(k):\n    [_seen.add(k) for _seen in k]\n",
     ],
     ids=[
         "redis-read",
@@ -377,6 +412,10 @@ def test_known_positive(source: str, expected: set[str]) -> None:
         "decorator-registry",
         "filled-at-import",
         "class-registry",
+        "type-named-after-redis",
+        "lock-with-its-age",
+        "closure-over-a-local",
+        "comprehension-own-target",
     ],
 )
 def test_known_negative(source: str) -> None:

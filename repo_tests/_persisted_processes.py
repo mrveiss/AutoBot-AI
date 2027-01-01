@@ -23,6 +23,11 @@ _SINGLETON_HELPERS = frozenset(
 _CACHES = frozenset({"cache", "lru_cache"})
 _LOCKS = frozenset("Lock RLock Semaphore BoundedSemaphore Condition".split())
 _REGISTERS = re.compile(r"_?register(_|$)")
+#: Calls whose result may sit beside a lock and be lost with it: when it was made, and on which loop.
+_LOCK_METADATA = frozenset("time monotonic perf_counter get_running_loop get_event_loop".split())
+_Comprehensions = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+#: What has names of its own, so what it binds does not shadow anything around it.
+_Scopes = (*_Functions, ast.Lambda, ast.ClassDef, *_Comprehensions)
 
 #: An ``=`` that binds a container: ``= {``, ``= [``, ``= deque(``.
 _HELD_TEXT = re.compile(rf"=[\s(\\]*(?:\{{|\[|(?:[\w.]+\.)?(?:{'|'.join(sorted(_CONTAINERS))}|field)\b)")
@@ -93,7 +98,7 @@ def _instantiated(module: _Module) -> set[str]:
 
 def _class_containers(node: ast.ClassDef, single: bool) -> set[str]:
     """Attribute names of the containers *node* keeps across calls."""
-    body = list(_assignments(iter(node.body)))
+    body = list(_assignments(_in_suites(node.body)))
     decorators = {_last_name(getattr(d, "func", d)) for d in node.decorator_list}
     per_instance = "dataclass" in decorators or any(_last_name(b) == "BaseModel" for b in node.bases)
     held = set()
@@ -102,7 +107,8 @@ def _class_containers(node: ast.ClassDef, single: bool) -> set[str]:
         if _is_container(value) and (single if per_instance or is_field else True):
             held.add(_last_name(target))
     if single:
-        inits = [f for f in node.body if isinstance(f, _Functions) and f.name == "__init__"]
+        methods = [f for f in _in_suites(node.body, definitions=True) if isinstance(f, _Functions)]
+        inits = [f for f in methods if f.name == "__init__"]
         for target, value in (pair for f in inits for pair in _assignments(ast.walk(f))):
             if isinstance(target, ast.Attribute) and _is_container(value):
                 held.add(target.attr)
@@ -114,42 +120,83 @@ _Fill = tuple[str, str, bool]
 
 
 def _is_lock(value: ast.expr | None, local: dict) -> bool:
+    """A lock, or a tuple of locks and lock metadata: a record that only sits beside a lock is no lock."""
     if isinstance(value, ast.Name):
         value = local.get(value.id)
     parts = value.elts if isinstance(value, ast.Tuple) else [value]
-    return any(isinstance(p, ast.Call) and _last_name(p.func) in _LOCKS for p in parts)
+    locks = [p for p in parts if isinstance(p, ast.Call) and _last_name(p.func) in _LOCKS]
+    return bool(locks) and all(p in locks or _is_lock_metadata(p) for p in parts)
 
 
-def _fills_of(qualname: str, nodes: list[ast.AST]) -> Iterator[tuple[str, str, bool]]:
+def _is_lock_metadata(value: ast.expr) -> bool:
+    if isinstance(value, ast.Call):
+        return _last_name(value.func) in _LOCK_METADATA
+    return isinstance(value, ast.Constant)
+
+
+def _fills_of(qualname: str, nodes: list[ast.AST]) -> Iterator[_Fill]:
     local = {t.id: v for t, v in _assignments(iter(nodes)) if isinstance(t, ast.Name)}
     for dotted, value in _filled(nodes):
         yield dotted, qualname, _is_lock(value, local)
 
 
-def _at_module_level(statements: list[ast.stmt]) -> Iterator[ast.stmt]:
-    """*statements* and those of every block they hold, never a function's or a class's body."""
+def _in_suites(statements: list[ast.stmt], definitions: bool = False) -> Iterator[ast.stmt]:
+    """*statements* and those of every block they hold, never a function's or a class's body.
+
+    With *definitions*, the ``def`` and ``class`` statements themselves are among them.
+    """
     for node in statements:
         if isinstance(node, (*_Functions, ast.ClassDef)):
+            if definitions:
+                yield node
             continue
         yield node
         blocks = [getattr(node, name, []) for name in ("body", "orelse", "finalbody")]
         blocks += [part.body for part in [*getattr(node, "handlers", []), *getattr(node, "cases", [])]]
         for block in blocks:
-            yield from _at_module_level(block)
+            yield from _in_suites(block, definitions)
+
+
+def _scope_nodes(module: _Module, scope: ast.AST) -> tuple[list[ast.AST], list[ast.AST]]:
+    """The nodes of *scope* itself, and the scopes written directly inside it."""
+    own, inner = [scope], []
+    for node in own:
+        for child in module.children(node):
+            (inner if isinstance(child, _Scopes) else own).append(child)
+    return own, inner
+
+
+def _scope_fills(module: _Module, scope: ast.AST, qualname: str, held: set[str], visible: set[str]) -> Iterator[_Fill]:
+    """Fills of the module's *held* containers in *scope* and inside it, read scope by scope.
+
+    *visible* are the names that still mean the module's where *scope* is written.
+    """
+    own, inner = _scope_nodes(module, scope)
+    walrus = [n for c in inner if isinstance(c, _Comprehensions) for n in module.walk(c)]
+    walrus = [n.target for n in walrus if isinstance(n, ast.NamedExpr)]  # binds here, not in the comprehension
+    declared = {name for n in own if isinstance(n, ast.Global) for name in n.names}
+    seen = (visible - _local_names([*own, *walrus])) | (declared & held)
+    yield from (fill for fill in _fills_of(qualname, own) if fill[0] in seen)
+    if isinstance(scope, ast.ClassDef):  # a class body's names are not seen by what is written inside it
+        seen = visible
+    for child in inner:
+        named = isinstance(child, (*_Functions, ast.ClassDef))
+        inside = f"{qualname}.{child.name}" if named else qualname
+        yield from _scope_fills(module, child, inside, held, seen)
 
 
 def _module_fills(module: _Module) -> Iterator[_Fill]:
-    body = _assignments(_at_module_level(module.tree.body))
+    body = _assignments(_in_suites(module.tree.body))
     held = {t.id for t, v in body if isinstance(t, ast.Name) and _is_container(v)}
-    for qualname, _, nodes in module.functions if held else []:
-        mine = held - _local_names(nodes)
-        yield from (fill for fill in _fills_of(qualname, nodes) if fill[0] in mine)
+    for qualname, function, _ in module.outermost if held else []:
+        yield from _scope_fills(module, function, qualname, held, held)
 
 
 def _class_fills(module: _Module) -> Iterator[_Fill]:
     singles = _instantiated(module) if module.classes else set()
     for node in module.classes:
-        single = node.name in singles or any(_last_name(t) == "_instance" for t, _ in _assignments(iter(node.body)))
+        kept = _assignments(_in_suites(node.body))
+        single = node.name in singles or any(_last_name(t) == "_instance" for t, _ in kept)
         held = _class_containers(node, single)
         if not held:
             continue
