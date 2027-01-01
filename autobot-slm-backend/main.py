@@ -87,6 +87,7 @@ from middleware import install_middleware
 from services.a2a_card_fetcher import start_card_refresh_task
 from services.auth import require_service_management, require_service_management_or_internal
 from services.background_tasks import cancel_and_wait
+from services.backup_jobs import running_restores
 from services.compose_fleet import (
     _compose_nodes_enabled,
     seed_compose_nodes,
@@ -107,10 +108,7 @@ from services.node_seeder import heal_existing_slm_node_roles
 from services.pending_backend_copy_deletes import start_pending_copy_delete_worker
 from services.reconciler import reconciler_service
 from services.schedule_executor import start_schedule_executor, stop_schedule_executor
-from services.security_posture_auditor import (
-    start_security_posture_auditor,
-    stop_security_posture_auditor,
-)
+from services.security_posture_auditor import start_security_posture_auditor, stop_security_posture_auditor
 from services.startup_reconcile import startup_reconcile
 
 # #12488: split root-logger output by level instead of a single stdout
@@ -338,6 +336,7 @@ async def lifespan(app: FastAPI):
         (version_checker_task, "Version checker stopped"),
         (a2a_card_task, "A2A card refresh task stopped"),
         (copy_delete_task, "Pending backend-copy delete worker stopped"),
+        *running_restores(),  # #24367: uvicorn ends the process without cancelling tasks; Redis would stay off
     )
     stop_schedule_executor()
     logger.info("Schedule executor stopped")

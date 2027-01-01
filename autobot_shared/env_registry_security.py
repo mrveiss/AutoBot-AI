@@ -482,3 +482,83 @@ register_env_var(
         component="auth",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FIREWALL_BLOCK_THRESHOLD",
+        type=str,
+        default="HIGH",
+        description="Injection risk from which the content firewall blocks.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FIREWALL_QUARANTINE_THRESHOLD",
+        type=str,
+        default="MODERATE",
+        description="Injection risk from which the content firewall quarantines.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FIREWALL_ESCALATE",
+        type=bool,
+        default=False,
+        description="Ask a person instead of blocking.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONTENT_REACH_RESPECT_ROBOTS",
+        type=bool,
+        default=True,
+        description="Obey robots.txt when fetching content; 0, false or no turns it off.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EMBED_ALLOWED_ORIGINS",
+        type=str,
+        default="*",
+        description="Origins allowed to embed the chat, comma separated.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_EMBED_TRUSTED_PROXIES",
+        type=str,
+        default="",
+        description="Proxies whose forwarded address the embedded chat trusts.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_REQUIRE_WS_AUTH",
+        type=bool,
+        default=True,
+        description="Require authentication on WebSocket connections.",
+        component="security",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PROVIDER_OAUTH_ALLOWED_HOSTS",
+        type=str,
+        default="",
+        description="Extra hosts provider OAuth may call, comma separated.",
+        component="security",
+    )
+)
