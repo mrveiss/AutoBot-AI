@@ -329,16 +329,15 @@ def test_a_resumed_operation_reaches_the_panel_without_its_raw_checkpoint(integr
     json.dumps(response.json())
 
 
-def test_a_migrated_operation_records_its_creator(integration):
-    """#17027 review: the migrator had the same unaccepted ``estimated_items`` argument, and no creator."""
+def test_migrating_by_name_is_refused_and_nothing_is_started(integration):
+    """#24547: the route ran a sleep and answered "migrated" for any name."""
     with patch("utils.operation_timeout_integration.operation_integration_manager", integration):
         response = _client(integration, ADMIN).post(
             "/migrate/existing", params={"operation_name": "legacy-job", "timeout_seconds": 60}
         )
 
-    assert response.status_code == 200, response.text
-    operation = integration.operation_manager.operations[response.json()["operation_id"]]
-    assert operation.metadata["created_by"] == "root"
+    assert response.status_code == 501, response.text
+    assert not integration.operation_manager.operations
 
 
 @pytest.mark.parametrize(("caller", "owner"), [(ALICE, "alice"), (ADMIN, "bob")], ids=["its creator", "an admin"])

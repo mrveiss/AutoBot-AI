@@ -11,7 +11,6 @@ cross-host, and falls back to single-worker mode when workers drop mid-run.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
@@ -247,7 +246,7 @@ class PipelineDispatcher:
         return tokens
 
     # ------------------------------------------------------------------
-    # Simulated worker calls (real impl talks to NPU worker HTTP API)
+    # Worker transport: not implemented, so a run is refused (#24547)
     # ------------------------------------------------------------------
 
     async def _call_worker(
@@ -257,14 +256,12 @@ class PipelineDispatcher:
         prompt: str,
         max_tokens: int,
     ) -> List[str]:
-        await asyncio.sleep(0)  # yield; real impl awaits HTTP response
-        count = max(1, max_tokens // max(1, layer_count // 8 + 1))
-        return [f"tok_{worker.worker_id}_{i}" for i in range(count)]
+        """Not implemented: no client sends a shard to an NPU worker."""
+        raise NotImplementedError(f"NPU pipeline inference on worker {worker.worker_id!r} is not implemented")
 
     async def _simulate_layer_transfer(self, src: PipelineWorker, dst: PipelineWorker) -> float:
-        """Return simulated transfer latency in ms."""
-        await asyncio.sleep(0)
-        return 2.5  # nominal 2.5 ms cross-host hop
+        """Transfer latency in ms. Nothing can be measured, so the cost has no bound."""
+        return float("inf")
 
     # ------------------------------------------------------------------
     # Metrics / tracing

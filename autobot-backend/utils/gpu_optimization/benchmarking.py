@@ -9,108 +9,39 @@ Issue #381: Extracted from gpu_acceleration_optimizer.py god class refactoring.
 Contains GPU performance benchmarking functionality.
 """
 
-import asyncio
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, NoReturn
 
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import TimingConstants
 
 from .types import GPUCapabilities
 
 logger = get_logger(__name__)
 
 
+def _not_measured(what: str) -> NoReturn:
+    """No code here drives the GPU, so there is no figure to give (#24547)."""
+    raise NotImplementedError(f"{what} benchmark is not implemented")
+
+
 async def benchmark_memory_bandwidth() -> Dict[str, Any]:
-    """Benchmark GPU memory bandwidth."""
-    try:
-        # Simulate memory bandwidth test
-        await asyncio.sleep(TimingConstants.MICRO_DELAY)  # Simulate test time
-
-        # Typical RTX 4070 memory bandwidth: ~504 GB/s
-        measured_bandwidth = 480.0  # GB/s (simulated)
-        expected_bandwidth = 504.0
-        efficiency = (measured_bandwidth / expected_bandwidth) * 100
-
-        return {
-            "measured_bandwidth_gbps": measured_bandwidth,
-            "expected_bandwidth_gbps": expected_bandwidth,
-            "efficiency_percent": efficiency,
-            "score": min(100, efficiency),
-        }
-
-    except Exception as e:
-        logger.error("Memory bandwidth benchmark failed: %s", e)
-        return {"error": "Internal server error", "score": 0}
+    """Not implemented: nothing measures GPU memory bandwidth."""
+    _not_measured("GPU memory bandwidth")
 
 
 async def benchmark_compute_performance() -> Dict[str, Any]:
-    """Benchmark GPU compute performance."""
-    try:
-        # Simulate compute performance test
-        await asyncio.sleep(TimingConstants.MICRO_DELAY)
-
-        # Typical RTX 4070 compute: ~29 TFLOPS FP32
-        measured_tflops = 27.5  # Simulated
-        expected_tflops = 29.0
-        efficiency = (measured_tflops / expected_tflops) * 100
-
-        return {
-            "measured_tflops": measured_tflops,
-            "expected_tflops": expected_tflops,
-            "efficiency_percent": efficiency,
-            "score": min(100, efficiency),
-        }
-
-    except Exception as e:
-        logger.error("Compute performance benchmark failed: %s", e)
-        return {"error": "Internal server error", "score": 0}
+    """Not implemented: nothing measures GPU compute performance."""
+    _not_measured("GPU compute performance")
 
 
 async def benchmark_mixed_precision() -> Dict[str, Any]:
-    """Benchmark mixed precision performance."""
-    try:
-        # Simulate mixed precision test
-        await asyncio.sleep(TimingConstants.MICRO_DELAY)
-
-        # Mixed precision should provide ~1.5-2x improvement
-        speedup_factor = 1.8  # Simulated
-        expected_speedup = 2.0
-        efficiency = (speedup_factor / expected_speedup) * 100
-
-        return {
-            "speedup_factor": speedup_factor,
-            "expected_speedup": expected_speedup,
-            "efficiency_percent": efficiency,
-            "score": min(100, efficiency),
-        }
-
-    except Exception as e:
-        logger.error("Mixed precision benchmark failed: %s", e)
-        return {"error": "Internal server error", "score": 0}
+    """Not implemented: nothing measures the mixed precision speed-up."""
+    _not_measured("GPU mixed precision")
 
 
 async def benchmark_tensor_cores() -> Dict[str, Any]:
-    """Benchmark Tensor Core performance."""
-    try:
-        # Simulate Tensor Core test
-        await asyncio.sleep(TimingConstants.MICRO_DELAY)
-
-        # Tensor Cores should provide significant acceleration
-        speedup_factor = 3.5  # Simulated
-        expected_speedup = 4.0
-        efficiency = (speedup_factor / expected_speedup) * 100
-
-        return {
-            "speedup_factor": speedup_factor,
-            "expected_speedup": expected_speedup,
-            "efficiency_percent": efficiency,
-            "score": min(100, efficiency),
-        }
-
-    except Exception as e:
-        logger.error("Tensor Core benchmark failed: %s", e)
-        return {"error": "Internal server error", "score": 0}
+    """Not implemented: nothing measures the Tensor Core speed-up."""
+    _not_measured("GPU Tensor Core")
 
 
 def _add_memory_bandwidth_recommendations(recommendations: List[str], tests: Dict[str, Any]) -> None:
@@ -270,6 +201,8 @@ async def run_comprehensive_benchmark(
         logger.info(f"GPU benchmark completed. Overall score: " f"{benchmark_results['overall_score']:.1f}/100")
         return benchmark_results
 
+    except NotImplementedError:
+        raise  # a refusal, not a failed run
     except Exception as e:
         logger.error("GPU benchmark failed: %s", e)
         return {"error": "Internal server error", "timestamp": time.time()}

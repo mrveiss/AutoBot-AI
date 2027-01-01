@@ -82,6 +82,19 @@ class TestRunGpuBenchmarkResponsePayload:
         body = response.json()
         assert body["benchmark"]["compute_score"] == 987
 
+    def test_answers_501_when_nothing_measures_the_gpu(self):
+        client = _make_client()
+        with (
+            patch("utils.gpu_acceleration_optimizer.gpu_optimizer", _available_optimizer()),
+            patch(
+                "utils.gpu_acceleration_optimizer.benchmark_gpu",
+                new=AsyncMock(side_effect=NotImplementedError("GPU memory bandwidth benchmark is not implemented")),
+            ),
+        ):
+            response = client.post("/api/gpu/benchmark")
+
+        assert response.status_code == 501
+
 
 class TestOptimizeGpuMultimodalResponsePayload:
     def test_returns_the_real_optimization_result_on_the_wire(self):

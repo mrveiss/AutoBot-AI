@@ -26,7 +26,6 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_LONG_RUNNING, DROP_REASON_CLIENT_SEND_FAILED
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.security.failure_description import describe_failure
-from autobot_shared.subprocess_reap import communicate_or_kill
 from constants.threshold_constants import TimingConstants
 from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
 from utils.catalog_http_exceptions import raise_server_error, raise_validation_error
@@ -39,6 +38,7 @@ from .long_running_operations_framework import (
     OperationPriority,
     OperationStatus,
     OperationType,
+    run_test_file,
 )
 
 logger = get_logger(__name__)
@@ -209,28 +209,6 @@ class OperationIntegrationManager:
             test_files.extend(pattern_files)
         return test_files
 
-    async def _run_single_test(self, test_file) -> Dict[str, Any]:
-        """Run a single test file and return the result."""
-        try:
-            process = await asyncio.create_subprocess_exec(
-                *("python", "-m", "pytest", str(test_file), "-v"),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, stderr = await communicate_or_kill(process, timeout=300)
-            return {
-                "file": str(test_file),
-                "exit_code": process.returncode,
-                "output": stdout.decode("utf-8"),
-                "errors": stderr.decode("utf-8"),
-            }
-        except asyncio.TimeoutError:
-            return {
-                "file": str(test_file),
-                "exit_code": -1,
-                "error": "Test timed out",
-            }
-
     def _calculate_test_success_rate(self, results: List[Dict[str, Any]]) -> float:
         """Calculate the success rate from test results."""
         if not results:
@@ -254,7 +232,7 @@ class OperationIntegrationManager:
             results = []
             for i, test_file in enumerate(test_files):
                 await exec_context.update_progress(f"Running {test_file.name}", i, len(test_files))
-                result = await self._run_single_test(test_file)
+                result = await run_test_file(test_file)
                 results.append(result)
 
             return {

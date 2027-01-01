@@ -66,13 +66,12 @@ from autobot_shared.missing_dep import optional_import
 _lro = optional_import("utils.long_running_operations_framework", ["OperationStatus", "OperationType"])
 _lro_int = optional_import(
     "utils.operation_timeout_integration",
-    ["CreateOperationRequest", "FAILED_OPERATION_STATUSES", "OperationMigrator", "operation_integration_manager"],
+    ["CreateOperationRequest", "FAILED_OPERATION_STATUSES", "operation_integration_manager"],
 )
 OperationStatus = _lro["OperationStatus"]  # type: ignore[assignment]
 OperationType = _lro["OperationType"]  # type: ignore[assignment]
 CreateOperationRequest = _lro_int["CreateOperationRequest"]  # type: ignore[assignment]
 FAILED_OPERATION_STATUSES = _lro_int["FAILED_OPERATION_STATUSES"]
-OperationMigrator = _lro_int["OperationMigrator"]  # type: ignore[assignment]
 operation_integration_manager = _lro_int["operation_integration_manager"]  # type: ignore[assignment]
 _OPERATIONS_AVAILABLE = bool(OperationStatus)
 if not _OPERATIONS_AVAILABLE:
@@ -228,39 +227,8 @@ async def migrate_existing_operation(
     manager=Depends(get_operation_manager),
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Migrate an existing timeout-sensitive operation to use long-running framework
-
-    This endpoint helps transition existing operations that previously used
-    simple timeouts to the new checkpoint/resume architecture.
-    """
-    try:
-        # Convert operation type
-        op_type = OperationType(operation_type.lower())
-
-        # Create a placeholder operation function
-        async def migrated_operation(context):
-            """Placeholder for migrated operation"""
-            await context.update_progress("Migration placeholder", 0, 1)
-            await asyncio.sleep(TimingConstants.STANDARD_DELAY)  # Simulate work
-            await context.update_progress("Completed", 1, 1)
-            return {"status": "migrated", "original_timeout": timeout_seconds}
-
-        operation_id = await OperationMigrator.migrate_existing_operation(
-            operation_name=operation_name,
-            operation_function=migrated_operation,
-            timeout_seconds=timeout_seconds,
-            operation_type=op_type,
-        )
-
-        migrated = await manager.operation_manager.get_operation(operation_id)
-        if migrated is not None:  # #17017: its creator is recorded like any other operation's
-            migrated.metadata["created_by"] = current_user.get("username")
-        return {"operation_id": operation_id, "status": "migrated"}
-
-    except Exception as e:
-        logger.error("Failed to migrate operation: %s", e)
-        raise HTTPException(status_code=500, detail="Migration failed")
+    """Not implemented: nothing can run an operation from its name, so nothing is migrated (#24547)."""
+    _not_implemented("Migrating an existing operation")
 
 
 # Operation status and control endpoints (proxy to integration manager)

@@ -266,7 +266,7 @@ class DistributedAgentManager:
         agent_info.health = health
         agent_info.last_health_check = now
 
-        is_healthy = health.status.value == "healthy"
+        is_healthy = health.status.value in ("healthy", "unknown")
 
         if is_healthy:
             self._on_agent_success(agent_id, agent_info)
@@ -391,8 +391,8 @@ class DistributedAgentManager:
                 available.append(info.agent)
                 continue
 
-            # CLOSED: include only if underlying health status is healthy.
-            if info.health.status.value == "healthy":
+            # CLOSED: include if healthy, or unknown (no ping to ask, #24547).
+            if info.health.status.value in ("healthy", "unknown"):
                 available.append(info.agent)
 
         return available

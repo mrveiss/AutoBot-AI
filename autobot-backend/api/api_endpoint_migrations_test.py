@@ -20741,18 +20741,12 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         testing_source = inspect.getsource(long_running_operations.start_comprehensive_testing)
         self.assertIn("CreateOperationRequest(", testing_source)
 
-    def test_batch_163_migration_preserves_operation_migrator(self):
-        """Verify migration preserves OperationMigrator for legacy migration"""
+    def test_batch_163_migrate_existing_operation_is_refused(self):
+        """Nothing can run an operation from its name, so the route refuses (#24547)"""
         long_running_operations = import_probe_module("long_running_operations")
 
-        # Verify OperationMigrator is imported
-        self.assertTrue(hasattr(long_running_operations, "OperationMigrator"))
-
-        # Verify migrate_existing_operation uses OperationMigrator
         migrate_source = inspect.getsource(long_running_operations.migrate_existing_operation)
-        self.assertIn("OperationMigrator.migrate_existing_operation(", migrate_source)
-        self.assertIn("operation_name=", migrate_source)
-        self.assertIn("timeout_seconds=", migrate_source)
+        self.assertIn("_not_implemented(", migrate_source)
 
     def test_batch_163_migration_preserves_checkpoint_resume(self):
         """Verify migration preserves checkpoint/resume functionality"""

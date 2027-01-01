@@ -400,10 +400,6 @@ if __name__ == "__main__":
         capabilities = get_gpu_capabilities()
         logger.info("GPU Capabilities: %s", json.dumps(capabilities, indent=2))
 
-        # Run benchmark
-        benchmark = await benchmark_gpu()
-        logger.info("GPU Benchmark: %s", json.dumps(benchmark, indent=2, default=str))
-
         # Monitor efficiency
         efficiency = await monitor_gpu_efficiency()
         logger.info("GPU Efficiency: %s", json.dumps(efficiency, indent=2, default=str))

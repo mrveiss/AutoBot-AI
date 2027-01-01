@@ -40,6 +40,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 from constants.threshold_constants import TimingConstants
 
 # Re-export all public API from the package
@@ -58,6 +59,9 @@ from utils.long_running_operations import (  # Types and dataclasses; Managers
 )
 
 logger = get_logger(__name__)
+
+#: How long one test file may run, in seconds.
+_TEST_FILE_TIMEOUT_S = 300
 
 # Re-export for backward compatibility
 __all__ = [
@@ -202,6 +206,25 @@ def _calculate_test_summary(
     }
 
 
+async def run_test_file(test_file: Path) -> Dict[str, Any]:
+    """Run one test file with pytest and report its exit code and output."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *("python", "-m", "pytest", str(test_file), "-v"),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await communicate_or_kill(process, timeout=_TEST_FILE_TIMEOUT_S)
+        return {
+            "file": str(test_file),
+            "exit_code": process.returncode,
+            "output": stdout.decode("utf-8"),
+            "errors": stderr.decode("utf-8"),
+        }
+    except asyncio.TimeoutError:
+        return {"file": str(test_file), "exit_code": -1, "error": "Test timed out"}
+
+
 async def _execute_single_test(
     test_file: Path,
     index: int,
@@ -225,8 +248,6 @@ async def _execute_single_test(
     Returns:
         Tuple of (test_result_dict, test_passed_bool)
     """
-    import random
-
     await context.update_progress(
         f"Running {test_file.name}",
         index,
@@ -235,11 +256,10 @@ async def _execute_single_test(
         f"Test {index + 1} of {total_tests}: {test_file.name}",
     )
 
-    await asyncio.sleep(TimingConstants.SHORT_DELAY)  # Simulate test execution
-    test_passed = random.random() > 0.1  # nosec B311  # simulated test pass rate for demo, not cryptographic
-
-    test_result = _create_test_result(test_file, test_passed, 0.5)
-    return test_result, test_passed
+    started = time.monotonic()
+    run = await run_test_file(test_file)
+    test_passed = run["exit_code"] == 0
+    return _create_test_result(test_file, test_passed, time.monotonic() - started), test_passed
 
 
 async def _save_test_checkpoint_if_needed(

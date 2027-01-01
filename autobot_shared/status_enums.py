@@ -536,14 +536,14 @@ class AgentStatus(Enum):
     """
     Canonical operational health state of a running agent (#7504).
 
-    Replaces the local class in agents/base_agent.py. Distinct from
-    AgentLifecycleStatus which tracks registry/DB lifecycle.
+    Distinct from AgentLifecycleStatus, which tracks the registry/DB lifecycle.
     """
 
     HEALTHY = "healthy"
     DEGRADED = "degraded"
     UNHEALTHY = "unhealthy"
     OFFLINE = "offline"
+    UNKNOWN = "unknown"  # the agent was not asked, or cannot answer (#24547)
 
 
 class AgentLifecycleStatus(str, Enum):

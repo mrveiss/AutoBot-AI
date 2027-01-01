@@ -36,7 +36,7 @@ class LLMServiceStatus:
 
     service_name: str
     endpoint: str
-    status: str  # healthy, degraded, offline
+    status: str  # healthy, degraded, offline, unknown
     last_check: float = field(default_factory=time.time)
     response_time: float | None = None
     error_count: int = 0
@@ -89,65 +89,24 @@ class BackgroundLLMSync:
             self.services[name] = LLMServiceStatus(service_name=name, endpoint=endpoint, status="unknown")
 
     async def check_service_health(self, service: LLMServiceStatus) -> bool:
-        """Check the health of a specific LLM service (thread-safe)."""
-        try:
-            start_time = time.time()
-
-            # For now, just simulate a health check
-            # In a real implementation, this would make actual HTTP requests
-            await asyncio.sleep(TimingConstants.MICRO_DELAY)  # Simulate network delay
-
-            response_time = time.time() - start_time
-
-            # Update service status under lock
-            async with self._lock:
-                service.response_time = response_time
-                service.last_check = time.time()
-                service.success_count += 1
-                service.status = "healthy"
-
-            logger.debug(f"Health check passed for {service.service_name} ({response_time:.3f}s)")
-            return True
-
-        except Exception as e:
-            # Update service status under lock
-            async with self._lock:
-                service.error_count += 1
-                service.status = "offline"
-                service.last_check = time.time()
-
-            logger.warning("Health check failed for %s: %s", service.service_name, e)
-            return False
+        """Not implemented: no request reaches the service, so its status stays ``unknown`` (#24547)."""
+        async with self._lock:
+            service.status = "unknown"
+            service.last_check = time.time()
+        return False
 
     async def perform_health_checks(self):
         """Perform health checks on all registered services."""
         logger.debug("Performing health checks on all LLM services...")
 
-        tasks = []
         for service in self.services.values():
-            task = asyncio.create_task(self.check_service_health(service))
-            tasks.append(task)
+            await self.check_service_health(service)
 
-        # Wait for all health checks to complete
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        healthy_count = sum(1 for result in results if result is True)
-        total_count = len(self.services)
-
-        logger.info(f"Health check complete: {healthy_count}/{total_count} services healthy")
+        logger.debug("No health check is implemented; %d LLM service(s) stay unknown", len(self.services))
 
     async def warm_connection_pools(self):
-        """Warm up connection pools for better performance."""
-        try:
-            logger.debug("Warming up LLM connection pools...")
-
-            # Simulate connection pool warming
-            await asyncio.sleep(TimingConstants.MICRO_DELAY)
-
-            logger.debug("Connection pools warmed successfully")
-
-        except Exception as e:
-            logger.warning("Failed to warm connection pools: %s", e)
+        """Not implemented: there is no connection pool to warm here (#24547)."""
+        logger.debug("LLM connection pool warming is not implemented")
 
     async def collect_performance_metrics(self):
         """Collect and log performance metrics (thread-safe)."""

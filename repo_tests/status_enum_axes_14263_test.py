@@ -67,6 +67,7 @@ _PINNED: dict[tuple[str, str], dict[str, str]] = {
         "DEGRADED": "degraded",
         "UNHEALTHY": "unhealthy",
         "OFFLINE": "offline",
+        "UNKNOWN": "unknown",
     },
 }
 

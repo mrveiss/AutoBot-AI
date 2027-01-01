@@ -302,18 +302,10 @@ async def benchmark_model(
     test_queries: List[str] = None,
     iterations: int = 3,
 ):
-    """Benchmark a specific model with test queries
+    """Benchmark a specific model with test queries. Not implemented: answers 501.
 
     Issue #744: Requires admin authentication."""
     try:
-        if not test_queries:
-            test_queries = [
-                "What is the capital of France?",
-                "Explain the concept of machine learning in simple terms.",
-                "Write a simple Python function to calculate fibonacci numbers.",
-                "Analyze the pros and cons of renewable energy sources.",
-            ]
-
         if iterations > 10:
             raise HTTPException(status_code=400, detail="Maximum 10 iterations allowed")
 
@@ -324,25 +316,8 @@ async def benchmark_model(
         if not any(model.name == model_name for model in models):
             raise HTTPException(status_code=404, detail=f"Model '{model_name}' not found")
 
-        # Note: In a real implementation, you would actually call the model here
-        # For now, we'll return a benchmark structure
-        benchmark_results = {
-            "model_name": model_name,
-            "test_queries": test_queries,
-            "iterations_per_query": iterations,
-            "status": "benchmark_scheduled",
-            "message": ("Benchmark scheduled. In a real implementation, this would run the actual model tests."),
-            "expected_metrics": [
-                "average_response_time",
-                "tokens_per_second",
-                "success_rate",
-                "quality_scores",
-                "resource_usage",
-            ],
-            "timestamp": time.time(),
-        }
-
-        return benchmark_results
+        # Nothing runs the model against the queries, so nothing is scheduled (#24547).
+        raise HTTPException(status_code=501, detail="Model benchmarking is not implemented")
 
     except HTTPException:
         raise

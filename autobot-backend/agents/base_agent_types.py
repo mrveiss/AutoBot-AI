@@ -34,7 +34,20 @@ class AgentDeploymentMode(Enum):
 
 
 # Performance optimization: O(1) lookup for available agent statuses (Issue #326)
-AVAILABLE_AGENT_STATUSES = {AgentStatus.HEALTHY, AgentStatus.DEGRADED}
+AVAILABLE_AGENT_STATUSES = {AgentStatus.HEALTHY, AgentStatus.DEGRADED, AgentStatus.UNKNOWN}
+
+#: A ping answer slower than this, in milliseconds, reads as degraded.
+DEGRADED_PING_MS = 5000
+
+
+def status_from_ping(answered: bool | None, response_time_ms: float) -> AgentStatus:
+    """The health one ping shows. ``None`` means the agent gave no answer to read (#24547)."""
+    if answered is None:
+        return AgentStatus.UNKNOWN
+    if not answered:
+        return AgentStatus.UNHEALTHY
+    return AgentStatus.DEGRADED if response_time_ms > DEGRADED_PING_MS else AgentStatus.HEALTHY
+
 
 #: How long one agent waits for another's reply, in seconds, unless the caller says otherwise.
 AGENT_REQUEST_TIMEOUT_S = 30.0

@@ -20,7 +20,6 @@ from autobot_shared.ssot_config import config
 from autobot_shared.status_enums import AgentStatus  # #7504 consolidation
 
 # Import communication protocol
-from constants.threshold_constants import TimingConstants
 from protocols.agent_communication import (
     AgentIdentity,
     MessageHeader,
@@ -45,6 +44,7 @@ from agents.base_agent_types import (  # noqa: F401
     deserialize_agent_response,
     serialize_agent_request,
     serialize_agent_response,
+    status_from_ping,
 )
 from agents.declared_scope_check import malformed_scope_response
 
@@ -123,12 +123,10 @@ class BaseAgent(ABC):
         try:
             # Test basic functionality via ping
             start_time = datetime.now(tz=timezone.utc)
-            await self._ping()
+            answered = await self._ping()
             response_time = (datetime.now(tz=timezone.utc) - start_time).total_seconds() * 1000
 
-            status = AgentStatus.HEALTHY
-            if response_time > 5000:  # 5 second threshold
-                status = AgentStatus.DEGRADED
+            status = status_from_ping(answered, response_time)
 
             # Read counters under lock (thread-safe)
             with self._stats_lock:
@@ -169,10 +167,9 @@ class BaseAgent(ABC):
                 details={},
             )
 
-    async def _ping(self) -> bool:
-        """Basic connectivity test - can be overridden by subclasses"""
-        await asyncio.sleep(TimingConstants.YIELD_INTERVAL)  # Simulate minimal processing
-        return True
+    async def _ping(self) -> bool | None:
+        """Ask the agent whether it answers. A subclass with a way to ask overrides this."""
+        return None
 
     async def _get_resource_usage(self) -> Dict[str, Any]:
         """Get current resource usage - can be overridden by subclasses"""

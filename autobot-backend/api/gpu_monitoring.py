@@ -104,15 +104,17 @@ async def run_gpu_benchmark(
 ):
     """Run a comprehensive GPU performance benchmark.
 
-    Issue #2267: Executes compute, memory bandwidth, mixed-precision, and
-    tensor-core benchmarks. May take several seconds to complete.
+    Issue #2267. Answers 501 while no benchmark measures the GPU (#24547).
     """
     from utils.gpu_acceleration_optimizer import benchmark_gpu, gpu_optimizer
 
     if not gpu_optimizer.gpu_available:
         raise _gpu_unavailable_error()
 
-    result = await benchmark_gpu()
+    try:
+        result = await benchmark_gpu()
+    except NotImplementedError:
+        raise HTTPException(status_code=501, detail="GPU benchmarking is not implemented")
     return {"success": True, "benchmark": result}
 
 

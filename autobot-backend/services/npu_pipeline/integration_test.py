@@ -56,6 +56,17 @@ def _make_worker(worker_id: str, vram_bytes: int = _8_GB) -> PipelineWorker:
     return PipelineWorker(worker_id=worker_id, vram_bytes=vram_bytes, state=PipelineWorkerState.ONLINE)
 
 
+class _FakeTransport(PipelineDispatcher):
+    """The dispatch logic with a stand-in transport; the real one refuses (#24547)."""
+
+    async def _call_worker(self, worker, layer_count, prompt, max_tokens):
+        count = max(1, max_tokens // max(1, layer_count // 8 + 1))
+        return [f"tok_{worker.worker_id}_{i}" for i in range(count)]
+
+    async def _simulate_layer_transfer(self, src, dst):
+        return 2.5
+
+
 @pytest.fixture
 def two_workers():
     return [_make_worker("npu-0"), _make_worker("npu-1")]
@@ -63,7 +74,7 @@ def two_workers():
 
 @pytest.fixture
 def dispatcher(two_workers):
-    d = PipelineDispatcher()
+    d = _FakeTransport()
     for w in two_workers:
         d.register_worker(w)
     return d
@@ -137,7 +148,7 @@ async def test_per_worker_compute_time_recorded_for_each_worker(dispatcher):
 
 @pytest.mark.asyncio
 async def test_tracing_span_emitted_after_run(mock_tracing):
-    d = PipelineDispatcher(tracing_service=mock_tracing)
+    d = _FakeTransport(tracing_service=mock_tracing)
     d.register_worker(_make_worker("npu-0"))
     d.register_worker(_make_worker("npu-1"))
 
@@ -161,7 +172,7 @@ async def test_tracing_span_emitted_after_run(mock_tracing):
 @pytest.mark.asyncio
 async def test_fallback_fires_when_worker_drops_mid_run():
     """Worker npu-1 transitions to OFFLINE before the run; fallback uses npu-0."""
-    d = PipelineDispatcher()
+    d = _FakeTransport()
     d.register_worker(_make_worker("npu-0"))
     d.register_worker(_make_worker("npu-1"))
 
@@ -185,7 +196,7 @@ async def test_fallback_fires_when_worker_drops_mid_run():
 
 @pytest.mark.asyncio
 async def test_fallback_rate_accumulates_across_runs():
-    d = PipelineDispatcher()
+    d = _FakeTransport()
     d.register_worker(_make_worker("npu-0"))
     d.register_worker(_make_worker("npu-1"))
 
@@ -244,10 +255,26 @@ def test_shard_plan_new_plan_reflects_updated_worker_pool(dispatcher):
 
 
 def test_shard_plan_distributes_layers_proportionally():
-    d = PipelineDispatcher()
+    d = _FakeTransport()
     d.register_worker(_make_worker("npu-0", vram_bytes=_8_GB))
     d.register_worker(_make_worker("npu-1", vram_bytes=_8_GB))
     plan = d.plan_shards(_MODEL_ID, 32)
     assert sum(plan.layers_per_worker) == 32
     # Equal VRAM → roughly equal split (within 1 layer rounding)
     assert abs(plan.layers_per_worker[0] - plan.layers_per_worker[1]) <= 1
+
+
+# ---------------------------------------------------------------------------
+# 6. The real transport refuses (#24547)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_run_without_a_worker_client_is_refused_and_returns_no_tokens(two_workers):
+    real = PipelineDispatcher()
+    for worker in two_workers:
+        real.register_worker(worker)
+
+    with pytest.raises(NotImplementedError):
+        await real.run(_MODEL_ID, _TOTAL_PARAMS, _PROMPT, max_tokens=8)
+    assert await real._simulate_layer_transfer(two_workers[0], two_workers[1]) == float("inf")

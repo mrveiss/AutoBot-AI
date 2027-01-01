@@ -236,20 +236,12 @@ class TestHardwareMonitoring:
         assert result.applied_optimizations is not None, "a successful optimization listed no applied optimizations"
 
     async def test_benchmark_suite(self) -> None:
-        """The GPU benchmark returns a scored report with its test breakdown."""
+        """No benchmark drives the GPU, so the suite refuses instead of scoring it (#24547)."""
         if not gpu_optimizer.gpu_available:
             pytest.skip(NO_GPU_REASON)
 
-        results = await benchmark_gpu()
-
-        missing = [
-            key for key in ("gpu_info", "benchmark_tests", "overall_score", "recommendations") if key not in results
-        ]
-        assert not missing, f"benchmark_gpu() is missing report sections {missing}; it returned {sorted(results)}"
-        assert (
-            0 <= results["overall_score"] <= 100
-        ), f"benchmark overall_score {results['overall_score']} is outside the 0-100 range"
-        assert results["benchmark_tests"], "benchmark_gpu() reported a score but ran no benchmark tests"
+        with pytest.raises(NotImplementedError):
+            await benchmark_gpu()
 
     async def test_configuration_management(self, restored_gpu_config) -> None:
         """A config update is applied to the optimizer and is readable back."""
