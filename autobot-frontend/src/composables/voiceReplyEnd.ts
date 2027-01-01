@@ -12,23 +12,31 @@ import { socketAudioScheduled } from '@/composables/voiceSocketSentences'
 /** Counts the times nothing more was to come. */
 export const speechSettled = ref(0)
 
-/** Replies not yet on the socket or in the queue: nothing else shows that they are coming. */
-let _preparing = 0
+/** Replies not yet on the socket or in the queue, each with what ends its wait: nothing else shows they are coming. */
+const _preparing = new Set<() => void>()
 
-/** *sending* is a reply on its way to be said; *settled* runs once it is sent, queued or given up. */
+/** A stop ends what is on its way: the stop's own check reports it, and nothing of it is reported later. */
+export function repliesStopped(): void {
+  const waits = [..._preparing]
+  _preparing.clear()
+  waits.forEach((end) => end())
+}
+
+/** *sending* is a reply on its way to be said; *settled* runs once it is sent, queued or given up. Ends at a stop. */
 export async function preparingReply(sending: Promise<void>, settled: () => void): Promise<void> {
-  _preparing++
+  let end: () => void = () => undefined
+  const stopped = new Promise<void>((resolve) => { end = resolve })
+  _preparing.add(end)
   try {
-    await sending
+    await Promise.race([sending, stopped])
   } finally {
-    _preparing--
-    settled()
+    if (_preparing.delete(end)) settled()
   }
 }
 
 /** Count it when nothing is to come: *toCome* says what speech output still holds. */
 export async function reportSettled(toCome: () => boolean): Promise<void> {
   await socketAudioScheduled(new AbortController().signal) // a chunk still decoding may yet sound
-  if (_preparing > 0 || toCome()) return
+  if (_preparing.size > 0 || toCome()) return
   speechSettled.value++
 }
