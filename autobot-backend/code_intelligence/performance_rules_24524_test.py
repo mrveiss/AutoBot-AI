@@ -121,6 +121,15 @@ _REAL = [
                 await self.collection.add(ids=[chunk.id], documents=[chunk.text])
         """,
     ),
+    (
+        "n_plus_one_query",
+        """
+        def f(client, rows):
+            store = client.get_or_create_collection("notes")
+            for row in rows:
+                store.add(row)
+        """,
+    ),
 ]
 
 _FALSE = [
@@ -276,6 +285,41 @@ _FALSE = [
             await self.start_queue()
             await self.start_workers()
             await self.start_monitor()
+        """,
+    ),
+    (
+        "nested_loop_complexity",
+        """
+        def f(x, n):
+            for i in range(0, len(x), n):
+                for v in x[i : i + n]:
+                    print(v)
+        """,
+    ),
+    (
+        "nested_loop_complexity",
+        """
+        def f(x, n):
+            for i in range(0, len(x), n):
+                for j in range(i, min(i + n, len(x))):
+                    print(x[j])
+        """,
+    ),
+    (
+        "n_plus_one_query",
+        """
+        def f(rows):
+            collection = set()
+            for row in rows:
+                collection.add(row)
+        """,
+    ),
+    (
+        "list_for_lookup",
+        """
+        def f(kind):
+            if kind in {"a", "b"}:
+                return [k for k in ["a", "b"]]
         """,
     ),
 ]

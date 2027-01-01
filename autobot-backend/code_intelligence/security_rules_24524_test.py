@@ -61,6 +61,8 @@ _FALSE = [
     ),
     ("hardcoded_password", 'password = "{db_password}"\n'),  # pragma: allowlist secret
     ("hardcoded_password", 'password = "<your password>"\n'),  # pragma: allowlist secret
+    ("command_injection", 'subprocess.run(["git", "log", ref])\n'),
+    ("pickle_usage", "data = json.loads(raw)\n"),
 ]
 
 

@@ -43,12 +43,18 @@ def _tests_for_a_miss(nodes: List[ast.AST], names: Set[str]) -> bool:
     return any(isinstance(node, (ast.If, ast.IfExp)) and read_names(node.test) & names for node in nodes)
 
 
+def _gives_up(statement: ast.stmt, names: Set[str]) -> bool:
+    if isinstance(statement, ast.Return):
+        return statement.value is None or not read_names(statement.value) & names
+    return isinstance(statement, ast.Raise)
+
+
 def _refuses_a_hit(nodes: List[ast.AST], names: Set[str]) -> bool:
-    """``if existing: raise``: check-then-set, not a cache that a miss fills."""
+    """``if existing: raise`` or a ``return`` that hands nothing read back: check-then-set, no cache fill."""
     return any(
         isinstance(node, ast.If)
         and read_names(node.test) & names
-        and any(isinstance(statement, ast.Raise) for statement in node.body)
+        and any(_gives_up(statement, names) for statement in node.body)
         for node in nodes
     )
 

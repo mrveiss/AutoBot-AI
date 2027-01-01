@@ -65,6 +65,23 @@ def _classes_of(tree: ast.AST) -> Dict[int, int]:
     }
 
 
+def _local_names(contexts: list[NodeContext]) -> Dict[int, Set[str]]:
+    """``id(function) -> plain names it binds``: parameters and targets, without ``global`` ones."""
+    bound: Dict[int, Set[str]] = {}
+    shared: Dict[int, Set[str]] = {}
+    for each in contexts:
+        if each.function is None:
+            continue
+        node = each.node
+        if isinstance(node, ast.arg):
+            bound.setdefault(id(each.function), set()).add(node.arg)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound.setdefault(id(each.function), set()).add(node.id)
+        elif isinstance(node, ast.Global):
+            shared.setdefault(id(each.function), set()).update(node.names)
+    return {function: names - shared.get(function, set()) for function, names in bound.items()}
+
+
 class RedisClients:
     """Client and pipeline names of one module, by the function or class that binds them."""
 
@@ -74,6 +91,7 @@ class RedisClients:
         self._kinds: Dict[Tuple[int, str], Set[str]] = {}
         self._returns: Dict[Tuple[int, str], Set[str]] = {}
         self._not_clients: Set[Tuple[int, str]] = set()
+        self._locals = _local_names(contexts)
         self.pipelines: Set[str] = pipeline_names(tree)
         self._sync_pipelines: Set[str] = set()
         assigned = [pair for each in contexts for pair in self._assigned(each)]
@@ -155,7 +173,11 @@ class RedisClients:
             self._sync_pipelines.add(name)
 
     def _lookup(self, function: ast.AST | None, name: str) -> Set[str]:
-        return self._kinds.get(self._key(function, name)) or self._kinds.get((0, name), set())
+        """The module's binding of *name* counts only where the function does not bind it itself."""
+        own = self._kinds.get(self._key(function, name))
+        if own or name in self._locals.get(id(function), set()):
+            return own or set()
+        return self._kinds.get((0, name), set())
 
     def kind(self, function: ast.AST | None, receiver: ast.expr) -> str | None:
         """``BLOCKING_CLIENT``, ``ASYNC_CLIENT`` or ``UNTYPED_CLIENT`` for a client, else ``None``."""

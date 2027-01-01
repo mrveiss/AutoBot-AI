@@ -209,6 +209,16 @@ _REAL = [
             await redis_client.set("b", b, ex=60)
         """,
     ),
+    (
+        "read_modify_write",
+        """
+        async def set_latest_unless_newer(redis, name, candidate):
+            current = await redis.hget(LATEST, name)
+            if current and current >= candidate:
+                return
+            await redis.hset(LATEST, name, candidate)
+        """,
+    ),
 ]
 
 _FALSE = [
@@ -331,6 +341,24 @@ _FALSE = [
         async def f(redis_client):
             a = await redis_client.incr("a")
             await redis_client.set("b", a, ex=60)
+        """,
+    ),
+    (
+        "blocking_in_async",
+        """
+        client = get_redis_client()
+
+        async def f():
+            client = {}
+            return client.get("a")
+        """,
+    ),
+    (
+        "inefficient_scan",
+        """
+        async def f(redis_client, data):
+            async for key in redis_client.scan_iter("a:*"):
+                print(key, data.keys())
         """,
     ),
 ]
