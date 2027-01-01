@@ -30,13 +30,13 @@ const STYLESHEETS: Record<App, string[]> = {
 /** The admin console's own stylesheet, with its rules for plain elements. */
 export const slmMainCss = () => readFileSync(`${slmCss}/main.css`, 'utf-8')
 
-interface Rule {
+export interface Rule {
   selectors: string[]
   body: string
 }
 
 /** The top-level rules; what sits in an at-rule (`@media`, `@supports`, `@theme`) is not read. */
-function topLevelRules(css: string): Rule[] {
+export function topLevelRules(css: string): Rule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '')
   const rules: Rule[] = []
   let depth = 0
@@ -142,4 +142,43 @@ export function tokenResolver(app: App, attributes: RootAttributes): Resolve {
 /** The same for an element inside a region of the page that carries *region* itself. */
 export function regionResolver(app: App, attributes: RootAttributes, region: RootAttributes): Resolve {
   return resolverOver(declarations(app, region, 'region'), tokenResolver(app, attributes))
+}
+
+/** Every theme each app can be in. */
+export const APP_THEMES: { app: App; theme: string; attributes: RootAttributes }[] = [
+  ...['light', 'dark', 'contrast', 'contrast-dark', 'mono'].map((theme) => ({ app: 'main' as const, theme })),
+  ...['light', 'dark', 'contrast', 'mono'].map((theme) => ({ app: 'slm' as const, theme })),
+]
+  .map((one) => ({ ...one, attributes: { 'data-theme': one.theme } as RootAttributes }))
+  .concat(
+    ['light', 'dark'].map((theme) => ({
+      app: 'main' as const,
+      theme: `ember ${theme}`,
+      attributes: { 'data-theme': theme, 'data-theme-variant': 'ember' },
+    })),
+  )
+
+/** Contract tokens *source* needs from the app: read without a fallback and not set by the component itself. */
+export function neededTokens(source: string): string[] {
+  const text = source.replace(/\/\*[\s\S]*?\*\//g, '')
+  const own = new Set([...text.matchAll(/['"]?(--aui-[\w-]+)['"]?\s*:/g)].map((m) => m[1]))
+  const read = [...text.matchAll(/var\(\s*(--aui-[\w-]+)\s*\)/g)].map((m) => m[1])
+  return [...new Set(read)].filter((name) => !own.has(name))
+}
+
+function channels(colour: string): number[] {
+  const hex = colour.match(/^#([\da-f]{3}|[\da-f]{6})$/i)?.[1]
+  if (!hex) throw new Error(`not a plain colour: ${colour}`)
+  const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex
+  return [0, 2, 4].map((at) => parseInt(full.slice(at, at + 2), 16) / 255)
+}
+
+/** WCAG contrast ratio of two hex colours. */
+export function contrast(a: string, b: string): number {
+  const luminance = (colour: string) => {
+    const [r, g, blue] = channels(colour).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * blue
+  }
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (light + 0.05) / (dark + 0.05)
 }
