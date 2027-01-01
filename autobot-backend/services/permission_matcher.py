@@ -59,8 +59,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_config import PermissionAction, PermissionMode, config
 from security.command_forms import ParsedLine, parse_shell_line
-from security.command_segments import command_segments
-from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, read_rules
+from security.command_segments import command_segments, too_many_expansions
+from security.permission_ruleset import RulesetUnavailable, base_ruleset_path, is_legacy_stub, read_rules
 from security.rule_patterns import pattern_names_a_command, reads_targets, unreadable_target
 
 logger = get_logger(__name__)
@@ -209,6 +209,9 @@ class PermissionMatcher:
             rules_path: The ruleset file. If it cannot be used, every line is ASK.
             base: Whether these are the base rules, whose denies and asks cannot be removed
         """
+        if not base and is_legacy_stub(rules_path):  # it adds nothing, and the base rules are loaded
+            logger.warning("Passing over the empty permission ruleset stub at %s", rules_path)
+            return
         try:
             entries = read_rules(rules_path)
         except RulesetUnavailable as e:
@@ -250,6 +253,9 @@ class PermissionMatcher:
             if result == MatchResult.ALLOW:
                 logger.info(f"Auto-approved by rule: {rule.description}")
         """
+        if tool.lower() == "bash" and too_many_expansions(command):  # refused, not asked: it cannot be read
+            return MatchResult.DENY, PermissionRule(tool, "*", PermissionAction.DENY, "Too many substitutions to read")
+
         line = _Line.read(tool, command)
 
         # A refusal comes before any mode: bypass skips the questions, not the refusals (#17852)

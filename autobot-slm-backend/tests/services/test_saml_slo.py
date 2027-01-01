@@ -23,6 +23,7 @@ Covers:
 """
 
 import importlib.util
+import secrets
 import sys
 import types
 import uuid
@@ -38,6 +39,12 @@ _BACKEND = Path(__file__).parent.parent.parent
 _ROOT = _BACKEND.parent
 sys.path.insert(0, str(_BACKEND))
 sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(_BACKEND / "tests" / "api"))
+from _real_auth_import import load_real_auth_and_denylist  # noqa: E402
+
+# The real services/auth.py and services/token_denylist.py, loaded under the real fastapi (#16988). Only the
+# exec of api/auth.py below needs the stubbed one, so it is a step of this file and no option of the loader.
+_auth_mod, _dl_mod = load_real_auth_and_denylist(secrets.token_hex(32))
 
 # #11478: snapshot sys.modules before the stub-heavy bootstrap below.  The
 # tests only use the module references extracted here (_sso_mod, _router_ns
@@ -145,18 +152,8 @@ for _amod in [
 ]:
     sys.modules[_amod] = MagicMock()
 
-# Provide real token_denylist
-_DENYLIST_PY = _BACKEND / "services" / "token_denylist.py"
-_dl_spec = importlib.util.spec_from_file_location("services.token_denylist", _DENYLIST_PY)
-_dl_mod = importlib.util.module_from_spec(_dl_spec)  # type: ignore[arg-type]
-_dl_spec.loader.exec_module(_dl_mod)  # type: ignore[union-attr]
-sys.modules["services.token_denylist"] = _dl_mod  # type: ignore[assignment]
-
-_AUTH_PY = _BACKEND / "services" / "auth.py"
-_auth_spec = importlib.util.spec_from_file_location("services.auth", _AUTH_PY)
-_auth_mod = importlib.util.module_from_spec(_auth_spec)  # type: ignore[arg-type]
-_auth_spec.loader.exec_module(_auth_mod)  # type: ignore[union-attr]
-sys.modules["services.auth"] = _auth_mod  # type: ignore[assignment]
+sys.modules["services.token_denylist"] = _dl_mod
+sys.modules["services.auth"] = _auth_mod
 
 _router_ns: dict = {
     "__name__": "api.auth_slo_test",

@@ -4,6 +4,8 @@
 # Author: mrveiss
 """One base ruleset in every install, deny and ask active, allow not (#17852)."""
 
+import asyncio
+import itertools
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -100,6 +102,13 @@ def test_the_default_matcher_reads_the_base_ruleset() -> None:
     assert PermissionConfig.model_fields["rules_file"].default == ""
     assert base_ruleset_path() == project_root() / SOURCE_RULESET
 
+    with patch.object(config.permission, "rules_file", ""):
+        matcher = PermissionMatcher()
+
+    assert (len(matcher.deny_rules), len(matcher.ask_rules)) == (DENY, ASK)
+    assert matcher.unavailable_reason is None
+    assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
+
 
 def _with_override(tmp_path: Path, body: str) -> PermissionMatcher:
     """The default matcher with ``AUTOBOT_PERMISSION_RULES_FILE`` naming a file holding *body*."""
@@ -129,8 +138,16 @@ def test_a_configured_deny_is_added_and_can_be_removed(tmp_path: Path) -> None:
     assert matcher.remove_rule("Bash", "extra-deny") is True
 
 
-def test_an_unusable_configured_file_asks_and_keeps_the_base_deny(tmp_path: Path) -> None:
-    matcher = _with_override(tmp_path, "{}")
+def test_a_configured_file_that_is_the_old_stub_is_passed_over(tmp_path: Path) -> None:
+    matcher = _with_override(tmp_path, _STUB)
+
+    assert matcher.unavailable_reason is None
+    assert (len(matcher.deny_rules), len(matcher.ask_rules)) == (DENY, ASK)
+
+
+@pytest.mark.parametrize("body", ["", "[]", "{{{", "other: {}", "default_rules: {}"])
+def test_an_unusable_configured_file_asks_and_keeps_the_base_deny(tmp_path: Path, body: str) -> None:
+    matcher = _with_override(tmp_path, body)
 
     assert matcher.match("Bash", "ls")[0] == MatchResult.ASK
     assert matcher.match("Bash", "reboot")[0] == MatchResult.DENY
@@ -170,7 +187,7 @@ def test_the_image_and_ansible_copy_the_base_ruleset_to_a_place_that_is_read() -
 
     assert f"COPY {SOURCE_RULESET} /app/autobot-backend/config/permission_rules.yaml" in dockerfile
     assert copy["src"] == f"{{{{ code_source_dir }}}}/{SOURCE_RULESET}"
-    assert copy["dest"] == "{{ backend_install_dir | dirname }}/config/permission_rules.yaml"
+    assert copy["dest"] == "{{ backend_config_home }}/permission_rules.yaml"
 
 
 def test_provisioning_and_the_builtin_update_both_apply_the_copy() -> None:
@@ -317,6 +334,23 @@ def test_auto_approve_moderate_does_not_answer_an_ask_rule(asked: bool, approved
     data = {"risk": CommandRisk.MODERATE.value, "permission_ask": asked}
 
     assert SecurityLayer._check_auto_approve_moderate(layer, "cmd", data) is approved
+
+
+@pytest.mark.asyncio
+async def test_two_approval_requests_in_the_same_second_are_answered_separately() -> None:
+    layer = SecurityLayer.__new__(SecurityLayer)
+    layer.pending_approvals, layer.approval_results, layer.security_config = {}, {}, {}
+    layer._approval_serial, layer.audit_log = itertools.count(), lambda **_: None
+    data = {"command": "true", "risk": CommandRisk.HIGH.value, "reasons": [], "timestamp": 7.0}
+
+    waiting = [asyncio.create_task(layer._command_approval_callback(dict(data))) for _ in range(2)]
+    await asyncio.sleep(0)
+    ids = [pending["command_id"] for pending in layer.get_pending_approvals()]
+    for command_id in ids:
+        layer.approve_command(command_id, True)
+
+    assert len(set(ids)) == 2
+    assert await asyncio.wait_for(asyncio.gather(*waiting), timeout=5) == [True, True]
 
 
 @pytest.mark.asyncio

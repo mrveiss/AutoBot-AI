@@ -71,6 +71,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_once import log_once
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from autobot_shared.status_enums import SecretType
 from services.provider_key_hydration_stage import (
     STAGE_AFTER_OPEN,
     STAGE_ATTR,
@@ -323,7 +324,7 @@ async def capture_provider_key(
             session,
             owner_vault=_SYSTEM_VAULT,
             name=name,
-            secret_type="api_key",  # nosec B106  # SecretType label, not a credential
+            secret_type=SecretType.API_KEY.value,
             plaintext=plaintext.encode("utf-8"),
             created_by=created_by,
         )

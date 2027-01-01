@@ -23,6 +23,7 @@ import pathlib
 import re
 
 from autobot_shared.paths import project_root
+from autobot_shared.testfile_names import is_test_filename
 
 
 def bridge_dir() -> pathlib.Path:
@@ -42,6 +43,12 @@ def bridge_dir() -> pathlib.Path:
 _TUPLE_TOOL = re.compile(r'^\s{4}\(\s*\n\s{8}"([a-z0-9_]+)"', re.M)
 _MODULE_TUPLE_TOOL = re.compile(r'^[A-Z_][A-Z0-9_]*\s*=\s*\(\s*\n\s{4}"([a-z0-9_]+)"', re.M)
 _KWARG_TOOL = re.compile(r'name="([a-z0-9_]+)"')
+# A connector's `name=` inside a bridge handler is not a tool (#13228).
+_CONNECTOR_CONFIG = re.compile(r"ConnectorConfig\((?:[^()]|\([^()]*\))*\)")
+# The external MCP server's tools are keys of its tool dicts: `    "kb.search": {`.
+_SERVER_TOOL = re.compile(r'^\s{4}"([a-z_]+\.[a-z0-9_]+)":\s*\{', re.M)
+#: Name the external MCP server's tools are reported under. It is not a bridge.
+EXTERNAL_SERVER = "autobot_server"
 
 
 #: Bridge module stems intentionally excluded from governance, keyed to the
@@ -84,7 +91,7 @@ def declared_tools(path: pathlib.Path) -> set[str]:
     """Tool names a bridge module declares, minus the bridge's own name."""
     src = path.read_text(encoding="utf-8")
     named = set(_TUPLE_TOOL.findall(src)) | set(_MODULE_TUPLE_TOOL.findall(src))
-    names = named or set(_KWARG_TOOL.findall(src))
+    names = named or set(_KWARG_TOOL.findall(_CONNECTOR_CONFIG.sub("", src)))
     return {n for n in names if n != bridge_name(path)}
 
 
@@ -93,11 +100,20 @@ def all_declared_tools(base: pathlib.Path | None = None) -> dict[str, set[str]]:
     return {bridge_name(p): declared_tools(p) for p in bridge_files(base)}
 
 
+def external_server_tools(base: pathlib.Path | None = None) -> set[str]:
+    """Tool names the external MCP server (``mcp_server/``) offers, across all its modules."""
+    directory = base or project_root() / "autobot-backend" / "mcp_server"
+    sources = (p for p in directory.glob("*.py") if not is_test_filename(p.name))
+    return {name for p in sources for name in _SERVER_TOOL.findall(p.read_text(encoding="utf-8"))}
+
+
 __all__ = [
     "EXCLUDED_BRIDGE_STEMS",
+    "EXTERNAL_SERVER",
     "all_declared_tools",
     "bridge_dir",
     "bridge_files",
     "bridge_name",
     "declared_tools",
+    "external_server_tools",
 ]

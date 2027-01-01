@@ -33,6 +33,33 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
   // Under a modal the chat behind it must not change: the dialog would seem to belong to the new one (#18225)
   const outsideDialogs = { preventDefault: true, condition: () => !isBodyScrollLocked() }
 
+  // Loaded on use, because this composable is part of the app's first load.
+  const chatController = async () => (await import('@/models/controllers')).useChatController()
+
+  // The page first, then the chat: the open chat is saved as that of the page on screen, so on a company's CEO
+  // page a personal chat would replace the company's (#24031). False when the way did not end on /chat.
+  async function openChatPage(): Promise<boolean> {
+    try {
+      await router.push('/chat')
+    } catch (error) {
+      logger.error('Could not open the chat page:', error)
+    }
+    return router.currentRoute.value.path === '/chat'
+  }
+
+  async function switchToNumbered(index: number): Promise<void> {
+    // Neither an unlisted chat nor a company's opens on the personal /chat (#23167, #24031)
+    const chosen = chatStore.sessions.filter((s) => !s.unlisted && !s.companyId)[index]?.id
+    if (!chosen) return
+    logger.debug(`switching to session ${index}`)
+    if (!(await openChatPage())) return
+    try {
+      await (await chatController()).switchToSession(chosen) // the controller's: it loads the messages too (#24051)
+    } catch (error) {
+      logger.error('Could not open the chat:', error)
+    }
+  }
+
   // Ctrl/Cmd+K — command palette
   useCommandPaletteHotkey(() => {
     // The palette would open under that dialog, unseen, and take its focus
@@ -43,10 +70,15 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
 
   // Ctrl/Cmd+N and Ctrl/Cmd+Shift+O — new chat. The second is the one the Chat mockup shows on the
   // New chat button (#18243); it also works while the composer has focus.
-  const newChat = (): void => {
+  const newChat = async (): Promise<void> => {
     logger.debug('new chat shortcut')
-    chatStore.createNewSession()
-    router.push('/chat')
+    if (!(await openChatPage())) return
+    try {
+      // The controller's: the server has the chat too, so a file can go to it before the first message.
+      await (await chatController()).createNewSession()
+    } catch (error) {
+      logger.error('Could not start a new chat:', error) // the controller tells the person when the server refused
+    }
   }
   useKeyboardShortcut('ctrl+n', newChat, outsideDialogs)
   useKeyboardShortcut('meta+n', newChat, outsideDialogs)
@@ -58,22 +90,7 @@ export function useGlobalShortcuts({ commandPaletteRef }: GlobalShortcutsOptions
     const digit = String(i)
     const index = i - 1
 
-    useKeyboardShortcut(`ctrl+${digit}`, () => {
-      const sessions = chatStore.sessions
-      if (index < sessions.length) {
-        logger.debug(`Ctrl+${digit}: switching to session ${index}`)
-        chatStore.switchToSession(sessions[index].id)
-        router.push('/chat')
-      }
-    }, outsideDialogs)
-
-    useKeyboardShortcut(`meta+${digit}`, () => {
-      const sessions = chatStore.sessions
-      if (index < sessions.length) {
-        logger.debug(`Cmd+${digit}: switching to session ${index}`)
-        chatStore.switchToSession(sessions[index].id)
-        router.push('/chat')
-      }
-    }, outsideDialogs)
+    useKeyboardShortcut(`ctrl+${digit}`, () => switchToNumbered(index), outsideDialogs)
+    useKeyboardShortcut(`meta+${digit}`, () => switchToNumbered(index), outsideDialogs)
   }
 }

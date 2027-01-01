@@ -18,6 +18,7 @@ from autobot_shared.auth import ConnectionStringAuth
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from knowledge.connectors.base import AbstractConnector
+from knowledge.connectors.listing import listing_cut_short
 from knowledge.connectors.models import (
     ChangeInfo,
     ConnectorConfig,
@@ -92,6 +93,7 @@ class DatabaseConnector(AbstractConnector):
             return [self._row_to_source_info(row) for row in rows]
         except Exception as exc:
             self.logger.error("discover_sources failed: %s", exc)
+            listing_cut_short(self.logger, "the database query failed (%s)" % type(exc).__name__)
             return []
 
     async def fetch_content(self, source_id: str) -> ContentResult | None:
@@ -128,6 +130,7 @@ class DatabaseConnector(AbstractConnector):
                         change_type=change_type,
                         timestamp=ts or now_utc(),
                         details={"id_column": self._id_column, "id_value": id_val},
+                        version=ts.isoformat() if ts else "",
                     )
                 )
 
@@ -135,6 +138,7 @@ class DatabaseConnector(AbstractConnector):
             return changes
         except Exception as exc:
             self.logger.error("detect_changes failed: %s", exc)
+            listing_cut_short(self.logger, "the database query failed (%s)" % type(exc).__name__)
             return []
 
     # ------------------------------------------------------------------

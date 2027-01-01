@@ -58,7 +58,7 @@ describe('ToolApprovalDialog', () => {
 
   it('gives Deny the first focus', async () => {
     mountDialog()
-    await vi.waitFor(() => expect(document.activeElement).toBe(find('.tool-approval-btn--deny')))
+    await vi.waitFor(() => expect(document.activeElement).toBe(find('[data-testid="tool-deny"]')))
   })
 
   it('keeps the global shortcuts from acting until it is gone', async () => {
@@ -71,7 +71,7 @@ describe('ToolApprovalDialog', () => {
       { attachTo: document.body },
     )
     const dialog = mountDialog()
-    await vi.waitFor(() => expect(document.activeElement).toBe(find('.tool-approval-btn--deny')))
+    await vi.waitFor(() => expect(document.activeElement).toBe(find('[data-testid="tool-deny"]')))
     pressCtrl('k')
     pressCtrl('n')
     expect(open).not.toHaveBeenCalled()

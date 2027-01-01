@@ -1,0 +1,12 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+---
+# #19876: where the backend looks for the model server, and which embedding model it uses, when nothing says so.
+#
+# ONE definition. roles/backend/tasks/resolve_models.yml loads it, and every render of backend.env.j2 includes that
+# file first, so a run with an inline inventory (no group_vars) has it too. To point a node at another server, set
+# backend_ollama_host / backend_ollama_port (or backend_llm_endpoint) in the inventory, not these.
+# repo_tests/ollama_fallbacks_one_home_19876_test.py keeps them equal to the platform's own defaults.
+ollama_default_host: "127.0.0.1"
+ollama_default_port: 11434
+ollama_default_embedding_model: "nomic-embed-text:latest"  # noqa: hardcode -- the one Ansible definition (#19876)

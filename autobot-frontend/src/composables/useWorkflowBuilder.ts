@@ -17,7 +17,7 @@ import { ref, computed } from 'vue';
 import { getBackendWsUrl, getApiBase } from '@/config/ssot-config';
 import { createLogger } from '@/utils/debugUtils';
 import httpClient from '@/utils/ApiClient';
-import { isHttpError } from '@autobot/ui';
+import { isHttpError, ownValue } from '@autobot/ui';
 import type { ApiResponse } from '@/types/api';
 import { useWorkflowTemplates } from '@/composables/useWorkflowTemplates';
 import type { WorkflowTemplateDetail } from '@/types/workflowTemplates';
@@ -739,7 +739,7 @@ export function useWorkflowBuilder() {
       Security: 'fas fa-lock',
       Backup: 'fas fa-database'
     };
-    return icons[category] || 'fas fa-tasks';
+    return ownValue(icons, category, 'fas fa-tasks');
   }
 
   /** Load templates from API */

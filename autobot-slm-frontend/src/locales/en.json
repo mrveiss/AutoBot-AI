@@ -54,8 +54,7 @@
     "placeholderIpAddress": "e.g., 10.0.0.26",
     "placeholderKeyPath": "/path/to/private_key",
     "placeholderLeaveEmptyForEdit": "Leave empty for basic edit",
-    "placeholderSshPort": "22",
-    "placeholderSshUser": "autobot",
+    "sshServerDefault": "default from the server settings",
     "portValue0": "(Port {value0})",
     "reRunEnrollmentTasks": "Re-run enrollment tasks",
     "recommendedForProduction": "Recommended for production",
@@ -223,9 +222,29 @@
     "confirmDelete": "Delete this backup? The stored file is removed and cannot be recovered.",
     "confirmRestore": "Are you sure you want to restore this backup? This will overwrite current data.",
     "createBackup": "Create Backup",
+    "createFailed": "The backup could not be started",
     "created": "Created",
     "delete": "Delete",
     "deleteFailed": "Delete failed",
+    "knowledge": {
+      "failed": "Failed",
+      "failedHint": "The last knowledge backup failed. The next run tries again; the backend log says what went wrong.",
+      "lastRun": "Last run",
+      "loading": "Reading the state of the backup...",
+      "nextRun": "Next run",
+      "noRunYet": "No run recorded yet",
+      "notStarted": "Not started",
+      "notStartedHint": "The daily knowledge backup is not started. Right after a restart of the backend that is normal. If it stays so, the backend log says why.",
+      "retry": "Try again",
+      "running": "Running",
+      "schedule": "Daily schedule",
+      "stopped": "Stopped",
+      "stoppedHint": "The daily knowledge backup is not running. Restart the backend to start it again.",
+      "subtitle": "The backend saves all knowledge once a day.",
+      "succeeded": "Succeeded",
+      "title": "Knowledge backup",
+      "unreadable": "The state of the knowledge backup could not be read"
+    },
     "location": "Location",
     "locationPending": "Not stored yet",
     "manageBackups": "Manage backups for Redis and other stateful services",
@@ -442,7 +461,8 @@
     "viewCommitOnGithub": "View commit on GitHub",
     "fullCommitHashUnavailable": "Full commit hash unavailable",
     "removeCodeSourceAssignment": "Remove code source assignment?",
-    "deleteSchedule": "Delete schedule \"{name}\"?"
+    "deleteSchedule": "Delete schedule \"{name}\"?",
+    "specificNodes": "{count} specific node | {count} specific nodes"
   },
   "common": {
     "zeroSize": "0 B",
@@ -459,6 +479,7 @@
       "fleetOverview": "Fleet Overview",
       "healthy": "Healthy:",
       "highContrast": "High Contrast",
+      "homeAria": "SLM Admin, Fleet Overview",
       "logOutAria": "Log out",
       "mainNavigationAria": "Main navigation",
       "maintenance": "Maintenance",
@@ -474,6 +495,8 @@
       "sharedLinks": "Shared Links",
       "sidebarNavigationAria": "Sidebar navigation",
       "skills": "Skills",
+      "slmBadge": "SLM",
+      "slmBadgeExplained": "Service Lifecycle Manager: fleet administration console",
       "standardMode": "Standard Mode",
       "toggleHighContrastAria": "Toggle high contrast mode",
       "tools": "Tools",
@@ -716,6 +739,7 @@
     "verifying": "Verifying…"
   },
   "fleet": {
+    "notReported": "Not reported",
     "assignNPURoleModal": {
       "afterAssigningTheRole": "After assigning the role, the system will automatically detect NPU capabilities\n                including device type, available models, and memory capacity.",
       "allAvailableNodesEither": "All available nodes either already have the NPU Worker role or are offline.\n                Ensure nodes are online before assigning roles.",
@@ -734,7 +758,8 @@
       "selectNode": "Select Node",
       "status": "Status",
       "failedToAssignNpuRole": "Failed to assign NPU role",
-      "pleaseSelectANode": "Please select a node"
+      "pleaseSelectANode": "Please select a node",
+      "noRoles": "None"
     },
     "decommissionModal": {
       "backupDataBeforeRemoval": "Backup data before removal",
@@ -823,7 +848,8 @@
       "rebalanceFailed": "Rebalance failed",
       "highUtilizationSpread": "High utilization spread ({spread}%). Consider switching to \"least-loaded\" strategy.",
       "moderateUtilizationSpread": "Moderate utilization spread ({spread}%). Current strategy may be adequate.",
-      "loadWellDistributed": "Load is well distributed. No action needed."
+      "loadWellDistributed": "Load is well distributed. No action needed.",
+      "utilizationNotReported": "Fewer than two workers report their utilization, so their load cannot be compared."
     },
     "nPUDetailsPanel": {
       "alertOnly": "Alert Only",
@@ -848,10 +874,9 @@
       "memory": "Memory",
       "modelsCount": "Models ({count})",
       "noModelsDetected": "No models detected",
-      "notAvailable": "N/A",
       "pending": "Pending",
       "priority110": "Priority (1-10)",
-      "queueDepthValue0Requests": "Queue Depth: {value0} requests",
+      "queueDepthValue0": "Queue depth: {value0}",
       "refreshStatus": "Refresh Status",
       "refreshing": "Refreshing...",
       "removeNPURole": "Remove NPU Role",
@@ -877,7 +902,7 @@
       "modelsLoaded": "Models Loaded",
       "queueDepth": "Queue Depth",
       "utilization": "Utilization",
-      "value0GBMemoryMaxValue1Concurrent": "{value0} GB Memory · Max {value1} concurrent"
+      "value0GBMemory": "{value0} GB memory"
     },
     "nPUPerformanceMetrics": {
       "avgLatencyMs": "Avg Latency (ms)",
@@ -899,7 +924,8 @@
     },
     "nPUWorkerMonitor": {
       "avgUtilization": "Avg utilization:",
-      "currentTask": "Current Task",
+      "modelsLoaded": "Models loaded",
+      "none": "None",
       "noNPUWorkers": "No NPU Workers",
       "noNodesWithThe": "No nodes with the npu-worker role are registered in the fleet.",
       "online": "online",
@@ -1368,7 +1394,13 @@
       "refresh30s": "Refresh: 30s",
       "refresh5s": "Refresh: 5s",
       "refreshOff": "Refresh: Off",
-      "retry": "Retry"
+      "retry": "Retry",
+      "enterFullscreen": "Fullscreen",
+      "exitFullscreen": "Exit fullscreen",
+      "refreshRate": "Refresh rate",
+      "timeRange": "Time range",
+      "tooSlow": "Grafana is taking too long to show this dashboard. It may be unavailable.",
+      "unreachable": "Could not load the dashboard. Check whether Grafana is running."
     },
     "grafanaDashboards": {
       "allCategories": "All Categories",
@@ -1376,7 +1408,12 @@
       "exit": "Exit",
       "fullscreen": "Fullscreen",
       "grafanaDashboards": "Grafana Dashboards",
-      "openInGrafana": "Open in Grafana"
+      "openInGrafana": "Open in Grafana",
+      "emptyBody": "Grafana has no dashboard with the tag \"{tag}\".",
+      "emptyTitle": "No dashboards",
+      "loadingList": "Loading dashboards...",
+      "unreadableBody": "Check whether Grafana is running and lets the console read it, then try again.",
+      "unreadableTitle": "Could not load the dashboards"
     },
     "logViewer": {
       "allLevels": "All Levels",
@@ -1390,17 +1427,20 @@
         "line": "#",
         "loadingLogs": "Loading logs...",
         "message": "Message",
-        "mcpInstance": "MCP Instance",
-        "mcpInstancePlaceholder": "default",
         "next": "Next",
         "noLogsFound": "No application logs found",
+        "noServicesBody": "Only AutoBot services registered on the node are listed.",
+        "noServicesTitle": "No AutoBot service is registered on this node",
         "node": "Node",
         "pageOfTotal": "Page {page} of {totalPages}",
+        "pagesLabel": "Pages of the application log",
         "previous": "Previous",
         "refresh": "Refresh",
         "search": "Search...",
+        "searchLabel": "Search",
         "selectNode": "Select a node",
         "service": "Service",
+        "servicesError": "Failed to load the services of this node: {error}",
         "severity": "Severity",
         "severityCritical": "Critical",
         "severityDebug": "Debug",
@@ -1408,7 +1448,9 @@
         "severityInfo": "Info",
         "severityWarning": "Warning",
         "showingCountOfTotalEntries": "Showing {count} of {total} entries",
-        "time": "Time"
+        "time": "Time",
+        "unavailableBody": "The service may write its log elsewhere, may not have started yet, or its file cannot be read.",
+        "unavailableTitle": "No log file of {service} to read on this node"
       },
       "clear": "Clear",
       "level": "Level:",
@@ -1428,7 +1470,6 @@
       "loadError": "Failed to load logs: {error}"
     },
     "metricsDetailsView": {
-      "activeWorkers": "Active Workers",
       "avgResponseTime": "Avg Response Time",
       "avgUtilization": "Avg Utilization",
       "errorLoadingMetrics": "Error Loading Metrics",
@@ -1816,11 +1857,14 @@
       },
       "gpu": {
         "title": "GPU",
-        "absent": "The main backend reports no GPU on this install."
+        "absent": "The main backend reports no GPU on this install.",
+        "unknown": "The main backend could not find out whether this install has a GPU."
       },
       "npu": {
         "title": "NPU",
-        "absent": "The main backend reports no NPU on this install."
+        "absent": "The main backend reports no NPU on this install.",
+        "unusable": "This install has an NPU, but the main backend cannot use it: OpenVINO does not offer it.",
+        "unknown": "The main backend could not find out whether this install has an NPU."
       },
       "stat": {
         "cpu": "CPU",
@@ -1881,6 +1925,75 @@
         "medium": "Medium",
         "low": "Low"
       }
+    },
+    "memoryLifecycle": {
+      "title": "Memory",
+      "subtitle": "Which facts each node's knowledge memory uses, and which ones qualify for deletion.",
+      "refresh": "Refresh",
+      "loading": "Reading the memory of each node…",
+      "errorTitle": "The memory could not be read",
+      "errorBody": "The memory could not be read.",
+      "unnamedNode": "Node without an address",
+      "unreadTitle": "This node could not be read",
+      "partialTitle": "This node answered only in part",
+      "partialBody": "A part of its memory could not be read. What is missing below is unknown, not empty.",
+      "pruningOffTitle": "Pruning is off",
+      "pruningOffBody": "This node has no start date for pruning, so it never deletes a fact.",
+      "notReported": "Not reported",
+      "never": "Never",
+      "noFacts": "No facts",
+      "scanLimit": "These lists cover the first {count} facts that were read. The node may hold more.",
+      "col": {
+        "fact": "Fact",
+        "score": "Score",
+        "quality": "Quality",
+        "accesses": "Times used",
+        "last": "Last used",
+        "reasons": "Why it qualifies"
+      },
+      "hot": {
+        "title": "Most used facts",
+        "note": "Highest score first."
+      },
+      "cold": {
+        "title": "Least used facts",
+        "note": "Lowest score first. Pinned, verified and owned facts can be among them; decay never deletes those."
+      },
+      "decay": {
+        "title": "Decay",
+        "pruning": "Pruning",
+        "pruningPossible": "Start date set",
+        "pruningReports": "Only reported",
+        "pruningDeletes": "Deletes",
+        "pruningOff": "Off",
+        "lastRun": "Last run",
+        "never": "Never completed",
+        "qualityFloor": "Quality floor",
+        "maxAgeDays": "Age in days",
+        "maxPerRun": "Most per run",
+        "scanLimit": "Most facts looked at"
+      },
+      "prune": {
+        "title": "Facts that qualify for deletion",
+        "dryRun": "This is a preview. Nothing has been deleted, and opening this page deletes nothing.",
+        "modeReports": "The nightly run on this node only writes these facts to its log. It deletes none of them.",
+        "modeDeletes": "The nightly run on this node deletes the facts that qualify.",
+        "modeUnknown": "The node did not say whether its nightly run deletes these facts or only logs them.",
+        "empty": "No fact qualifies",
+        "refused": "{all} facts qualify, more than the {most} one run may delete. A run would stop and delete none of them.",
+        "partShown": "Showing {shown} of {all} facts."
+      },
+      "causes": {
+        "unreachable": "The node does not answer. Check that its backend is running and that the network lets the SLM reach it.",
+        "timeout": "The request to the node timed out. It may be busy, or not reachable at all.",
+        "urlNotConfigured": "The SLM has no address for the node's backend.",
+        "keyNotConfigured": "The SLM has no internal API key, so it cannot ask the node.",
+        "signingKeyMissing": "The SLM has no signing key, so it cannot ask the node.",
+        "httpStatus": "The node answered with status {status}.",
+        "refused": "The node refused the SLM's request (401). Compare the internal API key and the signing key on both machines.",
+        "tooOld": "The node does not know this request (404). Update the node.",
+        "badPayload": "The node answered with something this page cannot read. Its version may differ from the SLM's."
+      }
     }
   },
   "monitoringView": {
@@ -1901,7 +2014,8 @@
       "agentLedger": "Agent ledger",
       "validation": "Validation",
       "rum": "Real user monitoring",
-      "install": "Install metrics"
+      "install": "Install metrics",
+      "memory": "Memory"
     }
   },
   "orchestration": {
@@ -2068,7 +2182,8 @@
     "value0Nodes": "({value0} nodes)",
     "value0OnlineValue1Offline": "{value0} online, {value1} offline",
     "value0Required": "{value0} (required)",
-    "serviceCount": "{count} service | {count} services"
+    "serviceCount": "{count} service | {count} services",
+    "editRole": "Edit Role: {name}"
   },
   "performance": {
     "alertRulesView": {
@@ -2188,6 +2303,7 @@
     }
   },
   "performanceView": {
+    "noData": "No data",
     "avgLatency": "Avg Latency:",
     "errorRate": "Error Rate:",
     "performance": "Performance",
@@ -2649,7 +2765,8 @@
     "enablePolicy": "Enable policy: {name}",
     "expired": "Expired",
     "daysShort": "{days}d",
-    "fleetCertsLoadFailed": "Could not load the certificates of the fleet"
+    "fleetCertsLoadFailed": "Could not load the certificates of the fleet",
+    "enableTlsOnServices": "Enable TLS on {count} Service | Enable TLS on {count} Services"
   },
   "secretsHomeLink": {
     "checking": "Checking...",
@@ -3057,7 +3174,8 @@
         "profileReset": "Profile reset to default values.",
         "profileDeleted": "Profile deleted.",
         "profileCreated": "Profile \"{name}\" created.",
-        "profileDuplicated": "Duplicated as \"{name}\"."
+        "profileDuplicated": "Duplicated as \"{name}\".",
+        "createdBy": "Created by {name}"
       },
       "promptsSettings": {
         "allCategories": "All Categories",
@@ -3087,7 +3205,8 @@
         "failedToSavePrompt": "Failed to save prompt",
         "failedToRevertPrompt": "Failed to revert prompt",
         "youHaveUnsavedChangesDiscardThem": "You have unsaved changes. Discard them?",
-        "areYouSureYouWantToRevert": "Are you sure you want to revert this prompt to its default content?"
+        "areYouSureYouWantToRevert": "Are you sure you want to revert this prompt to its default content?",
+        "editing": "Editing: {name}"
       },
       "sSOSettings": {
         "confirmDeleteProvider": "Delete SSO provider \"{name}\"? This cannot be undone.",
@@ -3625,7 +3744,8 @@
       "failedToSaveSettings": "Failed to save settings",
       "timeSyncFailed": "Time sync failed",
       "failedToResetWizard": "Failed to reset wizard",
-      "failedToSaveSettingsList": "Failed to save setting(s): {keys}"
+      "failedToSaveSettingsList": "Failed to save setting(s): {keys}",
+      "inProgress": "In Progress: {step}"
     },
     "monitoringSettings": {
       "10Seconds": "10 seconds",
@@ -3808,6 +3928,7 @@
   },
   "setupWizardView": {
     "aPIKeysAmpTokens": "API Keys & Tokens",
+    "failedTestDoesNotStop": "The test signs in with the server's key, so a node that only takes a password fails here. You can go on after a failed test.",
     "keyAlreadySetHint": "A token is already set. Leave blank to keep it, or enter a new one to replace it.",
     "keyAlreadySetPlaceholder": "Already set (leave blank to keep)",
     "acceptLicense": "Accept license",
@@ -3828,7 +3949,7 @@
     "continue": "Continue",
     "coreServices": "Core Services",
     "createAToken": "create a token",
-    "defaultAutobot": "default: autobot",
+    "sshServerDefault": "default from the server settings",
     "deployAllAssignedServices": "Deploy all assigned services to your fleet nodes via Ansible.\n          This may take several minutes.",
     "deployTheSLMMonitoring": "Deploy the SLM monitoring agent to each node.",
     "eGFrontend01": "e.g. frontend-01",
@@ -4558,6 +4679,38 @@
         "subtitle": "Connector credentials still held only in the legacy store are copied into the vault once a human approves the proposal in the Approvals inbox. Nothing is copied before then.",
         "title": "Legacy credential store"
       }
+    },
+    "oauthBundles": {
+      "check": "Count them",
+      "count": "Sign-ins",
+      "empty": "No OAuth sign-ins are stored.",
+      "loadErrorFallback": "Could not check the stored OAuth sign-ins",
+      "loading": "Loading…",
+      "outcome": "What was found",
+      "outcomes": {
+        "clean": "No copy",
+        "skippedUnconfigured": "Copy that has to stay: no app set up on this server can replace it",
+        "stripped": "Copy that can be removed",
+        "unreadable": "Could not be read"
+      },
+      "proposal": {
+        "backupLabel": "Backup of the secrets store",
+        "backupMissing": "There is no completed backup of the secrets store, and the removal needs one.",
+        "backupOption": "{id}, completed {time}",
+        "backupTooOld": "The last backup of the secrets store is older than {hours} hours. The removal needs a newer one.",
+        "loadErrorFallback": "Could not read the list of backups",
+        "lookAgain": "Look again",
+        "propose": "Propose the removal",
+        "retry": "Try again",
+        "subtitle": "This only creates an approval request. Nothing changes until a person approves it in the Approvals inbox. At that moment the backup must be at most {hours} hours old and its stored file intact, or the removal is refused.",
+        "title": "Remove the copies that are no longer needed",
+        "toBackups": "Go to Backups"
+      },
+      "provider": "Provider",
+      "subtitle": "Some stored sign-ins hold their own copy of an app's client ID and client secret. Older sign-ins no longer need it once their provider is set up on this server. Credentials entered on the Secrets page have to keep theirs. Counting changes nothing in them, but the access history of every stored sign-in records it.",
+      "title": "Copies of OAuth app credentials",
+      "unknownProvider": "Unknown",
+      "unreadableIds": "These sign-ins could not be read, so they may still hold a copy: {ids}"
     },
     "refresh": "Refresh",
     "resources": {

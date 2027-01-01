@@ -101,11 +101,11 @@ onMounted(() => {
 }
 
 .code-sync-badge.has-updates {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .code-sync-badge.has-updates:hover {
-  color: var(--color-warning-hover);
+  color: var(--warn-fg);
 }
 
 .badge-count {

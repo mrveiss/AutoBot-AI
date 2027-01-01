@@ -35,6 +35,7 @@ from typing import Iterable, Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared.user_management.login_eligibility import usable_account_criteria
 from user_management.models.user import User
 
 from ..models.enums import MembershipRole, RoleHolderType
@@ -71,7 +72,7 @@ async def active_human_ids(session: AsyncSession, candidates: Iterable[uuid.UUID
     ids = set(candidates)
     if not ids:
         return set()
-    stmt = select(User.id).where(User.id.in_(ids), User.deleted_at.is_(None)).filter_by(is_active=True)
+    stmt = select(User.id).where(User.id.in_(ids), *usable_account_criteria(User))
     return set((await session.execute(stmt)).scalars().all())
 
 

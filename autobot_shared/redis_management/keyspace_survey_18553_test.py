@@ -19,7 +19,7 @@ from autobot_shared.redis_management.types import DATABASE_MAPPING
 #: A fixture value, not a credential.
 _PW = "pw"  # pragma: allowlist secret
 #: Declared by no YAML entry, enum member or alias; the survey must still visit it.
-_UNNAMED = 12
+_UNNAMED = 16  # 0-15 are all declared (#19389): a server with more databases than the Redis default
 
 
 def _manager() -> RedisConnectionManager:
@@ -48,9 +48,9 @@ def _survey(manager, decode_responses=False):
 
 
 def test_every_server_database_is_visited_including_the_unnamed_one(monkeypatch):
-    _serve_databases(monkeypatch, "16")
+    _serve_databases(monkeypatch, str(_UNNAMED + 1))
     visited = _survey(_manager())
-    assert [number for number, _, _ in visited] == list(range(16))
+    assert [number for number, _, _ in visited] == list(range(_UNNAMED + 1))
     assert _UNNAMED not in DATABASE_MAPPING.values()  # the case under test really is unnamed
     assert visited[_UNNAMED][1] is None
 

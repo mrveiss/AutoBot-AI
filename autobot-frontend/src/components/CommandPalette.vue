@@ -97,6 +97,7 @@ import { useChatStore } from '@/stores/useChatStore'
 import { useUserStore } from '@/stores/useUserStore'
 import { paletteNavItems } from '@/config/navItems'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('CommandPalette')
 const { t } = useI18n()
@@ -205,7 +206,7 @@ const getAgentColor = (type: string): string => {
     code: '#10b981',      // green
     analysis: '#f59e0b'   // amber
   }
-  return colors[type] || '#6b7280'
+  return ownValue(colors, type, '#6b7280')
 }
 
 const getAgentEmoji = (type: string): string => {
@@ -216,7 +217,7 @@ const getAgentEmoji = (type: string): string => {
     analysis: '📊',
     navigate: '→'
   }
-  return emojis[type] || '◆'
+  return ownValue(emojis, type, '◆')
 }
 
 const getShortcutText = (command: Command): string => {

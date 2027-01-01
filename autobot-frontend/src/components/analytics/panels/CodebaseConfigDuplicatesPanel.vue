@@ -52,7 +52,6 @@
 
     <div
       v-else-if="analysis && analysis.duplicates_found > 0"
-      class="section-content"
     >
       <div class="summary-cards">
         <div class="summary-card warning">
@@ -147,13 +146,15 @@ function truncateValue(value: string, maxLength = 50): string {
 }
 </script>
 
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+
 <style scoped>
 .config-duplicates-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .config-duplicates-section h3 {
@@ -167,39 +168,7 @@ function truncateValue(value: string, maxLength = 50): string {
 }
 
 .config-duplicates-section h3 .icon {
-  color: var(--color-warning);
-}
-
-.config-duplicates-section .loading-state,
-.config-duplicates-section .error-state,
-.config-duplicates-section .success-state {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  padding: var(--spacing-4);
-  border-radius: var(--radius-lg);
-}
-
-.config-duplicates-section .loading-state {
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-  color: var(--color-info-light);
-}
-
-.config-duplicates-section .error-state {
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
-}
-
-.config-duplicates-section .success-state {
-  background: rgba(34, 197, 94, 0.1);
-  border: 1px solid rgba(34, 197, 94, 0.3);
-  color: var(--color-success-light);
-}
-
-.config-duplicates-section .success-state .icon {
-  color: var(--chart-green);
+  color: var(--warn-fg);
 }
 
 .config-duplicates-section .duplicates-list {
@@ -217,8 +186,8 @@ function truncateValue(value: string, maxLength = 50): string {
 }
 
 .config-duplicates-section .config-value-badge {
-  background: rgba(245, 158, 11, 0.2);
-  color: var(--color-warning-light);
+  background: var(--warn-bg);
+  color: var(--warn-fg);
   padding: var(--spacing-1) var(--spacing-2-5);
   border-radius: var(--radius-default);
   font-family: 'Monaco', 'Menlo', monospace;
@@ -232,7 +201,7 @@ function truncateValue(value: string, maxLength = 50): string {
 
 .config-duplicates-section .item-locations {
   padding-left: var(--spacing-3);
-  border-left: 2px solid rgba(245, 158, 11, 0.3);
+  border-left: 2px solid var(--dot-warn);
 }
 
 .config-duplicates-section .location-item {
@@ -244,21 +213,21 @@ function truncateValue(value: string, maxLength = 50): string {
 .config-duplicates-section .recommendation-box {
   margin-top: var(--spacing-5);
   padding: var(--spacing-3) var(--spacing-4);
-  background: rgba(59, 130, 246, 0.1);
-  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--info-bg);
+  border: var(--pill-b);
   border-radius: var(--radius-lg);
-  color: var(--color-info-light);
+  color: var(--info-fg);
   display: flex;
   align-items: center;
   gap: var(--spacing-2-5);
 }
 
 .config-duplicates-section .recommendation-box .icon {
-  color: var(--color-warning-light);
+  color: inherit;
 }
 
 .config-duplicates-section .recommendation-box code {
-  background: rgba(30, 41, 59, 0.8);
+  background: var(--bg-tertiary);
   padding: var(--spacing-0-5) var(--spacing-1-5);
   border-radius: var(--radius-default);
   font-size: 0.9em;

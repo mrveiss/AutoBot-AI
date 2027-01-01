@@ -27,11 +27,11 @@ Usage:
     redis_ip = ConfigRegistry.get("vm.redis", "")
 """
 
-import os
 import warnings
 from functools import cached_property
 
 from autobot_shared import deployment_profile as _profile
+from autobot_shared.env_utils import env_flag
 
 
 def _get_config_value(key: str, default: str | None) -> str:
@@ -57,9 +57,7 @@ def _get_config_value(key: str, default: str | None) -> str:
 
 
 # Deprecation flag - set to True to enable deprecation warnings
-_SHOW_DEPRECATION_WARNINGS = (
-    os.getenv("AUTOBOT_SHOW_DEPRECATION_WARNINGS", "").lower() == "true"
-)  # ssot-config-exempt: module-level init
+_SHOW_DEPRECATION_WARNINGS = env_flag("AUTOBOT_SHOW_DEPRECATION_WARNINGS")
 
 
 def _emit_deprecation_warning(old_pattern: str, new_pattern: str) -> None:
@@ -201,13 +199,9 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
     NPU_WORKER_WINDOWS_PORT: int
     CHROME_DEBUGGER_PORT: int = 9222  # Chrome DevTools Protocol port (static)
 
-    # Issue #11579: Canonical desktop-control display. SINGLE source of truth
-    # shared by gui_controller.py (pyautogui) and api/vnc_manager.py + api/
-    # vnc_mcp.py (xdotool/x11vnc). Both stacks MUST act on this same X
-    # display so the human observer (noVNC) always sees what the agent does.
-    # Override via env var AUTOBOT_DESKTOP_DISPLAY (ConfigRegistry convention).
-    # #11506 T1 (control-lock) will arbitrate simultaneous agent/human access
-    # to this shared display — not implemented here.
+    # #11579: the one desktop-control display, for gui_controller.py (pyautogui) and api/vnc_manager.py +
+    # api/vnc_mcp.py (xdotool/x11vnc): the person watching (noVNC) sees what the agent does. Override via
+    # AUTOBOT_DESKTOP_DISPLAY. #11506 T1 (control-lock) will arbitrate simultaneous use; not implemented here.
     DESKTOP_DISPLAY: str
 
     # Issue #474: Monitoring stack ports (from ConfigRegistry)
@@ -221,6 +215,10 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
 
     # === External service URLs (static) ===
     GOOGLE_SEARCH_BASE_URL: str = "https://www.google.com/search"
+    BING_SEARCH_BASE_URL: str = "https://www.bing.com/search"
+    DUCKDUCKGO_SEARCH_BASE_URL: str = "https://duckduckgo.com/"
+    DUCKDUCKGO_HTML_SEARCH_URL: str = "https://html.duckduckgo.com/html/"
+    TWOCAPTCHA_BASE_URL: str = "https://2captcha.com"
     APIVOID_DOMAIN_REPUTATION_URL: str = "https://api.apivoid.com/v2/domain-reputation"  # URLVoid moved here (#23063)
 
     # === Docker user/group IDs (static) ===
@@ -446,8 +444,8 @@ class NetworkConfig:
 
     @property
     def ollama_url(self) -> str:
-        """Get Ollama URL based on deployment context"""
-        return ServiceURLs.OLLAMA_LOCAL
+        """The address clients dial (#18357)."""
+        return _get_config_value("llm.ollama_endpoint", None)
 
     @cached_property
     def _service_map(self) -> dict:

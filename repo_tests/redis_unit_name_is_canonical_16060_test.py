@@ -63,20 +63,13 @@ def test_the_registry_names_the_stack_unit():
     assert _registry_unit() == _CANONICAL
 
 
-def test_the_reconciler_looks_for_the_unit_that_exists():
-    """It was looking for two units that are not on any provisioned node.
+def test_the_reconciler_holds_no_unit_table_of_its_own():
+    """It looked for two units that are not on any provisioned node.
 
-    Order matters: the canonical name must come first, so a node carrying both
-    a legacy and a Stack unit resolves to the one the role installs.
+    #16025 removed its table: nothing read it any more, and the manifests name the unit.
     """
     source = (_SLM / "services" / "reconciler.py").read_text(encoding="utf-8")
-    match = re.search(r'"redis":\s*\[([^\]]*)\]', source)
-    assert match, "ROLE_SERVICE_MAP has no redis entry"
-    candidates = [c.strip().strip('"') for c in match.group(1).split(",") if c.strip()]
-    assert candidates[0] == _CANONICAL, (
-        f"the reconciler tries {candidates} in order; {_CANONICAL} must be first "
-        "because the others do not exist on a provisioned node (#16060)"
-    )
+    assert not re.search(r'"redis":\s*\[', source), "a table of unit names per role is back in services/reconciler.py"
 
 
 def test_no_service_management_path_hardcodes_an_absent_unit():
@@ -86,7 +79,7 @@ def test_no_service_management_path_hardcodes_an_absent_unit():
     the Stack move still has them. Naming one in a `systemctl` command is not.
     """
     offenders = []
-    for rel in ("services/backup.py", "services/reconciler.py", "api/services.py"):
+    for rel in ("services/backup.py", "services/redis_restore.py", "services/reconciler.py", "api/services.py"):
         # A comment naming the old unit is documentation, not a command: the
         # first draft of this guard flagged its own explanation of the bug --
         # #16011's blindness, in the guard written to catch it.
@@ -105,9 +98,9 @@ def test_the_restore_refuses_to_proceed_when_the_stop_fails():
     failed stop was invisible and the restore continued against a running
     server. A restore that cannot stop the server is not a restore.
     """
-    source = (_SLM / "services" / "backup.py").read_text(encoding="utf-8")
-    start = source.index("_stop_redis_for_restore")
-    body = source[start : start + 1400]
+    source = (_SLM / "services" / "redis_restore.py").read_text(encoding="utf-8")
+    start = source.index("async def _stop_redis_for_restore")
+    body = source[start : source.index("async def ", start + 1)]
     assert "raise" in body, (
         "the restore path does not fail when Redis cannot be stopped — it will "
         "replace the RDB under a live server (#16060)"

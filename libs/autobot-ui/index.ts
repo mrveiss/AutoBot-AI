@@ -77,6 +77,10 @@ export type { ModalSize, ModalRole } from './src/components/BaseModal.vue'
 
 export { default as BaseDrawer } from './src/components/BaseDrawer.vue'
 
+// One choice out of a few, all in view (#22021).
+export { default as BaseSegmented } from './src/components/BaseSegmented.vue'
+export type { SegmentedOption } from './src/types/segmented'
+
 export { default as BaseSwitch } from './src/components/BaseSwitch.vue'
 export type { SwitchSize } from './src/components/BaseSwitch.vue'
 
@@ -230,12 +234,15 @@ export { sanitizeChatHtml, sanitizeKnowledgeHtml, sanitizeHtml, escapeHtml } fro
 export type { SanitizePreset } from './src/utils/sanitize'
 export type { LogLevel } from './src/utils/logger'
 
+// A lookup in a plain table by a key from outside: `constructor` gives the fallback (#24005).
+export { ownValue } from './src/utils/ownValue'
+
 // The one exponential-backoff formula for reconnects and retries (#15402).
 export { backoffDelay, RETRY_BACKOFF } from './src/utils/backoff'
 export type { BackoffOptions } from './src/utils/backoff'
 
 // What a canonical API client throws for a non-2xx response: status and details kept (#12363).
-export { HttpError, detailText, isHttpError, isHttpClientError, httpErrorText, extractErrorInfo, httpErrorFrom, parseJsonBody, type ErrorInfo } from './src/utils/httpError'
+export { HttpError, detailText, isHttpError, isHttpClientError, httpErrorText, extractErrorInfo, httpErrorFrom, requireOk, parseJsonBody, type ErrorInfo } from './src/utils/httpError'
 
 export { default as SchedulePicker } from './src/components/SchedulePicker.vue'
 export * from './src/schedule'
@@ -262,6 +269,7 @@ export { buildLedgerStateLabels } from './src/composables/ledgerStateLabels'
 // The one HTTP transport under both apps' ApiClients; each app subclasses it for auth (#14908).
 export { ApiClientBase, AbsoluteEndpointError, RequestTimeoutError, fillPathParams, withQuery, parseRetryAfterMs, SERVICE_UNAVAILABLE_STATUS } from './src/utils/ApiClientBase'
 export type { TransportRequestOptions, RawRequestOptions, TransportLogger, HttpMethod, MethodsOf, JsonMethodsOf, CallInit, CallResponse } from './src/utils/ApiClientBase'
+export type { UploadProgressEvent } from './src/utils/uploadTransport'
 
 // The one spinner and the one skeleton for every loading state (#19906).
 export { default as BaseSpinner } from './src/components/BaseSpinner.vue'

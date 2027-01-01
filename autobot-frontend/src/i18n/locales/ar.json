@@ -146,6 +146,9 @@
       "deletedWithFactsRemoved": "Deleted {count} chats and removed associated facts",
       "deletedWithFactsPreserved": "Deleted {count} chats (facts preserved in knowledge base)",
       "deletedSuccess": "Deleted {count} chats",
+      "filesKept": "لم تُحذف المحادثة لتعذّر نقل بعض الملفات. إذا لم تنجح المحاولة مرة أخرى، فاختر مجلدًا آخر أو خيارًا آخر.",
+      "filesNotMoved": "لم تُنقل: {files}.",
+      "filesCopiedKept": "نُسخت لكن الأصل بقي: {files}.",
       "showFallbackChip": "إظهار شارة الاحتياطي"
     },
     "input": {
@@ -3307,5 +3310,24 @@
     "label": "شجرة ملفات البيئة المعزولة",
     "empty": "البيئة المعزولة فارغة",
     "loading": "جارٍ التحميل…"
+  },
+  "approvals": {
+    "version": {
+      "changed": "تغيّر هذا الطلب بعد أن فتحته. اقرأه من جديد ثم اتخذ قرارك.",
+      "read": "قرأت النسخة الجديدة",
+      "reload": "أعد تحميل الصفحة قبل أن تقرر. لا تحتوي هذه الصفحة على النسخة الحالية من الطلب.",
+      "settled": "سبق البت في هذا الطلب أو سُحب. تم تحديث القائمة.",
+      "reviewInInbox": "راجِع في صندوق الوارد",
+      "fields": "الحقول التي تغيّرت: {fields}"
+    },
+    "details": {
+      "show": "عرض التفاصيل",
+      "hide": "إخفاء التفاصيل",
+      "openToApprove": "افتح التفاصيل قبل الموافقة.",
+      "label": "تفاصيل الطلب"
+    },
+    "requester": {
+      "named": "{id} (يسمّي نفسه: {name})"
+    }
   }
 }

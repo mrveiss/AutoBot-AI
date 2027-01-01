@@ -44,7 +44,8 @@ _ANCHOR = "repo_tests/_paths.py"
 #: so these wait for the file to shrink. The exemption CANNOT ROT --
 #: `test_a_ratchet_exemption_is_still_blocked` fails the moment one of these has
 #: room, which turns "we will get to it" into a failing test rather than a note.
-_RATCHET_BLOCKED = {"repo_tests/enum_union_guard_test.py"}
+#: No file is blocked today: the last one was split (#20820).
+_RATCHET_BLOCKED: frozenset[str] = frozenset()
 
 #: Floor on files EXAMINED, not on bindings found. A findings-count floor is
 #: satisfied by finding nothing, which is also what a broken sweep reports. 253

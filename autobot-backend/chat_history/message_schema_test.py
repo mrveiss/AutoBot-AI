@@ -18,7 +18,8 @@ entities carry `observations`.
 
 import pytest
 
-from chat_history.message_schema import as_llm_messages, llm_role, message_role, message_text
+from autobot_shared.ssot_constants import CategoryDefaults
+from chat_history.message_schema import CONVERSATION_ROLES, as_llm_messages, llm_role, message_role, message_text
 
 
 def _stored(sender: str, text: str) -> dict:
@@ -33,6 +34,15 @@ def _stored(sender: str, text: str) -> dict:
         raw_data={},
         tool_markers=None,
     )
+
+
+def test_the_roles_that_reach_a_provider_are_the_canonical_ones():
+    """#14902: every other canonical role, and any new one, is told to a provider as the default role."""
+    canonical = {value for name, value in vars(CategoryDefaults).items() if name.startswith("ROLE_")}
+    assert CONVERSATION_ROLES == {CategoryDefaults.ROLE_USER, CategoryDefaults.ROLE_ASSISTANT}
+    assert CONVERSATION_ROLES < canonical
+    for role in canonical - CONVERSATION_ROLES:
+        assert llm_role({"sender": role, "text": "x"}) == CategoryDefaults.ROLE_USER
 
 
 class TestTheStoredShapeIsReadable:

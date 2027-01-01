@@ -449,7 +449,7 @@ onMounted(loadCollections)
 :deep(.collection-item.active) {
   background: var(--color-info-bg);
   border-color: var(--color-info);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 :deep(.collection-info) {
@@ -507,7 +507,7 @@ onMounted(loadCollections)
 .header-icon {
   width: var(--spacing-8);
   height: var(--spacing-8);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .explorer-header h1 {
@@ -535,7 +535,7 @@ onMounted(loadCollections)
   background: var(--color-danger-bg);
   border: 1px solid var(--color-danger-border);
   border-radius: var(--radius-md);
-  color: var(--color-error);
+  color: var(--alert-text);
   margin-bottom: var(--spacing-4);
 }
 
@@ -552,7 +552,7 @@ onMounted(loadCollections)
 .error-alert button {
   background: none;
   border: none;
-  color: var(--color-error);
+  color: var(--alert-text);
   cursor: pointer;
   padding: var(--spacing-1);
 }
@@ -935,7 +935,7 @@ onMounted(loadCollections)
   padding: var(--spacing-1) var(--spacing-2);
   background: var(--color-success-bg);
   border-radius: var(--radius-sm);
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-family: var(--font-mono);
 }
 
@@ -1069,7 +1069,7 @@ onMounted(loadCollections)
   padding: var(--spacing-1) var(--spacing-2);
   background: var(--color-info-bg);
   border-radius: var(--radius-sm);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .document-content {

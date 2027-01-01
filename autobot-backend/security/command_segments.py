@@ -268,30 +268,43 @@ def _past_time(segment: str) -> str:
     return segment
 
 
-#: Nothing but redirections and a comment: what may follow the ``)`` that closes a subshell.
+_OPERATOR = r"(?:<<<|<<|<>|>>|>\||>&|<&|>|<)"
+_TARGET = r"""(?:"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]|[^\s<>&|()'"\\])+"""
+_REDIRECTION = rf"{_OPERATOR}\s*{_TARGET}"
+_FILE_NUMBER = r"(?:\d*|\{\w+\}|&)"
+#: Nothing but redirections and a comment: what may follow the ``)`` that closes a subshell. Digits right after a
+#: word belong to it (``>a2>b`` writes ``a2``), so every character is read one way and the time stays linear.
 _REDIRECTIONS_ONLY = re.compile(
-    r"""(?:\s*(?:\d*|&)(?:<<<|<<|<>|>>|>\||>&|<&|>|<)\s*(?:"[^"]*"|'[^']*'|[^\s<>&|()'"]+))+\s*(?:#.*)?"""
+    rf"\s*{_FILE_NUMBER}{_REDIRECTION}(?:(?:\s+{_FILE_NUMBER}|&)?{_REDIRECTION})*\s*(?:(?<=\s)#.*)?"
 )
 
 
 def _without_redirected_closers(segment: str) -> str:
     """``reboot) 2>&1`` -> ``reboot 2>&1``: the opener is elsewhere, so the ``)`` is not part of the command."""
-    while segment.count(")") > segment.count("("):
-        at = segment.rfind(")")
-        if not _REDIRECTIONS_ONLY.fullmatch(segment, at + 1):
+    kept: List[str] = []  # what follows each dropped ``)``, last first; each part is read once
+    end = len(segment)
+    for _ in range(segment.count(")") - segment.count("(")):
+        at = segment.rfind(")", 0, end)
+        after = segment[at + 1 : end]
+        if not (_REDIRECTIONS_ONLY.fullmatch(after) or (kept and not after.strip())):
             break
-        segment = segment[:at].rstrip() + " " + segment[at + 1 :].lstrip()
-    return segment
+        kept.append(after.strip())
+        end = at
+    if not kept:
+        return segment
+    return " ".join([segment[:end].rstrip(), *(part for part in reversed(kept) if part)])
 
 
 def _without_unbalanced_closers(segment: str) -> str:
     """Drop trailing ``)``/``}`` left by an opener on another segment; ``<(sh)`` keeps its own."""
-    while segment and segment[-1] in ")}":
-        closer, opener = segment[-1], "(" if segment[-1] == ")" else "{"
-        if segment.count(closer) <= segment.count(opener):
-            break
-        segment = segment[:-1].rstrip()
-    return segment
+    excess = {closer: segment.count(closer) - segment.count(opener) for opener, closer in ("()", "{}")}
+    end = len(segment)
+    while end and excess.get(segment[end - 1], 0) > 0:
+        end -= 1
+        excess[segment[end]] -= 1
+        while end and segment[end - 1].isspace():
+            end -= 1
+    return segment[:end]
 
 
 def _append(pairs: List[Tuple[str, str]], segment: str, op: str, unwrap: bool) -> None:
@@ -401,15 +414,26 @@ def without_comment(segment: str) -> str:
 SUBSTITUTED = "$_"
 
 
+#: Finding where each expansion closes rescans the line, so a line with more of them than this is not read.
+_MAX_EXPANSIONS = 100
+
+
+def too_many_expansions(command: str) -> bool:
+    """True when ``command`` opens more substitutions than are read; a caller refuses such a line."""
+    return sum(command.count(opener) for opener in ("$(", "<(", ">(")) > _MAX_EXPANSIONS
+
+
 def split_substitutions(
     command: str, mask: Callable[[str, str], str] = lambda whole, inner: SUBSTITUTED
 ) -> Optional[Tuple[str, List[str]]]:
     """``command`` with each ``$(...)``, backtick and ``<(...)`` replaced by :data:`SUBSTITUTED`, and their texts.
 
-    None if one never closes. Single quotes, comments and quoted here-doc bodies keep their text as
-    data; double quotes and unquoted bodies still expand (#23920). Lines are joined first.
+    None if one never closes or there are too many to read. Single quotes, comments and quoted here-doc
+    bodies keep their text as data; double quotes and unquoted bodies still expand (#23920). Lines are joined first.
     ``mask(whole, inner)`` chooses what stands in each place.
     """
+    if too_many_expansions(command):
+        return None
     command = join_continuations(command)
     reader = _Reader(command)
     kept: List[str] = []

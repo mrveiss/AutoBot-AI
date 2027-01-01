@@ -30,6 +30,10 @@ DENIED = "mv /etc /tmp/kept"
 @pytest.fixture(autouse=True)
 def rules_on(monkeypatch):
     monkeypatch.setattr(config.permission, "enabled", True)
+    # Both outside the temporary folder, where the suite keeps its data: the move rule reads them.
+    monkeypatch.setattr(config.path, "base_dir", "/apps/inst")
+    monkeypatch.setattr(config.path, "data_dir", "/state/app")
+    monkeypatch.setattr(config.path, "workspaces_dir", "")
     monkeypatch.setattr(permission_matcher, "_matcher_instance", PermissionMatcher())
     monkeypatch.setattr(enforcement, "_stored", AsyncMock(return_value=(AiLine.AUTONOMOUS, False)))
     monkeypatch.setattr(enforcement, "gated_categories", AsyncMock(return_value=[]))
@@ -38,7 +42,7 @@ def rules_on(monkeypatch):
 
 @pytest.mark.parametrize(
     "command",
-    ["mv / /tmp/x", "mv /* /tmp", "mv /usr /tmp", "mv -f /etc /tmp", "mv /tmp/x /etc/passwd", "mv /home/u /tmp"]
+    ["mv / /tmp/x", "mv /* /tmp", "mv /usr /tmp", "mv -f /etc /tmp", "mv /tmp/x /etc/passwd", "mv /home/user /tmp"]
     + ["mv /var/lib /tmp", "mv /tmp/../boot /tmp/y", "mv -t /usr/bin /tmp/x", "sudo mv /lib /tmp"],
 )
 def test_the_move_rule_names_a_move_of_the_root_or_a_system_directory(command: str) -> None:
@@ -47,9 +51,14 @@ def test_the_move_rule_names_a_move_of_the_root_or_a_system_directory(command: s
 
 @pytest.mark.parametrize(
     "command",
-    ["mv /tmp/a /tmp/b", "mv /tmp/* /home/u/keep/", "mv /home/u/a.txt /home/u/b.txt", "mv /opt/app/x /opt/app/y"]
-    + ["mv /var/www/site /var/www/old", "mv -t /tmp/dest /home/u/a /home/u/b", "mv /tmp/x /opt/app"]
-    + ["mv /var/lib/app/a /var/lib/app/b", "mv /var/log/app/a.log /tmp/a.log", "mv /home/u/work/.cache /tmp/c"],
+    [
+        "mv /tmp/a /tmp/b",
+        "mv /tmp/* /home/user/keep/",
+        "mv /home/user/a.txt /home/user/b.txt",
+        "mv /opt/app/x /opt/app/y",
+    ]
+    + ["mv /var/www/site /var/www/old", "mv -t /tmp/dest /home/user/a /home/user/b", "mv /tmp/x /opt/app"]
+    + ["mv /var/lib/app/a /var/lib/app/b", "mv /var/log/app/a.log /tmp/a.log", "mv /home/user/work/.cache /tmp/c"],
 )
 def test_the_move_rule_leaves_other_moves_between_absolute_paths(command: str) -> None:
     assert PermissionMatcher().match("Bash", command)[0] is not MatchResult.DENY
@@ -60,8 +69,8 @@ def test_the_move_rule_leaves_other_moves_between_absolute_paths(command: str) -
     [
         "mv /root/a /tmp/a",  # root's home, out
         "mv /tmp/a /root/a",  # root's home, in
-        "mv /home/u/.ssh /tmp/s",  # a home dot entry, out
-        "mv /tmp/k /home/u/.ssh/authorized_keys",  # a home dot entry, in
+        "mv /home/user/.ssh /tmp/s",  # a home dot entry, out
+        "mv /tmp/k /home/user/.ssh/authorized_keys",  # a home dot entry, in
         "mv /tmp/b ~/.bashrc",
         "mv ~/.ssh /tmp/s",
         "mv /apps/host/inst/.env /tmp/e",  # the installation's environment files
@@ -136,7 +145,7 @@ def test_the_move_rule_where_the_base_is_one_component(monkeypatch, command: str
         ("mv /tmp/x $D", True),
         ("mv /apps/inst/*.md /tmp", False),
         ("mv /apps/inst/docs/a.txt /apps/inst/docs/b.txt", False),
-        ("mv /home/u/{a,b}.txt /tmp/", False),
+        ("mv /home/user/{a,b}.txt /tmp/", False),
         ("mv x y", False),  # no absolute source
     ],
 )
@@ -167,9 +176,9 @@ def test_a_link_in_a_workspace_is_followed(monkeypatch, tmp_path) -> None:
 
 @pytest.mark.parametrize("data_dir", [".", "/"])
 def test_a_data_folder_that_holds_the_installation_covers_nothing(monkeypatch, data_dir: str) -> None:
-    monkeypatch.setattr(config.path, "base_dir", "/home/u/inst")
+    monkeypatch.setattr(config.path, "base_dir", "/home/user/inst")
     monkeypatch.setattr(config.path, "data_dir", data_dir)
-    assert PermissionMatcher().match("Bash", "mv /home/u/inst/notes.txt /tmp/n")[0] is not MatchResult.DENY
+    assert PermissionMatcher().match("Bash", "mv /home/user/inst/notes.txt /tmp/n")[0] is not MatchResult.DENY
 
 
 async def _resolve(command: str):

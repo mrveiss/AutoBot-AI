@@ -630,7 +630,7 @@ class NPULoadBalancer:
         """
         try:
             await publish_event(
-                "global", "npu_worker_status_change", worker.to_status_event_dict(reason), persist=PersistStrategy.NONE
+                "global", "npu_worker_status_change", worker.to_status_event_dict(reason), persist=PersistStrategy.BOTH
             )
         except Exception as e:
             logger.error("Failed to emit worker status change event: %s", e)

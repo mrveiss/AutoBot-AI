@@ -16,6 +16,8 @@ docker:
   - '**/Dockerfile*'
   - 'docker-compose*.yml'
   - 'docker-compose*.yaml'
+  # #19329: the compose files extend their monitoring images from this one.
+  - 'autobot-slm-backend/ansible/roles/_shared/files/tool-images.yml'
   - '.dockerignore'
   - '.env.example'
   - '**/requirements*.txt'

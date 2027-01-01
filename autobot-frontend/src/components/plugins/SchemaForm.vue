@@ -34,7 +34,7 @@
           v-if="fieldSchema.type === 'boolean'"
           :id="`sf-${key}`"
           type="checkbox"
-          :checked="Boolean(localValue[key] ?? fieldSchema.default ?? false)"
+          :checked="Boolean(ownValue(localValue, key, fieldSchema.default) ?? false)"
           class="field-checkbox"
           @change="onCheckbox(key, ($event.target as HTMLInputElement).checked)"
         />
@@ -44,7 +44,7 @@
           v-else-if="fieldSchema.enum"
           :id="`sf-${key}`"
           class="field-select"
-          :value="String(localValue[key] ?? fieldSchema.default ?? '')"
+          :value="String(ownValue(localValue, key, fieldSchema.default) ?? '')"
           @change="onSelect(key, fieldSchema, ($event.target as HTMLSelectElement).value)"
         >
           <option value="" disabled>{{ t('components.schemaForm.selectPlaceholder') }}</option>
@@ -63,7 +63,7 @@
           :id="`sf-${key}`"
           type="number"
           class="field-input"
-          :value="localValue[key] ?? fieldSchema.default ?? ''"
+          :value="ownValue(localValue, key, fieldSchema.default) ?? ''"
           :required="isRequired(key)"
           @input="onNumber(key, ($event.target as HTMLInputElement).value)"
         />
@@ -95,7 +95,7 @@
           :id="`sf-${key}`"
           type="text"
           class="field-input"
-          :value="String(localValue[key] ?? fieldSchema.default ?? '')"
+          :value="String(ownValue(localValue, key, fieldSchema.default) ?? '')"
           :required="isRequired(key)"
           @input="onText(key, ($event.target as HTMLInputElement).value)"
         />
@@ -130,6 +130,7 @@ export function hasSchemaProperties(schema: Record<string, unknown>): boolean {
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
+import { ownValue } from '@autobot/ui'
 
 const logger = createLogger('SchemaForm')
 const { t } = useI18n()
@@ -314,7 +315,7 @@ function onRawJson(text: string) {
 }
 
 .required-mark {
-  color: var(--color-error);
+  color: var(--alert-text);
   margin-left: 2px;
 }
 
@@ -386,7 +387,7 @@ function onRawJson(text: string) {
 }
 
 .tag-remove:hover {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .tags-input {
@@ -408,7 +409,7 @@ function onRawJson(text: string) {
 
 .json-error {
   font-size: var(--text-sm, 0.875rem);
-  color: var(--color-error);
+  color: var(--alert-text);
   margin: 0;
 }
 </style>

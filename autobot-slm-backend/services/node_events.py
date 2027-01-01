@@ -15,7 +15,8 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
-from models.database import EventSeverity, Node, NodeEvent, NodeEventType, NodeStatus
+from autobot_shared.status_enums import Severity
+from models.database import Node, NodeEvent, NodeEventType, NodeStatus
 from models.enrollment_skip import STATE_DEGRADED, STATE_FAILED, STATE_PENDING, EnrollmentSkip, enrollment_skip_reason
 from services.node_health_status import REASON_RESOURCE_PRESSURE, REASON_SERVICE_HEALTH, degraded_reason
 from status_enums import NOT_FULLY_ENROLLED_STATUSES
@@ -27,7 +28,7 @@ async def create_node_event(
     db: AsyncSession,
     node_id: str,
     event_type: NodeEventType,
-    severity: EventSeverity,
+    severity: Severity,
     message: str,
     details: dict = None,
 ) -> NodeEvent:

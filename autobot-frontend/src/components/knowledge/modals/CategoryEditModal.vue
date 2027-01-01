@@ -453,13 +453,13 @@ function selectIcon(icon: string): void {
 
 .alert-success {
   background: var(--color-success-bg);
-  color: var(--color-success-dark);
+  color: var(--ok-fg);
   border: 1px solid var(--color-success-border);
 }
 
 .alert-error {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 
@@ -483,7 +483,7 @@ function selectIcon(icon: string): void {
 .path-value {
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* Form Groups */
@@ -558,7 +558,7 @@ function selectIcon(icon: string): void {
 
 .icon-option:hover {
   border-color: var(--color-info);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .icon-option.selected {
@@ -683,7 +683,7 @@ function selectIcon(icon: string): void {
 
 .delete-warning i.fa-exclamation-triangle {
   font-size: 2.5rem;
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin-bottom: var(--spacing-4);
 }
 
@@ -707,7 +707,7 @@ function selectIcon(icon: string): void {
   padding: var(--spacing-3);
   background: var(--color-error-bg);
   border-radius: var(--radius-md);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   margin-top: var(--spacing-4);
 }
 

@@ -52,6 +52,7 @@ from api.knowledge_audio import (
     audio_ingest_result,
     fetch_transcript,
     form_whisper_model,
+    require_audio_content,
     temp_media_file,
 )
 from api.knowledge_chunked_upload import router as chunked_upload_router
@@ -64,6 +65,7 @@ from api.schemas_knowledge import (
     AddUrlRequest,
     DocsBrowseRequest,
     OrgKnowledgeConfigPayload,
+    SearchRequest,
     WatchFolderControlRequest,
     WatchFolderCreateRequest,
     WatchFolderListResponse,
@@ -85,7 +87,8 @@ from knowledge.entry_access import contradictory_access, default_visibility, ent
 from knowledge.fact_aggregate import fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
-from knowledge.kb_ingest_result import ingest_in_kb, partial_note
+from knowledge.kb_ingest_result import ingest_upload, ingest_whole_in_kb, partial_note, stored_or_refused
+from knowledge.organization_write import CROSS_ORG_KB_ROLES, require_writable_ownership
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
 from knowledge.schemas.documents import (
     DocsBrowseResponse,
@@ -127,6 +130,7 @@ from knowledge.schemas.stats import (
     KnowledgeMainCategoriesResponse,
     KnowledgeStatsBasic,
 )
+from knowledge.search_filters import filter_for_caller
 from knowledge.upload_limit import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, reject_oversize_file, reject_oversize_request
 from knowledge.upload_pages import clean_upload_text
 from knowledge.upload_rejections import (
@@ -638,18 +642,8 @@ async def add_text_to_knowledge(
         board_id,
     ) = _extract_add_text_fields(request)
 
-    # GH#8598: block sub-company agents from writing to parent-company KB
-    if organization_id:
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES, assert_not_writing_to_ancestor_kb
-        from user_management.database import get_async_session_factory
-
-        _requester = get_auth_middleware().get_user_from_request(req)
-        _requester_role = (_requester or {}).get("role", "")
-        if _requester_role not in CROSS_ORG_KB_ROLES:  # #12786: the guard's own set, not a third copy
-            _requester_org_id = (_requester or {}).get("org_id")
-            _session_factory = get_async_session_factory()
-            async with _session_factory() as _session:
-                await assert_not_writing_to_ancestor_kb(_requester_org_id, organization_id, _session)
+    user = get_auth_middleware().get_user_from_request(req) if organization_id or group_ids else None
+    await require_writable_ownership(user, {"organization_id": organization_id, "group_ids": group_ids})  # #24137
 
     metadata = _build_ownership_metadata(
         title,
@@ -685,25 +679,26 @@ async def add_text_to_knowledge(
 
 
 async def _store_fact_in_kb(kb, content: str, metadata: dict) -> str:
-    """Store *content* under *metadata* and return the fact id (#549); see :func:`ingest_in_kb`."""
-    return (await ingest_in_kb(kb, content, metadata))["fact_id"]
+    """Store all of *content* under *metadata* and return the fact id (#549); see :func:`ingest_whole_in_kb`."""
+    return (await ingest_whole_in_kb(kb, content, metadata))["fact_id"]
 
 
-async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict) -> str:
+async def _store_entry_of_caller(req: Request, kb, content: str, metadata: dict, user: dict | None = None) -> str:
     """Store an entry the signed-in person adds, as theirs unless *metadata* names an owner, and audit it (#24012)."""
-    user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     owned = with_owner(metadata, user)
     with entry_write_scope(owned, user):
-        fact_id = await _store_fact_in_kb(kb, content, owned)
+        fact_id, refused = await stored_or_refused(_store_fact_in_kb(kb, content, owned))
     audit_record(
         user_id=require_principal_id(user),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if refused else "success",
     )
+    if refused:
+        raise refused
     return fact_id
 
 
@@ -926,12 +921,7 @@ async def add_facts_to_knowledge(
 
 
 async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, str]":
-    """Fetch HTML from a URL and return (content, title). Ref: #2735, #6533.
-
-    Uses fetch_safe_url which enforces: scheme validation, DNS resolution to
-    public IPs only, pinned resolver (defeats DNS-rebind), allow_redirects=False.
-    Raises HTTPException on SSRF rejection, HTTP error, or connection failure.
-    """
+    """Return (content, title) of a page as it may be stored; public hosts only, no redirects (#6533, #23753)."""
     import aiohttp
 
     from autobot_shared.security.ssrf_guard import SSRFError, fetch_safe_url
@@ -940,22 +930,24 @@ async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, s
     # WatchFolderConfig), so a module-level import would be silently shadowed there. Kept outside the try so an
     # ImportError surfaces as itself instead of as a fetch failure.
     from autobot_shared.ssot_config import config
+    from web_fetch.ingest import storable_page_text
 
     try:
         status, body_bytes, _ = await fetch_safe_url(url, timeout=config.timeout.default_request)
     except SSRFError:
         raise HTTPException(status_code=400, detail="Request failed")
-    except aiohttp.ClientError:
+    except (aiohttp.ClientError, TimeoutError):  # the total timeout can end the body read
         raise HTTPException(status_code=400, detail="Failed to fetch URL")
 
     if status != 200:
         raise HTTPException(status_code=400, detail=f"HTTP {status}")
 
     html_content = body_bytes.decode("utf-8", errors="replace")
-    # Use safe HTML parser instead of regex (Issue #549 Code Review)
-    content, extracted_title = _sanitize_html_content(html_content)
-    title = fallback_title or extracted_title or url
-    return content, title
+    content, extracted_title = _sanitize_html_content(html_content)  # safe HTML parser, not regex (#549)
+    content = await storable_page_text(content, url, fallback_title or extracted_title)
+    if content is None:
+        raise HTTPException(status_code=400, detail="Not stored: the page has no text or failed the content check")
+    return content, fallback_title or extracted_title or url
 
 
 @router.post("/url", response_model=AddUrlResponse)
@@ -1124,13 +1116,16 @@ def _extract_file_content(filename: str, file_content: bytes) -> "tuple[str, Ext
         # see page_provenance_metadata, which derives its offsets from the same
         # pure render of the same pages, so they always index this exact string.
         from media.document.extraction import render_plain
+        from media.document.ingest_text import with_tables_on_pages
 
-        plain_text, _spans = render_plain(extracted.pages)
-        return plain_text, extracted
+        plain_text, _spans = render_plain(with_tables_on_pages(extracted).pages)
+        return plain_text, extracted  # as read: the table text must not count as a page's own (#13884)
 
     if ext == ".docx":
+        from media.document.ingest_text import render_text_and_tables
+
         extracted = _extract_docx_document(filename, file_content)
-        return extracted.text, extracted
+        return render_text_and_tables(extracted), extracted
 
     # Default: treat as text
     return file_content.decode("utf-8", errors="replace"), None
@@ -1142,15 +1137,10 @@ def _has_usable_content(content: str, extracted: "ExtractedDocument | None") -> 
     A page-number/Bates stamp on every page of a scan passes ``content.strip()``
     — every page technically "has text". For pdf/docx, consult the structured
     extraction's ratio + per-page character floor instead of the flattened
-    string; other formats (no structure available) keep the plain check. Kept
-    to ``has_usable_text_layer`` rather than ``has_usable_content``: this
-    endpoint only ever stores the flattened text, so a table-only DOCX is
-    correctly rejected here even though its data is real — there is nowhere
-    for that data to go through this path.
+    string; other formats (no structure available) keep the plain check. Tables
+    count too: the stored text carries them (#15370).
     """
-    if extracted is not None:
-        return extracted.has_usable_text_layer
-    return bool(content.strip())
+    return bool(content.strip()) and (extracted is None or extracted.has_usable_content)
 
 
 def _parse_upload_tags(tags_str) -> list:
@@ -1211,11 +1201,11 @@ async def upload_file_to_knowledge(
 
 
 async def ingest_uploaded_document(
-    kb_to_use, req: Request, filename: str, file_content: bytes, title: str, category: str, tags: list
+    kb_to_use, req, filename: str, file_content: bytes, title: str, category: str, tags: list, user=None, whole=False
 ) -> UploadFileResponse:
-    """Extract, clean and store a document whose bytes have passed the size gate of the way they arrived."""
+    """Extract, clean and store a document whose bytes have passed the size gate; *whole* as in ``ingest_upload``."""
     content, extracted_doc = await extract_within_deadline(_extract_file_content, filename, file_content)
-    if not _has_usable_content(content, extracted_doc):
+    if not await asyncio.to_thread(_has_usable_content, content, extracted_doc):
         # #13884: "could not read it" isn't "it is empty". A scanned PDF parses fine and yields nothing,
         # and a generic message left the user no way to tell that OCR, not another file, is what's needed.
         raise _no_text_rejection(extracted_doc)
@@ -1223,7 +1213,8 @@ async def ingest_uploaded_document(
     # Issue #5064: sanitize against prompt injection; #13708: also the redact_content chokepoint,
     # since this endpoint's own extraction path skips content_extraction.py's redacted wrappers.
     # Cleaned page by page for a paginated document, so page_spans index the text that is finally stored (#18407).
-    content, page_metadata = clean_upload_text(
+    content, page_metadata = await asyncio.to_thread(
+        clean_upload_text,
         content,
         extracted_doc,
         lambda text: redact_content(_sanitize_document(text, source="file_upload").sanitized_text),
@@ -1241,20 +1232,19 @@ async def ingest_uploaded_document(
     }
     fact_metadata.update(page_metadata)
 
-    ingested = await ingest_in_kb(kb_to_use, content, fact_metadata)
+    ingested, refused = await ingest_upload(kb_to_use, content, fact_metadata, whole)
     fact_id = ingested["fact_id"]
-
-    _user = get_auth_middleware().get_user_from_request(req)
+    user = user or get_auth_middleware().get_user_from_request(req)
     audit_record(
-        user_id=str((_user or {}).get("user_id", "unknown")),
+        user_id=str((user or {}).get("user_id", "unknown")),
         action=AuditAction.KNOWLEDGE_ADD,
         resource_type="knowledge_doc",
         resource_id=fact_id,
         ip_address=req.client.host if req and req.client else "unknown",
-        session_id=None,
-        outcome="success",
+        outcome="partial" if ingested["status"] == "partial" else "success",
     )
-
+    if refused:
+        raise refused
     word_count = len(content.split())
     return UploadFileResponse(
         success=True,
@@ -1276,6 +1266,7 @@ _AUDIO_MAX_BYTES = 200 * 1024 * 1024
 
 
 async def _ingest_audio_source(
+    req: Request,
     kb_to_use,
     source: str,
     title: str,
@@ -1283,18 +1274,16 @@ async def _ingest_audio_source(
     tags: list,
     whisper_model: str,
     language: str | None,
+    user: dict | None = None,
 ) -> AudioIngestResponse:
-    """Run transcription and store result in KB. Helper for audio endpoints.
-
-    Issue #3243: shared by both the URL and file-upload audio routes.
-    Returns an :class:`AudioIngestResponse` with success, document_id,
-    word_count, and message (Issue #5317).
-    """
+    """Transcribe *source* and store the text as an entry of the signed-in person, who is checked first (#24013)."""
     import uuid as _uuid
 
     from knowledge.connectors.models import ConnectorConfig
 
-    # Build a transient connector config for a single source
+    # Once, or by the caller: the sign-in may end during the transcription
+    user = user or get_auth_middleware().get_user_from_request(req)
+    require_principal_id(user)
     connector_config = ConnectorConfig(
         connector_id=_uuid.uuid4().hex,
         connector_type="audio",
@@ -1327,10 +1316,9 @@ async def _ingest_audio_source(
         "tags": tags,
         "type": "audio_transcript",
         "audio_source": source,
-        **{k: v for k, v in content_result.metadata.items() if k not in {"source", "category", "type"}},
+        **{k: v for k, v in content_result.metadata.items() if k not in {"title", "source", "category", "type"}},
     }
-
-    fact_id = await _store_fact_in_kb(kb_to_use, transcript, metadata)
+    fact_id = await _store_entry_of_caller(req, kb_to_use, transcript, metadata, user)
     word_count = len(transcript.split())
     return AudioIngestResponse(
         success=True,
@@ -1373,6 +1361,7 @@ async def ingest_audio_url(
     if queued := await queued_knowledge_link(req, request):
         return queued
     return await _ingest_audio_source(
+        req=req,
         kb_to_use=kb_to_use,
         source=request.url,
         title=request.title,
@@ -1408,8 +1397,6 @@ async def upload_audio_file(
         whisper_model: Whisper model size (default: the pinned pipeline size).
         language:      ISO-639-1 language hint (optional).
     """
-    import os as _os
-
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
         # Issue #5407: KB instance not initialized - emit counter before 500.
@@ -1425,11 +1412,10 @@ async def upload_audio_file(
         raise HTTPException(status_code=400, detail="Audio file is required")
 
     filename = require_safe_upload(getattr(file, "filename", None), _AUDIO_ALLOWED_EXTS)  # #19088: before the read
-    ext = _os.path.splitext(filename.lower())[1]
-
     file_bytes = await file.read()
     if len(file_bytes) > _AUDIO_MAX_BYTES:
         raise HTTPException(status_code=400, detail="Audio file exceeds 200 MB limit")
+    ext = await asyncio.to_thread(require_audio_content, file_bytes, filename)  # #17993: content, not only name
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")
@@ -1442,6 +1428,7 @@ async def upload_audio_file(
     async with temp_media_file(file_bytes, ext) as tmp_path:
         logger.info("Audio file upload: filename=%s size=%d", filename, len(file_bytes))
         return await _ingest_audio_source(
+            req=req,
             kb_to_use=kb_to_use,
             source=tmp_path,
             title=title,
@@ -1857,6 +1844,7 @@ async def search_man_pages(
     req: Request = None,
     query: str = None,
     limit: int = QueryDefaults.DEFAULT_SEARCH_LIMIT,
+    current_user: dict = Depends(get_current_user),
 ):
     """Search specifically for man pages in knowledge base
 
@@ -1883,11 +1871,8 @@ async def search_man_pages(
         results = await kb_to_use.search(query=query, similarity_top_k=limit)
 
     # Filter for man pages only
-    man_page_results = []
-    for result in results:
-        metadata = result.get("metadata", {})
-        if metadata.get("type") in MANUAL_PAGE_TYPES:  # Issue #326
-            man_page_results.append(result)
+    man_page_results = [r for r in results if r.get("metadata", {}).get("type") in MANUAL_PAGE_TYPES]  # Issue #326
+    man_page_results = await filter_for_caller(man_page_results, kb_to_use, current_user)  # #16654
 
     return {
         "results": man_page_results,
@@ -1944,18 +1929,18 @@ async def add_document_to_knowledge(
     error_code_prefix="KNOWLEDGE",
 )
 async def query_knowledge(
+    request: SearchRequest,
+    req: Request,
     admin_check: bool = Depends(check_admin_permission),
-    request: dict = None,
-    req: Request = None,
+    current_user: dict = Depends(get_current_user),
 ):
     """Legacy endpoint - redirects to search (now in knowledge_search.py)
 
     Issue #744: Requires admin authentication.
     """
-    # Import search function from knowledge_search module
-    from api.knowledge_search import search_knowledge
+    from api.knowledge_search import search as search_knowledge
 
-    return await search_knowledge(request, req)
+    return await search_knowledge(request, req, current_user)
 
 
 # NOTE: _enhance_search_with_rag helper moved to knowledge_search.py (Issue #209)
@@ -2776,7 +2761,6 @@ def _resolve_target_org_id(current_user: dict, override_org_id: str | None) -> s
     """
     if override_org_id:
         from autobot_shared.auth.permissions import is_admin_role  # noqa: PLC0415
-        from llc.kb.write_guard import CROSS_ORG_KB_ROLES  # noqa: PLC0415
 
         role = (current_user or {}).get("role", "")
         # #12786: the same two sets this file already depends on, unioned

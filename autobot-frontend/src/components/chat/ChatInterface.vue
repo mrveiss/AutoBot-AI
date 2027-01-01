@@ -203,7 +203,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useConfirmDialog } from '@/composables/useConfirmDialog'
 import { useBackoffPoller } from '@/composables/useBackoffPoller'
-import { saveTextFile } from '@autobot/ui'
+import { saveTextFile, ownValue } from '@autobot/ui'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
 import { useVoiceConversation } from '@/composables/useVoiceConversation'
 import { useChatStore } from '@/stores/useChatStore'
@@ -253,7 +253,6 @@ import { useToolApproval, type PendingToolApproval } from '@/composables/useTool
 import MultiModelChat from './MultiModelChat.vue'
 // GH#8990: context window usage indicator
 import { useContextWindow } from '@/composables/chat/useContextWindow'
-import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 // GH#9043: context overflow protection — auto-summarize on overflow
 import { addContextSummary, useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
 
@@ -762,7 +761,7 @@ const handleVisionSendToChat = (payload: {
     automation: 'Automation Detection',
     content_generation: 'Content Generation',
   }
-  const intentLabel = intentLabels[payload.intent] || payload.intent
+  const intentLabel = ownValue(intentLabels, payload.intent, payload.intent)
 
   // Add user message
   store.addMessage({
@@ -922,14 +921,10 @@ const startMessagePolling = () => {
 }
 
 
-// Keyboard shortcuts
+// Keyboard shortcuts of this page. New chat is app-wide (useGlobalShortcuts): two owners made two chats (#24031).
 const handleKeyboardShortcuts = (event: KeyboardEvent) => {
   if (event.ctrlKey || event.metaKey) {
     switch (event.key) {
-      case 'n':
-        event.preventDefault()
-        controller.createNewSession()
-        break
       case 'k':
         event.preventDefault()
         showKnowledgeDialog.value = true
@@ -972,6 +967,7 @@ const initializeChatInterface = async () => {
     // BUG4: 5s was too aggressive — a slow backend timed out all three init
     // calls. 10s matches the per-request init timeout; partial data still
     // renders because BatchApiService uses Promise.allSettled.
+    const heldWhenAsked = new Set(store.sessions.map(s => s.id))
     const loadPromise = batchApiService.initializeChatInterface()
     const timeoutPromise = new Promise<never>((_, reject) => {
       initTimeoutHandle = setTimeout(() => reject(new Error('Initialization timeout')), 10000)
@@ -999,8 +995,8 @@ const initializeChatInterface = async () => {
         // syncSessionsWithBackend then bypasses the #4328 defensive guard and clears local sessions.
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
-        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty)
-        closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
+        store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty, heldWhenAsked)
+        controller.syncTyping(store.currentSessionId ?? undefined) // a stale indicator ends, a running answer's stays
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)
@@ -1330,6 +1326,4 @@ watch(
 .workflow-progress-widget {
   animation: slideInFromRight 0.3s ease-out;
 }
-
-/* Agent-loop tool approval dialog (#4952) */
 </style>

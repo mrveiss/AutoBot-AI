@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
+import { HttpError } from '@autobot/ui'
 
 const get = vi.fn()
 const post = vi.fn()
@@ -72,19 +73,40 @@ describe('useApprovalGatesStore (#20917)', () => {
     const store = useApprovalGatesStore()
     await store.start()
     get.mockClear()
-    expect(await store.decide('a1', 'reject')).toBe(true)
+    expect(await store.decide('a1', 'reject')).toBe('done')
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/reject', {})
     expect(get).toHaveBeenCalledTimes(1)
     expect(store.deciding.size).toBe(0)
   })
 
-  it('a refused decision reports false and does not refetch (control)', async () => {
+  it('a refused decision reports failed and does not refetch (control)', async () => {
     const store = useApprovalGatesStore()
     await store.start()
     get.mockClear()
     post.mockRejectedValue(new Error('403'))
-    expect(await store.decide('a1', 'approve')).toBe(false)
+    expect(await store.decide('a1', 'approve')).toBe('failed')
     expect(get).not.toHaveBeenCalled()
+  })
+
+  it('sends the version it is given (#23882)', async () => {
+    await useApprovalGatesStore().decide('a1', 'approve', 'v1')
+    expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/approve', { content_version: 'v1' })
+  })
+
+  it('a changed request replaces the row and decides nothing again (#23882)', async () => {
+    const store = useApprovalGatesStore()
+    await store.start()
+    const current = { ...ROW, title: 'Changed title', status: 'pending', content_version: 'v2' }
+    post.mockRejectedValue(new HttpError(409, 'changed', { detail: { message: 'm', content_version: 'v2', approval: current } }))
+    expect(await store.decide('a1', 'approve', 'v1')).toBe('changed')
+    expect(store.pending).toEqual([current])
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('a refusal for a missing version asks for a reload (#23882)', async () => {
+    post.mockRejectedValue(new HttpError(409, 'reload', { detail: { message: 'm' } }))
+    expect(await useApprovalGatesStore().decide('a1', 'approve')).toBe('reload')
+    expect(post).toHaveBeenCalledTimes(1)
   })
 
   it('stop unsubscribes and clears the list', async () => {

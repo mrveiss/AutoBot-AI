@@ -739,7 +739,7 @@ export function useAutobotApi() {
   // Permission API
   // =============================================================================
 
-  // Rules are grouped by action and have no id: tool + pattern identify one (api/permissions.py).
+  // Read only (#23919). Rules are grouped by action and have no id (api/permissions.py).
   async function getPermissionRules(): Promise<PermissionRule[]> {
     const response = await client.get<Record<PermissionRule['action'], PermissionRule[]>>('/permissions/rules')
     const { allow = [], ask = [], deny = [] } = response

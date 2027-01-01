@@ -26,6 +26,9 @@
   --slm-bar: #0B2E2B;
   --slm-bar-fg: #E6F4F1;
   --slm-bar-muted: #A9CBC5;
+  --slm-bar-alert: #F5A48C;
+  --slm-bar-ok: #8EE0B2;
+  --slm-bar-warn: #F2CF7A;
   --slm-bar-hover: #14423D;
   --slm-bar-line: #1D4A45;
   --slm-stripe: #14A38B;
@@ -123,12 +126,16 @@
   --chart-9: #f59e0b;
   --chart-10: #1e293b;
   /* Terminal-style output panels (setup wizard provision log, process-monitor log): the
-     same names and fixed values as the user frontend's terminal block, theme-independent. */
+     same names and fixed values as the user frontend's terminal block, theme-independent. The
+     --terminal-log-* words of the provision log are this app's own. */
   --terminal-chrome-bg-alt: #1e1e1e;
   --terminal-text-output: #d4d4d4;
   --terminal-ansi-red: #ff6b6b;
   --terminal-ansi-purple: #9370db;
   --terminal-ansi-cyan: #87ceeb;
+  --terminal-log-task: #9FE3D4;
+  --terminal-log-ok: #8EE0B2;
+  --terminal-log-warn: #F2CF7A;
 }
 
 /* ===== Colour themes ===== */
@@ -571,6 +578,12 @@
   --color-autobot-pill-warn-fg: var(--warn-fg);
   --color-autobot-pill-bad-bg: var(--bad-bg);
   --color-autobot-pill-bad-fg: var(--bad-fg);
+  /* Error words are --alert-text, which reads on every surface; the status red is for fills and borders (#23967). */
+  --text-color-autobot-error: var(--alert-text);
+  /* The same for good, warning and info words (#24016). */
+  --text-color-autobot-success: var(--ok-fg);
+  --text-color-autobot-warning: var(--warn-fg);
+  --text-color-autobot-info: var(--info-fg);
   --color-autobot-pill-idle-bg: var(--idle-bg);
   --color-autobot-pill-idle-fg: var(--idle-fg);
   --color-autobot-pill-info-bg: var(--info-bg);

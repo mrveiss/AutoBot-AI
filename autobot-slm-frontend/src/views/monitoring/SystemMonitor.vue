@@ -11,12 +11,14 @@
  */
 
 import { MONITORING_POLL_INTERVAL_MS, usageLevel } from '@/constants/monitoring'
-import { ref, computed } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert } from '@autobot/ui'
 import GrafanaDashboard from '@/components/monitoring/GrafanaDashboard.vue'
+import GrafanaListState from '@/components/monitoring/GrafanaListState.vue'
 import MetricsDetailsView from './MetricsDetailsView.vue'
 import NodeGpuSummary from '@/components/monitoring/NodeGpuSummary.vue'
+import { useGrafanaDashboards } from '@/composables/useGrafanaDashboards'
 import { useFleetStore } from '@/stores/fleet'
 import { useFleetMetrics } from '@/composables/useFleetMetrics'
 import { injectFleetMetrics } from '@/composables/monitoringPollContext'
@@ -44,18 +46,9 @@ const gpuByNode = computed(() => new Map(gpuNodes.value.map((gpuNode) => [gpuNod
 // View mode toggle (Issue #896 - added 'metrics' mode)
 const viewMode = ref<'grafana' | 'details' | 'metrics'>('grafana')
 
-// Dashboard selector
-type DashboardType = 'overview' | 'system' | 'performance' | 'nodes' | 'redis' | 'api-health'
-const activeDashboard = ref<DashboardType>('system')
-
-const dashboards: { id: DashboardType; name: string; icon: string }[] = [
-  { id: 'system', name: 'System Metrics', icon: 'M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z' },
-  { id: 'overview', name: 'Overview', icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
-  { id: 'performance', name: 'GPU/NPU', icon: 'M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z' },
-  { id: 'nodes', name: 'Node Metrics', icon: 'M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01' },
-  { id: 'redis', name: 'Redis', icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4' },
-  { id: 'api-health', name: 'API Health', icon: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z' },
-]
+// #22158: the dashboards Grafana lists, not a copy kept here
+const grafana = reactive(useGrafanaDashboards())
+onMounted(grafana.load)
 
 // Node metrics from fleet store
 const nodeMetrics = computed(() => {
@@ -140,34 +133,33 @@ function getMetricColor(value: number): string {
 
     <!-- Grafana View -->
     <div v-if="viewMode === 'grafana'" class="space-y-4">
-      <!-- Dashboard Tabs -->
-      <div class="flex flex-wrap gap-2">
-        <button
-          v-for="dash in dashboards"
-          :key="dash.id"
-          @click="activeDashboard = dash.id"
-          :class="[
-            'px-4 py-2 text-sm font-medium rounded-lg transition-colors flex items-center gap-2',
-            activeDashboard === dash.id
-              ? 'bg-autobot-ink text-autobot-on-ink'
-              : 'bg-autobot-bg-tertiary text-autobot-text-secondary hover:bg-autobot-bg-active'
-          ]"
-        >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="dash.icon" />
-          </svg>
-          {{ dash.name }}
-        </button>
-      </div>
+      <GrafanaListState
+        :count="grafana.dashboards.length" :loading="grafana.loading" :error="grafana.error" @retry="grafana.load"
+      >
+        <!-- Dashboard Tabs -->
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="dash in grafana.dashboards"
+            :key="dash.uid"
+            type="button"
+            :aria-pressed="grafana.selected?.uid === dash.uid"
+            @click="grafana.selectedUid = dash.uid"
+            :class="[
+              'px-3 py-1.5 text-sm font-medium rounded-lg transition-colors',
+              grafana.selected?.uid === dash.uid
+                ? 'bg-autobot-ink text-autobot-on-ink'
+                : 'bg-autobot-bg-tertiary text-autobot-text-secondary hover:bg-autobot-bg-active'
+            ]"
+          >
+            {{ dash.title }}
+          </button>
+        </div>
 
-      <!-- Dashboard Container -->
-      <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden min-h-[600px]">
-        <GrafanaDashboard
-          :dashboard="activeDashboard"
-          :height="600"
-          :showControls="true"
-        />
-      </div>
+        <!-- Dashboard Container -->
+        <div class="bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border overflow-hidden">
+          <GrafanaDashboard v-if="grafana.selected" :uid="grafana.selected.uid" :title="grafana.selected.title" />
+        </div>
+      </GrafanaListState>
     </div>
 
     <!-- Metrics Details View (Issue #896) -->
@@ -237,7 +229,7 @@ function getMetricColor(value: number): string {
               <span
                 v-for="service in node.services"
                 :key="service.name"
-                class="inline-flex items-center gap-1 px-2 py-0.5 text-xs bg-autobot-bg-tertiary rounded-full"
+                class="inline-flex items-center gap-1 px-2 py-0.5 text-xs bg-autobot-pill-idle-bg text-autobot-pill-idle-fg rounded-full"
               >
                 <span :class="['w-1.5 h-1.5 rounded-full', getStatusColor(service.status)]"></span>
                 {{ service.name }}

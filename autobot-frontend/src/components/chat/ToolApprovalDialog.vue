@@ -16,88 +16,70 @@
     @close="submitting || emit('deny')"
   >
     <template #title>
-      <span class="tool-approval-title"><Icon name="shield-alt" /> {{ $t('chat.interface.toolApprovalTitle') }}</span>
+      <span class="flex items-center gap-3"><Icon name="shield-alt" class="w-5 h-5 text-[var(--warn-fg)]" /> {{ $t('chat.interface.toolApprovalTitle') }}</span>
     </template>
-    <div class="tool-approval-body">
-      <div class="tool-approval-row">
-        <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalTool') }}</span>
-        <code class="tool-approval-value">{{ approval.tool_name }}</code>
+    <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-1">
+        <span class="text-xs font-medium uppercase tracking-wider text-autobot-text-tertiary">{{ $t('chat.interface.toolApprovalTool') }}</span>
+        <code class="font-mono text-xs px-2 py-0.5 rounded bg-autobot-bg-tertiary text-autobot-text-primary">{{ approval.tool_name }}</code>
       </div>
-      <div class="tool-approval-row">
-        <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalRisk') }}</span>
-        <span class="tool-approval-value" :class="`risk-${approval.risk_level.toLowerCase()}`">{{ approval.risk_level }}</span>
+      <div class="flex flex-col gap-1">
+        <span class="text-xs font-medium uppercase tracking-wider text-autobot-text-tertiary">{{ $t('chat.interface.toolApprovalRisk') }}</span>
+        <span class="text-sm" :class="riskClass">{{ approval.risk_level }}</span>
       </div>
-      <div class="tool-approval-row">
-        <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalReason') }}</span>
-        <span class="tool-approval-value">{{ approval.reason }}</span>
+      <div class="flex flex-col gap-1">
+        <span class="text-xs font-medium uppercase tracking-wider text-autobot-text-tertiary">{{ $t('chat.interface.toolApprovalReason') }}</span>
+        <span class="text-sm text-autobot-text-primary">{{ approval.reason }}</span>
       </div>
-      <div v-if="Object.keys(approval.arguments).length" class="tool-approval-row">
-        <span class="tool-approval-label">{{ $t('chat.interface.toolApprovalArgs') }}</span>
-        <pre class="tool-approval-args">{{ JSON.stringify(approval.arguments, null, 2) }}</pre>
+      <div v-if="Object.keys(approval.arguments).length" class="flex flex-col gap-1">
+        <span class="text-xs font-medium uppercase tracking-wider text-autobot-text-tertiary">{{ $t('chat.interface.toolApprovalArgs') }}</span>
+        <pre class="m-0 max-h-32 overflow-auto rounded p-2 text-xs font-mono bg-autobot-bg-tertiary text-autobot-text-primary">{{ JSON.stringify(approval.arguments, null, 2) }}</pre>
       </div>
       <!-- Issue #4960: countdown timer -->
-      <div class="tool-approval-countdown" role="timer" :aria-label="$t('chat.interface.toolApprovalCountdown', { seconds: secondsLeft })">
-        <div class="tool-approval-countdown-bar-track">
+      <div class="flex flex-col gap-1 pt-1" role="timer" :aria-label="$t('chat.interface.toolApprovalCountdown', { seconds: secondsLeft })">
+        <div class="h-1 w-full overflow-hidden rounded-full bg-autobot-bg-tertiary">
           <div
-            class="tool-approval-countdown-bar-fill"
+            class="h-1 rounded-full transition-[width,background] duration-1000 ease-linear"
             :style="{ width: `${(secondsLeft / Math.max(1, approval.timeout_seconds)) * 100}%` }"
-            :class="secondsLeft <= 10 ? 'tool-approval-countdown-bar-fill--urgent' : ''"
+            :class="secondsLeft <= 10 ? 'bg-autobot-error' : 'bg-autobot-warning'"
           ></div>
         </div>
-        <span class="tool-approval-countdown-label">{{ $t('chat.interface.toolApprovalCountdown', { seconds: secondsLeft }) }}</span>
+        <span class="text-xs text-autobot-text-tertiary">{{ $t('chat.interface.toolApprovalCountdown', { seconds: secondsLeft }) }}</span>
       </div>
     </div>
     <template #actions>
-      <button class="tool-approval-btn tool-approval-btn--deny" :disabled="submitting" @click="emit('deny')">
-        <Icon name="times" />
+      <BaseButton variant="error" data-testid="tool-deny" :disabled="submitting" @click="emit('deny')">
+        <template #icon-left><Icon name="times" /></template>
         {{ $t('chat.interface.toolApprovalDeny') }}
-      </button>
-      <button class="tool-approval-btn tool-approval-btn--approve" :disabled="submitting" @click="emit('approve')">
-        <Icon name="check" />
+      </BaseButton>
+      <BaseButton variant="success" data-testid="tool-approve" :disabled="submitting" @click="emit('approve')">
+        <template #icon-left><Icon name="check" /></template>
         {{ submitting ? $t('chat.interface.toolApprovalSubmitting') : $t('chat.interface.toolApprovalApprove') }}
-      </button>
+      </BaseButton>
     </template>
   </BaseModal>
 </template>
 
 <script setup lang="ts">
-import { BaseModal } from '@autobot/ui'
+import { computed } from 'vue'
+import { BaseButton, BaseModal, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import type { PendingToolApproval } from '@/composables/useToolApproval'
 
-defineProps<{
+const props = defineProps<{
   approval: PendingToolApproval
   secondsLeft: number
   submitting: boolean
 }>()
 
 const emit = defineEmits<{ approve: []; deny: [] }>()
-</script>
 
-<style scoped>
-@reference "../../assets/tailwind.css";
-.tool-approval-title { @apply flex items-center gap-3; }
-.tool-approval-title .icon { color: var(--color-warning); width: 1.25rem; height: 1.25rem; }
-.tool-approval-body { @apply flex flex-col gap-3; }
-.tool-approval-row { @apply flex flex-col gap-1; }
-.tool-approval-label { @apply text-xs font-medium; color: var(--text-tertiary); text-transform: uppercase; letter-spacing: 0.05em; }
-.tool-approval-value { @apply text-sm; color: var(--text-primary); }
-.tool-approval-value code { @apply font-mono text-xs px-2 py-0.5 rounded; background: var(--bg-tertiary); }
-.tool-approval-args { @apply text-xs font-mono p-2 rounded overflow-auto max-h-32; background: var(--bg-tertiary); color: var(--text-primary); margin: var(--spacing-0); }
-.risk-low    { color: var(--color-success); font-weight: 600; }
-.risk-medium { color: var(--color-warning); font-weight: 600; }
-.risk-high   { color: var(--color-error); font-weight: 600; }
-.risk-critical { color: var(--color-error-hover); font-weight: 700; }
-.tool-approval-btn { @apply flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors; }
-.tool-approval-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.tool-approval-btn--deny { background: var(--color-error-bg); color: var(--color-error); border: 1px solid var(--color-error-border); }
-.tool-approval-btn--deny:hover:not(:disabled) { background: var(--color-error-solid); color: var(--text-on-error); }
-.tool-approval-btn--approve { background: var(--color-success-bg); color: var(--color-success); border: 1px solid var(--color-success-border); }
-.tool-approval-btn--approve:hover:not(:disabled) { background: var(--color-success); color: var(--text-on-success); }
-/* Issue #4960: countdown timer */
-.tool-approval-countdown { @apply flex flex-col gap-1 pt-1; }
-.tool-approval-countdown-bar-track { @apply w-full rounded-full overflow-hidden; height: 4px; background: var(--bg-tertiary); }
-.tool-approval-countdown-bar-fill { height: 4px; border-radius: 9999px; background: var(--color-warning); transition: width 1s linear, background 0.3s ease; }
-.tool-approval-countdown-bar-fill--urgent { background: var(--color-error); }
-.tool-approval-countdown-label { @apply text-xs; color: var(--text-tertiary); }
-</style>
+// The inks that stay readable in every theme (#24016); the level itself is always written out.
+const RISK_CLASSES = {
+  low: 'font-semibold text-[var(--ok-fg)]',
+  medium: 'font-semibold text-[var(--warn-fg)]',
+  high: 'font-semibold text-[var(--alert-text)]',
+  critical: 'font-bold text-[var(--alert-text)]',
+}
+const riskClass = computed(() => ownValue(RISK_CLASSES, props.approval.risk_level.toLowerCase(), 'text-autobot-text-primary'))
+</script>

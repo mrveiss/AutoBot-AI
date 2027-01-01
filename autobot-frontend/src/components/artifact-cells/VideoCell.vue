@@ -85,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseSpinner } from '@autobot/ui'
+import { BaseSpinner, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { computed, ref } from 'vue'
 
@@ -124,7 +124,7 @@ const isGenerating = computed<boolean>(
 
 const providerLabel = computed<string>(() => {
   const map: Record<string, string> = { runway: 'Runway ML', sora: 'Sora', kling: 'Kling AI' }
-  return map[provider.value] ?? provider.value
+  return ownValue(map, provider.value, provider.value)
 })
 
 const downloadName = computed<string>(() => `generated-video.${guessExt(videoUrl.value)}`)
@@ -193,8 +193,8 @@ const copyVideoUrl = async (url: string) => {
   font-size: var(--text-xs);
   padding: 0.125rem 0.5rem;
   border-radius: var(--radius-full);
-  background: var(--color-surface-2, var(--videocell-surface-2));
-  color: var(--text-muted);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
   font-weight: 500;
 }
 
@@ -226,7 +226,7 @@ const copyVideoUrl = async (url: string) => {
 .progress-track {
   width: 100%;
   height: 0.375rem;
-  background: var(--color-surface-2, var(--videocell-surface-2));
+  background: var(--bg-tertiary);
   border-radius: var(--radius-full);
   overflow: hidden;
 }
@@ -248,8 +248,8 @@ const copyVideoUrl = async (url: string) => {
   gap: 0.5rem;
   padding: 1rem;
   border-radius: 0.5rem;
-  background: var(--color-surface-2, var(--videocell-surface-2));
-  color: var(--color-error);
+  background: var(--bg-tertiary);
+  color: var(--alert-text);
   font-size: var(--text-sm);
   max-width: 640px;
 }
@@ -287,7 +287,7 @@ const copyVideoUrl = async (url: string) => {
 }
 
 .action-btn:hover {
-  background: var(--color-surface-2, var(--videocell-surface-2));
+  background: var(--bg-tertiary);
 }
 
 @media (prefers-reduced-motion: reduce) {

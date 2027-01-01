@@ -291,7 +291,7 @@ watch(() => props.modelValue, (isOpen) => {
 
 .alert-error {
   background: var(--color-error-bg);
-  color: var(--color-error-dark);
+  color: var(--alert-text);
   border: 1px solid var(--color-error-border);
 }
 
@@ -311,7 +311,7 @@ watch(() => props.modelValue, (isOpen) => {
 .export-summary .icon {
   width: var(--text-xl);
   height: var(--text-xl);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* Form Groups */
@@ -363,7 +363,7 @@ watch(() => props.modelValue, (isOpen) => {
   justify-content: center;
   background: var(--bg-secondary);
   border-radius: var(--radius-md);
-  color: var(--color-info);
+  color: var(--info-fg);
   font-size: var(--text-base);
 }
 
@@ -390,7 +390,7 @@ watch(() => props.modelValue, (isOpen) => {
 }
 
 .check-icon {
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 /* Checkbox */

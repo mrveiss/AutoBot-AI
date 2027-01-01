@@ -85,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseButton, BaseModal, BaseSpinner } from '@autobot/ui'
+import { BaseButton, BaseModal, BaseSpinner, ownValue } from '@autobot/ui'
 import { ref, watch } from 'vue'
 import { usePlugins, type CapabilityInfo } from '@/composables/usePlugins'
 
@@ -137,7 +137,7 @@ const capabilityDescriptions: Record<string, string> = {
 }
 
 function getCapabilityDescription(capability: string): string {
-  return capabilityDescriptions[capability] || 'Unknown capability'
+  return ownValue(capabilityDescriptions, capability, 'Unknown capability')
 }
 
 async function fetchCapabilities() {
@@ -222,7 +222,7 @@ watch(() => props.open, (isOpen) => {
 }
 
 .dialog-error {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .plugin-info {
@@ -263,8 +263,8 @@ watch(() => props.open, (isOpen) => {
 }
 
 .tier-unverified {
-  background-color: var(--color-error);
-  color: white;
+  background-color: var(--color-error-solid);
+  color: var(--text-on-error);
 }
 
 .approval-description {

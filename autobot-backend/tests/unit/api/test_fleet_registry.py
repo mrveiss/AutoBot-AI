@@ -15,6 +15,7 @@ identical from the outside and must not be:
   and must never be served as one.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -262,3 +263,67 @@ async def _drive_fetch(session):
     """Run the real ``_fetch_registry_nodes`` against a fake SLM client."""
     with patch("services.slm_client.get_slm_client", lambda: _FakeClient(session)):
         return await fleet_registry._fetch_registry_nodes()
+
+
+# ------------------------------------------------------------ one shared read (#22597)
+
+
+def _held_fetch():
+    """The registry fetch held open per read: the fetch, one gate each, and an error for a read."""
+    gates: list = []
+    errors: dict = {}
+
+    async def fetch():
+        number = len(gates)
+        gates.append(asyncio.Event())
+        await gates[number].wait()
+        if number in errors:
+            raise errors[number]
+        return _nodes((f"10.77.4.{number}", f"node-{number}"))
+
+    return fetch, gates, errors
+
+
+async def _started(*calls):
+    tasks = [asyncio.ensure_future(call) for call in calls]
+    for _ in range(3):
+        await asyncio.sleep(0)
+    return tasks
+
+
+@pytest.mark.asyncio
+async def test_concurrent_callers_share_one_read_and_a_cancelled_one_leaves_it_running():
+    fetch, gates, _ = _held_fetch()
+    with patch(_FETCH, fetch):
+        first, second, third = await _started(fleet_snapshot(), fleet_snapshot(), fleet_snapshot())
+        first.cancel()
+        gates[0].set()
+        assert await asyncio.wait_for(second, 5) is await asyncio.wait_for(third, 5)
+    assert first.cancelled() and len(gates) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_serves_every_caller_the_same_fallback():
+    fetch, gates, errors = _held_fetch()
+    with patch(_FETCH, fetch):
+        first, second = await _started(fleet_snapshot(), fleet_snapshot())
+        errors[0] = ConnectionError("down")
+        gates[0].set()
+        assert await asyncio.wait_for(first, 5) is await asyncio.wait_for(second, 5)
+    assert (await asyncio.wait_for(first, 5)).source == SOURCE_FALLBACK and len(gates) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_forced_caller_reads_after_the_read_in_flight():
+    fetch, gates, _ = _held_fetch()
+    with patch(_FETCH, fetch):
+        plain, forced = await _started(fleet_snapshot(), fleet_snapshot(force_refresh=True))
+        assert len(gates) == 1
+        gates[0].set()
+        earlier = await asyncio.wait_for(plain, 5)
+        for _ in range(3):
+            await asyncio.sleep(0)
+        gates[1].set()
+        later = await asyncio.wait_for(forced, 5)
+        assert later is not earlier and await asyncio.wait_for(fleet_snapshot(), 5) is later
+    assert len(gates) == 2

@@ -274,3 +274,43 @@ register_env_var(
         component="rag",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NPU_EMBEDDING_CACHE_TTL",
+        type=int,
+        default=3600,
+        description="Seconds an embedding stays in the Redis cache.",
+        component="rag",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_FACTS_PRUNE_EPOCH",
+        type=str,
+        default="",
+        description="ISO date access tracking began; older facts are never pruned. Blank: pruning is off.",
+        component="rag",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KNOWLEDGE_AUTO_REINDEX_ON_DIM_MISMATCH",
+        type=bool,
+        default=False,
+        description="Reindex the knowledge base when the embedding size changed.",
+        component="rag",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONTENT_PROBE_TTL_S",
+        type=float,
+        default=30.0,
+        description="Seconds a content source liveness probe is cached.",
+        component="rag",
+    )
+)

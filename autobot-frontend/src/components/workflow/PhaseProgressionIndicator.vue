@@ -401,7 +401,7 @@ function getPhaseIcon(name: string): IconName {
   align-items: center;
   gap: var(--spacing-3);
   text-align: center;
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .error-content h3 {
@@ -443,7 +443,7 @@ function getPhaseIcon(name: string): IconName {
 
 .no-data-content .icon {
   width: var(--text-3xl); height: var(--text-3xl);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .no-data-content h3 {
@@ -523,9 +523,9 @@ function getPhaseIcon(name: string): IconName {
   text-transform: capitalize;
 }
 
-.status-complete        { color: var(--color-success); }
-.status-mostly-complete { color: var(--color-info); }
-.status-in-progress     { color: var(--color-warning); }
+.status-complete        { color: var(--ok-fg); }
+.status-mostly-complete { color: var(--info-fg); }
+.status-in-progress     { color: var(--warn-fg); }
 .status-incomplete      { color: var(--text-secondary); }
 .status-unknown         { color: var(--text-secondary); }
 

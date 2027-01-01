@@ -4,7 +4,7 @@
 
 <template>
   <BaseAlert v-if="refused.length" variant="warning" :title="$t('views.plugins.refused')">
-    <ul class="refused-list">
+    <ul class="m-0 ps-4">
       <li v-for="plugin in refused" :key="plugin.name">
         <strong>{{ plugin.name }}</strong>: {{ plugin.reason }}
       </li>
@@ -18,10 +18,3 @@ import type { RefusedPlugin } from '@/composables/usePlugins'
 
 defineProps<{ refused: RefusedPlugin[] }>()
 </script>
-
-<style scoped>
-.refused-list {
-  margin: 0;
-  padding-inline-start: 1rem;
-}
-</style>

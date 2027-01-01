@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_mixin import AsyncRedisAttributeMixin
 from code_intelligence.performance_analysis import PerformanceAnalyzer as _ModernPerformanceAnalyzer
 from code_intelligence.performance_analysis import PerformanceIssueType as _ModernIssueType
 from code_intelligence.performance_analysis.types import PerformanceIssue as _ModernPerformanceIssue
@@ -118,7 +119,7 @@ _LEGACY_BUCKET_BY_ISSUE_TYPE: Dict[_ModernIssueType, str] = {
 }
 
 
-class LegacyPerformanceAnalyzer:
+class LegacyPerformanceAnalyzer(AsyncRedisAttributeMixin):
     """Analyzes code for performance issues and memory leaks.
 
     Issue #12362: Legacy-shaped facade. Detection is delegated to the
@@ -139,13 +140,6 @@ class LegacyPerformanceAnalyzer:
             "Performance Analyzer (deprecated legacy shim) initialized — "
             "delegating to code_intelligence.performance_analysis"
         )
-
-    async def _ensure_redis(self):
-        """Lazy-init async Redis client on first use (#2725)."""
-        if self.redis_client is None:
-            from autobot_shared.redis_client import get_async_redis_client
-
-            self.redis_client = await get_async_redis_client()
 
     async def analyze_performance(self, root_path: str = ".", patterns: List[str] = None) -> Dict[str, Any]:
         """Analyze codebase for performance issues.

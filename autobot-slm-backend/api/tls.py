@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.http_refusal import fixed_refusal
+from autobot_shared.security.failure_description import describe_failure
 from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node
 from models.schemas import (
@@ -92,11 +93,8 @@ async def create_tls_credential(
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
     except Exception as e:
-        logger.error("Failed to create TLS credential: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to create TLS credential",
-        )
+        logger.error("Failed to create TLS credential: %s", describe_failure(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create TLS credential")
 
 
 @node_tls_router.get(
@@ -361,7 +359,7 @@ def _renewal_error(error: Exception, credential_id: str, action: str) -> HTTPExc
         return error
     if isinstance(error, CertificateNotRenewable):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
-    logger.error("Failed to %s TLS certificate %s: %s", action, credential_id, error)
+    logger.error("Failed to %s TLS certificate %s: %s", action, credential_id, describe_failure(error))
     return HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to {action} certificate")
 
 
@@ -904,7 +902,7 @@ async def enable_tls_on_services(
             detail="TLS enablement timed out",
         )
     except Exception as e:
-        logger.exception("TLS enablement failed: %s", e)
+        logger.error("TLS enablement failed: %s", describe_failure(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="TLS enablement failed",
@@ -917,8 +915,8 @@ async def _deploy_certificate_to_node(node, credential, db) -> dict:
 
     try:
         certs = await get_tls_credential_service().get_certificates(db, credential.credential_id)
-    except Exception:  # the renewal itself is done and stays done
-        logger.exception("Reading the certificate %s for its deployment failed", credential.credential_id)
+    except Exception as exc:  # the renewal itself is done and stays done
+        logger.error("Reading certificate %s to deploy it failed: %s", credential.credential_id, describe_failure(exc))
         certs = None
     if not certs:
         return {"success": False, "message": "Failed to get certificate data"}

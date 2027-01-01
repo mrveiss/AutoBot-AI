@@ -1,21 +1,16 @@
 const { createClient } = require('redis');
 const { v4: uuidv4 } = require('uuid');
-const { redisSocket } = require('./connection.cjs');
+const { redisClientOptions, redisDatabase, warnIfKeysNotMoved } = require('./connection.cjs');
 
 async function generateInsights() {
   console.log('🧠 Generating knowledge insights from tracked patterns...');
 
-  const trackingRedis = createClient({
-    socket: redisSocket(),
-    database: 10
-  });
+  const trackingRedis = createClient(redisClientOptions(redisDatabase('mcp_tracker')));
   await trackingRedis.connect();
 
-  const knowledgeRedis = createClient({
-    socket: redisSocket(),
-    database: 1
-  });
+  const knowledgeRedis = createClient(redisClientOptions(redisDatabase('knowledge')));
   await knowledgeRedis.connect();
+  await warnIfKeysNotMoved(createClient);
 
   // Analyze error patterns
   const allErrors = await trackingRedis.hGetAll('errors:all');

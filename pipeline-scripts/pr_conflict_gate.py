@@ -110,7 +110,7 @@ def cancel_runs(api: GitHubApi, sha: str, own_run_id: Optional[int]) -> List[int
     """Cancel the head's queued/in-progress runs except this workflow's own."""
     cancelled: List[int] = []
     for run_id in core.runs_to_cancel(api.runs_for_sha(sha), own_run_id):
-        status, body = api.request("POST", f"/repos/{api.repository}/actions/runs/{run_id}/cancel")
+        status, body = api.cancel_run(run_id)
         if status in (202, 409):  # 409: already finished or cancelling
             cancelled.append(run_id)
         else:

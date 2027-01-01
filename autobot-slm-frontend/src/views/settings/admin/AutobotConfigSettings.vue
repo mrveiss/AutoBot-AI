@@ -11,7 +11,7 @@
  * elsewhere is not reverted. Secrets arrive masked and are never re-sent unless edited.
  */
 
-import { BaseAlert, BaseButton, createLogger } from '@autobot/ui'
+import { BaseAlert, BaseButton, createLogger, ownValue } from '@autobot/ui'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAutobotApi } from '@/composables/useAutobotApi'
@@ -58,10 +58,10 @@ async function load(): Promise<void> {
 
 async function save(section: string): Promise<void> {
   if (saving.value[section]) return // one save per section at a time, so an older reply cannot replace a newer baseline
-  const patch = changedEditableFields(section, baselines[section] ?? {}, drafts.value[section])
+  const patch = changedEditableFields(section, ownValue(baselines, section, {}), drafts.value[section])
   if (Object.keys(patch).length === 0) return
   const snapshot = cloneSection(drafts.value[section])
-  const sent = { generation: generation.value, edits: edits[section] ?? 0, snapshot }
+  const sent = { generation: generation.value, edits: ownValue(edits, section, 0), snapshot }
   saving.value = { ...saving.value, [section]: true }
   savedSection.value = null
   error.value = null
@@ -79,23 +79,23 @@ async function save(section: string): Promise<void> {
 /** The sent values become the baseline; the section shows as saved only if nothing was edited meanwhile. */
 function markSaved(section: string, sent: { edits: number; snapshot: Record<string, unknown> }): void {
   baselines[section] = sent.snapshot
-  if ((edits[section] ?? 0) === sent.edits) savedSection.value = section
+  if (ownValue(edits, section, 0) === sent.edits) savedSection.value = section
 }
 
 function setField(section: string, field: string, value: unknown): void {
-  edits[section] = (edits[section] ?? 0) + 1
+  edits[section] = ownValue(edits, section, 0) + 1
   savedSection.value = null
   const draft = drafts.value[section]
   if (isRecord(draft)) draft[field] = value
 }
 
 function setValidity(section: string, field: string, valid: boolean): void {
-  const rest = (invalid.value[section] ?? []).filter((f) => f !== field)
+  const rest = ownValue(invalid.value, section, []).filter((f) => f !== field)
   invalid.value = { ...invalid.value, [section]: valid ? rest : [...rest, field] }
 }
 
 function hasInvalid(section: string): boolean {
-  return (invalid.value[section] ?? []).length > 0
+  return ownValue(invalid.value, section, []).length > 0
 }
 
 function sectionTitle(section: string): string {

@@ -13,6 +13,7 @@ provisioning stops.
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -78,6 +79,15 @@ def test_the_rewrite_root_overrides_the_source_root(tmp_path):
     assert f"-r {_STAGED_ROOT}/requirements.txt" in out
     assert _CODE_SOURCE not in out, "the controller's checkout must not appear in a file that a node reads"
     assert "numpy" in out
+
+
+def test_a_root_with_a_space_is_written_so_that_pip_reads_one_path(tmp_path):
+    out = _rewrite("-c ../constraints/shared.txt\n-r ../requirements.txt\n", tmp_path, "/srv/Auto Base")
+
+    assert [shlex.split(line) for line in out.splitlines()] == [
+        ["-c", "/srv/Auto Base/constraints/shared.txt"],
+        ["-r", "/srv/Auto Base/requirements.txt"],
+    ]
 
 
 @pytest.mark.parametrize("depth", [0, 1, 2, 3, 4, 6])  # 0: a repo-root manifest (#19330)

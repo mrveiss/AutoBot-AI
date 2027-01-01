@@ -13,6 +13,13 @@ import re
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.runtime_data_paths import chromadb_data_dir
 from knowledge.backends import get_async_default_client, get_default_client
+from knowledge.code_generations import (
+    LEGACY_COLLECTION,
+    RUNS_COLLECTION,
+    RunRecords,
+    open_code_collection,
+    open_code_collection_sync,
+)
 from knowledge.index_embedding_space import CODE_GRAPH_COLLECTION
 
 logger = get_logger(__name__)
@@ -39,8 +46,8 @@ async def get_redis_connection():
     return redis_client
 
 
-def get_code_collection():
-    """Get ChromaDB client and autobot_code collection (sync version).
+def get_code_collection(source_id: str):
+    """The collection holding *source_id*'s code index (sync version, #24434).
 
     Note: This function is synchronous and may block the event loop.
     For async contexts, use get_code_collection_async() instead.
@@ -51,13 +58,8 @@ def get_code_collection():
         # Create persistent client with telemetry disabled using shared utility
         chroma_client = get_default_client(db_path=str(chroma_path), allow_reset=False, anonymized_telemetry=False)
 
-        # Get or create the code collection
-        code_collection = chroma_client.get_or_create_collection(
-            name="autobot_code",
-            metadata={"description": ("Codebase analytics: functions, classes, problems, duplicates")},
-        )
-
-        logger.info(f"ChromaDB autobot_code collection ready ({code_collection.count()} items)")
+        code_collection = open_code_collection_sync(chroma_client, source_id)
+        logger.info("ChromaDB code collection ready (%s items)", code_collection.count())
         return code_collection
 
     except Exception as e:
@@ -65,11 +67,8 @@ def get_code_collection():
         return None
 
 
-async def get_code_collection_async():
-    """Get ChromaDB client and autobot_code collection (async version).
-
-    Issue #369: Non-blocking async version that prevents event loop blocking
-    in FastAPI endpoints and other async contexts.
+async def get_code_collection_async(source_id: str):
+    """The collection holding *source_id*'s code index (async version, #369, #24434).
 
     Returns:
         AsyncChromaCollection wrapper or None on failure
@@ -82,15 +81,11 @@ async def get_code_collection_async():
             db_path=str(chroma_path), allow_reset=False, anonymized_telemetry=False
         )
 
-        # Get or create the code collection (async)
-        async_collection = await async_client.get_or_create_collection(
-            name="autobot_code",
-            metadata={"description": ("Codebase analytics: functions, classes, problems, duplicates")},
-        )
+        async_collection = await open_code_collection(async_client, source_id)
 
         # Get count asynchronously
         count = await async_collection.count()
-        logger.info("ChromaDB autobot_code collection ready (%s items)", count)
+        logger.info("ChromaDB code collection ready (%s items)", count)
         return async_collection
 
     except Exception as e:
@@ -98,8 +93,20 @@ async def get_code_collection_async():
         return None
 
 
+async def get_run_collection_async():
+    """Where run records and live pointers are kept (#24434), or None on failure."""
+    try:
+        client = await get_async_default_client(
+            db_path=str(chromadb_data_dir()), allow_reset=False, anonymized_telemetry=False
+        )
+        return RunRecords(await client.get_or_create_collection(name=RUNS_COLLECTION), client)
+    except Exception as e:
+        logger.error("ChromaDB run-record connection failed: %s", e)
+        return None
+
+
 async def get_existing_code_collection_async():
-    """The code collection, or None when there is nothing in it to act on. Never creates it (#22642).
+    """The old shared code collection, or None when there is nothing in it to act on. Never creates it (#22642).
 
     For delete paths, which must tell "nothing to purge" from "the index could not be reached":
     None means ChromaDB is not installed or the collection does not exist; any other failure raises.
@@ -113,7 +120,7 @@ async def get_existing_code_collection_async():
         if exc.name != "chromadb":
             raise
         return None
-    return await client.get_collection_or_none("autobot_code")
+    return await client.get_collection_or_none(LEGACY_COLLECTION)
 
 
 class InMemoryStorage:

@@ -17,6 +17,7 @@ import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { HttpError } from '@autobot/ui'
 import appConfig from '@/config/AppConfig.js'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { getApiBase } from '@/config/ssot-config'
@@ -43,13 +44,6 @@ export type {
 }
 
 // API response types
-interface PermissionModeResponse {
-  mode: string
-  enabled: boolean
-  is_admin_only: boolean
-  allowed_modes: string[]
-}
-
 interface PermissionRulesResponse {
   allow: PermissionRule[]
   ask: PermissionRule[]
@@ -158,14 +152,7 @@ export const usePermissionStore = defineStore('permission', () => {
     error.value = null
 
     try {
-      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/mode`)
-      const response = await fetchWithAuth(url, { signal: getSignal() })
-
-      if (!response.ok) {
-        throw new HttpError(response.status, response.statusText)
-      }
-
-      const data: PermissionModeResponse = await response.json()
+      const data = await apiClient.call('get', '/api/permissions/mode', { signal: getSignal() })
       currentMode.value = data.mode as PermissionMode
       enabled.value = data.enabled
       isAdminOnly.value = data.is_admin_only
@@ -223,20 +210,9 @@ export const usePermissionStore = defineStore('permission', () => {
   async function checkCommand(
     command: string,
     tool = 'Bash'
-  ): Promise<{ result: string; pattern?: string; description?: string } | null> {
+  ): Promise<{ result: string; pattern?: string | null; description?: string | null } | null> {
     try {
-      const url = await appConfig.getApiUrl(`${getApiBase()}/permissions/check`)
-      const response = await fetchWithAuth(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command, tool })
-      })
-
-      if (!response.ok) {
-        throw new HttpError(response.status, response.statusText)
-      }
-
-      return await response.json()
+      return await apiClient.call('post', '/api/permissions/check', { body: { command, tool } })
     } catch (e) {
       logger.error('Failed to check command:', e)
       return null

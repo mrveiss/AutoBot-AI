@@ -140,6 +140,7 @@ import Icon from '@/components/ui/Icon.vue'
 import RunStateNotice from './RunStateNotice.vue'
 import type { AnalyticsProgressState } from '@/composables/analytics/useAnalyticsProgressState'
 import type { ScanRunnerReturn, ScanStatus } from '@/composables/useAnalyticsScanRunner'
+import { ownValue } from '@autobot/ui'
 
 interface JobPhase {
   id: string
@@ -208,7 +209,7 @@ const PANEL_STATES: AnalyticsProgressState[] = ['panelsLoaded', 'panelsPartial',
 
 /** The icon comes from the state enum, never from substrings of the translated text (#23115). */
 function stateIcon(state: AnalyticsProgressState): IconName {
-  return STATE_ICONS[state] ?? 'info-circle'
+  return ownValue(STATE_ICONS, state, 'info-circle')
 }
 
 /** The heading says what the line counts: panel loads after a scan, the indexing status otherwise. */
@@ -478,9 +479,9 @@ function getPhaseIcon(status: string): IconName {
   border-radius: var(--radius-xs);
   background: var(--bg-tertiary);
 }
-.scan-runner-item.scan-completed { color: var(--color-success); }
-.scan-runner-item.scan-failed { color: var(--color-error); }
-.scan-runner-item.scan-running { color: var(--color-info); }
+.scan-runner-item.scan-completed { color: var(--ok-fg); }
+.scan-runner-item.scan-failed { color: var(--alert-text); }
+.scan-runner-item.scan-running { color: var(--info-fg); }
 .scan-runner-item.scan-skipped { color: var(--text-tertiary); }
 .scan-runner-item.scan-pending { color: var(--text-secondary); }
 .scan-label {
@@ -494,7 +495,7 @@ function getPhaseIcon(status: string): IconName {
   font-size: var(--text-xs);
 }
 .scan-error {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-size: var(--text-xs);
   max-width: 200px;
   overflow: hidden;

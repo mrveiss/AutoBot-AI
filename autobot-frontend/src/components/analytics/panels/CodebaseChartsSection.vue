@@ -225,7 +225,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseCard } from '@autobot/ui'
+import { BaseCard, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
@@ -318,20 +318,21 @@ function getCategoryIcon(categoryId: string): IconName {
     unused_imports: 'unlink',
     default: 'tag',
   }
-  return iconMap[categoryId] || iconMap.default
+  return ownValue(iconMap, categoryId, iconMap.default)
 }
 </script>
 
-<style scoped src="@/design-system/styles/panel-dependencies-charts-shared.css"></style>
+<style scoped src="@/components/analytics/styles/analysis-panel-shared.css"></style>
+<style scoped src="@/components/analytics/styles/panel-dependencies-charts-shared.css"></style>
 
 <style scoped>
 /* Codebase Statistics Section (#4063: Fix rendering gaps) */
 .stats-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   contain: layout style;}
 
 .stats-section h3 {
@@ -361,32 +362,6 @@ function getCategoryIcon(categoryId: string): IconName {
   align-items: center;
 }
 
-.export-btn {
-  background: rgba(51, 65, 85, 0.5);
-  border: 1px solid rgba(71, 85, 105, 0.5);
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-  padding: var(--spacing-1-5) var(--spacing-3);
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--duration-200) var(--ease-out);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-}
-
-.export-btn:hover:not(:disabled) {
-  background: rgba(71, 85, 105, 0.5);
-  color: var(--text-secondary);
-  border-color: rgba(100, 116, 139, 0.5);
-}
-
-.export-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 /* Responsive stats grid */
 @media (max-width: 1200px) {
   .stats-grid {
@@ -403,9 +378,9 @@ function getCategoryIcon(categoryId: string): IconName {
 .charts-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
 }
 
 .charts-section .section-header {
@@ -414,7 +389,7 @@ function getCategoryIcon(categoryId: string): IconName {
   align-items: center;
   margin-bottom: var(--spacing-5);
   padding-bottom: var(--spacing-3);
-  border-bottom: 1px solid rgba(71, 85, 105, 0.5);
+  border-bottom: 1px solid var(--border-default);
 }
 
 .charts-section .section-header h3 {
@@ -444,9 +419,9 @@ function getCategoryIcon(categoryId: string): IconName {
   gap: var(--spacing-2);
   margin-bottom: var(--spacing-5);
   padding: var(--spacing-3);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(71, 85, 105, 0.3);
+  border: 1px solid var(--border-default);
 }
 
 .category-tab {
@@ -454,10 +429,10 @@ function getCategoryIcon(categoryId: string): IconName {
   align-items: center;
   gap: var(--spacing-2);
   padding: var(--spacing-2) var(--spacing-4);
-  background: rgba(51, 65, 85, 0.5);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--text-muted);
+  color: var(--text-primary);
   font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
@@ -465,9 +440,9 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .category-tab:hover {
-  background: rgba(71, 85, 105, 0.5);
-  color: var(--text-secondary);
-  border-color: rgba(100, 116, 139, 0.5);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  border-color: var(--border-default);
 }
 
 .category-tab.active {
@@ -482,20 +457,22 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .tab-count {
+  color: var(--idle-fg);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 20px;
   height: 20px;
   padding: var(--spacing-0) var(--spacing-1-5);
-  background: rgba(0, 0, 0, 0.2);
+  background: var(--idle-bg);
   border-radius: var(--radius-xl);
   font-size: var(--text-xs);
   font-weight: 600;
 }
 
 .category-tab.active .tab-count {
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, currentcolor 20%, transparent);
+  color: inherit;
 }
 
 .charts-loading,
@@ -535,10 +512,10 @@ function getCategoryIcon(categoryId: string): IconName {
 
 /* Empty state placeholder (when chart has no data) */
 .chart-empty-slot {
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-tertiary);
   border-radius: var(--radius-lg);
   padding: var(--spacing-4);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
   min-height: 350px;
   display: flex;
   align-items: center;
@@ -549,8 +526,8 @@ function getCategoryIcon(categoryId: string): IconName {
 .dependency-section {
   margin-top: var(--spacing-8);
   padding: var(--spacing-6);
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(71, 85, 105, 0.5);
+  border: 1px solid var(--border-default);
 }
 </style>

@@ -302,7 +302,7 @@ onMounted(async () => {
                   class="service-row"
                 >
                   <i
-                    :class="['fas', info.reachable ? 'fa-check-circle text-green-400' : 'fa-times-circle text-red-400']"
+                    :class="['fas', info.reachable ? 'fa-check-circle text-green-400' : 'fa-times-circle text-autobot-error']"
                   ></i>
                   <span class="service-name capitalize">{{ name }}</span>
                   <span class="service-detail text-autobot-text-muted text-xs">{{ info.detail }}</span>
@@ -431,7 +431,7 @@ onMounted(async () => {
             @click="handleApply"
           >
             <Icon v-if="loading" name="spinner" class="animate-spin mr-2" />
-            <span>{{ loading ? 'Applying…' : 'Apply Preset' }}</span>
+            <span>{{ $t(loading ? 'views.onboarding.applying' : 'views.onboarding.applyPreset') }}</span>
           </BaseButton>
         </div>
       </div>
@@ -518,7 +518,7 @@ onMounted(async () => {
 }
 
 .step-item.done .step-label {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .step-connector {

@@ -115,6 +115,24 @@ def test_a_stale_fallback_makes_update_code_source_target_the_wrong_directory(tm
     assert not (executor.ansible_dir.parent.parent / ".git").exists()
 
 
+def test_a_run_with_neither_directory_present_names_both_paths_tried(tmp_path, monkeypatch):
+    """#14574: the second candidate used to be taken unchecked, and the run failed later on a path nobody chose."""
+    code_source, fallback = tmp_path / "code_source" / "ansible", tmp_path / "installed" / "ansible"
+    monkeypatch.delenv("SLM_ANSIBLE_DIR", raising=False)
+    monkeypatch.setattr(playbook_executor, "FALLBACK_ANSIBLE_DIR", fallback)
+    monkeypatch.setattr(playbook_executor, "DEFAULT_CODE_SOURCE_ANSIBLE_DIR", str(code_source))
+
+    executor = playbook_executor.PlaybookExecutor()  # constructing stays allowed: the checkout may come later
+
+    with pytest.raises(FileNotFoundError) as missing:
+        executor.code_tree("site.yml")
+    assert str(code_source) in str(missing.value) and str(fallback) in str(missing.value)
+
+    fallback.mkdir(parents=True)
+    executor._refresh_ansible_dir()
+    assert executor.ansible_dir == fallback, "one existing candidate is enough"
+
+
 def test_execute_playbook_self_heals_before_syncing_and_before_reading_paths(tmp_path, monkeypatch):
     """The core fix: a process constructed while code_source's ansible dir did
     not exist yet picks it up on its NEXT `execute_playbook` call, not only at

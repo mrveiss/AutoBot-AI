@@ -18,12 +18,12 @@
         </div>
         <span
           :class="[
-            'text-xs px-2 py-0.5 rounded-sm border',
+            'text-xs px-2 py-0.5 rounded-sm',
             approval.status === 'pending'
-              ? 'bg-autobot-warning/20 text-autobot-warning border-autobot-warning/30'
+              ? 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
               : approval.status === 'approved'
-                ? 'bg-autobot-success/20 text-autobot-success border-autobot-success/30'
-                : 'bg-autobot-error/20 text-autobot-error border-autobot-error/30',
+                ? 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
+                : 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg',
           ]"
         >
           {{ approval.status }}
@@ -63,6 +63,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { SkillApproval } from '@/composables/useSkills'
+import { ownValue } from '@autobot/ui'
 
 defineProps<{ approvals: readonly SkillApproval[] }>()
 const emit = defineEmits<{
@@ -73,7 +74,7 @@ const emit = defineEmits<{
 const trustLevels = ref<Record<string, string>>({})
 
 function handleApprove(id: string): void {
-  emit('approve', id, trustLevels.value[id] || 'monitored')
+  emit('approve', id, ownValue(trustLevels.value, id, 'monitored'))
 }
 
 function handleReject(id: string): void {

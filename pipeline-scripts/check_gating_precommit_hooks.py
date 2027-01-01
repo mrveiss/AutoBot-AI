@@ -160,7 +160,7 @@ def _report(problems: list[tuple[str, str]]) -> None:
         "\nThese hooks are behavioural regression suites, not formatters: a finding\n"
         "means shipped behaviour is broken, so it blocks rather than warns (#14878).\n"
         "Reproduce locally with:\n"
-        "  pre-commit run --all-files " + " ".join(GATING_HOOK_IDS) + "\n"
+        "  pre-commit run --all-files <id> --hook-stage manual   (ids: " + ", ".join(GATING_HOOK_IDS) + ")\n"
     )
 
 

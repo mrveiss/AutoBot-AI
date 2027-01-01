@@ -41,7 +41,7 @@ from testkit.module_stubs import make_pkg_stub as _make_pkg_stub
 from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
 from testkit.provider_key_vault_state import empty_reachable_provider_key_vault  # noqa: F401 -- autouse
 from testkit.redis_management_stub import install_redis_management_stubs
-from testkit.redis_standin import ScopedRedisClient, import_real_redis_client
+from testkit.redis_standin import ScopedRedisClient, import_real_redis_client, wants_live_redis
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
@@ -78,14 +78,14 @@ for _chromadb_mod in [
 # into a TypeError at the catch site (#13920). Named to match chromadb's own.
 if not isinstance(getattr(sys.modules["chromadb.errors"], "NotFoundError", None), type):
     _stub_not_found = type("NotFoundError", (Exception,), {})
-    sys.modules["chromadb.errors"].NotFoundError = _stub_not_found
+    setattr(sys.modules["chromadb.errors"], "NotFoundError", _stub_not_found)
 
 # Stub optional heavy dependencies that may not be installed in the dev venv.
 # These are only needed at runtime on the target VM; tests use mocks.
-# Simple (leaf) modules that don't need submodule resolution:
+# Simple (leaf) modules that don't need submodule resolution. ``xxhash`` is not one of them: it is a hard
+# requirement, and a mock of it accepts what the real library refuses (#14731, #14741).
 _SIMPLE_STUBS = [
     "prometheus_client",
-    "xxhash",
     "asyncpg",
     "psycopg2",
     "alembic",
@@ -618,7 +618,7 @@ if "agent_loop.tool_output_spill" not in sys.modules:
             _spill_mod = _ilu.module_from_spec(_spec)
             sys.modules["agent_loop.tool_output_spill"] = _spill_mod
             _spec.loader.exec_module(_spill_mod)
-            sys.modules["agent_loop"].tool_output_spill = _spill_mod
+            setattr(sys.modules["agent_loop"], "tool_output_spill", _spill_mod)
 
 # code_intelligence.code_generation.diff real-load (#12438) — tools/parallel/executor.py
 # imports the real DiffGenerator (self-contained: stdlib difflib only) to build CODE_DIFF
@@ -638,15 +638,14 @@ _real_load_and_bind("code_intelligence.code_generation.types", _cg / "types.py")
 # api/code_intelligence.py, api/analytics_reporting.py, and services/analytics_service.py
 # import get_grade_from_score from code_intelligence.shared.scoring at module level
 # (canonicalized 5 duplicate score->grade forks onto this shared helper). scoring.py is
-# self-contained (stdlib only: math, typing), so real-load this leaf submodule bypassing
+# self-contained (stdlib and autobot_shared.status_enums), so real-load this leaf submodule bypassing
 # code_intelligence.shared's own __init__ (which pulls ASTCache/FileListCache — heavier
 # deps not needed here), same pattern as code_intelligence.code_generation.diff above.
 if "code_intelligence.shared" not in sys.modules:
     sys.modules["code_intelligence.shared"] = _make_pkg_stub("code_intelligence.shared")
-_real_load_and_bind(
-    "code_intelligence.shared.scoring",
-    backend_root / "code_intelligence" / "shared" / "scoring.py",
-)
+# ast_names too (#18132): redis_optimizer and two ast_visitor modules import it at module level
+for _leaf in ("scoring", "ast_names"):
+    _real_load_and_bind(f"code_intelligence.shared.{_leaf}", backend_root / f"code_intelligence/shared/{_leaf}.py")
 
 # code_intelligence.fingerprinting.* real-load (#13509) — services/knowledge/code_indexer.py
 # imports compute_graph_shape_fingerprint/shape_matches to decide whether a changed file
@@ -675,7 +674,7 @@ if "code_intelligence.fingerprinting" not in sys.modules:
     # resolves through sys.modules to the real function — two different objects, so
     # monkeypatching the module has no effect on the function under test.
     if "code_intelligence" in sys.modules:
-        sys.modules["code_intelligence"].fingerprinting = _fp_pkg
+        setattr(sys.modules["code_intelligence"], "fingerprinting", _fp_pkg)
 _real_load_and_bind(
     "code_intelligence.fingerprinting.graph_shape",
     backend_root / "code_intelligence" / "fingerprinting" / "graph_shape.py",
@@ -700,6 +699,7 @@ _real_load_and_bind(
 # code_intelligence submodule stubs — code_intelligence itself is stubbed above
 # (its __init__ has Python-3.10-incompatible annotations), so submodule imports
 # from api/*.py need their own stubs with the right symbol names.
+# Stays stubbed (#13181): its relative import would run code_intelligence/__init__ here, over the stubs.
 _ci_anti_stub = _make_pkg_stub("code_intelligence.anti_pattern_detector")
 _ci_anti_stub.AntiPatternDetector = MagicMock()  # type: ignore[attr-defined]
 _ci_anti_stub.AntiPatternSeverity = MagicMock()  # type: ignore[attr-defined]
@@ -724,7 +724,8 @@ sys.modules["code_intelligence.anti_pattern_detector"] = _ci_anti_stub
 # so import-time behaviour for api/*.py is never worse than the old hand-written stub.
 # #21004: merge_conflict_resolver imports the canonical code_intelligence.python_files, so that
 # leaf is real-loaded first (the real package __init__ stays unexecuted).
-for _leaf in ("python_files", "merge_conflict_resolver"):
+# #13181: redis_optimizer and precommit_analyzer too, as api/ route modules bind their names at import.
+for _leaf in ("python_files", "merge_conflict_resolver", "redis_optimizer", "precommit_analyzer"):
     _real_load_and_bind(f"code_intelligence.{_leaf}", backend_root / "code_intelligence" / f"{_leaf}.py")
 
 # NOTE (#13111): every entry below that also owns a colocated ``<name>_test.py`` is
@@ -749,7 +750,6 @@ for _leaf in ("python_files", "merge_conflict_resolver"):
 # keeps the stub list to modules that actually need one.
 for _ci_sub in [
     "code_intelligence.performance_analyzer",
-    "code_intelligence.redis_optimizer",
     "code_intelligence.security",  # real package loaded by code_intelligence/conftest.py (#9856)
     "code_intelligence.security_analyzer",
     "code_intelligence.code_evolution_miner",
@@ -758,7 +758,6 @@ for _ci_sub in [
     "code_intelligence.log_pattern_miner",
     "code_intelligence.multi_language_scanner",
     "code_intelligence.pattern_analysis",
-    "code_intelligence.precommit_analyzer",
     "code_intelligence.shell_analyzer",
     "code_intelligence.typescript_analyzer",
     "code_intelligence.vue_analyzer",
@@ -1206,7 +1205,7 @@ def pytest_runtest_protocol(item, nextitem):  # noqa: ANN001, ANN201
     autobot_shared.redis_client import get_redis_client`` on every call — so the
     name is resolved when the test runs, not when its module was imported.
     """
-    if not _is_backend_item(item):
+    if not _is_backend_item(item) or wants_live_redis(item):
         yield
         return
     holder = f"run:{item.nodeid}"

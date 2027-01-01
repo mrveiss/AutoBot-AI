@@ -318,7 +318,7 @@ const runCleanup = async () => {
 .scan-results h5 {
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin: 0 0 var(--spacing-4) 0;
 }
 
@@ -352,7 +352,7 @@ const runCleanup = async () => {
 }
 
 .result-item.has-issues .result-icon {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .result-value {

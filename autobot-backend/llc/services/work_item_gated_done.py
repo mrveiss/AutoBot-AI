@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models.enums import WorkItemType
+from ..models.enums import WorkItemStatus, WorkItemType
 from ..models.work_item import LLCWorkItem
 from .authz import is_company_member
 from .work_item_own_task import InvalidTransition, refuse_unheld_agent_move
@@ -20,6 +20,8 @@ from .work_item_own_task import InvalidTransition, refuse_unheld_agent_move
 _NO_NODE = "this agent has no org node, so a gated item cannot be handed to review"
 _NO_REVIEWER = "A reviewer is required to initiate the handoff: it has none and no creator."
 _REVIEWER_NOT_A_MEMBER = "The item's reviewer or creator is not a member of the company."
+_BY_A_PERSON = " A person must hand it off."
+_NOT_NAMED = "A work item enters review only with a named reviewer: hand it off to one."
 _NOT_A_PERSON = "this credential is neither a person nor the agent holding the item"
 
 
@@ -34,6 +36,7 @@ class ReviewRefused(InvalidTransition):
     NOT_A_MEMBER = "reviewer_not_a_member"
     NOT_THE_HOLDER = "not_the_holder"
     LACKS_ROLE = "reviewer_lacks_role"  # the policy's reviewer_role is not held by the reviewer (#21588)
+    REVIEWER_NOT_NAMED = "reviewer_not_named"  # a move or create into review with nobody named (#21645)
 
     def __init__(self, message: str, reason: str) -> None:
         super().__init__(message)
@@ -85,33 +88,80 @@ def item_reviewer(item: LLCWorkItem) -> Optional[str]:
 
 
 async def hand_off_for_review(
-    handoff_svc: Optional[Any], session: AsyncSession, item: LLCWorkItem, company_id: str, agent_id: str
+    handoff_svc: Optional[Any],
+    session: AsyncSession,
+    item: LLCWorkItem,
+    company_id: str,
+    agent_id: str,
+    refusal: Optional[str] = None,
 ) -> LLCWorkItem:
     """Move the item to review through ``HandoffService.agent_to_human``, naming the arguments it declares.
 
     The gate blocks the agent's done, so the item must go to a current member of the company: with no handoff
     service, no reviewer, a reviewer who is not a member or lacks the policy's role, or an agent that does not
-    hold the item the transition is refused, never completed past the gate.
+    hold the item the transition is refused, never completed past the gate. *refusal* opens the message of a
+    caller that asked for review rather than done.
     """
     from .handoff import HandoffNotAllowed, ReviewerLacksRole  # lazy: the handoff module pulls in llc.kb (#13057)
 
     work_item_id = str(item.id)
-    refusal = f"Work item {work_item_id} requires human review before it can be marked done. "
+    refusal = refusal or f"Work item {work_item_id} requires human review before it can be marked done. "
     if handoff_svc is None:
         raise ReviewRefused(refusal + "No HandoffService available to initiate handoff.", ReviewRefused.NO_SERVICE)
     reviewer = item_reviewer(item)
     if not reviewer:
-        raise ReviewRefused(refusal + _NO_REVIEWER, ReviewRefused.NO_REVIEWER)
+        raise ReviewRefused(refusal + _NO_REVIEWER + _BY_A_PERSON, ReviewRefused.NO_REVIEWER)
     if not await is_company_member(session, company_id, reviewer):
-        raise ReviewRefused(refusal + _REVIEWER_NOT_A_MEMBER, ReviewRefused.NOT_A_MEMBER)
+        raise ReviewRefused(refusal + _REVIEWER_NOT_A_MEMBER + _BY_A_PERSON, ReviewRefused.NOT_A_MEMBER)
     try:
         return await handoff_svc.agent_to_human(
             session, work_item_id, agent_id=agent_id, reviewer_user_id=reviewer, company_id=company_id
         )
     except ReviewerLacksRole as exc:  # must precede HandoffNotAllowed, its base class, or this reason is never reached
-        raise ReviewRefused(refusal + str(exc), ReviewRefused.LACKS_ROLE) from exc
+        raise ReviewRefused(f"{refusal}{exc}.{_BY_A_PERSON}", ReviewRefused.LACKS_ROLE) from exc
     except HandoffNotAllowed as exc:
         raise ReviewRefused(str(exc), ReviewRefused.NOT_THE_HOLDER) from exc
+
+
+async def enter_review(
+    session: AsyncSession, item: LLCWorkItem, new_status: WorkItemStatus, company_id: str, gate: Optional[DoneGate]
+) -> Optional[LLCWorkItem]:
+    """A status move into review: an agent's ask becomes a handoff (returned); anyone else needs a named reviewer.
+
+    ``None`` when the move may go on. The handoff names the item's reviewer, else its creator, as a gated done does.
+    """
+    if new_status != WorkItemStatus.IN_REVIEW:
+        return None
+    if gate is not None and gate.is_agent and gate.agent_id is not None:
+        refusal = f"Work item {item.id} cannot go to review. "
+        return await hand_off_for_review(gate.handoff_svc, session, item, company_id, gate.agent_id, refusal)
+    await refuse_unnamed_review(session, item, new_status, company_id, gate.review_gate_svc if gate else None)
+    return None
+
+
+async def refuse_unnamed_review(
+    session: AsyncSession,
+    item: LLCWorkItem,
+    new_status: WorkItemStatus,
+    company_id: str,
+    review_gate_svc: Optional[Any] = None,
+) -> None:
+    """Refuse a write of review on an item that names no usable reviewer (#21645): a member with the policy's role.
+
+    Called in the writer's own transaction, on the locked row (or the row being created).
+    """
+    if new_status != WorkItemStatus.IN_REVIEW:
+        return
+    if item.reviewer_user_id is None:
+        raise ReviewRefused(_NOT_NAMED, ReviewRefused.REVIEWER_NOT_NAMED)
+    reviewer = str(item.reviewer_user_id)
+    if not await is_company_member(session, company_id, reviewer):
+        raise ReviewRefused(_REVIEWER_NOT_A_MEMBER, ReviewRefused.NOT_A_MEMBER)
+    gate_svc: Any = review_gate_svc or default_gate().review_gate_svc
+    role = await gate_svc.missing_reviewer_role(session, company_id, WorkItemType(item.type), reviewer)
+    if role is not None:
+        message = f"This review needs a reviewer with the {role!r} role: hand it off to one."
+        raise ReviewRefused(message, ReviewRefused.LACKS_ROLE)
 
 
 async def review_outcome(

@@ -44,9 +44,8 @@ COPY constraints/shared.txt /app/constraints/shared.txt
 # Install backend dependencies (filter out local refs, install root deps separately).
 # torch/torchvision are excluded from the filtered list and installed explicitly from
 # the CPU index at the constraints/shared.txt pair (#19330, #19072; `==` matches `+cpu`).
-# Only that pair is read from the file: applying the whole file there also constrains
-# torch's own deps (filelock>=4.2.4), which the CPU index does not carry, so resolution
-# fails; the PyPI install below applies the full file. The default-PyPI CUDA build
+# Only the torch pins are read from the file here; the PyPI install below applies the full file,
+# torch's own dependencies included. The default-PyPI CUDA build
 # (libtorch_cuda.so) is never pulled into
 # this CPU image (#10251). vLLM + its CUDA stack are no longer default deps; GPU
 # deployments add CUDA torch via requirements-gpu-torch.txt and vLLM via
@@ -111,9 +110,11 @@ ARG AUTOBOT_MEDIA_WORK_DIR=/app/media-work
 # redirect / symlink needed); the build-time `--version` checks prove both
 # resolve, so an install regression fails the build instead of silently
 # breaking LLC dispatch.
+# #19866: the run-time packages the speech code declares, the same list the ansible backend role installs
+COPY autobot-backend/media/audio/system-packages.txt /tmp/system-packages-speech.txt
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
     curl ca-certificates \
-    ffmpeg libsndfile1 \
+    tesseract-ocr $(grep -vE '^[[:space:]]*(#|$)' /tmp/system-packages-speech.txt) \
     libjpeg62-turbo libwebp7 libwebpdemux2 libwebpmux3 libtiff6 libfreetype6 liblcms2-2 libopenjp2-7 \
     && install -m 0755 -d /etc/apt/keyrings \
     # gh — official GitHub signed apt repo
@@ -167,6 +168,9 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 RUN mkdir -p /app/data /app/logs /app/huggingface /app/config "${AUTOBOT_MEDIA_WORK_DIR}" /app/autobot-backend/data /opt/autobot/data \
     # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
     && mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}" \
+    # #23815: the saved worker list lives in the /app/config volume; one from the build context is the entrypoint's seed
+    && if [ -f /app/autobot-backend/config/npu_workers.yaml ]; then mv /app/autobot-backend/config/npu_workers.yaml /app/npu_workers.seed.yaml; fi \
+    && ln -s /app/config/npu_workers.yaml /app/autobot-backend/config/npu_workers.yaml \
     && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}" "${AUTOBOT_MEDIA_WORK_DIR}"
 
 # Symlink for legacy import compatibility (database only)

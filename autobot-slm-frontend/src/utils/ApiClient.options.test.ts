@@ -27,13 +27,13 @@ describe('SlmApiClient #12363 options', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('throws an HttpError that keeps the old message, the status and the backend detail', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Rule already exists' }, 409))
-    const err = await client.post('/permissions/rules', { a: 1 }).catch((e: unknown) => e)
+    fetchMock.mockResolvedValue(jsonResponse({ detail: 'Worker already exists' }, 409))
+    const err = await client.post('/npu/workers', { a: 1 }).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(HttpError)
     const http = err as HttpError
-    expect(http.message).toBe('HTTP 409: Rule already exists')
+    expect(http.message).toBe('HTTP 409: Worker already exists')
     expect(http.status).toBe(409)
-    expect(http.detail).toBe('Rule already exists')
+    expect(http.detail).toBe('Worker already exists')
   })
 
   it('does not retry a 4xx GET, as before, and still throws HttpError', async () => {
@@ -79,10 +79,10 @@ describe('SlmApiClient #12363 options', () => {
 
   it('sends a DELETE body when one is given', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
-    await client.delete('/permissions/rules', { body: { pattern: 'rm *' } })
+    await client.delete('/knowledge-relations/delete', { body: { relation_id: 'r1' } })
     const [, init] = fetchMock.mock.calls[0]
     expect(init.method).toBe('DELETE')
-    expect(init.body).toBe(JSON.stringify({ pattern: 'rm *' }))
+    expect(init.body).toBe(JSON.stringify({ relation_id: 'r1' }))
   })
 
   it('keeps an existing query string when adding params', () => {

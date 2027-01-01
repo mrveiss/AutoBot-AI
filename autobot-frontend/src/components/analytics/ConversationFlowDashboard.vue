@@ -429,7 +429,7 @@ onMounted(() => {
 
 .metric-icon.conversations {
   background: var(--color-info-bg);
-  color: var(--color-info);
+  color: var(--info-fg);
 }
 
 .metric-icon.messages {
@@ -439,17 +439,17 @@ onMounted(() => {
 
 .metric-icon.satisfaction {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .metric-icon.satisfaction.medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .metric-icon.satisfaction.low {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .metric-icon.resolution {
@@ -700,17 +700,17 @@ onMounted(() => {
 
 .impact-badge.impact-high {
   background: var(--color-error-bg);
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .impact-badge.impact-medium {
   background: var(--color-warning-bg);
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .impact-badge.impact-low {
   background: var(--color-success-bg);
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .bottleneck-item .location {
@@ -790,11 +790,11 @@ onMounted(() => {
 }
 
 .empty-state.success {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .empty-state.success .icon {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .empty-state-full {
@@ -841,15 +841,15 @@ onMounted(() => {
 }
 
 .detail-item .value.success-high {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .detail-item .value.success-medium {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .detail-item .value.success-low {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .samples-section h4 {

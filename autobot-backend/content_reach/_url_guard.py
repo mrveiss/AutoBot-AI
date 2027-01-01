@@ -22,11 +22,14 @@ rejection is logged distinctly from a natural network failure.
 
 from __future__ import annotations
 
-import asyncio
+import functools
 import logging
 import os
 import urllib.robotparser
 from urllib.parse import urlparse
+
+from autobot_shared.robots_text import read_robots_text
+from autobot_shared.single_flight import SingleFlight
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +45,7 @@ _ROBOTS_UA = "autobot-content-reach/1.0"
 
 # robots.txt per-domain cache (in-process, no Redis dependency).
 _robots_cache: dict[str, urllib.robotparser.RobotFileParser] = {}
-_robots_cache_lock = asyncio.Lock()
+_robots_fetches: SingleFlight[str, urllib.robotparser.RobotFileParser] = SingleFlight()  # one per domain
 
 # Maximum number of domains cached before the whole cache is cleared (simple bound).
 _ROBOTS_CACHE_MAX = 512
@@ -80,7 +83,7 @@ async def _fetch_robots_text(domain: str) -> str:
         async with aiohttp.ClientSession(connector=connector, timeout=timeout) as session:
             async with session.get(robots_url, allow_redirects=False) as resp:
                 if resp.status == 200:
-                    return await resp.text(encoding="utf-8", errors="replace")
+                    return await read_robots_text(resp)
                 if 300 <= resp.status < 400:
                     logger.warning(
                         "content_reach robots.txt fetch for %s got redirect (HTTP %s); "
@@ -103,18 +106,21 @@ def _parse_robots(text: str, domain: str) -> urllib.robotparser.RobotFileParser:
 
 
 async def _get_robots_parser(domain: str) -> urllib.robotparser.RobotFileParser:
-    """Return cached RobotFileParser for domain, fetching if needed.
+    """Return cached RobotFileParser for domain, fetching if needed; concurrent misses of a domain share one fetch."""
+    parser = _robots_cache.get(domain)
+    if parser is not None:
+        return parser
+    return await _robots_fetches.run(domain, functools.partial(_load_robots_parser, domain))
 
-    Evicts the entire cache when it exceeds _ROBOTS_CACHE_MAX entries to bound memory.
-    """
-    async with _robots_cache_lock:
-        if domain not in _robots_cache:
-            if len(_robots_cache) >= _ROBOTS_CACHE_MAX:
-                _robots_cache.clear()
-                logger.debug("content_reach robots cache exceeded %d entries; cleared", _ROBOTS_CACHE_MAX)
-            text = await _fetch_robots_text(domain)
-            _robots_cache[domain] = _parse_robots(text, domain)
-        return _robots_cache[domain]
+
+async def _load_robots_parser(domain: str) -> urllib.robotparser.RobotFileParser:
+    """Fetch, parse and cache. Evicts the entire cache when it holds _ROBOTS_CACHE_MAX entries, to bound memory."""
+    parser = _parse_robots(await _fetch_robots_text(domain), domain)
+    if len(_robots_cache) >= _ROBOTS_CACHE_MAX:  # checked at the insert: other domains load at the same time
+        _robots_cache.clear()
+        logger.debug("content_reach robots cache exceeded %d entries; cleared", _ROBOTS_CACHE_MAX)
+    _robots_cache[domain] = parser
+    return parser
 
 
 async def _robots_is_allowed(url: str, ua: str) -> bool:

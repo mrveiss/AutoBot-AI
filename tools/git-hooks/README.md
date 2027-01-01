@@ -66,7 +66,35 @@ file it.
 
 Blocks direct commits to the protected branches `release` / `master` (Issue
 #4113) and points you at the correct `issue-*` → `main` PR workflow.
-Commits on any other branch pass straight through.
+On any other branch it then runs `pre-commit run` on the staged files, when `pre-commit` is on
+`PATH` (#16923). When a merge is being finished, only the files that differ from every parent are
+passed; a file taken unchanged from one side is not checked again (#24335). When there is something
+to commit but no file to pass (only deletions, or a merge with no new work), `always_run` hooks still
+run and no other hook gets a file. A hook with a `files:` filter runs only when a passed file matches
+it. A hook that lists the staged diff itself sees every staged file whenever it does run.
+
+So a merge may not trigger these hooks, which judge across files. CI still runs each one when the
+range it checks (base to head) holds a matching file:
+
+| Hook | Where CI enforces it |
+|---|---|
+| `env-forks` | `_gate-precommit.yml` sweep; `repo_tests/env_fork_guard_18094_test.py` |
+| `group-vars-no-shadow` | `_gate-precommit.yml` sweep; `ansible-role-facts-test.yml` |
+| `port-fallbacks-match-ssot` | `_gate-precommit.yml` sweep |
+| `hook-exec-bits` | `_gate-precommit.yml` sweep |
+| `no-root-clutter` | `_gate-precommit.yml`, the full-scope gating step |
+| `requirements-no-conflicting-dupes` | `_gate-precommit.yml` sweep |
+| `locale-english-copies` | `_gate-precommit.yml` sweep; `repo_tests/locale_english_copies_test.py` |
+| `no-cross-gui-duplicate` | `_gate-precommit.yml` sweep |
+
+The sweep is skipped on a docs-only change.
+
+Two hooks no longer run at commit at all (#24335); `_gate-precommit.yml` enforces them:
+
+| Hook | Where CI enforces it |
+|---|---|
+| `workflow-path-filters` | its own step, on every run of the job |
+| `ssot-config-lib-guard` | the full-scope gating step, which fails the job on a finding (skipped with the sweep) |
 
 ## What the pre-push hook does
 

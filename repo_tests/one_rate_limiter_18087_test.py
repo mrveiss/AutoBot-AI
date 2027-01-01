@@ -89,6 +89,11 @@ DISTINCT_CONCEPTS: dict[str, str] = {
         "Shared failed-authentication lockout state for the MCP pre-auth throttle, with an owner-decided "
         "degrade-to-per-process policy documented in the module. A lockout, not a request-rate window."
     ),
+    "autobot-backend/services/worker_call_context.py": (
+        "SlotRateLimiter is the canonical RateLimiter with one override: inside a bridge worker, which has no "
+        "Redis, it answers with the slot the backend already took from the canonical limiter for that call. "
+        "It keeps no window, count or clock of its own."
+    ),
     "autobot-backend/services/workflow_automation/concurrent_limiter.py": (
         "Caps CONCURRENT in-flight workflows (acquire/release), not requests per unit time."
     ),
@@ -110,6 +115,12 @@ DISTINCT_CONCEPTS: dict[str, str] = {
         "message is shed, and start() ZCARDs the inbox only to log how many messages a stale-id takeover "
         "inherits. Nothing is admitted or refused per unit time: membership TTL plus a capped priority "
         "queue, not a request-rate window."
+    ),
+    "autobot_shared/coordination/claim_fencing.py": (
+        "Fenced claims: the ZSET holds one member per write a claim holder has in flight, scored by expiry. "
+        "mark_inflight/renew_inflight add or extend a mark, drop_inflight removes it when the write settles, and "
+        "acquire_fenced prunes expired marks and refuses a new claim while ZCARD is above zero. No quota, window "
+        "of past requests or caller throttle, so RateLimiter.acquire_window and WindowQuota cannot express it."
     ),
 }
 

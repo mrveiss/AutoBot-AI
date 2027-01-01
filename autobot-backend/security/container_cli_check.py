@@ -16,10 +16,12 @@ import shlex
 from typing import FrozenSet, List, Optional, Tuple
 
 from security.command_segments import (
+    SUBSTITUTED,
     UNTERMINATED_HEREDOC,
     command_segments,
     piped_segments,
     split_substitutions,
+    too_many_expansions,
     unparsed_segment_reasons,
 )
 from security.docker_exec_check import docker_args, docker_escape_findings, split_or_fallback
@@ -41,17 +43,17 @@ from security.docker_unwrap import (
 )
 from security.network_tool_commands import NETWORK_TOOL_COMMANDS
 from security.script_file_check import (
+    FISH_CODE_OPTS,
     INTERPRETERS,
+    SHELL_VALUE_OPTS,
     STDIN_PATHS,
-    interpreter_reads_stdin,
+    option_values,
     program_source,
-    redirection,
+    quoted_redirect_words,
+    read_invocation,
+    split_redirections,
 )
 
-# Shell options that take a separate value (``bash -o pipefail -c ...``, ``--rcfile f``): not the script.
-_SHELL_VALUE_OPTS = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
-# fish runs the value of -C/--init-command as code before anything else (bash's -C is noclobber, a bool).
-_FISH_CODE_OPTS = frozenset({"-C", "--init-command"})
 # Opaque runners whose arguments are joined with spaces and run as a shell string.
 _SHELL_STRING_RUNNERS = frozenset({"eval", "watch"})
 
@@ -65,15 +67,6 @@ def _sets_c(tok: str, fish: bool) -> bool:
     """True when the option ``tok`` makes the shell run a string (``-c``, in a bundle too; fish ``--command``)."""
     short = tok.startswith("-") and not tok.startswith("--")
     return (short and "c" in tok[1:]) or (fish and tok == "--command")
-
-
-def _option_values(tok: str, value_opts: frozenset) -> int:
-    """Separate value tokens the option ``tok`` takes: one per ``o``/``O`` in a short bundle, in order."""
-    if tok in value_opts:
-        return 1
-    if tok.startswith(("-", "+")) and not tok.startswith("--"):
-        return sum(1 for char in tok[1:] if char in "oO")
-    return 0
 
 
 def _later_code(rest: List[str], fish: bool) -> bool:
@@ -91,7 +84,7 @@ def shell_c_parts(tokens: List[str]) -> Optional[Tuple[Optional[str], List[str]]
     bundle, ``--rcfile``...) and a lone ``--`` may sit between. fish also takes ``--command[=]STRING``.
     """
     fish = _is_fish(tokens)
-    value_opts = _SHELL_VALUE_OPTS | (_FISH_CODE_OPTS if fish else frozenset())
+    value_opts = SHELL_VALUE_OPTS | (FISH_CODE_OPTS if fish else frozenset())
     c_seen, i = False, 1
     while i < len(tokens):
         tok = tokens[i]
@@ -103,7 +96,7 @@ def shell_c_parts(tokens: List[str]) -> Optional[Tuple[Optional[str], List[str]]
             rest = tokens[i + 1 :]  # a script path, no -c string, unless a later token says otherwise
             return (None, rest) if _later_code(rest, fish) else None
         c_seen = c_seen or _sets_c(tok, fish)
-        i += 1 + _option_values(tok, value_opts)
+        i += 1 + option_values(tok, value_opts)
     return None
 
 
@@ -117,7 +110,7 @@ def fish_init_commands(tokens: List[str]) -> List[str]:
         return []
     found = []
     for i, tok in enumerate(tokens[1:], start=1):
-        if tok in _FISH_CODE_OPTS and i + 1 < len(tokens):
+        if tok in FISH_CODE_OPTS and i + 1 < len(tokens):
             found.append(tokens[i + 1])
         elif tok.startswith("--init-command="):
             found.append(tok.partition("=")[2])
@@ -227,64 +220,90 @@ def _find_exec_findings(tokens: List[str], depth: int) -> List[str]:
     return found
 
 
-def _shell_reads_stdin(head: List[str]) -> bool:
-    """True when the shell (tokens start at it) takes its program from stdin: no ``-c`` string, no script operand.
+def _ordered(segment: str) -> Tuple[List[str], bool, FrozenSet[str]]:
+    """``(tokens, stdin replaced, quoted redirect words)``, redirections moved behind the other words.
 
-    ``sh``, ``sh -``, ``sh -s`` (operands are then arguments) and ``bash -x`` read stdin; ``sh -c STR`` runs STR and
-    ``sh script`` reads a file, which is not stdin (a file that cannot be read is the owner's open question).
+    So no wrapper or option walk meets one; a process substitution is read as one word.
     """
-    fish, stdin_flag, i = _is_fish(head), False, 1
-    while i < len(head):
-        tok = head[i]
-        if _sets_c(tok, fish):
-            return False
-        op, fd, used = redirection(tok, head[i + 1] if i + 1 < len(head) else None)
-        if used:  # ``> out``, ``2>&1`` and ``3< f`` leave stdin alone; ``< file`` and heredocs replace it
-            if op in ("<", "<<", "<<<") and fd in ("", "0"):  # not ``<&N``: the pipe may still be read
-                return False
-            i += used
-            continue
-        if tok == "--":  # the options end here; a later word is an operand, not an option
-            return stdin_flag or i + 1 == len(head) or head[i + 1] == "-"
-        if not tok.startswith(("-", "+")) or tok == "-":
-            return stdin_flag or tok == "-"
-        stdin_flag = stdin_flag or (not tok.startswith("--") and "s" in tok[1:])
-        i += 1 + _option_values(tok, _SHELL_VALUE_OPTS)
-    return True
+    split = split_substitutions(segment, lambda whole, _inner: SUBSTITUTED if whole[0] in "<>" else whole)
+    text = segment if split is None else split[0]
+    literal = quoted_redirect_words(text)
+    rest, moved, _replaced, _stdin = split_redirections(split_or_fallback(text), literal)
+    return rest + moved, _stdin_replaced(segment), literal
 
 
-def _stdin_program(segment: str) -> Optional[str]:
-    """The interpreter in ``segment`` (behind any wrapper) that runs what it is piped, or None."""
-    tokens = split_or_fallback(segment)
+def _without_arithmetic(text: str) -> str:
+    """``text`` without what stands from the first ``$((`` to the last ``))``: a ``<`` in there compares.
+
+    Hiding too much only refuses more. Plain searches, so the time does not grow with the number of openers.
+    """
+    start = text.find("$((")
+    end = text.rfind("))", start + 3) if start >= 0 else -1
+    return text if end < 0 else text[:start] + SUBSTITUTED + text[end + 2 :]
+
+
+def _stdin_replaced(segment: str) -> bool:
+    """True when a redirection of ``segment`` itself, not of a substitution in it, replaces its standard input."""
+    split = split_substitutions(segment)
+    text = _without_arithmetic(segment if split is None else split[0])
+    return split_redirections(split_or_fallback(text), quoted_redirect_words(text))[2]
+
+
+def _stdin_program(tokens: List[str], literal: FrozenSet[str]) -> Optional[str]:
+    """The interpreter in ``tokens`` (behind any wrapper) that takes its program from standard input, or None.
+
+    Whether a redirection replaced that input is the caller's to know: see :func:`_stdin_replaced`.
+    """
     head = command_args(tokens, INTERPRETERS)
     if not head:
         return None
-    words = [strip_docker_quoting(t) for t in head]
-    shell = command_args(tokens, SHELL_BINARIES)
-    reads = (shell is not None and _shell_reads_stdin(shell)) or interpreter_reads_stdin(words)
-    return os.path.basename(words[0]) if reads else None
+    heads = (command_args(tokens, SHELL_BINARIES), head)
+    invocations = (read_invocation([strip_docker_quoting(t) for t in h], literal) for h in heads if h)
+    reads = any(found.program == "stdin" for found in invocations)
+    return os.path.basename(strip_docker_quoting(head[0])) if reads else None
 
 
 #: What stands for a substitution that downloads: its value is text nobody has read.
 _FETCHED = "__downloaded__"
+#: Stands in front of a substitution in which a shell or interpreter runs what is piped to the command around it.
+_RUNS_INPUT = "__runs_input__"
+_PROGRAM_MARKS = frozenset({_FETCHED, _RUNS_INPUT + _FETCHED})
 _SOURCES = frozenset({"source", "."})
 _INPUT_RUNNERS = frozenset({"xargs", "parallel"})
 _VARIABLE_COMMAND = re.compile(r"\$\{?[A-Za-z_]\w*\}?")
 
 
 def _downloads(text: str) -> bool:
-    """True when the command ``text`` runs a network tool, or holds a substitution that does."""
-    return _FETCHED in text or command_args(split_or_fallback(text), NETWORK_TOOL_COMMANDS) is not None
+    """True when ``text`` runs a network tool: itself, or in a string or command it hands on to be run."""
+    if _FETCHED in text or command_args(_ordered(text)[0], NETWORK_TOOL_COMMANDS) is not None:
+        return True
+    from security.command_forms import parse_shell_line  # it reads ``-c`` strings with this module's reader
+
+    return any(command.name in NETWORK_TOOL_COMMANDS for command in parse_shell_line(text).commands)
 
 
-def _mark_download(whole: str, inner: str) -> str:
-    """:data:`_FETCHED` for a substitution that downloads; any other one stays as written."""
-    masked = _marked(inner)
-    return _FETCHED if any(_downloads(segment) for segment in command_segments(masked)) else whole
+def _runs_its_input(line: str) -> bool:
+    """True when a command of ``line``, or of a substitution marked in it, runs what is piped to the whole line."""
+    commands = piped_segments(line, lambda _segment: frozenset({"piped"}))  # one behind a pipe has other input
+    return any(_RUNS_INPUT in text or _fed_program(text) for text, piped in commands if not piped)
 
 
-def _marked(command: str) -> str:
-    split = split_substitutions(command, _mark_download)
+def _marked(command: str, lines: List[str], nested: bool = False) -> str:
+    """``command`` with each substitution that downloads replaced by :data:`_FETCHED`; any other stays as written.
+
+    One that runs its input (``| tee >(sh)``) also gets :data:`_RUNS_INPUT` in front. Every substitution is a
+    command line of its own: each one's marked text is added to ``lines`` once, here, where it is read. In such a
+    ``nested`` text an ordinary substitution becomes one plain word, so none is read again at every level.
+    """
+
+    def mark(whole: str, inner: str) -> str:
+        masked = _marked(inner, lines, nested=True)
+        lines.append(masked)
+        downloads = any(_downloads(segment) for segment in command_segments(masked))
+        text = _FETCHED if downloads else "_" if nested else whole
+        return _RUNS_INPUT + text if _runs_its_input(masked) else text
+
+    split = split_substitutions(command, mark)
     return command if split is None else split[0]
 
 
@@ -295,7 +314,7 @@ def _words(tokens: List[str]) -> List[str]:
 
 def _runs_fetched(segment: str, marks: FrozenSet[str]) -> Optional[str]:
     """The command in ``segment`` that runs one of ``marks`` (downloaded text) as its program (#23300)."""
-    tokens = split_or_fallback(segment)
+    tokens, _replaced, literal = _ordered(segment)
     words = _words(tokens)
     if not words:
         return None
@@ -310,13 +329,16 @@ def _runs_fetched(segment: str, marks: FrozenSet[str]) -> Optional[str]:
     if not head:
         return None
     parts = shell_c_parts(head) if command_args(tokens, SHELL_BINARIES) else None
-    source = (parts[0] if parts else program_source([strip_docker_quoting(t) for t in head])) or ""
-    return os.path.basename(strip_docker_quoting(head[0])) if any(mark in source for mark in marks) else None
+    source = (parts[0] if parts else program_source([strip_docker_quoting(t) for t in head], literal)) or ""
+    run = [source, *fish_init_commands(head)]
+    return os.path.basename(strip_docker_quoting(head[0])) if any(m in code for m in marks for code in run) else None
 
 
 def _fed_program(segment: str, depth: int = 0) -> Optional[str]:
     """What in ``segment`` runs its piped input: an interpreter (also inside ``-c``), ``source``, ``$SHELL``."""
-    tokens = split_or_fallback(segment)
+    tokens, replaced, literal = _ordered(segment)
+    if replaced:  # a file or text stands where the pipe was, for whatever runs here
+        return None
     words = _words(tokens)
     if words and words[0] in _SOURCES and words[1:2] and words[1] in STDIN_PATHS:
         return words[0]
@@ -332,7 +354,7 @@ def _fed_program(segment: str, depth: int = 0) -> Optional[str]:
     if parts and parts[0] and depth < _MAX_DEPTH:  # the string's own commands inherit the pipe
         inner = (_fed_program(text, depth + 1) for text in command_segments(parts[0]))
         return next((program for program in inner if program), None)
-    return _stdin_program(segment)
+    return _stdin_program(tokens, literal)
 
 
 def _upstream_facts(segment: str) -> FrozenSet:
@@ -359,15 +381,25 @@ def piped_shell_findings(command: str) -> List[str]:
     (#23300). Needs the WHOLE line: the executor judges a chained line segment by segment and calls
     this on the line first.
     """
-    found, marks = [], frozenset({_FETCHED})
-    for segment, upstream in piped_segments(_marked(command), _upstream_facts):
+    if too_many_expansions(command):
+        return ["Too many substitutions to read (#23300)"]
+    inner_lines: List[str] = []
+    line = _marked(command, inner_lines)
+    found = [finding for text in (line, *inner_lines) for finding in _fed_shell_findings(text)]
+    return list(dict.fromkeys(found))
+
+
+def _fed_shell_findings(line: str) -> List[str]:
+    """:func:`piped_shell_findings` for one marked line, the text inside its substitutions aside."""
+    found, marks = [], _PROGRAM_MARKS
+    for segment, upstream in piped_segments(line, _upstream_facts):
         downloaded = ("download", "") in upstream
         if downloaded:
             marks |= _read_marks(segment)
         program = _runs_fetched(segment, marks)
         if program:
             found.append(f"A network download is run by {program}, unread (#23300)")
-        program = _fed_program(segment) if upstream else None
+        program = (_fed_program(segment) or ("sh" if _RUNS_INPUT in segment else None)) if upstream else None
         if not program:
             continue
         clis = sorted(name for kind, name in upstream if kind == "cli")
@@ -375,7 +407,7 @@ def piped_shell_findings(command: str) -> List[str]:
             found.append(f"Container CLI feeds a shell that reads its program from stdin: {clis[0]}")
         if downloaded:
             found.append(f"A network download feeds {program}, which runs it unread (#23300)")
-    return list(dict.fromkeys(found))
+    return found
 
 
 def container_cli_findings(command: str, depth: int = 0) -> List[str]:

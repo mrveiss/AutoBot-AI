@@ -319,7 +319,7 @@ function handleMigrateClick() {
 <style scoped>
 .header-icon {
   font-size: var(--text-xl);
-  color: var(--color-warning);
+  color: var(--warn-fg);
   margin-right: 10px;
   flex-shrink: 0;
 }
@@ -364,7 +364,7 @@ function handleMigrateClick() {
 .warning-text {
   margin: 0 0 var(--spacing-1) 0;
   font-weight: 500;
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .warning-ip {
@@ -406,15 +406,15 @@ function handleMigrateClick() {
 }
 
 .section-title--danger {
-  color: var(--color-error);
+  color: var(--alert-text);
 }
 
 .section-title--warning {
-  color: var(--color-warning);
+  color: var(--warn-fg);
 }
 
 .section-title--safe {
-  color: var(--color-success);
+  color: var(--ok-fg);
 }
 
 .role-row {
@@ -514,12 +514,12 @@ function handleMigrateClick() {
 }
 
 .status-block--success {
-  color: var(--color-success);
+  color: var(--ok-fg);
   font-weight: 500;
 }
 
 .status-block--error {
-  color: var(--color-error);
+  color: var(--alert-text);
   font-weight: 500;
 }
 
