@@ -70,7 +70,7 @@ def _get_vm_definitions() -> Dict[str, str]:
 
     try:
         # #19866: a blank host is a role this installation does not have, so no certificate is made for it
-        return {name: host for name, host in get_config().vm_definitions.items() if host}
+        return {name: host for name, host in get_config().vm_definitions.items() if host.strip()}
     except Exception:
         # Fallback for standalone PKI tool usage - use SSOT defaults
         vm = VMConfig()

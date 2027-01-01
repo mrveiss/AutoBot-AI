@@ -15,6 +15,7 @@ import asyncio
 import base64
 import contextlib
 import io
+import logging
 import wave
 from unittest.mock import patch
 
@@ -23,6 +24,8 @@ from starlette.websockets import WebSocketState
 
 from api.voice_stream import _stream_chunks_pipelined, _tts_queue_worker
 from autobot_shared.eventually import eventually
+from autobot_shared.logging_once import reset_log_once
+from services.tts_worker_setup import TTSWorkerNotConfigured
 
 
 class _FakeWebSocket:
@@ -150,6 +153,29 @@ class TestStreamChunksPipelined:
 
         assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"]
         assert ws.sent[1]["audio_sent"] is False
+
+    @pytest.mark.asyncio
+    async def test_without_a_speech_worker_every_sentence_is_ended_and_the_log_says_it_once(self, caplog):
+        """#19866: an installation without a worker is a state, not an error per sentence."""
+
+        class _NoWorker:
+            def stream_or_synthesize(self, text, voice_id="", language=""):
+                async def _gen():
+                    raise TTSWorkerNotConfigured("No speech worker")
+                    yield b""
+
+                return _gen()
+
+        reset_log_once()
+        ws = _FakeWebSocket()
+        with patch("services.speech_output.resolve_tts_provider", return_value=_NoWorker()):
+            with caplog.at_level(logging.WARNING):
+                await _stream_chunks_pipelined(ws, "one", asyncio.Event())
+                await _stream_chunks_pipelined(ws, "two", asyncio.Event())
+
+        assert [m["type"] for m in ws.sent] == ["tts_start", "error", "tts_end"] * 2
+        assert len([r for r in caplog.records if "No speech worker" in r.getMessage()]) == 1
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
 
 
 class TestStreamedWavIsMarked:

@@ -5,7 +5,8 @@
 """What is said when this installation has no speech worker (#19866).
 
 A blank ``AUTOBOT_TTS_WORKER_HOST`` means there is none, and ``config.tts_worker_url`` is then empty. A loopback host
-is a worker like any other. Without one nothing is called, and nothing else speaks in its place.
+is a worker like any other. Without one the voice routes and the voice socket call nothing, and nothing else speaks in
+its place.
 """
 
 import logging

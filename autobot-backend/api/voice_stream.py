@@ -47,7 +47,7 @@ from fastapi import APIRouter, WebSocket
 from starlette.websockets import WebSocketState
 
 from api.voice_access import VOICE_NOT_OFFERED_CODE, OfferedVoices, may_speak
-from api.voice_failures import SPEECH_SERVICE_DOWN, SPEECH_UNAVAILABLE_CODE
+from api.voice_failures import SPEECH_SERVICE_DOWN, SPEECH_UNAVAILABLE_CODE, log_speech_failure
 from api.ws_security import enforce_ws_origin
 from auth_middleware import authenticate_websocket
 from autobot_shared.async_compat import fire_and_forget
@@ -160,7 +160,7 @@ async def _stream_chunks_pipelined(
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        logger.error("TTS streaming error: %s", e)
+        log_speech_failure("TTS streaming error", e)
         await _send_synthesis_failed(ws, text, index > 0, cancel_event, ref)
     else:
         if index == 0:  # a stream with no audio raises nothing, and would end in silence (#13299)
@@ -324,7 +324,7 @@ async def _asks_offered_voice(msg: dict, ws: WebSocket, ctx: dict) -> bool:
         if await ctx["offered_voices"].offers(voice_id):
             return True
     except SPEECH_SERVICE_DOWN as exc:
-        logger.warning("The voices could not be listed: %s", type(exc).__name__)
+        log_speech_failure("The voices could not be listed", exc)
         await _send_synthesis_failed(ws, text, False, ctx["cancel_tts"], _sentence_ref(msg))
         await _send_json(ws, {"type": "tts_end", **_sentence_ref(msg)})  # the page waits until the sentence ends
         return False

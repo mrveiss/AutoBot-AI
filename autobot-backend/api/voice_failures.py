@@ -37,9 +37,17 @@ _CLIENT_CHECK_SECONDS = 0.5
 SPEECH_SERVICE_DOWN = (TTSWorkerUnavailable, aiohttp.ClientError, asyncio.TimeoutError, OSError, UnmarkableAudio)
 
 
+def log_speech_failure(what: str, exc: BaseException) -> None:
+    """Log a failed request for speech; an installation without a speech worker says so once per process (#19866)."""
+    if isinstance(exc, TTSWorkerNotConfigured):
+        log_once(logger, logging.WARNING, "speech-not-installed-request", "Speech was asked for: %s", exc)
+    else:
+        logger.error("%s: %s", what, exc)
+
+
 def _not_installed(exc: TTSWorkerNotConfigured) -> HTTPException:
     """The coded 503 for an installation without a speech worker; the message says what to do."""
-    log_once(logger, logging.WARNING, "speech-not-installed-request", "Speech was asked for: %s", exc)
+    log_speech_failure("Speech output is not installed", exc)
     message = f"Speech output is not installed on this server. An administrator can set it up: {SETUP_ACTION}"
     return HTTPException(status_code=503, detail={"code": SPEECH_NOT_INSTALLED_CODE, "message": message})
 
