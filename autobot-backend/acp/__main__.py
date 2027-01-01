@@ -16,9 +16,14 @@ Nothing may write to stdout except protocol traffic — logging goes to stderr.
 import asyncio
 import sys
 
-from acp.runner import autobot_turn_runner
-from acp.server import AcpServer
-from autobot_shared.logging_manager import get_logger, setup_logging
+from autobot_shared.stream_logging import route_console_to_stderr
+
+if __name__ == "__main__":
+    route_console_to_stderr()  # stdout is the protocol: before any import below builds a log handler
+
+from acp.runner import autobot_turn_runner  # noqa: E402
+from acp.server import AcpServer  # noqa: E402
+from autobot_shared.logging_manager import get_logger, setup_logging  # noqa: E402
 
 logger = get_logger(__name__)
 

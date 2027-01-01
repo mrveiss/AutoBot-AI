@@ -118,6 +118,41 @@ def build_stderr_handler(formatter: logging.Formatter | None = None) -> logging.
     return handler
 
 
+def _writes_to_a_std_stream(handler: logging.Handler) -> bool:
+    """True for a handler of the kind ``basicConfig`` adds: a plain ``StreamHandler`` on stdout or stderr.
+
+    The exact type, so that a file handler or a test's capture handler (both subclasses) never counts.
+    """
+    std = (sys.stdout, sys.stderr, sys.__stdout__, sys.__stderr__)
+    return type(handler) is logging.StreamHandler and handler.stream in std
+
+
+def root_console_handlers() -> list[logging.Handler]:
+    """The console handlers ``own_root_console`` put on the root logger."""
+    return [h for h in logging.getLogger().handlers if getattr(h, "_autobot_root", False)]
+
+
+def own_root_console(formatter: logging.Formatter, level: int) -> None:
+    """Give the root logger the console handlers, once, so one record is written as one line (#17629).
+
+    A managed logger writes with its own handlers and still propagates. A root handler added by
+    ``basicConfig`` (any imported module may call it) then wrote every record a second time. The root
+    handlers built here share the managed loggers' sinks, so they drop what is already written and write
+    what no managed logger owns (third-party and plain ``getLogger`` loggers). With root handlers in place
+    a later ``basicConfig`` does nothing; an earlier one's stdout/stderr handler is replaced. A root that
+    already has these sinks (the SLM backend's own setup) is left as it is.
+    """
+    root = logging.getLogger()
+    if any(isinstance(f, EmitOnceFilter) for h in root.handlers for f in h.filters):
+        return
+    for handler in [h for h in root.handlers if _writes_to_a_std_stream(h)]:
+        root.removeHandler(handler)
+    for handler in (build_stdout_handler(formatter), build_stderr_handler(formatter)):
+        handler._autobot_root = True  # type: ignore[attr-defined]
+        root.addHandler(handler)
+    root.setLevel(level)
+
+
 def load_uvicorn_log_config() -> dict:
     """Load the shared stdout/stderr-split uvicorn logging config.
 

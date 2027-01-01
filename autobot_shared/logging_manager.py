@@ -18,7 +18,13 @@ from typing import TYPE_CHECKING, Dict, Iterator
 from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, FirstWriteFileHandler, resolve_logs_dir
 from autobot_shared.log_flood import LogFloodSuppressionFilter, get_flood_filter  # noqa: F401  (re-export)
 from autobot_shared.logging_once import first_time
-from autobot_shared.stream_logging import EmitOnceFilter, build_stderr_handler, build_stdout_handler
+from autobot_shared.stream_logging import (
+    EmitOnceFilter,
+    build_stderr_handler,
+    build_stdout_handler,
+    own_root_console,
+    root_console_handlers,
+)
 
 if TYPE_CHECKING:
     from config.manager import ConfigManager
@@ -368,6 +374,8 @@ class LoggingManager:
             if file_handler is not None and file_handler not in handlers:
                 handlers.append(file_handler)
             logger.handlers = handlers  # one assignment: a record being logged meanwhile sees the old list or the new
+        for handler in root_console_handlers():
+            handler.setFormatter(formatter)
         for old_handler in stale:
             old_handler.retire()
 
@@ -403,10 +411,12 @@ class LoggingManager:
 
     @classmethod
     def _setup_logging(cls) -> None:
-        """Start file logging for every logger made so far and every later one; idempotent (#20894)."""
+        """A service's startup: own the root console (#17629), then start file logging (#20894); idempotent."""
         with cls._building():
             if not cls._initialized:
                 cls._setup_logging_internal()
+            # Never below INFO: a DEBUG configuration is for this project's loggers, not for every library.
+            own_root_console(cls._get_formatter(), max(_config_log_level(), logging.INFO))
             if cls._file_logging_enabled:
                 return
             cls._file_logging_enabled = True
@@ -565,6 +575,7 @@ def get_audit_channel_logger(name: str) -> logging.Logger:
 def setup_logging() -> None:
     """Start file logging: the ONE call every service entry point makes at startup (#20894).
 
+    It also gives the root logger the console handlers, so each record is written once (#17629).
     Until it runs, loggers write to the console only, so importing a module never creates a log file.
     It attaches the file handler to every logger already made and to every later one. Idempotent.
     Enforced for every entry point by repo_tests/entry_points_start_file_logging_20894_test.py.
