@@ -1,39 +1,77 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""#21873: the update tells the SLM the new commit, at the SLM's address, signed in, and reports a failure."""
+"""#21873: the SLM is told the commit it now runs: after its deployment, signed in, and a failure is reported."""
 
+import jinja2
+import pytest
 import yaml
 from repo_tests._ansible_tasks import eval_when, named, when_of
 from repo_tests._paths import repo_root
 
 _PLAYBOOK = repo_root() / "autobot-slm-backend" / "ansible" / "playbooks" / "update-all-nodes.yml"
+_NOTIFY = "Notify SLM of the deployed commit"
 
 
-def _block() -> dict:
-    plays = yaml.safe_load(_PLAYBOOK.read_text(encoding="utf-8"))
-    return named([t for play in plays for t in play.get("tasks", [])], "Tell the SLM about the new commit")
+def _plays() -> list[dict]:
+    return yaml.safe_load(_PLAYBOOK.read_text(encoding="utf-8"))
 
 
-def _notify() -> dict:
-    return named(_block()["block"], "Notify SLM of new commit")
+def _play(prefix: str) -> list[dict]:
+    return next(p for p in _plays() if p.get("name", "").startswith(prefix))["tasks"]
 
 
-def test_it_goes_to_the_slm_with_the_playbooks_token() -> None:
-    names = [t["name"] for t in _block()["block"]]
-    assert "Authenticate to the SLM" in names[0]
-    assert _notify()["uri"]["url"] == "https://{{ slm_host }}/slm/api/code-source/notify"
-    assert _notify()["uri"]["headers"]["Authorization"] == "Bearer {{ slm_api_token }}"
-    assert _notify()["no_log"] is True
+def _task(fragment: str) -> dict:
+    return named(_play("Play 1 "), fragment)
 
 
-def test_only_200_counts_and_anything_else_is_reported() -> None:
-    assert _notify()["uri"]["status_code"] == [200]
-    report = when_of(named(_block()["block"], "did not arrive"))
-    assert not eval_when(report, slm_api_token="t", slm_commit_notify={"status": 200})
+def _announces(**state: object) -> bool:
+    """Whether a run in *state* announces a commit, by the play's own expression."""
+    expression = _task("Decide whether this run announces")["set_fact"]["slm_commit_announced"]
+    env = jinja2.Environment(autoescape=False)  # noqa: S701 - a condition, not markup
+    env.filters["bool"] = lambda value: str(value).lower() in {"true", "yes", "1"}
+    base = {"inventory_hostname": "slm", "slm_manager_node_id": "slm"}
+    return env.from_string(expression).render(**(base | state)).strip() == "True"
+
+
+def test_it_is_sent_once_and_only_after_the_slm_is_deployed_restarted_and_healthy() -> None:
+    every = [t for play in _plays() for t in play.get("tasks", [])]
+    assert sum("code-source/notify" in str(t.get("uri", "")) for t in every) == 1
+    names = [t["name"] for t in _play("Play 1 ")]
+    at = next(i for i, name in enumerate(names) if _NOTIFY in name)
+    for earlier in ("Deploy autobot-slm-backend", "Restart backend service", "Wait for API to be ready"):
+        assert next(i for i, name in enumerate(names) if earlier in name) < at, earlier
+    assert at < next(i for i, name in enumerate(names) if "Mark node as synced" in name)
+
+
+@pytest.mark.parametrize(
+    "state",
+    (
+        {"inventory_hostname": "another-node"},
+        {"deploy_is_rollback": True},
+        {"ansible_run_tags": ["backend"]},
+        {"ansible_skip_tags": ["slm"]},
+        {"ansible_skip_tags": ["slm-backend"]},
+        {"ansible_skip_tags": ["restart"]},
+    ),
+)
+def test_a_run_that_does_not_deploy_and_restart_the_slm_announces_nothing(state) -> None:
+    assert _announces()
+    assert not _announces(**state)
+    assert "slm_commit_announced | bool" in _task(_NOTIFY)["when"]
+
+
+def test_it_goes_to_the_slm_with_the_playbooks_token_and_does_not_stop_the_run() -> None:
+    notify = _task(_NOTIFY)
+    assert notify["uri"]["url"] == "https://{{ slm_host }}/slm/api/code-source/notify"
+    assert notify["uri"]["headers"]["Authorization"] == "Bearer {{ slm_api_token }}"
+    assert notify["uri"]["status_code"] == [200]
+    assert notify["ignore_errors"] is True
+    assert notify["no_log"] is True
+
+
+def test_anything_but_200_is_reported() -> None:
+    report = when_of(_task("commit notification that did not arrive"))
+    assert not eval_when(report, slm_commit_announced=True, slm_commit_notify={"status": 200})
     for answer in ({"status": 404}, {"status": 403}, {"status": -1}, {}):
-        assert eval_when(report, slm_api_token="t", slm_commit_notify=answer), answer
-    assert eval_when(report, slm_api_token="", slm_commit_notify={})
-
-
-def test_a_rollback_is_still_not_announced() -> None:
-    assert "not deploy_is_rollback | bool" in _block()["when"]
+        assert eval_when(report, slm_commit_announced=True, slm_commit_notify=answer), answer
+    assert not eval_when(report, slm_commit_announced=False, slm_commit_notify={})

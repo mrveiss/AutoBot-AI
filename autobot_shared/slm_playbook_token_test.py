@@ -12,7 +12,10 @@ from autobot_shared.auth.jwt_core import decode_jwt_or_none
 
 
 @pytest.fixture(autouse=True)
-def _no_ambient_secret(monkeypatch):
+def _no_ambient_secret(monkeypatch, tmp_path):
+    # never the checkout's or this host's own env files
+    monkeypatch.setattr(tokens, "_SLM_BACKEND_DIR", tmp_path / "slm")
+    monkeypatch.setattr(tokens, "SLM_ENV_FILE_CANDIDATES", (".env", str(tmp_path / "db-credentials.env")))
     for name in ("SLM_SECRET_KEY", "SLM_JWT_SECRET_FILE", "SLM_PLAYBOOK_TOKEN_TTL_SECONDS", "SLM_DATA_DIR"):
         monkeypatch.delenv(name, raising=False)
 
@@ -70,6 +73,15 @@ def test_the_key_the_slm_persisted_is_used_when_none_is_configured(tmp_path, cap
     env = _secrets_file(tmp_path, SLM_DATA_DIR=tmp_path)
     assert tokens.main(["--secrets-file", str(env)]) == 0
     assert tokens.verified_claims(capsys.readouterr().out.splitlines()[-1], secret)
+
+
+def test_a_secret_set_only_in_the_slms_env_file_wins_over_a_persisted_key(tmp_path, capsys) -> None:
+    configured, stale = _secret(), _secret()
+    (tmp_path / "slm" / "data").mkdir(parents=True)
+    (tmp_path / "slm" / "data" / ".slm_keys").write_text(f"SLM_SECRET_KEY={stale}\n", encoding="utf-8")
+    (tmp_path / "slm" / ".env").write_text(f"SLM_SECRET_KEY={configured}\n", encoding="utf-8")
+    assert tokens.main(["--secrets-file", str(_secrets_file(tmp_path))]) == 0
+    assert tokens.verified_claims(capsys.readouterr().out.splitlines()[-1], configured)
 
 
 def test_without_a_secret_the_command_fails_creates_none_and_prints_no_value(tmp_path, capsys) -> None:

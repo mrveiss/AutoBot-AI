@@ -68,6 +68,10 @@ def write_private_file(path: Path, content: str) -> None:
         raise
 
 
+#: The env files the SLM's settings read, the later over the earlier, and both under the environment. A relative
+#: name is looked up in the SLM's working directory, its own code directory.
+SLM_ENV_FILE_CANDIDATES = (".env", "/etc/autobot/db-credentials.env")
+
 #: The file in the SLM's data directory that holds the keys the SLM generated for itself (#1726).
 SLM_KEYS_FILE = ".slm_keys"
 

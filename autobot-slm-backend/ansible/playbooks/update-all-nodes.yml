@@ -52,24 +52,15 @@
 
   vars:
     github_repo: "https://github.com/mrveiss/AutoBot-AI.git"
-    # #15705 derived this from `autobot.base_dir`; #15731 had to take the
-    # base_dir half back out. This play runs on `hosts: localhost`, and
-    # referencing ANY key of the `autobot` mapping makes Ansible render the
-    # WHOLE mapping -- including `autobot.services.frontend`, which is
-    # "http://{{ frontend_host }}:{{ frontend_port }}". Those host vars exist
-    # only for real inventory hosts, so on localhost the lookup dies with
-    # "'frontend_host' is undefined" before task one, taking every self-update
-    # with it. The four pip sites in Plays 1/2/2b keep the derived form: they
-    # run against inventory hosts where the mapping renders.
-    #
-    # An explicit `code_source_dir` override still steers this; only the
-    # fallback is a literal, and it cannot be derived until
-    # `autobot.services` stops carrying unrendered templates (#15731).
+    # #15705: derived from `autobot.base_dir`; an explicit `code_source_dir` override still steers it. This play
+    # runs on `hosts: localhost`, so it reads only what renders there: the `autobot` mapping holds no template
+    # since #15731 (the service URLs that need inventory host vars are in `autobot_services`), and `slm_host`,
+    # used below, is set for every host by the inventory (production.yml, slm-nodes.yml, or the SLM's own).
     git_repo_root: "{{ code_source_dir | default(autobot.base_dir ~ '/code_source') }}"
     deploy_ref: "main"
     # #20214: a rollback sets this and a full commit id as `deploy_ref` (services/rollback_target.py). The id
     # was validated as an ancestor of the branch head before it got here, so the branch allow-list does not
-    # apply; and the commit is NOT announced to /code-source/notify below, which would record it as the
+    # apply; and Play 1 does NOT announce the commit to /code-source/notify, which would record it as the
     # latest commit and make every node read as current at an old commit.
     deploy_is_rollback: false
     allowed_branches:
@@ -369,47 +360,6 @@
         ansible_limit is not defined
         or (slm_manager_inventory_host | default('')) in ansible_limit.split(',')
         or not ('localhost' in ansible_limit.split(',') and (ansible_limit.split(',') | length) == 2)
-
-    # #21873: sent to the SLM's own address with the playbooks' token. A notification that does not arrive is
-    # reported and does not stop the run: the fix for its cause may be in the very update being applied.
-    - name: "[PRE-FLIGHT] Tell the SLM about the new commit (#21873)"
-      when:
-        - not deploy_is_rollback | bool
-        - "'all' in ansible_run_tags | default(['all'])"  # #20782: a partial run is not a fleet-wide release
-      block:
-        - name: "[PRE-FLIGHT] Authenticate to the SLM for the notification (#20248)"
-          ansible.builtin.import_tasks: ../_shared/tasks/slm_api_auth.yml
-          vars:
-            slm_api_auth_url: "https://{{ slm_host }}/slm"
-
-        - name: "[PRE-FLIGHT] Notify SLM of new commit"
-          uri:
-            url: "https://{{ slm_host }}/slm/api/code-source/notify"
-            method: POST
-            headers:
-              Authorization: "Bearer {{ slm_api_token }}"
-            body_format: json
-            body:
-              node_id: "{{ slm_manager_node_id }}"
-              commit: "{{ deploy_commit_full.stdout }}"
-              branch: "{{ deploy_ref }}"
-              message: "{{ deploy_commit_subject.stdout }}"
-              is_code_source: true
-              changed_roles: []
-            validate_certs: false
-            status_code: [200]
-          register: slm_commit_notify
-          ignore_errors: true
-          no_log: true  # #19764: the request carries the token
-          when: slm_api_token | length > 0
-
-        - name: "[PRE-FLIGHT] Report a commit notification that did not arrive (#21873)"
-          debug:
-            msg: >-
-              WARNING: the SLM was not told about commit {{ deploy_commit_full.stdout }}:
-              {{ 'no token (status ' ~ slm_api_auth_status ~ ')' if slm_api_token | length == 0 else
-              'it answered ' ~ (slm_commit_notify.status | default('nothing')) }}. The update continues.
-          when: slm_api_token | length == 0 or (slm_commit_notify.status | default(0)) != 200
 
 # =============================================================================
 # PLAY 1: Update SLM Server First
@@ -882,6 +832,60 @@
       debug:
         msg: "WARNING: SLM login failed (status {{ slm_api_auth_status }}) -- sync-tracking skipped (#2295)"
       when: slm_api_token | length == 0
+      tags: [always]
+
+    # #21873: sent from here, after the deployment, the restart and the health check, because the route records the
+    # commit as what the code-source node runs. So a run that does not deploy and restart the SLM sends nothing, and
+    # a rollback neither (it would become the latest commit, services/code_rollback.py). Before mark-synced: the
+    # route leaves that node OUTDATED, and mark-synced then stamps it with the commit recorded here.
+    - name: "[PLAY 1] SLM | Decide whether this run announces a commit (#21873)"
+      set_fact:
+        slm_commit_announced: >-
+          {{ (slm_node_id | default(inventory_hostname)) == slm_manager_node_id
+          and not (deploy_is_rollback | default(false) | bool)
+          and 'all' in (ansible_run_tags | default(['all']))
+          and 'slm' not in (ansible_skip_tags | default([]))
+          and 'slm-backend' not in (ansible_skip_tags | default([]))
+          and 'restart' not in (ansible_skip_tags | default([])) }}
+      tags: [always]
+
+    - name: "[PLAY 1] SLM | Notify SLM of the deployed commit (#21873)"
+      uri:
+        url: "https://{{ slm_host }}/slm/api/code-source/notify"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ slm_api_token }}"
+        body_format: json
+        body:
+          node_id: "{{ slm_manager_node_id }}"
+          commit: "{{ hostvars['localhost']['deploy_commit_full'].stdout }}"
+          branch: "{{ deploy_ref | default('main') }}"
+          message: "{{ hostvars['localhost']['deploy_commit_subject'].stdout }}"
+          is_code_source: true
+          changed_roles: []
+        validate_certs: false
+        status_code: [200]
+      register: slm_commit_notify
+      delegate_to: localhost
+      become: false
+      # A notification that does not arrive is reported and does not stop the run.
+      ignore_errors: true
+      no_log: true  # #19764: the request carries the token
+      when:
+        - slm_commit_announced | bool
+        - slm_api_token | length > 0
+      tags: [always]
+
+    - name: "[PLAY 1] SLM | Report a commit notification that did not arrive (#21873)"
+      debug:
+        msg: >-
+          WARNING: the SLM did not record the deployed commit:
+          {{ 'no token (status ' ~ slm_api_auth_status ~ ')' if slm_api_token | length == 0 else
+          'it answered ' ~ (slm_commit_notify.status | default('nothing')) ~ ' (403: this node is not the code source)' }}.
+          The update continues.
+      when:
+        - slm_commit_announced | bool
+        - (slm_commit_notify.status | default(0)) != 200
       tags: [always]
 
     - name: "[PLAY 1] SLM | Mark node as synced in DB"

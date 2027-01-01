@@ -29,7 +29,13 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 from autobot_shared.auth.jwt_core import decode_jwt_claims_unverified, decode_jwt_or_none, encode_jwt
 from autobot_shared.env_file import EnvFileUnreadable, parse_env_file
 from autobot_shared.env_utils import env_str, parse_int_or_default
-from autobot_shared.secret_file import SLM_KEYS_FILE, SecretFileError, read_persisted_keys, read_secret_file
+from autobot_shared.secret_file import (
+    SLM_ENV_FILE_CANDIDATES,
+    SLM_KEYS_FILE,
+    SecretFileError,
+    read_persisted_keys,
+    read_secret_file,
+)
 from autobot_shared.ssot_constants import TTL_1_MINUTE, TTL_5_MINUTES, TTL_10_MINUTES
 
 #: The ``token_type`` claim, which makes it purpose-bound for ``is_purpose_bound`` too.
@@ -39,6 +45,8 @@ SUBJECT = "service:slm-playbook"
 SERVICE_NAME = "slm-playbook"
 
 _KEY_LABEL = b"autobot/slm-playbook-token/v1"
+#: The SLM's code, installed beside this package: its unit's working directory.
+_SLM_BACKEND_DIR = Path(__file__).parents[1] / "autobot-slm-backend"
 
 
 def token_ttl_seconds(values: Mapping[str, str]) -> int:
@@ -77,13 +85,23 @@ def verified_claims(token: str, slm_secret: str) -> Optional[Dict[str, Any]]:
 
 
 def load_slm_settings(secrets_file: Path) -> Dict[str, str]:
-    """What the SLM's unit gives it: the environment, with *secrets_file* on top."""
-    values = {
+    """What the SLM's settings see: its env files, the environment over them, and *secrets_file* on top.
+
+    *secrets_file* is what its unit loads into the environment. A file this user cannot read is skipped,
+    as the SLM's settings skip it.
+    """
+    values: Dict[str, str] = {}
+    for name in SLM_ENV_FILE_CANDIDATES:
+        path = _SLM_BACKEND_DIR / name  # an absolute name stays as it is
+        if os.access(path, os.R_OK):
+            values.update(parse_env_file(path))
+    environment = {
         "SLM_JWT_SECRET_FILE": env_str("SLM_JWT_SECRET_FILE", ""),
         "SLM_SECRET_KEY": env_str("SLM_SECRET_KEY", ""),
         "SLM_DATA_DIR": env_str("SLM_DATA_DIR", ""),
         "SLM_PLAYBOOK_TOKEN_TTL_SECONDS": env_str("SLM_PLAYBOOK_TOKEN_TTL_SECONDS", ""),
     }
+    values.update({name: value for name, value in environment.items() if value})
     if os.access(secrets_file, os.R_OK):
         values.update(parse_env_file(secrets_file))
     return values
@@ -100,8 +118,7 @@ def resolve_slm_secret(values: Mapping[str, str]) -> str:
     configured = (values.get("SLM_SECRET_KEY") or "").strip()
     if configured:
         return configured
-    # the SLM's own default: ``data`` beside its config.py, which is installed beside this package
-    data_dir = values.get("SLM_DATA_DIR") or Path(__file__).parents[1] / "autobot-slm-backend" / "data"
+    data_dir = values.get("SLM_DATA_DIR") or _SLM_BACKEND_DIR / "data"  # the SLM's own default
     return read_persisted_keys(Path(data_dir) / SLM_KEYS_FILE).get("SLM_SECRET_KEY", "")
 
 

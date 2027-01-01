@@ -19,8 +19,9 @@
 #
 # TRANSITION (#20248): an SLM process still running the code from before this file has no token
 # check and answers it with 404 (a code-only update restarts nothing; so does the first update that
-# brings this file, before its restart). On that answer, and on no other, the run logs in with the
-# admin password and says so. Removed in a later release, once no supported version predates this.
+# brings this file, before its restart). On that answer, once the SLM's health answer confirms who gave
+# it, and on no other, the run logs in with the admin password and says so. Removed in a later
+# release, once no supported version predates this.
 ---
 
 - name: "SLM auth | Start with no token"
@@ -83,11 +84,34 @@
   no_log: true
   when: slm_api_token | length == 0
 
+# A 404 alone can come from any server (an address without /slm). The SLM's public health answer, which every
+# version gives, counts its nodes; no other AutoBot service's does. It identifies, it does not authenticate.
+- name: "SLM auth | Confirm that the 404 came from an SLM"
+  ansible.builtin.uri:
+    url: "{{ slm_api_auth_url }}/api/health"
+    method: GET
+    validate_certs: false
+    status_code: [200]
+    timeout: 10
+  register: _slm_api_health
+  failed_when: false
+  ignore_errors: true  # no answer: not confirmed
+  delegate_to: localhost
+  become: false
+  when: (_slm_api_probe.status | default(0)) == 404
+
+- name: "SLM auth | Decide whether this is an SLM from before service tokens"
+  ansible.builtin.set_fact:
+    slm_api_old_slm: >-
+      {{ (_slm_api_probe.status | default(0)) == 404
+      and (_slm_api_health.json | default({})).nodes_online is defined
+      and (_slm_api_health.json | default({})).nodes_total is defined }}
+
 - name: "SLM auth | Resolve the SLM admin password for the transition login (#19318)"
   ansible.builtin.import_tasks: read_slm_admin_password.yml
   vars:
     require_slm_admin_password: false
-  when: (_slm_api_probe.status | default(0)) == 404
+  when: slm_api_old_slm | bool
 
 - name: "SLM auth | Log in with the admin password (transition only, #20248)"
   ansible.builtin.uri:
@@ -105,7 +129,7 @@
   delegate_to: localhost
   become: false
   no_log: true
-  when: (_slm_api_probe.status | default(0)) == 404
+  when: slm_api_old_slm | bool
 
 - name: "SLM auth | Keep the transition login's answer"
   ansible.builtin.set_fact:
@@ -144,8 +168,9 @@
       'no service token could be made (run on the SLM host, as the SLM service user or with sudo)' }};
       the SLM answered the token check with {{ _slm_api_probe.status | default('nothing') }}.
       {{ 'That is an SLM from before service tokens, and the admin password login did not succeed.'
-      if (_slm_api_probe.status | default(0)) == 404 else
-      'The admin password is only for an SLM from before service tokens (404), so it was not sent.' }}
+      if slm_api_old_slm | bool else
+      'The admin password is only for an SLM from before service tokens (404 to the token check, and an SLM
+      health answer), so it was not sent. Check the address: it ends in /slm.' }}
   when: slm_api_token | length == 0
 
 - name: "SLM auth | Warn that the admin password was used (transition, #20248)"
@@ -155,4 +180,4 @@
       logged in with the admin password. That ends once the SLM runs the current code.
   when:
     - slm_api_token | length > 0
-    - (_slm_api_probe.status | default(0)) == 404
+    - slm_api_old_slm | bool

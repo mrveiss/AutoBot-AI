@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from api._code_source_notify import CodeNotification, reject_unknown_roles
 from api._code_source_paths import _confined_repo_path, _similar_path_parent
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.security.upload_filename_policy import TARBALL_EXTENSIONS, is_safe_file
@@ -58,18 +59,6 @@ class CodeSourceAssign(BaseModel):
     node_id: str
     repo_path: str = FLEET_INSTALL_ROOT
     branch: str = "main"
-
-
-class CodeNotification(BaseModel):
-    """Git commit notification from code-source."""
-
-    node_id: str
-    commit: str
-    branch: str = "main"
-    message: str | None = None
-    is_code_source: bool = True
-    # Phase 5 (#926): list of role dirs that changed (empty = all roles)
-    changed_roles: List[str] = []
 
 
 class CodeNotificationResponse(BaseModel):
@@ -500,6 +489,8 @@ async def notify_new_commit(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Node is not an active code-source",
         )
+
+    await reject_unknown_roles(db, notification.changed_roles)
 
     # Update source with new commit
     source.last_known_commit = notification.commit

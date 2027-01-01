@@ -25,6 +25,7 @@ from autobot_shared import postgres_identity as pg
 from autobot_shared.env_utils import env_flag
 from autobot_shared.fleet_constants import DEFAULT_HEARTBEAT_INTERVAL
 from autobot_shared.secret_file import (
+    SLM_ENV_FILE_CANDIDATES,
     SLM_KEYS_FILE,
     read_persisted_keys,
     read_secret_file,
@@ -44,13 +45,12 @@ _BOOL_WORDS = frozenset({"1", "0", "true", "false", "yes", "no", "on", "off", "t
 # Issue #1726 — keeps keys stable across restarts when env vars are absent.
 _PERSISTED_KEY_NAMES = ("SLM_SECRET_KEY", "SLM_ENCRYPTION_KEY")
 
-# Candidate env files, most general first. /etc/autobot/db-credentials.env is
-# written by Ansible as 0600 autobot:autobot, so only the service user and root
+
+# The candidate env files, most general first, are SLM_ENV_FILE_CANDIDATES: the
+# playbook-token command reads the same ones (#20248). /etc/autobot/db-credentials.env
+# is written by Ansible as 0600 autobot:autobot, so only the service user and root
 # can read it (#13089).
-_ENV_FILE_CANDIDATES = (".env", "/etc/autobot/db-credentials.env")
-
-
-def _readable_env_files(candidates: tuple[str, ...] = _ENV_FILE_CANDIDATES) -> tuple[str, ...]:
+def _readable_env_files(candidates: tuple[str, ...] = SLM_ENV_FILE_CANDIDATES) -> tuple[str, ...]:
     """Return only the env files this process can actually read.
 
     python-dotenv skips a *missing* env_file silently but raises

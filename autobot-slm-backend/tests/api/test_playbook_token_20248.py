@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import fastapi
+import jinja2
 import pytest
 import yaml
 from fastapi.testclient import TestClient
@@ -25,6 +26,7 @@ from _real_auth_import import load_real_auth  # noqa: E402
 from repo_tests._ansible_tasks import eval_when, load_tasks, named, when_of  # noqa: E402
 
 from autobot_shared import slm_playbook_token as tokens  # noqa: E402
+from middleware import install_middleware  # noqa: E402
 from middleware.playbook_audit_result import PlaybookAuditResultMiddleware  # noqa: E402
 
 _SECRET = secrets.token_hex(32)
@@ -147,6 +149,20 @@ def test_the_answer_is_added_to_the_row(answer, success) -> None:
     assert values.call_args.kwargs == {"response_status": answer, "success": success}
 
 
+def test_the_apps_own_middleware_stack_records_the_answer(audit) -> None:
+    audit.return_value = "row1"
+    app = fastapi.FastAPI()
+    install_middleware(app, cors_origins=[])
+
+    @app.post("/api/nodes")
+    def handler(user: dict = fastapi.Depends(_auth.get_current_user)) -> dict:
+        return {"sub": user["sub"]}
+
+    with patch.dict(_ACCESS, {"record_playbook_result": AsyncMock()}):
+        assert TestClient(app).post("/api/nodes", headers=_bearer(tokens.mint_token(_SECRET))).status_code == 200
+        _ACCESS["record_playbook_result"].assert_awaited_once_with("row1", 200)
+
+
 def test_the_session_decoder_the_websockets_use_refuses_it() -> None:
     assert asyncio.run(_auth.auth_service.decode_token_async(tokens.mint_token(_SECRET))) is None
 
@@ -200,16 +216,22 @@ def test_every_request_a_playbook_sends_the_token_on_is_in_the_grant() -> None:
             assert _ACCESS["route_accepts"](method, served), f"{name}: {method} {served} is not a playbook route"
 
 
-def _login_runs(probe: dict) -> bool:
-    """Whether the shared task file's password login runs after *probe*, the answer to the token check."""
+def _login_runs(probe: dict, health: dict) -> bool:
+    """Whether the shared task file's password login runs after these answers, by its own expressions."""
     tasks = load_tasks(_ANSIBLE / "_shared" / "tasks" / "slm_api_auth.yml")
-    return eval_when(when_of(named(tasks, "Log in with the admin password")), _slm_api_probe=probe)
+    decide = named(tasks, "Decide whether this is an SLM")["ansible.builtin.set_fact"]["slm_api_old_slm"]
+    env = jinja2.Environment(autoescape=False)  # noqa: S701 - a condition, not markup
+    old = env.from_string(decide).render(_slm_api_probe=probe, _slm_api_health=health).strip()
+    return eval_when(when_of(named(tasks, "Log in with the admin password")), slm_api_old_slm=old)
 
 
-def test_the_password_login_follows_only_the_old_processes_answer() -> None:
-    assert _login_runs({"status": 404})
+def test_the_password_login_follows_only_an_old_slms_answer() -> None:
+    slm = {"json": {"nodes_online": 0, "nodes_total": 1}}
+    assert _login_runs({"status": 404}, slm)
     for other in ({"status": 200}, {"status": 401}, {"status": 403}, {"status": 503}, {"status": -1}, {}):
-        assert not _login_runs(other), other
+        assert not _login_runs(other, slm), other
+    for stranger in ({}, {"skipped": True}, {"json": {"status": "healthy"}}):
+        assert not _login_runs({"status": 404}, stranger), stranger
 
 
 def test_the_token_check_is_asked_even_when_no_token_was_made() -> None:
