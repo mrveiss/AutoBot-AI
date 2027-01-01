@@ -6,9 +6,8 @@
 Voice API Proxy
 
 Proxies voice-related requests to the main AutoBot backend.
-The main backend voice API requires admin auth (check_admin_permission),
-so this proxy authenticates via X-Internal-API-Key — same pattern as
-personality_proxy.py.
+The main backend's ``GET /voice/voices`` names this proxy as a service caller, admitted by
+X-Internal-API-Key; its other voice routes judge the token the proxy forwards beside the key.
 
 Related Issue: #1145
 """
