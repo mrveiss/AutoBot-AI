@@ -9,6 +9,8 @@ Tests the LLM-powered code generation and auto-refactoring engine
 implemented as part of Issue #228 under EPIC #217.
 """
 
+import importlib
+
 import pytest
 
 from code_intelligence.code_generation import (
@@ -942,18 +944,16 @@ def deep():
 class TestModuleImports:
     """Tests for module imports."""
 
-    def test_import_from_code_intelligence(self):
-        """Test importing from code_intelligence package."""
-        from code_intelligence import CodeRefactoringType, CodeValidator, LLMCodeGenerator
-
-        assert LLMCodeGenerator is not None
-        assert CodeRefactoringType is not None
-        assert CodeValidator is not None
+    def test_public_classes_are_the_real_ones(self):
+        """A conftest stand-in would report another module here (#13181)."""
+        for cls in (LLMCodeGenerator, CodeRefactoringType, CodeValidator):
+            assert cls.__module__.startswith("code_intelligence.code_generation."), cls
 
     def test_all_exports_accessible(self):
-        """Test all __all__ exports are accessible."""
-        # All imports should succeed
-        assert True
+        """Every name in the package's __all__ exists on it."""
+        package = importlib.import_module("code_intelligence.code_generation")
+        assert package.__all__
+        assert [name for name in package.__all__ if not hasattr(package, name)] == []
 
 
 if __name__ == "__main__":

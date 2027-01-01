@@ -79,7 +79,7 @@ def test_no_service_management_path_hardcodes_an_absent_unit():
     the Stack move still has them. Naming one in a `systemctl` command is not.
     """
     offenders = []
-    for rel in ("services/backup.py", "services/reconciler.py", "api/services.py"):
+    for rel in ("services/backup.py", "services/redis_restore.py", "services/reconciler.py", "api/services.py"):
         # A comment naming the old unit is documentation, not a command: the
         # first draft of this guard flagged its own explanation of the bug --
         # #16011's blindness, in the guard written to catch it.
@@ -98,9 +98,9 @@ def test_the_restore_refuses_to_proceed_when_the_stop_fails():
     failed stop was invisible and the restore continued against a running
     server. A restore that cannot stop the server is not a restore.
     """
-    source = (_SLM / "services" / "backup.py").read_text(encoding="utf-8")
-    start = source.index("_stop_redis_for_restore")
-    body = source[start : start + 1400]
+    source = (_SLM / "services" / "redis_restore.py").read_text(encoding="utf-8")
+    start = source.index("async def _stop_redis_for_restore")
+    body = source[start : source.index("async def ", start + 1)]
     assert "raise" in body, (
         "the restore path does not fail when Redis cannot be stopped — it will "
         "replace the RDB under a live server (#16060)"

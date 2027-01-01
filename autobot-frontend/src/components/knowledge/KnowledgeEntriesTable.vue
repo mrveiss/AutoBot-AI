@@ -41,7 +41,7 @@
       </button>
       <BaseBadge
         v-if="verificationOf(doc(row))"
-        :variant="VERIFICATION_VARIANT[verificationOf(doc(row))!] ?? 'neutral'"
+        :variant="ownValue(VERIFICATION_VARIANT, verificationOf(doc(row))!, 'neutral')"
         size="sm"
         :label="verificationLabel(doc(row))"
       />
@@ -75,7 +75,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseButton, BaseTable } from '@autobot/ui'
+import { BaseBadge, BaseButton, BaseTable, ownValue } from '@autobot/ui'
 import type { BaseTableColumn, SortOrder, TableRow } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
@@ -126,12 +126,12 @@ const doc = (row: TableRow) => row as unknown as KnowledgeDocument
 const verificationOf = (d: KnowledgeDocument): string | undefined =>
   (d.metadata as Record<string, unknown> | undefined)?.verification_status as string | undefined
 const verificationLabel = (d: KnowledgeDocument): string =>
-  ({
+  ownValue({
     verified: t('knowledge.entries.verified'),
     pending_review: t('knowledge.entries.pendingReview'),
     unverified: t('knowledge.entries.unverified'),
     rejected: t('knowledge.entries.rejected'),
-  })[verificationOf(d) ?? ''] ?? t('knowledge.entries.unknown')
+  }, verificationOf(d), t('knowledge.entries.unknown'))
 
 const summary = (current: number, total: number) =>
   t('knowledge.entries.pageInfo', { current, total, count: props.total })

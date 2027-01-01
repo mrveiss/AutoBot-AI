@@ -126,3 +126,19 @@ def test_a_crawl_that_stored_nothing_says_so() -> None:
     tally.sources_left_out = 1
 
     assert ingest_report(tally)["success"] is False
+
+
+async def test_the_fields_added_at_the_store_are_checked_too(connector, store) -> None:
+    """#24296: what is checked is what is stored, with the connector's own fields."""
+    content = ContentResult(source_id="s1", content="notes", content_type=_KEY_FILE, metadata={})
+    with pytest.raises(SourceLeftOut):
+        await connector._ingest_content(content)
+    store.store_fact.assert_not_awaited()
+
+
+async def test_a_field_of_the_source_that_is_replaced_at_the_store_is_not_judged(connector, store) -> None:
+    content = _content("notes")
+    content.metadata = {"source_type": _PASTED}  # the connector writes its own value over it
+
+    assert await connector._ingest_content(content) == "success"
+    assert store.store_fact.await_args.args[1]["source_type"] == "connector"
