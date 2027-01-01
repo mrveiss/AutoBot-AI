@@ -32,6 +32,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "nor a recorded reason; that is the whole class, so there is no larger file class to take a share of, and "
         "every PR adds Python files, which an exact floor would fail.",
     ),
+    "network-constant-reads": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Every tracked .py file (#24221), swept for an undefined network name; that is the whole class, so there "
+        "is no larger file class to take a share of, and every PR adds Python files, which an exact floor would fail.",
+    ),
     "decode-redis-value-one-home": (
         ABSOLUTE,
         "SUBSET_DRIFTS",

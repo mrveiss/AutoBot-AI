@@ -183,10 +183,10 @@ async def onboarding_status() -> OnboardingStatus:
 async def _activate_skills(skill_names: list[str], rollback_stack: list) -> tuple[list[str], dict[str, str]]:
     """Enable a preset's skills through the one write path, ``SkillManager.set_enabled`` (#24534).
 
-    Returns the skills now enabled, and the refused ones with the reason. Only the skills this call switched on
-    go onto *rollback_stack*.
+    Returns the skills now enabled, and the refused ones with the reason. *rollback_stack* gets, for each enabled
+    one, what ``_rollback_skills`` needs to put it back: name, stored flag before, and whether it was on.
     """
-    from skills.manager import get_skill_manager
+    from skills.manager import STATE_NOT_SAVED, get_skill_manager
 
     manager = get_skill_manager()
     await manager.refresh_state()
@@ -195,22 +195,26 @@ async def _activate_skills(skill_names: list[str], rollback_stack: list) -> tupl
     for skill_name in skill_names:
         skill = manager.registry.get(skill_name)
         was_enabled = bool(skill and skill.enabled)
+        try:
+            recorded = await manager.recorded_enabled(skill_name)
+        except Exception as exc:  # without the old value it could not be put back
+            logger.warning("Stored state of preset skill %s unreadable: %s", skill_name, type(exc).__name__)
+            refused[skill_name] = STATE_NOT_SAVED
+            continue
         result = await manager.set_enabled(skill_name, True)
         if not result["success"]:
             refused[skill_name] = result["error"]
             logger.warning("Preset skill %s was not enabled: %s", skill_name, result["error"])
             continue
         activated.append(skill_name)
-        if not was_enabled:
-            rollback_stack.append(skill_name)
+        rollback_stack.append((skill_name, recorded, was_enabled))
     return activated, refused
 
 
 async def _rollback_skills(rollback_stack: list) -> None:
-    """Disable again, through the same path, the skills this run switched on."""
+    """Put each skill back as it was; one with no stored flag before is left with none, not with "disabled"."""
     from skills.manager import get_skill_manager
 
-    for skill_name in reversed(rollback_stack):
-        result = await get_skill_manager().set_enabled(skill_name, False)
-        if not result["success"]:
-            logger.error("Skill %s could not be rolled back: %s", skill_name, result["error"])
+    for skill_name, recorded, was_enabled in reversed(rollback_stack):
+        if not await get_skill_manager().restore_enabled(skill_name, recorded, was_enabled):
+            logger.error("Skill %s could not be rolled back", skill_name)

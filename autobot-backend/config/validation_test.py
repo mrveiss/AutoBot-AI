@@ -7,17 +7,22 @@
 
 Covers the two bugs fixed in #3880:
 1. ``if not value`` falsely rejected falsy-but-valid values (0, False, "0", "").
-2. ``memory.redis.host`` was unconditionally required; it must be gated on
-   ``memory.redis.enabled``.
+2. ``memory.redis.host`` was gated on ``memory.redis.enabled``; that setting is
+   retired and the host is always required (#23734).
 """
 
+import json
+import logging
 import os
 import sys
 from typing import Any, Dict
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config.validation import validate_startup_config
+from config import loader  # noqa: E402
+from config.validation import validate_startup_config  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -128,6 +133,29 @@ class TestRedisHostRequirement:
         del cfg["memory"]["redis"]["host"]
         result = validate_startup_config(cfg)
         assert len([e for e in result.errors if "redis.host" in e]) == 1
+
+
+@pytest.mark.parametrize(
+    "file_name, text, key",
+    [
+        ("config.yaml", "redis:\n  enabled: false\n", "redis.enabled"),
+        ("settings.json", json.dumps({"memory": {"redis": {"enabled": False}}}), "memory.redis.enabled"),
+    ],
+    ids=["yaml", "json"],
+)
+def test_a_file_that_still_has_the_retired_setting_is_told_once(tmp_path, monkeypatch, caplog, file_name, text, key):
+    monkeypatch.setattr(loader, "_WARNED_RETIRED", set())
+    path = tmp_path / file_name
+    path.write_text(text, encoding="utf-8")
+    load = loader.load_yaml_config if file_name.endswith("yaml") else loader.load_json_settings
+
+    with caplog.at_level(logging.WARNING, logger="config.loader"):
+        load(path)
+        load(path)
+
+    told = [r.getMessage() for r in caplog.records if "retired" in r.getMessage()]
+    assert len(told) == 1
+    assert f"'{key}'" in told[0] and "#23734" in told[0]
 
 
 # ---------------------------------------------------------------------------

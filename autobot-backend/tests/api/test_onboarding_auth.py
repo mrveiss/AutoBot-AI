@@ -276,6 +276,19 @@ class TestApplyPresetTransaction:
         assert not skill_workers.registry.get("fresh").enabled
         assert skill_workers.registry.get("already-on").enabled
 
+    def test_rollback_leaves_no_disabled_record_where_there_was_none(self, skill_workers):
+        """A recorded "disabled" would make ``auto_enable`` refuse the skill for good (#24534)."""
+        pipe = _make_mock_pipe()
+        pipe.execute = AsyncMock(side_effect=RuntimeError("Redis EXEC failed"))
+        skill_workers.store.data["skills:enabled:off"] = "false"
+
+        _apply(self._app(), ["fresh", "off", "already-on"], _make_mock_redis(pipe))
+
+        stored = skill_workers.store.data
+        assert "skills:enabled:fresh" not in stored
+        assert (stored["skills:enabled:off"], stored["skills:enabled:already-on"]) == ("false", "true")
+        assert not skill_workers.registry.get("off").enabled
+
     def test_no_redis_writes_on_transaction_failure(self):
         """With a failing pipeline, pipe.execute() is called but raises — no individual
         set() result lands in Redis, demonstrating the all-or-nothing guarantee."""
@@ -342,6 +355,9 @@ class _SkillStore:
 
     async def mget(self, keys):
         return [self.data.get(key) for key in keys]
+
+    async def delete(self, key):
+        self.data.pop(key, None)
 
 
 @pytest.fixture

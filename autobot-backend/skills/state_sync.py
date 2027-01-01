@@ -28,6 +28,7 @@ REDIS_SKILL_ENABLED_PREFIX = "skills:enabled:"
 
 SKILL_STATE_CACHE_TTL_S = env_float_clamped("AUTOBOT_SKILL_STATE_CACHE_TTL_S", 5.0, min_v=0.0, max_v=300.0)
 SKILL_STATE_READ_TIMEOUT_S = env_float_clamped("AUTOBOT_SKILL_STATE_READ_TIMEOUT_S", 2.0, min_v=0.1, max_v=60.0)
+SKILL_STATE_WRITE_TIMEOUT_S = env_float_clamped("AUTOBOT_SKILL_STATE_WRITE_TIMEOUT_S", 2.0, min_v=0.1, max_v=60.0)
 
 #: Skill name -> (stored enabled flag, stored config), both raw; None where nothing is recorded.
 Stored = Dict[str, tuple[Any, Any]]
@@ -44,7 +45,8 @@ class SkillStateSync:
         self._read_at: float | None = None
         self._generation = 0  # bumped by every local write, so an older read is never applied
         self._unreadable = False
-        self._applied_config: Dict[str, Any] = {}
+        #: Name -> (the instance the stored config was given to, that config).
+        self._applied_config: Dict[str, tuple[BaseSkill, Any]] = {}
         self._refused: Dict[str, str] = {}
 
     def invalidate(self, name: str | None = None) -> None:
@@ -108,26 +110,50 @@ class SkillStateSync:
 
     async def recorded_enabled(self, name: str) -> bool | None:
         """The stored flag of one skill, read now; None when none is recorded. Raises when unreadable."""
-        raw = await (await self._client()).get(f"{REDIS_SKILL_ENABLED_PREFIX}{name}")
+        client = await self._client()
+        raw = await asyncio.wait_for(client.get(f"{REDIS_SKILL_ENABLED_PREFIX}{name}"), SKILL_STATE_READ_TIMEOUT_S)
         return None if raw is None else bool(json.loads(raw))
 
     async def write(self, key: str, name: str, value: Any) -> bool:
         """Store *value* for skill *name*; False when it could not be stored."""
-        async with self._write_lock:
-            self.invalidate(name)
-            try:
-                client = await self._redis_client()
-                return bool(client) and await RedisCache(client).set_json(key, value)
-            finally:
-                self.invalidate(name)
+
+        async def _store() -> bool:
+            return await RedisCache(await self._client()).set_json(key, value)
+
+        return await self._change(name, _store)
+
+    async def forget_enabled(self, name: str) -> bool:
+        """Remove the flag of *name*: only to undo a flag this process has just created. False when it stays."""
+
+        async def _remove() -> bool:
+            await (await self._client()).delete(f"{REDIS_SKILL_ENABLED_PREFIX}{name}")
+            return True
+
+        return await self._change(name, _remove)
 
     async def create_enabled(self, name: str) -> bool:
         """Record *name* as enabled only when no flag is recorded; False when one is. Raises when unwritable."""
+
+        async def _create() -> bool:
+            client = await self._client()
+            return bool(await client.set(f"{REDIS_SKILL_ENABLED_PREFIX}{name}", json.dumps(True), nx=True))
+
         async with self._write_lock:
             self.invalidate(name)
             try:
-                client = await self._client()
-                return bool(await client.set(f"{REDIS_SKILL_ENABLED_PREFIX}{name}", json.dumps(True), nx=True))
+                return await asyncio.wait_for(_create(), SKILL_STATE_WRITE_TIMEOUT_S)
+            finally:
+                self.invalidate(name)
+
+    async def _change(self, name: str, change: Callable[[], Awaitable[bool]]) -> bool:
+        """Run one write of *name*'s record under the write lock, within the time limit; never raises."""
+        async with self._write_lock:
+            self.invalidate(name)
+            try:
+                return await asyncio.wait_for(change(), SKILL_STATE_WRITE_TIMEOUT_S)
+            except Exception as exc:  # noqa: BLE001 -- includes the timeout
+                logger.warning("Stored state of skill %s not written: %s", name, type(exc).__name__)
+                return False
             finally:
                 self.invalidate(name)
 
@@ -138,17 +164,19 @@ class SkillStateSync:
             if skill is None:
                 continue  # unregistered while the store was being read
             try:
-                self._apply_config(name, config)
+                self._apply_config(skill, name, config)
                 if flag is not None:
                     wanted[name] = (skill, bool(json.loads(flag)))
             except Exception as exc:  # noqa: BLE001 -- one bad record must not stop the others
                 logger.warning("Stored state of skill %s not applied: %s", name, type(exc).__name__)
         self._apply_enabled(wanted)
 
-    def _apply_config(self, name: str, raw: Any) -> None:
-        if raw is None or self._applied_config.get(name) == raw:
+    def _apply_config(self, skill: BaseSkill, name: str, raw: Any) -> None:
+        applied = self._applied_config.get(name)
+        # A re-registered skill is a new instance with default values, so the same record is applied to it again.
+        if raw is None or (applied is not None and applied[0] is skill and applied[1] == raw):
             return
-        self._applied_config[name] = raw  # a refused config is reported once, not on every read
+        self._applied_config[name] = (skill, raw)  # a refused config is reported once, not on every read
         result = self._registry.update_config(name, json.loads(raw))
         if not result["success"]:
             reason = result.get("errors", result.get("error"))

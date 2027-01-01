@@ -20,6 +20,9 @@ logger = logging.getLogger(__name__)
 #: Short JSON escapes for the most common raw control characters (#11587).
 _CONTROL_ESCAPES = {"\n": "\\n", "\t": "\\t", "\r": "\\r"}
 
+#: A code fence tagged ``json``; an unclosed one runs to the end of the reply.
+_JSON_FENCE_RE = re.compile(r"```json\b(.*?)(?:```|\Z)", re.DOTALL | re.IGNORECASE)
+
 #: Trailing comma immediately before a closing brace/bracket (#11688).
 _TRAILING_COMMA_RE = re.compile(r",\s*(?=[}\]])")
 
@@ -67,6 +70,12 @@ def repair_json_syntax(text: str) -> str:
     return _BARE_KEY_RE.sub(r'\1"\2"\3', repaired)
 
 
+def _fenced_block(text: str) -> str:
+    """The content of the ``json``-tagged fence, else of the first fence (#17274)."""
+    tagged = _JSON_FENCE_RE.search(text)
+    return (tagged.group(1) if tagged else text.split("```", 2)[1]).strip()
+
+
 def extract_json_object(raw_text: str) -> Any:
     """Parse a JSON object from an LLM response, tolerating markdown code fences (#10672).
 
@@ -75,7 +84,7 @@ def extract_json_object(raw_text: str) -> Any:
     before parsing. Repair tiers, each gated by a real parse attempt:
 
     1. Direct ``json.loads``.
-    2. Markdown fence strip (#10672).
+    2. Markdown fence strip (#10672); a ``json``-tagged fence wins over an earlier untagged one (#17274).
     3. Raw control characters inside string literals escaped (#11587).
     4. Common syntax repair — trailing commas, bare keys, then a last-resort
        single→double quote swap for python-repr style objects (#11688).
@@ -96,10 +105,7 @@ def extract_json_object(raw_text: str) -> Any:
     except json.JSONDecodeError:
         candidate = raw_text
         if "```" in candidate:
-            block = candidate.split("```", 2)[1]
-            if block.lstrip().lower().startswith("json"):
-                block = block.lstrip()[4:]
-            candidate = block.strip()
+            candidate = _fenced_block(candidate)
             try:
                 return json.loads(candidate)
             except json.JSONDecodeError:

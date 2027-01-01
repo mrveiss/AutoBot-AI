@@ -193,6 +193,20 @@ class SkillManager:
             self._registry.enable_skill(skill_name)
         return _not_saved()
 
+    async def recorded_enabled(self, skill_name: str) -> bool | None:
+        """The stored flag, read now; None when none is recorded. Raises when the store cannot be read."""
+        return await self._state.recorded_enabled(skill_name)
+
+    async def restore_enabled(self, skill_name: str, recorded: bool | None, was_enabled: bool) -> bool:
+        """Undo an enable: put the stored flag back as it was (none, if none was) and the skill off if it was."""
+        if recorded is None:
+            saved = await self._state.forget_enabled(skill_name)
+        else:
+            saved = await self.persist_skill_enabled(skill_name, recorded)
+        if saved and not was_enabled:
+            return self._registry.disable_skill(skill_name)["success"]
+        return saved
+
     async def auto_enable(self, skill_name: str) -> Dict[str, Any]:
         """Enable a skill without an admin asking: a recorded disable stands (#24534).
 

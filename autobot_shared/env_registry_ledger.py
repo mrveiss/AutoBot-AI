@@ -247,6 +247,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_SKILL_STATE_WRITE_TIMEOUT_S",
+        type=float,
+        default=2.0,
+        description=(
+            "Longest one write of the stored skill state may take. A slower write is reported as not saved; if the "
+            "store takes it after all, workers follow the stored value (#24534)."
+        ),
+        component="backend",
+        range=(0.1, 60),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_PLUGIN_ENABLE_CACHE_TTL_S",
         type=float,
         default=5.0,

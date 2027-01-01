@@ -102,6 +102,25 @@ def unshared(node: Any) -> Any:
     return node
 
 
+#: Settings removed on purpose, mapped to the issue that retired them. A file that still has one is told once.
+RETIRED_CONFIG_KEYS: Dict[Tuple[str, ...], int] = {("memory", "redis", "enabled"): 23734, ("redis", "enabled"): 23734}
+_WARNED_RETIRED: set[Tuple[str, Tuple[str, ...]]] = set()
+
+
+def warn_retired_keys(settings: Any, source: Path) -> None:
+    """Warn, once per file and key, that *source* still carries a retired setting. The value is ignored."""
+    for path, issue in RETIRED_CONFIG_KEYS.items():
+        node = settings
+        for key in path[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        seen = (str(source), path)
+        if isinstance(node, dict) and path[-1] in node and seen not in _WARNED_RETIRED:
+            _WARNED_RETIRED.add(seen)
+            logger.warning(
+                "Setting '%s' is retired (#%s) and ignored; remove it from %s", ".".join(path), issue, source
+            )
+
+
 def load_yaml_config(config_file: Path) -> Dict[str, Any]:
     """Load base configuration from YAML file and merge with defaults.
 
@@ -121,6 +140,7 @@ def load_yaml_config(config_file: Path) -> Dict[str, Any]:
             yaml_config = yaml.safe_load(f) or {}
         _validate_depth(yaml_config, MAX_CONFIG_DEPTH, 0)  # an alias to itself must not reach the copy
         yaml_config = unshared(yaml_config)
+        warn_retired_keys(yaml_config, config_file)
         logger.info("Base configuration loaded from %s", config_file)
         # Merge YAML config on top of defaults (YAML overrides defaults)
         merged = deep_merge(defaults, yaml_config)
@@ -166,6 +186,7 @@ def load_json_settings(settings_file: Path) -> Dict[str, Any]:
         logger.error("Failed to load JSON settings %s, they are NOT applied: %s", settings_file, e)
         return {}
     _check_settings(settings, settings_file)
+    warn_retired_keys(settings, settings_file)
     _LAYER_FAILURES.pop(str(settings_file), None)
     logger.info("User settings loaded from %s", settings_file)
     return settings

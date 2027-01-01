@@ -26,7 +26,11 @@ def _population(root: Path) -> list[str]:
 
 
 REACH = declare(
-    "network-constant-reads", discover=_population, what="tracked python modules swept for an undefined network name"
+    "network-constant-reads",
+    discover=_population,
+    what="tracked python modules swept for an undefined network name",
+    floor=10120,
+    growth=1500,
 )
 
 

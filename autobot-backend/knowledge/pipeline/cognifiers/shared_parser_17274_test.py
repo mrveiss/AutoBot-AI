@@ -18,6 +18,7 @@ from knowledge.pipeline.cognifiers.fact_extractor import FactExtractor
 from knowledge.pipeline.cognifiers.relationship_extractor import RelationshipExtractor
 from knowledge.pipeline.cognifiers.summarizer import HierarchicalSummarizer
 from knowledge.pipeline.models.chunk import ProcessedChunk
+from llm_shared.json_utils import extract_json_object
 
 #: A JSON array whose string value holds a raw newline: invalid for plain ``json.loads``.
 _REPLY = '[{"note": "first line\nsecond line"}]'
@@ -55,3 +56,9 @@ async def test_a_list_reply_keeps_the_summary_text():
     summarizer.llm = SimpleNamespace(chat=AsyncMock(return_value=SimpleNamespace(content="[1]", error=None)))
 
     assert (await summarizer._generate_parsed("prompt"))["summary"] == "[1]"
+
+
+def test_the_json_tagged_fence_wins_over_an_untagged_one():
+    reply = 'Run this:\n```\nls -l\n```\nThe result:\n```json\n{"facts": 1}\n```'
+
+    assert extract_json_object(reply) == {"facts": 1}

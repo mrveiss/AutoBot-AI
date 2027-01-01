@@ -236,7 +236,7 @@ class SkillRegistry:
             if skill.enabled:
                 skill.disable()
             del self._skills[name]
-            del self._skill_classes[name]
+            self._skill_classes.pop(name, None)  # a declarative skill has no class
             logger.info("Unregistered skill: %s", name)
         self._rebuild_routing_index()
         return True

@@ -15972,8 +15972,8 @@ class TestBatch110TerminalCOMPLETE(unittest.TestCase):
         """Verify migration preserves VM status tracking"""
         from api import services
 
-        source = inspect.getsource(services.get_vms_status)
-        self.assertIn("NetworkConstants", source)
+        source = inspect.getsource(services._registry_vms) + inspect.getsource(services._vm_status)
+        self.assertIn("registry_nodes", source)
         self.assertIn("VMStatus", source)
 
     def test_batch_140_migration_preserves_version_info(self):

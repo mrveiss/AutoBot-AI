@@ -282,3 +282,51 @@ async def test_a_skill_is_switched_on_only_after_the_store_took_it(store, monkey
     assert result["not_saved"]
     assert seen == [False]
     assert skill.status == status
+
+
+@pytest.mark.asyncio
+async def test_a_write_that_does_not_answer_is_not_saved_and_frees_the_lock(store, monkeypatch):
+    monkeypatch.setattr(state_sync, "SKILL_STATE_WRITE_TIMEOUT_S", 0.01)
+    manager = _worker()
+
+    async def _never_answers(*_args, **_kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(store, "set", _never_answers)
+
+    result = await manager.set_enabled("alpha", True)
+
+    assert result["not_saved"]
+    assert not _enabled(manager, "alpha")
+    assert not manager._state._write_lock.locked()
+
+
+@pytest.mark.asyncio
+async def test_a_write_without_a_client_is_logged(store, monkeypatch, caplog):
+    async def _no_client():
+        return None
+
+    monkeypatch.setattr("skills.manager._get_redis", _no_client)
+    manager = _worker()
+
+    with caplog.at_level(logging.WARNING, logger="skills.state_sync"):
+        saved = await manager.persist_skill_enabled("alpha", False)
+
+    assert not saved
+    assert any("alpha not written" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_a_skill_registered_again_gets_its_stored_config(store):
+    manifest = _worker().registry.get("alpha").get_manifest()
+    registry = SkillRegistry()
+    registry.register_declarative(manifest, source="hub")
+    manager = SkillManager(registry=registry)
+    await manager.set_config("alpha", {"depth": 7})
+    await manager.refresh_state()
+
+    # a higher-trust source replaces the instance (#11141)
+    assert registry.register_declarative(manifest.model_copy(update={"version": "2.0.0"}), source="builtin")
+    await manager.refresh_state()
+
+    assert manager.registry.get("alpha").config == {"depth": 7}
