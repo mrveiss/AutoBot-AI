@@ -75,6 +75,7 @@ def test_the_distributed_scrape_target_is_not_the_listen_address() -> None:
     assert "insecure_skip_verify" not in rendered
 
 
+# Listen addresses as test input, nothing is bound to them.
 @pytest.mark.parametrize("listen", ["0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0", "", " "])  # nosec B104
 def test_a_bind_all_or_empty_value_is_passed_over(listen: str) -> None:
     assert _backend_host(backend_host=listen, **_FLEET) == "backend-node"

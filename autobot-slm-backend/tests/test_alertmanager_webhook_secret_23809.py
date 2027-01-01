@@ -525,12 +525,13 @@ def _steps(play: dict) -> list[str]:
 def test_the_updater_delivers_then_restarts_then_checks() -> None:
     plays = _yaml(_ANSIBLE / "playbooks" / "update-all-nodes.yml")
     (deliver,) = [p for p in plays if "alertmanager_update" in _steps({"tasks": p.get("tasks") or []})]
-    assert _steps(deliver)[-4:] == ["prometheus_config", "flush_handlers", "alertmanager_update", "flush_handlers"]
+    steps = [s for s in _steps(deliver) if s != "None"]  # "None": a block or include_tasks (#13767)
+    assert steps[-4:] == ["prometheus_config", "flush_handlers", "alertmanager_update", "flush_handlers"]
     # A play whose every host fails ends the run, so the check comes after all the others.
     check = plays[-1]
-    assert _steps(check) == ["alertmanager_webhook_check"]
+    assert _steps(check)[:1] == ["alertmanager_webhook_check"]
     assert deliver["hosts"] == check["hosts"] == "monitoring_vm"
-    (task,) = check["tasks"]
+    task, _rules_report = check["tasks"]  # the second fails the run for undelivered alert rules (#13767)
     assert task["vars"] == {"alertmanager_webhook_allow_undelivered": True}
     assert task["when"] == "_alertmanager_webhook_expected | default(false) | bool"
 
