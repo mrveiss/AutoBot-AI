@@ -10,8 +10,10 @@ there reaches the caller as a ``WatchError``, which the write point reports as "
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
+from types import SimpleNamespace
 
 import fakeredis
 import fakeredis.aioredis
@@ -19,6 +21,7 @@ import pytest
 from redis.exceptions import ResponseError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from chat_history import cache as cache_module
 from chat_history import conversation_tombstone as tomb
 from chat_history.cache import CacheMixin
 from chat_history.deduplication import DeduplicationMixin
@@ -139,3 +142,72 @@ async def test_a_history_refill_that_timed_out_in_the_transaction_drops_the_entr
     assert await redis.get(key) is None
     assert not await redis.exists(tomb.tombstone_key(SESSION)), "the chat was not deleted"
     assert any("not cached" in r.getMessage() for r in caplog.records), "reported as not written, not as raised"
+
+
+@pytest.mark.asyncio
+async def test_a_save_cancelled_at_the_cache_write_still_drops_the_older_copy(manager, real, monkeypatch):
+    await _append(manager, "first", "t1")
+    entered, release = threading.Event(), threading.Event()
+
+    def hang(*_args):
+        entered.set()
+        release.wait(10)
+        return False
+
+    monkeypatch.setattr(cache_module, "run_unless_deleted_sync", hang)
+    save = asyncio.create_task(_append(manager, "second", "t2"))
+    assert await asyncio.to_thread(entered.wait, 10), "the save reached the cache write"
+    save.cancel()
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await save
+    finally:
+        release.set()
+
+    assert real.get(SESSION_KEY) is None
+    assert await _texts(manager) == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_the_older_copy_of_a_live_chat_is_dropped_with_one_try(real, monkeypatch):
+    calls = []
+
+    def refuse(*keys):
+        calls.append(keys)
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(real, "delete", refuse)
+
+    assert await tomb.drop_session_cache(real, SESSION, history_copy_only=True) is False
+    assert calls == [(SESSION_KEY,)]
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_removal_is_given_up_after_the_redis_time_limit(real, monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(real, "delete", lambda *_keys: release.wait(10))
+    monkeypatch.setattr(tomb, "config", SimpleNamespace(timeout=SimpleNamespace(redis_op=0.05)))
+
+    try:
+        removed = await asyncio.wait_for(tomb.drop_session_cache(real, SESSION, history_copy_only=True), 5)
+    finally:
+        release.set()
+
+    assert removed is False
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_raised_after_the_file_was_replaced_drops_the_older_copy(manager, real, monkeypatch):
+    await _append(manager, "first", "t1")
+    write = manager._write_session_to_storage
+
+    async def write_then_cancel(*args, **kwargs):
+        await write(*args, **kwargs)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(manager, "_write_session_to_storage", write_then_cancel)
+    with pytest.raises(asyncio.CancelledError):
+        await _append(manager, "second", "t2")
+
+    assert real.get(SESSION_KEY) is None
+    assert await _texts(manager) == ["first", "second"]

@@ -351,27 +351,27 @@ class TerminalLogger:
             return None
 
     async def _warm_cache(self, session_id: str, commands: List[Dict[str, Any]]):
-        """Warm up Redis cache with file data."""
+        """Refill the Redis copy from the file data in one MULTI, so no reader sees half a list.
+
+        A command logged between the file read and this refill can be missing until the copy expires.
+        """
         try:
             import json
 
             cache_key = f"chat:session:{session_id}:terminal"
 
-            # Clear existing cache
-            await self.redis_client.delete(cache_key)
-
-            # Newest first, the order _cache_command pushes in and ltrim keeps
-            for command in commands:
-                await self.redis_client.rpush(cache_key, json.dumps(command))
-
-            # Set expiry
-            await self.redis_client.expire(cache_key, self.cache_ttl)
+            async with self.redis_client.pipeline(transaction=True) as pipe:
+                pipe.delete(cache_key)
+                # Newest first, the order _cache_command pushes in and ltrim keeps
+                pipe.rpush(cache_key, *(json.dumps(command) for command in commands))
+                pipe.expire(cache_key, self.cache_ttl)
+                await pipe.execute()
 
             logger.debug(f"Warmed cache for session {session_id}: {len(commands)} commands")
 
         except Exception as e:
             logger.error("Failed to warm the terminal command cache of session %s: %s", session_id, e)
-            await self._drop_cached_commands(session_id)  # a list filled halfway would read as complete
+            await self._drop_cached_commands(session_id)  # an older copy must not be read as the whole history
 
     async def get_session_statistics(self, session_id: str) -> Dict[str, Any]:
         """

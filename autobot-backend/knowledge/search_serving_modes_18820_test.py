@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Every KB search mode is covered by the one serving check in ``SearchMixin.search`` (#18820, #18829).
 
-Basic returns a list; enhanced (``_run_search``) and advanced (``search_ctx``) return a response dict.
+Basic returns a list; enhanced (``_run_search``) and advanced (``_search_ctx``) return a response dict.
 Each mode below is fed a store that returns a rejected, an expired and a valid fact, and with NO
 grounding ``where`` on the call -- the reader that forgot the clause -- must return only the valid one.
 """

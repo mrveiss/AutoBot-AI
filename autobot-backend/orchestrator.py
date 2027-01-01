@@ -145,7 +145,7 @@ class Orchestrator:
         self.is_running = False
         self.session_id = str(uuid.uuid4())
         self.start_time = None
-        self.metrics = {
+        self.metrics: Dict[str, float] = {
             "tasks_completed": 0,
             "tasks_failed": 0,
             "total_processing_time": 0,
@@ -548,6 +548,7 @@ class Orchestrator:
                 documenter = await self._get_documenter()
                 await documenter.extract_workflow_knowledge(workflow_id, user_request, exec_result, self.agent_registry)
 
+            self._count_run(succeeded, elapsed)
             return {
                 "workflow_id": workflow_id,
                 "status": status,
@@ -560,6 +561,7 @@ class Orchestrator:
 
         except Exception as e:
             logger.error("Workflow %s failed: %s", workflow_id, e)
+            self._count_run(False, 0.0)
             if auto_document:
                 documenter = await self._get_documenter()
                 await documenter.document_workflow_failure(workflow_id, str(e))
@@ -572,6 +574,15 @@ class Orchestrator:
                 "error": str(e),
                 "execution_time": time.time() - start_time,
             }
+
+    def _count_run(self, succeeded: bool, elapsed: float) -> None:
+        """The task counters ``get_status()`` and ``shutdown()`` report (#22933)."""
+        if not succeeded:
+            self.metrics["tasks_failed"] += 1
+            return
+        self.metrics["tasks_completed"] += 1
+        self.metrics["total_processing_time"] += elapsed
+        self.metrics["average_response_time"] = self.metrics["total_processing_time"] / self.metrics["tasks_completed"]
 
     # --------------------------------- backward-compat: WorkflowStep-based planning API
 

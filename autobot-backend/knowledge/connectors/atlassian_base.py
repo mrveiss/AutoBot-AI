@@ -19,7 +19,7 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 
-from autobot_shared.http_client import get_http_client
+from autobot_shared.http_client import basic_auth_header, get_http_client
 from knowledge.connectors.base import AbstractConnector, RetryableError, instance_host_egress
 from knowledge.connectors.models import ConnectorConfig
 
@@ -59,8 +59,7 @@ class AtlassianConnector(AbstractConnector):
     async def _request(self, method: str, path: str, json_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Make an authenticated request to the vendor REST API."""
         url = "%s%s" % (self._base_url, path)
-        # latin1: the bytes aiohttp's deprecated BasicAuth sent.
-        auth = {"Authorization": aiohttp.encode_basic_auth(self._email, self._api_token, encoding="latin1")}
+        auth = {"Authorization": basic_auth_header(self._email, self._api_token)}
         try:
             timeout = aiohttp.ClientTimeout(total=_REQUEST_TIMEOUT_SECONDS)
             # Operator-configured instance host — private opt-in applies (#13625).

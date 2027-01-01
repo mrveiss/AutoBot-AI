@@ -16,6 +16,7 @@ could not be atomic with the SET, whereas the marker covers exactly the window t
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any, Callable
 
@@ -24,6 +25,7 @@ from redis.exceptions import WatchError
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
+from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import REDIS_KEY
 from chat_history.file_io import run_in_chat_io_executor
 from constants.ttl_constants import TTL_1_HOUR, TTL_7_DAYS
@@ -150,24 +152,37 @@ async def chat_was_deleted(session_id: str) -> bool:
         return False
 
 
-async def drop_session_cache(redis_client, session_id: str, *, history_copy_only: bool = False) -> bool:
-    """Delete the session's cache keys (sync client), retrying a bounded number of times. False if still failing.
+async def _drop_history_copy(redis_client, session_id: str) -> bool:
+    """One bounded try (#24448): the save holds the chat's lease, and the client already retries by itself."""
+    try:
+        delete = run_in_chat_io_executor(redis_client.delete, f"chat:session:{session_id}")
+        await asyncio.wait_for(delete, timeout=config.timeout.redis_op)
+        return True
+    except Exception as e:  # noqa: BLE001 - incl. TimeoutError
+        logger.error("Cache for session %s not cleared: %r", session_id, e)
+        return False
 
-    With *history_copy_only* only ``chat:session:{id}`` goes (#24448): the chat is live, so the rest stays.
+
+async def drop_session_cache(redis_client, session_id: str, *, history_copy_only: bool = False) -> bool:
+    """Delete a deleted session's cache keys (sync client), retrying a bounded number of times. False if failing.
+
+    With *history_copy_only* the chat is live (#24448): only ``chat:session:{id}`` goes, in one bounded try.
     """
     if not redis_client:
         return True
-    keys = [f"chat:session:{session_id}"]
-    if not history_copy_only:
-        from chat_history.session_token_tracker import token_tracker_key  # lazy: the tracker imports this module
+    if history_copy_only:
+        return await _drop_history_copy(redis_client, session_id)
+    from chat_history.session_token_tracker import token_tracker_key  # lazy: the tracker imports this module
 
-        # a deleted chat's history cache and counters go with it, in the same bounded retry
-        keys += [f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}", token_tracker_key(session_id)]
+    keys = (
+        f"chat:session:{session_id}",
+        f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}",
+        token_tracker_key(session_id),  # the deleted chat's counters go with it, in the same bounded retry
+    )
     for attempt in range(1, CACHE_DROP_ATTEMPTS + 1):
         try:
             await run_in_chat_io_executor(redis_client.delete, *keys)  # #361: off-loop
-            if not history_copy_only:
-                await run_in_chat_io_executor(redis_client.zrem, REDIS_KEY.CHAT_RECENT, session_id)
+            await run_in_chat_io_executor(redis_client.zrem, REDIS_KEY.CHAT_RECENT, session_id)
             return True
         except Exception as e:  # noqa: BLE001
             logger.warning("Cache drop for session %s failed (%d/%d): %r", session_id, attempt, CACHE_DROP_ATTEMPTS, e)

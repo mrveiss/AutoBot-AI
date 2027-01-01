@@ -266,7 +266,7 @@ context offload of tool output.
 - **Already-exists audit:** searched `agent_loop/`, `services/`, `orchestration/` for
   `offload|spill.*disk|write.*artifact.*ref` — **every hit is *compute* offload**
   (`services/npu_client.py`, `services/execution/modal_backend.py:208`,
-  `orchestration/orchestrator_legacy_api.py:83`), not context offload. Searched the same tree for
+  `orchestration/orchestrator_legacy_api.py:83`, since removed), not context offload. Searched the same tree for
   `tool_result|tool_output` intersected with `trunc|offload|limit|max_|size` — **zero hits**.
   `agent_loop/loop.py:612` merges `tool_results` and `:1395 _record_observation_fingerprints`
   fingerprints them for *novelty/stagnation detection* (#6627), not for size management. Tool

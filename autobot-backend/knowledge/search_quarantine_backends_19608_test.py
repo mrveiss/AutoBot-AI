@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The audited quarantine opt-out of a basic ``KB.search`` is honoured whichever backend is asked for (#19608).
+"""The opt-outs of a basic ``KB.search`` are honoured whichever backend is asked for (#19608).
 
 The real engine, its real NPU and CPU adapters and the real gate run. The NPU engine stand-in withholds
-quarantined facts as the real one does; the GPU stand-in reads a hit's metadata only under a ``where``.
+unservable and quarantined facts as the real one does; the GPU stand-in reads a hit's metadata only
+under a ``where``.
 """
 
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -24,8 +25,14 @@ _ENGINE = "knowledge.search_components.basic_vector_search.get_vector_search_eng
 _BACKENDS = [("npu", False), ("auto", True), ("gpu", False), ("cpu", False)]
 
 
+def _stored() -> list:
+    """The shared two facts and one that may not be served."""
+    rejected = {"fact_id": "rejected", "verification_status": "rejected"}
+    return [*_hits(), {"content": "rejected", "score": 0.9, "metadata": rejected, "node_id": "rejected"}]
+
+
 def _matching(where) -> list:
-    return [hit for hit in _hits() if not where or matches_where(hit["metadata"], where)]
+    return [hit for hit in _stored() if not where or matches_where(hit["metadata"], where)]
 
 
 class _FilteringStore(_Store):
@@ -38,7 +45,7 @@ class _FilteringStore(_Store):
 async def _npu_search_store(**_asked):
     rows = [
         SimpleNamespace(content=h["content"], score=h["score"], metadata=h["metadata"], doc_id=h["node_id"])
-        for h in _hits()
+        for h in _stored()
     ]
     return servable_unquarantined(rows), SimpleNamespace(error=None)
 
@@ -90,3 +97,30 @@ async def test_the_opt_out_returns_the_quarantined_fact_and_is_audited(backend, 
     assert _ids(results) == ["good", "held"]
     assert [r["content"] for r in results] == ["good", "held"]
     audit.assert_awaited_once_with("admin", "kb.search", ["held"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("backend", "npu_enabled"), _BACKENDS)
+async def test_include_unservable_alone_returns_the_unservable_fact(backend, npu_enabled):
+    assert _ids(await _search(backend, npu_enabled, include_unservable=True)) == ["good", "rejected"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("backend", "npu_enabled"), _BACKENDS)
+async def test_both_opt_outs_return_every_fact(backend, npu_enabled):
+    with patch(_SEARCH_AUDIT, AsyncMock(return_value=True)):
+        results = await _search(
+            backend, npu_enabled, include_unservable=True, include_quarantined=True, audit_actor="admin"
+        )
+
+    assert _ids(results) == ["good", "held", "rejected"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["npu", "gpu", "auto"])
+async def test_a_default_read_asks_for_the_chosen_backend(backend):
+    engine = MagicMock(search=AsyncMock(return_value=[]))
+    with patch(_ENGINE, AsyncMock(return_value=engine)):
+        await _FilteringStore().search("autobot", top_k=10, hardware_backend=backend)
+
+    assert engine.search.await_args.kwargs["hardware_backend"] == backend

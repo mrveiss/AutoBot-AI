@@ -10,6 +10,7 @@ Save, metadata, owner and rename writes all go through it, so no route writes a 
 was loaded before it waited.
 """
 
+import asyncio
 import os
 import time
 from typing import Any, Awaitable, Callable, Dict, Literal, Optional, Tuple, overload
@@ -18,7 +19,7 @@ import aiofiles
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
-from chat_history.conversation_tombstone import clear_deleted, mark_deleted
+from chat_history.conversation_tombstone import clear_deleted, drop_session_cache, mark_deleted
 from chat_history.file_io import remove_session_lock, run_in_chat_io_executor, session_file_lock
 from chat_history.manager_interface import ChatManagerInterface
 from chat_history.session_lease import (
@@ -172,10 +173,20 @@ class SessionLockMixin(ChatManagerInterface):
             await lease.begin(file_generation(chat_data))
             await lease.fence(chat_data, file_generation(chat_data))  # the file is checked again just before the rename
             guard = self._fence_at_file(session_id, chats_directory, lease, signature)
-            await self._write_session_to_storage(chat_file, chat_data, before_replace=guard)
+            await self._write_or_drop_copy(session_id, chat_file, chat_data, guard)
             if after is not None:
                 await after(session_id, chat_data)
         return chat_data
+
+    async def _write_or_drop_copy(
+        self, session_id: str, chat_file: str, chat_data: Dict[str, Any], guard: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Write the chat file; a cancel drops the cached copy (#24448)."""
+        try:
+            await self._write_session_to_storage(chat_file, chat_data, before_replace=guard)
+        except asyncio.CancelledError:  # raised after the rename too, and then nothing else updates the copy
+            await drop_session_cache(self.redis_client, session_id, history_copy_only=True)
+            raise
 
     async def update_session(self, session_id: str, updates: Dict[str, Any]) -> bool:
         """Update session fields (name, etc) under the session lease; True when the update was written."""

@@ -330,7 +330,8 @@ class SearchMixin(RetrievalLegsMixin, BasicVectorSearchMixin):
             )
 
         where = store_side_where(filters, include_unservable, include_quarantined)
-        return await self._search_basic(query, top_k, similarity_top_k, where, hardware_backend, include_quarantined)
+        opted_out = include_unservable or include_quarantined
+        return await self._search_basic(query, top_k, similarity_top_k, where, hardware_backend, opted_out)
 
     async def _get_query_embedding(self, query: str, model: str | None = None) -> List[float]:
         """Get embedding for query, using cache when available.

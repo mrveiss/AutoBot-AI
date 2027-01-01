@@ -26,7 +26,7 @@ from agent_loop.search.base import (
     SearchResult,
     WebSearchProvider,
 )
-from autobot_shared.http_client import get_http_client
+from autobot_shared.http_client import basic_auth_header, get_http_client
 from services.vault_bound_key import resolve_vault_bound
 from services.web_search_privacy import safe_search_params
 
@@ -107,8 +107,7 @@ class SearXNGSearchProvider(WebSearchProvider):
         if token:
             return {"Authorization": f"Bearer {token}"}
         if user:
-            basic = aiohttp.encode_basic_auth(user, self.basic_auth_pass, encoding="latin1")
-            return {"Authorization": basic}
+            return {"Authorization": basic_auth_header(user, self.basic_auth_pass)}
         return {}
 
     def _build_params(self, query: str, category: Optional[str]) -> Dict[str, str]:

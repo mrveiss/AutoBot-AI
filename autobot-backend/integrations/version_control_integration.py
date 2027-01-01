@@ -5,11 +5,11 @@
 
 """Version Control System integrations for GitLab and Bitbucket."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
 
-from autobot_shared.http_client import get_http_client
+from autobot_shared.http_client import basic_auth_header, get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from integrations.base import (
@@ -269,14 +269,14 @@ class BitbucketIntegration(BaseIntegration):
         Helper for __init__ (Issue #61).
         """
         auth_type = config.extra.get("auth_type", "app_password")
+        self.basic_login: Optional[Tuple[str, str]] = None
         if auth_type == "bearer":
             self.headers = {"Authorization": f"Bearer {config.api_key}"}
         else:
-            if config.api_key is None:  # encode_basic_auth would send the text "None"
+            if config.api_key is None:
                 raise ValueError("None is not allowed as password value")
-            # latin1: the bytes aiohttp's deprecated BasicAuth sent.
-            basic = aiohttp.encode_basic_auth(config.username or "", config.api_key, encoding="latin1")
-            self.headers = {"Authorization": basic}
+            self.headers = {}
+            self.basic_login = (config.username or "", config.api_key)
 
     def _request_kwargs(self, timeout: int) -> Dict[str, Any]:
         """Build the per-request kwargs shared by every Bitbucket call.
@@ -287,7 +287,10 @@ class BitbucketIntegration(BaseIntegration):
         Returns:
             Request kwargs: headers (with the credential) and timeout
         """
-        return {"headers": self.headers, "timeout": timeout}
+        headers = self.headers
+        if self.basic_login:  # encoded per request, so a credential that cannot be sent fails the request
+            headers = {"Authorization": basic_auth_header(*self.basic_login)}
+        return {"headers": headers, "timeout": timeout}
 
     async def test_connection(self) -> IntegrationHealth:
         """Test Bitbucket API connection.

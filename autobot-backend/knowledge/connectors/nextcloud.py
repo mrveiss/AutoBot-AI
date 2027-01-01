@@ -32,7 +32,7 @@ import aiohttp
 import defusedxml.ElementTree as ET
 
 from autobot_shared.auth import BasicAuth
-from autobot_shared.http_client import get_http_client
+from autobot_shared.http_client import basic_auth_header, get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector, RetryableError, instance_host_egress
@@ -119,7 +119,7 @@ class NextcloudConnector(AbstractConnector):
     async def test_connection(self) -> bool:
         """Test WebDAV connection with OPTIONS request."""
         try:
-            auth = aiohttp.encode_basic_auth(self._username, self._password, encoding="latin1")
+            auth = basic_auth_header(self._username, self._password)
             timeout = aiohttp.ClientTimeout(total=30.0)
             async with get_http_client().tracked_request(
                 "OPTIONS",
@@ -173,7 +173,7 @@ class NextcloudConnector(AbstractConnector):
             return None
 
         try:
-            auth = aiohttp.encode_basic_auth(self._username, self._password, encoding="latin1")
+            auth = basic_auth_header(self._username, self._password)
             timeout = aiohttp.ClientTimeout(total=300.0)
             # Instance host: file_url is pinned to _webdav_base by the check above.
             async with get_http_client().tracked_request(
@@ -269,7 +269,7 @@ class NextcloudConnector(AbstractConnector):
         sources: List[SourceInfo] = []
 
         try:
-            auth = aiohttp.encode_basic_auth(self._username, self._password, encoding="latin1")
+            auth = basic_auth_header(self._username, self._password)
             timeout = aiohttp.ClientTimeout(total=60.0)
             headers = {
                 "Content-Type": "application/xml",

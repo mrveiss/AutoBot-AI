@@ -197,11 +197,13 @@ def keep_predicate(include_unservable: bool, include_quarantined: bool):
 
 
 def response_hits(response: Any) -> list:
-    """The hits of any mode's response: the list itself, or a response dict's ``results``."""
+    """The hits of any mode's response: the list itself, or a dict's ``results`` and clustered ``results``."""
     if isinstance(response, list):
         return response
-    results = response.get("results") if isinstance(response, dict) else None
-    return results if isinstance(results, list) else []
+    if not isinstance(response, dict):
+        return []
+    holders = [response, *(response.get("clusters") or [])]
+    return [hit for holder in holders if isinstance(holder.get("results"), list) for hit in holder["results"]]
 
 
 def require_audit_actor(include_quarantined: bool, audit_actor: str | None) -> None:
@@ -213,7 +215,8 @@ def require_audit_actor(include_quarantined: bool, audit_actor: str | None) -> N
 async def gate_response(response: Any, include_unservable: bool, include_quarantined: bool, audit_actor: str | None):
     """The final check of ``KB.search``: audit an opt-out read, then drop what the caller did not opt into."""
     if include_quarantined:
-        await audit_quarantine_read(audit_actor, "kb.search", quarantined_ids(response_hits(response)))
+        held = list(dict.fromkeys(quarantined_ids(response_hits(response))))  # a hit may sit in two places
+        await audit_quarantine_read(audit_actor, "kb.search", held)
     return servable_response(response, keep_predicate(include_unservable, include_quarantined))
 
 

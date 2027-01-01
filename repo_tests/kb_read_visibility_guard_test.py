@@ -74,7 +74,6 @@ READ_METHODS = frozenset(
         "traverse_relations",
         "hybrid_search",
         "basic_vector_search",
-        "search_ctx",
     }
 )
 #: KB reads that are module-level functions taking the KB as their FIRST argument, not methods on it

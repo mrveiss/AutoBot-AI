@@ -232,3 +232,32 @@ async def test_get_all_facts_opt_out_returns_them_and_audits_who_count_ids():
 async def test_get_all_facts_opt_out_without_actor_is_refused():
     with pytest.raises(ValueError):
         await _Facts().get_all_facts(include_quarantined=True)
+
+
+class _TwoHeldInACluster(_Store):
+    """Two held facts share a topic and are clustered; a third stays in the plain results."""
+
+    async def _keyword_search(self, query, limit, category=None):
+        contents = {"plain": "autobot", "held-1": "login token", "held-2": "password auth"}
+        return [
+            {"content": text, "score": 0.9, "metadata": {"fact_id": key, "collection": _RESEARCH}, "node_id": key}
+            for key, text in contents.items()
+        ]
+
+
+@pytest.mark.asyncio
+async def test_the_audit_names_the_clustered_hits_of_an_opt_out_read():
+    with patch(_SEARCH_AUDIT, AsyncMock(return_value=True)) as audit:
+        response = await _TwoHeldInACluster().search(
+            "autobot",
+            limit=10,
+            mode="keyword",
+            enable_clustering=True,
+            track_analytics=False,
+            include_quarantined=True,
+            audit_actor="admin",
+        )
+
+    assert _ids(response["results"]) == ["plain"], "the other two are only in a cluster"
+    assert [_ids(c["results"]) for c in response["clusters"]] == [["held-1", "held-2"]]
+    audit.assert_awaited_once_with("admin", "kb.search", ["plain", "held-1", "held-2"])

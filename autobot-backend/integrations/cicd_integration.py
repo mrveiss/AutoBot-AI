@@ -9,7 +9,7 @@ from typing import Any, Dict, List
 
 import aiohttp
 
-from autobot_shared.http_client import get_http_client
+from autobot_shared.http_client import basic_auth_header, get_http_client
 from autobot_shared.logging_manager import get_logger
 from integrations.base import (
     BaseIntegration,
@@ -34,9 +34,11 @@ class JenkinsIntegration(BaseIntegration):
         """
         super().__init__(config)
         self.base_url = config.base_url.rstrip("/")
-        # latin1: the bytes aiohttp's deprecated BasicAuth sent.
-        basic = aiohttp.encode_basic_auth(config.username or "", config.password or "", encoding="latin1")
-        self.headers = {"Authorization": basic}
+
+    @property
+    def headers(self) -> Dict[str, str]:
+        """Built per request, so a credential that cannot be sent fails the request, not the constructor."""
+        return {"Authorization": basic_auth_header(self.config.username or "", self.config.password or "")}
 
     async def test_connection(self) -> IntegrationHealth:
         """Test Jenkins connection.

@@ -70,3 +70,24 @@ async def test_a_short_read_warms_the_whole_copy_newest_first(terminal, redis):
     await _run(terminal, "fourth")
 
     assert await _commands(terminal) == ["fourth", "third", "second", "first"]
+
+
+@pytest.mark.asyncio
+async def test_the_refill_is_one_transaction(terminal, redis, monkeypatch):
+    """A push between two of the refill's commands would be lost, and a reader would see half a list."""
+    await redis.rpush(CACHE_KEY, '{"command": "older"}')
+    pipeline_class = type(redis.pipeline())
+    run = pipeline_class._execute_transaction
+    transactions = []
+
+    async def record(pipe, connection, commands, *rest):
+        transactions.append([args[0] for args, _options in commands])
+        return await run(pipe, connection, commands, *rest)
+
+    monkeypatch.setattr(pipeline_class, "_execute_transaction", record)
+
+    await terminal._warm_cache(SESSION, [{"command": "second"}, {"command": "first"}])
+
+    assert transactions == [["DEL", "RPUSH", "EXPIRE"]]
+    assert await _commands(terminal) == ["second", "first"]
+    assert 0 < await redis.ttl(CACHE_KEY) <= terminal.cache_ttl

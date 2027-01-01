@@ -41,6 +41,20 @@ _http_client: HTTPClientManager | None = None
 _http_client_lock = threading.Lock()
 
 
+def basic_auth_header(login: str, password: str) -> str:
+    """The ``Authorization`` value for HTTP Basic, in the latin1 bytes ``aiohttp.BasicAuth`` sent.
+
+    Raises ValueError for a missing value or one latin1 cannot express. No message holds any part of a
+    credential: the codec's own error does, so it is not chained.
+    """
+    if login is None or password is None:
+        raise ValueError("HTTP Basic login or password is missing")
+    try:
+        return aiohttp.encode_basic_auth(login, password, encoding="latin1")
+    except UnicodeEncodeError:
+        raise ValueError("HTTP Basic credentials hold a character latin1 cannot express") from None
+
+
 def get_http_client() -> HTTPClientManager:
     """
     Get the global HTTP client manager instance (thread-safe).

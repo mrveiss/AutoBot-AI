@@ -133,7 +133,9 @@ class CacheMixin(ChatManagerInterface):
             )
         except Exception as e:
             logger.error("Failed to cache session data: %s", e)
-        # #24448: an older copy must not be read back. Not written also means "timed out inside the
-        # transaction", which redis reports like a delete (WatchError), so every unwritten case drops it.
-        if not written:
-            await drop_session_cache(self.redis_client, session_id, history_copy_only=True)
+        finally:
+            # #24448: an older copy must not be read back, also when the save is cancelled here (the chat
+            # request timeout does that). Not written also means "timed out inside the transaction", which
+            # redis reports like a delete (WatchError), so every unwritten case drops it.
+            if not written:
+                await drop_session_cache(self.redis_client, session_id, history_copy_only=True)
