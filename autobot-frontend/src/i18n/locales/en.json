@@ -12182,5 +12182,24 @@
       "fetchOptimizerStatus": "Failed to fetch optimizer status"
     },
     "noHypothesis": "No hypothesis"
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "Voice Safe",
+      "voice_extended": "Voice Extended",
+      "voice_admin": "Voice Admin"
+    },
+    "option": "{name} (up to {count} tools)",
+    "listFailed": "The list of voice bundles could not be loaded.",
+    "loading": "Loading toolset…",
+    "activeToolset": "Active toolset",
+    "toolCount": "({count} tools)",
+    "source": "Source:",
+    "resolution": {
+      "user_override": "Admin override",
+      "role_default": "Role default",
+      "global_env": "System default"
+    },
+    "none": "No voice bundle assigned"
   }
 }

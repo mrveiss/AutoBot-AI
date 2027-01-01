@@ -507,16 +507,14 @@ class TestSessionAcquisitionIsAContextManager:
         )
 
     def test_voice_bundle_endpoints_do_not_async_with_the_generator(self):
-        """Source-level guard: neither module may 'async with' the Depends generator."""
+        """Source-level guard: the shared read and write may not 'async with' the Depends generator."""
         from pathlib import Path
 
-        import api.voice_bundle_admin as admin_mod
-        import api.voice_bundle_user as user_mod
+        import api.voice_bundle_assignment as assignment_mod
 
-        for module in (admin_mod, user_mod):
-            source = Path(module.__file__).read_text(encoding="utf-8")
-            assert "async with get_async_session()" not in source, (
-                f"{Path(module.__file__).name} opens a session with the Depends generator; "
-                "use db_session_context() (#13364)"
-            )
-            assert "async with db_session_context()" in source
+        source = Path(assignment_mod.__file__).read_text(encoding="utf-8")
+        assert "async with get_async_session()" not in source, (
+            "voice_bundle_assignment.py opens a session with the Depends generator; "
+            "use db_session_context() (#13364)"
+        )
+        assert "async with db_session_context()" in source

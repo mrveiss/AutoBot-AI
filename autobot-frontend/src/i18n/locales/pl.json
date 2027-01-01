@@ -5373,5 +5373,24 @@
     "requester": {
       "named": "{id} (przedstawia się jako: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "Głos bezpieczny",
+      "voice_extended": "Głos rozszerzony",
+      "voice_admin": "Głos administratora"
+    },
+    "option": "{name} (do {count} narzędzi)",
+    "listFailed": "Nie udało się wczytać listy pakietów głosowych.",
+    "loading": "Wczytywanie zestawu narzędzi…",
+    "activeToolset": "Aktywny zestaw narzędzi",
+    "toolCount": "(narzędzia: {count})",
+    "source": "Źródło:",
+    "resolution": {
+      "user_override": "Ustawione przez administratora",
+      "role_default": "Domyślne dla roli",
+      "global_env": "Domyślne dla systemu"
+    },
+    "none": "Nie przypisano pakietu głosowego"
   }
 }

@@ -6026,5 +6026,24 @@
     "requester": {
       "named": "{id} (se présente comme : {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "Voix sécurisée",
+      "voice_extended": "Voix étendue",
+      "voice_admin": "Voix administrateur"
+    },
+    "option": "{name} (jusqu’à {count} outils)",
+    "listFailed": "Impossible de charger la liste des ensembles vocaux.",
+    "loading": "Chargement des outils…",
+    "activeToolset": "Outils actifs",
+    "toolCount": "(outils : {count})",
+    "source": "Source :",
+    "resolution": {
+      "user_override": "Défini par un administrateur",
+      "role_default": "Valeur par défaut du rôle",
+      "global_env": "Valeur par défaut du système"
+    },
+    "none": "Aucun ensemble vocal attribué"
   }
 }

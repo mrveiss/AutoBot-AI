@@ -72,7 +72,7 @@
             </td>
             <td class="bundle-cell">
               <span v-if="userBundles[user.id] !== undefined" class="badge badge-bundle">
-                {{ userBundles[user.id] ? VOICE_BUNDLE_LABELS[userBundles[user.id]!] : '—' }}
+                {{ userBundles[user.id] ? bundleLabel(userBundles[user.id]!) : '—' }}
               </span>
               <Icon v-else name="sync-alt" :spin="true" class="bundle-loading" />
             </td>
@@ -195,18 +195,19 @@
           <label>{{ t('adminUsers.fieldVoiceBundle') }}</label>
           <select v-model="newBundleName" class="form-input" :disabled="bundleModalLoading">
             <option :value="null">{{ t('adminUsers.useRoleDefault') }}</option>
-            <option v-for="name in VOICE_BUNDLE_NAMES" :key="name" :value="name">
-              {{ VOICE_BUNDLE_LABELS[name] }}
+            <option v-for="option in bundleOptions" :key="option.name" :value="option.name">
+              {{ t('voiceBundle.option', { name: bundleLabel(option.name, option.label), count: option.tool_count }) }}
             </option>
           </select>
         </div>
+        <div v-if="bundleListFailed" class="error-inline">{{ t('voiceBundle.listFailed') }}</div>
         <div v-if="bundleError" class="error-inline">{{ bundleError }}</div>
       </template>
       <template #actions>
         <BaseButton variant="secondary" size="sm" type="button" @click="closeBundleModal">{{ t('common.cancel') }}</BaseButton>
         <BaseButton size="sm"
           type="button"
-          :disabled="bundleSaving || bundleModalLoading"
+          :disabled="bundleSaving || bundleModalLoading || bundleOptions.length === 0"
           @click="doAssignBundle"
         >
           <Icon v-if="bundleSaving || bundleModalLoading" name="sync-alt" :spin="true" />
@@ -243,12 +244,8 @@ import UserRoleSelect from '@/components/admin/UserRoleSelect.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { BaseModal, HttpError, BaseButton } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
-import {
-  useAdminVoiceBundle,
-  VOICE_BUNDLE_NAMES,
-  VOICE_BUNDLE_LABELS,
-} from '@/composables/useVoiceBundle'
-import type { VoiceBundleName } from '@/composables/useVoiceBundle'
+import { useVoiceBundleLabel } from '@/composables/useVoiceBundle'
+import { useVoiceBundleDialog } from '@/composables/useVoiceBundleDialog'
 
 const { t } = useI18n()
 const logger = createLogger('AdminUsersView')
@@ -289,17 +286,22 @@ const newUser = ref<NewUserForm>({ email: '', username: '', password: '', displa
 
 const deleteTarget = ref<UserRecord | null>(null)
 
-// Voice bundle state
-const { saving: bundleSaving, saveError: bundleError, assignBundle, getUserBundle } = useAdminVoiceBundle()
-const userBundles = ref<Record<string, VoiceBundleName | null | undefined>>({})
-const bundleTarget = ref<UserRecord | null>(null)
-const newBundleName = ref<VoiceBundleName | null>(null)
-// Stale-result guard: unique symbol per openBundleModal call — survives same-user reopen.
-// A string userId guard fails when the modal is closed and reopened for the same user:
-// both opens share the same id, so the stale first fetch passes the guard and overwrites
-// newBundleName with its result (coercing null to string or vice versa).
-const bundleModalFetchToken = ref<symbol | null>(null)
-const bundleModalLoading = ref(false)
+// Voice bundle column and assign dialog
+const {
+  userBundles,
+  bundleTarget,
+  newBundleName,
+  bundleModalLoading,
+  bundleOptions,
+  bundleListFailed,
+  bundleSaving,
+  bundleError,
+  loadUserBundles,
+  openBundleModal,
+  closeBundleModal,
+  doAssignBundle,
+} = useVoiceBundleDialog()
+const bundleLabel = useVoiceBundleLabel()
 
 const totalPages = computed(() => Math.ceil(total.value / pageSize))
 
@@ -328,68 +330,6 @@ async function loadUsers(): Promise<void> {
     error.value = err instanceof Error ? err.message : 'Failed to load users'
   } finally {
     loading.value = false
-  }
-}
-
-function loadUserBundles(userList: UserRecord[]): void {
-  const toFetch = userList.filter(u => userBundles.value[u.id] === undefined)
-  if (toFetch.length === 0) return
-  Promise.all(
-    toFetch.map(user =>
-      getUserBundle(user.id)
-        .then(assignment => { userBundles.value[user.id] = assignment?.bundle_name ?? null })
-        .catch(() => { userBundles.value[user.id] = null })
-    )
-  )
-}
-
-function openBundleModal(user: UserRecord): void {
-  bundleTarget.value = user
-  const cached = userBundles.value[user.id]
-  if (cached !== undefined) {
-    newBundleName.value = cached
-    bundleModalFetchToken.value = null
-    return
-  }
-  // Cache miss: loadUserBundles fetch is still in flight. Issue a targeted fetch so
-  // the modal shows the real current value rather than defaulting to null.
-  // Use a Symbol token (not user.id) as the stale-result guard: a string id fails
-  // when the modal is closed and reopened for the same user — both calls share the
-  // same id so the first fetch's result passes the guard and overwrites newBundleName.
-  newBundleName.value = null
-  bundleModalLoading.value = true
-  const token = Symbol()
-  bundleModalFetchToken.value = token
-  getUserBundle(user.id)
-    .then(assignment => {
-      if (bundleModalFetchToken.value !== token) return
-      const bundleName = assignment?.bundle_name ?? null
-      userBundles.value[user.id] = bundleName
-      newBundleName.value = bundleName
-    })
-    .catch(() => {
-      if (bundleModalFetchToken.value !== token) return
-      userBundles.value[user.id] = null
-      newBundleName.value = null
-    })
-    .finally(() => {
-      if (bundleModalFetchToken.value === token) bundleModalLoading.value = false
-    })
-}
-
-function closeBundleModal(): void {
-  bundleModalFetchToken.value = null
-  bundleModalLoading.value = false
-  bundleTarget.value = null
-}
-
-async function doAssignBundle(): Promise<void> {
-  if (!bundleTarget.value) return
-  const userId = bundleTarget.value.id
-  const ok = await assignBundle(userId, newBundleName.value)
-  if (ok) {
-    userBundles.value[userId] = newBundleName.value
-    closeBundleModal()
   }
 }
 

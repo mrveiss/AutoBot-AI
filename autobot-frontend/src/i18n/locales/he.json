@@ -2558,5 +2558,24 @@
     "requester": {
       "named": "{id} (מציג את עצמו כ: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "קול בטוח",
+      "voice_extended": "קול מורחב",
+      "voice_admin": "קול מנהל"
+    },
+    "option": "{name} (עד {count} כלים)",
+    "listFailed": "לא ניתן לטעון את רשימת חבילות הקול.",
+    "loading": "טוען ערכת כלים…",
+    "activeToolset": "ערכת הכלים הפעילה",
+    "toolCount": "(כלים: {count})",
+    "source": "מקור:",
+    "resolution": {
+      "user_override": "נקבע על ידי מנהל",
+      "role_default": "ברירת המחדל של התפקיד",
+      "global_env": "ברירת המחדל של המערכת"
+    },
+    "none": "לא הוקצתה חבילת קול"
   }
 }
