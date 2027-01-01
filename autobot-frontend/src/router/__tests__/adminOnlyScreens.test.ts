@@ -26,6 +26,8 @@ import { paletteNavItems } from '@/config/navItems'
 const PROJECT = '/analytics/codebase/source-a'
 const ADMIN_SCREENS = [
   '/analytics/codebase',
+  PROJECT,
+  `${PROJECT}/code-review`,
   `${PROJECT}/code-quality`,
   `${PROJECT}/code-generation`,
   `${PROJECT}/technical-debt`,

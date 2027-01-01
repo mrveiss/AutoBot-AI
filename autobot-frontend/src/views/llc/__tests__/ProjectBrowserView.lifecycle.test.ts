@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { setActivePinia, createPinia } from 'pinia'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
@@ -34,6 +35,9 @@ vi.mock('@autobot/ui', async (importOriginal) => ({
 }))
 
 import ProjectBrowserView from '../ProjectBrowserView.vue'
+
+// #24383: the view asks the user store who may be offered Sync.
+setActivePinia(createPinia())
 
 const ACTIVE_PROJECT = {
   id: 'p-active',

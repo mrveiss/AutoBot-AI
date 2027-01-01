@@ -388,7 +388,7 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/components/analytics/CodebaseAnalytics.vue'),
         meta: {
           title: 'Codebase Analytics',
-          parent: 'analytics'
+          parent: 'analytics', admin: true
         },
         children: [
           {
@@ -406,7 +406,7 @@ export const routes: RouteRecordRaw[] = [
             component: () => import('@/components/analytics/CodeReviewDashboard.vue'),
             meta: {
               title: 'Code Review',
-              parent: 'analytics'
+              parent: 'analytics', admin: true
             }
           },
           {

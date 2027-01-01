@@ -177,7 +177,7 @@ Issue #753: User preference management interface
               <Icon name="key" />
               {{ $t('settings.apiKeys.stepKeys') }}
             </h2>
-            <p class="section-description">{{ $t('settings.apiKeys.configureKeysDescription') }}</p>
+            <p v-if="userStore.isAdmin" class="section-description">{{ $t('settings.apiKeys.configureKeysDescription') }}</p>
           </div>
           <div class="section-content">
             <button v-if="userStore.isAdmin" class="open-wizard-btn" @click="showApiKeyWizard = true">

@@ -45,7 +45,8 @@ from api.schemas_code import (
     CodeReviewReviewByIdResponse,
     CodeReviewSummaryResponse,
 )
-from auth_middleware import check_admin_permission, get_current_user
+from api.source_scope import OptionalSourceIdQuery
+from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.git_probe import start_git
 from autobot_shared.git_refs import is_safe_range
@@ -489,9 +490,9 @@ async def analyze_diff(
     error_code_prefix="ANALYTICS_CODE_REVIEW",
 )
 async def get_review_by_id(
-    review_id: str,
-    _user: dict = Depends(get_current_user),
-    source_id: str | None = Query(None, description="Project source ID (optional, speeds up lookup)"),
+    review_id: uuid.UUID,
+    admin_check: bool = Depends(check_admin_permission),
+    source_id: OptionalSourceIdQuery = None,
 ) -> dict[str, Any]:
     """
     Retrieve a persisted code review result by its UUID.
@@ -510,9 +511,8 @@ async def get_review_by_id(
         if source_id:
             raw = await asyncio.to_thread(redis.get, f"code_review:result:{source_id}:{review_id}")
         else:
-            # Scan across all sources for this review_id
-            pattern = f"code_review:result:*:{review_id}"
-            keys = await asyncio.to_thread(redis.keys, pattern)
+            # No source named: look across all of them.
+            keys = await asyncio.to_thread(redis.keys, f"code_review:result:*:{review_id}")
             raw = await asyncio.to_thread(redis.get, keys[0]) if keys else None
 
         if not raw:

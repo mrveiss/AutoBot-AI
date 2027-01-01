@@ -47,6 +47,8 @@ RECORDED = {
     "views/secrets/AuditLogView.vue": _ADMIN_ROUTE,
     "views/secrets/LlmApiKeysView.vue": _ADMIN_ROUTE,
     "components/analytics/CodeGenerationDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/CodeReviewDashboard.vue": _ADMIN_ROUTE,
+    "components/analytics/CodebaseAnalytics.vue": _ADMIN_ROUTE,
     "components/analytics/CodeQualityDashboard.vue": _ADMIN_ROUTE,
     "components/analytics/CodebaseAnalyticsLanding.vue": _ADMIN_ROUTE,
     "components/analytics/ConversationFlowDashboard.vue": _ADMIN_ROUTE,
@@ -85,4 +87,7 @@ UNKNOWN_ROUTES = {
 }
 
 #: ``{key of either table: why it is added, with the issue}``. Inert once the base has the key; it leaves with its key.
-FREEZE_ONCE: dict[str, str] = {}
+FREEZE_ONCE: dict[str, str] = {
+    "components/analytics/CodeReviewDashboard.vue": "#24383: every route of its router now asks for an administrator",
+    "components/analytics/CodebaseAnalytics.vue": "#24383: the project page shows data only administrators may read",
+}

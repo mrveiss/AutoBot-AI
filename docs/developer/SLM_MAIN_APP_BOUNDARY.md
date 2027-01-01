@@ -65,18 +65,20 @@ instead.
 The same file lists, as `UNKNOWN_ROUTES`, the routes the guard cannot answer for, such as those registered by a call.
 The list is exact both ways and shrinks the same way.
 
-No screen is left open to everybody while the backend refuses an ordinary user every call with a known route; the
-guard fails on one.
+The guard also fails on a screen that the router opens to everybody while every call with a known route, of the screen
+and its components, requires an administrator. A screen with one call an ordinary user may make is not caught, even when
+the data it shows is refused to them.
 
 ## Screens for administrators that await a home (#24383)
 
 The server's rule decides: these are for administrators (`admin` or `superadmin`, the same two roles on both sides),
-because every route they call asks for one. Their route records say `meta.admin`, and no menu, tab or link offers them
-to anybody else. Whether any of them should answer ordinary users is a separate decision, made route by route.
+because the data they show is refused to everybody else. The project page also calls a few routes that ask only for a
+sign-in. Their route records say `meta.admin`, and no menu, tab or link offers them to anybody else. Whether any of
+them should answer ordinary users is a separate decision, made route by route.
 
 | Screens | Routes they call |
 |---|---|
-| codebase analytics: project list, code quality, code generation, technical debt, evolution | `/analytics/codebase/*`, `/quality/*`, `/code-generation/*`, `/debt/*`, `/evolution/*` |
+| codebase analytics: project list, project page, code review, code quality, code generation, technical debt, evolution | `/analytics/codebase/*`, `/code-review/*`, `/quality/*`, `/code-generation/*`, `/debt/*`, `/evolution/*` |
 | business intelligence, conversation flow, log patterns, performance, pre-commit hooks | `/advanced/*`, `/analytics/cost`, `/analytics/agents`, `/analytics/behavior`, `/analytics/export`, `/conversation-flow`, `/log-patterns`, `/performance`, `/precommit` |
 | threat intelligence and its settings, audit logs, error monitoring | `/security/*`, `/admin/event-logs`, `/errors/*` |
 | browser automation, experiments | `/browser/*`, `/research-browser/*`, `/autoresearch/*` |
