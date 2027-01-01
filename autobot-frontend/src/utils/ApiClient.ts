@@ -10,6 +10,7 @@ import { readStoredAuthToken } from '@/utils/authToken';
 import { forgetRejectedSession } from '@/utils/rejectedSession';
 import { CircuitBreakerError, runWithCircuitBreaker } from '@/utils/apiCircuitBreaker';
 import { monitorApiCall } from '@/utils/apiCallMonitor';
+import { readSseJson } from '@/utils/sseReader';
 
 // Create scoped logger for ApiClient
 const logger = createLogger('ApiClient');
@@ -357,17 +358,30 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
   // STREAMING METHODS
   // ==================================================================================
 
-  async sendStreamingMessage(message: string, options: ChatMessageOptions = {}): Promise<Response> {
-    return await this.rawRequest(`${getApiBase()}/chat/stream`, {
-      method: 'POST',
+  // #22388: the one streaming send. The body is the route's generated ChatMessage; `onChunk` gets each SSE frame.
+  async sendStreamingMessage<T = unknown>(
+    message: string,
+    sessionId: string,
+    onChunk?: (chunk: T) => void,
+    options: Pick<ChatMessageOptions, 'message_type' | 'metadata'> = {}
+  ): Promise<void> {
+    const response = await this.callRaw('post', '/api/chat/stream', {
       body: {
         content: message,
         role: 'user',
-        session_id: options.chatId || options.session_id || null,
+        session_id: sessionId,
         message_type: options.message_type || 'text',
         metadata: options.metadata || {},
+        // The route's own defaults; the generated type lists these fields as required.
+        use_ai_stack: true,
+        use_knowledge_base: true,
+        response_style: 'conversational',
+        include_sources: true,
       },
     });
+    const { body } = await requireOk(response);
+    if (!body) throw new Error('Streaming response has no readable body');
+    await readSseJson<T>(body, onChunk, (error) => logger.warn('Failed to parse streaming chunk:', error));
   }
 
   async exportChatSession(sessionId: string, format: string = 'json'): Promise<Blob> {

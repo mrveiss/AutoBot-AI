@@ -12,7 +12,6 @@ import { silenceLimit } from '@/utils/silenceLimit'
 import { clearStoredAuth } from '@/utils/authToken'
 import { isNoticeType, storedMessageText } from '@/utils/attachmentNotice'
 import { withoutContextSummary } from '@/utils/contextSummary'
-import { readSseLines, sseData } from '@/utils/sseReader'
 import { toSource, type StoredSource } from '@/utils/messageCitations'
 import type { ApiResponse } from '@/types/models'
 import type { ChatMessage } from '@/types/api'
@@ -229,41 +228,13 @@ export class ChatRepository {
     }
   }
 
-  // Send streaming chat message
+  /** Delegates to the one streaming send, `apiClient.sendStreamingMessage` (#22388). */
   async sendStreamingMessage(
     message: string,
-    chatId?: string,
+    chatId: string,
     onChunk?: (chunk: ChatStreamResponse) => void
   ): Promise<void> {
-    try {
-      // callRaw: typed contract key, base applied by the client (VITE_API_BASE_PATH). The stream body predates the
-      // generated ChatMessage schema (content/role/session_id), so it is passed as written.
-      const response = await apiClient.callRaw('post', '/api/chat', {
-        body: { message, chat_id: chatId, stream: true } as never,
-      })
-
-      if (!response.ok) {
-        throw new HttpError(response.status, response.statusText)
-      }
-      if (!response.body) {
-        throw new Error('Streaming response has no readable body')
-      }
-
-      // The one SSE reader folds split frames (#23260)
-      await readSseLines(response.body.getReader(), (line) => {
-        const data = sseData(line)
-        if (data === null || data === '[DONE]') return
-        try {
-          const parsed = JSON.parse(data)
-          if (onChunk) onChunk(parsed)
-        } catch (e) {
-          logger.warn('Failed to parse streaming chunk:', e)
-        }
-      })
-    } catch (error: unknown) {
-      logger.error('Failed to send streaming message:', error)
-      throw error
-    }
+    await apiClient.sendStreamingMessage<ChatStreamResponse>(message, chatId, onChunk)
   }
 
   // Create new chat session

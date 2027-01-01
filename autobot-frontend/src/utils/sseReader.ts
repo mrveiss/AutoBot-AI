@@ -33,6 +33,29 @@ async function drain(lines: string[], onLine: SseLineHandler): Promise<boolean> 
 }
 
 /**
+ * Read an event-stream body, handing each JSON `data:` frame to `onFrame`. The `[DONE]` marker is skipped; a
+ * frame that is not JSON goes to `onBadFrame` and reading goes on.
+ */
+export async function readSseJson<T>(
+  body: ReadableStream<Uint8Array>,
+  onFrame: ((frame: T) => void) | undefined,
+  onBadFrame: (error: unknown) => void
+): Promise<void> {
+  await readSseLines(body.getReader(), (line) => {
+    const data = sseData(line)
+    if (data === null || data === '[DONE]') return
+    let frame: T
+    try {
+      frame = JSON.parse(data) as T
+    } catch (error: unknown) {
+      onBadFrame(error)
+      return
+    }
+    onFrame?.(frame)
+  })
+}
+
+/**
  * Read `reader` to its end, calling `onLine` for each complete non-blank line. The trailing line without a
  * newline is delivered when the stream ends. When the handler returns `false` the stream is cancelled, so the
  * connection is not leaked; the caller still owns the lock (`releaseLock()` after a cancel is safe).
