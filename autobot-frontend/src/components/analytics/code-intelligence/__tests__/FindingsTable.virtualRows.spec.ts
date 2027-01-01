@@ -40,14 +40,14 @@ describe('FindingsTable virtual rows (#24369)', () => {
 
     const rows = wrapper.findAll('tr.finding-row')
     const lines = rows.map((row) => Number(row.get('code').text().split(':').at(-1)))
-    const spacers = wrapper.findAll('tbody tr[aria-hidden="true"] td')
+    const spacers = wrapper.findAll('.spacer-row[aria-hidden="true"] td')
 
     expect(lines[0]).toBeGreaterThan(0)
     expect(spacers.map((cell) => (cell.element as HTMLElement).style.height)).toEqual([
       `${lines[0] * ROW_PX}px`,
       `${(COUNT - 1 - lines[lines.length - 1]) * ROW_PX}px`,
     ])
-    expect(rows.every((row) => !row.attributes('style'))).toBe(true)
+    expect(rows.every((row) => row.attributes('style') === `height: ${ROW_PX}px;`)).toBe(true)
     expect(wrapper.get('tbody').attributes('style')).toBeUndefined()
   })
 
@@ -56,6 +56,6 @@ describe('FindingsTable virtual rows (#24369)', () => {
 
     const first = wrapper.get('tbody tr')
     expect(first.classes()).toContain('finding-row')
-    expect(wrapper.findAll('tbody tr[aria-hidden="true"]')).toHaveLength(1)
+    expect(wrapper.findAll('.spacer-row')).toHaveLength(1)
   })
 })

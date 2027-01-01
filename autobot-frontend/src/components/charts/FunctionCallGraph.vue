@@ -1649,15 +1649,15 @@ watch(viewMode, async (newMode) => {
 .async-badge {
   padding: var(--spacing-px) var(--spacing-1);
   font-size: var(--text-xs);
-  background: var(--chart-purple-bg);
-  color: var(--chart-purple-light);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
   border-radius: var(--radius-sm);
 }
 
 .class-badge {
   padding: var(--spacing-px) var(--spacing-1);
   font-size: var(--text-xs);
-  background: var(--color-success-bg);
+  background: var(--ok-bg);
   color: var(--ok-fg);
   border-radius: var(--radius-sm);
 }
@@ -1680,7 +1680,7 @@ watch(viewMode, async (newMode) => {
 }
 
 .call-counts .incoming {
-  color: var(--chart-purple);
+  color: var(--info-fg);
 }
 
 .func-details {
@@ -1747,14 +1747,14 @@ watch(viewMode, async (newMode) => {
 }
 
 .call-count {
-  color: var(--chart-blue-light);
+  color: var(--info-fg);
   font-size: var(--text-xs);
 }
 
 .unresolved-badge {
   font-size: 9px;
   padding: var(--spacing-px) var(--spacing-1);
-  background: var(--color-warning-bg);
+  background: var(--warn-bg);
   color: var(--warn-fg);
   border-radius: var(--radius-default);
 }
@@ -1779,7 +1779,7 @@ watch(viewMode, async (newMode) => {
   align-items: center;
   gap: var(--spacing-2);
   padding: var(--spacing-3);
-  background: var(--color-info-bg);
+  background: var(--info-bg);
   border-radius: var(--radius-lg);
   margin-bottom: var(--spacing-3);
   font-size: var(--text-sm);
@@ -1944,7 +1944,7 @@ watch(viewMode, async (newMode) => {
 }
 
 .detail-value.calls-in {
-  color: var(--chart-purple);
+  color: var(--info-fg);
 }
 
 /* Fullscreen mode */
@@ -1986,7 +1986,7 @@ watch(viewMode, async (newMode) => {
 }
 
 .graph-info.warning {
-  background: var(--color-warning-bg);
+  background: var(--warn-bg);
   color: var(--warn-fg);
 }
 
@@ -2053,7 +2053,7 @@ watch(viewMode, async (newMode) => {
 .orphaned-item-header .async-badge {
   padding: var(--spacing-0-5) var(--spacing-1-5);
   font-size: var(--text-xs);
-  background: var(--color-info-bg);
+  background: var(--info-bg);
   color: var(--info-fg);
   border-radius: var(--radius-sm);
 }
@@ -2061,8 +2061,8 @@ watch(viewMode, async (newMode) => {
 .orphaned-item-header .class-badge {
   padding: var(--spacing-0-5) var(--spacing-1-5);
   font-size: var(--text-xs);
-  background: var(--color-secondary-bg, rgba(139, 92, 246, 0.1));
-  color: var(--color-secondary);
+  background: var(--idle-bg);
+  color: var(--idle-fg);
   border-radius: var(--radius-sm);
 }
 
@@ -2123,7 +2123,7 @@ watch(viewMode, async (newMode) => {
 
 .stat-orphaned:hover,
 .stat-orphaned.active {
-  background: var(--color-warning-bg);
+  background: var(--warn-bg);
 }
 
 .stat-orphaned .stat-value {

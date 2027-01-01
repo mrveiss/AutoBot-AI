@@ -11,17 +11,19 @@
         ({{ props.totalFindings.toLocaleString() }} findings)
       </span>
       <div class="section-actions">
-        <button
+        <BaseButton
+          variant="secondary"
+          size="sm"
           @click="showFileScanModal = true"
-          class="action-btn"
           :title="$t('analytics.codebase.intelligence.scanFileTitle')"
         >
           <Icon name="file-code" /> {{ $t('analytics.codebase.intelligence.scanFile') }}
-        </button>
-        <button
+        </BaseButton>
+        <BaseButton
+          variant="primary"
+          size="sm"
           @click="emit('run-analysis')"
           :disabled="props.analysisLoading"
-          class="action-btn primary"
           :title="$t('analytics.codebase.intelligence.runAnalysisTitle')"
         >
           <Icon :name="props.analysisLoading ? 'spinner' : 'search'" :spin="props.analysisLoading" />
@@ -30,7 +32,7 @@
               ? $t('analytics.codebase.buttons.analyzing')
               : $t('analytics.codebase.intelligence.analyze')
           }}
-        </button>
+        </BaseButton>
       </div>
     </h3>
 
@@ -94,6 +96,7 @@
 
 <script setup lang="ts">
 import Icon from '@/components/ui/Icon.vue'
+import { BaseButton } from '@autobot/ui'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type {
@@ -179,38 +182,17 @@ const getTabCount = (tabId: string): number => {
   margin-left: auto;
 }
 
-.code-intelligence-section .action-btn {
-  padding: var(--spacing-1-5) var(--spacing-3);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-md);
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: 0.85em;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  transition: all var(--duration-150) var(--ease-out);
+.code-intelligence-section .section-actions [data-slot='button'] {
+  min-height: var(--btn-height-sm);
 }
 
-.code-intelligence-section .action-btn:hover:not(:disabled) {
-  background: var(--bg-card);
-  border-color: var(--color-info-dark);
+/* A link of its own, not part of a message: the mockup's link colour (#24015) */
+.code-intelligence-section .btn-link {
+  color: var(--text-link);
 }
 
-.code-intelligence-section .action-btn.primary {
-  background: var(--color-info-dark);
-  border-color: var(--color-info-dark);
-  color: white;
-}
-
-.code-intelligence-section .action-btn.primary:hover:not(:disabled) {
-  background: var(--color-info-hover);
-}
-
-.code-intelligence-section .action-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.code-intelligence-section .btn-link:hover {
+  color: var(--text-link-hover);
 }
 
 /* Code Intelligence Tabs */

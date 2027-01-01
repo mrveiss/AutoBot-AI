@@ -122,6 +122,17 @@ const toggleRoleMenu = (userId: string) => {
   if (!wasOpen) openRoleMenu(userId)
 }
 
+// The open menu floats over the rows below, so it closes when the focus moves on from it
+const closeMenuOnLeave = (event: FocusEvent) => {
+  const next = event.relatedTarget as Node | null
+  if (!(event.currentTarget as HTMLElement).contains(next)) closeAllRoleMenus()
+}
+
+const closeMenuToBadge = (event: KeyboardEvent) => {
+  ;(event.currentTarget as HTMLElement).querySelector<HTMLButtonElement>('.role-badge')?.focus()
+  closeAllRoleMenus()
+}
+
 // Change participant role
 const changeRole = (userId: string, newRole: 'owner' | 'collaborator' | 'viewer') => {
   emit('changeRole', userId, newRole)
@@ -229,7 +240,8 @@ watch(
             participant.userId === myPresence?.userId
               ? 'bg-blue-500/10 border border-blue-500/20'
               : 'bg-autobot-bg-tertiary/50 hover:bg-autobot-bg-tertiary',
-            removingUserId === participant.userId && 'opacity-50'
+            removingUserId === participant.userId && 'opacity-50',
+            isRoleMenuOpen(participant.userId) && 'relative z-10'
           ]"
         >
           <div class="flex items-start gap-3">
@@ -254,66 +266,69 @@ watch(
               <div v-if="!compact" class="text-xs text-autobot-text-muted truncate mb-1">
                 {{ participant.email }}
               </div>
-              <div class="flex items-center gap-2 flex-wrap">
-                <!-- Role badge -->
-                <button
-                  :class="[
-                    'px-2 py-0.5 text-xs rounded border',
-                    getRoleBadge(participant.role).color,
-                    isOwner && allowManagement && participant.userId !== myPresence?.userId
-                      ? 'cursor-pointer hover:opacity-80'
-                      : 'cursor-default'
-                  ]"
-                  :aria-label="$t('collaboration.participants.changeRoleFor', { name: participant.username })"
-                  @click="toggleRoleMenu(participant.userId)"
-                >
-                  {{ getRoleBadge(participant.role).label }}
-                  <i
-                    v-if="isOwner && allowManagement && participant.userId !== myPresence?.userId"
-                    class="bi bi-chevron-down ml-1"
-                  />
-                </button>
+              <div class="relative" @focusout="closeMenuOnLeave" @keydown.esc="closeMenuToBadge">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <!-- Role badge -->
+                  <button
+                    :class="[
+                      'role-badge px-2 py-0.5 text-xs rounded border',
+                      getRoleBadge(participant.role).color,
+                      isOwner && allowManagement && participant.userId !== myPresence?.userId
+                        ? 'cursor-pointer hover:opacity-80'
+                        : 'cursor-default'
+                    ]"
+                    :aria-label="$t('collaboration.participants.changeRoleFor', { name: participant.username })"
+                    @click="toggleRoleMenu(participant.userId)"
+                  >
+                    {{ getRoleBadge(participant.role).label }}
+                    <i
+                      v-if="isOwner && allowManagement && participant.userId !== myPresence?.userId"
+                      class="bi bi-chevron-down ml-1"
+                    />
+                  </button>
 
-                <!-- Status badge -->
-                <span class="text-xs text-autobot-text-muted">
-                  {{ participant.status }}
-                </span>
+                  <!-- Status badge -->
+                  <span class="text-xs text-autobot-text-muted">
+                    {{ participant.status }}
+                  </span>
 
-                <!-- Current tab indicator -->
-                <span
-                  v-if="participant.currentTab"
-                  class="text-xs text-autobot-text-muted flex items-center gap-1"
-                >
-                  <i :class="`bi bi-${participant.currentTab === 'chat' ? 'chat-dots' : participant.currentTab}`" />
-                  <span v-if="!compact">{{ participant.currentTab }}</span>
-                </span>
-              </div>
+                  <!-- Current tab indicator -->
+                  <span
+                    v-if="participant.currentTab"
+                    class="text-xs text-autobot-text-muted flex items-center gap-1"
+                  >
+                    <i :class="`bi bi-${participant.currentTab === 'chat' ? 'chat-dots' : participant.currentTab}`" />
+                    <span v-if="!compact">{{ participant.currentTab }}</span>
+                  </span>
+                </div>
 
-              <!-- Role menu dropdown -->
-              <div
-                v-if="isRoleMenuOpen(participant.userId)"
-                class="mt-2 bg-autobot-bg-secondary border border-autobot-border rounded-lg shadow-lg overflow-hidden"
-                role="menu"
-              >
-                <button
-                  v-for="role in ['collaborator', 'viewer'] as const"
-                  :key="role"
-                  class="w-full px-3 py-2 text-left text-xs hover:bg-autobot-bg-tertiary transition-colors text-autobot-text-primary"
-                  :class="{ 'bg-autobot-bg-tertiary': participant.role === role }"
-                  role="menuitem"
-                  @click="changeRole(participant.userId, role)"
+                <!-- Role menu dropdown -->
+                <div
+                  v-if="isRoleMenuOpen(participant.userId)"
+                  class="absolute left-0 right-0 top-full mt-2 z-10 bg-autobot-bg-secondary border border-autobot-border rounded-lg shadow-lg overflow-hidden"
+                  role="menu"
+                  @mousedown.prevent
                 >
-                  {{ getRoleBadge(role).label }}
-                </button>
-                <hr class="border-autobot-border">
-                <button
-                  class="w-full px-3 py-2 text-left text-xs hover:bg-red-500/10 transition-colors text-autobot-error"
-                  role="menuitem"
-                  @click="removeParticipant(participant.userId)"
-                >
-                  <i class="bi bi-person-x mr-1" />
-                  {{ $t('collaboration.participants.remove') }}
-                </button>
+                  <button
+                    v-for="role in ['collaborator', 'viewer'] as const"
+                    :key="role"
+                    class="w-full px-3 py-2 text-left text-xs hover:bg-autobot-bg-tertiary transition-colors text-autobot-text-primary"
+                    :class="{ 'bg-autobot-bg-tertiary': participant.role === role }"
+                    role="menuitem"
+                    @click="changeRole(participant.userId, role)"
+                  >
+                    {{ getRoleBadge(role).label }}
+                  </button>
+                  <hr class="border-autobot-border">
+                  <button
+                    class="w-full px-3 py-2 text-left text-xs hover:bg-red-500/10 transition-colors text-autobot-error"
+                    role="menuitem"
+                    @click="removeParticipant(participant.userId)"
+                  >
+                    <i class="bi bi-person-x mr-1" />
+                    {{ $t('collaboration.participants.remove') }}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

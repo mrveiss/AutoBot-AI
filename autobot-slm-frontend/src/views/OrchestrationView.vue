@@ -438,8 +438,8 @@ const migrationResult = ref<{
 // =============================================================================
 
 // Use reactive Record so Vue tracks property additions
-const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>({})
-const loadingRolesForNode = reactive<Record<string, boolean>>({})
+const nodeRolesCache = reactive<Record<string, NodeRolesInfo>>(Object.create(null))
+const loadingRolesForNode = reactive<Record<string, boolean>>(Object.create(null))
 const playbookMigrateResult = ref<PlaybookMigrateResult | null>(null)
 
 watch(assignNodeId, (nodeId) => {
@@ -671,7 +671,7 @@ function toggleNode(nodeId: string): void {
 }
 
 async function loadRolesForNode(nodeId: string): Promise<void> {
-  if (ownValue(loadingRolesForNode, nodeId, false) || ownValue(nodeRolesCache, nodeId, null)) return
+  if (Boolean(loadingRolesForNode[nodeId]) || nodeRolesCache[nodeId]) return
   loadingRolesForNode[nodeId] = true
   try {
     const data = await roles.getNodeRoles(nodeId)
@@ -1196,7 +1196,7 @@ onUnmounted(() => {
             <div v-if="expandedNodes.has(node.nodeId)" class="border-t border-autobot-border-subtle">
               <!-- Detected roles banner (Issue #1129) -->
               <div
-                v-if="ownValue(nodeRolesCache, node.nodeId, null) || ownValue(loadingRolesForNode, node.nodeId, false)"
+                v-if="Boolean(nodeRolesCache[node.nodeId]) || loadingRolesForNode[node.nodeId]"
                 class="px-4 py-2 bg-autobot-info-bg border-b border-autobot-info-light flex flex-wrap items-center gap-1.5"
               >
                 <span class="text-xs font-medium text-autobot-text-primary mr-1">{{ $t('orchestrationView.roles') }}</span>

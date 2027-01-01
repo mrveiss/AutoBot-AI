@@ -33,6 +33,31 @@ describe("ds-font-size-literal (#19907)", () => {
     expect(found.every((d) => d.severity === "block")).toBe(true);
   });
 
+  it("TRIPS on a value on the next line, behind a comment and in an expression", async () => {
+    const file = await scratch(
+      "split.vue",
+      [
+        ".a {\n  font-size:\n    13px;\n}",
+        "/* small */ .b { font-size: 12px; }",
+        "const css = `font-size: ${big ? '14px' : '1em'};`",
+      ].join("\n"),
+    );
+    expect((await rule.check(file)).map((d) => d.line)).toEqual([2, 5, 6]);
+  });
+
+  it("TRIPS on a size behind a double quote that closes no style attribute", async () => {
+    const file = await scratch(
+      "quoted.vue",
+      ['const a = `font-size: ${big ? "14px" : "1em"}`', 'const b = "font-size: " + "12px"'].join("\n"),
+    );
+    expect((await rule.check(file)).map((d) => d.line)).toEqual([1, 2]);
+  });
+
+  it("PASSES on a style attribute with a token, whatever the text after it says", async () => {
+    const file = await scratch("attr.vue", '<p style="font-size: var(--text-xs)">\n  12px\n</p>');
+    expect(await rule.check(file)).toEqual([]);
+  });
+
   it("PASSES on tokens, relative units, keywords and look-alike names", async () => {
     const file = await scratch(
       "b.css",
@@ -47,7 +72,7 @@ describe("ds-font-size-literal (#19907)", () => {
         "  --btn-font-size: 14px;",
         ".g { line-height: 1.5; }",
         "/* font-size: 13px is documented here */",
-        " * font-size: 14px",
+        "/**\n * font-size: 14px\n */",
       ].join("\n"),
     );
     expect(await rule.check(file)).toEqual([]);

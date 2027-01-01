@@ -112,6 +112,14 @@ connector's `__init__` reads**, with defaults, cited to source.
 `token` is the canonical `BearerAuth` field (`connector_auth.py:18-23`) — see
 [Auth-field alignment](#auth-field-alignment).
 
+**Edited and newly answered messages.** An incremental sync lists messages from
+`AUTOBOT_SLACK_LOOKBACK_DAYS` days (default 7) before the last sync, and reads again those of them that
+were edited or got a new reply since then. Older messages, and edits of replies, need a full refresh.
+
+**Run status.** A Slack, Confluence or Jira listing that fails on any page, or whose answer is not whole,
+makes the run `partial`, and `last_sync_at` stays — see
+[`CONNECTORS.md`](../../autobot-backend/knowledge/connectors/CONNECTORS.md#what-a-sync-run-reports).
+
 ### Confluence config keys
 
 | Key | Required | Default | Source |
@@ -309,7 +317,7 @@ exists in the current code.
 | `400` "Connection test failed" | Bad/expired token, wrong `base_url`, no channel/space/project access | `test_connection` per connector (`slack.py:112-118`, `confluence.py:100-106`, `jira.py:109-115`) |
 | Empty sync (no facts) | Wrong `channel_ids` / `space_keys` / `project_keys`, or `oldest`/`jql` filters out everything | `slack.py:120-127`, `confluence.py:108-115`, `jira.py:117-120` |
 | Sync slows / stalls under load | Upstream `HTTP 429` rate limiting is retried as `RetryableError` | `slack.py:274-275`, `confluence.py:232-233`, `jira.py:247-248` |
-| Upstream `5xx` errors | Retried as `RetryableError`; `4xx` (non-429) are logged and skipped | `slack.py:276-277`, `confluence.py:234-235`, `jira.py:249-250` |
+| Upstream `5xx` errors | Retried as `RetryableError`; `4xx` (non-429) are logged, and the run ends `partial` | `slack.py:276-277`, `confluence.py:234-235`, `jira.py:249-250` |
 | Confluence `404`/empty on valid space | `base_url` missing the `/wiki` suffix | `confluence.py:18-19` |
 | Jira returns nothing for known project | `base_url` wrongly includes `/wiki`, or `jql` override shadows `project_keys` | `jira.py:18-19`, `:176-184` |
 

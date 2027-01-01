@@ -10,7 +10,7 @@
 
 .charts-loading i {
   font-size: 32px;
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 .charts-error i {
@@ -101,7 +101,7 @@
 }
 
 .dependency-section .section-header h3 i {
-  color: var(--chart-purple);
+  color: var(--text-secondary);
 }
 
 .dependency-grid {
@@ -171,7 +171,7 @@
 }
 
 .external-deps-table h4 i {
-  color: var(--chart-teal);
+  color: var(--info-fg);
 }
 
 .deps-table-content {
@@ -235,7 +235,7 @@
 }
 
 .import-tree-section .section-header h3 i {
-  color: var(--chart-teal);
+  color: var(--info-fg);
 }
 
 .import-tree-section .section-error {
@@ -289,7 +289,7 @@
 }
 
 .call-graph-section .section-header h3 i {
-  color: var(--chart-purple);
+  color: var(--text-secondary);
 }
 
 .call-graph-section .section-error {

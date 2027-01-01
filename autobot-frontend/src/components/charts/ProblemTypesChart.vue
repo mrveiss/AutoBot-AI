@@ -24,6 +24,7 @@ import { useI18n } from 'vue-i18n'
 import BaseChart from './BaseChart.vue'
 import type { ApexOptions } from 'apexcharts'
 import { getCssVar } from '@/composables/useCssVars'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -77,7 +78,8 @@ const chartOptions = computed<ApexOptions>(() => ({
     pie: {
       expandOnClick: true,
       donut: {
-        size: '0%'
+        size: '0%',
+        labels: { show: false } // a full pie has no middle to write the total in
       }
     }
   },
@@ -124,7 +126,7 @@ function getColorForTypes(types: string[]): string[] {
 
   return types.map((type) => {
     const key = type.toLowerCase().replace(/[^a-z_]/g, '_')
-    return typeColors[key] || typeColors.other
+    return ownValue(typeColors, key, typeColors.other)
   })
 }
 </script>

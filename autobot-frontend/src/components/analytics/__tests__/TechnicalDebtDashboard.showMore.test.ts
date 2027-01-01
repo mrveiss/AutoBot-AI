@@ -15,7 +15,7 @@ const item = (id: number) => ({
 })
 const items = (n: number) => Array.from({ length: n }, (_, i) => item(i))
 
-const { loadMoreRoi } = vi.hoisted(() => ({ loadMoreRoi: vi.fn() }))
+const { loadMoreRoi, fetchTrends } = vi.hoisted(() => ({ loadMoreRoi: vi.fn(), fetchTrends: vi.fn() }))
 vi.mock('@/composables/analytics/useTechnicalDebtData', async () => {
   const { ref } = await import('vue')
   return {
@@ -28,7 +28,7 @@ vi.mock('@/composables/analytics/useTechnicalDebtData', async () => {
       roiAtCap: ref(false),
       loadMoreRoi,
       fetchDebtItems: vi.fn(async () => []),
-      fetchTrends: vi.fn(async () => []),
+      fetchTrends,
       fetchReportBlob: vi.fn(),
     }),
   }
@@ -36,12 +36,32 @@ vi.mock('@/composables/analytics/useTechnicalDebtData', async () => {
 
 import TechnicalDebtDashboard from '../TechnicalDebtDashboard.vue'
 
+const mounted = async () => {
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en }, missingWarn: false, fallbackWarn: false })
+  const wrapper = mount(TechnicalDebtDashboard, { global: { plugins: [i18n], stubs: { BaseModal: true } } })
+  await flushPromises()
+  return wrapper
+}
+
+describe('TechnicalDebtDashboard trend (#12741)', () => {
+  it('draws every day of the period over the whole width, with a date at ten of them at most', async () => {
+    const day = (n: number) => ({ date: new Date(Date.UTC(2026, 0, n + 1)).toISOString(), total_items: n })
+    fetchTrends.mockResolvedValue(Array.from({ length: 30 }, (_, n) => day(n)))
+    const w = await mounted()
+    const points = w.findAll('.trends-chart circle')
+    expect(points).toHaveLength(30)
+    expect([points[0], points[29]].map((point) => Number(point.attributes('cx')))).toEqual([50, 780])
+    const dates = w.findAll('.trends-chart .x-axis text')
+    expect(dates).toHaveLength(10)
+    expect(dates[1].attributes('x')).toBe(points[3].attributes('cx'))
+  })
+})
+
 describe('TechnicalDebtDashboard ROI "Show more" (#12741)', () => {
   it('the show-more button calls loadMoreRoi and renders the larger page', async () => {
     loadMoreRoi.mockResolvedValue(items(20))
-    const i18n = createI18n({ legacy: false, locale: 'en', messages: { en }, missingWarn: false, fallbackWarn: false })
-    const w = mount(TechnicalDebtDashboard, { global: { plugins: [i18n], stubs: { BaseModal: true } } })
-    await flushPromises()
+    fetchTrends.mockResolvedValue([])
+    const w = await mounted()
     expect(w.findAll('.priority-item')).toHaveLength(10)
 
     await w.get('.priorities-panel [data-testid="truncation-show-more"]').trigger('click')

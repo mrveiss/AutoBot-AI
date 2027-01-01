@@ -314,7 +314,7 @@ import { ref, computed } from 'vue'
 import { useExpansion } from '@/composables/useExpansion'
 import { useI18n } from 'vue-i18n'
 import EmptyState from '@/components/ui/EmptyState.vue'
-import { useShowMore } from '@autobot/ui'
+import { useShowMore, ownValue } from '@autobot/ui'
 import TruncationNotice from '../TruncationNotice.vue'
 import { createDateFormatter } from '@/utils/formatHelpers'
 
@@ -425,7 +425,6 @@ const topRiskFactors = computed((): TopRiskFactor[] => {
       severity: getSeverityForFactor(name, count),
     }))
     .sort((a, b) => b.count - a.count)
-    .slice(0, 4)
 })
 
 function setFilter(filter: 'high' | 'medium' | 'low'): void {
@@ -455,7 +454,7 @@ function getRiskFactorIcon(factor: string): IconName {
     test_coverage: 'vial',
     dependency_count: 'sitemap',
   }
-  return icons[factor] || 'exclamation-circle'
+  return ownValue(icons, factor, 'exclamation-circle')
 }
 
 function getRiskFactorDescription(factor: string): string {
@@ -467,7 +466,7 @@ function getRiskFactorDescription(factor: string): string {
     test_coverage: t('analytics.codebase.bugPrediction.factors.testCoverage'),
     dependency_count: t('analytics.codebase.bugPrediction.factors.dependencyCount'),
   }
-  return descriptions[factor] || t('analytics.codebase.bugPrediction.factors.default')
+  return ownValue(descriptions, factor, t('analytics.codebase.bugPrediction.factors.default'))
 }
 
 function getRiskClass(riskScore: number): string {
@@ -681,7 +680,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .risk-factor-card .factor-icon { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; background: var(--bg-tertiary); border-radius: var(--radius-lg); }
 .risk-factor-card .factor-icon .icon { width: 1.1em; height: 1.1em; color: var(--text-muted); }
 .risk-factor-card.critical .factor-icon .icon { color: var(--alert-text); }
-.risk-factor-card.high .factor-icon .icon { color: var(--chart-orange-light); }
+.risk-factor-card.high .factor-icon .icon { color: var(--warn-fg); }
 .risk-factor-card .factor-details { flex: 1; }
 .risk-factor-card .factor-name { color: var(--text-primary); font-weight: 600; font-size: 0.95em; margin-bottom: var(--spacing-1); }
 .risk-factor-card .factor-count { color: var(--warn-fg); font-size: 0.85em; font-weight: 500; margin-bottom: var(--spacing-1); }
@@ -746,7 +745,7 @@ const formatTimestamp = createDateFormatter({ emptyText: 'Unknown' })
 .tips-list li, .tests-list li { display: flex; align-items: flex-start; gap: var(--spacing-2-5); padding: var(--spacing-2-5) var(--spacing-3); background: var(--bg-secondary); border-radius: var(--radius-md); margin-bottom: var(--spacing-1-5); font-size: 0.85em; line-height: 1.4; }
 .tips-list li .icon { color: var(--warn-fg); margin-top: var(--spacing-0-5); }
 .tips-list li { color: var(--text-secondary); border-left: 3px solid var(--color-warning-light); }
-.tests-list li .icon { color: var(--chart-purple-light); margin-top: var(--spacing-0-5); }
+.tests-list li .icon { color: var(--text-secondary); margin-top: var(--spacing-0-5); }
 .tests-list li { color: var(--text-secondary); border-left: 3px solid var(--chart-purple-light); }
 
 /* Issue #538: Code Intelligence Scores Section */

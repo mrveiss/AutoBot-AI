@@ -17,7 +17,7 @@
           {{ loading ? $t('analytics.codeQuality.loading') : $t('analytics.codeQuality.refresh') }}
         </BaseButton>
         <div class="export-dropdown" v-click-outside="closeExportMenu">
-          <BaseButton variant="info" size="sm" @click="exportMenuOpen = !exportMenuOpen">
+          <BaseButton variant="secondary" size="sm" @click="exportMenuOpen = !exportMenuOpen">
             <span class="icon">↓</span>
             {{ $t('analytics.codeQuality.export') }}
           </BaseButton>
@@ -432,10 +432,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, reactive } from 'vue';
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { createDateFormatter, formatLocalTime } from '@/utils/formatHelpers'
 import TruncationNotice from './TruncationNotice.vue';
-import { useShowMore, BaseButton, saveTextFile } from '@autobot/ui'
+import { useShowMore, BaseButton, saveTextFile, ownValue } from '@autobot/ui'
 import type { DirectiveBinding } from 'vue';
 import { BaseBadge, BaseModal, BaseTable, type BadgeVariant, type BaseTableColumn } from '@autobot/ui'
 import { useRoute } from 'vue-router';
@@ -485,10 +485,8 @@ const {
   fetchUnwiredTrackers,
 } = useUnwiredTrackers(withSourceId);
 
-// Helper to get CSS variable value for JavaScript usage (SVG, charts, etc.)
-
-// Reactive chart colors that read from CSS variables
-const chartColors = reactive({
+// Read again when the theme changes
+const chartColors = computed(() => ({
   success: getCssVar('--color-success', '#22c55e'),
   warning: getCssVar('--color-warning', '#f59e0b'),
   orange: getCssVar('--chart-orange', '#f97316'),
@@ -500,7 +498,7 @@ const chartColors = reactive({
   textPrimary: getCssVar('--text-primary', '#ffffff'),
   textMuted: getCssVar('--text-muted', '#888888'),
   textTertiary: getCssVar('--text-tertiary', '#666666'),
-});
+}));
 
 // Types
 interface HealthScore {
@@ -852,7 +850,8 @@ function handleWebSocketMessage(message: QualityWsMessage): void {
     case 'snapshot':
       // Update all data from snapshot
       if (message.data.health_score) {
-        healthScore.value = message.data.health_score as HealthScore;
+        // The live score is the short form: overall, grade and breakdown. The rest stays as it was read.
+        healthScore.value = { ...healthScore.value, ...(message.data.health_score as Partial<HealthScore>) };
       }
       break;
     case 'metric_update':
@@ -935,11 +934,11 @@ function getTrendClass(trend: number): string {
 }
 
 function getGradeDescription(grade: string): string {
-  return GRADE_DESCRIPTIONS[grade] || 'Unknown';
+  return ownValue(GRADE_DESCRIPTIONS, grade, 'Unknown');
 }
 
 function getMetricIcon(category: string): string {
-  return METRIC_ICONS[category] || '📊';
+  return ownValue(METRIC_ICONS, category, '📊');
 }
 
 // Localised label for a quality dimension. Falls back to the backend-provided
@@ -956,7 +955,7 @@ function getMetricDescription(category: string): string {
 }
 
 function getPatternIcon(severity: string): string {
-  return PATTERN_ICONS[severity] || '⚪';
+  return ownValue(PATTERN_ICONS, severity, '⚪');
 }
 
 function getComplexityClass(complexity: number): string {
@@ -999,18 +998,6 @@ const vClickOutside = {
 onMounted(() => {
   refreshData();
   connectWebSocket();
-  // Update chart colors after mount to ensure CSS variables are available
-  chartColors.success = getCssVar('--color-success', '#22c55e');
-  chartColors.warning = getCssVar('--color-warning', '#f59e0b');
-  chartColors.orange = getCssVar('--chart-orange', '#f97316');
-  chartColors.error = getCssVar('--color-error', '#ef4444');
-  chartColors.info = getCssVar('--color-info', '#3b82f6');
-  chartColors.bgPrimary = getCssVar('--bg-primary', '#0a0a0f');
-  chartColors.bgSurface = getCssVar('--bg-surface', '#1a1a2e');
-  chartColors.borderSubtle = getCssVar('--border-subtle', '#2a2a3e');
-  chartColors.textPrimary = getCssVar('--text-primary', '#ffffff');
-  chartColors.textMuted = getCssVar('--text-muted', '#888888');
-  chartColors.textTertiary = getCssVar('--text-tertiary', '#666666');
 });
 
 onUnmounted(() => {
@@ -1182,7 +1169,7 @@ watch(selectedPeriod, () => {
 .grade-A { background: var(--color-success-bg); color: var(--ok-fg); }
 .grade-B { background: var(--color-info-bg); color: var(--info-fg); }
 .grade-C { background: var(--color-warning-bg); color: var(--warn-fg); }
-.grade-D { background: var(--chart-orange-bg); color: var(--chart-orange); }
+.grade-D { background: var(--warn-bg); color: var(--warn-fg); }
 .grade-F { background: var(--color-error-bg); color: var(--alert-text); }
 
 .health-details {

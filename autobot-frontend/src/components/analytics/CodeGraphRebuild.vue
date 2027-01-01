@@ -5,16 +5,16 @@
 <!-- Issue #21366: build (or rebuild) the code graph of the selected source and show how the build is going. -->
 <template>
   <div class="flex flex-col gap-2 mb-4">
-    <button
-      type="button"
-      class="action-btn"
+    <BaseButton
+      class="self-start"
+      variant="secondary"
+      :loading="phase === 'running'"
       :disabled="phase === 'running'"
       @click="rebuild(true)"
     >
-      <BaseSpinner v-if="phase === 'running'" size="sm" />
-      <Icon v-else name="sync-alt" />
+      <template #icon-left><Icon name="sync-alt" /></template>
       {{ phase === 'running' ? $t('analytics.codebase.rebuildGraph.running') : $t('analytics.codebase.rebuildGraph.action') }}
-    </button>
+    </BaseButton>
 
     <div v-if="phase === 'running'" class="flex items-center gap-2" role="status">
       <progress class="w-64 max-w-full" max="100" :value="progressPercent" />
@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseSpinner } from '@autobot/ui'
+import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { useCodeGraphRebuild } from '@/composables/analytics/useCodeGraphRebuild'
 

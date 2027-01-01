@@ -21,10 +21,10 @@
         :placeholder="$t('analytics.codebase.impact.nodeIdPlaceholder')"
         :aria-label="$t('analytics.codebase.impact.nodeIdLabel')"
       />
-      <button type="submit" class="action-btn primary" :disabled="loading || !nodeId.trim()">
-        <Icon :name="loading ? 'spinner' : 'search'" :class="{ 'fa-spin': loading }" />
+      <BaseButton type="submit" variant="primary" :loading="loading" :disabled="loading || !nodeId.trim()">
+        <template #icon-left><Icon name="search" /></template>
         {{ loading ? $t('analytics.codebase.impact.analyzing') : $t('analytics.codebase.impact.analyze') }}
-      </button>
+      </BaseButton>
     </form>
 
     <div v-if="error" class="impact-error">
@@ -117,6 +117,7 @@
 </template>
 
 <script setup lang="ts">
+import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import CodeGraphRebuild from '@/components/analytics/CodeGraphRebuild.vue'

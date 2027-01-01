@@ -345,7 +345,7 @@ function formatFactorName(factor: string): string {
 }
 
 .environment-analysis-section h3 .icon {
-  color: var(--chart-green);
+  color: var(--ok-fg);
 }
 
 /* Categories Breakdown */

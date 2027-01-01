@@ -27,6 +27,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--spacing-1);
+  min-height: var(--btn-height-sm);
   padding: var(--spacing-1) var(--spacing-2-5);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
@@ -286,6 +287,7 @@
 
 /* Unified List Items */
 .list-item {
+  display: block; /* Tailwind's utility of this name makes it a bulleted item (#24015) */
   background: var(--bg-card);
   border-radius: var(--radius-lg);
   padding: var(--spacing-3-5) var(--spacing-4);

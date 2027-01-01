@@ -1162,19 +1162,6 @@ route:autobot-backend/api/task_memory.py:POST /tasks	#20975
 route:autobot-backend/api/task_workspace_ws.py:GET /stats	#20976
 route:autobot-backend/api/templates.py:POST /templates/{template_id}/validate	#20973
 route:autobot-backend/api/usage.py:POST /record	#20974
-route:autobot-backend/api/user_management/organizations.py:DELETE /{org_id}	#20971
-route:autobot-backend/api/user_management/organizations.py:GET 	#20971
-route:autobot-backend/api/user_management/organizations.py:GET /{org_id}	#20971
-route:autobot-backend/api/user_management/organizations.py:GET /{org_id}/stats	#20971
-route:autobot-backend/api/user_management/organizations.py:PATCH /{org_id}	#20971
-route:autobot-backend/api/user_management/organizations.py:POST 	#20971
-route:autobot-backend/api/user_management/organizations.py:POST /{org_id}/deactivate	#20971
-route:autobot-backend/api/user_management/teams.py:DELETE /{team_id}/members/{user_id}	#20971
-route:autobot-backend/api/user_management/teams.py:GET 	#20971
-route:autobot-backend/api/user_management/teams.py:GET /{team_id}/members	#20971
-route:autobot-backend/api/user_management/teams.py:PATCH /{team_id}/members/{user_id}	#20971
-route:autobot-backend/api/user_management/teams.py:POST 	#20971
-route:autobot-backend/api/user_management/teams.py:POST /{team_id}/members/{user_id}	#20971
 route:autobot-backend/api/user_management/users.py:DELETE /{user_id}/roles/{role_id}	#20971
 route:autobot-backend/api/user_management/users.py:POST /{user_id}/roles/{role_id}	#20971
 route:autobot-backend/api/validation_dashboard.py:GET /alerts	#20973

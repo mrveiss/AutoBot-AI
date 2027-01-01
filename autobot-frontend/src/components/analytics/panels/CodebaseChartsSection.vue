@@ -225,7 +225,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseCard } from '@autobot/ui'
+import { BaseCard, ownValue } from '@autobot/ui'
 import type { IconName } from '@/components/ui/Icon.vue'
 import Icon from '@/components/ui/Icon.vue'
 import { computed } from 'vue'
@@ -318,7 +318,7 @@ function getCategoryIcon(categoryId: string): IconName {
     unused_imports: 'unlink',
     default: 'tag',
   }
-  return iconMap[categoryId] || iconMap.default
+  return ownValue(iconMap, categoryId, iconMap.default)
 }
 </script>
 
@@ -347,7 +347,7 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .stats-section h3 .icon {
-  color: var(--chart-green);
+  color: var(--ok-fg);
 }
 
 .stats-grid {
@@ -403,7 +403,7 @@ function getCategoryIcon(categoryId: string): IconName {
 }
 
 .charts-section .section-header h3 .icon {
-  color: var(--chart-blue);
+  color: var(--info-fg);
 }
 
 .section-header-actions {
