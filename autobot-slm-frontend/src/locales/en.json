@@ -2931,7 +2931,7 @@
           "not_writable": "The server cannot write its model cache.",
           "server": "The model server refused the download. Try again later.",
           "busy": "This model is being changed already.",
-          "in_use": "The model is in use or still loaded. Try again later. The default model stays loaded until AutoBot's backend restarts.",
+          "in_use": "The model is in use or still loaded. Try again later. The default model stays loaded until AutoBot's backend and its background worker restart.",
           "installed": "The model is already installed.",
           "not_running": "No download is running.",
           "unavailable": "This cannot be done right now. Try again in a moment.",
