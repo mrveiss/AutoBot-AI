@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+import api.files as files_api
 from api import files_admin_paths, merge_conflict_resolution
 from autobot_shared.security.path_http import PATH_REFUSED_DETAIL, require_project_path
 from tests._checkout_tree import build_checkout_tree
@@ -29,6 +30,15 @@ def client():
     app = FastAPI()
     app.include_router(merge_conflict_resolution.router)
     app.dependency_overrides[merge_conflict_resolution.check_admin_permission] = lambda: True
+    return TestClient(app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def files_client():
+    app = FastAPI()
+    app.include_router(files_api.router, prefix="/files")
+    app.dependency_overrides[files_api.ensure_sandbox_root] = lambda: None
+    app.dependency_overrides[files_api.check_admin_permission] = lambda: True
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -95,13 +105,38 @@ def test_apply_leaves_a_source_file_without_markers_unchanged(tree, client):
     assert tree.allowed.read_text(encoding="utf-8") == before
 
 
-@pytest.mark.parametrize("name", ["notes.txt", "linked.py"])
-def test_apply_refuses_an_unsupported_file_type(tree, client, name):
-    text = tree.project / "src" / "notes.txt"
-    text.write_text(CONFLICT, encoding="utf-8")
-    (tree.project / "src" / "linked.py").symlink_to(text)
+def test_apply_writes_any_file_type_that_has_conflict_markers(tree, client):
+    target = tree.project / "src" / "conflicted.vue"
+    target.write_text(CONFLICT, encoding="utf-8")
 
-    response = _apply(client, tree.project / "src" / name)
+    assert _apply(client, target).status_code == 200
+    assert target.read_text(encoding="utf-8") == RESOLVED
 
-    assert response.status_code == 400
-    assert text.read_text(encoding="utf-8") == CONFLICT
+
+def test_apply_leaves_a_vue_file_without_markers_unchanged(tree, client):
+    target = tree.project / "src" / "clean.vue"
+    target.write_text("<template />\n", encoding="utf-8")
+
+    assert _apply(client, target).status_code == 400
+    assert target.read_text(encoding="utf-8") == "<template />\n"
+
+
+def test_merge_check_answers_for_a_project_file_only(tree, client):
+    assert client.get("/check", params={"file_path": str(tree.allowed)}).status_code == 200
+    for path in tree.refused:
+        assert client.get("/check", params={"file_path": path}).json()["detail"] == PATH_REFUSED_DETAIL
+
+
+def test_admin_read_route_reads_a_project_file_only(tree, files_client):
+    assert files_client.get("/files/read", params={"path": str(tree.allowed)}).status_code == 200
+    for path in tree.refused:
+        response = files_client.get("/files/read", params={"path": path})
+        assert (response.status_code, response.json()["detail"]) == (400, PATH_REFUSED_DETAIL)
+
+
+def test_admin_list_route_names_no_checkout(tree, files_client):
+    listing = files_client.get("/files", params={"path": str(tree.project / "data")})
+
+    assert listing.status_code == 200
+    assert listing.json()["files"] == []
+    assert files_client.get("/files", params={"path": str(tree.checkout)}).status_code == 400

@@ -677,7 +677,7 @@ class AntiPatternDetector:
         Issue #510: Accepts frozenset for O(1) membership check.
         """
         path_str = "/" + self._path_for_exclusion(file_path, root).lstrip("/")
-        return (root is not None and not stays_in_root(file_path, root)) or any(p in path_str for p in exclude_patterns)
+        return any(p in path_str for p in exclude_patterns) or (root is not None and not stays_in_root(file_path, root))
 
     async def _parse_file(self, file_path: str) -> ModuleInfo | None:
         """Parse a single Python file"""
@@ -2083,7 +2083,7 @@ class AntiPatternDetector:
 
         sig_to_files: Dict[str, List[str]] = {}
         for vue_file in sorted(frontend_root.rglob("*.vue")):
-            if not stays_in_root(vue_file, frontend_root) or any(p in _COMPOSABLE_EXCL_DIRS for p in vue_file.parts):
+            if any(p in _COMPOSABLE_EXCL_DIRS for p in vue_file.parts) or not stays_in_root(vue_file, frontend_root):
                 continue
             sig = self._vue_file_signature(vue_file)
             if not sig:
@@ -2365,7 +2365,7 @@ class AntiPatternDetector:
         """
         import asyncio
 
-        counts = {"class_count": 0, "function_count": 0}
+        counts = {"parsed": False, "class_count": 0, "function_count": 0}
 
         async def _inner() -> List[AntiPatternInstance]:
             clear_ast_cache()
@@ -2377,7 +2377,7 @@ class AntiPatternDetector:
             detector.classes = {f"{module_info.name}.{cls.name}": cls for cls in module_info.classes}
             detector.all_defined_names = {cls.name for cls in module_info.classes}
             detector.all_defined_names.update(module_info.functions)
-            counts.update(class_count=len(module_info.classes), function_count=len(module_info.functions))
+            counts.update(parsed=True, class_count=len(module_info.classes), function_count=len(module_info.functions))
 
             patterns: List[AntiPatternInstance] = []
             patterns.extend(await detector._detect_god_classes())

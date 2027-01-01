@@ -513,7 +513,7 @@ class ArchitectureAnalyzer:
         """Collect Python files from the paths; one outside ``base_path`` or in a source checkout is skipped."""
         python_files = []
 
-        for path_str in paths:
+        for path_str in (p for p in paths if "\x00" not in p):  # a NUL byte names no file
             path = self.base_path / path_str
             # Issue #358 - avoid blocking
             if not stays_in_root(path, self.base_path) or not await asyncio.to_thread(path.exists):

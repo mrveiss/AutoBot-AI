@@ -10,8 +10,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from agents import npu_code_search_agent
 from agents.development_speedup_agent import DevelopmentSpeedupAgent
-from api import dev_speedup_analysis, development_speedup
+from api import analytics_architecture, dev_speedup_analysis, development_speedup
 from api.analytics_architecture import ArchitectureAnalyzer
 from autobot_shared.security.path_http import PATH_REFUSED_DETAIL
 from tests._checkout_tree import build_checkout_tree
@@ -73,3 +74,63 @@ async def test_architecture_skips_a_checkout_and_anything_outside(tree):
 
     assert await analyzer._collect_python_files([*tree.refused, str(tree.checkout)]) == []
     assert await analyzer._collect_python_files([str(tree.project)]) == [str(tree.allowed)]
+
+
+@pytest.fixture
+def architecture_client(tree, monkeypatch):
+    analyzer = ArchitectureAnalyzer(base_path=str(tree.project))
+    monkeypatch.setattr(analytics_architecture, "get_analyzer", AsyncMock(return_value=analyzer))
+    app = FastAPI()
+    app.include_router(analytics_architecture.router)
+    app.dependency_overrides[analytics_architecture.check_admin_permission] = lambda: True
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_architecture_quick_scan_reads_project_files_only(tree, architecture_client):
+    def analyzed(path):
+        response = architecture_client.get("/quick-scan", params={"path": path})
+        assert response.status_code == 200
+        return response.json()["files_analyzed"]
+
+    assert analyzed("src") == 1
+    for path in [*tree.refused, str(tree.checkout), "src\x00"]:
+        assert analyzed(path) == 0
+
+
+@pytest.fixture
+def indexer(tree, monkeypatch):
+    """The indexing agent without its stores; it records the files it would index."""
+    monkeypatch.setattr(npu_code_search_agent, "PROJECT_ALLOWED_ROOTS", (str(tree.project),))
+    agent = npu_code_search_agent.NPUCodeSearchAgent.__new__(npu_code_search_agent.NPUCodeSearchAgent)
+    agent.supported_extensions = {".py"}
+    agent.logger = MagicMock()
+    agent._index_file = AsyncMock()
+    return agent
+
+
+def _indexed(agent) -> list[str]:
+    return sorted(call.args[0] for call in agent._index_file.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_indexing_the_project_follows_no_file_link_out_of_it(tree, indexer):
+    await indexer._index_tree(str(tree.project), [], None)
+
+    assert _indexed(indexer) == [str(tree.allowed)]
+
+
+@pytest.mark.asyncio
+async def test_indexing_a_source_from_its_own_root_finds_its_files(tree, indexer):
+    await indexer._index_tree(str(tree.checkout), [], "src-a")
+
+    assert _indexed(indexer) == [str(tree.private)]
+
+
+@pytest.mark.asyncio
+async def test_the_index_directory_action_refuses_a_checkout(tree, indexer):
+    indexer.index_codebase = AsyncMock()
+
+    for directory in (tree.checkout, tree.outside.parent):
+        with pytest.raises(ValueError):
+            await indexer.handle_index_directory(MagicMock(payload={"directory": str(directory)}))
+    indexer.index_codebase.assert_not_awaited()

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """The anti-pattern and scan-file routes stay inside the project and out of source checkouts (#12358)."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -88,10 +89,11 @@ def test_anti_pattern_route_passes_a_project_path_to_the_detector(tree, anti_pat
 async def test_detector_reads_nothing_outside_its_root_or_in_a_checkout(tree, pattern):
     detector = AntiPatternDetector()
 
-    await detector._parse_codebase(str(tree.project / "src"), [pattern], [])
+    await detector._parse_codebase(str(tree.project / "src"), ["**/*.py", pattern], [])
 
-    read = {module.file_path for module in detector.modules.values()}
-    assert not any(name in path for path in read for name in ("private", "outside"))
+    read = {Path(module.file_path).name for module in detector.modules.values()}
+    assert "allowed.py" in read
+    assert not read & {"private.py", "linked_private.py", "outside.py"}
 
 
 @pytest.mark.asyncio
@@ -123,4 +125,15 @@ def test_quick_scan_reports_what_the_detector_found(tree, scan_client):
     assert response.status_code == 200
     body = response.json()
     assert body["patterns"]
-    assert body["statistics"] == {"class_count": 1, "function_count": 1, "issues_found": len(body["patterns"])}
+    found = len(body["patterns"])
+    assert body["statistics"] == {"class_count": 1, "function_count": 1, "issues_found": found, "parsed": True}
+
+
+def test_quick_scan_says_when_a_file_could_not_be_parsed(tree, scan_client):
+    target = tree.project / "src" / "broken.py"
+    target.write_text("def f(:\n", encoding="utf-8")
+
+    body = scan_client.post("/scan-file", json={"file_path": str(target)}).json()
+
+    assert body["status"] == "parse_error"
+    assert (body["statistics"]["parsed"], body["statistics"]["issues_found"]) == (False, None)

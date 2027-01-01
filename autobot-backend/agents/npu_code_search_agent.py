@@ -24,7 +24,7 @@ from api.source_scope import require_source_id, source_scoped_prefix
 from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_embedding_refused
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
+from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, stays_in_root, validate_path
 from autobot_shared.singleton_factory import lazy_singleton
 from code_embedding_generator import get_code_embedding_generator
 from constants.ttl_constants import TTL_1_HOUR, TTL_24_HOURS
@@ -278,6 +278,8 @@ class NPUCodeSearchAgent(StandardizedAgent):
     async def handle_index_directory(self, request: AgentRequest) -> Dict[str, Any]:
         """Handle directory indexing action"""
         directory = request.payload["directory"]
+        if not stays_in_root(directory, PROJECT_ALLOWED_ROOTS[0]):  # a source indexes its own checkout elsewhere
+            raise ValueError("Directory is outside the project or in a source checkout")
         force_reindex = request.payload.get("force_reindex", False)
 
         stats = await self.index_codebase(directory, force_reindex, source_id=request.payload.get("source_id"))
@@ -332,7 +334,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         indexed = 0
         skipped = 0
         for file in files:
-            if not self._is_supported_file(file):
+            if not (self._is_supported_file(file) and stays_in_root(os.path.join(root, file), root_path)):
                 skipped += 1
                 continue
             file_path = os.path.join(root, file)
@@ -370,12 +372,7 @@ class NPUCodeSearchAgent(StandardizedAgent):
         await asyncio.to_thread(self.redis_client.setex, index_key, TTL_24_HOURS, json.dumps(metadata))
 
     def _build_index_result(
-        self,
-        indexed_files: int,
-        skipped_files: int,
-        errors: list,
-        execution_time: float,
-        index_key: str,
+        self, indexed_files: int, skipped_files: int, errors: list, execution_time: float, index_key: str
     ) -> Dict[str, Any]:
         """Build indexing result dict (Issue #398: extracted)."""
         return {

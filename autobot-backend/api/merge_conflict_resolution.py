@@ -163,7 +163,7 @@ def _assert_safe_path(user_path: str) -> Path:
 async def _validate_conflict_file(file_path: str) -> Path:
     """Validate *file_path* is safe, exists, and is a supported source file.
 
-    Helper for analyze_conflicts and apply_resolution. Ref: #1088, #2848.
+    Helper for analyze_conflicts. Ref: #1088, #2848.
     """
     safe = _assert_safe_path(file_path)
     file_exists = await asyncio.to_thread(safe.exists)
@@ -172,7 +172,7 @@ async def _validate_conflict_file(file_path: str) -> Path:
             status_code=400,
             detail=f"File does not exist: {file_path}",
         )
-    if not (file_path.endswith(_CONFLICT_ALLOWED_EXTENSIONS) and safe.name.endswith(_CONFLICT_ALLOWED_EXTENSIONS)):
+    if not file_path.endswith(_CONFLICT_ALLOWED_EXTENSIONS):
         raise HTTPException(
             status_code=400,
             detail="Only source code files are supported",
@@ -393,15 +393,21 @@ async def apply_resolution(
     """
     Apply a resolved conflict to file.
 
-    Writes the resolved content back to the original file, which must be a
-    supported source file that holds merge conflict markers.
+    Writes the resolved content back to the original file, which must hold
+    merge conflict markers.
     Optionally creates a backup before applying.
 
     Issue #246: Intelligent Merge Conflict Resolution
     Issue #744: Requires admin authentication
     Issue #2848: Path traversal prevention
     """
-    safe_path = await _validate_conflict_file(request.file_path)
+    safe_path = _assert_safe_path(request.file_path)
+    file_exists = await asyncio.to_thread(safe_path.exists)
+    if not file_exists:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File does not exist: {request.file_path}",
+        )
     if not await asyncio.to_thread(ConflictParser().parse_file, str(safe_path)):
         raise HTTPException(status_code=400, detail="File has no merge conflicts to resolve")
 
