@@ -16,8 +16,10 @@ Format: the provider's "Realtime API with WebRTC" guide, unified interface.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -39,6 +41,10 @@ from voice_processing.realtime.base import (
 logger = get_logger(__name__)
 
 _OPENAI_REALTIME_PATH = "/realtime/calls"  # under the configured OpenAI endpoint
+_CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")  # it goes into a URL path
+#: Hang-up answers after which the call is over; 404 and 410 say it already was.
+_CALL_OVER_STATUSES = (200, 201, 204, 404, 410)
+_HANGUP_TIMEOUT_SECONDS = 15
 
 
 def _provider_error_text(body: bytes) -> str:
@@ -49,6 +55,19 @@ def _provider_error_text(body: bytes) -> str:
     except (ValueError, KeyError, TypeError, AttributeError):
         text = body.decode("utf-8", errors="replace")
     return safe_log_text(text)
+
+
+def _call_id(location: object) -> str | None:
+    """The call id a ``Location`` header names (``.../calls/<id>``), or None when it names none."""
+    if not isinstance(location, str):
+        return None
+    try:
+        parts = urlsplit(location).path.split("/")
+    except ValueError:
+        return None
+    if len(parts) < 2 or parts[-2] != "calls" or not _CALL_ID.fullmatch(parts[-1]):
+        return None
+    return parts[-1]
 
 
 class OpenAIRealtimeProvider(RealtimeVoiceProvider):
@@ -77,6 +96,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
             supports_tools=True,
             supports_audio_output=True,
             supports_cost_tracking=True,
+            supports_hangup=True,
         )
 
     @staticmethod
@@ -153,11 +173,33 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         form.add_field("session", session, content_type="application/json")
         headers = {"Authorization": f"Bearer {api_key}"}
 
-        body = await self._post(url, form, headers)
-        return RealtimeNegotiation(answer=body, media_type="application/sdp")
+        body, location = await self._post(url, form, headers)
+        return RealtimeNegotiation(answer=body, media_type="application/sdp", call_id=_call_id(location))
 
-    async def _post(self, url: str, form: aiohttp.FormData, headers: dict[str, str]) -> bytes:
-        """POST the offer upstream and map upstream failures to provider errors."""
+    async def end_call(self, call_id: str) -> None:
+        """Hang the call up. Same endpoint, egress policy and key as the negotiation, and no redirects."""
+        if not _CALL_ID.fullmatch(call_id):
+            raise RealtimeProviderError("Refusing a malformed call id")
+        api_key = await asyncio.to_thread(self._api_key)
+        if not api_key:
+            raise RealtimeProviderError("Voice service not available: API key not configured", status=503)
+
+        url = f"{self._url()}/{call_id}/hangup"
+        from autobot_shared.http_client import get_http_client
+
+        async with get_http_client().tracked_request(
+            "POST",
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=aiohttp.ClientTimeout(total=_HANGUP_TIMEOUT_SECONDS),
+            guard_egress=EGRESS_POLICY,
+            allow_redirects=False,
+        ) as upstream:
+            if upstream.status not in _CALL_OVER_STATUSES:
+                self._raise_for_status(upstream.status, await upstream.read())
+
+    async def _post(self, url: str, form: aiohttp.FormData, headers: dict[str, str]) -> tuple[bytes, str | None]:
+        """POST the offer upstream: the answer and its ``Location``; upstream failures become provider errors."""
         timeout = aiohttp.ClientTimeout(connect=30, total=60)
         try:
             from autobot_shared.http_client import get_http_client
@@ -174,7 +216,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
             ) as upstream:
                 body = await upstream.read()
                 self._raise_for_status(upstream.status, body)
-                return body
+                return body, upstream.headers.get("Location")
         except RealtimeProviderError:
             raise
         except aiohttp.ClientError as exc:
