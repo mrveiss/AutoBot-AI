@@ -19,9 +19,9 @@ import {
   dropRefusedVoice,
   forgetSentences,
   onSignInEnd,
-  signInNow,
   type Sentence,
 } from '@/composables/voiceSocketSentences'
+import { signInNow } from '@/composables/voiceSignIn'
 import { saysNotConfigured } from '@/composables/voiceSpeechSetup'
 import { textRefused } from '@/composables/voiceTextLimit'
 import { requestSent } from '@/composables/voiceTiming'

@@ -15,10 +15,10 @@ import {
   notifyVoiceNotOffered,
 } from '@/composables/voiceOutputNotices'
 import { usePreferences } from '@/composables/usePreferences'
+import { signInNow } from '@/composables/voiceSignIn'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import { SPEECH_NOT_CONFIGURED_CODE } from '@/composables/voiceSpeechSetup'
 import { textRefused } from '@/composables/voiceTextLimit'
-import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
@@ -66,9 +66,6 @@ export function asChosen(text: string, turnLanguage = ''): Sentence {
   const chosen = { text, voiceId: effectiveVoiceId.value || '', language: turnLanguage || language.value || '' }
   return turnLanguage ? { ...chosen, turnLanguage } : chosen
 }
-
-/** The present sign-in, as what goes with a connection. */
-export const signInNow = (): string => JSON.stringify(buildAuthenticatedWsSubprotocols() ?? null)
 
 let _signInWatch: EffectScope | null = null
 
@@ -162,7 +159,15 @@ export function socketAudioScheduled(signal: AbortSignal): Promise<void> {
   return Promise.race([_audioScheduled, aborted])
 }
 
-/** One not heard at all, refused ones included, is said again; one that broke off is reported; one from before the last stop is neither. */
+/**
+ * One not heard at all, refused ones included, is said again; one that broke off is reported; one from before the
+ * last stop is neither.
+ *
+ * One said again is heard after the sentences still awaited here, so it can follow a later one (#24543). That is
+ * kept: taking the later ones back needs a frame that drops them from the server's queue alone ("barge_in" also
+ * cuts the one being spoken), and one may have started before the frame arrives. It takes a voice that changes
+ * between two sentences, a full sentence queue or a failed synthesis.
+ */
 export function handleSentenceError(
   msg: { code?: unknown; sentence_id?: unknown; audio_sent?: unknown },
   sayAgain: (sentence: Sentence) => void,

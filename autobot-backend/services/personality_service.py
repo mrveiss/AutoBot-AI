@@ -20,6 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List
 
+from autobot_shared.generated_file_output import write_atomically
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.supported_languages import SUPPORTED_LANGUAGES
@@ -100,9 +101,9 @@ def _load_json(path: Path) -> dict:
 
 
 def _save_json(path: Path, data: dict) -> None:
+    """Replace the file whole: a reader in another thread never sees it half written (#24543)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2, ensure_ascii=False)
+    write_atomically(path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
 class PersonalityManager:

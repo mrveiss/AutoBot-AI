@@ -23,6 +23,8 @@ vi.mock('@/config/ssot-config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/config/ssot-config')>()),
   getApiBase: () => '/api',
 }))
+// The voice list is stamped with the sign-in, which is otherwise read from a store (#24543).
+vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', 't'] }))
 
 // Imported once, not per test: a module reset would load a second `@autobot/ui`, and `isHttpError`'s instanceof
 // would then not recognise the HttpError the test throws. Each delete clears the module's errors first.

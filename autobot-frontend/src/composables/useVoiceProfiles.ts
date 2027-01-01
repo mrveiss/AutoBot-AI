@@ -18,6 +18,7 @@ import { createLogger } from '@/utils/debugUtils'
 import { getApiBase } from '@/config/ssot-config'
 import { useLoadingState } from '@/composables/useLoadingState'
 import { appendConsent } from '@/composables/voiceConsentForm'
+import { signInNow } from '@/composables/voiceSignIn'
 import {
   PROVIDER_CANNOT_CODE,
   PROVIDER_CANNOT_KEY,
@@ -59,7 +60,15 @@ interface PersonalityRaw {
 const STORAGE_KEY = 'autobot-voice-profile-id'
 
 // Module-level singletons for shared state
-const voices = ref<VoiceProfile[]>([])
+const _listed = ref<{ signIn: string; list: VoiceProfile[] }>({ signIn: '', list: [] })
+/** The voice list of the sign-in it was asked under: under any other it is empty (#24543). */
+const voices = computed<VoiceProfile[]>({
+  get: () => (_listed.value.list.length > 0 && _listed.value.signIn === signInNow() ? _listed.value.list : []),
+  set: (list) => {
+    _listed.value = { signIn: signInNow(), list }
+  },
+})
+// The chosen voice stays with the browser, like the other voice settings: the server judges each named voice (#24385).
 const selectedVoiceId = ref<string>(
   localStorage.getItem(STORAGE_KEY) || ''
 )
@@ -116,7 +125,7 @@ const effectiveVoiceId = computed<string>(() => {
 })
 
 // GET voices — useFetchEndpoint provides AbortController + race protection
-const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
+const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[], string>({
   path: '/api/voice/voices',
   label: 'fetchVoices',
   pickData: (raw) => {
@@ -128,15 +137,16 @@ const voicesEndpoint = useFetchEndpoint<VoicesRaw, VoiceProfile[]>({
     }
     return list
   },
-  onSuccess: (data) => {
-    voices.value = data
+  onSuccess: (data, _raw, signIn) => {
+    _listed.value = { signIn, list: data } // the sign-in that asked, also when the answer is late
   },
   onResponse: async (response) =>
     response.status === 503 && (await saysNotConfigured(response))
       ? `fetchVoices returned 503 ${SPEECH_NOT_CONFIGURED_CODE}` // #23066
       : undefined,
-  onError: (message) => {
+  onError: (message, _err, signIn) => {
     logger.error('fetchVoices error:', message)
+    if (signIn !== signInNow()) return // an earlier sign-in's failure is not the present one's
     failWith(message.endsWith(SPEECH_NOT_CONFIGURED_CODE) ? { key: 'voice.speechNotConfigured' } : { text: message })
   },
 })
@@ -166,7 +176,7 @@ export function useVoiceProfiles() {
   /** Outcome distinguishes a completed fetch from a failed/aborted one (#11802). */
   async function fetchVoices(): Promise<ApiResourceOutcome> {
     clearErrors()
-    return voicesEndpoint.loadOutcome()
+    return voicesEndpoint.loadOutcome(undefined, signInNow())
   }
 
   function selectVoice(voiceId: string): void {

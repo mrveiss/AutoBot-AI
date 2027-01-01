@@ -137,4 +137,26 @@ describe('useVoiceOutput — what a stop, a refusal and a replaced speak leave b
 
     expect(sayAgain.mock.calls.map(([sentence]) => sentence.text)).toEqual(['queued'])
   })
+
+  it('says a failed sentence again only after the later ones still expected on the connection (#24543)', async () => {
+    const { speakStreaming } = useVoiceOutput()
+    await speakStreaming('first')
+    await speakStreaming('second')
+    const [first, second] = [idOf('first'), idOf('second')]
+    const synthesized = () =>
+      vi.mocked(fetchWithAuth).mock.calls
+        .filter(([url]) => String(url).endsWith('/voice/synthesize'))
+        .map(([, init]) => (init!.body as FormData).get('text'))
+
+    serverSend({ type: 'tts_start', text: 'first', sentence_id: first })
+    serverSend({ type: 'error', code: 'voice.speech_unavailable', audio_sent: false, sentence_id: first })
+    serverSend({ type: 'tts_end', sentence_id: first })
+    serverSend({ type: 'tts_start', text: 'second', sentence_id: second })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(synthesized()).toEqual([])
+
+    serverSend({ type: 'tts_end', sentence_id: second })
+
+    await vi.waitFor(() => expect(synthesized()).toEqual(['first']))
+  })
 })

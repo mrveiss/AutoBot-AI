@@ -122,9 +122,17 @@ def resolve_tts_provider():
     raise TTSWorkerUnavailable("The chosen speech provider is not registered")
 
 
-def _voice_for(tts, voice_id: str, language: str) -> str:
-    """The voice *tts* is asked for: the caller's or the personality's, where it has the speech worker's ids."""
-    return resolve_voice_id(voice_id, language) if getattr(tts, "takes_personality_voices", True) else ""
+async def _voice_for(tts, voice_id: str, language: str) -> str:
+    """The voice *tts* is asked for: the caller's or the personality's, where it has the speech worker's ids.
+
+    A named voice reads no file. The personality's files are read, and a missing index written, off the event
+    loop (#24543). On the voice connection this runs in the sentence's own task, never in the receive loop.
+    """
+    if not getattr(tts, "takes_personality_voices", True):
+        return ""
+    if voice_id:
+        return resolve_voice_id(voice_id, language)
+    return await asyncio.to_thread(resolve_voice_id, "", language)
 
 
 async def whole_wav(text: str, voice_id: str = "", language: str = "") -> bytes:
@@ -134,7 +142,7 @@ async def whole_wav(text: str, voice_id: str = "", language: str = "") -> bytes:
     if not spoken:
         return _silent_wav()
     tts = await asyncio.to_thread(resolve_tts_provider)
-    voice = _voice_for(tts, voice_id, language)
+    voice = await _voice_for(tts, voice_id, language)
     return mark_wav_synthetic(await tts.synthesize(spoken, voice_id=voice, language=language))
 
 
@@ -151,7 +159,7 @@ async def wav_chunks(text: str, voice_id: str = "", language: str = "") -> Async
         yield _silent_wav()
         return
     tts = await asyncio.to_thread(resolve_tts_provider)
-    voice = _voice_for(tts, voice_id, language)
+    voice = await _voice_for(tts, voice_id, language)
     async with aclosing(tts.stream_or_synthesize(spoken, voice_id=voice, language=language)) as stream:
         async for chunk in stream:
             if chunk:  # an empty clip is no audio, and framed or sent it would read as some (#19866)

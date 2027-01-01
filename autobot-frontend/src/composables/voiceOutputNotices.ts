@@ -11,7 +11,7 @@ import i18n, { activeLocale } from '@/i18n'
 import type { ApiResourceOutcome } from '@/composables/useApiResource'
 import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 import { SPEECH_NOT_CONFIGURED_CODE } from '@/composables/voiceSpeechSetup'
-import { signInNow } from '@/composables/voiceSocketSentences'
+import { signInNow } from '@/composables/voiceSignIn'
 import { createLogger } from '@/utils/debugUtils'
 import { languageDisplayName } from '@/utils/languageDisplayName'
 
@@ -157,6 +157,7 @@ function _sharedVoiceFetch(fetchVoices: () => Promise<ApiResourceOutcome>): Prom
  */
 export async function hasVoicesAvailable(onRefused?: () => void): Promise<boolean> {
   const { voices, fetchVoices } = useVoiceProfiles()
+  const by = signInNow()
   if (voices.value.length === 0) {
     const outcome = await _sharedVoiceFetch(fetchVoices)
     if (!outcome.ok) {
@@ -166,6 +167,7 @@ export async function hasVoicesAvailable(onRefused?: () => void): Promise<boolea
       return voices.value.length > 0
     }
   }
+  if (by !== signInNow()) return false // #24543: who asked is gone, and nothing is said to the next one
   if (voices.value.length === 0) {
     notifyNoVoices()
     return false
