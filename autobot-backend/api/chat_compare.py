@@ -30,6 +30,7 @@ from auth_middleware import get_current_user
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.llm_provider_names import ProviderRefused, raised_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import CategoryDefaults
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
@@ -94,7 +95,8 @@ def _split_unknown(specs: List[str], qualified: bool) -> tuple[List[str], List[s
         unnamed = qualified and slash and head.strip() and not _parse_provider_model(spec)[0]
         why = registry.refusal_for(head.strip()) if unnamed else None
         if why:
-            errors.append(_sse({"model": spec, "error": str(why), "done": True}))
+            reason = raised_refusal(ProviderRefused(why))  # streamed: no name the server does not know
+            errors.append(_sse({"model": spec, "error": reason, "done": True}))
         else:
             asked.append(spec)
     return asked, errors

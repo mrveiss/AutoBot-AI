@@ -14,38 +14,21 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from autobot_shared.llm_provider_names import ProviderRefusal, current_provider_name, former_provider_name, shown_name
+from autobot_shared.llm_provider_names import (
+    ProviderRefusal,
+    RefusalCause,
+    RefusalFacts,
+    current_provider_name,
+    former_provider_name,
+    note_known_name,
+    shown_name,
+)
 from autobot_shared.plugin_attribution import current_plugin, record_reversal
 from autobot_shared.plugin_sdk.hooks import is_package_running, refresh_plugin_activity
 from autobot_shared.status_enums import LLMProvider
 
 from .run_credentials import get_run_credentials
 
-#: Provider name to the setting that registers it, for the refusal text: names of settings, never their values.
-_REGISTERED_BY = {
-    "ollama": "OLLAMA_URL",
-    "openai": "OPENAI_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    "groq": "GROQ_API_KEY",
-    "mistral": "MISTRAL_API_KEY",
-    "huggingface": "HF_TOKEN",
-    "custom_openai": "CUSTOM_OPENAI_BASE_URL",
-    "openrouter": "OPENROUTER_API_KEY",
-    "nous": "NOUS_API_KEY",
-    "vllm": "VLLM_MODEL",
-    "vertexai": "VERTEX_AI_PROJECT",
-    "bedrock": "AWS_ACCESS_KEY_ID",
-}
-
-
-#: Names settings accept, or once did, that no provider registers under, and what to do about each.
-_NOT_PROVIDERS = {
-    "local": "names a kind of provider, not one: choose ollama or vllm",
-    "custom": "has no provider of its own: an OpenAI-compatible endpoint is custom_openai (CUSTOM_OPENAI_BASE_URL, "
-    "read at start)",
-    "azure": "has no language model provider in this system",
-    "transformers": "has no registered provider in this system",
-}
 _OLD_NAMES = frozenset({"lmstudio"})
 
 
@@ -90,9 +73,11 @@ class ProviderOwnership:
 
     def _record_owner(self, name: str, owner: str | None) -> None:
         self._departed.pop(name, None)
+        note_known_name(name)
         if owner is None:
             self._owners.pop(name, None)
             return
+        note_known_name(owner)
         self._owners[name] = owner
         record_reversal(owner, self._remove_package_providers)
 
@@ -152,40 +137,25 @@ class ProviderOwnership:
         name = self.current_name(chosen)
         if not name:
             return None
-        if why := self.held_reason(name):
-            problem = f"{shown_name(name)} is provided by {why}"
-        else:
-            problem = self._unobtainable(name)
-        if problem is None:
-            return None
-        return ProviderRefusal(
-            f"No language model provider is available: {problem}, and no other provider is used in its place"
-        )
+        facts = self._held_facts(name) if self.held_reason(name) else self._unobtainable(name)
+        return ProviderRefusal(facts) if facts else None
 
-    def _unobtainable(self, name: str) -> str | None:
+    def _held_facts(self, name: str) -> RefusalFacts:
+        if owner := self._owners.get(name):
+            return RefusalFacts(RefusalCause.HELD_DISABLED, name, package=owner)
+        return RefusalFacts(RefusalCause.HELD_UNLOADED, name, package=self._departed[name])
+
+    def _unobtainable(self, name: str) -> RefusalFacts | None:
         """Why *name* cannot be had: the run's own settings cannot build it, or it is not registered."""
         run = get_run_credentials()
         if run and (settings := run.get_credentials(name)):
             if self._create_ephemeral_provider(name, settings) is not None:  # type: ignore[attr-defined]
                 return None
-            built = f"{shown_name(name)} cannot be built from the provider credentials this run brought"
-            return f"{built} (provider_credentials)"
+            return RefusalFacts(RefusalCause.UNBUILDABLE, name)
         if name in self._providers:
             return None
-        if setting := _REGISTERED_BY.get(name):
-            return (
-                f"{name} is not registered ({setting} registers it; providers are registered at start, "
-                "so restart after setting it)"
-            )
-        label = shown_name(name)
-        label = f"'{label}'" if label == name else label
-        if reason := _NOT_PROVIDERS.get(name):
-            return f"{label} {reason}"
-        usable = ", ".join(sorted(shown_name(n) for n in self.usable_providers())) or "none"
-        return (
-            f"{label} is not a registered provider; change the setting that chose it "
-            f"(for the default, AUTOBOT_LLM_PROVIDER) to one of: {usable}"
-        )
+        usable = tuple(sorted(self.usable_providers(), key=shown_name))
+        return RefusalFacts(RefusalCause.NOT_REGISTERED, name, usable=usable)
 
     def _offered(self, candidates: List[str]) -> List[str]:
         """*candidates* without the held ones."""

@@ -216,3 +216,88 @@ def test_a_placeholder_number_is_never_a_link(value):
 def test_real_numbers_are_linked():
     line = compile_changelog.fragment_line({"scope": "", "body": "Text.", "issue": "10", "pr": "200"})
     assert "/issues/10)" in line and "/pull/200)" in line
+
+
+# --- the release page text (#18538) --------------------------------------------------------------
+
+_URL = "releases/download/v9.9.9/CHANGELOG-v9.9.9.md"
+
+_LOG = (
+    "## [9.9.9] - 2026-01-01\n\n### Features\n\n- A plain commit\n\n- **BREAKING** A breaking commit\n"
+    "\n\n### Bug Fixes\n\n- A fix commit\n"
+)
+
+
+@pytest.fixture
+def mixed(tree) -> Path:
+    """Fragments of three kinds and a commit log; the fixture's value is the log file."""
+    git(tree.parents[1], "init", "-q")
+    _write(tree, "1-feature.md", "feat", body="The feature.")
+    _write(tree, "2-security.md", "security", body="The security fix.")
+    _write(tree, "3-breaking.md", "fix", body="The upgrade step.", extra="breaking: true\n")
+    log = tree.parents[1] / "RELEASE_NOTES.md"
+    log.write_text(_LOG, encoding="utf-8")
+    return log
+
+
+def test_breaking_changes_and_security_come_first_and_the_full_list_is_linked(mixed):
+    body = compile_changelog.release_body("v9.9.9", mixed, _URL)
+    order = ["The upgrade step.", "A breaking commit", "The security fix.", "The feature.", "A plain commit"]
+    assert [body.index(text) for text in order] == sorted(body.index(text) for text in order)
+    assert f"[full list]({_URL})" in body
+    assert "#### Bug Fixes\n\n- A fix commit" in body, "the commit log keeps its groups"
+    assert body.count("A breaking commit") == 1
+    assert "This page stops here" not in body
+
+
+@pytest.mark.parametrize("spare", range(0, 400, 7))
+def test_a_long_page_ends_at_a_whole_entry_below_the_limit(mixed, monkeypatch, spare):
+    whole = compile_changelog.release_body("v9.9.9", mixed, _URL)
+    limit = len(whole) - spare + 200
+    monkeypatch.setattr(compile_changelog, "RELEASE_BODY_LIMIT", limit)
+    body = compile_changelog.release_body("v9.9.9", mixed, _URL)
+    assert len(body) <= limit
+    shown = [line for line in body.splitlines() if line.startswith("- ")]
+    assert all(line in whole.splitlines() for line in shown), "no entry is cut in the middle"
+    assert not body.split("\n_This page stops here")[0].rstrip().splitlines()[-1].startswith("#")
+
+
+def test_a_cut_page_keeps_security_and_counts_what_it_left_out(mixed, monkeypatch):
+    whole = compile_changelog.release_body("v9.9.9", mixed, _URL)
+    cut_at = whole.index("#### Features")
+    monkeypatch.setattr(compile_changelog, "RELEASE_BODY_LIMIT", cut_at + len(compile_changelog._cut_note(6, _URL)))
+    body = compile_changelog.release_body("v9.9.9", mixed, _URL)
+    assert "The security fix." in body and "The feature." not in body
+    assert "3 more entries are in [the full list]" in body
+
+
+def test_the_body_may_replace_the_notes_it_reads_while_the_full_file_stays_whole(mixed, monkeypatch):
+    monkeypatch.setattr(compile_changelog, "RELEASE_BODY_LIMIT", 400)
+    argv = ["--version", "v9.9.9", "--cliff-notes", str(mixed), "--release-body", str(mixed)]
+    with pytest.raises(SystemExit):
+        _run(monkeypatch, *argv)  # a body without its link is refused
+    _run(monkeypatch, *argv, "--full-notes-url", _URL)
+    assert len(mixed.read_text(encoding="utf-8")) <= 400
+    full = (mixed.parent / "changelog" / "v9.9.9.md").read_text(encoding="utf-8")
+    assert "The feature." in full and "A fix commit" in full
+
+
+def test_a_breaking_value_that_is_not_true_or_false_is_refused(tree):
+    _write(tree, "1-odd.md", "fix", extra="breaking: yes please\n")
+    with pytest.raises(compile_changelog.FragmentError) as refused:
+        compile_changelog.load_fragments(tree)
+    assert "1-odd.md: 'breaking' must be true or false" in str(refused.value)
+
+
+def test_the_release_workflow_publishes_the_bounded_body_and_the_file_it_links_to():
+    workflow = project_root() / ".github" / "workflows" / "release.yml"
+    steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["release"]["steps"]
+    compile_step = next(s for s in steps if str(s.get("name", "")).startswith("Compile changelog"))
+    assert "--release-body RELEASE_NOTES.md" in compile_step["run"]
+    assert '--full-notes-url "${FULL_NOTES_URL}"' in compile_step["run"]
+    assert 'cp "changelog/${VERSION}.md" "dist/CHANGELOG-${VERSION}.md"' in compile_step["run"]
+    version = "${{ steps.check.outputs.version }}"
+    assert compile_step["env"]["FULL_NOTES_URL"].endswith(f"/releases/download/{version}/CHANGELOG-{version}.md")
+    publish = next(s["with"] for s in steps if s.get("name") == "Create GitHub Release")
+    assert "dist/CHANGELOG-${{ steps.check.outputs.version }}.md" in publish["files"].split("\n")
+    assert publish["body_path"] == "RELEASE_NOTES.md"
