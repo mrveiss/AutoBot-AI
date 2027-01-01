@@ -1,0 +1,24 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# #24498: set `host_memtotal_mb` from /proc/meminfo, without Ansible's `hardware` facts.
+#
+# That fact subset also reads the mount table. One mount entry it cannot parse (Docker Desktop on WSL adds one
+# with an unescaped space) makes it return NO hardware fact at all, memory included, while the task reports
+# success. /proc/meminfo is read whether or not the play gathers facts, and `slurp` also runs in check mode.
+#
+# The value is 0 when the size cannot be read: the caller decides what that means.
+---
+- name: "Host memory | Read /proc/meminfo (#24498)"
+  ansible.builtin.slurp:
+    src: /proc/meminfo
+  become: false  # world-readable
+  register: _host_meminfo
+  failed_when: false
+
+# No backslashes on purpose: their escaping inside a YAML template differs between quoting styles.
+- name: "Host memory | Record the size in MB (#24498)"
+  ansible.builtin.set_fact:
+    host_memtotal_mb: >-
+      {{ _host_meminfo.content | default('') | b64decode
+         | regex_search('MemTotal: *[0-9]+') | default('0', true)
+         | regex_search('[0-9]+') | int // 1024 }}

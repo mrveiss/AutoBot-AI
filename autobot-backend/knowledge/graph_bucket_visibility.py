@@ -88,12 +88,12 @@ async def _may_read_source(source_id: str, viewer: Viewer) -> bool:
     if authorize is None:
         return False  # nothing can authorise the source, so nobody reads it (#23842)
     try:
-        await authorize(source_id, {"id": viewer.user_id})
+        answer = await authorize(source_id, {"id": viewer.user_id})
     except HTTPException as exc:
         if exc.status_code == 404:
             return False
         raise
-    return True
+    return answer is None  # the contract: silence grants, a refusal raises; any other answer is not a grant
 
 
 async def _readable_sources(named: set, viewer: Viewer, decided: Dict[str, bool]) -> set:

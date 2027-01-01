@@ -23,11 +23,7 @@ HOME = BACKEND / "testkit" / "approval_chain.py"
 REGISTRIES = frozenset({"_REGISTRY", "_PROPOSERS"})
 NOTIFY = "_notify"
 #: Not yet migrated: an open PR edits the file, and one file goes in one PR. It may only shrink.
-DEFERRED = frozenset(
-    {
-        "services/kb_wipe_gate_21048_test.py",  # #22411
-    }
-)
+DEFERRED: frozenset[str] = frozenset()
 
 
 def _is_fixture(node: ast.AST) -> bool:
@@ -71,6 +67,11 @@ def _rel(path: Path) -> str:
     return path.relative_to(BACKEND).as_posix()
 
 
+def _stale_deferrals(deferred: frozenset[str]) -> list[str]:
+    """Deferred modules that no longer carry a copy, so their entry must go."""
+    return [d for d in sorted(deferred) if not redefinitions((BACKEND / d).read_text(encoding="utf-8"))]
+
+
 def test_no_module_redefines_the_approval_chain_fixture() -> None:
     files = _scanned()
     assert len(files) > 100, "instrument check: the scan must see the backend tree"
@@ -84,7 +85,7 @@ def test_no_module_redefines_the_approval_chain_fixture() -> None:
 
 
 def test_a_deferred_module_still_carries_its_copy() -> None:
-    stale = [d for d in DEFERRED if not redefinitions((BACKEND / d).read_text(encoding="utf-8"))]
+    stale = _stale_deferrals(DEFERRED)
     assert not stale, f"no longer carries a fixture copy, drop the migrated entry from DEFERRED: {stale}"
 
 
@@ -97,6 +98,14 @@ def {name}(monkeypatch):
     monkeypatch.setattr(approval_execution, "_PROPOSERS", {{}})
     monkeypatch.setattr(ApprovalGateService, "_notify", lambda *a: None)
 """
+
+
+def test_the_stale_deferral_check_tells_a_copy_from_a_migrated_module(tmp_path: Path) -> None:
+    """DEFERRED is empty, so the check above has nothing to read: planted entries show it still works."""
+    copy = tmp_path / "copy_test.py"
+    copy.write_text(_COPY.format(args="", name="chain"), encoding="utf-8")
+    migrated = "services/kb_wipe_gate_21048_test.py"
+    assert _stale_deferrals(frozenset({str(copy), migrated})) == [migrated]
 
 
 def test_a_module_local_chain_fixture_is_caught() -> None:

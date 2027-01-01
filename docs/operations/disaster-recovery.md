@@ -120,19 +120,34 @@ It is not a Vite dev server.
 
 4. **Restore from backup if data lost**
 
-   Use the SLM: **Backups**, then **Restore** on a completed Redis backup. It stops Redis, puts the
-   snapshot in place as `dump.rdb` and starts Redis again (see [Backup and restore](#backup-and-restore)).
-   By hand, on the Redis node, with a verified snapshot:
+   Ask Redis first how it keeps its data, while it still runs:
+   ```bash
+   redis-cli CONFIG GET dir
+   redis-cli CONFIG GET appendonly
+   ```
+   - **`appendonly` is `no`**: use the SLM, **Backups**, then **Restore** on a completed Redis backup
+     (see [What a Redis restore does](#what-a-redis-restore-does)).
+   - **`appendonly` is `yes`** (the redis role's configuration): the SLM refuses the restore. At a start Redis
+     loads its append-only file and not `dump.rdb`, so the restored file would be ignored. Restore by hand, as below.
+
+   By hand, on the Redis node, with a verified snapshot. Replace `<dir>` with the directory from the first command
+   (the redis role configures `/var/lib/redis-stack`):
    ```bash
    sudo systemctl stop redis-stack-server
-   # Keep the current file aside, never delete it
-   sudo mv /var/lib/redis/dump.rdb /var/lib/redis/dump.rdb.before-restore
-   sudo cp /path/to/backup/dump.rdb /var/lib/redis/dump.rdb
-   sudo chown redis:redis /var/lib/redis/dump.rdb
+   # Keep the current data aside, never delete it. Redis 7 keeps the append-only data in the directory appendonlydir.
+   sudo mv <dir>/dump.rdb <dir>/dump.rdb.before-restore
+   sudo mv <dir>/appendonlydir <dir>/appendonlydir.before-restore
+   sudo cp /path/to/backup/dump.rdb <dir>/dump.rdb
+   sudo chown --reference=<dir> <dir>/dump.rdb
+   # Only with appendonly yes: set it to "no" in /etc/redis-stack.conf, so that Redis loads the dump
    sudo systemctl start redis-stack-server
+   redis-cli DBSIZE
+   # Only with appendonly yes: let Redis write a new append-only file from the restored data ...
+   redis-cli CONFIG SET appendonly yes
+   redis-cli INFO persistence | grep aof_rewrite   # wait until aof_rewrite_in_progress is 0
+   # ... and only then set "appendonly yes" in /etc/redis-stack.conf again
    ```
-   `/var/lib/redis` is the redis role's `redis_data_dir`. If your node overrides it, use
-   `redis-cli CONFIG GET dir` before stopping Redis.
+   These steps follow Redis's own documentation. They were not tried on an AutoBot node.
 
 **Estimated Recovery Time**: 5-30 minutes (depending on restore need)
 
@@ -307,12 +322,28 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
 
 | `service_type` | What is captured | Restore from the SLM |
 |---|---|---|
-| `redis` | `BGSAVE`, then the node's `dump.rdb` copied to SLM backup storage | **Yes**: **Restore** in the GUI, or `POST /api/stateful/backups/{id}/restore` |
+| `redis` | a new `BGSAVE`, then the node's `dump.rdb` copied to SLM backup storage | **Yes**: **Restore** in the GUI, or `POST /api/stateful/backups/{id}/restore` |
 | `postgres` | a `pg_dumpall` of the cluster | No: operator restore |
 | `secrets` | an SQLite online snapshot of the backend's `secrets.db` | No: operator restore, [below](#secrets-store-backup-and-restore-18281) |
 
 - Storage: `SLM_BACKUP_DIR` (default `/var/lib/slm/backups`) on the SLM host. Each completed backup
-  records a sha256, which `verify_backup_integrity` checks.
+  records a sha256, which `verify_backup_integrity` checks. It answers valid only when the file can be
+  read and equals a recorded sha256.
+- A backup is completed only when its file is on the SLM host and has the sha256 the node gives for the
+  original. If the copy fails or differs, or the node gives no sha256, the backup is failed and the page shows the
+  reason. What arrived of the file stays until you delete the entry; retention does not remove failed backups.
+- A backup from before this rule (#24375) can be completed without a file on the SLM host. The page then shows "The file
+  of this backup is not on the server" and offers no restore. Such entries are not changed. A damaged copy recorded then
+  can't be recognised, because its own sha256 was stored.
+- **After a change of the storage directory** the files stay where they were: until #13307 it was `~/slm-backups` of the
+  service user, and `SLM_BACKUP_DIR` can be changed. Those backups are still checked, restored and, when you delete the
+  entry, removed: the entry has the whole path, and the file's name begins with the backup's id. Retention leaves them
+  alone.
+- Retention counts and removes only backups whose file is in today's storage directory.
+- The dump itself has to succeed as well (#24395). A `pg_dumpall` that fails at any point makes the backup failed, with
+  what it said. A Redis backup is taken only from a save that began after the backup did: a save that is already
+  running is waited for, then Redis is asked for another. `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S` (default 300) is the time
+  for each of the two. Raise it for a large dataset: a backup whose save takes longer is failed.
 - Retention (`services/backup.py` `apply_retention`): after each successful `redis` or `postgres`
   backup, older completed backups of that node and type beyond `SLM_BACKUP_RETENTION_COUNT`
   (default 10) or older than `SLM_BACKUP_RETENTION_DAYS` (default 30) are pruned. Secrets backups are
@@ -322,7 +353,61 @@ The SLM's **Backups** page (`autobot-slm-frontend/src/views/BackupsView.vue`) an
 - Restore is offered for Redis only (#19455). Restoring a PostgreSQL or secrets backup through the
   Redis restore path would overwrite Redis's data, so the SLM refuses it.
 
+#### What a Redis restore does
+
+The steps are in `autobot-slm-backend/services/redis_restore.py`, the file names and shell lines in
+`redis_restore_files.py` beside it. Redis keeps running until the backup lies complete
+on the node:
+
+| Step | When it fails |
+|---|---|
+| 1. The stored file is there, and its sha256 is the recorded one | Refused, Redis is not touched |
+| 2. Redis says where its data is, that it uses no append-only file, and that it is no replica | Refused, Redis is not touched |
+| 3. The file is copied into Redis's directory as `dump.rdb.restore-<token>`, and its sha256 is compared there | Refused, the copy is removed, Redis is not touched |
+| 4. Redis saves its data (`BGSAVE`) | Refused, the copy is removed, Redis is not stopped |
+| 5. Redis is stopped | Redis is started again |
+| 6. `dump.rdb` gets the second name `dump.rdb.before-restore-<token>`, and the copy takes its place | The previous file gets its name back, and Redis is started |
+| 7. Redis is still off | As in step 8 |
+| 8. Redis is started, has loaded the data, and says that it still keeps it in `dump.rdb` | Redis is stopped, what is in the place of `dump.rdb` becomes `dump.rdb.failed-restore-<token>-<n>`, the previous file gets its name back, and Redis is started |
+
+- **How recent the previous data is.** It is the save of step 4, and the answer gives its time. What was written after it
+  is in it only when Redis saves once more as it stops. Redis does so when it has save rules, the disk has room and its
+  unit gives it the time. To lose nothing, stop what writes to Redis before you restore.
+- **A replica** takes its master's data again after every start, so a restore there is refused: restore on the master.
+  A replica that was made a master only while it ran (`REPLICAOF NO ONE`, not written to its configuration) is a replica
+  again after the restart. The restore then counts as failed, and the previous data is in the `before-restore` file.
+- **If something else starts Redis in between**, the restore is undone and the answer says so. It may have loaded its old
+  data before the swap. Systemd does this when a service that wants Redis starts on the same node, and so can a playbook,
+  a person, or the SLM itself when `auto_restart_services` is on and Redis is reported as failed.
+- **Settings that are not in Redis's configuration file.** If `dir`, `dbfilename` or `appendonly` were changed with
+  `CONFIG SET` and not written to the file, Redis reads another file after the start. The restore then counts as failed,
+  and its previous data can't be made live by a start either: the answer says which file Redis uses now. The
+  previous data is then in the `before-restore` file, since Redis may write over `dump.rdb`. Run `CONFIG REWRITE`, or
+  correct the file, before you restore.
+- **The outcome** is a line in the SLM's log. It says whether Redis runs, on which data, and names every file the restore
+  left with what that file may hold. What the node did not answer is said to be unknown. The Backups page shows only
+  that the restore was started.
+- **What stays on the node.** After a restore the previous data stays as `dump.rdb.before-restore-<token>`. After a failed
+  one a `dump.rdb.failed-restore-<token>-<n>` stays for each try that found something in the data file's place. It holds
+  the restored data, or data Redis wrote during the restore when something else had started it: compare it before you
+  remove it. Nothing removes these files but you. Each is as large as the data.
+- **A file system without hard links** can't keep the previous file under a second name, so a restore there fails at
+  step 6. Redis is started again on its data, which was never replaced.
+- **A backup without a recorded checksum** is restored, and the answer says that nothing tells whether its file is
+  unchanged.
+- **A backup whose file never reached the SLM** is refused.
+- **One at a time.** A restore is refused while another restore or a Redis backup of the same node runs, and the backup
+  being restored can't be deleted and isn't pruned. A Redis backup of a node with a running restore is failed at once,
+  with that reason; make it again when the restore has ended. PostgreSQL and secrets backups are not affected.
+- **If the SLM stops or restarts during a restore**, it undoes the restore first. Its unit allows 45 seconds for a stop.
+  If that is too short, or the SLM is killed, nothing is left to start Redis again: start it on the node. If Redis does
+  not run on `dump.rdb`, the previous data is in the `before-restore` file.
+- `AUTOBOT_SLM_REDIS_RESTORE_STEP_TIMEOUT_S` (default 300) is the time for the copy, again for Redis to stop, and again
+  for it to load the data. Raise it for a large dataset: a restore that takes longer there is undone. The save of step 4
+  has `AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S`, as a backup does.
+
 **Restoring a `postgres` backup (operator).** The artifact is a gzipped `pg_dumpall --clean --if-exists`.
+It is readable by its owner only, the service user of the SLM, so copy it from the SLM host with `sudo`.
 On the PostgreSQL node, with the backend and SLM services stopped:
 ```bash
 gunzip -c <backup>.sql.gz | sudo -u postgres psql -X postgres 2>&1 | tee /tmp/autobot-restore.log
@@ -349,6 +434,7 @@ The postgresql role installs `autobot-pg-backup.timer`
 - Nightly at `postgresql_backup_on_calendar` (default `*-*-* 02:30:00`, with up to 15 minutes of
   random delay), it writes `postgresql-all-<timestamp>.sql.gz` (`pg_dumpall`) to
   `postgresql_backup_dir` (default `/var/backups/autobot/postgresql`) on the PostgreSQL node.
+- A dump that fails or stops half way leaves no file, and the service ends with an error.
 - It deletes its own dumps older than `postgresql_backup_retention_days` (default 14).
 - These dumps are local files. They aren't rows on the SLM's Backups page, and the SLM doesn't restore them.
   Restore one with the `psql` command above.
@@ -360,6 +446,17 @@ Check it: `systemctl list-timers autobot-pg-backup.timer` and `journalctl -u aut
 `autobot-slm-backend/ansible/verify-backup-restore.yml` restores every artifact into a scratch
 directory and checks it (checksums, the PostgreSQL dump, `redis-check-rdb`, archive contents)
 without touching live data.
+
+### Deleting a backup on the Backups page
+
+A backup that is in progress is not deleted, and neither is a pending one whose job may still start. A
+backup left pending because the SLM server restarted before its job ran has no job any more, and can be
+deleted. This holds only while the SLM runs as one process, as its unit starts it (uvicorn without
+`--workers`): each process knows only its own jobs, so a second one would delete a backup the first is about
+to make.
+
+When the SLM starts, it marks backups that were in progress or pending as failed, with the reason: their job ended with
+the old process (#24368). Nothing is deleted. Such a backup can be deleted like any other failed one.
 
 ### Secrets-store backup and restore (#18281)
 

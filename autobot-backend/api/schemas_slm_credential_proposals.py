@@ -19,6 +19,7 @@ CredentialActionName = Literal[
     "slm_backend_internal_key_realign",
     "slm_secret_vault_migrate",
     "slm_secret_remote_copy_remove",
+    "slm_sso_config_reseal",
 ]
 _NODE_ID = Field(min_length=1, max_length=64, pattern=NODE_ID_PATTERN)
 #: The key names a keyed approval covers (#22630, #23199): names only, never values; ``node_id`` is their digest.

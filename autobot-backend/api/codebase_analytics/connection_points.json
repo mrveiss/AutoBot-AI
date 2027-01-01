@@ -1,5 +1,0 @@
-{
-  "knowledge.source_access": "api.codebase_analytics.endpoints.shared:authorize_source_access",
-  "knowledge.graph_code_count": "api.codebase_analytics.knowledge_graph_nodes:codebase_count_for_graph",
-  "knowledge.graph_code_nodes": "api.codebase_analytics.knowledge_graph_nodes:codebase_nodes_for_graph"
-}
