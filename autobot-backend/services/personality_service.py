@@ -127,10 +127,14 @@ class PersonalityManager:
         if not self._index_path.exists():
             return self._seed_index()
         try:
-            return _load_json(self._index_path)
+            index = _load_json(self._index_path)
         except Exception as exc:
             logger.error("Failed to read personality index: %s", exc)
             return None
+        if isinstance(index, dict):
+            return index
+        logger.error("Failed to read personality index: it is not an object")
+        return None
 
     def _read_index(self) -> dict:
         """Read index.json; return seeded defaults if missing, and the built-in ones if it cannot be read."""
@@ -322,14 +326,14 @@ class PersonalityManager:
     def get_active_profile(self, *, require_index: bool = False) -> PersonalityProfile | None:
         """Return the active profile if personality is enabled, else None.
 
-        With *require_index*, an unreadable index gives None instead of the default profile: for a caller
-        that grants something by what the profile names (#24385).
+        With *require_index*, an index that cannot be read or names no active profile gives None instead of
+        the default profile: for a caller that grants something by what the profile names (#24385).
         """
         index = self._readable_index() if require_index else self._read_index()
         if index is None or not index.get("enabled", True):
             return None
-        active_id = index.get("active_id", "default")
-        return self._load_profile(active_id)
+        active_id = index.get("active_id") if require_index else index.get("active_id", "default")
+        return self._load_profile(active_id) if active_id else None
 
     def set_enabled(self, enabled: bool) -> None:
         """Toggle personality on or off globally."""
