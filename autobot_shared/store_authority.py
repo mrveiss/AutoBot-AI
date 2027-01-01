@@ -359,6 +359,16 @@ STORE_AUTHORITY: dict[str, Concept] = {
         note="Deliberate exception (#22986). Which of a user's live audio sessions are open right now: a lease "
         "with a TTL, renewed by the worker serving the session and released when it ends.",
     ),
+    "wake_word_settings": Concept(
+        name="wake_word_settings",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/services/wake_word_store.py",),
+        rebuilt_by="Nothing to rebuild: without it the defaults of WakeWordConfig apply until an "
+        "administrator saves again.",
+        note="Deliberate exception (#20976). One small installation-wide setting (words, configuration, "
+        "on/off) shared by every worker and kept without a TTL. Detections and statistics are not in it.",
+    ),
     "agent_work_claims": Concept(
         name="agent_work_claims",
         system_of_record=Store.REDIS,

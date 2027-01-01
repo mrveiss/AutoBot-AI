@@ -2511,8 +2511,8 @@ class WakeWordConfigRequest(BaseModel):
 
     enabled: bool = None
     wake_words: List[str] = None
-    confidence_threshold: float = None
-    cooldown_seconds: float = None
+    confidence_threshold: float = Field(default=None, ge=0, le=1)
+    cooldown_seconds: float = Field(default=None, ge=0, allow_inf_nan=False)
     adaptive_threshold: bool = None
     max_false_positive_rate: float = None
     max_cpu_percent: float = None

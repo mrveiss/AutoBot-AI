@@ -2592,5 +2592,24 @@
     "requester": {
       "named": "{id} (خود کو کہتا ہے: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "محفوظ آواز",
+      "voice_extended": "توسیعی آواز",
+      "voice_admin": "منتظم آواز"
+    },
+    "option": "{name} (زیادہ سے زیادہ {count} ٹولز)",
+    "listFailed": "آواز کے بنڈلز کی فہرست لوڈ نہیں ہو سکی۔",
+    "loading": "ٹول سیٹ لوڈ ہو رہا ہے…",
+    "activeToolset": "فعال ٹول سیٹ",
+    "toolCount": "(ٹولز: {count})",
+    "source": "ماخذ:",
+    "resolution": {
+      "user_override": "منتظم کا مقرر کردہ",
+      "role_default": "کردار کا طے شدہ",
+      "global_env": "نظام کا طے شدہ"
+    },
+    "none": "کوئی آواز بنڈل مقرر نہیں"
   }
 }

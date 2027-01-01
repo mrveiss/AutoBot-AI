@@ -27,6 +27,9 @@ vi.mock('@/composables/useSpeechSetupApi', () => ({
   useSpeechSetupApi: () => ({ getSetup, saveChoice, listModels, downloadModel, stopDownload, removeModel }),
 }))
 
+// The wake word section has its own test (#20976).
+vi.mock('@/components/speech/WakeWordSection.vue', () => ({ default: { template: '<div />' } }))
+
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const PROVIDERS = [{ id: 'acme', name: 'Acme Speech', configured: false, languages: ['en'] }]
 const MODEL = {

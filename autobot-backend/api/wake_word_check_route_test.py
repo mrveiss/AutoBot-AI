@@ -15,14 +15,28 @@ check two things:
   ruling on #16247.
 """
 
+import fakeredis
+import fakeredis.aioredis
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.wake_word import router
+from services import wake_word_store
 from services.wake_word_service import get_wake_word_detector, reset_wake_word_detector
 
 _MATCHING = "hey autobot"  # one of WakeWordConfig's default wake words
+
+
+@pytest.fixture(autouse=True)
+def _empty_settings_store(monkeypatch):
+    """``/check`` reads the saved settings (#20976): give it an empty store, so the defaults apply."""
+    server = fakeredis.FakeServer()
+
+    async def _client():
+        return fakeredis.aioredis.FakeRedis(server=server)
+
+    monkeypatch.setattr(wake_word_store, "_STORE", wake_word_store.WakeWordStore(_client))
 
 
 @pytest.fixture

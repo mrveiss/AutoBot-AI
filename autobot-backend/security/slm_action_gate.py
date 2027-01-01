@@ -4,9 +4,10 @@
 # Author: mrveiss
 """Who may change the speech setup (#24187): the SLM's speech page, for a signed-in administrator.
 
-A changing route takes one thing: the permission the SLM gives for that request
+A changing speech route takes one thing: the permission the SLM gives for that request
 (``autobot_shared/auth/slm_action.py``). No login of any kind stands in for it, nor does authentication switched
-off. A permission is taken once: its ``jti`` is written to Redis, and while that cannot be done nothing is admitted.
+off. The wake word's changing routes (#20976) take that permission or, as before it, an administrator's own
+sign-in. A permission is taken once: its ``jti`` is written to Redis, and while that cannot be done nothing is admitted.
 """
 
 from __future__ import annotations
@@ -87,4 +88,22 @@ def speech_change_gate(action: str) -> Callable[[Request], Awaitable[dict[str, A
         raise HTTPException(status_code=403, detail=SLM_PAGE_ONLY_DETAIL)
 
     gate.slm_action = action  # read by the test that walks the routers
+    return gate
+
+
+def slm_or_admin_change_gate(action_of: Callable[[Request], str]) -> Callable[[Request], Awaitable[None]]:
+    """A changing route the SLM's page and an administrator's own sign-in both reach (#20976).
+
+    *action_of* names the action from the request, so that a value held in the path is part of what is permitted.
+    A request that carries a permission is judged by it alone.
+    """
+
+    async def gate(request: Request) -> None:
+        import auth_middleware  # noqa: PLC0415  (late-bound, so a test can patch the check)
+
+        if token := request.headers.get(slm_action.SLM_ACTION_HEADER):
+            await _from_slm(request, token, action_of(request))
+        else:
+            await auth_middleware.check_admin_permission(request)
+
     return gate

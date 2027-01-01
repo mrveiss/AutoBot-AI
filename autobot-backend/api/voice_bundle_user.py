@@ -12,9 +12,10 @@ Endpoints:
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
+from api.voice_bundle_assignment import read_assignment, write_assignment
 from api.voice_bundle_constants import (
     BUNDLE_DEFINITIONS,
     VALID_BUNDLES,
@@ -147,58 +148,12 @@ async def get_user_bundle(
     if not _check_self_or_admin(request, current_user, user_id):
         raise_auth_error("AUTH_0003", "Cannot access other user's bundle assignment")
 
-    try:
-        from sqlalchemy import text  # noqa: PLC0415
-
-        from user_management.database import db_session_context  # noqa: PLC0415
-
-        async with db_session_context() as session:
-            row = await session.execute(
-                text("SELECT bundle_name FROM user_voice_bundle WHERE user_id = :uid"),
-                {"uid": user_id},
-            )
-            result = row.fetchone()
-            bundle_name = result[0] if result else None
-    except Exception as exc:
-        logger.error("get_user_bundle: DB error: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error") from exc
-
-    return UserBundleResponse(user_id=user_id, bundle_name=bundle_name)
+    return UserBundleResponse(user_id=user_id, bundle_name=await read_assignment(user_id))
 
 
 # ---------------------------------------------------------------------------
 # PUT /voice/users/{userId}/bundle — assign bundle to user (admin only)
 # ---------------------------------------------------------------------------
-
-
-async def _store_user_bundle(user_id: str, bundle_name: Optional[str], assigned_by: str) -> Optional[str]:
-    """Write (or, for None, clear) the override and return what is stored. ``set_user_bundle``'s DB step."""
-    from sqlalchemy import text  # noqa: PLC0415
-
-    from user_management.database import db_session_context  # noqa: PLC0415
-
-    async with db_session_context() as session:
-        if bundle_name is None:
-            await session.execute(text("DELETE FROM user_voice_bundle WHERE user_id = :uid"), {"uid": user_id})
-        else:
-            await session.execute(
-                text("""
-                    INSERT INTO user_voice_bundle (user_id, bundle_name, assigned_by, assigned_at)
-                    VALUES (:uid, :bundle, :by, NOW())
-                    ON CONFLICT (user_id) DO UPDATE
-                      SET bundle_name = EXCLUDED.bundle_name,
-                          assigned_by = EXCLUDED.assigned_by,
-                          assigned_at = EXCLUDED.assigned_at
-                    """),
-                {"uid": user_id, "bundle": bundle_name, "by": assigned_by},
-            )
-        await session.commit()
-        # Re-read after commit so the response reflects the actual stored value.
-        row = await session.execute(
-            text("SELECT bundle_name FROM user_voice_bundle WHERE user_id = :uid"), {"uid": user_id}
-        )
-        result = row.fetchone()
-        return result[0] if result else None
 
 
 def _audit_bundle_change(actor_id: str, user_id: str, outcome: str, metadata: dict) -> None:
@@ -238,27 +193,19 @@ async def set_user_bundle(
     self-service is explicitly prohibited to prevent privilege escalation
     (GH#8969).
     """
-    if body.bundle_name is not None and body.bundle_name not in VALID_BUNDLES:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Invalid bundle_name '{body.bundle_name}'. Valid: {sorted(VALID_BUNDLES)}",
-        )
-
-    current_user_id = _get_user_id(admin_user)
-
+    current_user_id = str(_get_user_id(admin_user))
     _audit_meta = {
         "target_user_id": user_id,
         "requested_bundle_name": body.bundle_name,
         "assignment_action": "clear" if body.bundle_name is None else "assign",
     }
-    try:
-        stored_bundle_name = await _store_user_bundle(user_id, body.bundle_name, str(current_user_id))
-    except Exception as exc:
-        _audit_bundle_change(str(current_user_id), user_id, "failure", {**_audit_meta, "error": str(exc)})
-        logger.error("set_user_bundle: DB error: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error") from exc
 
-    _audit_bundle_change(str(current_user_id), user_id, "success", {**_audit_meta, "bundle_name": stored_bundle_name})
+    def _audit_failure(exc: Exception) -> None:
+        _audit_bundle_change(current_user_id, user_id, "failure", {**_audit_meta, "error": str(exc)})
+
+    stored_bundle_name = await write_assignment(user_id, body.bundle_name, current_user_id, _audit_failure)
+
+    _audit_bundle_change(current_user_id, user_id, "success", {**_audit_meta, "bundle_name": stored_bundle_name})
 
     logger.info(
         "voice_bundle user_id=%s target=%s bundle=%s",

@@ -5426,5 +5426,24 @@
     "requester": {
       "named": "{id} (dēvē sevi: {name})"
     }
+  },
+  "voiceBundle": {
+    "names": {
+      "voice_safe": "Droša balss",
+      "voice_extended": "Paplašināta balss",
+      "voice_admin": "Administratora balss"
+    },
+    "option": "{name} (līdz {count} rīkiem)",
+    "listFailed": "Neizdevās ielādēt balss komplektu sarakstu.",
+    "loading": "Ielādē rīkkopu…",
+    "activeToolset": "Aktīvā rīkkopa",
+    "toolCount": "(rīki: {count})",
+    "source": "Avots:",
+    "resolution": {
+      "user_override": "Administratora piešķirts",
+      "role_default": "Lomas noklusējums",
+      "global_env": "Sistēmas noklusējums"
+    },
+    "none": "Balss komplekts nav piešķirts"
   }
 }

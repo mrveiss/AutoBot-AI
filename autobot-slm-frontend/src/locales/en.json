@@ -2938,6 +2938,28 @@
           "failed": "That did not work. The server log says why."
         }
       },
+      "wakeWordSettings": {
+        "title": "Wake word",
+        "notUsedYet": "Nothing listens for the wake word yet. These settings are saved for the hands-free mode, which will use them in a later step.",
+        "enabled": "Wake word on for this installation",
+        "newWord": "New wake word",
+        "add": "Add",
+        "remove": "Remove",
+        "removeWord": "Remove the wake word {word}",
+        "threshold": "Confidence threshold (0 to 1)",
+        "cooldown": "Cooldown in seconds",
+        "outOfRange": "The threshold is a number from 0 to 1, and the cooldown a number of seconds, 0 or more.",
+        "save": "Save",
+        "retry": "Try again",
+        "exists": "This wake word is already configured.",
+        "wordLength": "A wake word needs 2 to 50 characters, not counting punctuation.",
+        "lastWord": "At least one wake word must remain.",
+        "refused": "AutoBot did not accept this change.",
+        "notFound": "AutoBot does not know this wake word or request. Reload the page.",
+        "unavailable": "The wake word settings could not be read or saved on AutoBot. Try again.",
+        "failedToLoad": "Could not read the wake word settings from AutoBot.",
+        "failedToSave": "Could not save the change."
+      },
       "ttsWorkerSettings": {
         "title": "TTS Worker",
         "description": "Settings for the text-to-speech worker. Saved here, then applied to the nodes that run it.",

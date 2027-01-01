@@ -381,4 +381,18 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WAKE_WORD_SETTINGS_TIMEOUT_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How long a wake word request waits for the shared settings before they count as unreadable "
+            "and the request is answered 503 (services/wake_word_store.py)."
+        ),
+        component="voice",
+        range=(0.5, 60.0),
+    )
+)
+
 from autobot_shared import env_registry_voice_channel  # noqa: E402,F401 -- registers #22986 vars; see its docstring

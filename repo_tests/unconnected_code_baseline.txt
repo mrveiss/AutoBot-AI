@@ -658,7 +658,6 @@ route:autobot-backend/api/vnc_manager.py:POST /session/save-state	#10603
 route:autobot-backend/api/vnc_proxy.py:WEBSOCKET /{vnc_type}/websockify	#10603
 route:autobot-backend/api/voice_bundle_user.py:GET /users/{user_id}/bundle	#10603
 route:autobot-backend/api/voice_bundle_user.py:PUT /users/{user_id}/bundle	#10603
-route:autobot-backend/api/wake_word.py:DELETE /words/{wake_word}	#10603
 route:autobot-backend/api/wake_word.py:GET /listening/status	#10603
 route:autobot-backend/api/wake_word.py:POST /listening/start	#10603
 route:autobot-backend/api/wake_word.py:POST /listening/stop	#10603
@@ -1200,16 +1199,9 @@ route:autobot-backend/api/vnc_manager.py:POST /scroll	#20974
 route:autobot-backend/api/vnc_manager.py:POST /type	#20974
 route:autobot-backend/api/vnc_manager.py:POST /wait-for-image	#20974
 route:autobot-backend/api/vnc_manager.py:POST /wait-for-text	#20974
-route:autobot-backend/api/voice_bundle_user.py:GET /bundles	#20976
-route:autobot-backend/api/wake_word.py:GET /config	#20976
 route:autobot-backend/api/wake_word.py:GET /stats	#20976
-route:autobot-backend/api/wake_word.py:GET /words	#20976
 route:autobot-backend/api/wake_word.py:POST /check	#20976
-route:autobot-backend/api/wake_word.py:POST /disable	#20976
-route:autobot-backend/api/wake_word.py:POST /enable	#20976
 route:autobot-backend/api/wake_word.py:POST /feedback	#20976
-route:autobot-backend/api/wake_word.py:POST /words	#20976
-route:autobot-backend/api/wake_word.py:PUT /config	#20976
 route:autobot-backend/api/web_research_settings.py:GET /usage-stats	#20970
 route:autobot-backend/api/web_research_settings.py:POST /test	#20970
 route:autobot-backend/api/workflow_export.py:GET /shares	#20973
