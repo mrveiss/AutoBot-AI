@@ -351,7 +351,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, ownValue } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import apiClient from '@/utils/ApiClient'
@@ -451,13 +451,13 @@ const scoreCircle = computed(() => {
 const categoryStats = computed(() => {
   if (!lastResult.value) return []
 
-  const stats: Record<string, { critical: number; high: number; medium: number; low: number; total: number }> = {}
+  const stats: Record<string, { critical: number; high: number; medium: number; low: number; total: number }> = Object.create(null)
 
   lastResult.value.issues.forEach(issue => {
     if (!stats[issue.category]) {
       stats[issue.category] = { critical: 0, high: 0, medium: 0, low: 0, total: 0 }
     }
-    stats[issue.category][issue.impact]++
+    if (['critical', 'high', 'medium', 'low'].includes(issue.impact)) stats[issue.category][issue.impact]++
     stats[issue.category].total++
   })
 
@@ -487,7 +487,7 @@ function getImpactIcon(impact: string): string {
     medium: '🟡',
     low: '🟢'
   }
-  return icons[impact] || '⚪'
+  return ownValue(icons, impact, '⚪')
 }
 
 function getCategoryIcon(category: string): string {

@@ -753,7 +753,7 @@ import ShareSecretDialog from '@/components/secrets/ShareSecretDialog.vue';
 import SystemVaultSecrets, { type SystemVaultListing } from '@/components/secrets/SystemVaultSecrets.vue';
 import SlackUserTokenForm from '@/components/secrets/SlackUserTokenForm.vue';
 import SecretsStatsBar from '@/components/security/SecretsStatsBar.vue';
-import { BaseAlert, BaseModal, createRecencyFormatter, DEFAULT_SSH_PORT } from '@autobot/ui'
+import { BaseAlert, BaseModal, createRecencyFormatter, DEFAULT_SSH_PORT, ownValue } from '@autobot/ui'
 import { getCssVar } from '@/composables/useCssVars'
 
 const props = defineProps<{ vault?: SecretsVault; type?: string }>();
@@ -1149,7 +1149,7 @@ const loadWorkflowUsage = async () => {
 // Get workflow usage for a secret by matching name to keys (#1415)
 const getWorkflowUsage = (secret: Secret): WorkflowUsage[] => {
   const name = (secret.name || '').toUpperCase().replace(/\s+/g, '_');
-  return workflowUsage.value[name] || [];
+  return ownValue(workflowUsage.value, name, []);
 };
 
 const selectCategory = (type: string) => {
@@ -1216,7 +1216,7 @@ const getValueLabel = (type: string) => {
     certificate: 'Certificate Content',
     other: 'Secret Value'
   };
-  return labels[type] || 'Value';
+  return ownValue(labels, type, 'Value');
 };
 
 const getValuePlaceholder = (type: string) => {
@@ -1229,7 +1229,7 @@ const getValuePlaceholder = (type: string) => {
     certificate: '-----BEGIN CERTIFICATE-----\n...',
     other: t('security.secretsManager.secretValuePlaceholder')
   };
-  return placeholders[type] || t('security.secretsManager.secretValuePlaceholder');
+  return ownValue(placeholders, type, t('security.secretsManager.secretValuePlaceholder'));
 };
 
 const isMultilineSecret = (type: string) => {
@@ -1249,7 +1249,7 @@ const getValueHint = (type: string) => {
     token: 'Access tokens are sensitive - keep them private',
     password: 'Passwords are encrypted before storage'
   };
-  return hints[type] || 'This value will be encrypted and stored securely';
+  return ownValue(hints, type, 'This value will be encrypted and stored securely');
 };
 
 const selectSecret = (secret: Secret) => {

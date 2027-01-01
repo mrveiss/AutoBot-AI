@@ -267,6 +267,7 @@ import { formatDuration, createDateFormatter } from '@/utils/formatHelpers'
 import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getCssVar } from '@/composables/useCssVars'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -380,9 +381,7 @@ const statusText = computed(() => {
   }
 })
 
-const completedSteps = computed(() => {
-  return nodes.value.filter(n => n.status === 'completed').length
-})
+const completedSteps = computed(() => nodes.value.filter(n => n.status === 'completed').length)
 
 const totalSteps = computed(() => {
   return nodes.value.filter(n => n.type !== 'start' && n.type !== 'end').length
@@ -494,7 +493,7 @@ function formatStatus(status?: string): string {
     completed: t('visualizations.workflowViz.completed'),
     failed: t('visualizations.workflowViz.failed')
   }
-  return statusMap[status] || status.charAt(0).toUpperCase() + status.slice(1)
+  return ownValue(statusMap, status, status.charAt(0).toUpperCase() + status.slice(1))
 }
 
 const formatTime = createDateFormatter({ kind: 'time' })

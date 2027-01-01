@@ -155,6 +155,7 @@ import { useI18n } from 'vue-i18n'
 import { useClipboard } from '@/composables/useClipboard'
 import type { OverseerStep } from '@/composables/useOverseerAgent'
 import type { OverseerStepStatus } from '@/types/_generated/workflow'
+import { ownValue } from '@autobot/ui'
 
 const props = defineProps<{
   step: OverseerStep
@@ -186,7 +187,7 @@ const statusIcon = computed(() => {
     completed: 'check-circle',
     failed: 'times-circle'
   }
-  return icons[props.step.status] || 'question-circle'
+  return ownValue(icons, props.step.status, 'question-circle')
 })
 
 const statusText = computed(() => {

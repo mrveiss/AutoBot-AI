@@ -46,6 +46,7 @@ import Icon from '@/components/ui/Icon.vue'
 import { CATEGORY_DEFAULTS } from '@/config/ssot-config'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 
@@ -95,7 +96,7 @@ const categoryIcons: Record<string, IconName> = {
 }
 
 const categoryIcon = computed(() => {
-  return categoryIcons[props.category] || categoryIcons.general
+  return ownValue(categoryIcons, props.category, categoryIcons.general)
 })
 
 const iconClass = computed(() => {

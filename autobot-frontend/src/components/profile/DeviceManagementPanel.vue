@@ -91,7 +91,7 @@ import PairDeviceDialog from '@/components/mobile/PairDeviceDialog.vue'
 import { useDevices } from '@/composables/useDevices'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter } from '@/utils/formatHelpers'
-import { createRecencyFormatter } from '@autobot/ui'
+import { createRecencyFormatter, ownValue } from '@autobot/ui'
 
 const logger = createLogger('DeviceManagementPanel')
 const { t, locale } = useI18n()
@@ -144,7 +144,7 @@ function getPlatformIcon(platform: string): IconName {
     android: 'mobile',
     pwa: 'globe'
   }
-  return icons[platform] || 'mobile'
+  return ownValue(icons, platform, 'mobile')
 }
 
 function formatPlatform(platform: string): string {
@@ -153,7 +153,7 @@ function formatPlatform(platform: string): string {
     android: 'Android',
     pwa: 'Web App'
   }
-  return labels[platform] || platform
+  return ownValue(labels, platform, platform)
 }
 
 const formatDate = createDateFormatter({ kind: 'date' })

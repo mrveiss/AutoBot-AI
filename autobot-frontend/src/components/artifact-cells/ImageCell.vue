@@ -135,7 +135,7 @@
 </template>
 
 <script setup lang="ts">
-import { saveUrl } from '@autobot/ui'
+import { saveUrl, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { computed, nextTick, ref } from 'vue'
 
@@ -174,7 +174,7 @@ const providerLabel = computed<string>(() => {
     flux: 'Flux',
     stable_diffusion: 'Stable Diffusion',
   }
-  return map[provider.value] ?? provider.value
+  return ownValue(map, provider.value, provider.value)
 })
 
 // Image load errors per index
