@@ -20,7 +20,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.status_enums import Severity
-from llc.services.findings_verify import FindingVerdict, combine_verdicts, select_verifier_provider, verify_finding
+from llc.services.findings_verify import (
+    FindingVerdict,
+    _read_code_window,
+    combine_verdicts,
+    select_verifier_provider,
+    verify_finding,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -379,3 +385,27 @@ async def test_verify_finding_plain_path_unaffected_by_cross_vendor_flag(clone_d
     svc.chat.assert_awaited_once()
     assert verdict.is_real is True
     assert verdict.escalate_to_human is False
+
+
+def test_code_window_reads_a_file_of_the_checkout(clone_dir: Path) -> None:
+    assert "5: line 5" in _read_code_window(str(clone_dir), "src/app.py", 5)
+
+
+def test_code_window_follows_no_link_out_of_the_checkout(clone_dir: Path, tmp_path_factory) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "other.py"
+    outside.write_text("not of this checkout\n", encoding="utf-8")
+    (clone_dir / "src" / "linked.py").symlink_to(outside)
+
+    assert _read_code_window(str(clone_dir), "src/linked.py", 1) == ""
+
+
+def test_code_window_takes_only_a_path_inside_the_checkout(clone_dir: Path, monkeypatch) -> None:
+    monkeypatch.chdir(clone_dir)
+    checkout = str(clone_dir / "src")
+    outside = clone_dir / "outside.py"
+    outside.write_text("".join(f"line {i}\n" for i in range(1, 11)), encoding="utf-8")
+
+    assert "5: line 5" in _read_code_window(checkout, str(clone_dir / "src" / "app.py"), 5)
+    for file_path in ("../src/app.py", str(outside), "app.py\x00"):
+        assert _read_code_window(checkout, file_path, 5) == ""
+    assert _read_code_window("", "src/app.py", 5) == ""
