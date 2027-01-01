@@ -452,7 +452,7 @@ resolve to a declared name; and no class list may give a state variant (`hover:`
 `enabled:hover:`) the same utility as its base, literally or through the alias chain to the same value. A state
 takes the base's own `-hover` step, or a hover tint (`--color-{success,warning,error,info,primary}-bg-hover`,
 `--{ok,warn,bad}-bg-hover`, `--i2t-hover`, declared in both frontends). Population floors fail the run when a source
-kind reads nothing, and planted samples prove each extractor. `LanguageSwitcher.vue` re-scopes the kit's
+kind reads nothing, and planted samples prove each extractor. `SlmLanguageSwitcher.vue` re-scopes the kit's
 `--aui-color-{surface,text,border}` to the identity bar inside its own `<style>`: those names are declared by the kit
 adapter, so they are shared names given a local value, not new SLM names.
 
