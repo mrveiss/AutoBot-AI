@@ -37,9 +37,30 @@ export function detectBrowserLocale(): string {
   return 'en'
 }
 
+// Written by setLocale() only, so it is absent until a language has been chosen.
+const LOCALE_STORAGE_KEY = 'autobot-language'
+
+/**
+ * The one decision on which language to start in (#24230): `preferred` (from the saved
+ * preferences), else the stored language, else the browser's. A value the app has no texts
+ * for is passed over and left where it is. `chosen` is false for the browser's, so a caller
+ * knows not to store it.
+ */
+export function startingLocale(preferred?: string): { locale: string; chosen: boolean } {
+  const stored = [preferred, localStorage.getItem(LOCALE_STORAGE_KEY)].find(
+    (code): code is string => !!code && SUPPORTED_LOCALES.includes(code),
+  )
+  return stored ? { locale: stored, chosen: true } : { locale: detectBrowserLocale(), chosen: false }
+}
+
+/** Drop the stored choice, so the browser's language decides again (#24230). */
+export function forgetStoredLocale(): void {
+  localStorage.removeItem(LOCALE_STORAGE_KEY)
+}
+
 const i18n = createI18n<[MessageSchema], string>({
   legacy: false,
-  locale: localStorage.getItem('autobot-language') || detectBrowserLocale(),
+  locale: startingLocale().locale,
   fallbackLocale: 'en',
   // A non-English locale omits every string it does not translate (#22746), so falling back to
   // English is the designed path, not a fault: warning on it would log once per such key. A key
@@ -92,15 +113,20 @@ export function getLocaleDir(locale: string): 'rtl' | 'ltr' {
 }
 
 /**
- * Set the active locale. Loads the locale file if not yet loaded.
- * Also updates the html[dir] attribute for RTL languages (#1337, #1812).
+ * Show a locale without storing it: loads the locale file if needed, then sets the
+ * active locale, html[lang] and html[dir] for RTL languages (#1337, #1812).
  */
-export async function setLocale(locale: string): Promise<void> {
+export async function applyLocale(locale: string): Promise<void> {
   await loadLocaleMessages(locale)
   setActiveLocale(locale)
-  localStorage.setItem('autobot-language', locale)
   document.documentElement.setAttribute('lang', locale)
   document.documentElement.setAttribute('dir', getLocaleDir(locale))
+}
+
+/** Show a chosen locale and store it as the choice. */
+export async function setLocale(locale: string): Promise<void> {
+  await applyLocale(locale)
+  localStorage.setItem(LOCALE_STORAGE_KEY, locale)
 }
 
 /**
