@@ -57,9 +57,7 @@ class UserAccessMixin(UserServiceBase):
         details = {"reason": reason, "ip_address": ip_address}
         if username_or_email:
             details["username_or_email"] = username_or_email
-        await self._audit_log(
-            IdentityAuditAction.LOGIN_FAILED, AuditResourceType.USER, user_id, details, outcome="failure"
-        )
+        await self._audit_log(IdentityAuditAction.LOGIN_FAILED, AuditResourceType.USER, user_id, details)
 
     async def _lookup_user_for_auth(self, username_or_email: str) -> UserCore | None:
         """Find the login subject by email first, then by username."""
