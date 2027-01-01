@@ -47,14 +47,14 @@ A **capability** is a permission to access a specific AutoBot subsystem or resou
 
 Trust tiers indicate the source and review status of a plugin:
 
-| Tier | Meaning | Auto-Grant |
-|------|---------|------------|
-| `official` | Built by AutoBot core team | ✅ Yes |
-| `verified` | Reviewed and approved by AutoBot team | ❌ No (requires operator approval) |
-| `community` | Community-submitted, unverified | ❌ No |
-| `unverified` | Newly uploaded, not yet reviewed | ❌ No |
+| Tier | Meaning |
+|------|---------|
+| `official` | Built by AutoBot core team |
+| `verified` | Reviewed and approved by AutoBot team |
+| `community` | Community-submitted, unverified |
+| `unverified` | Newly uploaded, not yet reviewed |
 
-**Auto-grant behavior**: Only `official` plugins automatically receive their declared capabilities at load time. All other plugins require explicit operator approval via the `/plugins/{name}/approve-capabilities` endpoint.
+**Auto-grant behavior**: A plugin shipped with AutoBot (its directory lies under a trusted built-in root) receives its declared capabilities at load time. The tier a manifest states about itself grants nothing. Every other plugin needs operator approval via the `/plugins/{name}/approve-capabilities` endpoint.
 
 ## Plugin Manifest
 
@@ -349,7 +349,7 @@ For plugins created before the capability system:
 The capability system is **opt-in by default**:
 - Plugins without `capabilities` field default to `[]` (no capabilities)
 - `trust_tier` defaults to `community`
-- Official plugins (in `plugins/core-plugins/`) default to `trust_tier: official` and auto-grant capabilities
+- Plugins shipped in `plugins/core-plugins/` are granted what they declare
 
 No breaking changes for existing plugins — they continue to load, but will fail if they call protected APIs without declaring capabilities.
 

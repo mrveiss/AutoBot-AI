@@ -116,6 +116,8 @@ def _build_error_response(request: LLMRequest, message: str, provider_name: str)
 
 
 @base_service("llm:call", "chat", "stream", "chat_optimized")
+@base_service("agent:admin", "switch_provider", "clear_provider_switch", "clear_cache")  # shared by every caller
+@base_service("agent:admin", "set_conversation_provider", "clear_conversation_provider")
 class LLMService(LLMResponseCacheMixin):
     """
     Unified service for all LLM interactions in AutoBot.
@@ -628,8 +630,6 @@ class LLMService(LLMResponseCacheMixin):
 
     def get_cache_metrics(self) -> Dict[str, Any]:
         """Return detailed L1/L2 cache performance metrics.
-
-        Ported from ``LLMInterface.get_cache_metrics`` (interface.py line 1341).
 
         Returns:
             Dict with L1/L2 hit rates, sizes, and request counts.
