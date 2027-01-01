@@ -1,7 +1,7 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""SLM rollback (#20214), role-provisioning (#22211) and staged-frontend-publish (#22819) environment
-variable registrations.
+"""SLM rollback (#20214), role-provisioning (#22211), staged-frontend-publish (#22819) and Redis backup and
+restore (#24367, #24395) environment variable registrations.
 
 A sibling of ``env_registry_slm.py``, which has no room left under the 600-line ceiling.
 """
@@ -124,5 +124,33 @@ register_env_var(
         ),
         component="slm",
         range=(1, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLM_REDIS_RESTORE_STEP_TIMEOUT_S",
+        type=int,
+        default=300,
+        description=(
+            "Seconds each long step of restoring a Redis backup may take: the copy to the node, its checksum, Redis "
+            "stopping, and Redis loading the data. Too short for the data size, a good restore is undone (#24367)."
+        ),
+        component="slm",
+        range=(10, 7200),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLM_REDIS_SAVE_TIMEOUT_S",
+        type=int,
+        default=300,
+        description=(
+            "Seconds a Redis backup, and a restore before it stops Redis, waits for Redis to save its data, and before "
+            "that for a save that is already running. Too short for the data size, neither is done (#24395)."
+        ),
+        component="slm",
+        range=(10, 7200),
     )
 )

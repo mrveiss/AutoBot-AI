@@ -76,10 +76,10 @@ _EXCLUDE_TOP = ("repo_tests",)
 # Packages declared in 2+ files that CANNOT share one pin yet. Each entry is a recorded conflict
 # between planes; an entry leaves when the conflict is resolved, and a stale one is an error.
 EXEMPT = {
-    "huggingface-hub": "tts-worker needs >=2.2,<3; ai-stack and npu-worker cap <2.0 -- no single range",
+    "huggingface-hub": "one range in three files; roles/tts-worker reads its own by name, so it stays per file",
     "transformers": "the Windows NPU worker is exact-pinned to the vetted release (#15298); others float",
-    "tokenizers": "ai-stack and npu-worker cap <0.24, which implies huggingface-hub<2.0; tts-worker gets tokenizers "
-    "transitively and needs hub>=2.2 -- a shared cap would bind it (same conflict as huggingface-hub)",
+    "tokenizers": "declared beside the transformers requirement it follows, where "
+    "scripts/tokenizers_transformers_range_test.py reads it",
     "redis": "declared >=8.1 in six manifests but the backend has no spec and a transitive redisvl "
     "(via langgraph-checkpoint-redis) that requires redis<8.0 -- a shared >=8.1 would major-bump the backend",
 }
