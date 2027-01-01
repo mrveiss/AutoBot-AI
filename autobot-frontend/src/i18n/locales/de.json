@@ -588,9 +588,22 @@
         "speakingInterrupt": "Spricht — Sie können jederzeit unterbrechen",
         "speaking": "AutoBot spricht...",
         "serverError": "Der Sprachdienst hat einen Fehler gemeldet. Versuchen Sie es erneut.",
-        "sessionLimit": "Die Sprachsitzung hat ihr Limit erreicht und wurde beendet."
+        "sessionLimit": "Die Sprachsitzung hat ihr Limit erreicht und wurde beendet.",
+        "costUnknown": "Die Sprachsitzung wurde beendet, weil ihre Kosten nicht berechnet werden können und das Kostenlimit daher nicht geprüft werden konnte."
       },
-      "realtimeWebrtc": "Echtzeit-WebRTC"
+      "realtimeWebrtc": "Echtzeit-WebRTC",
+      "realtimeProviderChanged": "Der Sprachanbieter wurde auf {name} geändert. Starten Sie erneut, um ihn zu verwenden.",
+      "realtimeProviderNamed": "Die Echtzeit-Sprache nutzt {name}. Starten Sie erneut, um den Anbieter zu verwenden.",
+      "realtimeNotShown": "Die Echtzeit-Sprache ist nicht konfiguriert.",
+      "realtimeListUnavailable": "Die Liste der Sprachanbieter konnte nicht geladen werden. Versuchen Sie es in Kürze erneut.",
+      "realtimeUnavailableFor": "Echtzeit-Sprache mit {name} ist nicht verfügbar.",
+      "realtimeUnavailable": "Die Echtzeit-Sprache ist nicht verfügbar. Für eine normale Sprachunterhaltung wählen Sie einen anderen Sprachmodus; er nutzt die dafür konfigurierte Sprachengine.",
+      "realtimeNotConfigured": "{label} · nicht konfiguriert; ein Administrator setzt AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · nicht verfügbar",
+      "realtimePriceUnknown": "Der Preis des Echtzeit-Sprachmodells ist nicht bekannt, daher wurde der Anruf nicht gestartet.",
+      "realtimePriceSet": "Legen Sie ihn auf der Seite „Modellpreise“ fest; ein neuer Preis gilt innerhalb weniger Minuten.",
+      "realtimePriceAsk": "Bitten Sie einen Administrator, ihn festzulegen.",
+      "realtimePriceListUnavailable": "Die Preisliste ist derzeit nicht verfügbar. Versuchen Sie es in Kürze erneut."
     },
     "typing": {
       "aiAssistant": "KI-Assistent",
@@ -819,6 +832,14 @@
     "micProcessing": {
       "label": "Mikrofonton bereinigen",
       "hint": "Echounterdrückung, Rauschunterdrückung und automatische Verstärkung, damit die Stimme des Assistenten aus Ihren Lautsprechern nicht als Ihre erkannt wird. Bei Headset oder Studiomikrofon ausschalten."
+    },
+    "costUnknown": "Unbekannt",
+    "costUnknownSessions": "Nicht mitgezählt: {count} mit unbekannten Kosten",
+    "tryOut": {
+      "label": "Text zum Ausprobieren",
+      "button": "Diese Stimme ausprobieren",
+      "running": "Wird erzeugt…",
+      "failed": "Die Stimme konnte nicht ausprobiert werden. Versuchen Sie es erneut."
     },
     "consent": {
       "title": "Einwilligung der sprechenden Person",
@@ -5704,6 +5725,10 @@
       "fieldInputPrice": "Eingabepreis (pro 1 Mio. Token)",
       "fieldOutputPrice": "Ausgabepreis (pro 1 Mio. Token)",
       "fieldCacheReadPrice": "Cache-Lesepreis (pro 1 Mio. Token)",
+      "fieldAudioInputPrice": "Audio-Eingabepreis (pro 1 Mio. Token)",
+      "fieldAudioOutputPrice": "Audio-Ausgabepreis (pro 1 Mio. Token)",
+      "fieldAudioCachePrice": "Preis für gecachte Audio-Eingabe (pro 1 Mio. Token)",
+      "realtimeRates": "Die Echtzeit-Sprache benötigt die Preise für Eingabe, Ausgabe, Cache-Lesen, Audio-Eingabe und Audio-Ausgabe. Ein leer gelassener Cache- oder Audiopreis wird aus der Preisliste übernommen.",
       "fieldCacheWritePrice": "Cache-Schreibpreis (pro 1 Mio. Token)"
     },
     "mcpServers": {

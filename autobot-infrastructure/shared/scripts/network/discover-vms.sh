@@ -111,7 +111,7 @@ test_vm_services() {
         [5173]="Vue Frontend"
         [8001]="FastAPI Backend"
         [8080]="AI Stack"
-        [8081]="NPU Worker"
+        [${AUTOBOT_NPU_WORKER_PORT}]="NPU Worker"
         [6379]="Redis"
     )
 

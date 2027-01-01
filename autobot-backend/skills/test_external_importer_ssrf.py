@@ -88,13 +88,15 @@ async def test_import_http_catalog_public_url_passes_and_pins_ip():
     """A valid public catalog URL is fetched via an IP-pinned connector (#12278)."""
     from unittest.mock import AsyncMock, MagicMock, patch
 
+    from autobot_shared.testkit.http_responses import streamed_content
+
     importer = ExternalSkillImporter()
     fake_infos = [(2, 1, 6, "", ("93.184.216.34", 0))]
 
     mock_response = MagicMock()
     mock_response.status = 200
     mock_response.headers = {"Content-Type": "application/json"}
-    mock_response.content.read = AsyncMock(return_value=b'{"skills": [{"name": "demo"}]}')
+    mock_response.content = streamed_content(b'{"skills": [{"name": ', b'"demo"}]}')
     mock_response.__aenter__ = AsyncMock(return_value=mock_response)
     mock_response.__aexit__ = AsyncMock(return_value=False)
 

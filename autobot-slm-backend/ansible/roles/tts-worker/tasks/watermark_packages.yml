@@ -12,6 +12,14 @@
 # The worker refuses to start with TTS_WATERMARK on and no watermark, so a node that missed both (for
 # example offline at Apply) fails loudly at start, never serving unwatermarked speech.
 
+- name: "TTS Worker | Check the pip time limits (#19930)"
+  ansible.builtin.include_tasks:
+    file: pip_limits.yml
+    apply:
+      tags: [tts, packages]
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
 # Versions come from the component manifest (torch's does not: packages.yml takes it from constraints/shared.txt).
 # packages.yml has read them already on the provision and update paths; the settings Apply reads them here.
 - name: "TTS Worker | Read the watermark package requirements (#23316)"
@@ -66,24 +74,40 @@
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
 
-# pip's temporary folder is made and removed here too: the settings Apply runs this file on its own.
-- name: "TTS Worker | Install the watermark packages with pip's temporary folder beside the venv"
+# pip's temporary folder is made and emptied here too: the settings Apply runs this file on its own.
+- name: "TTS Worker | Create pip's temporary folder for the watermark packages"
+  ansible.builtin.file:
+    path: "{{ tts_pip_tmp_dir }}"
+    state: directory
+    owner: "{{ tts_user }}"
+    group: "{{ tts_group }}"
+    mode: "0700"
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
-  block:
-    - name: "TTS Worker | Create pip's temporary folder for the watermark packages"
-      ansible.builtin.file:
-        path: "{{ tts_pip_tmp_dir }}"
-        state: directory
-        owner: "{{ tts_user }}"
-        group: "{{ tts_group }}"
-        mode: "0700"
-      tags: ['tts', 'packages']
 
+- name: "TTS Worker | Say that the watermark packages are left out beside a kept torch"
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: the watermark packages are not installed on {{ inventory_hostname }}: torch
+      {{ _tts_torch_kept.stdout }} was kept, and pip would replace it from its default index. The watermark is on,
+      so unless the venv already holds them the worker is not started or restarted. Run again once
+      {{ _tts_torch_pin }} can be installed.
+  when:
+    - tts_watermark_enabled | bool
+    - not tts_torch_pin_held | bool
+  tags: ['tts', 'packages']
+
+- name: "TTS Worker | Install the watermark packages with pip's temporary folder beside the venv"
+  when:
+    - tts_watermark_enabled | bool
+    - tts_torch_pin_held | bool
+  tags: ['tts', 'packages']
+  block:
     - name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
       ansible.builtin.command:
         argv: >-
-          {{ ['timeout', '-k', '30', tts_pip_watermark_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
+          {{ ['flock', '-w', venv_lock_wait | string, tts_install_dir,
+              'timeout', '-k', '30', tts_pip_watermark_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
               '--timeout', '300', '-c', autobot.base_dir ~ '/constraints/shared.txt',
               _tts_manifest_requirements['audioseal'], _tts_manifest_requirements['huggingface_hub']] }}
         chdir: "{{ tts_install_dir }}/venv"
@@ -96,8 +120,9 @@
       notify: restart tts-worker
       tags: ['tts', 'packages']
   always:
-    - name: "TTS Worker | Remove pip's temporary folder after the watermark packages"
-      ansible.builtin.file:
-        path: "{{ tts_pip_tmp_dir }}"
-        state: absent
+    - name: "TTS Worker | Empty pip's temporary folder after the watermark packages"
+      ansible.builtin.include_tasks:
+        file: empty_pip_tmp.yml
+        apply:
+          tags: [tts, packages]
       tags: ['tts', 'packages']

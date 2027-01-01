@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 import re
+import subprocess  # nosec B404  # runs the role's own commands on a temporary folder
 import sys
 from pathlib import Path
 
@@ -63,8 +66,10 @@ _FACTS = {
     "tts_install_dir": "/worker",
     "tts_pip_torch_cuda_timeout": 1800,
     "tts_pip_timeout": 600,
+    "venv_lock_wait": 60,
     "autobot": {"base_dir": "/base"},
     "backend_torch_cuda_index_url": "CUDA",
+    "backend_torch_cuda_label": "",
     "tts_torch_cpu_index_url": "CPU",
     "_tts_torch_pin": "torch==2.14.1",
 }
@@ -105,6 +110,13 @@ def test_the_install_takes_the_pin_from_the_index_for_the_node(cuda: bool, index
 
     assert argv[argv.index("--index-url") + 1] == index
     assert argv[argv.index("install") + 1] == "--upgrade" and argv[-1] == "torch==2.14.1"
+
+
+@pytest.mark.parametrize(("cuda", "wanted"), [(True, "torch==2.14.1+cu130"), (False, "torch==2.14.1")])
+def test_the_install_names_the_label_of_the_cuda_index_and_only_there(cuda: bool, wanted: str) -> None:
+    argv = _argv("TTS Worker | Install torch from the index", _tts_torch_cuda=cuda, backend_torch_cuda_label="+cu130")
+
+    assert argv[-1] == wanted
 
 
 def test_the_pin_is_the_shared_constraint() -> None:
@@ -174,12 +186,11 @@ def test_a_build_that_does_not_match_the_node_fails_the_run(cuda: bool, installe
     assert _value(check, _tts_torch_cuda=cuda, _tts_torch_build_after={"stdout": installed}) is passes
 
 
-def _fits(cuda: bool, installed: str, rc: int = 0) -> bool:
+def _fits(cuda: bool, installed: str, rc: int = 0, label: str = "+cu132") -> bool:
     expression = _task("TTS Worker | Decide whether the installed torch")["ansible.builtin.set_fact"]
     before = {"rc": rc, "stdout": installed}
-    return _value(
-        expression["_tts_torch_fits"], _tts_torch_before=before, _tts_torch_pin="torch==2.14.1", _tts_torch_cuda=cuda
-    )
+    facts = {"_tts_torch_pin": "torch==2.14.1", "_tts_torch_cuda": cuda, "backend_torch_cuda_label": label}
+    return _value(expression["_tts_torch_fits"], _tts_torch_before=before, **facts)
 
 
 @pytest.mark.parametrize(
@@ -202,6 +213,15 @@ def test_a_build_that_already_fits_is_not_downloaded_again(cuda: bool, installed
 
 
 @pytest.mark.parametrize(
+    ("label", "installed", "fits"),
+    [("+cu130", "2.14.1+cu132", False), ("+cu130", "2.14.1+cu130", True), ("", "2.14.1+cu126", True)],
+    ids=["index-moved", "as-the-index", "index-names-none"],
+)
+def test_a_build_for_another_cuda_release_than_the_index_does_not_fit(label: str, installed: str, fits: bool) -> None:
+    assert _fits(True, installed, label=label) is fits
+
+
+@pytest.mark.parametrize(
     ("cuda", "free", "passes"), [(True, "10240", True), (True, "10239", False), (False, "2048", True)]
 )
 def test_the_disk_is_checked_before_the_download_and_keeps_the_working_torch(
@@ -219,11 +239,22 @@ def test_the_disk_is_checked_before_the_download_and_keeps_the_working_torch(
 
 
 def test_a_kept_torch_of_another_version_is_not_replaced_by_the_speech_library() -> None:
-    condition = _task("TTS Worker | Install pocket-tts")["when"][-1]
-    pin = "torch==2.14.1"
+    assert _task("TTS Worker | Install pocket-tts")["when"][-1] == "tts_torch_pin_held | bool"
+    held, pin = _defaults()["tts_torch_pin_held"], "torch==2.14.1"
 
-    assert _value(condition, _tts_torch_kept={"stdout": "2.14.1+cu132"}, _tts_torch_pin=pin) is True
-    assert _value(condition, _tts_torch_kept={"stdout": "2.13.0+cpu"}, _tts_torch_pin=pin) is False
+    assert _value(held) is True  # nothing was kept
+    assert _value(held, _tts_torch_kept={"stdout": "2.14.1+cu132"}, _tts_torch_pin=pin) is True
+    assert _value(held, _tts_torch_kept={"stdout": "2.13.0+cpu"}, _tts_torch_pin=pin) is False
+
+
+def test_the_watermark_packages_are_not_installed_beside_a_kept_torch_and_the_run_says_so() -> None:
+    tasks = {task["name"]: task for task in _task_file("watermark_packages.yml")}
+    install = tasks["TTS Worker | Install the watermark packages with pip's temporary folder beside the venv"]
+    said = tasks["TTS Worker | Say that the watermark packages are left out beside a kept torch"]
+
+    assert install["when"] == ["tts_watermark_enabled | bool", "tts_torch_pin_held | bool"]
+    assert said["when"] == ["tts_watermark_enabled | bool", "not tts_torch_pin_held | bool"]
+    assert "not started or restarted" in said["ansible.builtin.debug"]["msg"]
 
 
 def test_the_update_runs_the_same_package_tasks_as_an_install_before_the_restart() -> None:
@@ -324,7 +355,10 @@ def test_the_update_restarts_only_a_worker_that_can_import_and_only_once() -> No
     assert _value(condition, tts_update_restarts=True, ansible_run_tags=["deps"]) is True
     assert _value(condition, tts_update_restarts=True, ansible_skip_tags=["restart"]) is True
     assert _value(condition) is True
-    assert handler["when"][2] == "tts_worker_can_start | default(false) | bool"
+    deployed = handler["when"][2]
+    assert _value(deployed, tts_worker_installed=False) is False  # the role, no worker: no unit to restart
+    assert _value(deployed) is True
+    assert handler["when"][3] == "tts_worker_can_start | default(false) | bool"
 
 
 @pytest.mark.parametrize(("can", "starts"), [(True, True), (False, False)], ids=["imports", "does-not-import"])
@@ -412,6 +446,9 @@ def test_every_pip_run_is_bounded_on_the_node_and_uses_the_folder_beside_the_ven
     for task in runs:
         argv = task["ansible.builtin.command"]["argv"]
         assert "'timeout', '-k', '30', " in argv and "tts_pip_" in argv, task["name"]
+        # The recovery of an interrupted update waits for the folder this lock is on.
+        locked = r"\{\{ \['flock', '-w', venv_lock_wait \| string, tts_install_dir,\s+'timeout'"
+        assert re.match(locked, argv), task["name"]
         assert task["environment"]["TMPDIR"] == "{{ tts_pip_tmp_dir }}", task["name"]
         assert task["changed_when"] == f"'Successfully installed' in {task['register']}.stdout", task["name"]
 
@@ -421,21 +458,69 @@ def test_each_step_keeps_the_time_limit_it_had(cuda: bool, limit: str) -> None:
     argv = _argv("TTS Worker | Install torch from the index", _tts_torch_cuda=cuda)
     defaults = _defaults()
 
-    assert argv[3] == limit
-    assert (defaults["tts_pip_torch_cuda_timeout"], defaults["tts_pip_timeout"]) == (1800, 600)
-    assert defaults["tts_pip_watermark_timeout"] == 900
+    assert argv[argv.index("timeout") + 3] == limit
+    for name, seconds in (("torch_cuda_", 1800), ("", 600), ("watermark_", 900)):
+        setting = f"AUTOBOT_TTS_PIP_{name.upper()}TIMEOUT"
+        assert f"lookup('env', '{setting}') | default({seconds}, true)" in defaults[f"tts_pip_{name}timeout"]
+    assert defaults["venv_lock_wait"] == 60
     watermark = _task_file("watermark_packages.yml")
     assert "tts_pip_watermark_timeout | string" in str(_all_tasks(watermark))
 
 
 @pytest.mark.parametrize("name", ["packages.yml", "watermark_packages.yml"])
-def test_the_temporary_folder_is_removed_however_the_run_ends(name: str) -> None:
-    removals = [t for task in _task_file(name) for t in task.get("always", [])]
+def test_the_temporary_folder_is_emptied_however_the_run_ends(name: str) -> None:
+    tasks = _all_tasks(_task_file(name))
+    after = [t for task in _task_file(name) for t in task.get("always", [])]
+    removals = [t for t in tasks if t.get("ansible.builtin.file", {}).get("state") == "absent"]
 
-    assert [t["ansible.builtin.file"] for t in removals] == [{"path": "{{ tts_pip_tmp_dir }}", "state": "absent"}]
+    assert [t["ansible.builtin.include_tasks"]["file"] for t in after] == ["empty_pip_tmp.yml"]
+    assert not removals  # removed only under the lock, by that file
 
 
-@pytest.mark.parametrize("name", ["packages.yml", "packages_install.yml", "packages_update.yml"])
+def test_what_a_stopped_pip_left_is_emptied_before_the_packages_are_installed() -> None:
+    tasks = _task_file("packages.yml")
+    emptied = {"file": "empty_pip_tmp.yml", "apply": {"tags": ["tts", "packages", "deps"]}}
+    before = tasks[: next(i for i, task in enumerate(tasks) if "always" in task)]
+
+    assert emptied in [task.get("ansible.builtin.include_tasks") for task in before]
+
+
+def test_a_check_run_does_not_become_the_service_account_to_empty_the_folder() -> None:
+    (task,) = _task_file("empty_pip_tmp.yml")
+
+    assert task["when"] == "not ansible_check_mode"  # the account may not exist on a first check run
+
+
+def test_the_temporary_folder_is_emptied_only_while_no_pip_holds_the_lock(tmp_path: Path) -> None:
+    (task,) = _task_file("empty_pip_tmp.yml")
+    left = tmp_path / "pip-tmp" / "unpack" / "wheel"
+    left.parent.mkdir(parents=True)
+    left.write_text("in use", encoding="utf-8")
+    facts = {"tts_install_dir": str(tmp_path), "tts_pip_tmp_dir": str(tmp_path / "pip-tmp")}
+    env = jinja2.Environment(autoescape=True)
+    argv = [env.from_string(part).render(**facts) for part in task["ansible.builtin.command"]["argv"]]
+    other_run = os.open(tmp_path, os.O_RDONLY)
+    try:
+        fcntl.flock(other_run, fcntl.LOCK_EX)  # as its pip holds it
+        subprocess.run(argv, check=True, timeout=30)  # nosec B603  # the role's own command, no shell
+        assert left.exists()
+    finally:
+        os.close(other_run)
+
+    subprocess.run(argv, check=True, timeout=30)  # nosec B603  # the role's own command, no shell
+
+    assert (tmp_path / "pip-tmp").is_dir() and not list((tmp_path / "pip-tmp").iterdir())
+
+
+def test_the_question_to_pip_holds_the_lock_and_has_a_time_limit() -> None:
+    lists = {name: _defaults()[name] for name in ("tts_constrained_python_packages", "tts_speech_python_packages")}
+    argv = _argv("TTS Worker | Ask whether anything else has to be installed", **lists, tts_watermark_enabled=False)
+
+    assert argv[:8] == ["flock", "-w", "60", "/worker", "timeout", "-k", "30", "600"]
+    assert "--dry-run" in argv
+
+
+@pytest.mark.parametrize("name", ["packages.yml", "packages_install.yml", "packages_update.yml", "empty_pip_tmp.yml"])
 def test_every_package_task_follows_the_skip_dependencies_switch(name: str) -> None:
     """A selection that ran the choice of build without the card detection would pick the CPU build."""
     for task in _all_tasks(_task_file(name)):

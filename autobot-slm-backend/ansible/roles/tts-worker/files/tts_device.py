@@ -17,9 +17,10 @@ import time
 import traceback
 from contextlib import closing
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterator, Optional, TypeVar
 
 logger = logging.getLogger("tts-worker")
+T = TypeVar("T")
 
 CPU = "cpu"
 CARD = "cuda"
@@ -72,11 +73,18 @@ def check_cache_writable(models_dir: Path) -> None:
             raise SystemExit(1)
 
 
-def write_temp(data: bytes, suffix: str) -> str:
-    """*data* in a new temporary file, which the caller removes; blocking, so run off the event loop."""
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(data)
-        return tmp.name
+def with_temp_file(data: bytes, suffix: str, use: Callable[[str], T]) -> T:
+    """``use(path)`` of a temporary file holding *data*; blocking, so run off the event loop.
+
+    Made, used and removed in the one thread, so a cancelled request leaves no file behind, nor does a failed write.
+    """
+    handle, path = tempfile.mkstemp(suffix=suffix)
+    try:
+        with os.fdopen(handle, "wb") as tmp:
+            tmp.write(data)
+        return use(path)
+    finally:
+        os.unlink(path)
 
 
 def card_refusal(min_free_mb: int) -> Optional[str]:
@@ -157,7 +165,8 @@ class Placement:
     def __init__(self, min_free_mb: int, retry_seconds: int, clock: Callable[[], float] = time.monotonic) -> None:
         self.device: str = CPU
         self.note: Optional[str] = None  # why the card is not used
-        self.fault: Optional[str] = None  # a fault of the program, for the health answer
+        # A fault of the program, for the health answer. Kept until a restart: no move of the model repairs it.
+        self.fault: Optional[str] = None
         self.generation = 0  # changes with every move, so a render can tell that the model moved under it
         self._min_free_mb = min_free_mb
         self._retry_seconds = retry_seconds
@@ -197,19 +206,22 @@ class Placement:
                 release_card()  # after the model on the card and its voice states were dropped
         return True
 
+    def _card_is_due(self) -> bool:
+        """True when the model is off the card and the card has rested."""
+        began = self._rest_began
+        if self.device == CARD or self._retry_seconds <= 0 or began is None:
+            return False
+        return self._clock() - began >= self._retry_seconds
+
     def try_card_again(self, load: Callable, adopt: Callable) -> None:
         """Move back to the card once it has rested; the model in use stays until a new one is on the card."""
-        began = self._rest_began
-        if (
-            self.device == CARD
-            or self._retry_seconds <= 0
-            or began is None
-            or self._clock() - began < self._retry_seconds
-        ):
+        if not self._card_is_due():
             return
         if not self._lock.acquire(blocking=False):
             return  # another render is at it
         try:
+            if not self._card_is_due():
+                return  # another render finished a try between the question and the lock
             self._rest_began = self._clock()
             if card_refusal(self._min_free_mb) is None:
                 model = _load_for_the_card(load)  # one load only: a request is waiting

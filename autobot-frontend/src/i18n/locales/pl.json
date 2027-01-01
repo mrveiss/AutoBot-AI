@@ -595,9 +595,22 @@
         "speakingInterrupt": "Mówi — możesz przerwać w dowolnej chwili",
         "speaking": "AutoBot mówi...",
         "serverError": "Usługa głosowa zgłosiła błąd. Spróbuj ponownie.",
-        "sessionLimit": "Sesja głosowa osiągnęła limit i została zakończona."
+        "sessionLimit": "Sesja głosowa osiągnęła limit i została zakończona.",
+        "costUnknown": "Sesja głosowa została zakończona, ponieważ nie można obliczyć jej kosztu, więc nie dało się sprawdzić limitu kosztów."
       },
-      "realtimeWebrtc": "WebRTC w czasie rzeczywistym"
+      "realtimeWebrtc": "WebRTC w czasie rzeczywistym",
+      "realtimeProviderChanged": "Dostawcę głosu zmieniono na {name}. Zacznij od nowa, aby z niego korzystać.",
+      "realtimeProviderNamed": "Głos w czasie rzeczywistym korzysta z {name}. Zacznij od nowa, aby go używać.",
+      "realtimeNotShown": "Głos w czasie rzeczywistym nie jest skonfigurowany.",
+      "realtimeListUnavailable": "Nie udało się wczytać listy dostawców głosu. Spróbuj ponownie za chwilę.",
+      "realtimeUnavailableFor": "Głos w czasie rzeczywistym z {name} jest niedostępny.",
+      "realtimeUnavailable": "Głos w czasie rzeczywistym jest niedostępny. Aby prowadzić zwykłą rozmowę głosową, wybierz inny tryb głosowy; korzysta on ze skonfigurowanego dla niego silnika mowy.",
+      "realtimeNotConfigured": "{label} · nieskonfigurowane; administrator ustawia AUTOBOT_VOICE_REALTIME_PROVIDER",
+      "realtimeProviderOff": "{label} · {name} · niedostępne",
+      "realtimePriceUnknown": "Cena modelu głosowego czasu rzeczywistego nie jest znana, więc połączenie nie zostało rozpoczęte.",
+      "realtimePriceSet": "Ustaw ją na stronie „Ceny modeli”; nowa cena zaczyna obowiązywać w ciągu kilku minut.",
+      "realtimePriceAsk": "Poproś administratora o jej ustawienie.",
+      "realtimePriceListUnavailable": "Cennik jest teraz niedostępny. Spróbuj ponownie za chwilę."
     },
     "typing": {
       "aiAssistant": "Asystent AI",
@@ -830,6 +843,14 @@
     "micProcessing": {
       "label": "Oczyszczanie dźwięku z mikrofonu",
       "hint": "Usuwanie echa, tłumienie szumów i automatyczne wzmocnienie, aby głos asystenta z głośników nie był słyszany jako Twój. Wyłącz przy zestawie słuchawkowym lub mikrofonie studyjnym."
+    },
+    "costUnknown": "Nieznany",
+    "costUnknownSessions": "Nieuwzględnione: {count} o nieznanym koszcie",
+    "tryOut": {
+      "label": "Tekst do wypróbowania",
+      "button": "Wypróbuj ten głos",
+      "running": "Generowanie…",
+      "failed": "Nie udało się wypróbować głosu. Spróbuj ponownie."
     },
     "consent": {
       "title": "Zgoda osoby mówiącej",
@@ -4537,6 +4558,10 @@
       "fieldInputPrice": "Cena wejściowa (za 1M tokenów)",
       "fieldOutputPrice": "Cena wyjściowa (za 1M tokenów)",
       "fieldCacheReadPrice": "Cena odczytu z pamięci podręcznej (za 1M tokenów)",
+      "fieldAudioInputPrice": "Cena wejścia audio (za 1M tokenów)",
+      "fieldAudioOutputPrice": "Cena wyjścia audio (za 1M tokenów)",
+      "fieldAudioCachePrice": "Cena wejścia audio z pamięci podręcznej (za 1M tokenów)",
+      "realtimeRates": "Głos w czasie rzeczywistym wymaga cen wejścia, wyjścia, odczytu z pamięci podręcznej, wejścia audio i wyjścia audio. Pusta cena pamięci podręcznej lub audio jest pobierana z cennika.",
       "fieldCacheWritePrice": "Cena zapisu do pamięci podręcznej (za 1M tokenów)"
     },
     "mcpServers": {

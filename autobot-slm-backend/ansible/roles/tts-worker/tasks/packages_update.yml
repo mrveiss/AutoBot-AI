@@ -60,9 +60,11 @@
             tts_packages_report: >-
               {{ inventory_hostname }}:
               {% if venv_install_error %}FAILED at {{ venv_install_error }}; {{ 'the speech venv imports'
-              if venv_imports | bool else 'the venv does not import, so the worker was not restarted' }}
+              if venv_imports | bool else 'the venv does not import' if not tts_worker_installed | default(true) | bool
+              else 'the venv does not import, so the worker was not restarted' }}
               {% else %}torch {{ _tts_torch_before.stdout | default('', true) or 'not installed' }} before,
-              {{ (_tts_torch_build_after.stdout | default('', true)).split(' ') | first }} now{% endif %}
+              {{ (_tts_torch_build_after.stdout | default('', true)).split(' ') | first }} now{% endif %}{{
+              '' if tts_worker_installed | default(true) | bool else '; no worker deployed, not restarted' }}
           tags: ['tts', 'packages', 'deps']
 
         - name: "TTS Worker | Say that the package step failed"
@@ -86,6 +88,7 @@
         tts_venv_imports: "{{ _tts_after_failure.rc | default(1) == 0 }}"
         tts_packages_report: >-
           {{ inventory_hostname }}: FAILED at "{{ ansible_failed_task.name }}", see the step's output{{
-          '' if _tts_after_failure.rc | default(1) == 0
+          '; no worker deployed, not restarted' if not tts_worker_installed | default(true) | bool
+          else '' if _tts_after_failure.rc | default(1) == 0
           else '; the venv does not import, so the worker was not restarted' }}
       tags: ['tts', 'packages', 'deps']

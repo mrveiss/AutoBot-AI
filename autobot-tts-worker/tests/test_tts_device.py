@@ -8,8 +8,11 @@ Runs the deployed ``tts_device.py`` and the worker's OWN fallback, with torch an
 """
 
 import asyncio
+import contextlib
 import logging
 import sys
+import tempfile
+import threading
 import types
 import weakref
 from pathlib import Path
@@ -241,6 +244,34 @@ def test_cloning_is_refused_by_the_model_that_would_render_it():
     model.generate_audio.assert_not_called()
 
 
+def test_a_voice_is_not_created_by_a_model_without_the_cloning_weights():
+    model = MagicMock(has_voice_cloning=False)
+    worker = load_tts_worker_template(
+        {"_run_create_voice", "CloningUnavailable"}, provide={"_read_reference": lambda path: None, "_model": model}
+    )
+
+    with patch.dict("sys.modules", {"pocket_tts": MagicMock()}), pytest.raises(worker["CloningUnavailable"]):
+        worker["_run_create_voice"]("Mine", "ref.wav")
+
+    model.get_state_for_audio_prompt.assert_not_called()
+
+
+def test_create_voice_says_not_available_without_the_cloning_weights():
+    app = types.SimpleNamespace(post=lambda *_a, **_k: lambda route: route)
+
+    def create(*_args):
+        raise worker["CloningUnavailable"]()
+
+    provide = {"app": app, "_model_loaded": True, "_parse_consent": lambda raw: None, "_run_create_voice": create}
+    worker = load_tts_worker_template({"create_voice", "CloningUnavailable"}, provide=provide)
+    upload = types.SimpleNamespace(read=AsyncMock(return_value=b"reference"), filename="ref.wav")
+
+    with pytest.raises(worker["HTTPException"]) as refused:
+        asyncio.run(worker["create_voice"]("Mine", upload, ""))
+
+    assert refused.value.status_code == 503 and refused.value.detail == worker["CLONING_UNAVAILABLE_MESSAGE"]
+
+
 def test_a_card_that_is_switched_off_is_not_used_at_start_nor_on_a_retry(monkeypatch):
     monkeypatch.setenv("TTS_FORCE_CPU", "true")
     device, now, model = _device(), [1000.0], MagicMock()
@@ -333,3 +364,96 @@ def test_the_card_is_tried_again_after_it_has_rested(rest, waited, device_after)
 
     assert placement.device == device_after
     assert len(adopted) == (2 if device_after == "cuda" else 1)
+
+
+def test_a_model_that_does_not_say_it_can_clone_is_not_used_for_cloning():
+    model = types.SimpleNamespace(config=None)
+    worker = load_tts_worker_template(
+        {"_adopt_model", "_run_clone_synthesis", "CloningUnavailable"},
+        provide={"_read_reference": lambda path: None, "_to_wav_bytes": lambda audio, rate: audio},
+    )
+
+    worker["_adopt_model"](model)
+
+    assert worker["_voice_cloning_loaded"] is False
+    with pytest.raises(worker["CloningUnavailable"]):
+        worker["_run_clone_synthesis"]("hi", "ref.wav")
+
+
+def test_a_retry_that_finished_before_the_lock_was_taken_is_not_repeated():
+    device, now, adopted = _device(), [1000.0], []
+    placement = device.Placement(2048, 300, clock=lambda: now[0])
+    placement.load(MagicMock)
+    placement.fall_back(RuntimeError("CUDA out of memory"), placement.generation, MagicMock, adopted.append)
+    load, lock = MagicMock(), placement._lock
+
+    class _OtherRenderFirst:
+        def acquire(self, blocking=True):
+            placement._lock = lock  # the other render takes the real one and finishes its try
+            placement.try_card_again(load, adopted.append)
+            return lock.acquire(blocking=blocking)
+
+        def release(self):
+            lock.release()
+
+    now[0] += 300
+    placement._lock = _OtherRenderFirst()
+    placement.try_card_again(load, adopted.append)
+
+    assert load.call_count == 1 and placement.device == "cuda" and not lock.locked()
+
+
+def _recording_route(route: str, provide: dict) -> dict:
+    app = types.SimpleNamespace(post=lambda *_a, **_k: lambda handler: handler)
+    base = {"app": app, "_model_loaded": True, "_hf_auth_ok": True, "_voice_cloning_loaded": True}
+    return load_tts_worker_template({route}, provide={**base, **provide})
+
+
+_ROUTES = [
+    ("clone_voice", "_run_clone_synthesis", ("hi",)),
+    ("create_voice", "_run_create_voice", ("name",)),
+]
+
+
+@pytest.mark.parametrize(("route", "work", "first"), _ROUTES, ids=["clone", "create"])
+def test_a_request_cancelled_while_its_recording_is_written_leaves_no_file(monkeypatch, tmp_path, route, work, first):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    writing, go = threading.Event(), threading.Event()
+
+    def held(make):
+        def wrapper(*args, **kwargs):
+            writing.set()
+            assert go.wait(5)
+            return make(*args, **kwargs)
+
+        return wrapper
+
+    worker = _recording_route(route, {work: lambda *_args: b"audio"})
+    worker["tts_device"].tempfile = types.SimpleNamespace(
+        mkstemp=held(tempfile.mkstemp), NamedTemporaryFile=held(tempfile.NamedTemporaryFile)
+    )
+    upload = types.SimpleNamespace(read=AsyncMock(return_value=b"reference"), filename="ref.wav")
+    kwargs = {"consent": ""} if route == "create_voice" else {}
+
+    async def cancel_during_the_write() -> None:
+        request = asyncio.create_task(worker[route](*first, upload, **kwargs))
+        assert await asyncio.to_thread(writing.wait, 5)
+        request.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await request
+        go.set()
+
+    asyncio.run(cancel_during_the_write())  # returns once the worker thread has ended
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_recording_that_cannot_be_written_leaves_no_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    use = MagicMock()
+
+    with pytest.raises(TypeError):
+        load_tts_device().with_temp_file("not bytes", ".wav", use)
+
+    assert list(tmp_path.iterdir()) == []
+    use.assert_not_called()
