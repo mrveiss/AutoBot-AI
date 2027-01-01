@@ -1105,6 +1105,18 @@
         - _backend_venv_after_put_back.rc | default(1) != 0
       tags: [always]
 
+    # #24515: a release can declare a new run-time package, and only a full provisioning installed it. The
+    # role's own task file, before the new code lands: a package that cannot be installed stops the update here.
+    - name: "[PLAY 2] Backend | Install the system packages components declare (#24515)"
+      ansible.builtin.include_role:
+        name: backend
+        tasks_from: system_packages
+        apply:
+          become: true
+          tags: [backend, packages]
+      when: "'backend' in group_names"
+      tags: [backend, packages]
+
     - name: "[PLAY 2] Backend | Deploy autobot-backend"
       unarchive:
         src: "{{ deploy_tmp }}/backend.tar.gz"
