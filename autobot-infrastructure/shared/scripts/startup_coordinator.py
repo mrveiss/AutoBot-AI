@@ -226,7 +226,7 @@ class StartupCoordinator:
         if component.health_url.startswith("http"):
             # Issue #359: Use async HTTP client instead of blocking requests
             timeout = aiohttp.ClientTimeout(total=self.health_check_timeout)
-            # raw-session: start-up gate: a new connection shows the process now running accepts one
+            # raw-session: health probe: a new connection each time shows the process now running accepts one
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(component.health_url) as response:
                     return response.status == 200

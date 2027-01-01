@@ -297,7 +297,7 @@ class ComprehensiveLogAggregator:
             # Stream logs in a separate thread to avoid blocking
             def stream_logs():
                 try:
-                    for log_line in container.logs(stream=True, follow=True, timestamps=True):
+                    for log_line in container.logs(stream=True, follow=True, timestamps=True, tail=0):
                         _process_docker_log_line(
                             log_line,
                             container,

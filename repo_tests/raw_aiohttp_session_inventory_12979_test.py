@@ -66,7 +66,6 @@ INVENTORY: dict[str, int] = {
     _BACKEND + "api/provider_auth.py": 1,
     _BACKEND + "content_reach/_url_guard.py": 1,
     _BACKEND + "knowledge/connectors/oauth_flow.py": 1,
-    _BACKEND + "orchestration/dag_executor.py": 1,
     _BACKEND + "services/npu_client.py": 1,
     _BACKEND + "services/npu_pipeline/dispatcher.py": 1,
     _BACKEND + "services/npu_pipeline/npu_client.py": 1,
@@ -106,7 +105,6 @@ CATEGORY: dict[str, str] = {
     _BACKEND + "api/provider_auth.py": "own-connector",
     _BACKEND + "content_reach/_url_guard.py": "own-connector",
     _BACKEND + "knowledge/connectors/oauth_flow.py": "own-connector",
-    _BACKEND + "orchestration/dag_executor.py": "own-connector",
     _BACKEND + "services/npu_client.py": "long-lived",
     _BACKEND + "services/npu_pipeline/dispatcher.py": "long-lived",
     _BACKEND + "services/npu_pipeline/npu_client.py": "long-lived",
@@ -276,7 +274,7 @@ def _category_holds(path: str, category: str, source: str, sites: tuple[Site, ..
         # Every site stores or hands out the session instead of consuming it in one ``async with``.
         return bool(sites) and all(site.bound for site in sites)
     if category == "own-connector":
-        # A connector (pinned address or TLS context) belongs to the session, not to a request.
+        # A pinned connector belongs to the session. A TLS context alone does not: pass ``ssl=`` per request.
         return bool(sites) and all({"connector", "**"} & set(site.keywords) for site in sites)
     if category == "entrypoint":
         return has_main_guard(parse_cache.parse(source))
