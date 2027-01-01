@@ -55,5 +55,5 @@ A generated file holds only what could be lifted. A key with no translation is l
 text, and `fallbackLocale: 'en'` renders the English string. The lifting rule takes a translation that the main app
 already has for the same English text; where the main app's translations disagree below the majority threshold, the
 key is left out. `python3 scripts/lift_locale_translations.py --app autobot-slm-frontend/src/locales --refusals` counts
-the keys left out, per locale and reason. `repo_tests/lift_locale_refusals_20199_test.py` holds each locale's share of
-English prose under a ceiling. `npm run check:locales` checks for keys `en.json` lacks and for shape drift only.
+the keys left out, per locale and reason. `repo_tests/slm_lost_translations_17486_test.py` fails when a string that was
+translated at the base commit would show English. `npm run check:locales` checks for keys `en.json` lacks and for shape drift only.

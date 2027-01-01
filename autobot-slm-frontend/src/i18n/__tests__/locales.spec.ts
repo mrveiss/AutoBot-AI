@@ -142,4 +142,18 @@ describe('translation actually resolves', () => {
     expect(i18n.global.t('orchestrationView.serviceCount', { count: 1 }, 1)).toBe('1 service')
     expect(i18n.global.t('orchestrationView.serviceCount', { count: 3 }, 3)).toBe('3 services')
   })
+
+  it('stays quiet when only English has the key, and warns when English lacks it too (#17486)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    setLocale('he')
+
+    i18n.global.t('orchestrationView.serviceCount', { count: 1 }, 1)
+    expect(warn).not.toHaveBeenCalled()
+
+    const builtAtRunTime = ['orchestrationView', 'noSuchKey'].join('.')
+    i18n.global.t(builtAtRunTime)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0].join(' ')).toContain(builtAtRunTime)
+    warn.mockRestore()
+  })
 })

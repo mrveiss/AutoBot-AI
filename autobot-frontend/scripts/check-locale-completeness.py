@@ -8,8 +8,8 @@ Verifies the KEYS of the non-English locale files against en.json: no key en.jso
 object where en.json has a string, and (without --allow-missing) every en.json key present.
 It does not measure translation: a key holding the English text passes here. Copies are counted
 by repo_tests/locale_english_copies_test.py (main app), lost translations by
-repo_tests/i18n_untranslated_ratchet_test.py (main app), and the SLM's untranslated share by
-repo_tests/lift_locale_refusals_20199_test.py (#17486).
+repo_tests/i18n_untranslated_ratchet_test.py (main app) and
+repo_tests/slm_lost_translations_17486_test.py (SLM) (#17486).
 
 Usage:
     python3 scripts/check-locale-completeness.py

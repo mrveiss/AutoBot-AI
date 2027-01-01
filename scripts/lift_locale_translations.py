@@ -16,7 +16,8 @@ such key, and vue-i18n's ``fallbackLocale: 'en'`` renders the English string at
 run time -- the same words a copy would have shown, which is what the main app
 does (#22746). The difference is that a copy reads as a translated key to every
 tool, and an absent one can be counted:
-``repo_tests/lift_locale_refusals_20199_test.py`` does, per locale.
+``--refusals`` does, per locale and reason. A translation lost against the base commit
+fails ``repo_tests/slm_lost_translations_17486_test.py``.
 
 THE LIFTING RULE, and its two refusals, because a wrong translation is worse
 than a visible English one:

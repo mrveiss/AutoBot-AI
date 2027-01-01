@@ -57,9 +57,9 @@ from __future__ import annotations
 
 import json
 import sys
-from collections import Counter
 
 import pytest
+from repo_tests._lost_translations import lost_translations
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_text
 
@@ -111,31 +111,6 @@ def test_a_key_a_locale_does_not_carry_is_counted_as_untranslated() -> None:
     assert _untranslated_keys(english, {}) == [key], "absent must count — the runtime renders English either way"
     assert _untranslated_keys(english, {key: "Une phrase assez longue pour compter"}) == []
     assert _untranslated_keys({key: "OK"}, {}) == [], "the length filter still applies to a missing key"
-
-
-def lost_translations(
-    base_english: dict[str, str], base_locale: dict[str, str], english: dict[str, str], locale: dict[str, str]
-) -> list[str]:
-    """Keys whose translation at the base is gone, leaving out keys `en.json` added or reworded.
-
-    A key renamed in `en.json` keeps its text, so a new key is that key moved, and owes the translation
-    it had, when exactly one key went away with that text and no older key still holds it. Anything less
-    certain would refuse an unrelated PR for a string that merely reads the same.
-    """
-    translated_at_base = set(base_english) - set(_untranslated_keys(base_english, base_locale))
-    vanished = Counter(text for key, text in base_english.items() if key not in english)
-    still_held = {text for key, text in english.items() if key in base_english}
-    moved_texts = {
-        base_english[key]
-        for key in translated_at_base - set(english)
-        if vanished[base_english[key]] == 1 and base_english[key] not in still_held
-    }
-    return sorted(
-        key
-        for key in _untranslated_keys(english, locale)
-        if (key in translated_at_base and base_english[key] == english[key])
-        or (key not in base_english and english[key] in moved_texts)
-    )
 
 
 def _at_base(code: str) -> dict[str, str]:

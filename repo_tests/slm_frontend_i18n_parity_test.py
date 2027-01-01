@@ -176,8 +176,8 @@ def test_no_locale_has_a_key_english_lacks(locale: str) -> None:
     """A locale may lag en.json, never lead it: a key only a locale has is text no screen can show.
 
     A key the generator cannot lift is absent on purpose (#17486) and renders the English string
-    through ``fallbackLocale``; how many are absent is ratcheted in
-    ``lift_locale_refusals_20199_test.py``.
+    through ``fallbackLocale``; one that was translated at the base may not become absent
+    (``slm_lost_translations_17486_test.py``).
     """
     extra = sorted(_keys(locale) - _keys("en"))
     assert not extra, f"{locale}.json has {len(extra)} keys en.json lacks, for example {extra[:5]}"

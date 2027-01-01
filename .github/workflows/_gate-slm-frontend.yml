@@ -139,8 +139,8 @@ jobs:
 
       # #14781: the console ships all 11 locales. A generated locale omits what the generator
       # cannot lift (#17486), so `check:locales` asks only for no key en.json lacks and no shape
-      # drift; how many strings fall back to English is ratcheted in
-      # repo_tests/lift_locale_refusals_20199_test.py. The files are generated (#22744), so a hand-edit has nothing to drift from.
+      # drift; a translation lost against the base is refused by
+      # repo_tests/slm_lost_translations_17486_test.py. The files are generated (#22744), so a hand-edit has nothing to drift from.
       - name: Locale parity
         if: inputs.slm_frontend == 'true'
         run: npm run check:locales

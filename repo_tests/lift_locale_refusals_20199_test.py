@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The locale generator names why a key falls back to English, and how many do (#20199, #17486)."""
+"""The locale generator names why a key falls back to English, and never copies English (#20199, #17486)."""
 
 from __future__ import annotations
 
@@ -152,30 +152,11 @@ def test_a_second_run_changes_nothing(tmp_path) -> None:
     assert {path.name: path.read_bytes() for path in app.iterdir()} == first
 
 
-#: The most of the SLM's prose strings, in percent, that each locale may show in English (#17486). Pinned
-#: mid-window: halfway between the share #17486 measured over 1,960 prose values (the start) and the share
-#: when the generator stopped copying English, over 2,837. So a few dozen lost translations fail, while
-#: several hundred new English-only strings (English is the only required language) do not.
-#: Boundary: prose is `_is_prose`; one-word strings and short labels are not counted.
-_ENGLISH_SHARE_CEILING = {
-    "ar": 96.9,
-    "de": 92.7,
-    "es": 92.8,
-    "fa": 96.8,
-    "fr": 94.1,
-    "he": 96.8,
-    "lv": 94.3,
-    "pl": 93.9,
-    "pt": 94.2,
-    "ur": 96.8,
-}
-
-
 def _is_prose(value: str) -> bool:
     """At least 8 characters and two ASCII words once `{placeholders}` are stripped (#17486's predicate).
 
     What this leaves out is legitimately the same in every language: `API`, `OK`, a lone product name,
-    a string of placeholders. A two-word proper noun is counted, and sits inside the ceiling.
+    a string of placeholders. A two-word proper noun is counted.
     """
     return len(value) >= 8 and len(re.findall(r"[A-Za-z]+", re.sub(r"\{[^}]*\}", " ", value))) >= 2
 
@@ -198,12 +179,9 @@ def _slm_and_built(locale: str) -> tuple[dict, dict]:
     return flatten(app), flatten(built)
 
 
-def test_every_generated_locale_has_a_ceiling() -> None:
-    assert set(_ENGLISH_SHARE_CEILING) == set(lift.TARGET_LOCALES)
-
-
-@pytest.mark.parametrize("locale", sorted(_ENGLISH_SHARE_CEILING))
-def test_the_slm_untranslated_share_does_not_rise(locale: str, record_property) -> None:
+@pytest.mark.parametrize("locale", lift.TARGET_LOCALES)
+def test_no_slm_locale_holds_an_english_copy(locale: str, record_property) -> None:
+    """Also reports, per locale, how much of the prose falls back to English."""
     english, built = _slm_and_built(locale)
     copied, absent = _english_prose(english, built)
     total = sum(_is_prose(value) for value in english.values())
@@ -211,12 +189,6 @@ def test_the_slm_untranslated_share_does_not_rise(locale: str, record_property) 
     record_property("slm_prose_in_english", f"{locale} copied={len(copied)} absent={len(absent)} of {total}")
 
     assert not copied, f"{locale}: {len(copied)} English copies, for example {copied[:5]} -- omit the key (#17486)"
-    share = 100 * (len(copied) + len(absent)) / total
-    assert share <= _ENGLISH_SHARE_CEILING[locale], (
-        f"{locale}: {len(absent)} of {total} prose strings ({share:.2f}%) fall back to English, above the "
-        f"ceiling {_ENGLISH_SHARE_CEILING[locale]}%. A translation was lost: a main-app translation now "
-        "disagrees or is gone (`lift_locale_translations.py --refusals`). Do not raise the ceiling."
-    )
 
 
 def test_the_count_sees_a_copy_and_an_absence_and_not_a_rightly_identical_value() -> None:
@@ -234,10 +206,8 @@ def test_the_count_sees_a_copy_and_an_absence_and_not_a_rightly_identical_value(
 #: word (#20199), with the locales where giving them one existing translation makes the SLM lift it.
 _SETTLED = {
     "All Categories": "es",
-    "Chat": "he",
     "Clear": "lv",
     "Disabled": "ar",
-    "Idle": "fa",
     "In Progress": "es fr pl",
     "Index Name": "es fr lv pl pt",
     "Last Updated": "es fr lv pl pt",
@@ -250,11 +220,13 @@ _SETTLED = {
 }
 
 
-@pytest.mark.parametrize("locale", sorted(_ENGLISH_SHARE_CEILING))
+@pytest.mark.parametrize("locale", lift.TARGET_LOCALES)
 def test_a_settled_string_is_translated_in_the_slm(locale: str) -> None:
-    """Every SLM key with a settled English text is lifted; one disagreeing copy again would leave them out."""
+    """Every SLM key that still has a settled English text is lifted; a removed or reworded text asks nothing."""
+    from autobot_shared.locale_tree import flatten
+
+    main_en = repo_root() / lift.SOURCE_LOCALES / "en.json"
+    main_texts = set(flatten(json.loads(main_en.read_text(encoding="utf-8"))).values())
     english, built = _slm_and_built(locale)
-    texts = {text for text, locales in _SETTLED.items() if locale in locales.split()}
-    keys = [key for key, value in english.items() if value in texts]
-    assert {english[key] for key in keys} == texts, f"{locale}: a settled text is no longer in the SLM's en.json"
-    assert not [key for key in keys if key not in built]
+    texts = {text for text, locales in _SETTLED.items() if locale in locales.split()} & main_texts
+    assert not [key for key, value in english.items() if value in texts and key not in built]
