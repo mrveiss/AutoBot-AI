@@ -674,7 +674,7 @@ class GraphEntityExtractor:
             List of high-confidence facts
         """
         extraction_result = await self.extractor.extract_facts_from_text(
-            text=combined_text,
+            content=combined_text,
             source=f"Conversation {conversation_id}",
             max_facts=50,
         )

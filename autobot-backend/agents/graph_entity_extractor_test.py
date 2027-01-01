@@ -15,6 +15,7 @@ Test Strategy:
 - Test batch processing and error handling
 """
 
+import inspect
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -25,6 +26,7 @@ from agents.graph_entity_extractor import (
     GraphEntityExtractor,
     RelationCandidate,
 )
+from agents.knowledge_extraction_agent import KnowledgeExtractionAgent
 from autobot_memory_graph.core import RELATION_TYPES
 from autobot_memory_graph.owner_scope import OwnerScope
 from models.atomic_fact import AtomicFact, FactType, TemporalType
@@ -151,8 +153,10 @@ async def test_extract_and_populate_basic(entity_extractor, mock_extraction_agen
 
     result = await _EXTRACT(entity_extractor, conversation_id="test-123", messages=messages, owner=_OWNER)
 
-    # Verify extraction agent was called (composition)
+    # Verify extraction agent was called (composition), by the argument names it takes
     mock_extraction_agent.extract_facts_from_text.assert_called_once()
+    sent = mock_extraction_agent.extract_facts_from_text.await_args
+    inspect.signature(KnowledgeExtractionAgent.extract_facts_from_text).bind(None, *sent.args, **sent.kwargs)
 
     # Verify entities were created
     assert result.entities_created > 0
