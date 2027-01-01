@@ -2021,8 +2021,7 @@ watch(viewMode, async (newMode) => {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-2);
-  min-height: 200px; max-height: 70vh;
-  overflow-y: auto;
+  min-height: 200px; /* no scroll of its own: the container scrolls (#24369) */
 }
 
 .orphaned-item {

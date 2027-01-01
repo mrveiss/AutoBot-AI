@@ -209,7 +209,7 @@ watch(
     </div>
 
     <!-- Participant list -->
-    <div class="overflow-y-auto custom-scrollbar relative">
+    <div class="relative">
       <!-- Empty state -->
       <div
         v-if="participantsWithRoles.length === 0"
@@ -345,23 +345,5 @@ watch(
 
 .participant-move {
   transition: transform var(--duration-300) var(--ease-out);
-}
-
-/* Custom scrollbar */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(156, 163, 175, 0.3);
-  border-radius: var(--radius-default);
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(156, 163, 175, 0.5);
 }
 </style>

@@ -85,6 +85,22 @@ describe('useVirtualList with entries that arrive after mounting (#24369)', () =
     await vi.waitFor(() => expect(wrapper.get('p').text()).toBe('0'))
   })
 
+  it('scrolls its container to the top when most entries are filtered away', async () => {
+    vi.stubGlobal('ResizeObserver', ControlledResizeObserver)
+    const { wrapper, items } = mountList()
+    items.value = Array.from({ length: 100 }, (_, id) => ({ id }))
+    await nextTick()
+    Object.defineProperty(wrapper.element, 'scrollTop', { value: 2000, writable: true })
+    wrapper.element.dispatchEvent(new Event('scroll'))
+    await nextTick()
+
+    items.value = items.value.slice(0, 10)
+    await nextTick()
+
+    expect(wrapper.element.scrollTop).toBe(0)
+    expect(wrapper.findAll('p').length).toBeGreaterThan(0)
+  })
+
   it('stops observing when the list is unmounted', async () => {
     vi.stubGlobal('ResizeObserver', ControlledResizeObserver)
     const { wrapper } = mountList()

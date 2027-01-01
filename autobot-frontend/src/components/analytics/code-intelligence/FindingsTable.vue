@@ -328,6 +328,8 @@ function copyPath(finding: Finding): void {
   overflow-x: auto;
   max-height: 600px;
   overflow-y: auto;
+  /* The spacer rows are estimates: anchoring to them would make the position jump back and forth (#24369) */
+  overflow-anchor: none;
 }
 
 table {

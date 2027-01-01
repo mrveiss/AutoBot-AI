@@ -285,8 +285,9 @@ export function useVirtualScroll<T = unknown>(options: UseVirtualScrollOptions<T
     () => items.value.length,
     (newLength, oldLength) => {
       if (newLength < oldLength / 2) {
-        // Items significantly reduced, reset scroll
+        // Items significantly reduced, reset scroll: the element too, or the rows are drawn off screen (#24369)
         scrollTop.value = 0
+        if (containerRef.value) containerRef.value[opts.horizontal ? 'scrollLeft' : 'scrollTop'] = 0
       }
     }
   )
