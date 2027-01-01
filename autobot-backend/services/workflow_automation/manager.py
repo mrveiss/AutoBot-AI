@@ -66,7 +66,7 @@ class WorkflowAutomationManager:
         self.completed_workflows: Dict[str, ActiveWorkflow] = {}
 
         # Composition: delegate to specialized components
-        self.messenger = WorkflowMessenger()
+        self.messenger = WorkflowMessenger(self)  # #24505: notices follow the ownership of its workflows
         # Issue #3101: Wire notification service into executor.
         self._notification_service = NotificationService()
         self.executor = WorkflowExecutor(

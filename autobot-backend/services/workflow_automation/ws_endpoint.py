@@ -41,7 +41,7 @@ async def serve_workflow_socket(websocket: WebSocket, session_id: str, manager) 
     user = await open_authenticated_ws(websocket)
     if user is None:
         return
-    if not messenger.claim_session(session_id, websocket, user.get("username")):
+    if not messenger.claim_session(session_id, websocket, user.get("username"), user):
         await websocket.close(code=1008, reason="Session belongs to another user")
         return
     try:

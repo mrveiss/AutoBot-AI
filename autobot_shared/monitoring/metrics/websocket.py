@@ -33,6 +33,7 @@ DROP_NS_GATEWAY = "gateway"
 DROP_NS_LLC = "llc"
 DROP_NS_LONG_RUNNING = "long_running_operations"
 DROP_NS_QUEUES = "queues"  # #23256: bounded hot-path queues (see autobot_shared.bounded_queue)
+DROP_NS_WORKFLOW_NOTICES = "workflow_notices"  # #24505: the workflow session socket
 DROP_REASON_BROADCAST_CALLBACK_FAILED = "broadcast_callback_failed"
 DROP_REASON_CLIENT_SEND_FAILED = "client_send_failed"
 DROP_REASON_QUEUE_FULL = "queue_full"
