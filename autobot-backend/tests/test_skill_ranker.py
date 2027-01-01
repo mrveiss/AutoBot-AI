@@ -15,6 +15,7 @@ import pytest
 
 from knowledge.embedding_cache import EmbeddingCache
 from services.skill_management.skill_ranker import SkillRanker, get_skill_ranker
+from skills.base_skill import BaseSkill, SkillManifest
 
 
 class TestSkillRanker:
@@ -301,7 +302,6 @@ class TestRegistrySkillsReachThePrompt:
     @pytest.mark.asyncio
     async def test_an_enabled_skill_is_named_and_a_disabled_one_is_not(self, monkeypatch):
         from prompt_manager import build_skill_clause
-        from skills.base_skill import BaseSkill, SkillManifest
         from skills.registry import SkillRegistry
 
         def _skill(name):
