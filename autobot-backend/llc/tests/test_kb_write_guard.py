@@ -17,6 +17,7 @@ import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from autobot_shared.testkit.statement_count import count_statements
 from llc.kb import write_guard
 from llc.kb.write_guard import assert_not_writing_to_ancestor_kb, is_company_below
 from llc.tests import _e2e_harness  # noqa: F401  # JSONB on SQLite, and the models Organization relates to
@@ -145,6 +146,14 @@ async def test_the_knowledge_base_is_told_which_company_is_below(session, monkey
     monkeypatch.setattr(write_guard, "get_async_session_factory", lambda: opened)
     assert await is_company_below(str(company), str(named)) is below
     assert connections.provider(KNOWLEDGE_ORGANIZATION_WRITE) is is_company_below
+
+
+@pytest.mark.asyncio
+async def test_the_chain_of_companies_is_read_in_one_statement(session):
+    with count_statements(session.bind) as sent:
+        assert await write_guard._is_below(session, GRANDPARENT, CHILD) is True
+
+    assert len(sent) == 1
 
 
 @pytest.mark.asyncio

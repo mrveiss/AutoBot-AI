@@ -247,7 +247,7 @@ async def list_budgets(
     svc = get_budget_service()
     out: List[Dict[str, Any]] = []
     for row in rows:
-        remaining, is_over, alert = await svc.check_budget(session, row.agent_id, row.company_id)
+        remaining, is_over, alert = await svc.check_budget(session, row.agent_id, row.company_id, row=row)
         out.append(
             {
                 "agent_id": row.agent_id,

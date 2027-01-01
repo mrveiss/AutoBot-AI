@@ -13,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .errors import CompanyOsConflict, CompanyOsNotFound, GraphInvalid
-from .loaders import require_role_in_company
+from .loaders import require_roles_in_company
 from .plan_gate import derive_handoffs, map_errors, map_warnings
 from .plan_types import CompanyWorkflowPlan, Edge, Lane, Step
 
@@ -26,9 +26,7 @@ async def check_roles(session: AsyncSession, company_id: uuid.UUID, lanes: Seque
 
     Reads the ``roles`` table only. Nothing here, or anywhere in the planner, creates a role.
     """
-    for lane in lanes:
-        if lane.role_id is not None:
-            await require_role_in_company(session, company_id, lane.role_id)
+    await require_roles_in_company(session, company_id, [lane.role_id for lane in lanes if lane.role_id is not None])
 
 
 def check_map(lanes: Sequence[Lane], steps: Sequence[Step], edges: Sequence[Edge]) -> List[str]:

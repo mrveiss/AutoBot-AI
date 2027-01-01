@@ -12,7 +12,7 @@ it exactly as they report an id that exists nowhere.
 from __future__ import annotations
 
 import uuid
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +21,7 @@ from llc.models.company_os import LLCProcess, LLCWorkflowNode
 from llc.models.company_os_enums import NodeKind, WorkflowKind
 from models.workflow import Workflow
 
-from .._role_guard import role_exists_in_company
+from .._role_guard import role_exists_in_company, roles_in_company
 from .errors import CompanyOsNotFound
 from .skill_resolution import MetaSkillDef
 
@@ -29,6 +29,14 @@ from .skill_resolution import MetaSkillDef
 async def require_role_in_company(session: AsyncSession, company_id: uuid.UUID, role_id: uuid.UUID) -> None:
     if not await role_exists_in_company(session, company_id, role_id):
         raise CompanyOsNotFound(f"role {role_id} does not exist in this company")
+
+
+async def require_roles_in_company(session: AsyncSession, company_id: uuid.UUID, role_ids: List[uuid.UUID]) -> None:
+    """:func:`require_role_in_company` for several roles in one query; the first unknown one is named."""
+    known = await roles_in_company(session, company_id, role_ids)
+    for role_id in role_ids:
+        if role_id not in known:
+            raise CompanyOsNotFound(f"role {role_id} does not exist in this company")
 
 
 def is_company_os_row(row: object) -> bool:

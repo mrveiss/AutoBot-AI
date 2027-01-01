@@ -23,9 +23,12 @@ from llc.kb.inheritance import KbInheritanceResolver
 from llc.models.enums import WorkItemStatus, WorkItemType
 from llc.models.goal import LLCGoal
 from llc.models.work_item import LLCWorkItem
+from llc.services import budget, work_item_hierarchy
 from llc.services.backlog import BacklogService
 from llc.services.company import CompanyNotFoundError, CompanyService
 from llc.services.company_move_lock import CompanyCycleError, CompanyMoveLockMixin
+from llc.services.company_os.errors import CompanyOsNotFound
+from llc.services.company_os.loaders import require_roles_in_company
 from llc.services.goal import GoalService
 from llc.services.template import _upsert_tags
 
@@ -328,3 +331,48 @@ async def test_extracted_patterns_are_looked_up_at_once(database) -> None:
             await db.commit()
         counts.append(len(selects(sent)))
     assert counts == [1, 1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_the_parent_chain_of_a_work_item_is_checked_in_one_read(database) -> None:
+    engine, maker = database
+    counts = []
+    for rows in (2, 10):
+        company = uuid.uuid4()
+        items = [_work_item(company) for _ in range(rows)]
+        for parent, child in zip(items, items[1:]):
+            child.parent_id = parent.id
+        await _store(maker, *items)
+        async with maker() as db:
+            bottom = await db.get(LLCWorkItem, items[-1].id)
+            with count_statements(engine) as sent:
+                await work_item_hierarchy._assert_no_cycle(db, str(company), None, bottom)
+        counts.append(len(selects(sent)))
+    assert counts == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_the_roles_of_a_plan_are_read_at_once() -> None:
+    company, roles = uuid.uuid4(), [uuid.uuid4() for _ in range(10)]
+    found = MagicMock()
+    found.scalars.return_value = roles
+    db = MagicMock(execute=AsyncMock(return_value=found))
+
+    await require_roles_in_company(db, company, roles)
+    with pytest.raises(CompanyOsNotFound):
+        await require_roles_in_company(db, company, [*roles, uuid.uuid4()])
+
+    assert db.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_budget_row_in_hand_is_not_read_again(monkeypatch) -> None:
+    monkeypatch.setattr(budget._tracker, "get_state", AsyncMock(return_value=None))
+    db = MagicMock(execute=AsyncMock())
+    row = MagicMock(budget_mode="dollars", budget_spent=1, budget_limit=5, tokens_spent=0, token_limit=None)
+    row.alert_threshold = 0.8
+
+    remaining, over, alert = await budget.BudgetService().check_budget(db, "agent", "company", row=row)
+
+    assert (remaining, over, alert) == (4, False, False)
+    db.execute.assert_not_awaited()

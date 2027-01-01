@@ -140,14 +140,19 @@ class LLCLabelService(LLCServiceBase):
         if work_item is None:
             raise WorkItemNotFound(work_item_id)
 
+        wanted = [uuid.UUID(lid) for lid in label_ids]
+        assigned = select(LLCWorkItemLabel.label_id).where(
+            LLCWorkItemLabel.work_item_id == uuid.UUID(work_item_id), LLCWorkItemLabel.label_id.in_(wanted)
+        )
+        have = set((await session.execute(assigned)).scalars())
         added: List[LLCWorkItemLabel] = []
-        for lid in label_ids:
-            existing = await session.get(LLCWorkItemLabel, (uuid.UUID(work_item_id), uuid.UUID(lid)))
-            if existing is not None:
+        for label_id in wanted:
+            if label_id in have:
                 continue
+            have.add(label_id)
             wil = LLCWorkItemLabel(
                 work_item_id=uuid.UUID(work_item_id),
-                label_id=uuid.UUID(lid),
+                label_id=label_id,
                 assigned_by=assigned_by,
             )
             session.add(wil)

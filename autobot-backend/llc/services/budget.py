@@ -477,7 +477,9 @@ class BudgetService(LLCServiceBase):
 
         return cost
 
-    async def check_budget(self, session: AsyncSession, agent_id: str, company_id: str) -> Tuple[Decimal, bool, bool]:
+    async def check_budget(
+        self, session: AsyncSession, agent_id: str, company_id: str, row: Optional[LLCAgentBudget] = None
+    ) -> Tuple[Decimal, bool, bool]:
         """Return (remaining, is_over_limit, alert_triggered) for an agent (GH#6630, GH#8997).
 
         remaining can be negative when spent exceeds limit.
@@ -486,14 +488,15 @@ class BudgetService(LLCServiceBase):
         For DOLLARS mode, remaining is in USD.
 
         Reads from SharedRuntimeBag cache first (GH#6630); falls back to DB
-        on cache miss so correctness is preserved.
+        on cache miss so correctness is preserved. A caller that already holds
+        the agent's *row* passes it, and a miss then sends no query.
         """
         cached = await _tracker.get_state(company_id, agent_id)
         if cached is not None:
             return cached.remaining, cached.is_over_limit, cached.alert_triggered
 
-        result = await session.execute(_for_agent(agent_id, company_id))
-        row = result.scalar_one_or_none()
+        if row is None:
+            row = (await session.execute(_for_agent(agent_id, company_id))).scalar_one_or_none()
 
         if row is None:
             return Decimal("0"), False, False

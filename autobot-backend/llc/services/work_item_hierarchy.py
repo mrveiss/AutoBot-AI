@@ -24,6 +24,7 @@ from ..exceptions import PublicMessageMixin
 from ..models.enums import WorkItemType
 from ..models.sprint import LLCProject
 from ..models.work_item import LLCWorkItem
+from .tree_walk import walk_up
 
 T = WorkItemType
 
@@ -84,19 +85,30 @@ async def _fetch_parent(session: AsyncSession, get: ItemGetter, company_id: str,
     return parent
 
 
-async def _assert_no_cycle(
-    session: AsyncSession, get: ItemGetter, company_id: str, item_id: Optional[str], parent: LLCWorkItem
-) -> None:
+async def _parents_from(session: AsyncSession, company_id: str, start: uuid.UUID) -> Dict[uuid.UUID, uuid.UUID]:
+    """``{id: parent_id}`` of *start* and the company's items above it, in one statement."""
+    above = walk_up(LLCWorkItem.id, LLCWorkItem.parent_id, start)
+    own = LLCWorkItem.company_id == uuid.UUID(str(company_id))
+    stmt = select(LLCWorkItem.id, LLCWorkItem.parent_id).where(LLCWorkItem.id.in_(select(above.c.id)), own)
+    return {row.id: row.parent_id for row in await session.execute(stmt)}
+
+
+async def _assert_no_cycle(session: AsyncSession, company_id: str, item_id: Optional[str], parent: LLCWorkItem) -> None:
     """Walk the parent chain up; refuse if it reaches the item, loops, is too deep, or leaves the company."""
-    seen = set()
-    node: Optional[LLCWorkItem] = parent
-    while node is not None:
-        if item_id is not None and str(node.id) == str(item_id):
+    parents = {} if parent.parent_id is None else await _parents_from(session, company_id, parent.parent_id)
+    node_id, above_id = parent.id, parent.parent_id
+    seen: set[uuid.UUID] = set()
+    while True:
+        if item_id is not None and str(node_id) == str(item_id):
             raise HierarchyViolation("parent would create a cycle")
-        if node.id in seen or len(seen) >= MAX_HIERARCHY_DEPTH:
+        if node_id in seen or len(seen) >= MAX_HIERARCHY_DEPTH:
             raise HierarchyViolation("parent chain is cyclic or deeper than the allowed depth")
-        seen.add(node.id)
-        node = None if node.parent_id is None else await _fetch_parent(session, get, company_id, node.parent_id)
+        seen.add(node_id)
+        if above_id is None:
+            return
+        if above_id not in parents:
+            raise HierarchyViolation(f"parent {above_id} not found in this company")
+        node_id, above_id = above_id, parents[above_id]
 
 
 async def _assert_project_in_company(session: AsyncSession, company_id: str, project_id: str) -> None:
@@ -158,7 +170,7 @@ async def validate_parent(
             raise HierarchyViolation(
                 f"a {kind.value} cannot sit under a {_type_of(parent.type).value}; allowed: {allowed}"
             )
-        await _assert_no_cycle(session, get, company_id, item_id, parent)
+        await _assert_no_cycle(session, company_id, item_id, parent)
     resolved = _resolve_project(kind, parent, project_id, current_project)
     await _assert_project_in_company(session, company_id, resolved)
     return resolved, parent

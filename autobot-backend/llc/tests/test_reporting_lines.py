@@ -30,6 +30,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from autobot_shared.testkit.statement_count import count_statements
 from llc.models.activity import LLCActivityLog
 from llc.models.company_ceo import LLCCompanyCEO
 from llc.models.enums import MembershipRole, RoleHolderType
@@ -447,3 +448,19 @@ async def test_an_agent_from_another_company_is_refused(session_factory):  # noq
                 manager=foreign_agent,
                 actor_user_id=_ADMIN,
             )
+
+
+@pytest.mark.asyncio
+async def test_the_cycle_check_reads_the_lines_once_however_long_the_chain(session_factory) -> None:
+    """#18118: the walk up is judged from one read of the company's lines."""
+    company = uuid.uuid4()
+    await _admin(session_factory, company)
+    chain = [await _seed_user(session_factory, company) for _ in range(5)]
+    for subject, manager in zip(chain, chain[1:]):
+        await _set(session_factory, company, subject, manager)
+
+    async with session_factory() as session:
+        with count_statements(session.bind) as sent:
+            assert await ReportingLineService()._would_cycle(session, company, chain[-1], chain[0]) is True
+
+    assert len([s for s in sent if "FROM llc_reporting_lines" in s]) == 1

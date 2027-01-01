@@ -30,7 +30,7 @@ from llc.models.company_os import LLCProcess
 from llc.models.company_os_plan import CompanyOsWorkflowPlan as PlanRow
 from llc.models.enums import RoleHolderType
 from llc.models.role_assignment import LLCRoleAssignment
-from llc.services._role_guard import role_exists_in_company
+from llc.services._role_guard import roles_in_company
 from llc.services.activity_log import LLCActivityLogService
 from llc.services.authz import require_company_admin
 from llc.services.base import LLCServiceBase
@@ -87,7 +87,7 @@ class PlanConversionService(LLCServiceBase):
 
     async def _facts(self, session: AsyncSession, company_id: uuid.UUID, plan: CompanyWorkflowPlan) -> ConversionFacts:
         role_ids = {ln.role_id for ln in plan.lanes if ln.role_id is not None}
-        known = frozenset([r for r in role_ids if await role_exists_in_company(session, company_id, r)])
+        known = frozenset(await roles_in_company(session, company_id, role_ids))
         held = await session.execute(
             select(LLCRoleAssignment.role_id, LLCRoleAssignment.holder_type).where(
                 LLCRoleAssignment.company_id == company_id,

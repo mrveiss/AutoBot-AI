@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from llc.models.label import LLCLabel, LLCWorkItemLabel
+from llc.models.label import LLCLabel
 from llc.services.label_service import (  # noqa: E402
     LabelNotFound,
     LLCLabelService,
@@ -132,11 +132,10 @@ async def test_assign_labels_idempotent(service):
     wi.company_id = uuid.uuid4()
     wi_result = MagicMock()
     wi_result.scalar_one_or_none.return_value = wi
-    session.execute = AsyncMock(return_value=wi_result)
-
-    # Simulate existing join row
-    existing = MagicMock(spec=LLCWorkItemLabel)
-    session.get = AsyncMock(return_value=existing)
+    # The second statement reads which of the asked labels are already on the item.
+    existing = MagicMock()
+    existing.scalars.return_value = [label_id]
+    session.execute = AsyncMock(side_effect=[wi_result, existing])
     session.flush = AsyncMock()
 
     added = await service.assign_labels(
@@ -145,6 +144,25 @@ async def test_assign_labels_idempotent(service):
         label_ids=[str(label_id)],
     )
     assert added == []  # nothing new added
+    session.get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_assigning_many_labels_reads_the_assigned_ones_once(service):
+    """#18118: one read for the item and one for its labels, however many are asked for."""
+    labels = [uuid.uuid4() for _ in range(10)]
+    wi_result, existing = MagicMock(), MagicMock()
+    wi_result.scalar_one_or_none.return_value = MagicMock(company_id=uuid.uuid4())
+    existing.scalars.return_value = labels[:1]
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.execute = AsyncMock(side_effect=[wi_result, existing])
+    service.activity_log = MagicMock(record=AsyncMock())
+
+    added = await service.assign_labels(session, str(uuid.uuid4()), [str(i) for i in [*labels, labels[1]]])
+
+    assert [row.label_id for row in added] == labels[1:]
+    assert session.execute.await_count == 2
 
 
 @pytest.mark.asyncio

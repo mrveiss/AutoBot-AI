@@ -12,10 +12,11 @@ import uuid
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from llc.services.tree_walk import walk_up
 from user_management.database import get_async_session_factory
 from user_management.models.organization import Organization
 
@@ -37,34 +38,43 @@ def _company_uuid(named: Optional[str]) -> Optional[uuid.UUID]:
         raise _refusal("The company id of this write is not valid") from None
 
 
-async def _parent_company(session: AsyncSession, company_id: uuid.UUID) -> Optional[uuid.UUID]:
-    """The parent of *company_id*, ``None`` for the top of the chain; HTTP 403 if there is no such living company.
+def _parent_of(row: Optional[Row], company_id: uuid.UUID) -> Optional[uuid.UUID]:
+    """The parent in *row*, ``None`` for the top of the chain; HTTP 403 if there is no such living company.
 
     A missing or deleted company hides what is above it, so the walk cannot go on and must not count as "no parent"
     (#24059).
     """
-    result = await session.execute(
-        select(Organization.parent_org_id, Organization.deleted_at).where(Organization.id == company_id)
-    )
-    row = result.one_or_none()
     if row is None or row.deleted_at is not None:
         logger.warning("KB write guard blocked: company %s does not exist or is deleted", company_id)
         raise _refusal("A company named in this write could not be verified")
     return row.parent_org_id
 
 
+async def _parent_company(session: AsyncSession, company_id: uuid.UUID) -> Optional[uuid.UUID]:
+    """The parent of one company, refused as :func:`_parent_of` refuses."""
+    result = await session.execute(
+        select(Organization.parent_org_id, Organization.deleted_at).where(Organization.id == company_id)
+    )
+    return _parent_of(result.one_or_none(), company_id)
+
+
 async def _is_below(session: AsyncSession, company: uuid.UUID, other: uuid.UUID) -> bool:
     """Whether *other* is below *company*; HTTP 403 when a company from *other* to the top cannot be read.
 
     Companies that are each other's parents get a no: nothing says which of them is above.
+    The chain is read in one statement and then judged from *other* upwards.
     """
+    above = walk_up(Organization.id, Organization.parent_org_id, other)
+    stored = select(Organization.id, Organization.parent_org_id, Organization.deleted_at)
+    result = await session.execute(stored.where(Organization.id.in_(select(above.c.id))))
+    rows = {row.id: row for row in result}
     chain: list[uuid.UUID] = []
     current: Optional[uuid.UUID] = other
     while current is not None:
         if current in chain:
             return False
         chain.append(current)
-        current = await _parent_company(session, current)
+        current = _parent_of(rows.get(current), current)
     return company in chain[1:]
 
 

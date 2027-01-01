@@ -38,7 +38,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
@@ -123,6 +123,15 @@ class ReportingLineService(LLCServiceBase):
         if row is None or row.manager_id is None:
             return None
         return Holder(type=row.manager_type, id=row.manager_id)
+
+    async def _explicit_lines(self, session: AsyncSession, company_id: uuid.UUID) -> Dict[Holder, Holder]:
+        """Every stored line of one company, subject to manager, in one statement."""
+        result = await session.execute(select(LLCReportingLine).where(LLCReportingLine.company_id == company_id))
+        lines: Dict[Holder, Holder] = {}
+        for row in result.scalars():
+            if row.subject_id is not None and row.manager_id is not None:
+                lines[Holder(row.subject_type, row.subject_id)] = Holder(row.manager_type, row.manager_id)
+        return lines
 
     async def direct_reports(self, session: AsyncSession, company_id: uuid.UUID, manager: Holder) -> List[Holder]:
         """Who names this holder as their manager — derived, never stored."""
@@ -295,12 +304,13 @@ class ReportingLineService(LLCServiceBase):
         exists in the data.
         """
         ceo = await self._resolve_ceo(session, company_id)
+        lines = await self._explicit_lines(session, company_id)
         seen = {(manager.type, manager.id)}
         current: Optional[Holder] = manager
         while current is not None:
             if (current.type, current.id) == (subject.type, subject.id):
                 return True
-            nxt = await self.explicit_manager(session, company_id, current)
+            nxt = lines.get(current)
             if nxt is None:
                 # No explicit line: the default edge points at the CEO. The
                 # CEO's own default is the owners, who terminate — so the walk

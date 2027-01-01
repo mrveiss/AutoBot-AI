@@ -14,6 +14,7 @@ drift between them.
 from __future__ import annotations
 
 import uuid
+from typing import Iterable
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,17 @@ async def role_exists_in_company(session: AsyncSession, company_id: uuid.UUID, r
     """True when ``role_id`` names a role owned by ``company_id`` (never a role of another company)."""
     result = await session.execute(select(Role.id).where(Role.id == role_id, Role.org_id == company_id))
     return result.scalar_one_or_none() is not None
+
+
+async def roles_in_company(
+    session: AsyncSession, company_id: uuid.UUID, role_ids: Iterable[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Those of *role_ids* that are roles of ``company_id``, in one query (none for none)."""
+    wanted = set(role_ids)
+    if not wanted:
+        return set()
+    result = await session.execute(select(Role.id).where(Role.id.in_(wanted), Role.org_id == company_id))
+    return set(result.scalars())
 
 
 async def ensure_role_in_company(session: AsyncSession, company_id: uuid.UUID, role_id: uuid.UUID) -> None:
