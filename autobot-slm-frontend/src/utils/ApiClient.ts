@@ -114,12 +114,6 @@ export class SlmApiClient extends ApiClientBase<RequestOptions, SlmApiPaths> {
     }
   }
 
-  // The upload goes through XHR, which has no shared header path: attach the bearer here.
-  protected authorizeUpload(xhr: XMLHttpRequest): void {
-    const token = this.getAuthToken()
-    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`)
-  }
-
   // Contract keys carry the `/api` prefix; this client's base already supplies it (or `/slm/api`),
   // so `call`/`callRaw` drop it once here (#12363).
   // The base is the `/api` mount, so a key outside it (`/`, `/scim/v2/...`) has no route through this client.

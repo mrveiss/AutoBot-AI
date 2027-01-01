@@ -287,9 +287,6 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
   protected isTrustedAbsoluteEndpoint(_endpoint: string): boolean {
     return false
   }
-  /** Set auth on an upload; the default sends none. */
-  protected authorizeUpload(_xhr: XMLHttpRequest): void {}
-
   setTimeout(timeout: number): void {
     this.defaultTimeout = timeout
   }
@@ -505,48 +502,26 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
     return this.send<T>('DELETE', endpoint, undefined, options)
   }
 
-  /** Settle the upload from the XHR's outcome: 2xx resolves the parsed body, anything else rejects. */
-  private wireUpload(
-    xhr: XMLHttpRequest,
-    resolve: (body: Record<string, unknown>) => void,
-    reject: (error: Error) => void,
-    progressCallback: ((progress: number) => void) | null
-  ): void {
-    xhr.onload = () => {
-      if (xhr.status < 200 || xhr.status >= 300) return reject(new Error(`Upload failed: HTTP ${xhr.status}`))
-      try {
-        resolve(JSON.parse(xhr.responseText))
-      } catch {
-        resolve({ success: true })
-      }
-    }
-    xhr.onerror = () => reject(new Error('Upload failed: Network error'))
-    xhr.ontimeout = () => reject(new Error('Upload failed: Timeout'))
-    if (!progressCallback) return
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) progressCallback(Math.round((e.loaded / e.total) * 100))
-    }
-  }
-
-  /** POST a file as multipart with optional 0-100 progress; resolves to the parsed body (or `{success:true}`). */
+  /**
+   * POST a file as multipart with optional 0-100 progress; resolves to the parsed body, or `{success:true}` for a
+   * 2xx body that is not JSON. It goes the way of a typed call that watches its upload, so sign-in, the upload
+   * time limit and a refusal (`HttpError` with the server's reason) are the client's own (#24339).
+   */
   async uploadFile(
     endpoint: string,
     file: File,
     progressCallback: ((progress: number) => void) | null = null,
     options: { fields?: Record<string, string>; timeout?: number } = {}
   ): Promise<Record<string, unknown>> {
-    this.assertEndpointAllowed(endpoint)
     const formData = new FormData()
     formData.append('file', file)
     for (const [key, value] of Object.entries(options.fields ?? {})) formData.append(key, value)
-    const baseUrl = await this.resolveBaseUrl()
-    const xhr = new XMLHttpRequest()
-    return await new Promise<Record<string, unknown>>((resolve, reject) => {
-      this.wireUpload(xhr, resolve, reject, progressCallback)
-      xhr.open('POST', baseUrl ? `${baseUrl}${endpoint}` : endpoint)
-      this.authorizeUpload(xhr)
-      xhr.timeout = options.timeout || this.uploadTimeout()
-      xhr.send(formData)
-    })
+    // Always watched, with or without a callback: that is what selects XHR and the upload time limit.
+    const onUploadProgress = ({ loaded, total }: UploadProgressEvent) => {
+      if (total) progressCallback?.(Math.round((loaded / total) * 100))
+    }
+    const sent = { timeout: options.timeout, onUploadProgress } as O
+    const readBody = (response: Response) => response.text().then(JSON.parse).catch(() => ({ success: true }))
+    return this.send<Record<string, unknown>>('POST', endpoint, formData, sent, readBody)
   }
 }

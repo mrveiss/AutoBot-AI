@@ -195,7 +195,6 @@ interface ToolCall {
 interface Props {
   activeTab: string
   currentSessionId: string | null
-  novncUrl: string  // Legacy - kept for backwards compatibility
 }
 
 const props = defineProps<Props>()

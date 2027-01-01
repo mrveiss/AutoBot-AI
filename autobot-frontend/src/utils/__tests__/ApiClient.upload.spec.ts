@@ -1,7 +1,7 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 // #19983: the main app's upload routes are bearer-gated (ownership in _authorize_file_operation, #20133), so ApiClient.uploadFile
-// must send the stored JWT through the kit's authorizeUpload hook, and none when there is no token.
+// must send the stored JWT, as a typed call does (#24339), and none when there is no token.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const { token } = vi.hoisted(() => ({ token: { value: 'live-jwt' as string | null } }));
@@ -19,16 +19,15 @@ class FakeXhr {
   static last: FakeXhr;
   headers: Record<string, string> = {};
   upload: Record<string, unknown> = {};
-  timeout = 0;
   status = 200;
-  responseText = '{"ok":true}';
+  response = '{"ok":true}';
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  ontimeout: (() => void) | null = null;
   constructor() {
     FakeXhr.last = this;
   }
   open = vi.fn();
+  getAllResponseHeaders = () => '';
   setRequestHeader(name: string, value: string) {
     this.headers[name] = value;
   }

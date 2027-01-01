@@ -271,14 +271,6 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
     return appConfig.getTimeout('upload');
   }
 
-  // Uploads go through XHR, which has no shared header path. The routes the main app uploads to
-  // (e.g. /conversation-files/.../upload, gated by ownership in _authorize_file_operation, #20133) accept only an
-  // Authorization bearer, X-Session-ID or the internal key, never a cookie, so send the bearer (#19983).
-  protected authorizeUpload(xhr: XMLHttpRequest): void {
-    const token = this.getAuthToken();
-    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-  }
-
   // Raw Response access (streaming, blobs); `circuitBreaker` opts in to fail-fast (#11682).
   async rawRequest(endpoint: string, options: RawRequestOptions<RequestOptions> = {}): Promise<Response> {
     const key = options.circuitBreaker;
@@ -286,7 +278,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
       ? runWithCircuitBreaker(key, () => super.rawRequest(endpoint, options))
       : super.rawRequest(endpoint, options));
     // Every kit-client fetch verb funnels through here, so this is the one place a call is timed for RUM (#21583).
-    // XHR uploads (uploadFile/wireUpload) and direct fetch users bypass it.
+    // Direct fetch users bypass it.
     return monitorApiCall(options.method ?? 'GET', endpoint, send);
   }
 

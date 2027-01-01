@@ -259,22 +259,24 @@ export function useVirtualScroll<T = unknown>(options: UseVirtualScrollOptions<T
     scrollToIndex(items.value.length - 1, behavior)
   }
 
-  // Measure container size on mount and resize
+  // The container changes size without any window resize: entries arrive after mounting, a filter widens the
+  // list, a hidden tab is shown. Only observing the element itself sees all of these (#24369).
+  const sizeObserver = new ResizeObserver(() => updateContainerSize())
+
   if (getCurrentInstance()) {
-    onMounted(() => {
-      updateContainerSize()
-      window.addEventListener('resize', updateContainerSize)
-    })
+    onMounted(updateContainerSize)
   }
 
   if (getCurrentScope()) {
-    onScopeDispose(() => {
-      window.removeEventListener('resize', updateContainerSize)
-    })
+    onScopeDispose(() => sizeObserver.disconnect())
   }
 
   // Watch for container ref changes
-  watch(containerRef, () => {
+  watch(containerRef, (element, previous) => {
+    if (previous) sizeObserver.unobserve(previous)
+    if (element) sizeObserver.observe(element)
+    // A container made again (after loading, or a filter with no match) starts at its own position.
+    scrollTop.value = (opts.horizontal ? element?.scrollLeft : element?.scrollTop) ?? 0
     updateContainerSize()
   })
 

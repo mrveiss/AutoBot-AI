@@ -190,7 +190,7 @@ describe('ApiClientBase', () => {
       vi.stubGlobal('XMLHttpRequest', class {
         upload = {}
         status = 200
-        responseText = '{}'
+        getAllResponseHeaders() { return '' }
         open(_method: string, url: string) { opened.push(url) }
         setRequestHeader() {}
         send() { (this as unknown as { onload: () => void }).onload() }

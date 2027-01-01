@@ -49,8 +49,11 @@
             <th class="col-message">{{ $t('analytics.findings.table.message') }}</th>
           </tr>
         </thead>
-        <tbody :style="{ height: totalHeight + 'px', position: 'relative' }">
-          <!-- Virtualized findings rows -->
+        <tbody>
+          <!-- Only the rows in view are rendered; a spacer row keeps the height of those left out (#24369) -->
+          <tr v-if="spaceAbove > 0" aria-hidden="true">
+            <td colspan="4" :style="{ height: spaceAbove + 'px', padding: 0, border: 0 }"></td>
+          </tr>
           <template v-for="virtualItem in visibleItems" :key="virtualItem.index">
             <tr
               @click="toggleExpand(virtualItem.index)"
@@ -62,7 +65,6 @@
               :aria-label="`${virtualItem.data.severity} severity finding in ${virtualItem.data.file_path}, click to expand details`"
               @keydown.enter="toggleExpand(virtualItem.index)"
               @keydown.space.prevent="toggleExpand(virtualItem.index)"
-              :style="{ transform: `translateY(${virtualItem.offset}px)` }"
             >
               <td class="col-severity">
                 <span :class="['severity-badge', virtualItem.data.severity]">
@@ -104,6 +106,9 @@
               </td>
             </tr>
           </template>
+          <tr v-if="spaceBelow > 0" aria-hidden="true">
+            <td colspan="4" :style="{ height: spaceBelow + 'px', padding: 0, border: 0 }"></td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -170,7 +175,15 @@ const filteredFindings = computed<(Finding & { id: string })[]>(() => {
 // Virtual scrolling composable - Issue #4037
 // Each finding row is approximately 50px, expanded detail rows are ~300px
 // Use a conservative estimate to avoid layout shift
-const { containerRef, visibleItems, totalHeight } = useVirtualList(filteredFindings, 50, 3)
+const ROW_HEIGHT_PX = 50
+const { containerRef, visibleItems, totalHeight } = useVirtualList(filteredFindings, ROW_HEIGHT_PX, 3)
+
+// The height of the rows left out above and below the rendered ones
+const spaceAbove = computed(() => visibleItems.value[0]?.offset ?? 0)
+const spaceBelow = computed(() => {
+  const last = visibleItems.value.at(-1)
+  return last ? totalHeight.value - last.offset - ROW_HEIGHT_PX : 0
+})
 
 function getSeverityIcon(severity: Severity): string {
   const icons: Record<Severity, string> = {

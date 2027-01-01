@@ -4,19 +4,17 @@ import { BaseAvatar } from '@autobot/ui'
  * Participant List Component
  *
  * Issue #3986: Connect ParticipantList to session API for real role data
- * Issue #4037: Virtual scrolling for large participant lists
  *
  * Displays list of session participants with their roles and permissions.
  * Allows session owner to manage participant access levels.
  * Fetches real role and permission data from session API instead of mocking.
- * Uses virtual scrolling for efficient rendering of large participant lists.
+ * Every participant is rendered: the list has no scroll of its own, the panel around it scrolls (#24369).
  */
 
 import { computed, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSessionCollaboration, type UserPresence } from '@/composables/useSessionCollaboration'
 import { useChatStore } from '@/stores/useChatStore'
-import { useVirtualList } from '@/composables/useVirtualList'
 import { useExpansion } from '@/composables/useExpansion'
 import { apiService, type ParticipantResponse } from '@/services/api'
 import { createLogger } from '@/utils/debugUtils'
@@ -58,7 +56,6 @@ interface ParticipantWithRole extends UserPresence {
   role: 'owner' | 'collaborator' | 'viewer'
   email?: string
   joinedAt: Date
-  id: string
 }
 
 // Fetch real role data from session API
@@ -96,17 +93,12 @@ const participantsWithRoles = computed<ParticipantWithRole[]>(() => {
 
     return {
       ...p,
-      id: p.userId,
       role,
       email: `${p.username}@example.com`,
       joinedAt: new Date()
     }
   })
 })
-
-// Virtual scrolling composable - Issue #4037
-// Each participant item is approximately 140px (with status indicator, role badge, etc.)
-const { containerRef, visibleItems, totalHeight } = useVirtualList<ParticipantWithRole>(participantsWithRoles, 140, 2)
 
 // Get role badge styling
 const getRoleBadge = (role: ParticipantWithRole['role']): { color: string; label: string } => {
@@ -216,8 +208,8 @@ watch(
       <span>{{ $t('collaboration.participants.collaborationOffline') }}</span>
     </div>
 
-    <!-- Participant list with virtual scrolling -->
-    <div ref="containerRef" class="overflow-y-auto custom-scrollbar relative">
+    <!-- Participant list -->
+    <div class="overflow-y-auto custom-scrollbar relative">
       <!-- Empty state -->
       <div
         v-if="participantsWithRoles.length === 0"
@@ -228,81 +220,78 @@ watch(
         <div class="text-xs">{{ $t('collaboration.participants.inviteToCollaborate') }}</div>
       </div>
 
-      <!-- Virtualized participants list -->
-      <div v-else :style="{ height: totalHeight + 'px', position: 'relative' }">
-        <TransitionGroup name="participant" class="space-y-2">
-          <div
-            v-for="virtualItem in visibleItems"
-            :key="virtualItem.data.userId"
+      <TransitionGroup v-else name="participant" tag="div" class="space-y-2">
+        <div
+          v-for="participant in participantsWithRoles"
+          :key="participant.userId"
           :class="[
             'participant-item rounded-lg p-3 transition-all',
-            virtualItem.data.userId === myPresence?.userId
+            participant.userId === myPresence?.userId
               ? 'bg-blue-500/10 border border-blue-500/20'
               : 'bg-autobot-bg-tertiary/50 hover:bg-autobot-bg-tertiary',
-            removingUserId === virtualItem.data.userId && 'opacity-50'
+            removingUserId === participant.userId && 'opacity-50'
           ]"
-          :style="{ transform: `translateY(${virtualItem.offset}px)` }"
         >
           <div class="flex items-start gap-3">
             <!-- Avatar -->
             <div class="relative shrink-0">
-              <BaseAvatar :name="virtualItem.data.username" size="lg" :variant="virtualItem.data.userId === myPresence?.userId ? 'primary' : 'neutral'" :status="virtualItem.data.status" decorative />
+              <BaseAvatar :name="participant.username" size="lg" :variant="participant.userId === myPresence?.userId ? 'primary' : 'neutral'" :status="participant.status" decorative />
             </div>
 
             <!-- Info -->
             <div class="flex-1 min-w-0">
               <div class="flex items-center gap-2 mb-1">
                 <span class="text-sm font-medium text-autobot-text-primary truncate">
-                  {{ virtualItem.data.username }}
+                  {{ participant.username }}
                 </span>
                 <span
-                  v-if="virtualItem.data.userId === myPresence?.userId"
+                  v-if="participant.userId === myPresence?.userId"
                   class="text-xs text-blue-400"
                 >
                   {{ $t('collaboration.participants.you') }}
                 </span>
               </div>
               <div v-if="!compact" class="text-xs text-autobot-text-muted truncate mb-1">
-                {{ virtualItem.data.email }}
+                {{ participant.email }}
               </div>
               <div class="flex items-center gap-2 flex-wrap">
                 <!-- Role badge -->
                 <button
                   :class="[
                     'px-2 py-0.5 text-xs rounded border',
-                    getRoleBadge(virtualItem.data.role).color,
-                    isOwner && allowManagement && virtualItem.data.userId !== myPresence?.userId
+                    getRoleBadge(participant.role).color,
+                    isOwner && allowManagement && participant.userId !== myPresence?.userId
                       ? 'cursor-pointer hover:opacity-80'
                       : 'cursor-default'
                   ]"
-                  :aria-label="$t('collaboration.participants.changeRoleFor', { name: virtualItem.data.username })"
-                  @click="toggleRoleMenu(virtualItem.data.userId)"
+                  :aria-label="$t('collaboration.participants.changeRoleFor', { name: participant.username })"
+                  @click="toggleRoleMenu(participant.userId)"
                 >
-                  {{ getRoleBadge(virtualItem.data.role).label }}
+                  {{ getRoleBadge(participant.role).label }}
                   <i
-                    v-if="isOwner && allowManagement && virtualItem.data.userId !== myPresence?.userId"
+                    v-if="isOwner && allowManagement && participant.userId !== myPresence?.userId"
                     class="bi bi-chevron-down ml-1"
                   />
                 </button>
 
                 <!-- Status badge -->
                 <span class="text-xs text-autobot-text-muted">
-                  {{ virtualItem.data.status }}
+                  {{ participant.status }}
                 </span>
 
                 <!-- Current tab indicator -->
                 <span
-                  v-if="virtualItem.data.currentTab"
+                  v-if="participant.currentTab"
                   class="text-xs text-autobot-text-muted flex items-center gap-1"
                 >
-                  <i :class="`bi bi-${virtualItem.data.currentTab === 'chat' ? 'chat-dots' : virtualItem.data.currentTab}`" />
-                  <span v-if="!compact">{{ virtualItem.data.currentTab }}</span>
+                  <i :class="`bi bi-${participant.currentTab === 'chat' ? 'chat-dots' : participant.currentTab}`" />
+                  <span v-if="!compact">{{ participant.currentTab }}</span>
                 </span>
               </div>
 
               <!-- Role menu dropdown -->
               <div
-                v-if="isRoleMenuOpen(virtualItem.data.userId)"
+                v-if="isRoleMenuOpen(participant.userId)"
                 class="mt-2 bg-autobot-bg-secondary border border-autobot-border rounded-lg shadow-lg overflow-hidden"
                 role="menu"
               >
@@ -310,9 +299,9 @@ watch(
                   v-for="role in ['collaborator', 'viewer'] as const"
                   :key="role"
                   class="w-full px-3 py-2 text-left text-xs hover:bg-autobot-bg-tertiary transition-colors text-autobot-text-primary"
-                  :class="{ 'bg-autobot-bg-tertiary': virtualItem.data.role === role }"
+                  :class="{ 'bg-autobot-bg-tertiary': participant.role === role }"
                   role="menuitem"
-                  @click="changeRole(virtualItem.data.userId, role)"
+                  @click="changeRole(participant.userId, role)"
                 >
                   {{ getRoleBadge(role).label }}
                 </button>
@@ -320,7 +309,7 @@ watch(
                 <button
                   class="w-full px-3 py-2 text-left text-xs hover:bg-red-500/10 transition-colors text-autobot-error"
                   role="menuitem"
-                  @click="removeParticipant(virtualItem.data.userId)"
+                  @click="removeParticipant(participant.userId)"
                 >
                   <i class="bi bi-person-x mr-1" />
                   {{ $t('collaboration.participants.remove') }}
@@ -329,8 +318,7 @@ watch(
             </div>
           </div>
         </div>
-        </TransitionGroup>
-      </div>
+      </TransitionGroup>
     </div>
   </div>
 </template>
