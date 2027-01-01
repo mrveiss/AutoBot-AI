@@ -6034,6 +6034,9 @@
     },
     "requester": {
       "named": "{id} (se présente comme : {name})"
+    },
+    "inbox": {
+      "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues. Les plus anciennes ne sont pas listées ici."
     }
   }
 }

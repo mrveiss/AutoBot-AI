@@ -13,7 +13,8 @@
  * drops the watch without touching the list. A watch also expires after `WATCH_TTL_MS`, so no entry outlives a
  * page that never receives the event (navigation, a missed WebSocket). The completion event is not replayed on a
  * reconnect (`PersistStrategy.BOTH`), so expiry runs `onNotDone` ONCE -- a single bounded re-read, never a retry
- * loop -- before the watch is forgotten.
+ * loop -- before the watch is forgotten. When the server says events may be missing, each waiting watch runs
+ * `onNotDone` to have its list read again and stays armed: the completion may still come.
  */
 import liveEventService, { type LiveEvent } from '@/services/LiveEventService'
 
@@ -72,9 +73,22 @@ function onEvent(event: LiveEvent): void {
   }
 }
 
+function onResync(): void {
+  waiting.forEach((watch) => watch.onNotDone())
+}
+
+function listen(): () => void {
+  const offEvents = liveEventService.subscribe(GLOBAL_CHANNEL, onEvent)
+  const offResync = liveEventService.onResync(GLOBAL_CHANNEL, onResync)
+  return () => {
+    offEvents()
+    offResync()
+  }
+}
+
 /** Run `onDone` when approval `approvalId`'s action completed, `onNotDone` when it was refused or failed. */
 export function watchApprovedDelete(approvalId: string, onDone: () => void, onNotDone: () => void): void {
   forget(approvalId)
   waiting.set(approvalId, { onDone, onNotDone, expiry: arm(approvalId) })
-  if (!unsubscribe) unsubscribe = liveEventService.subscribe(GLOBAL_CHANNEL, onEvent)
+  if (!unsubscribe) unsubscribe = listen()
 }

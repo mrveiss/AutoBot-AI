@@ -6536,6 +6536,9 @@
     },
     "requester": {
       "named": "{id} (nennt sich: {name})"
+    },
+    "inbox": {
+      "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen. Ältere sind hier nicht aufgeführt."
     }
   }
 }

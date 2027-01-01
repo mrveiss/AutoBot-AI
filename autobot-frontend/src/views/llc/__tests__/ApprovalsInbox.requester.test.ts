@@ -12,7 +12,9 @@ const get = vi.fn()
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ params: { companyId: 'c1' } }) }))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post: vi.fn() }) }))
-vi.mock('@/services/LiveEventService', () => ({ default: { subscribe: vi.fn(() => vi.fn()) } }))
+vi.mock('@/services/LiveEventService', () => ({
+  default: { subscribe: vi.fn(() => vi.fn()), onResync: vi.fn(() => vi.fn()) },
+}))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),

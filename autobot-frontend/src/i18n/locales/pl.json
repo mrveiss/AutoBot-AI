@@ -5381,6 +5381,9 @@
     },
     "requester": {
       "named": "{id} (przedstawia się jako: {name})"
+    },
+    "inbox": {
+      "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}). Starszych tu nie ma."
     }
   }
 }

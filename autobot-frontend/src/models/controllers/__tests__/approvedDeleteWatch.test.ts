@@ -5,10 +5,16 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 type Listener = (event: { event_type: string; payload?: Record<string, unknown> }) => void
 
-const { unsubscribe, subscribe } = vi.hoisted(() => ({ unsubscribe: vi.fn(), subscribe: vi.fn() }))
+const { unsubscribe, subscribe, offResync, onResync } = vi.hoisted(() => ({
+  unsubscribe: vi.fn(),
+  subscribe: vi.fn(),
+  offResync: vi.fn(),
+  onResync: vi.fn(),
+}))
 let listener: Listener | null = null
+let resyncListener: (() => void) | null = null
 
-vi.mock('@/services/LiveEventService', () => ({ default: { subscribe } }))
+vi.mock('@/services/LiveEventService', () => ({ default: { subscribe, onResync } }))
 
 import { WATCH_TTL_MS, watchApprovedDelete } from '../approvedDeleteWatch'
 
@@ -24,6 +30,12 @@ describe('watchApprovedDelete (#21946)', () => {
     subscribe.mockImplementation((_channel: string, cb: Listener) => {
       listener = cb
       return unsubscribe
+    })
+    offResync.mockReset()
+    onResync.mockReset()
+    onResync.mockImplementation((_channel: string, cb: () => void) => {
+      resyncListener = cb
+      return offResync
     })
   })
 
@@ -125,6 +137,24 @@ describe('watchApprovedDelete (#21946)', () => {
     emit('approval_action_completed', 'a1', { outcome: 'done' })
     expect(onDone).not.toHaveBeenCalled()
     expect(onNotDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('on resync asks every waiting watch to read its list again and stays armed', () => {
+    const onDone = vi.fn()
+    const first = vi.fn()
+    const second = vi.fn()
+    watchApprovedDelete('a1', onDone, first)
+    watchApprovedDelete('a2', vi.fn(), second)
+    expect(onResync).toHaveBeenCalledTimes(1)
+    expect(onResync.mock.calls[0][0]).toBe('global')
+    resyncListener!()
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+    emit('approval_action_completed', 'a1', { outcome: 'done' })
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(offResync).not.toHaveBeenCalled()
+    emit('approval_action_completed', 'a2', { outcome: 'done' })
+    expect(offResync).toHaveBeenCalledTimes(1)
   })
 
   it('watching the same approval again replaces the earlier watch', () => {

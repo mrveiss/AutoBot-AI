@@ -224,6 +224,17 @@ describe('CompanyCeoCard controls follow the server verdict (#20542)', () => {
     expect(wrapper.find('[data-testid="ceo-people-failed"]').exists()).toBe(true)
   })
 
+  it('keeps the clear control when only the org chart request fails (#21143)', async () => {
+    serve(live, asViewer('owner', true))
+    const answer = get.getMockImplementation()!
+    get.mockImplementation((url: string) =>
+      url.endsWith('/org-chart') ? Promise.reject(new HttpError(503, 'down')) : answer(url),
+    )
+    const wrapper = await mountCard()
+    for (const id of controls) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ceo-people-failed"]').exists()).toBe(true)
+  })
+
   it('makes one members request on mount, not one for the people and another for the verdict', async () => {
     serve(live, asViewer('owner', true))
     await mountCard()

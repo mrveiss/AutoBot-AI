@@ -6545,6 +6545,9 @@
     },
     "requester": {
       "named": "{id} (se identifica como: {name})"
+    },
+    "inbox": {
+      "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes. Las anteriores no aparecen aquí."
     }
   }
 }

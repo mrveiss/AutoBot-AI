@@ -5401,6 +5401,9 @@
     },
     "requester": {
       "named": "{id} (dēvē sevi: {name})"
+    },
+    "inbox": {
+      "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}). Vecāki šeit nav uzskaitīti."
     }
   }
 }

@@ -79,47 +79,67 @@ export function useCompanyPeople(companyId: string) {
   // #15945: an empty list after a failed load is not an empty company; a picker must tell them apart.
   const loadFailed = ref(false)
 
-  async function load(): Promise<void> {
-    const api = useApiClient()
-    isLoading.value = true
-    loadFailed.value = false
+  // Of overlapping loads only the newest writes, so an older answer cannot leave `loadFailed` or its rows behind.
+  let loadSeq = 0
+
+  /** One request of the load: a failure costs its own half only, and marks the load failed. */
+  async function part(mine: number, read: () => Promise<() => void>): Promise<void> {
     try {
-      const [org, members] = await Promise.all([
-        api.get<{ nodes: OrgNode[] }>(`/api/llc/companies/${companyId}/org-chart`),
-        api.get<MembersResponse>(`/api/llc/companies/${companyId}/members`),
-      ])
-      // #21096: a reply without the envelope (a legacy array) is a failed load, not an empty company.
-      if (!isMembersEnvelope(members)) throw new Error('members response is not the envelope')
-      const flat: AgentOption[] = []
-      flattenAgents(org?.nodes ?? [], flat)
-      agents.value = flat
-      // #14939: `display_name` is never null -- `list_members` resolves the whole ladder server-side.
-      // #21096: the verdict is the response's own, so a company with no rows still carries it.
-      const rows = members.members
-      viewerCanManage.value = members.viewer_can_manage === true
-      // `is_active !== false` rather than a truthy test: a server that predates
-      // this field omits it, and treating "absent" as inactive would empty
-      // every picker during a rolling update.
-      humans.value = rows
-        .filter((m) => m.is_active !== false)
-        .map((m) => ({
-          user_id: m.user_id,
-          name: m.display_name,
-          role: m.role,
-        }))
-      inactiveHumans.value = rows
-        .filter((m) => m.is_active === false)
-        .map((m) => ({ user_id: m.user_id, name: m.display_name }))
+      const apply = await read()
+      if (mine === loadSeq) apply()
     } catch (err) {
       logger.error('Failed to load company people', err)
-      agents.value = []
-      humans.value = []
-      inactiveHumans.value = []
-      viewerCanManage.value = false
-      loadFailed.value = true
-    } finally {
-      isLoading.value = false
+      if (mine === loadSeq) loadFailed.value = true
     }
+  }
+
+  async function readAgents(): Promise<() => void> {
+    const org = await useApiClient().get<{ nodes: OrgNode[] }>(`/api/llc/companies/${companyId}/org-chart`)
+    const flat: AgentOption[] = []
+    flattenAgents(org?.nodes ?? [], flat)
+    return () => {
+      agents.value = flat
+    }
+  }
+
+  async function readMembers(): Promise<() => void> {
+    const members = await useApiClient().get<MembersResponse>(`/api/llc/companies/${companyId}/members`)
+    // #21096: a reply without the envelope (a legacy array) is a failed load, not an empty company.
+    if (!isMembersEnvelope(members)) throw new Error('members response is not the envelope')
+    return () => applyMembers(members)
+  }
+
+  function applyMembers(members: MembersResponse): void {
+    // #14939: `display_name` is never null -- `list_members` resolves the whole ladder server-side.
+    // #21096: the verdict is the response's own, so a company with no rows still carries it.
+    const rows = members.members
+    viewerCanManage.value = members.viewer_can_manage === true
+    // `is_active !== false` rather than a truthy test: a server that predates
+    // this field omits it, and treating "absent" as inactive would empty
+    // every picker during a rolling update.
+    humans.value = rows
+      .filter((m) => m.is_active !== false)
+      .map((m) => ({
+        user_id: m.user_id,
+        name: m.display_name,
+        role: m.role,
+      }))
+    inactiveHumans.value = rows
+      .filter((m) => m.is_active === false)
+      .map((m) => ({ user_id: m.user_id, name: m.display_name }))
+  }
+
+  async function load(): Promise<void> {
+    const mine = ++loadSeq
+    isLoading.value = true
+    loadFailed.value = false
+    // A failed half must not keep an earlier load's answer.
+    agents.value = []
+    humans.value = []
+    inactiveHumans.value = []
+    viewerCanManage.value = false
+    await Promise.all([part(mine, readAgents), part(mine, readMembers)])
+    if (mine === loadSeq) isLoading.value = false
   }
 
   return { agents, optionText, humans, inactiveHumans, viewerCanManage, isLoading, loadFailed, load }

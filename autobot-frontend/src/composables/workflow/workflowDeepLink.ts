@@ -27,18 +27,31 @@ export const WORKFLOW_QUERY_KEY = 'workflow'
  */
 type QueryLike = Record<string, unknown>
 
+/** Query key of a chat task anchor; the id is a Company OS work item's (#14007). */
+export const TASK_QUERY_KEY = 'task'
+
 /**
- * The workflow a route query asks for, or null when it asks for none.
+ * The id a route query gives under *key*, or null when it gives none.
  *
  * `vue-router` types a repeated query parameter as an array, so `?workflow=a&
  * workflow=b` arrives as `['a', 'b']`. Taking the first is deliberate: opening
- * one workflow is the only sensible reading, and throwing would break a link a
+ * one thing is the only sensible reading, and throwing would break a link a
  * user can produce by accident.
  */
-export function workflowIdFromQuery(query: QueryLike | undefined): string | null {
-  const requested = query?.[WORKFLOW_QUERY_KEY]
+function queryId(query: QueryLike | undefined, key: string): string | null {
+  const requested = query?.[key]
   const value = Array.isArray(requested) ? requested[0] : requested
   if (typeof value !== 'string') return null
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : null
+}
+
+/** The work item a route query asks for, or null when it asks for none. */
+export function taskIdFromQuery(query: QueryLike | undefined): string | null {
+  return queryId(query, TASK_QUERY_KEY)
+}
+
+/** The workflow a route query asks for, or null when it asks for none. */
+export function workflowIdFromQuery(query: QueryLike | undefined): string | null {
+  return queryId(query, WORKFLOW_QUERY_KEY)
 }

@@ -339,7 +339,7 @@ When referencing AutoBot entities in your replies, use markdown link syntax with
 
 - **Sessions / chats:** `[Name](#session-<id>)`
 - **Documents:** `[Title](#document-<id>)`
-- **Tasks:** `[Task name](#task-<id>)`
+- **Tasks:** `[Task name](#task-<id>)` — Company OS work items only; name any other kind of task in plain text
 - **Workflows:** `[Workflow name](#workflow-<id>)`
 - **Knowledge items:** `[Item title](#knowledge-<id>)`
 
@@ -352,7 +352,7 @@ When referencing AutoBot entities in your replies, use markdown link syntax with
   1. [Backend Debug](#session-abc123) — 2h ago
   2. [Code Review](#session-def456) — yesterday
   ```
-- After running a task with id `42`: "Task [Nightly Sync](#task-42) is now scheduled."
+- After a tool returned a new task with id `7d3a91c2-5b0e-4f6d-9a18-2c4e6f8b0d13`: "Created the task [Nightly Sync](#task-7d3a91c2-5b0e-4f6d-9a18-2c4e6f8b0d13)."
 
 Use these anchors wherever you mention a specific entity by ID. Plain-text mentions of IDs are not clickable.
 
@@ -594,10 +594,10 @@ When mentioning an entity that the user can navigate to (a session, document, ta
 
 | Entity type | Anchor format | Example |
 |-------------|---------------|---------|
-| Sessions / chats | `[Name](#session-<id>)` | `[Morning Standup](#session-42)` |
-| Documents | `[Title](#document-<id>)` | `[Q3 Report](#document-17)` |
-| Tasks | `[Task name](#task-<id>)` | `[Nightly Sync](#task-99)` |
-| Workflows | `[Workflow name](#workflow-<id>)` | `[Deploy Pipeline](#workflow-5)` |
-| Knowledge items | `[Item title](#knowledge-<id>)` | `[nginx man page](#knowledge-301)` |
+| Sessions / chats | `[Name](#session-<id>)` | `[Morning Standup](#session-chat-1767225600000-89effa28)` |
+| Documents | `[Title](#document-<id>)` | `[Q3 Report](#document-4b8e2f10-93c7-4d5a-b1e6-7a2c9d0f3e54)` |
+| Tasks (Company OS work items only; other tasks: plain name) | `[Task name](#task-<id>)` | `[Nightly Sync](#task-7d3a91c2-5b0e-4f6d-9a18-2c4e6f8b0d13)` |
+| Workflows | `[Workflow name](#workflow-<id>)` | `[Deploy Pipeline](#workflow-c2a6d8e4-1f37-49b0-8c5d-6e9a0b4f2d71)` |
+| Knowledge items | `[Item title](#knowledge-<id>)` | `[nginx man page](#knowledge-9f1c4a76-2d8b-4e03-a5c9-3b7e0d6a8f12)` |
 
-Use these anchors whenever you reference a specific entity by ID so the user can navigate directly from your reply. If you do not know the numeric ID, use the plain name without an anchor.
+Use these anchors whenever you reference a specific entity by ID so the user can navigate directly from your reply. Use the whole ID exactly as a tool returned it. If you do not know it, use the plain name without an anchor.

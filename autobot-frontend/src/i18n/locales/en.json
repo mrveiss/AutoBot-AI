@@ -5349,6 +5349,8 @@
       "started": "Workflow started",
       "startFailed": "Could not start the workflow",
       "selectFailed": "Could not open the workflow",
+      "refreshFailed": "The workflow's status could not be refreshed",
+      "rerunNotStarted": "\"{name}\" was created but not started, because another run is being started. Start it from the runner.",
       "restoreListsStale": "The version was restored but the workflow lists could not be reloaded. Refresh the page to see the restored definition.",
       "restoreRefreshFailed": "The version was restored but the workflow's status could not be refreshed. Select the workflow again to reload it.",
       "startUnconfirmed": "The workflow was started but its status could not be confirmed. Refresh to check.",
@@ -7497,7 +7499,8 @@
     },
     "inbox": {
       "waitingForYou": "Waiting for you",
-      "skipStep": "Skip step"
+      "skipStep": "Skip step",
+      "truncated": "Only the newest {limit} pending approvals were read. Older ones are not listed here."
     },
     "version": {
       "changed": "This request changed after you opened it. Read it again, then decide.",
@@ -9109,7 +9112,7 @@
     "llcUnassigned": "Unassigned",
     "llcAssign": "Assign",
     "llcHumans": "People",
-    "llcPeopleLoadFailed": "The company's agents and people could not be loaded, so nobody can be chosen right now.",
+    "llcPeopleLoadFailed": "The company's agents and people could not all be loaded, so the list may be incomplete.",
     "llcAgents": "Agents",
     "llcPortfolios": "Portfolios",
     "llcTimeline": "Timeline",
@@ -9893,7 +9896,7 @@
       "canvasNoToolsDefined": "No tools are attached to any role in this company.",
       "deepLinkNodeNotFound": "This link points to a node that could not be found here. It may have been removed, or you may not have access to it.",
       "viewPlanner": "Workflow Planner",
-      "standingUnavailable": "Your role could not be loaded, so attach, detach and agent controls are hidden. Reload to try again.",
+      "standingUnavailable": "Your role could not be loaded, so attach, detach, contact delete and agent controls are hidden.",
       "processNodesUnavailable": "Process information is unavailable right now — this list may be incomplete.",
       "processNoneAttached": "No workflow is attached to any role in this company yet.",
       "processNothingAttachable": "This company has no workflows yet, so there is nothing to attach.",
@@ -11572,7 +11575,7 @@
       "change": "Change CEO",
       "pick": "Choose an agent or a person",
       "loadingPeople": "Loading agents and people",
-      "peopleFailed": "The company's agents and people could not be loaded, so nobody can be chosen right now. Reload the page to try again.",
+      "peopleFailed": "The company's agents and people could not all be loaded, so the list may be incomplete. Reload the page to try again.",
       "noCandidates": "This company has no agents or people to choose from.",
       "hint": "Only agents and people in this company can be CEO.",
       "set": "Make CEO",

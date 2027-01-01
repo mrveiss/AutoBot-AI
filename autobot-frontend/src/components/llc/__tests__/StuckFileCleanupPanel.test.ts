@@ -1,23 +1,38 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 // #20234: a person can see, approve and reject a pending removal proposal, and reset a stuck file.
+// #20988: the proposals come from the shared approvals store, which follows the live events.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { createPinia, setActivePinia } from 'pinia'
 import { formatBytes, HttpError } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 
 const get = vi.fn()
 const post = vi.fn()
+type Handler = (event: { event_type: string }) => void
+const live = vi.hoisted(() => ({ handler: null as Handler | null }))
 
+vi.mock('@/services/LiveEventService', () => ({
+  default: {
+    subscribe: (_channel: string, cb: Handler) => {
+      live.handler = cb
+      return () => {}
+    },
+    onResync: () => () => {},
+  },
+}))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post }) }))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }))
 
+import { useApprovalGatesStore } from '@/stores/useApprovalGatesStore'
 import Panel from '../StuckFileCleanupPanel.vue'
+import WaitingForYou from '@/components/approvals/WaitingForYou.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', fallbackLocale: 'en', messages: { en } })
 const STATUS = {
@@ -39,6 +54,8 @@ async function mountPanel() {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
+  live.handler = null
   get.mockReset()
   post.mockReset()
   post.mockResolvedValue({})
@@ -225,5 +242,70 @@ describe('StuckFileCleanupPanel approval versions (#23882)', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="approval-reload"]').text()).toContain(en.approvals.version.reload)
     expect(post).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('StuckFileCleanupPanel on the shared approvals store (#20988)', () => {
+  const proposal = { ...PROPOSALS[0], id: 'a9', title: 'Remove deleted conversation file: late.txt' }
+  const serve = (rows: () => unknown[]) =>
+    get.mockImplementation((url: string) => Promise.resolve(url.includes('/approval-gates/pending') ? rows() : STATUS))
+
+  it('shows a proposal that arrives as a live approval_pending event, without a reload', async () => {
+    let waiting: unknown[] = []
+    serve(() => waiting)
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
+
+    waiting = [proposal]
+    live.handler!({ event_type: 'approval_pending' })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="removal-proposals"]').text()).toContain('late.txt')
+  })
+
+  it('lists a removal proposal once beside the waiting-for-you list on the same store', async () => {
+    serve(() => PROPOSALS)
+    const page = mount({ components: { Panel, WaitingForYou }, template: '<div><WaitingForYou /><Panel /></div>' }, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    expect(page.text().split(PROPOSALS[0].title)).toHaveLength(2)
+    expect(page.get('[data-testid="waiting-for-you"]').text()).toContain('Something else')
+  })
+
+  it('offers no decision while the status read has not shown the viewer to be an admin', async () => {
+    await useApprovalGatesStore().start() // the nav badge has already read the list
+    get.mockRejectedValue(new HttpError(500, 'boom'))
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
+  })
+
+  it('offers no decision on rows from an earlier read when a live re-read fails', async () => {
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(true)
+    serve(() => {
+      throw new HttpError(500, 'boom')
+    })
+    live.handler!({ event_type: 'approval_approved' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
+  })
+
+  it('offers nothing old while a retry of a failed status read is still out', async () => {
+    const wrapper = await mountPanel()
+    get.mockRejectedValue(new HttpError(500, 'boom'))
+    await wrapper.find('[data-testid="stuck-files"] button').trigger('click')
+    await flushPromises()
+    get.mockReturnValue(new Promise(() => {}))
+    await wrapper.find('[data-testid="load-error"] button').trigger('click')
+    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
+  })
+
+  it('says so when the pending list cannot be read', async () => {
+    get.mockImplementation((url: string) =>
+      url.includes('/approval-gates/pending') ? Promise.reject(new HttpError(500, 'boom')) : Promise.resolve(STATUS))
+    const wrapper = await mountPanel()
+    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
   })
 })

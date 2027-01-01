@@ -4,7 +4,8 @@
 // who is not a company owner/admin: deleting a contact (the shared-directory delete,
 // `require_company_admin`) and pausing/resuming/terminating an agent (`require_board_role`,
 // owner/admin). Creating or editing a contact and hiring an agent have no such check on the server
-// and are deliberately not gated. Who may is the members list's `viewer_can_manage`.
+// and are deliberately not gated. Neither check lets a platform admin without a membership through
+// (#21143), so who may is the caller's `viewer_role`, not `viewer_can_manage`.
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -47,13 +48,13 @@ const AGENT = {
   parent_id: null, children: [],
 }
 
-function respond(viewerRole: string | null | 'fail'): void {
+function respond(viewerRole: string | null | 'fail', canManage = viewerRole === 'owner' || viewerRole === 'admin'): void {
   get.mockImplementation((url: string) => {
     if (url.startsWith('/api/llc/workflows/')) return Promise.resolve([])
     if (url.endsWith('/members')) {
       return viewerRole === 'fail'
         ? Promise.reject(new Error('HTTP 503'))
-        : Promise.resolve({ members: [{ user_id: 'u1', display_name: 'Ada', role: 'member' }], viewer_can_manage: viewerRole === 'owner' || viewerRole === 'admin' })
+        : Promise.resolve({ members: [{ user_id: 'u1', display_name: 'Ada', role: 'member' }], viewer_role: viewerRole, viewer_can_manage: canManage })
     }
     if (url.includes('/org-chart')) return Promise.resolve({ nodes: [AGENT] })
     if (url.includes('/involved')) return Promise.resolve({ with_role: [CONTACT], unassigned: [] })
@@ -88,6 +89,7 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     expect(wrapper.findComponent(CanvasNodeSidebar).exists()).toBe(true)
     expect(wrapper.find('[data-testid="org-drawer-pause"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-heartbeat-control"] [role="switch"]').exists()).toBe(true)
   })
 
   it.each(['member', 'lead', 'guest', null, 'fail'])('hides pause and terminate from viewer role %s', async (role) => {
@@ -97,10 +99,13 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     expect(wrapper.findComponent(CanvasNodeSidebar).exists()).toBe(true)
     expect(wrapper.find('[data-testid="org-drawer-pause"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(false)
+    // The heartbeat state stays readable; only its switch is a board write.
+    expect(wrapper.find('[data-testid="agent-heartbeat-state"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-heartbeat-control"] [role="switch"]').exists()).toBe(false)
   })
 
-  async function peopleList(role: string | null | 'fail') {
-    respond(role)
+  async function peopleList(role: string | null | 'fail', canManage?: boolean) {
+    respond(role, canManage)
     const wrapper = await mountChart()
     await wrapper.get('[data-testid="org-view-people"]').trigger('click')
     await flushPromises()
@@ -121,5 +126,16 @@ describe('OrgChart owner/admin-only actions (#21001)', () => {
     expect(wrapper.find(`[data-testid="org-person-delete-contact:${CONTACT.id}"]`).exists()).toBe(false)
     // Editing a contact is not owner/admin-only on the server, so it stays.
     expect(wrapper.find(`[data-testid="org-person-edit-contact:${CONTACT.id}"]`).exists()).toBe(true)
+  })
+
+  it('offers a platform admin with no membership neither, as the server refuses both (#21143)', async () => {
+    const wrapper = await peopleList(null, true)
+    expect(wrapper.find(`[data-testid="org-person-delete-contact:${CONTACT.id}"]`).exists()).toBe(false)
+    await wrapper.get('[data-testid="org-view-tree"]').trigger('click')
+    await openDrawer(wrapper)
+    expect(wrapper.find('[data-testid="org-drawer-pause"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="org-drawer-terminate"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="agent-heartbeat-state"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="agent-heartbeat-control"] [role="switch"]').exists()).toBe(false)
   })
 })

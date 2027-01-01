@@ -12,7 +12,9 @@ const post = vi.fn()
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }), useRoute: () => ({ params: {} }) }))
 vi.mock('@/plugins/api', () => ({ useApiClient: () => ({ get, post }) }))
-vi.mock('@/services/LiveEventService', () => ({ default: { subscribe: vi.fn(() => vi.fn()) } }))
+vi.mock('@/services/LiveEventService', () => ({
+  default: { subscribe: vi.fn(() => vi.fn()), onResync: vi.fn(() => vi.fn()) },
+}))
 vi.mock('@/composables/useNotificationBus', () => ({ useNotificationBus: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
@@ -66,6 +68,12 @@ describe('ApprovalsInbox without a company (#20917)', () => {
     expect(reject).toBeDefined()
     await reject!.trigger('click')
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/reject', {})
+  })
+
+  it('says so when the list was cut at the read bound', async () => {
+    const full = Array.from({ length: 1000 }, (_, i) => ({ ...STEP, id: `r${i}`, approval_type: 'destructive_action' }))
+    const section = (await mountInbox(full)).get('[data-testid="waiting-for-you"]')
+    expect(section.get('[data-testid="approvals-truncated"]').text()).toContain('5000')
   })
 
   it('has no section when nothing is waiting, and leaves removal proposals to their panel (control)', async () => {

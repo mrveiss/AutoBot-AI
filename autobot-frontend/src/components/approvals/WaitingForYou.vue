@@ -17,7 +17,7 @@ import ApprovalDetails from '@/components/approvals/ApprovalDetails.vue'
 import ApprovalEnvelope from '@/components/approvals/ApprovalEnvelope.vue'
 import { focusCard, useApprovalDetails, useApprovalVersions, useReloadNotice } from '@/composables/useApprovalVersions'
 import { useNotificationBus } from '@/composables/useNotificationBus'
-import { useApprovalGatesStore, type ApprovalVerb } from '@/stores/useApprovalGatesStore'
+import { PENDING_READ_LIMIT, useApprovalGatesStore, type ApprovalVerb } from '@/stores/useApprovalGatesStore'
 import { needsDetails } from '@/utils/approvalVersion'
 
 const { t } = useI18n()
@@ -44,9 +44,15 @@ function command(row: (typeof rows.value)[number]): string | null {
 </script>
 
 <template>
-  <section v-if="rows.length > 0" class="space-y-3 mb-6" data-testid="waiting-for-you">
+  <section v-if="rows.length > 0 || store.truncated" class="space-y-3 mb-6" data-testid="waiting-for-you">
     <h3 class="text-lg font-semibold text-autobot-text-primary">{{ t('approvals.inbox.waitingForYou') }}</h3>
     <BaseAlert v-if="reloadNeeded" variant="warning" :message="t('approvals.version.reload')" data-testid="approval-reload" />
+    <BaseAlert
+      v-if="store.truncated"
+      variant="warning"
+      :message="t('approvals.inbox.truncated', { limit: PENDING_READ_LIMIT })"
+      data-testid="approvals-truncated"
+    />
     <ApprovalEnvelope
       v-for="row in rows"
       :key="row.id"

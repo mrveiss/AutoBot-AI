@@ -543,7 +543,7 @@
           <WorkflowRunner
             :workflows="activeWorkflows"
             :current-workflow="currentWorkflow"
-            :loading="executingWorkflow"
+            :loading="executingWorkflow" :accepted-starts="acceptedStarts"
             @start-workflow="handleStartWorkflow"
             @pause-workflow="handlePauseWorkflow"
             @resume-workflow="handleResumeWorkflow"
@@ -551,7 +551,7 @@
             :approve-step="handleApproveStep"
             :skip-step="handleSkipStep"
             @select-workflow="selectWorkflow"
-            @refresh="loadActiveWorkflows"
+            @refresh="handleRefresh"
           />
         </section>
 
@@ -695,7 +695,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { workflowIdFromQuery } from '@/composables/workflow/workflowDeepLink';
+import { WORKFLOW_QUERY_KEY, workflowIdFromQuery } from '@/composables/workflow/workflowDeepLink';
+import { useQueryTarget } from '@/composables/useQueryTarget';
 import { useWorkflowCompanySwitch, companyContextAgrees, gateOnCompany } from '@/composables/workflow/useWorkflowCompanySwitch';
 import { useI18n } from 'vue-i18n';
 import { BaseBadge, RiskBadge, BaseButton, ownValue } from '@autobot/ui';
@@ -807,10 +808,10 @@ const {
   connectWebSocket,
   disconnectWebSocket,
 } = useWorkflowBuilder();
-const { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRestored } = useRunnerSelection({
+const { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRefresh, handleRestored, acceptedStarts } = useRunnerSelection({
   t, showToast, navigateToRunner: () => navigateTo('runner'),
   activeWorkflows, currentWorkflow, executingWorkflow, startWorkflow, getWorkflowStatus,
-  companyAgrees: () => companyAgrees(), reload: refreshAll,
+  companyAgrees: () => companyAgrees(), reload: refreshAll, reloadActive: () => loadActiveWorkflows(),
 });
 const companyAgrees = (): boolean => companyContextAgrees(String(route.params.companyId ?? '')) || (showToast(t('workflow.builder.companySwitching'), 'warning'), false); // #21520: Save/Start wait for the route to follow the sidebar
 
@@ -1133,22 +1134,9 @@ const { answerWithToast } = useStepAnswerToast();
 const handleApproveStep = gateOnCompany(() => companyAgrees(), (workflowId: string, stepId: string) => answerWithToast(approveStep(workflowId, stepId), 'approve'));
 const handleSkipStep = gateOnCompany(() => companyAgrees(), (workflowId: string, stepId: string) => answerWithToast(skipStep(workflowId, stepId), 'skip'));
 
-/**
- * Open a workflow named in the URL (#13963).
- *
- * A process node on the Company OS org canvas links here with
- * `?workflow=<id>`. Without this the link would land on the module and ignore
- * which workflow was clicked — a link that looks specific and is not, which is
- * worse than no link at all.
- *
- * Reuses `handleViewWorkflow` rather than re-implementing the load, so the deep
- * link and the in-app click cannot diverge in what "open a workflow" means.
- */
-async function openWorkflowFromQuery(): Promise<void> {
-  const workflowId = workflowIdFromQuery(route.query);
-  if (!workflowId) return;
-  await handleViewWorkflow(workflowId);
-}
+// #13963/#14007: `?workflow=<id>` (org canvas, chat anchor) opens that workflow through the same path as a click.
+const linksReady = ref(false);
+useQueryTarget(WORKFLOW_QUERY_KEY, workflowIdFromQuery, handleViewWorkflow, linksReady);
 
 async function handleReRunWorkflow(workflowId: string): Promise<void> {
   if (!companyAgrees()) return;
@@ -1177,8 +1165,8 @@ async function handleReRunWorkflow(workflowId: string): Promise<void> {
   };
   const newId = await createWorkflowFromTemplate(template, `session_${Date.now()}`);
   if (newId) {
-    await startWorkflow(newId);
-    showToast(t('workflow.builder.rerunning', { name: existing.name }), 'success');
+    const outcome = await handleStartWorkflow(newId, t('workflow.builder.rerunning', { name: existing.name })); // one toast, by outcome
+    if (!outcome && executingWorkflow.value) showToast(t('workflow.builder.rerunNotStarted', { name: existing.name }), 'warning'); // else the company check said why
     navigateTo('runner');
   } else {
     showToast(t('workflow.builder.rerunFailed'), 'error');
@@ -1196,9 +1184,7 @@ onMounted(async () => {
   await refreshAll();
   loadAgentCapabilities();
   connectWebSocket(sessionId.value);
-  // After refreshAll, so activeWorkflows is populated and the requested
-  // workflow can be resolved locally instead of always re-fetching it.
-  await openWorkflowFromQuery();
+  linksReady.value = true; // after refreshAll, so a listed workflow is shown at once
 });
 
 onUnmounted(() => {
