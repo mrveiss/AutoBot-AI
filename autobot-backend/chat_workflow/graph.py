@@ -1208,21 +1208,20 @@ async def get_redis_checkpointer() -> "AsyncRedisSaver":  # type: ignore[return]
     return saver
 
 
-async def delete_thread_checkpoints(thread_id: str) -> None:
-    """Delete all LangGraph checkpoints for a session thread.
+async def delete_thread_checkpoints(thread_id: str) -> bool:
+    """Delete all LangGraph checkpoints for a session thread; False when that failed (logged, never raised).
 
     Issue #1475: Called after unrecoverable graph errors to prevent corrupted
     checkpoints from blocking future invocations on the same chat session.
-
-    Args:
-        thread_id: The session ID whose checkpoints should be deleted.
     """
     try:
         checkpointer = await get_redis_checkpointer()
         await checkpointer.adelete_thread(thread_id)
         logger.info("Cleared LangGraph checkpoints for thread: %s", thread_id)
+        return True
     except Exception as exc:
         logger.warning("Failed to clear checkpoints for thread %s: %s", thread_id, describe_error(exc))
+        return False
 
 
 async def get_compiled_graph(manager):
