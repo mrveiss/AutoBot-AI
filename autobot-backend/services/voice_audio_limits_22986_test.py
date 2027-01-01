@@ -4,6 +4,8 @@
 # Author: mrveiss
 """The rate of live audio, and the places a session takes (#22986)."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from services import voice_audio_limits as limits
@@ -43,7 +45,7 @@ class _Leases:
 def _clock(monkeypatch):
     clock = _Clock()
     _Leases.held, _Leases.answer = {}, []
-    monkeypatch.setattr(limits.time, "monotonic", clock)
+    monkeypatch.setattr(limits, "time", SimpleNamespace(monotonic=clock))  # not the event loop's clock
     monkeypatch.setattr(limits, "LeaderLease", _Leases)
     monkeypatch.setattr(limits, "_open_sessions", 0)
     return clock

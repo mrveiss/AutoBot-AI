@@ -123,8 +123,8 @@ class VoiceAudioSession:
         finally:
             for task in tasks:
                 task.cancel()
+            await self._partials.close()  # first: it leaves the process-wide set before anything is waited for
             await asyncio.gather(*tasks, return_exceptions=True)
-            await self._partials.close()
 
     async def _read(self) -> ChannelEnding:
         while True:

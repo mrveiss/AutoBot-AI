@@ -11,6 +11,7 @@ in memory: these tests are about who is served, what the page is told and what i
 import asyncio
 import json
 import logging
+import time
 from unittest.mock import AsyncMock, MagicMock
 
 import numpy as np
@@ -103,6 +104,18 @@ def _closed(socket) -> int:
         while True:
             socket.receive_json()
     return closed.value.code
+
+
+async def _never_recognises(*_args, **_kwargs):
+    await asyncio.sleep(3600)
+
+
+def _audited(security) -> None:
+    """Wait for the audit record: the app writes it on its own thread, after it has closed the socket."""
+    for _tick in range(500):
+        if security.audit_log.called:
+            return
+        time.sleep(0.01)
 
 
 def test_without_a_sign_in_the_channel_is_closed(served, monkeypatch):
@@ -205,9 +218,13 @@ def test_nothing_said_reaches_the_log_or_the_audit(served, caplog):
         _open(socket)
         _utterance(socket)
         assert _until(socket, "final")["text"] == MARKER
+        socket.send_json({"type": "nonsense"})  # the server closes; leaving first would cancel the app
+        assert _closed(socket) == 1008
+        _audited(security)
     assert MARKER not in caplog.text
     assert MARKER not in json.dumps([call.args for call in security.audit_log.call_args_list])
-    assert security.audit_log.call_args.args[:3] == ("voice_audio_stream", "user", "success")
+    assert security.audit_log.call_args.args[:3] == ("voice_audio_stream", "user", "failure")
+    assert security.audit_log.call_args.args[3]["utterances"] == 1
 
 
 def test_a_transcript_the_silence_filter_drops_is_not_logged_either(served, caplog):
@@ -229,7 +246,7 @@ def test_a_transcript_the_silence_filter_drops_is_not_logged_either(served, capl
 
 def test_the_channel_keeps_reading_while_recognition_is_running(served):
     client, _security, recognise = served
-    recognise.side_effect = lambda *_args, **_kwargs: asyncio.sleep(3600)
+    recognise.side_effect = _never_recognises
     with client.websocket_connect(PATH) as socket:
         _open(socket)
         _utterance(socket)
@@ -243,7 +260,7 @@ def test_an_utterance_over_the_pending_bound_is_refused_and_counted(served, monk
     monkeypatch.setattr(limits, "PENDING_UTTERANCES", 1)
     dropped = MagicMock()
     monkeypatch.setattr(voice_audio_session, "record_message_dropped", dropped)
-    recognise.side_effect = lambda *_args, **_kwargs: asyncio.sleep(3600)
+    recognise.side_effect = _never_recognises
     with client.websocket_connect(PATH) as socket:
         _open(socket)
         for _spoken in range(3):
