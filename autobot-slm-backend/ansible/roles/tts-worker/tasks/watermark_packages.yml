@@ -74,20 +74,21 @@
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
 
-# pip's temporary folder is made and removed here too: the settings Apply runs this file on its own.
+# pip's temporary folder is made and emptied here too: the settings Apply runs this file on its own.
+- name: "TTS Worker | Create pip's temporary folder for the watermark packages"
+  ansible.builtin.file:
+    path: "{{ tts_pip_tmp_dir }}"
+    state: directory
+    owner: "{{ tts_user }}"
+    group: "{{ tts_group }}"
+    mode: "0700"
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
 - name: "TTS Worker | Install the watermark packages with pip's temporary folder beside the venv"
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
   block:
-    - name: "TTS Worker | Create pip's temporary folder for the watermark packages"
-      ansible.builtin.file:
-        path: "{{ tts_pip_tmp_dir }}"
-        state: directory
-        owner: "{{ tts_user }}"
-        group: "{{ tts_group }}"
-        mode: "0700"
-      tags: ['tts', 'packages']
-
     - name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
       ansible.builtin.command:
         argv: >-
@@ -105,8 +106,9 @@
       notify: restart tts-worker
       tags: ['tts', 'packages']
   always:
-    - name: "TTS Worker | Remove pip's temporary folder after the watermark packages"
-      ansible.builtin.file:
-        path: "{{ tts_pip_tmp_dir }}"
-        state: absent
+    - name: "TTS Worker | Empty pip's temporary folder after the watermark packages"
+      ansible.builtin.include_tasks:
+        file: empty_pip_tmp.yml
+        apply:
+          tags: [tts, packages]
       tags: ['tts', 'packages']

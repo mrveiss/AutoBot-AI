@@ -8,12 +8,28 @@
 // which the server echoes: the same text can be asked for twice.
 
 import { notifySpeechUnavailable } from '@/composables/voiceOutputNotices'
+import { usePreferences } from '@/composables/usePreferences'
+import { useVoiceProfiles } from '@/composables/useVoiceProfiles'
 
 /** The backend's code for a sentence that could not be synthesised. */
 export const SPEECH_UNAVAILABLE_CODE = 'voice.speech_unavailable'
 
+/** A sentence as it was asked for: saying it again uses the same voice and language. */
+export interface Sentence {
+  text: string
+  voiceId: string
+  language: string
+}
+
+/** *text* in the voice and language chosen now, whichever way it is then said. */
+export function asChosen(text: string): Sentence {
+  const { effectiveVoiceId } = useVoiceProfiles()
+  const { language } = usePreferences()
+  return { text, voiceId: effectiveVoiceId.value || '', language: language.value || '' }
+}
+
 /** `reply` marks a "speak": the server streams it beside its sentence queue. */
-let _awaited: { id: string; text: string; reply: boolean }[] = []
+let _awaited: (Sentence & { id: string; reply: boolean })[] = []
 let _sent = 0
 let _audioScheduled: Promise<void> = Promise.resolve()
 let _lastDecoded: Promise<unknown> = Promise.resolve()
@@ -24,8 +40,8 @@ export function nextSentenceId(): string {
   return `s${++_sent}`
 }
 
-export function sentenceSent(id: string, text: string, reply = false): void {
-  _awaited.push({ id, text: text.trim(), reply })
+export function sentenceSent(id: string, sentence: Sentence, reply = false): void {
+  _awaited.push({ ...sentence, text: sentence.text.trim(), id, reply })
 }
 
 /** A start retires only earlier ones of its own kind: a "speak" replaces a "speak", the queue runs in turn. */
@@ -89,7 +105,7 @@ export function socketAudioScheduled(signal: AbortSignal): Promise<void> {
 /** One not heard at all is said again; one that broke off is reported; one from before the last stop is neither. */
 export function handleSentenceError(
   msg: { code?: unknown; sentence_id?: unknown; audio_sent?: unknown },
-  sayAgain: (text: string) => void,
+  sayAgain: (sentence: Sentence) => void,
 ): void {
   if (msg.sentence_id === undefined && msg.code === 'sentence_queue_full') {
     _awaited.pop() // an older server's refusal: of the newest one, and no end follows it
@@ -101,6 +117,6 @@ export function handleSentenceError(
     _awaited.splice(at, 1) // refused: nothing will end it
     return
   }
-  if (msg.audio_sent === false) sayAgain(_awaited[at].text)
+  if (msg.audio_sent === false) sayAgain(_awaited[at])
   else notifySpeechUnavailable()
 }

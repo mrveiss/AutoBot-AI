@@ -160,7 +160,7 @@ def _configure_hf_token() -> None:
 
 def _loaded_model_name(model) -> str:
     """The repository the loaded weights came from, read from the engine's own configuration (#19734)."""
-    weights = "weights_path" if getattr(model, "has_voice_cloning", True) else "weights_path_without_voice_cloning"
+    weights = "weights_path" if getattr(model, "has_voice_cloning", False) else "weights_path_without_voice_cloning"
     source = str(getattr(getattr(model, "config", None), weights, "") or "")
     if not source.startswith("hf://"):
         return "pocket-tts"
@@ -181,7 +181,7 @@ def _adopt_model(model) -> None:
         _model = model
         _voice_cache.clear()
     # False when pocket_tts could not download the gated voice-cloning weights and took the public ones (#11718).
-    _voice_cloning_loaded = getattr(model, "has_voice_cloning", True)
+    _voice_cloning_loaded = getattr(model, "has_voice_cloning", False)
     _model_name = _loaded_model_name(model)
 
 
@@ -545,7 +545,8 @@ def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None)
             "consent": consent,
         }
         _save_metadata(meta)
-    _keep_state(vid, model, voice_state)  # if the model changed since, it is read from the file instead
+        # Inside the lock, so a delete cannot come between; if the model changed since, it is read from the file.
+        _keep_state(vid, model, voice_state)
     logger.info("Voice profile created: %s (%s)", name, vid)
     return vid
 
@@ -566,7 +567,7 @@ def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
 
     def render() -> bytes:
         model = _model
-        if not getattr(model, "has_voice_cloning", True):  # asked of the model that renders, not of an earlier one
+        if not getattr(model, "has_voice_cloning", False):  # asked of the model that renders, not of an earlier one
             raise CloningUnavailable()
         voice_state = model.get_state_for_audio_prompt(audio_path)
         return _to_wav_bytes(model.generate_audio(voice_state, text), model.sample_rate)
@@ -732,10 +733,13 @@ async def clone_voice(
         raise HTTPException(503, detail=CLONING_UNAVAILABLE_MESSAGE)
     audio_bytes = await reference_audio.read()
     suffix = Path(reference_audio.filename or "reference.wav").suffix or ".wav"
-    tmp_path = await asyncio.to_thread(tts_device.write_temp, audio_bytes, suffix)
     loop = asyncio.get_event_loop()
+
+    def render(path: str) -> bytes:
+        return _run_clone_synthesis(text, path)
+
     try:
-        wav = await loop.run_in_executor(None, _run_clone_synthesis, text, tmp_path)
+        wav = await loop.run_in_executor(None, tts_device.with_temp_file, audio_bytes, suffix, render)
     except UndecodableReference as e:
         logger.warning("Voice cloning: the reference audio could not be decoded: %s", e.__cause__)
         raise _unsupported_audio() from e
@@ -745,8 +749,6 @@ async def clone_voice(
         logger.error("Voice cloning error: %s", e)
         # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
         raise HTTPException(500, detail=f"Voice cloning failed: {type(e).__name__}") from e
-    finally:
-        await asyncio.to_thread(os.unlink, tmp_path)
     return StreamingResponse(
         io.BytesIO(wav),
         media_type="audio/wav",
@@ -798,10 +800,13 @@ async def create_voice(
     consent_record = _parse_consent(consent)
     audio_bytes = await audio.read()
     suffix = Path(audio.filename or "ref.wav").suffix or ".wav"
-    tmp_path = await asyncio.to_thread(tts_device.write_temp, audio_bytes, suffix)
     loop = asyncio.get_event_loop()
+
+    def create(path: str) -> str:
+        return _run_create_voice(name, path, consent_record)
+
     try:
-        vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path, consent_record)
+        vid = await loop.run_in_executor(None, tts_device.with_temp_file, audio_bytes, suffix, create)
     except UndecodableReference as e:
         logger.warning("Voice creation: the reference audio could not be decoded: %s", e.__cause__)
         raise _unsupported_audio() from e
@@ -809,8 +814,6 @@ async def create_voice(
         logger.error("Voice creation error: %s", e)
         # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
         raise HTTPException(500, detail=f"Voice creation failed: {type(e).__name__}") from e
-    finally:
-        await asyncio.to_thread(os.unlink, tmp_path)
     return JSONResponse({"id": vid, "name": name})
 
 
@@ -828,7 +831,8 @@ def _delete_voice_profile(voice_id: str) -> None:
             sf_path.unlink()
         del meta["voices"][voice_id]
         _save_metadata(meta)
-        _voice_cache.pop(voice_id, None)
+        with _cache_lock:
+            _voice_cache.pop(voice_id, None)
 
 
 @app.delete("/voices/{voice_id}")

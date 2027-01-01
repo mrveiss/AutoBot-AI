@@ -15,13 +15,6 @@
       tags: [tts, packages, deps]
   tags: ['tts', 'packages', 'deps']
 
-# Emptied first: a pip that was stopped leaves its downloads behind.
-- name: "TTS Worker | Empty pip's temporary folder"
-  ansible.builtin.file:
-    path: "{{ tts_pip_tmp_dir }}"
-    state: absent
-  tags: ['tts', 'packages', 'deps']
-
 - name: "TTS Worker | Create pip's temporary folder"
   ansible.builtin.file:
     path: "{{ tts_pip_tmp_dir }}"
@@ -31,10 +24,18 @@
     mode: "0700"
   tags: ['tts', 'packages', 'deps']
 
-# A stopped pip leaves its downloads in the temporary folder, so the folder goes however this ends.
+# Emptied first: a pip that was stopped leaves its downloads behind.
+- name: "TTS Worker | Empty pip's temporary folder"
+  ansible.builtin.include_tasks:
+    file: empty_pip_tmp.yml
+    apply:
+      tags: [tts, packages, deps]
+  tags: ['tts', 'packages', 'deps']
+
+# A stopped pip leaves its downloads in the temporary folder, so it is emptied however this ends.
 # Each install holds flock(1) on the worker's folder: a later run waits for it when this one is cut off and pip goes on
 # (_shared/tasks/venv_recover_interrupted.yml).
-- name: "TTS Worker | Install the packages, and remove pip's temporary folder after"
+- name: "TTS Worker | Install the packages, and empty pip's temporary folder after"
   tags: ['tts', 'packages', 'deps']
   block:
     # The requirements this role installs outside the shared-constraint pip task are READ from
@@ -268,10 +269,13 @@
     # #19930: on an update, ask pip first, without any index, whether what is installed already meets what the two
     # tasks below name. It does so for a host that cannot reach the index: nothing to install is not a failure.
     # The names are the role's two lists, which the two tasks install, so the question and the install cannot differ.
+    # Under the same lock and time limit as the installs; out of either, it answers non-zero, which means "install".
     - name: "TTS Worker | Ask whether anything else has to be installed (#19930)"
       ansible.builtin.command:
         argv: >-
-          {{ [tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install', '--dry-run', '--no-index', '-c', autobot.base_dir ~ '/constraints/shared.txt']
+          {{ ['flock', '-w', venv_lock_wait | string, tts_install_dir,
+              'timeout', '-k', '30', tts_pip_timeout | string, tts_install_dir ~ '/venv/bin/python', '-m', 'pip', 'install',
+              '--dry-run', '--no-index', '-c', autobot.base_dir ~ '/constraints/shared.txt']
              + tts_constrained_python_packages + tts_speech_python_packages
              + ([_tts_manifest_requirements['audioseal'], _tts_manifest_requirements['huggingface_hub']]
                 if tts_watermark_enabled | bool else []) }}
@@ -280,6 +284,8 @@
       changed_when: false
       failed_when: false
       become_user: "{{ tts_user }}"
+      environment:
+        TMPDIR: "{{ tts_pip_tmp_dir }}"
       when:
         - tts_packages_update | default(false) | bool
         - not ansible_check_mode
@@ -326,8 +332,9 @@
       notify: restart tts-worker
       tags: ['tts', 'packages', 'deps']
   always:
-    - name: "TTS Worker | Remove pip's temporary folder"
-      ansible.builtin.file:
-        path: "{{ tts_pip_tmp_dir }}"
-        state: absent
+    - name: "TTS Worker | Empty pip's temporary folder after the packages"
+      ansible.builtin.include_tasks:
+        file: empty_pip_tmp.yml
+        apply:
+          tags: [tts, packages, deps]
       tags: ['tts', 'packages', 'deps']

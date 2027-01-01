@@ -4,7 +4,10 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
 import re
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -435,13 +438,45 @@ def test_each_step_keeps_the_time_limit_it_had(cuda: bool, limit: str) -> None:
 
 
 @pytest.mark.parametrize("name", ["packages.yml", "watermark_packages.yml"])
-def test_the_temporary_folder_is_removed_however_the_run_ends(name: str) -> None:
-    removals = [t for task in _task_file(name) for t in task.get("always", [])]
+def test_the_temporary_folder_is_emptied_however_the_run_ends(name: str) -> None:
+    tasks = _all_tasks(_task_file(name))
+    after = [t for task in _task_file(name) for t in task.get("always", [])]
+    removals = [t for t in tasks if t.get("ansible.builtin.file", {}).get("state") == "absent"]
 
-    assert [t["ansible.builtin.file"] for t in removals] == [{"path": "{{ tts_pip_tmp_dir }}", "state": "absent"}]
+    assert [t["ansible.builtin.include_tasks"]["file"] for t in after] == ["empty_pip_tmp.yml"]
+    assert not removals  # removed only under the lock, by that file
 
 
-@pytest.mark.parametrize("name", ["packages.yml", "packages_install.yml", "packages_update.yml"])
+def test_the_temporary_folder_is_emptied_only_while_no_pip_holds_the_lock(tmp_path: Path) -> None:
+    (task,) = _task_file("empty_pip_tmp.yml")
+    left = tmp_path / "pip-tmp" / "unpack" / "wheel"
+    left.parent.mkdir(parents=True)
+    left.write_text("in use", encoding="utf-8")
+    facts = {"tts_install_dir": str(tmp_path), "tts_pip_tmp_dir": str(tmp_path / "pip-tmp")}
+    env = jinja2.Environment(autoescape=True)
+    argv = [env.from_string(part).render(**facts) for part in task["ansible.builtin.command"]["argv"]]
+    other_run = os.open(tmp_path, os.O_RDONLY)
+    try:
+        fcntl.flock(other_run, fcntl.LOCK_EX)  # as its pip holds it
+        subprocess.run(argv, check=True, timeout=30)  # nosec B603
+        assert left.exists()
+    finally:
+        os.close(other_run)
+
+    subprocess.run(argv, check=True, timeout=30)  # nosec B603
+
+    assert (tmp_path / "pip-tmp").is_dir() and not list((tmp_path / "pip-tmp").iterdir())
+
+
+def test_the_question_to_pip_holds_the_lock_and_has_a_time_limit() -> None:
+    lists = {name: _defaults()[name] for name in ("tts_constrained_python_packages", "tts_speech_python_packages")}
+    argv = _argv("TTS Worker | Ask whether anything else has to be installed", **lists, tts_watermark_enabled=False)
+
+    assert argv[:8] == ["flock", "-w", "60", "/worker", "timeout", "-k", "30", "600"]
+    assert "--dry-run" in argv
+
+
+@pytest.mark.parametrize("name", ["packages.yml", "packages_install.yml", "packages_update.yml", "empty_pip_tmp.yml"])
 def test_every_package_task_follows_the_skip_dependencies_switch(name: str) -> None:
     """A selection that ran the choice of build without the card detection would pick the CPU build."""
     for task in _all_tasks(_task_file(name)):
