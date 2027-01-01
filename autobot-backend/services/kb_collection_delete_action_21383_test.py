@@ -130,6 +130,7 @@ def world(monkeypatch):
     monkeypatch.setattr(action, "audit_log", audit)
     monkeypatch.setattr("services.audit.audit.record_committed", audit_log_shim(audit))  # attempt/outcome rows
     monkeypatch.setattr(action, "_kb", AsyncMock(return_value=kb))
+    monkeypatch.setattr("services.ai_line_enforcement.fingerprint_key_is_configured", lambda: True)
     monkeypatch.setattr(action, "review_kb_proposal", AsyncMock(return_value=False))
     monkeypatch.setattr(routes, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
     return types.SimpleNamespace(kb=kb, audit=audit, created=created, events=events)

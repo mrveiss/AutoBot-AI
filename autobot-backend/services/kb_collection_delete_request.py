@@ -35,6 +35,14 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
+#: Why a selected-facts request is not filed without a signing secret: each process would pin the texts with a key of
+#: its own, and an approval handled by another one would read every fact as changed.
+_NO_PINNING_KEY = (
+    "AUTOBOT_JWT_SECRET (or SECRET_KEY) is not set, so the texts of the selected facts cannot be pinned for "
+    "approval; nothing was filed or deleted"
+)
+
+
 class KnowledgeCollectionDeleteProposal(BaseModel):
     """Answer of the two collection delete routes: a proposal (or, without confirm, a read-only preview)."""
 
@@ -64,6 +72,14 @@ def _human_admin_requester(current_user: dict) -> str:
     if not is_admin_role(current_user.get("role")):
         raise HTTPException(403, "Requesting a knowledge deletion needs the admin role")
     return require_human_requester(current_user)
+
+
+def _require_pinning_key() -> None:
+    """503 when the server has no configured key to pin the texts with; nothing is filed."""
+    from services.ai_line_enforcement import fingerprint_key_is_configured  # deferred, as in mcp_approval_grant
+
+    if not fingerprint_key_is_configured():
+        raise HTTPException(503, {"code": "signing_secret_missing", "message": _NO_PINNING_KEY})
 
 
 async def _propose(
@@ -110,7 +126,9 @@ def _selected_ids(fact_ids: list[str]) -> list[str]:
 async def request_selected_facts_delete(kb, current_user: dict, session: "AsyncSession", fact_ids: list[str]) -> dict:
     """Propose deleting exactly the selected facts, from every collection they are in. Deletes nothing (#21886)."""
     requester = _human_admin_requester(current_user)
-    plan = await plan_selected_facts_delete(kb, _selected_ids(fact_ids))
+    ids = _selected_ids(fact_ids)
+    _require_pinning_key()
+    plan = await plan_selected_facts_delete(kb, ids)
     if plan["facts"] == 0:
         raise HTTPException(
             409, {"code": "selected_facts_gone", "message": "None of the selected facts exist any more"}

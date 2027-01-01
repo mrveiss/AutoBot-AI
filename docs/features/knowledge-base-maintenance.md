@@ -308,7 +308,8 @@ Add KB sync status to system health dashboard:
 - Without `confirm: true` the answer is a preview (`status: preview`); nothing is deleted or filed.
 - With it, an approval request is filed (`status: pending_approval`, `approval_id`). Only an administrator signed
   in as a person may ask; a service key or an agent run is refused. The facts are deleted after an administrator
-  approves the request in the Approvals inbox.
+  approves the request in the Approvals inbox. Without a configured signing secret (`AUTOBOT_JWT_SECRET` or
+  `SECRET_KEY`) no request is filed (503): the texts could not be pinned.
 - `errors` lists the ids that name no existing fact.
 - The request shows no text or title, because the approval record is kept after the delete. It shows how many
   facts exist, the first five ids, the three biggest categories, how many belong to someone other than the

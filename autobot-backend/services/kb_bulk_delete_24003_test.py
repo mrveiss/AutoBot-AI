@@ -54,6 +54,7 @@ def world(kb, monkeypatch):  # noqa: F811 -- pytest injects the imported fixture
     monkeypatch.setattr(action, "audit_log", audit)
     monkeypatch.setattr("services.audit.audit.record_committed", audit_log_shim(audit))
     monkeypatch.setattr(action, "_kb", AsyncMock(return_value=kb))
+    monkeypatch.setattr("services.ai_line_enforcement.fingerprint_key_is_configured", lambda: True)
     monkeypatch.setattr(action, "review_kb_proposal", AsyncMock(return_value=False))
     monkeypatch.setattr(routes, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
     return types.SimpleNamespace(kb=kb, filed=filed, audit=audit, session=session)
@@ -196,6 +197,45 @@ async def test_equal_texts_give_different_digests_and_no_digest_is_audited(world
     await _approve_and_run(world, world.filed[0])
     audited = str(world.audit.await_args_list)
     assert marks["f1"] not in audited and marks["f2"] not in audited
+
+
+@pytest.mark.asyncio
+async def test_without_a_signing_secret_nothing_is_filed_and_the_answer_says_what_is_missing(world, monkeypatch):
+    monkeypatch.setattr("services.ai_line_enforcement.fingerprint_key_is_configured", lambda: False)
+    with pytest.raises(HTTPException) as refused:
+        await _call(world, ["f1"])
+    assert refused.value.status_code == 503 and "AUTOBOT_JWT_SECRET" in refused.value.detail["message"]
+    assert world.filed == [] and world.kb.deleted == []
+    assert (await _call(world, ["f1"], confirm=False))["status"] == "preview"  # a preview pins nothing
+
+
+@pytest.mark.asyncio
+async def test_the_digest_of_a_text_depends_on_the_server_key(world, monkeypatch):
+    """A plain hash would be the same under both keys, and would confirm a guess at the text."""
+    marks = []
+    for key in (b"a" * 32, b"b" * 32):
+        monkeypatch.setattr("services.ai_line_enforcement._fingerprint_key", lambda key=key: key)
+        marks.append((await world.kb.delete_selected_facts(["f1"], confirm=False))["marks"]["f1"])
+    assert marks[0] != marks[1]
+
+
+@pytest.mark.asyncio
+async def test_an_unfinished_clean_up_is_named_on_the_approval_and_in_the_audit(world, monkeypatch):
+    real = world.kb._unlink_from_collections
+
+    async def raise_for_f2(fid):
+        if fid == "f2":
+            raise ConnectionError("redis went away")
+        await real(fid)
+
+    await _call(world, ["f1", "f2"])
+    monkeypatch.setattr(world.kb, "_unlink_from_collections", raise_for_f2)
+    await _approve_and_run(world, world.filed[0])
+    completion = world.audit.await_args.kwargs
+    assert completion["result"] == "success" and completion["details"]["phase"] == "completion"
+    assert (completion["details"]["deleted"], completion["details"]["unclean_ids"]) == (2, ["f2"])
+    assert "Deleted, but its clean-up was not complete: f2" in _comments(world)
+    assert not any(body.startswith("Could not delete") for body in _comments(world))
 
 
 @pytest.mark.asyncio

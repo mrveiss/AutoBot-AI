@@ -83,6 +83,7 @@ def client(monkeypatch):
     kb = _KB()
     monkeypatch.setattr(routes, "get_or_create_knowledge_base", AsyncMock(return_value=kb))
     monkeypatch.setattr(action, "_pending_proposal", AsyncMock(return_value=None))
+    monkeypatch.setattr("services.ai_line_enforcement.fingerprint_key_is_configured", lambda: True)
     created = SimpleNamespace(id=_APPROVAL_ID, status="pending")
     create = AsyncMock(return_value=created)
     monkeypatch.setattr(ApprovalGateService, "create_approval", create)
