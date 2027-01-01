@@ -14,6 +14,7 @@ import { useI18n } from 'vue-i18n'
 import { useWebResearchStore } from '@/stores/useWebResearchStore'
 import { useUserStore } from '@/stores/useUserStore'
 import { getSLMAdminUrl } from '@/config/ssot-config'
+import { ownValue } from '@autobot/ui'
 
 const { t } = useI18n()
 const store = useWebResearchStore()
@@ -28,7 +29,8 @@ const METHOD_KEYS: Record<string, string> = {
 }
 const methodLabel = computed(() => {
   const method = store.settings.preferred_method
-  return METHOD_KEYS[method] ? t(METHOD_KEYS[method]) : method
+  const key = ownValue(METHOD_KEYS, method, null)
+  return key ? t(key) : method
 })
 
 onMounted(() => {

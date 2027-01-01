@@ -111,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { BaseSpinner } from '@autobot/ui'
+import { BaseSpinner, ownValue } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -180,7 +180,7 @@ function getSeverityIcon(severity: Severity): string {
     low: '🔵',
     info: '⚪'
   }
-  return icons[severity] || '⚪'
+  return ownValue(icons, severity, '⚪')
 }
 
 function formatFilePath(path: string): string {

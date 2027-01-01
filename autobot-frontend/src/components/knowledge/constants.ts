@@ -11,6 +11,7 @@
  */
 
 import type { IconName } from '@/components/ui/Icon.vue'
+import { ownValue } from '@autobot/ui'
 
 export const entityTypeColorMap: Record<string, string> = {
   person: 'rgba(59, 130, 246, 0.8)',
@@ -24,7 +25,7 @@ export const entityTypeColorMap: Record<string, string> = {
 }
 
 export function getEntityTypeColor(type: string): string {
-  return entityTypeColorMap[type.toLowerCase()] ?? entityTypeColorMap.other
+  return ownValue(entityTypeColorMap, type.toLowerCase(), entityTypeColorMap.other)
 }
 
 export const eventTypeColorMap: Record<string, string> = {
@@ -36,7 +37,7 @@ export const eventTypeColorMap: Record<string, string> = {
 }
 
 export function getEventTypeColor(type: string): string {
-  return eventTypeColorMap[type.toLowerCase()] ?? eventTypeColorMap.occurrence
+  return ownValue(eventTypeColorMap, type.toLowerCase(), eventTypeColorMap.occurrence)
 }
 
 // #9724: consumed by <Icon :name="..."> (EventTimeline) — must be SVG
@@ -50,5 +51,5 @@ export const eventTypeIconMap: Record<string, IconName> = {
 }
 
 export function getEventTypeIcon(type: string): IconName {
-  return eventTypeIconMap[type.toLowerCase()] ?? eventTypeIconMap.occurrence
+  return ownValue(eventTypeIconMap, type.toLowerCase(), eventTypeIconMap.occurrence)
 }
