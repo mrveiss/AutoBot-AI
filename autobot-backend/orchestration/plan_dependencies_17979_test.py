@@ -15,7 +15,7 @@ from agents.llm_failsafe_agent import LLMTier
 from autobot_shared.workflow import ExecutionStrategy
 from orchestration.execution_strategies import ExecutionStrategyHandler
 from orchestration.orchestrator_prompts import build_planning_prompt
-from orchestration.plan_dependencies import UNREADABLE_DEPENDENCIES, map_plan_dependencies
+from orchestration.plan_dependencies import UNREADABLE_DEPENDENCIES, carried_dependencies, map_plan_dependencies
 from orchestration.types import WorkflowDependencies
 from orchestration.workflow_planning import StrategyPlanner
 
@@ -60,13 +60,38 @@ def test_a_reference_that_can_mean_one_task_is_read(specs, expected):
         [_spec(), _spec(), _spec(["act"])],
         [_spec(), _spec([{"task": 1}])],
         [_spec(["t2"], ident="t1"), _spec(["t1"], ident="t2")],
+        [_spec(), _spec(["-1"])],
     ],
-    ids=["undefined", "doubled-id", "itself", "either-base", "shared-name", "not-text", "cycle"],
+    ids=["undefined", "doubled-id", "itself", "either-base", "shared-name", "not-text", "cycle", "minus"],
 )
 def test_a_reference_that_cannot_be_read_is_kept_as_not_understood(specs):
     graph, unreadable = _graph(*specs)
 
     assert not any(graph) and unreadable
+
+
+def test_a_cycle_costs_only_its_own_edges_and_names_its_tasks():
+    specs = [_spec(["t2"], ident="t1"), _spec(["t1"], ident="t2"), _spec(["t1"], ident="t3")]
+
+    graph, unreadable = _graph(*specs)
+
+    assert graph == [[], [], ["g0"]]
+    assert unreadable == ["tasks 1, 2 wait for each other in a cycle"]
+
+
+def test_a_dependency_on_a_task_that_will_not_run_passes_to_its_own():
+    tasks = [
+        SimpleNamespace(task_id=name, dependencies=deps)
+        for name, deps in [("a", []), ("b", ["a"]), ("c", ["b"]), ("d", ["c", "gone"])]
+    ]
+
+    needs = carried_dependencies(tasks, {"a", "d"})
+
+    assert (needs["d"], needs["a"]) == (["a", "gone"], [])
+
+
+def test_the_example_in_the_prompt_shows_a_dependency():
+    assert '"dependencies": ["t1"]' in build_planning_prompt("g", "{}")
 
 
 def test_the_prompt_gives_the_model_an_id_to_name():

@@ -16,6 +16,8 @@ used by both the recording paths and the checking paths, rather than each site
 picking its own claim out of the user dict.
 """
 
+from types import SimpleNamespace
+
 from fastapi import HTTPException
 
 from autobot_shared.auth.permissions import is_admin_role
@@ -50,6 +52,19 @@ def is_owner_or_admin(workflow, user: dict | None) -> bool:
         return True
     owner = getattr(workflow, "owner_id", None)
     return bool(owner) and owner == resolve_principal_id(user)
+
+
+def visible_plans(plans: dict, user: dict | None) -> list:
+    """The (id, plan) pairs of planner plans *user* may see (#24544).
+
+    The owner is the verified id the planner records in ``plan.metadata``; a plan
+    without one is for administrators only.
+    """
+    return [
+        (plan_id, plan)
+        for plan_id, plan in list(plans.items())
+        if is_owner_or_admin(SimpleNamespace(owner_id=plan.metadata.get("user_id")), user)
+    ]
 
 
 def require_owner_or_admin(workflow, user: dict | None) -> None:

@@ -323,23 +323,18 @@ async def get_active_workflows(
     current_user: dict = Depends(get_current_user),
 ):
     """
-    Get list of currently active workflows.
+    Get the caller's own active workflows; an administrator sees all.
 
     Issue #744: Requires authenticated user.
     """
     if not _ORCHESTRATOR_AVAILABLE:
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "success",
-                "active_count": 0,
-                "workflows": [],
-            },
-        )
+        return JSONResponse(status_code=200, content={"status": "success", "active_count": 0, "workflows": []})
     try:
+        from services.workflow_automation.workflow_ownership import visible_plans  # noqa: PLC0415
+
         active_workflows = []
 
-        for workflow_id, plan in orchestrator.active_workflows.items():
+        for workflow_id, plan in visible_plans(orchestrator.active_workflows, current_user):
             active_workflows.append(
                 {
                     "workflow_id": workflow_id,

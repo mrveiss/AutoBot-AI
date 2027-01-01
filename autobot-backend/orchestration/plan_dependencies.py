@@ -14,12 +14,10 @@ kept on the plan as not understood, which is not the same as no dependencies.
 import re
 from typing import Any, Dict, List, Set, Tuple
 
-from .dag_executor import WorkflowDAG
-
 # Key of ``plan.metadata``: references that could not be read. Absent when all were.
 UNREADABLE_DEPENDENCIES = "unreadable_dependencies"
 
-_POSITION = re.compile(r"(?:task|step|t)?[ _#-]?(\d{1,4})", re.IGNORECASE)
+_POSITION = re.compile(r"(?:(?:task|step|t)[ _#-]?|#)?(\d{1,4})", re.IGNORECASE)
 
 
 def _key(value: Any) -> str:
@@ -61,15 +59,30 @@ def _resolve(ref: str, ids: Dict[str, Set[int]], names: Dict[str, Set[int]], bas
     return int(match.group(1)) - base if match and base is not None else None
 
 
-def _has_cycle(graph: Dict[str, List[str]]) -> bool:
-    edges = [{"source": dep, "target": task} for task, deps in graph.items() for dep in deps]
-    return bool(WorkflowDAG([{"id": task} for task in graph], edges).detect_cycle())
+def _waits_for(graph: Dict[str, List[str]], task: str, other: str) -> bool:
+    """Whether *task* is *other*, or waits for it through any chain."""
+    seen, pending = set(), [task]
+    while pending:
+        current = pending.pop()
+        if current == other:
+            return True
+        if current not in seen:
+            seen.add(current)
+            pending.extend(graph[current])
+    return False
+
+
+def _without_cycles(graph: Dict[str, List[str]]) -> Tuple[Dict[str, List[str]], List[str]]:
+    """*graph* without the edges that lie on a cycle, and the tasks those edges belonged to."""
+    on_cycle = {(task, dep) for task, deps in graph.items() for dep in deps if _waits_for(graph, dep, task)}
+    kept = {task: [dep for dep in deps if (task, dep) not in on_cycle] for task, deps in graph.items()}
+    return kept, [task for task in graph if any(task == edge[0] for edge in on_cycle)]
 
 
 def map_plan_dependencies(specs: List[Dict[str, Any]], task_ids: List[str]) -> Tuple[Dict[str, List[str]], List[str]]:
     """The dependency graph in generated *task_ids*, and what of the model's could not be read.
 
-    The graph holds only references that resolve, and no cycle.
+    The graph holds only references that resolve; the edges of a cycle are left out.
     """
     ids, names = _index(specs, "id"), _index(specs, "agent", "action")
     references = [(i, _key(ref)) for i, spec in enumerate(specs) for ref in _listed(spec.get("dependencies"))]
@@ -82,8 +95,10 @@ def map_plan_dependencies(specs: List[Dict[str, Any]], task_ids: List[str]) -> T
             unreadable.append(f"task {i + 1}: {ref[:40]!r}")
         elif task_ids[target] not in graph[task_ids[i]]:
             graph[task_ids[i]].append(task_ids[target])
-    if _has_cycle(graph):
-        return {task_id: [] for task_id in task_ids}, unreadable + ["the dependencies form a cycle"]
+    graph, cyclic = _without_cycles(graph)
+    if cyclic:
+        numbers = ", ".join(str(task_ids.index(task) + 1) for task in cyclic)
+        unreadable.append(f"tasks {numbers} wait for each other in a cycle")
     return graph, unreadable
 
 
@@ -98,3 +113,24 @@ def in_listed_dependency_order(tasks: List[Any]) -> List[Any]:
         ordered.append(task)
         placed.add(task.task_id)
     return ordered
+
+
+def carried_dependencies(tasks: List[Any], kept: Set[str]) -> Dict[str, List[str]]:
+    """What each task of *tasks* waits for once only the *kept* ones run.
+
+    A dependency on a task that will not run passes to that task's own
+    dependencies, as far down as it takes. One that names no task stays as it is.
+    """
+    own = {task.task_id: list(task.dependencies or []) for task in tasks}
+
+    def through(task_id: str, seen: Set[str]) -> List[str]:
+        found: List[str] = []
+        for dep in own[task_id]:
+            if dep in kept or dep not in own:
+                found.append(dep)
+            elif dep not in seen:
+                seen.add(dep)
+                found.extend(through(dep, seen))
+        return list(dict.fromkeys(found))
+
+    return {task_id: through(task_id, {task_id}) for task_id in own}

@@ -105,9 +105,15 @@ def apply_requested_strategy(plan: WorkflowPlan, topological_sort: Callable) -> 
 
 
 def with_strategy_report(result: Dict[str, Any], plan: WorkflowPlan) -> Dict[str, Any]:
-    """*result* with what became of the requested strategy, when a request named one and the plan ran."""
+    """*result* with what a person is to be told about the plan's order.
+
+    What became of a named strategy, and what of the planner's dependencies
+    could not be understood (#17979).
+    """
     if "strategy_request" in plan.metadata:
         result["strategy_request"] = plan.metadata["strategy_request"]
+    if unreadable := plan.metadata.get(UNREADABLE_DEPENDENCIES):
+        result["dependencies_not_understood"] = unreadable
     return result
 
 
@@ -115,9 +121,15 @@ class StrategyRequestJudge:
     """The orchestrator's way to the rule, for a plan that is shown before it runs (#24544)."""
 
     _strategy_planner: Any
+    active_workflows: Dict[str, WorkflowPlan]
 
     def judge_requested_strategy(self, plan: WorkflowPlan, requested: str | None) -> Dict[str, Any]:
-        """Apply the rule execution applies and return its report; the request stays on the plan."""
+        """Apply the rule execution applies and return its report; the request stays on the plan.
+
+        Only a blocked plan can still run, by resume, so no other shown plan stays active.
+        """
         plan.metadata["requested_strategy"] = requested
         apply_requested_strategy(plan, self._strategy_planner.topological_sort_tasks)
+        if plan.status != "blocked":
+            self.active_workflows.pop(plan.plan_id, None)
         return with_strategy_report({}, plan)

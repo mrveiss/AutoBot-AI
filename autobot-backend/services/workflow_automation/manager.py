@@ -12,7 +12,11 @@ import uuid
 from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from orchestration.plan_dependencies import UNREADABLE_DEPENDENCIES, in_listed_dependency_order
+from orchestration.plan_dependencies import (
+    UNREADABLE_DEPENDENCIES,
+    carried_dependencies,
+    in_listed_dependency_order,
+)
 from orchestration.success_criteria import SuccessCriteriaEvaluator
 from orchestrator import Orchestrator
 from orchestrator import get_orchestrator_sync as get_orchestrator
@@ -109,6 +113,7 @@ class WorkflowAutomationManager:
             if unreadable := plan.metadata.get(UNREADABLE_DEPENDENCIES):
                 logger.warning("Chat plan dependencies not understood, steps run as listed: %s", unreadable)
             workflow_steps = self._steps_from_plan(plan.tasks, user_request)
+            self.orchestrator.active_workflows.pop(plan.plan_id, None)  # #24544: the steps carry it on
             if not workflow_steps:
                 # #13809: a plan with no command to run is the hollow workflow this
                 # issue was about; refusing it keeps the failure visible.
@@ -142,14 +147,15 @@ class WorkflowAutomationManager:
         runnable = [t for t in in_listed_dependency_order(tasks) if _planned_command(t) is not None]
         step_ids = {task.task_id: f"step_{i + 1}" for i, task in enumerate(runnable)}
         dropped = [t.action for t in tasks if t.task_id not in step_ids]
+        needs = carried_dependencies(tasks, set(step_ids))
         if dropped:
             logger.warning("Chat plan tasks without a usable command were dropped: %s", dropped)
 
-        # The planner's dependencies name generated ids (#17979), so what does not
-        # resolve here is a dependency on a task dropped above for want of a command.
-        unresolved = sorted({d for task in runnable for d in (task.dependencies or []) if d not in step_ids})
+        # A dependency on a dropped task has passed to that task's own (#17979);
+        # what is still no step names no task of the plan at all.
+        unresolved = sorted({d for task in runnable for d in needs[task.task_id] if d not in step_ids})
         if unresolved:
-            logger.warning("Chat plan dependencies on tasks that are not steps were dropped: %s", unresolved)
+            logger.warning("Chat plan dependencies that name no task were dropped: %s", unresolved)
         return [
             WorkflowStep(
                 step_id=step_ids[task.task_id],
@@ -157,7 +163,7 @@ class WorkflowAutomationManager:
                 description=task.action,
                 explanation=f"This step is part of: {user_request}",
                 requires_confirmation=True,
-                dependencies=[step_ids[d] for d in (task.dependencies or []) if d in step_ids],
+                dependencies=[step_ids[d] for d in needs[task.task_id] if d in step_ids],
             )
             for task in runnable
         ]

@@ -46,6 +46,15 @@ _PLANNING_PROMPT_TEMPLATE = """\
                     "dependencies": [],
                     "priority": 1-10,
                     "capabilities_required": ["capability_names"]
+                }},
+                {{
+                    "id": "t2",
+                    "agent": "agent_type",
+                    "action": "action_that_needs_the_first",
+                    "inputs": {{}},
+                    "dependencies": ["t1"],
+                    "priority": 1-10,
+                    "capabilities_required": ["capability_names"]
                 }}
             ],
             "success_criteria": ["criteria1", "criteria2"],

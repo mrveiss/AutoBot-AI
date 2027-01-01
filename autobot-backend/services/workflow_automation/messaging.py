@@ -13,7 +13,27 @@ from typing import Any, Dict
 from autobot_shared.logging_manager import get_logger
 from type_defs.common import Metadata
 
+from .models import WorkflowStepStatus
+
 logger = get_logger(__name__)
+
+
+def unmet_prerequisite_notice(workflow: Any, step: Any) -> Metadata:
+    """The notice for a step that will not run because a step it needs did not complete (#17979).
+
+    It takes the message type of a step refused before it ran, which the builder
+    shows with its reason.
+    """
+    done = {s.step_id for s in workflow.steps if s.status == WorkflowStepStatus.COMPLETED}
+    names = {s.step_id: s.description for s in workflow.steps}
+    missing = ", ".join(f"{dep} ({names.get(dep, 'unknown')})" for dep in step.dependencies if dep not in done)
+    return {
+        "type": "step_rejected_by_judge",
+        "workflow_id": workflow.workflow_id,
+        "step_id": step.step_id,
+        "reason": f"{step.step_id} ({step.description}) needs {missing}, which did not complete",
+        "suggestions": [],
+    }
 
 
 class WorkflowMessenger:

@@ -39,6 +39,7 @@ from services.workflow_secret_service import SECRET_STORE_ERRORS, StepSecrets, g
 from type_defs.common import Metadata
 
 from .command_step import run_command_step, secret_value_redactor
+from .messaging import unmet_prerequisite_notice
 from .models import (
     ActiveWorkflow,
     PlanApprovalMode,
@@ -352,6 +353,7 @@ class WorkflowExecutor:
         if not self._check_step_dependencies(workflow, current_step):
             logger.warning("Step %s dependencies not met", current_step.step_id)
             current_step.status = WorkflowStepStatus.SKIPPED
+            await self.messenger.send_message(workflow.session_id, unmet_prerequisite_notice(workflow, current_step))
             workflow.current_step_index += 1
             await self.process_next_step(workflow, workflows)
             return
@@ -399,20 +401,8 @@ class WorkflowExecutor:
 
     def _check_step_dependencies(self, workflow: ActiveWorkflow, step: WorkflowStep) -> bool:
         """Check if step dependencies are satisfied"""
-        if not step.dependencies:
-            return True
-
-        for dep_step_id in step.dependencies:
-            dep_step = None
-            for s in workflow.steps:
-                if s.step_id == dep_step_id:
-                    dep_step = s
-                    break
-
-            if not dep_step or dep_step.status != WorkflowStepStatus.COMPLETED:
-                return False
-
-        return True
+        done = {s.step_id for s in workflow.steps if s.status == WorkflowStepStatus.COMPLETED}
+        return all(dep in done for dep in step.dependencies or [])
 
     def _record_step_metric(self, status: str, step_type: str = "command_execution") -> None:
         """
