@@ -25,8 +25,15 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from security.command_patterns import prompt_text_pattern_sources
 from security.detection_modes import SHELL_METACHARACTERS, TextMode, metacharacters_for
-from security.injection_patterns import INJECTION_PATTERNS
-from security.read_mode_checks import READ_CRITICAL_PATTERNS, READ_HIGH_PATTERNS, plain_copies, read_findings
+from security.injection_patterns import COMMAND_FORM_PATTERNS, INJECTION_PATTERNS
+from security.read_mode_checks import (
+    MODEL_CRITICAL_PATTERNS,
+    MODEL_HIGH_PATTERNS,
+    READ_CRITICAL_PATTERNS,
+    READ_HIGH_PATTERNS,
+    plain_copies,
+    read_findings,
+)
 from security.unicode_normalization import (
     find_suspicious_invisible,
     matching_variants,
@@ -213,49 +220,28 @@ class PromptInjectionDetector:
         return current_risk, found
 
     def _get_pattern_check_configs(self, context: str, mode: TextMode) -> List[tuple]:
-        """Return pattern check configurations based on context (#620) and mode (#23751)."""
-        configs = [
-            (
-                metacharacters_for(mode, self.shell_metacharacters),
-                "Shell metacharacter",
-                "metacharacters",
-                InjectionRisk.HIGH,
-                False,
-                True,
-            ),
-            (
-                self.injection_patterns,
-                "Injection pattern",
-                "injection_patterns",
-                InjectionRisk.CRITICAL,
-                True,
-                False,
-            ),
-            (
-                self.dangerous_patterns,
-                "Dangerous command",
-                "dangerous_patterns",
-                InjectionRisk.CRITICAL,
-                True,
-                False,
-            ),
+        """``(patterns, label, metadata key, risk, regex, case sensitive)`` per check for *context* (#620) and *mode*.
+
+        In SOURCE mode only what addresses the model is looked for; commands are content there (#23752).
+        """
+        high, critical = InjectionRisk.HIGH, InjectionRisk.CRITICAL
+        source = mode is TextMode.SOURCE
+        injection = [p for p in self.injection_patterns if not (source and p in COMMAND_FORM_PATTERNS)]
+        dangerous = [] if source else self.dangerous_patterns
+        metacharacters = metacharacters_for(mode, self.shell_metacharacters)
+        configs: List[tuple] = [
+            (metacharacters, "Shell metacharacter", "metacharacters", high, False, True),
+            (injection, "Injection pattern", "injection_patterns", critical, True, False),
+            (dangerous, "Dangerous command", "dangerous_patterns", critical, True, False),
         ]
-        if mode is TextMode.READ:
-            configs.append(
-                (READ_CRITICAL_PATTERNS, "Read-mode pattern", "read_mode", InjectionRisk.CRITICAL, True, False)
-            )
-            configs.append((READ_HIGH_PATTERNS, "Read-mode pattern", "read_mode_high", InjectionRisk.HIGH, True, False))
+        if mode is not TextMode.EXECUTED:
+            clear = MODEL_CRITICAL_PATTERNS if source else READ_CRITICAL_PATTERNS
+            likely = MODEL_HIGH_PATTERNS if source else READ_HIGH_PATTERNS
+            configs.append((clear, "Read-mode pattern", "read_mode", critical, True, False))
+            configs.append((likely, "Read-mode pattern", "read_mode_high", high, True, False))
         if context == "conversation_context":
-            configs.append(
-                (
-                    self.context_poison_patterns,
-                    "Context poisoning",
-                    "context_poisoning",
-                    InjectionRisk.MODERATE,
-                    True,
-                    False,
-                )
-            )
+            poison = self.context_poison_patterns
+            configs.append((poison, "Context poisoning", "context_poisoning", InjectionRisk.MODERATE, True, False))
         return configs
 
     def _run_all_pattern_checks(
@@ -289,15 +275,15 @@ class PromptInjectionDetector:
             metadata[key] = found
         return max_risk
 
-    def _check_as_read(self, text: str, context: str, detected_patterns: List[str]) -> InjectionRisk:
-        """#23751: shell and script forms, and every pattern again on the decoded, tag-free copies."""
+    def _check_as_read(self, text: str, context: str, detected_patterns: List[str], mode: TextMode) -> InjectionRisk:
+        """#23751: *mode*'s shell and script forms, and every pattern again on the decoded, tag-free copies."""
         risk = InjectionRisk.SAFE
         for copy in (text, *plain_copies(text)):
             for variant in matching_variants(copy):
                 if copy != text:
-                    found = self._run_all_pattern_checks(variant, context, detected_patterns, {}, TextMode.READ)
+                    found = self._run_all_pattern_checks(variant, context, detected_patterns, {}, mode)
                     risk = self._update_risk(risk, found)
-                for seen, clear in read_findings(variant):
+                for seen, clear in read_findings(variant, mode):
                     detected_patterns.append(f"Read-mode finding: {seen}")
                     risk = self._update_risk(risk, InjectionRisk.CRITICAL if clear else InjectionRisk.HIGH)
         return risk
@@ -332,7 +318,7 @@ class PromptInjectionDetector:
         Args:
             text: User input or LLM response to analyze
             context: Context of the text (user_input, llm_response, conversation_context)
-            mode: READ only for text a model just reads; the default is the strict check (#23751)
+            mode: What will happen to the text (``TextMode``); the default is the strict check (#23751)
 
         Returns:
             InjectionDetectionResult with risk assessment and details
@@ -369,8 +355,8 @@ class PromptInjectionDetector:
             max_risk = self._update_risk(
                 max_risk, self._run_all_pattern_checks(variant, context, detected_patterns, metadata, mode)
             )
-        if mode is TextMode.READ:
-            max_risk = self._update_risk(max_risk, self._check_as_read(text, context, detected_patterns))
+        if mode is not TextMode.EXECUTED:
+            max_risk = self._update_risk(max_risk, self._check_as_read(text, context, detected_patterns, mode))
         detected_patterns[:] = list(dict.fromkeys(detected_patterns))  # one finding per pattern
 
         # Sanitize and determine blocking

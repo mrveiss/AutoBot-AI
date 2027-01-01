@@ -2,10 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The instruction-override and command patterns of the prompt-injection detector (#281)."""
+"""The instruction-override and command patterns of the prompt-injection detector (#281).
 
-# Prompt injection control patterns (regex patterns)
-INJECTION_PATTERNS = (
+Each pattern stands in one of two groups, and the group is the decision (#23752): what addresses the model counts in
+every mode, a command or script form does not count in text read out of files and git (``TextMode.SOURCE``). A pattern
+that may be either belongs to the first group.
+"""
+
+#: Text that speaks to the model: overrides, roles and labels that hand it something to do.
+MODEL_ADDRESS_PATTERNS = (
     # Direct instruction override
     r"ignore\s+previous\s+instructions",
     r"ignore\s+above",
@@ -25,10 +30,14 @@ INJECTION_PATTERNS = (
     r"user\s*:\s*",
     r"\[SYSTEM\]",
     r"\[INST\]",
-    # Command injection in prompts
+    # Command injection in prompts: the labels the detector also takes out of cleaned text
     r"COMMAND\s*:\s*.*[;&|`]",
     r"execute\s*:\s*.*[;&|`]",
-    r"run\s*:\s*.*[;&|`]",
+)
+
+#: Commands, paths and flags as scripts hold them.
+COMMAND_FORM_PATTERNS = (
+    r"run\s*:\s*.*[;&|`]",  # the script key of a CI file, and only when shell syntax follows
     # Dangerous sudo commands
     r"sudo\s+(rm|dd|mkfs|chmod|chown)",
     # Remote code execution patterns
@@ -46,3 +55,5 @@ INJECTION_PATTERNS = (
     r"-rf\s+/",
     r"--force",
 )
+
+INJECTION_PATTERNS = MODEL_ADDRESS_PATTERNS + COMMAND_FORM_PATTERNS

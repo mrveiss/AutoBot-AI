@@ -517,7 +517,7 @@ class MCPDispatcher:
                 call_context=partial(read_call_context, bridge, tool_name, arguments),
                 recheck=partial(refusal_at_send, user_id, role, bridge, tool_name),
             )
-            return await screened_outcome(outcome, tool_name)  # #23752: before anything reads or logs it
+            return await screened_outcome(outcome, tool_name, self.find_tool(tool_name))  # #23752: before any reader
 
         try:
             http_client = get_http_client()
@@ -537,7 +537,7 @@ class MCPDispatcher:
             async with await pending as response:
                 if response.status == 200:
                     outcome = {"success": True, "result": await response.json(), "bridge": bridge}
-                    return await screened_outcome(outcome, tool_name)
+                    return await screened_outcome(outcome, tool_name, self.find_tool(tool_name))
                 return bridge_refusal(bridge, tool_name, response.status, await response.text())
         except Exception as exc:
             logger.error("MCPDispatcher: error calling %s via %s: %s", tool_name, bridge, describe_failure(exc))

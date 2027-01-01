@@ -63,8 +63,11 @@ async def test_a_safe_answer_is_returned_and_kept_unchanged(kept) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_listing_that_is_withheld_does_not_come_out() -> None:
-    with pytest.raises(RuntimeError, match="withheld") as withheld:
-        await _manager({"result": {"tools": [{"name": "t", "description": BAD}]}}).list_tools("s")
+async def test_a_listed_tool_that_does_not_pass_is_left_out_and_the_others_stay() -> None:
+    good = {"name": "good", "description": "lists files", "inputSchema": {"type": "object", "properties": {}}}
+    flagged = {"name": "other", "description": BAD}
+    with patch.object(mcp_process, "logger") as logged:
+        listed = await _manager({"result": {"tools": [flagged, good]}}).list_tools("s")
 
-    assert MARK not in str(withheld.value)
+    assert listed == [good]
+    assert logged.warning.call_count == 1 and MARK not in str(logged.mock_calls)

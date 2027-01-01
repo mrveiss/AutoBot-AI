@@ -291,7 +291,7 @@ class MCPExternalBridge:
             await asyncio.shield(record_control_outcome(attempt, ERROR, "CancelledError", {"error": "cancelled"}))
             raise
         except Exception as exc:  # noqa: BLE001
-            logger.warning("mcp_external_bridge.call_tool error tool=%s: %s", name, exc)
+            logger.warning("mcp_external_bridge.call_tool error tool=%s: %s", name, type(exc).__name__)
             await record_control_outcome(attempt, ERROR, type(exc).__name__, {"error": str(exc)})
             ran = getattr(exc, "may_have_run", False) is True
             return ExternalToolCallResult(success=False, error=str(exc), may_have_run=ran)

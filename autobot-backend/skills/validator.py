@@ -72,7 +72,7 @@ class SkillValidator:
             tool_list = await mgr.list_tools("_validation_tmp")
             tools = [t["name"] for t in tool_list]
             if not tools:
-                errors.append("MCP server started but no tools declared")
+                errors.append("MCP server started but listed no tool that can be used")
         except RuntimeError as exc:
             errors.append(f"MCP server failed to start: {exc}")
         finally:

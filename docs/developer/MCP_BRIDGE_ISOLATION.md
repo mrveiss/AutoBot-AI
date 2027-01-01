@@ -82,12 +82,19 @@ spawn plus 256, at least 64. Each request has a wall-time limit.
 
 What an MCP server sends (tool results, error text, resources, prompts, notifications, and the names, descriptions
 and parameter schemas of its tools) passes the content firewall before it reaches a model. So does what a skill's own
-server sends (`skills/mcp_process.py`). A tool whose definition
-does not pass is left out of the listing. `AUTOBOT_MCP_SCREEN_MAX_CHARS` (default `200000`) is the most text of one
+server sends (`skills/mcp_process.py`). Each entry of a listing (tool, resource or prompt) is checked on its own, and
+one that does not pass is left out. `AUTOBOT_MCP_SCREEN_MAX_CHARS` (default `200000`) is the most text of one
 answer or definition that is checked: longer text, such as a large file or screenshot, is withheld whole with a
 notice that names the size and the limit.
 The count is of the characters in the strings. The detector reads up to about four times that for long multiline
 text, so a full 200,000 takes from a few seconds to about ten of one core (HTML, loaded host), off the event loop.
+
+The check has one rule for what AutoBot's own file and git tools read and one for everything else. In a file, a diff
+or a log, shell syntax, commands and page scripts are content, and only text that addresses the model is withheld
+(`TextMode.SOURCE`; the patterns are grouped where they are defined, `security/injection_patterns.py` and
+`security/read_mode_checks.py`). Which tools this covers is declared in the tool catalogue (`FILE_TEXT_TOOLS`) and
+carried by the tool's registry entry; a bridge or tool without the declaration, an external server and a skill get the
+full check. A command the model proposes is checked as a command before it runs (`AgentTerminalService.execute_command`).
 
 Binary data is not read as text: the `data` of an image or audio part, the `blob` of a resource, and the fields our
 screenshot and media tools return (`security/mcp_binary_fields.py`), when the value is strict base64 of a known

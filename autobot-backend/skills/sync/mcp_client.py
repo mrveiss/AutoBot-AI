@@ -22,7 +22,9 @@ import asyncio
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Dict, Iterator, List, NoReturn
+from typing import Any, AsyncIterator, Dict, Iterator, List, NoReturn, TypeVar
+
+from pydantic import BaseModel
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.request_loss import lost_after_sending
@@ -49,6 +51,8 @@ from type_defs.mcp import (
 )
 
 logger = get_logger(__name__)
+
+_Listed = TypeVar("_Listed", bound=BaseModel)
 
 # Incrementing per-client request counter start
 _INIT_REQ_ID = 1
@@ -85,23 +89,11 @@ class ToolDiscovery:
 def _rejection_reason(exc: Exception) -> str:
     """Why a tool was refused, WITHOUT echoing what it contained (#17467).
 
-    The first version passed the validator's message through
-    ``redact_provider_error``, which was not enough and failed for an
-    instructive reason. ``redact_text`` masks ``Authorization: Bearer <token>``
-    correctly on its own -- but pydantic embeds the offending input in its
-    message AND truncates it, yielding fragments like
-    ``'inputS...Bearer sk-secret-value'``. The validator's own truncation breaks
-    the very prefix the redactor matches on, so the token survived.
-
-    **A redactor is not a substitute for not including the data.** A pattern
-    matcher can only mask shapes it can still recognise, and anything that
-    reformats the text first can destroy the shape while keeping the secret.
-
-    So the reason is built from the validator's STRUCTURE -- which field, which
-    failure kind -- and never from its rendered message or its ``input`` value.
-    `description: missing; inputSchema: model_type` tells an operator what to fix
-    and cannot carry a credential. Non-pydantic exceptions fall back to the
-    provider redactor, where there is no structure to use.
+    The reason is built from the validator's STRUCTURE -- which field, which failure kind -- and never from its
+    rendered message or its ``input`` value: `description: missing; inputSchema: model_type` tells an operator what
+    to fix and cannot carry a credential. A redactor over the message is not enough: pydantic quotes the offending
+    input AND truncates it (``'inputS...Bearer sk-secret-value'``), which breaks the prefix the redactor matches on
+    while the token survives. Other exceptions have no structure to use and fall back to the provider redactor.
     """
     errors = getattr(exc, "errors", None)
     if callable(errors):
@@ -120,27 +112,26 @@ def _rejection_reason(exc: Exception) -> str:
 def _advertised_name(raw: Any) -> str | None:
     """The tool's advertised name, or None -- never raising (#17467).
 
-    The previous code read ``raw.get("name")`` *inside* the ``except`` handler,
-    so a non-dict entry raised ``AttributeError`` from the error path itself and
-    aborted discovery for every remaining tool. An error reporter that can fail
-    on the input it is reporting is worse than the error it describes.
+    It is read while an entry is being refused: an error there would stop discovery for every remaining tool.
     """
-    if isinstance(raw, dict):
-        value = raw.get("name")
-        return value if isinstance(value, str) else None
-    return None
+    value = raw.get("name") if isinstance(raw, dict) else None
+    return value if isinstance(value, str) else None
 
 
-async def screened_value(value: Any, *, label: str, what: str, note: str = "", bridge: str = "") -> Any:
+async def screened_value(
+    value: Any, *, label: str, what: str, note: str = "", bridge: str = "", mode: TextMode = TextMode.READ
+) -> Any:
     """*value* from an MCP server as the content firewall lets it travel on, a safe one unchanged (#23752).
 
     Raises :class:`MCPContentWithheld` when it is withheld. A string goes to the shared check as a one-item list,
     because that check frames a bare string and hands a safe structure back as it is. *note* ends the message of a
     withheld value. *bridge* names one of our bridges, whose tool *label* may return binary data (#23752).
+    *mode* is for the dispatcher of our bridges, which takes it from the tool's registry entry; what another server
+    sends is always checked as READ.
     """
     if isinstance(value, str):
-        return (await _screened([value], label=label, what=what, note=note))[0]
-    return await _screened(value, label=label, what=what, note=note, bridge=bridge)
+        return (await _screened([value], label=label, what=what, note=note, mode=mode))[0]
+    return await _screened(value, label=label, what=what, note=note, bridge=bridge, mode=mode)
 
 
 async def raise_checked(exc: Exception, *, label: str) -> NoReturn:
@@ -163,13 +154,13 @@ def _over_limit(result: Any, data: int) -> str:
     return f"{size} characters{where}, over the limit of {SCREEN_MAX_CHARS} for the check"
 
 
-async def _checked(result: Any, text: str, *, label: str) -> tuple[Any, str]:
+async def _checked(result: Any, text: str, *, label: str, mode: TextMode) -> tuple[Any, str]:
     """``(what the firewall lets travel on, "")``, or ``(None, why not)``."""
     verdict = await get_content_firewall().inspect(
         text,
         source=ContentSource.MCP,
         context_label=label,
-        mode=TextMode.READ,
+        mode=mode,
         structured=not isinstance(result, str),
     )
     if not (verdict.blocked or verdict.escalated):
@@ -180,7 +171,7 @@ async def _checked(result: Any, text: str, *, label: str) -> tuple[Any, str]:
 
 
 def _listed_strings(value: Any) -> Iterator[str]:
-    """Every key and string of a tool definition."""
+    """Every key and string of one listed entry."""
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
@@ -192,27 +183,45 @@ def _listed_strings(value: Any) -> Iterator[str]:
             yield from _listed_strings(item)
 
 
-async def _definition_passes(tool: MCPToolDefinition) -> bool:
-    """Whether a server's tool definition may reach a model: its name, description and parameter schema (#23752).
+async def definition_passes(listed: Any, *, method: str = "tools/list") -> bool:
+    """Whether one entry of a server's *method* listing may reach a model: every name and text in it (#23752).
 
-    A definition the check would clean does not pass, and neither does one the check could not read.
+    For a tool that is its name, description and parameter schema. An entry the check would clean does not pass,
+    and neither does one the check could not read.
     """
     try:
-        texts = list(_listed_strings(tool.model_dump(by_alias=True)))
+        plain = listed.model_dump(by_alias=True) if isinstance(listed, BaseModel) else listed
+        texts = list(_listed_strings(plain))
         digest = hashlib.sha256(json.dumps(texts).encode("utf-8")).hexdigest()
         if digest in _PASSED_DEFINITIONS:
             return True
-        passed = await screened_value(texts, label="tools/list", what="tool definition") == texts
+        passed = await screened_value(texts, label=method, what="listing") == texts
     except MCPContentWithheld:
         return False
     except Exception as exc:  # noqa: BLE001 -- a definition too deep to read is refused, not the whole listing
-        logger.warning("MCPClient: a tool definition could not be read: %s", type(exc).__name__)
+        logger.warning("MCPClient: an entry of %s could not be read: %s", method, type(exc).__name__)
         return False
     if passed:
         if len(_PASSED_DEFINITIONS) >= _PASSED_DEFINITIONS_KEPT:
             _PASSED_DEFINITIONS.clear()
         _PASSED_DEFINITIONS.add(digest)
     return passed
+
+
+async def _passing_entries(raw_entries: List[Any], model: type[_Listed], method: str) -> List[_Listed]:
+    """The entries of a *method* listing that parse and pass the content check; the others are logged, unnamed."""
+    accepted: List[_Listed] = []
+    for raw in raw_entries:
+        try:
+            entry = model.model_validate(raw)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("MCPClient: could not parse an entry of %s: %s", method, type(exc).__name__)
+            continue
+        if await definition_passes(entry, method=method):
+            accepted.append(entry)
+        else:
+            logger.warning("MCPClient: left out an entry of %s: it did not pass the content check", method)
+    return accepted
 
 
 class MCPClient:
@@ -360,7 +369,7 @@ class MCPClient:
             except Exception as exc:  # noqa: BLE001
                 rejected.append(RejectedTool(name=_advertised_name(raw), reason=_rejection_reason(exc)))
                 continue
-            if await _definition_passes(tool):
+            if await definition_passes(tool):
                 accepted.append(tool)
             else:  # no name: nothing of a refused definition is kept
                 rejected.append(RejectedTool(name=None, reason=_LISTING_REFUSED))
@@ -407,16 +416,11 @@ class MCPClient:
         """List all resources exposed by the MCP server.
 
         Returns:
-            List of :class:`~type_defs.mcp.MCPResourceDefinition` objects.
+            List of :class:`~type_defs.mcp.MCPResourceDefinition` objects; one that does not pass is left out.
         """
         result = await self._call("resources/list", {})
         raw_resources: List[Dict[str, Any]] = (result or {}).get("resources", [])
-        resources = []
-        for raw in raw_resources:
-            try:
-                resources.append(MCPResourceDefinition.model_validate(raw))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("MCPClient: could not parse a resource: %s", type(exc).__name__)
+        resources = await _passing_entries(raw_resources, MCPResourceDefinition, "resources/list")
         logger.info("MCPClient: found %d resources", len(resources))
         return resources
 
@@ -460,16 +464,11 @@ class MCPClient:
         """List all prompt templates available on the MCP server.
 
         Returns:
-            List of :class:`~type_defs.mcp.MCPPromptDefinition` objects.
+            List of :class:`~type_defs.mcp.MCPPromptDefinition` objects; one that does not pass is left out.
         """
         result = await self._call("prompts/list", {})
         raw_prompts: List[Dict[str, Any]] = (result or {}).get("prompts", [])
-        prompts = []
-        for raw in raw_prompts:
-            try:
-                prompts.append(MCPPromptDefinition.model_validate(raw))
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("MCPClient: could not parse a prompt: %s", type(exc).__name__)
+        prompts = await _passing_entries(raw_prompts, MCPPromptDefinition, "prompts/list")
         logger.info("MCPClient: found %d prompts", len(prompts))
         return prompts
 
@@ -551,7 +550,9 @@ class ResourceSubscription:
 # ---------------------------------------------------------------------------
 
 
-async def _screened(result: Any, *, label: str, what: str, note: str = "", bridge: str = "") -> Any:
+async def _screened(
+    result: Any, *, label: str, what: str, note: str = "", bridge: str = "", mode: TextMode = TextMode.READ
+) -> Any:
     """*result* as the content firewall lets it travel on (#10552, #23706); raises when it is withheld.
 
     Binary data in its place (``security.mcp_binary_fields``) is not read as text and comes back as it was.
@@ -563,7 +564,7 @@ async def _screened(result: Any, *, label: str, what: str, note: str = "", bridg
         if reason:
             note_withheld(ContentSource.MCP.value, UNCHECKED)
         else:
-            safe, reason = await _checked(read, result_text(read), label=label)
+            safe, reason = await _checked(read, result_text(read), label=label, mode=mode)
             if not reason:
                 return result if safe is read else binary.with_values(safe, data)
         detail = "" if reason == "flagged" else f" ({reason})"

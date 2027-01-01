@@ -147,6 +147,19 @@ async def test_a_listing_entry_that_does_not_parse_is_logged_without_its_text(li
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["name", "description"])
+@pytest.mark.parametrize(("listing", "method"), [("resources", "list_resources"), ("prompts", "list_prompts")])
+async def test_a_listed_resource_or_prompt_that_does_not_pass_is_left_out(listing, method, field) -> None:
+    good = {"uri": "file:///report", "name": "report", "description": "the weekly report"}
+    client = _client({listing: [good, {**good, field: BAD}]})
+    with patch.object(mcp_client, "logger") as logged:
+        found = await getattr(client, method)()
+
+    assert [entry.name for entry in found] == ["report"] and found[0].description == good["description"]
+    assert logged.warning.called and MARK not in str(logged.mock_calls)
+
+
+@pytest.mark.asyncio
 async def test_invalid_stream_data_is_logged_as_a_length() -> None:
     async def lines(_stream):
         yield f"data: {{{MARK}"

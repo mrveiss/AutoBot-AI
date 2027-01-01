@@ -63,6 +63,7 @@ def test_two_methods_of_one_name_are_each_reported() -> None:
         ("services/realtime_mcp_bridge.py", "screened_value"),
         ("skills/sync/mcp_client.py", "screened_value"),
         ("skills/sync/mcp_client.py", "_screened"),
+        ("skills/sync/mcp_client.py", "_passing_entries"),
         ("skills/mcp_process.py", "_checked_answer"),
     ],
 )

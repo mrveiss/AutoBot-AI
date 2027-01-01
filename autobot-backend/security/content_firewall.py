@@ -32,6 +32,7 @@ import os
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import partial
 from typing import Any, Iterator
 
 from autobot_shared.env_utils import env_flag
@@ -191,7 +192,7 @@ class ContentFirewall:
             source:        Provenance label (mcp/web/rag/file/stdout).
             task_id:       Optional task ID used when recording trajectory events.
             context_label: Short label for log messages (e.g. tool name).
-            mode:          READ for text a model only reads; EXECUTED (default) for text that may run (#23751).
+            mode:          What will happen to the text (``TextMode``); the default is EXECUTED (#23751).
             notice_kind:   What the user is told was held back, when the source does not say it (#17820).
             structured:    The caller rebuilds a structure with ``apply_verdict``, which then settles ``unclean``.
 
@@ -230,11 +231,16 @@ class ContentFirewall:
 
         risk = detection.risk_level
         patterns = detection.detected_patterns
-        return self._apply_policy(content, detection.sanitized_text, risk, source, patterns, mode)
+        sanitized = self.sanitize(content, mode) if mode is TextMode.SOURCE else detection.sanitized_text
+        return self._apply_policy(content, sanitized, risk, source, patterns, mode)
 
-    def sanitize(self, text: str) -> str:
-        """*text* as the detector cleans it, without the data-boundary framing."""
-        return self._detector.strip_invisible_unicode(self._detector.sanitize_input(text))
+    def sanitize(self, text: str, mode: TextMode = TextMode.EXECUTED) -> str:
+        """*text* as the detector cleans it, without the data-boundary framing.
+
+        SOURCE text loses its invisible characters only: a file without its shell syntax would be another file.
+        """
+        cleaned = text if mode is TextMode.SOURCE else self._detector.sanitize_input(text)
+        return self._detector.strip_invisible_unicode(cleaned)
 
     def is_flagged(self, text: str, mode: TextMode = TextMode.EXECUTED) -> bool:
         """Whether the detector rates *text* at or above the quarantine threshold."""
@@ -501,15 +507,16 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
     is left saying whether anything was withheld here (#17820).
     """
     firewall = get_content_firewall()
+    sanitize = partial(firewall.sanitize, mode=verdict.mode)
     try:
-        cleaned = clean_structure(result, firewall.sanitize)
+        cleaned = clean_structure(result, sanitize)
     except Unrebuildable as exc:
         logger.info("ContentFirewall: quarantined result replaced, cannot rebuild it: %s", exc)
     else:
         if not firewall.is_flagged(render_text(cleaned), verdict.mode):
             verdict.unclean = False
             return cleaned
-    text = firewall.sanitize(plain_text(result))
+    text = sanitize(plain_text(result))
     if firewall.is_flagged(render_text(text), verdict.mode):  # the view the structure was rated in, not the lines alone
         verdict.unclean = True
         note_withheld(verdict.source.value)

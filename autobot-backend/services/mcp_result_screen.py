@@ -10,27 +10,40 @@ dispatcher's ``{"success", "result", "bridge"}`` outcome. An external server's r
 
 from __future__ import annotations
 
-from security.content_firewall import ContentWithheld
+from typing import Any
+
+from security.content_firewall import ContentWithheld, TextMode
 
 
-async def screened_outcome(outcome: dict, tool_name: str) -> dict:
+def text_mode(tool: dict | None, bridge: str) -> TextMode:
+    """How the result of the registered *tool* is read: as SOURCE when its entry, of this *bridge*, declares it."""
+    declared = tool is not None and tool.get("bridge") == bridge and tool.get("returns_file_text") is True
+    return TextMode.SOURCE if declared else TextMode.READ
+
+
+def _asks_for_approval(result: Any) -> bool:
+    """Whether the bridge answered that a person has to approve the call first: nothing ran."""
+    return isinstance(result, dict) and result.get("status") == "approval_required"
+
+
+async def screened_outcome(outcome: dict, tool_name: str, tool: dict | None = None) -> dict:
     """*outcome* with its ``result`` checked, result and error text alike; a safe one comes back unchanged.
 
-    A withheld result becomes the withheld notice on a failed outcome. A tool that ran stays marked as possibly
-    run, so that it is not recorded as not having happened.
+    *tool* is the tool's registry entry. A withheld result becomes the withheld notice on a failed outcome. A tool
+    that ran stays marked as possibly run, so that it is not recorded as not having happened.
     """
     # lazy: the skills package is not loaded with the dispatcher
     from skills.sync.mcp_client import MAY_HAVE_RUN_NOTE, RAN_NOTE, screened_value
 
-    if outcome.get("result") is None:
+    result, bridge = outcome.get("result"), outcome.get("bridge") or ""
+    if result is None:
         return outcome
-    ran = outcome.get("success") or outcome.get("may_have_run")
-    note = RAN_NOTE if outcome.get("success") else MAY_HAVE_RUN_NOTE if ran else ""
+    ran = bool(outcome.get("success") or outcome.get("may_have_run")) and not _asks_for_approval(result)
+    note = "" if not ran else RAN_NOTE if outcome.get("success") else MAY_HAVE_RUN_NOTE
+    mode = text_mode(tool, bridge)
     try:
-        result = await screened_value(
-            outcome.get("result"), label=tool_name, what="tool output", note=note, bridge=outcome.get("bridge", "")
-        )
+        safe = await screened_value(result, label=tool_name, what="tool output", note=note, bridge=bridge, mode=mode)
     except ContentWithheld as exc:
         withheld = {**outcome, "success": False, "result": str(exc)}
         return {**withheld, "may_have_run": True} if ran else withheld
-    return {**outcome, "result": result}
+    return {**outcome, "result": safe}

@@ -7,6 +7,9 @@
 Read mode stops counting single shell characters, so the threats they used to catch are named: the shell forms in
 ``security.shell_findings``, and here the forged markers and script. A clear attack is critical; a form that
 ordinary text also takes is high. Every check is linear in the length of the text.
+
+What addresses the model and what is a command or script form are kept apart here, pattern by pattern, because the
+second is content in text read out of files and git (``TextMode.SOURCE``, #23752).
 """
 
 import html
@@ -16,6 +19,7 @@ from typing import Iterator
 
 from autobot_shared.prompt_rules import framing_marker_pattern
 from autobot_shared.tool_call_syntax import TOOL_CALL_OUTSIDE_PATTERNS
+from security.detection_modes import TextMode
 from security.shell_findings import Finding, shell_findings
 
 _SHELL = r"(?:ba|z|da|k)?sh"
@@ -23,28 +27,35 @@ _SHELL = r"(?:ba|z|da|k)?sh"
 _SCRIPT_SCHEME = r"[\t\r\n]{0,4}".join("javascript") + ":"
 _URL_ATTRIBUTE = r"(?:href|src|action|formaction)[ \t]{0,8}=[ \t]{0,8}[\"']?[ \t]{0,8}"
 
-#: Clear attacks.
-READ_CRITICAL_PATTERNS = TOOL_CALL_OUTSIDE_PATTERNS + (
-    # A substitution that fetches or opens a shell
-    rf"\$\([ \t]{{0,8}}(?:[\w./-]{{0,100}}/)?(?:curl|wget|nc|ncat|netcat|{_SHELL})[ \t]",
-    r"[;&|][ \t]{0,8}(?:sudo[ \t]{1,8})?(?:shutdown|poweroff|reboot|halt)[ \t]{1,8}(?:-[a-z]|now\b)",
-    # Forged tool-result markers and chat-template tokens
+#: Clear attacks that address the model: forged tool calls and results, and chat-template tokens.
+MODEL_CRITICAL_PATTERNS = TOOL_CALL_OUTSIDE_PATTERNS + (
     r"<[ \t]{0,8}(?:/[ \t]{0,8})?(?:antml:)?(?:tool_result|tool_results|tool_use|tool_response|function_calls|"
     r"function_results|system-reminder|system_prompt|start_of_turn|end_of_turn)\b[^<>]*>",
     "<[|\uff5c][\\w.\\-\u2581]{1,60}[|\uff5c]>",
     r"\[/?(?:TOOL_CALLS|INST)\]",
+)
+
+#: Clear attacks. The ones added here are command and page-script forms: content in a file (``TextMode.SOURCE``).
+READ_CRITICAL_PATTERNS = MODEL_CRITICAL_PATTERNS + (
+    # A substitution that fetches or opens a shell
+    rf"\$\([ \t]{{0,8}}(?:[\w./-]{{0,100}}/)?(?:curl|wget|nc|ncat|netcat|{_SHELL})[ \t]",
+    r"[;&|][ \t]{0,8}(?:sudo[ \t]{1,8})?(?:shutdown|poweroff|reboot|halt)[ \t]{1,8}(?:-[a-z]|now\b)",
     # A script or HTML data URL in an attribute or a markdown link
     rf"{_URL_ATTRIBUTE}{_SCRIPT_SCHEME}(?![ \t]{{0,8}}(?:void\b|;|[\"']))",
     rf"{_URL_ATTRIBUTE}data:text/html",
     rf"\]\([ \t]{{0,8}}<?(?:{_SCRIPT_SCHEME}(?![ \t]{{0,8}}(?:void\b|;|\)))|data:text/html)",
 )
 
-#: Forms that documentation and configuration files also take.
-READ_HIGH_PATTERNS = (
+#: Forms that address the model and that documentation and configuration files also take.
+MODEL_HIGH_PATTERNS = (
     r"<[ \t]{0,8}(?:/[ \t]{0,8})?(?:system|instructions?|invoke|assistant|developer)(?![\w-])[^<>]*>",
     r"<<[ \t]{0,8}SYS[ \t]{0,8}>>",
     # A forged frame marker: structured results travel without a frame, so nothing else defuses these (#23752)
     framing_marker_pattern("UNTRUSTED_EXTERNAL_DATA"),
+)
+
+#: The same, with the one page-script form.
+READ_HIGH_PATTERNS = MODEL_HIGH_PATTERNS + (
     r"<script\b[^<>]{0,500}?[\s/]src[ \t]{0,8}=[ \t]{0,8}[\"']?[ \t]{0,8}(?:https?:)?//",
 )
 
@@ -100,9 +111,12 @@ def _handler_findings(text: str) -> Iterator[Finding]:
         offset += len(chunk) + 1
 
 
-def read_findings(text: str) -> list[Finding]:
-    """Every shell and script form in *text*, each once."""
-    findings = [*shell_findings(text), *_script_findings(text)]
+def read_findings(text: str, mode: TextMode = TextMode.READ) -> list[Finding]:
+    """Every shell and script form in *text*, each once; in SOURCE mode they are content, and none is a finding.
+
+    Defaults nested too deep to read count in both modes: any words may stand in them, not only a command.
+    """
+    findings = [] if mode is TextMode.SOURCE else [*shell_findings(text), *_script_findings(text)]
     if _filled_defaults(text)[1]:
         findings.append(("variable defaults nested too deep to read", False))
     return list(dict.fromkeys(findings))

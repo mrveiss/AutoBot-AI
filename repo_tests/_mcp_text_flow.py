@@ -13,7 +13,7 @@ or logs something unchecked. Importing a screen, or calling one and dropping wha
 It does not see:
 
 * a value kept on an object, put in a container or queue (``append``, item assignment, ``put``) and read elsewhere,
-  so the client's listings and the SSE reader's queue are not judged by it;
+  so the tool listings of the client and of a skill and the SSE reader's queue are not judged by it;
 * a source under a name not listed here, a helper that reads and returns for another function, or a name bound by
   ``with ... as``, ``:=`` or ``match``;
 * text passed into another call is not followed into it: only what that call gives back stays unchecked;
@@ -32,8 +32,8 @@ SOURCES = frozenset(
     {"json", "text", "read", "readline", "receive", "call_tool"}
     | {"_call", "_call_inprocess", "_exchange", "_reply", "_drain_and_read", "_recv"}
 )
-#: What judges it: the MCP client's shared check, and the ones that call nothing else.
-SCREENS = frozenset({"_screened", "screened_value", "screened_outcome", "_checked_answer"})
+#: What judges it: the MCP client's shared check, and the ones that hand on only what it passes.
+SCREENS = frozenset({"_screened", "screened_value", "screened_outcome", "_checked_answer", "_passing_entries"})
 #: Calls whose result says nothing of what they were given: for the bridge ones a status, field names or a kind.
 _OPAQUE = frozenset({"len", "isinstance", "type", "bool"})
 _KIND_ONLY = frozenset({"bridge_refusal", "bridge_call_failure", "describe_failure"})

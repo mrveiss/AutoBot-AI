@@ -125,6 +125,14 @@ BROWSER_PROMPT_WORDING: "dict[str, tuple[str, str]]" = {
     "extract_structured_data": ('{"url": ..., "schema": {...}}', "fetch a URL and return data matching a JSON schema"),
 }
 DELEGATION_TOOLS = ("compose", "delegate")
+#: #23752: per registered bridge, the tools whose result is text AutoBot reads out of files or a repository, as it
+#: is. Scripts are content there, so the result is checked only for text that addresses the model. The registry copies
+#: this into the tool's entry. A bridge or tool that is not named here gets the full check; a tool of an external
+#: server always does.
+FILE_TEXT_TOOLS: "dict[str, tuple[str, ...]]" = {
+    "filesystem_mcp": ("read_text_file", "read_multiple_files", "edit_file"),  # an edit quotes the lines it changed
+    "git_mcp": ("git_status", "git_log", "git_diff", "git_branch", "git_blame", "git_show"),
+}
 # #21920: the desktop MCP tools (api/vnc_mcp.py). The actuation trio drives the real desktop's mouse and keyboard, the
 # desktop counterpart of BROWSER_ACTION_TOOLS; the rest only observe (status, screenshot, state) and stay unreviewed.
 DESKTOP_ACTION_TOOLS = ("desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key")

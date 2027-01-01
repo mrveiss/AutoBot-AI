@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The two modes of the one prompt-injection detector (#23751).
+"""The modes of the one prompt-injection detector (#23751).
 
 The caller names the mode; it is never guessed from the text. ``EXECUTED`` is the default, so a caller that does
 not choose gets the strict check.
@@ -13,6 +13,12 @@ not choose gets the strict check.
   #23751, #23752). ``${IFS``, ``$(``, injection patterns and dangerous commands still count, and
   ``security.read_mode_checks`` looks for the threats those characters used to catch, forged frame markers among
   them.
+* ``SOURCE``: text AutoBot's own tools read out of files and git (#23752). Shell syntax, command words and page
+  script are its content and never count. What addresses the model still counts: the patterns grouped as such in
+  ``security.injection_patterns`` and ``security.read_mode_checks``, in every decoded copy, and invisible characters.
+  Only the tool's own registration chooses it (``autobot_shared.tool_catalogue.FILE_TEXT_TOOLS``).
+
+A command the model proposes after reading such text is checked as a command when it is to run, whatever it read.
 
 Read mode is a filter, not a guarantee. What keeps outside text from acting is that its consumer frames it as data
 (``frame_untrusted_text``); the firewall only holds back what it recognises.
@@ -26,6 +32,7 @@ class TextMode(Enum):
 
     EXECUTED = "executed"
     READ = "read"
+    SOURCE = "source"
 
 
 # Shell metacharacters and command control sequences
@@ -62,6 +69,8 @@ NOT_COUNTED_WHEN_READ = _SINGLE_CHARACTERS | _JOINERS | _DOUBLED_ANGLES
 
 def metacharacters_for(mode: TextMode, metacharacters: list[str]) -> list[str]:
     """The metacharacters that count in *mode*."""
+    if mode is TextMode.SOURCE:
+        return []  # every one of them is shell syntax
     if mode is TextMode.READ:
         return [meta for meta in metacharacters if meta not in NOT_COUNTED_WHEN_READ]
     return metacharacters

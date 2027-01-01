@@ -24,7 +24,13 @@ from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
 from skills.mcp_trace import MCPSpan, new_span, write_span
-from skills.sync.mcp_client import MAY_HAVE_RUN_NOTE, RAN_NOTE, MCPContentWithheld, screened_value
+from skills.sync.mcp_client import (
+    MAY_HAVE_RUN_NOTE,
+    RAN_NOTE,
+    MCPContentWithheld,
+    definition_passes,
+    screened_value,
+)
 
 logger = get_logger(__name__)
 
@@ -139,7 +145,10 @@ class MCPProcessManager:
         return entry.proc.returncode is None
 
     async def list_tools(self, name: str) -> List[Dict[str, Any]]:
-        """Call tools/list on the skill server and return its tool descriptors, checked as one text (#23752)."""
+        """Call tools/list on the skill server and return its tool descriptors.
+
+        Each is checked on its own, as the MCP client does; one that does not pass is left out and logged (#23752).
+        """
         entry = self._get_entry(name)
         async with entry._lock:
             await self._send(
@@ -147,8 +156,13 @@ class MCPProcessManager:
                 {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
             )
             resp = await asyncio.wait_for(self._recv(entry), timeout=CALL_TIMEOUT)
-        tools = resp.get("result", {}).get("tools", [])
-        return await _checked_answer(tools, label="tools/list", what="tool definition")
+        passed: List[Dict[str, Any]] = []
+        for tool in resp.get("result", {}).get("tools", []):
+            if await definition_passes(tool):
+                passed.append(tool)
+            else:  # no name: nothing of a refused definition is kept
+                logger.warning("MCP skill %s: left out a tool whose definition did not pass the content check", name)
+        return passed
 
     async def call_tool(self, name: str, tool: str, args: Dict[str, Any]) -> Any:
         """Call a named tool on the skill server and return its result as the content check lets it travel on.

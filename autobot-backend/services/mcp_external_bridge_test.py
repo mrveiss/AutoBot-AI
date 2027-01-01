@@ -203,10 +203,12 @@ class TestCallTool:
         }
 
         with patch("services.mcp_external_bridge._get_mcp_client_class", return_value=lambda uri, **_: mock_client):
-            result = await bridge.call_tool("flaky", {})
+            with patch("services.mcp_external_bridge.logger") as logged:
+                result = await bridge.call_tool("flaky", {})
 
         assert result.success is False
         assert "socket closed" in result.error
+        assert logged.warning.called and "socket closed" not in str(logged.mock_calls)  # #23752: the log names the kind
 
 
 class TestResourcePolicy:
