@@ -100,7 +100,7 @@ def test_a_working_endpoint_returns_a_success_envelope(client, agent, url, where
     assert response.status_code == 200
     assert body["status"] == "success"
     assert body["root_path"] == "src"
-    work.assert_awaited_once_with("src")
+    work.assert_awaited_once_with(*(("src", 5) if name == "find_duplicates" else ("src",)))
 
 
 @pytest.mark.parametrize(("analysis_type", "target"), sorted(_ANALYSIS_TYPES.items()))
@@ -161,27 +161,18 @@ def test_out_of_range_thresholds_are_a_422(client, url) -> None:
     assert client.get(_BASE + url).status_code == 422
 
 
-def test_duplicates_uses_the_requested_threshold_and_restores_it(client, agent) -> None:
+def test_duplicates_passes_the_threshold_to_the_call_and_leaves_the_shared_agent_alone(client, agent) -> None:
+    """The threshold is per call (#24409): setting it on the shared agent let two requests disturb each other."""
     seen = []
 
-    async def _find(_path):
-        seen.append(agent.min_duplicate_lines)
+    async def _find(_path, min_lines):
+        seen.append((min_lines, agent.min_duplicate_lines))
         return {"duplicates": []}
 
     response, _ = _get(client, agent, "/duplicates?path=src&min_lines=9", "func", "find_duplicates", side_effect=_find)
 
     assert response.json()["min_lines_threshold"] == 9
-    assert seen == [9]
-    assert agent.min_duplicate_lines == 5
-
-
-def test_duplicates_restores_the_threshold_when_the_work_raises(client, agent) -> None:
-    response, _ = _get(
-        client, agent, "/duplicates?path=src&min_lines=9", "func", "find_duplicates", side_effect=RuntimeError(_LEAK)
-    )
-
-    assert response.status_code == 500
-    assert agent.min_duplicate_lines == 5
+    assert seen == [(9, 5)]
 
 
 def test_patterns_filter_keeps_only_matching_pattern_types(client, agent) -> None:

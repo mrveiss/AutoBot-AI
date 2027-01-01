@@ -19,14 +19,32 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import aiofiles
 
+from agents.development_speedup_patterns import (
+    ANTI_PATTERNS,
+    CAMEL_CASE_FUNCTION,
+    COMPLEX_CONDITION_PATTERNS,
+    DEAD_CODE_PATTERNS,
+    IMPORT_LINE,
+    MISSING_DOCSTRING,
+    TODO_PATTERN_NAME,
+)
 from agents.npu_code_search_agent import get_npu_code_search
+from agents.npu_code_search_scan import (
+    CodeIndexError,
+    PatternScan,
+    ScanPattern,
+    index_failed,
+    scan_patterns,
+)
 from api.source_scope import analysis_scope
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.security.path_validator import stays_in_root
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)
@@ -55,6 +73,7 @@ class SpeedupCodePattern:
     occurrences: List[Tuple[str, int]]
     confidence: float
     suggestion: str
+    capped: bool = False  # there are more occurrences than were collected
 
 
 @dataclass
@@ -127,9 +146,7 @@ class DevelopmentSpeedupAgent:
             "analysis_timestamp": asyncio.get_running_loop().time(),
             "root_path": root_path,
         }
-        for i, key in enumerate(report_keys):
-            result = results[i]
-            report[key] = result if not isinstance(result, Exception) else {"error": str(result)}
+        report.update(zip(report_keys, results))
         return report
 
     async def _cache_analysis_report(self, root_path: str, report: Dict[str, Any]) -> None:
@@ -137,11 +154,16 @@ class DevelopmentSpeedupAgent:
         cache_key = f"{self.analysis_cache_prefix}{hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()}"
         await asyncio.to_thread(self.redis_client.setex, cache_key, self.cache_ttl, json.dumps(report))
 
-    async def _search_root(self, root_path: str, *args: Any, **kwargs: Any) -> List[Any]:
-        """Search the index of ``root_path`` alone, indexing it first; this tool has no code source (#20402)."""
+    async def _scan_root(self, root_path: str, patterns: Dict[str, ScanPattern]) -> PatternScan:
+        """Index ``root_path`` alone, then match; this tool has no code source (#20402).
+
+        A root that cannot be indexed raises, so it never reads as "nothing found" (#24409).
+        """
         scope = analysis_scope(root_path)
-        await self.npu_code_search.index_codebase(root_path, force_reindex=False, source_id=scope)
-        return await self.npu_code_search.search_code(*args, source_id=scope, **kwargs)
+        result = await self.npu_code_search.index_codebase(root_path, force_reindex=False, source_id=scope)
+        if not os.path.isdir(root_path) or index_failed(result):
+            raise CodeIndexError("The code index could not be built")
+        return await scan_patterns(self.npu_code_search, scope, patterns)
 
     async def analyze_codebase_comprehensive(self, root_path: str) -> Dict[str, Any]:
         """Perform comprehensive codebase analysis (Issue #398: refactored)."""
@@ -156,18 +178,20 @@ class DevelopmentSpeedupAgent:
             self.analyze_code_quality_consistency(root_path),
         ]
 
-        results = await asyncio.gather(*analysis_tasks, return_exceptions=True)
+        results = await asyncio.gather(*analysis_tasks)  # a failed section fails the analysis (#24409)
         report = self._build_analysis_report(root_path, results)
         report["recommendations"] = self._generate_recommendations(report)
         await self._cache_analysis_report(root_path, report)
 
         return report
 
-    def _analyze_block_duplicates(self, content: str, file_path: str, file_hashes: Dict[str, list]) -> None:
+    def _analyze_block_duplicates(
+        self, content: str, file_path: str, file_hashes: Dict[str, list], min_lines: int
+    ) -> None:
         """Analyze file content for duplicate code blocks (Issue #334 - extracted helper)."""
         lines = content.splitlines()
-        for i in range(len(lines) - self.min_duplicate_lines + 1):
-            block = "\n".join(lines[i : i + self.min_duplicate_lines])
+        for i in range(len(lines) - min_lines + 1):
+            block = "\n".join(lines[i : i + min_lines])
             block_normalized = self._normalize_code(block)
 
             if len(block_normalized.strip()) <= 50:  # Skip trivial blocks
@@ -230,8 +254,8 @@ class DevelopmentSpeedupAgent:
             function_duplicates.append(duplicate)
         return function_duplicates
 
-    async def find_duplicate_code(self, root_path: str) -> Dict[str, Any]:
-        """Find duplicate code blocks using content hashing and similarity analysis"""
+    async def find_duplicate_code(self, root_path: str, min_lines: int | None = None) -> Dict[str, Any]:
+        """Find duplicate code blocks by content hashing; ``min_lines`` is this call's block size."""
         self.logger.info("Analyzing duplicate code...")
 
         file_hashes = defaultdict(list)
@@ -245,7 +269,8 @@ class DevelopmentSpeedupAgent:
                 async with aiofiles.open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                     content = await f.read()
 
-                self._analyze_block_duplicates(content, file_path, file_hashes)
+                block = min_lines or self.min_duplicate_lines
+                self._analyze_block_duplicates(content, file_path, file_hashes, block)
                 self._analyze_function_duplicates(content, file_path, function_hashes)
 
             except OSError as e:
@@ -268,80 +293,29 @@ class DevelopmentSpeedupAgent:
             },
         }
 
-    def _get_pattern_search_configs(self) -> List[Dict[str, str]]:
-        """Get anti-pattern search configurations (Issue #398: extracted)."""
-        return [
-            {
-                "name": "Exception Handling Anti-pattern",
-                "query": "except.*pass",
-                "type": "regex",
-                "suggestion": "Consider logging exceptions or handling them specifically",
-            },
-            {
-                "name": "TODO/FIXME Comments",
-                "query": "TODO|FIXME|HACK|XXX",
-                "type": "regex",
-                "suggestion": "Address technical debt items",
-            },
-            {
-                "name": "Hardcoded Values",
-                "query": "\\b(?:localhost|127\\.0\\.0\\.1|8080|3000|5432)\\b",
-                "type": "regex",
-                "suggestion": "Move to configuration files",
-            },
-            {
-                "name": "Long Parameter Lists",
-                "query": "def \\w+\\([^)]{50,}\\)",
-                "type": "regex",
-                "suggestion": "Consider using dataclasses or configuration objects",
-            },
-            {
-                "name": "Deep Nesting",
-                "query": "^\\s{16,}\\w",
-                "type": "regex",
-                "suggestion": "Consider extracting functions to reduce complexity",
-            },
-        ]
-
-    async def _search_single_pattern(self, root_path: str, pattern_config: Dict[str, str]) -> SpeedupCodePattern | None:
-        """Search for a single pattern and return result (Issue #398: extracted)."""
-        try:
-            results = await self._search_root(
-                root_path,
-                query=pattern_config["query"],
-                search_type=pattern_config["type"],
-                max_results=50,
-            )
-            if results:
-                return SpeedupCodePattern(
-                    pattern_type=pattern_config["name"],
-                    description=f"Found {len(results)} occurrences of {pattern_config['name']}",
-                    occurrences=[(r.file_path, r.line_number) for r in results],
-                    confidence=0.9,
-                    suggestion=pattern_config["suggestion"],
-                )
-        except Exception as e:
-            self.logger.error("Error searching for pattern %s: %s", pattern_config["name"], e)
-        return None
-
     async def identify_code_patterns(self, root_path: str) -> Dict[str, Any]:
         """Identify recurring code patterns (Issue #398: refactored)."""
         self.logger.info("Identifying code patterns...")
 
-        patterns = []
-        for pattern_config in self._get_pattern_search_configs():
-            pattern = await self._search_single_pattern(root_path, pattern_config)
-            if pattern:
-                patterns.append(pattern)
+        scan = await self._scan_root(root_path, {p.name: p.scan for p in ANTI_PATTERNS})
+        patterns = [
+            SpeedupCodePattern(
+                pattern_type=p.name,
+                description=f"Found {'at least ' if p.name in scan.capped else ''}{len(hits)} occurrences of {p.name}",
+                occurrences=[(h.file_path, h.line_number) for h in hits],
+                confidence=0.9,
+                suggestion=p.suggestion,
+                capped=p.name in scan.capped,
+            )
+            for p in ANTI_PATTERNS
+            if (hits := scan.hits[p.name])
+        ]
 
-        import_patterns = await self._analyze_import_patterns(root_path)
-        patterns.extend(import_patterns)
-
-        high_priority = len([p for p in patterns if "TODO" in p.pattern_type or "FIXME" in p.pattern_type])
         return {
             "total_patterns": len(patterns),
             "patterns": [self._pattern_to_dict(p) for p in patterns],
-            "high_priority_issues": high_priority,
+            "high_priority_issues": len(scan.hits[TODO_PATTERN_NAME]),
+            "capped": bool(scan.capped),
         }
 
     def _extract_module_name(self, import_line: str) -> str | None:
@@ -393,10 +367,8 @@ class DevelopmentSpeedupAgent:
         """Analyze import patterns and suggest optimizations"""
         self.logger.info("Analyzing imports and dependencies...")
 
-        import_results = await self._search_root(
-            root_path, query="import", search_type="exact", language="python", max_results=1000
-        )
-
+        scan = await self._scan_root(root_path, {"imports": IMPORT_LINE})
+        import_results = scan.hits["imports"]
         import_stats = self._count_import_modules(import_results)
 
         unused_imports = []
@@ -409,6 +381,8 @@ class DevelopmentSpeedupAgent:
             "import_statistics": dict(import_stats),
             "most_used_modules": sorted(import_stats.items(), key=lambda x: x[1], reverse=True)[:10],
             "potential_unused_imports": unused_imports[:20],
+            "total_potential_unused_imports": len(unused_imports),
+            "capped": bool(scan.capped),
             "optimization_suggestions": [
                 "Consider using relative imports for internal modules",
                 "Group imports by type (standard library, third-party, local)",
@@ -420,87 +394,48 @@ class DevelopmentSpeedupAgent:
         """Detect potentially dead or unreachable code"""
         self.logger.info("Detecting dead code...")
 
-        dead_code_indicators = []
-
-        unreachable_patterns = [
+        scan = await self._scan_root(root_path, {p.name: p.scan for p in DEAD_CODE_PATTERNS})
+        indicators = [
             {
-                "name": "Code after return",
-                "query": "return.*\\n\\s+\\w",
-                "type": "regex",
-            },
-            {
-                "name": "Unreachable except clause",
-                "query": "except\\s+Exception:.*\\n\\s*except",
-                "type": "regex",
-            },
-            {"name": "Dead if conditions", "query": "if\\s+False:", "type": "regex"},
+                "type": name,
+                "file": hit.file_path,
+                "line": hit.line_number,
+                "content": hit.content,
+                "suggestion": "Review and remove if truly unreachable",
+            }
+            for name, hits in scan.hits.items()
+            for hit in hits
         ]
 
-        for pattern in unreachable_patterns:
-            try:
-                results = await self._search_root(
-                    root_path, query=pattern["query"], search_type=pattern["type"], max_results=50
-                )
-
-                for result in results:
-                    dead_code_indicators.append(
-                        {
-                            "type": pattern["name"],
-                            "file": result.file_path,
-                            "line": result.line_number,
-                            "content": result.content,
-                            "suggestion": "Review and remove if truly unreachable",
-                        }
-                    )
-
-            except Exception as e:
-                self.logger.error(f"Error searching for dead code pattern {pattern['name']}: {e}")
-
-        return {
-            "potential_dead_code": dead_code_indicators,
-            "total_issues": len(dead_code_indicators),
-        }
+        return {"potential_dead_code": indicators, "total_issues": len(indicators), "capped": bool(scan.capped)}
 
     async def find_refactoring_opportunities(self, root_path: str) -> Dict[str, Any]:
         """Identify refactoring opportunities to improve code quality"""
         self.logger.info("Finding refactoring opportunities...")
 
-        opportunities = []
-
-        try:
-            long_functions = await self._find_long_functions(root_path)
-            opportunities.extend(long_functions)
-        except Exception as e:
-            self.logger.error("Error finding long functions: %s", e)
-
-        try:
-            complex_conditions = await self._find_complex_conditions(root_path)
-            opportunities.extend(complex_conditions)
-        except Exception as e:
-            self.logger.error("Error finding complex conditions: %s", e)
+        long_functions, files_left_out = await self._find_long_functions(root_path)
+        conditions, conditions_capped = await self._find_complex_conditions(root_path)
+        opportunities = long_functions + conditions
 
         return {
             "refactoring_opportunities": [self._opportunity_to_dict(o) for o in opportunities],
             "total_opportunities": len(opportunities),
             "high_priority": len([o for o in opportunities if o.complexity_score > 8]),
+            "capped": files_left_out or conditions_capped,
         }
 
     async def analyze_code_quality_consistency(self, root_path: str) -> Dict[str, Any]:
         """Analyze code quality and consistency across the codebase"""
         self.logger.info("Analyzing code quality consistency...")
 
-        quality_issues = []
-
-        naming_issues = await self._check_naming_conventions(root_path)
-        quality_issues.extend(naming_issues)
-
-        doc_issues = await self._check_documentation_consistency(root_path)
-        quality_issues.extend(doc_issues)
+        scan = await self._scan_root(root_path, {"naming": CAMEL_CASE_FUNCTION, "docs": MISSING_DOCSTRING})
+        quality_issues = self._naming_issues(scan.hits["naming"]) + self._documentation_issues(scan.hits["docs"])
 
         return {
             "quality_issues": [self._quality_issue_to_dict(q) for q in quality_issues],
             "total_issues": len(quality_issues),
             "critical_issues": len([q for q in quality_issues if q.severity == "critical"]),
+            "capped": bool(scan.capped),
             "recommendations": [
                 "Establish and enforce consistent naming conventions",
                 "Add docstrings to all public functions and classes",
@@ -512,6 +447,10 @@ class DevelopmentSpeedupAgent:
     # Helper methods
     async def _get_files_by_extension(self, root_path: str, extensions: List[str]) -> List[str]:
         """Get all files with specified extensions"""
+        from code_intelligence.python_files import ANALYSIS_EXCLUDE_DIRS, is_excluded  # heavy package (#12887)
+
+        if not os.path.isdir(root_path):
+            raise CodeIndexError("There is no such directory to analyze")
 
         def _walk_files():
             """Walk directory tree and collect files with matching extensions."""
@@ -522,20 +461,12 @@ class DevelopmentSpeedupAgent:
                     d
                     for d in dirs
                     if not d.startswith(".")
-                    and d
-                    not in {
-                        "node_modules",
-                        "__pycache__",
-                        ".git",
-                        "dist",
-                        "build",
-                        "target",
-                    }
+                    and not is_excluded(Path(root) / d, Path(root_path), ANALYSIS_EXCLUDE_DIRS)  # #21004
+                    and stays_in_root(os.path.join(root, d), root_path)  # #12358: no source checkout
                 ]
 
-                for filename in filenames:
-                    if any(filename.endswith(ext) for ext in extensions):
-                        files.append(os.path.join(root, filename))
+                found = (os.path.join(root, name) for name in filenames if name.endswith(tuple(extensions)))
+                files.extend(path for path in found if stays_in_root(path, root_path))
             return files
 
         return await asyncio.to_thread(_walk_files)
@@ -547,31 +478,6 @@ class DevelopmentSpeedupAgent:
         # Normalize whitespace
         code = re.sub(r"\s+", " ", code)
         return code.strip()
-
-    async def _analyze_import_patterns(self, root_path: str) -> List[SpeedupCodePattern]:
-        """Analyze import patterns for optimization opportunities"""
-        patterns = []
-
-        star_imports = await self._search_root(
-            root_path,
-            query="from .* import \\*",
-            search_type="regex",
-            language="python",
-            max_results=50,
-        )
-
-        if star_imports:
-            patterns.append(
-                SpeedupCodePattern(
-                    pattern_type="Star Imports",
-                    description=(f"Found {len(star_imports)} star imports that could pollute" f"namespace"),
-                    occurrences=[(r.file_path, r.line_number) for r in star_imports],
-                    confidence=0.9,
-                    suggestion="Use explicit imports instead of star imports",
-                )
-            )
-
-        return patterns
 
     def _check_function_length(self, node: ast.FunctionDef, file_path: str) -> "RefactoringOpportunity" | None:
         """Check if function is too long (Issue #334 - extracted helper)."""
@@ -606,8 +512,8 @@ class DevelopmentSpeedupAgent:
 
         return opportunities
 
-    async def _find_long_functions(self, root_path: str) -> List[RefactoringOpportunity]:
-        """Find functions that are too long and could benefit from refactoring"""
+    async def _find_long_functions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool]:
+        """Long functions in the first 20 Python files, and whether any file was left out."""
         opportunities = []
         python_files = await self._get_files_by_extension(root_path, [".py"])
 
@@ -623,95 +529,52 @@ class DevelopmentSpeedupAgent:
             except Exception:
                 self.logger.debug("Suppressed exception in try block", exc_info=True)
 
-        return opportunities
+        return opportunities, len(python_files) > 20
 
-    async def _find_complex_conditions(self, root_path: str) -> List[RefactoringOpportunity]:
+    async def _find_complex_conditions(self, root_path: str) -> Tuple[List[RefactoringOpportunity], bool]:
         """Find complex conditional statements that could be simplified"""
-        opportunities = []
+        scan = await self._scan_root(root_path, COMPLEX_CONDITION_PATTERNS)
+        opportunities = [
+            RefactoringOpportunity(
+                opportunity_type="Complex Condition",
+                file_path=hit.file_path,
+                line_range=(hit.line_number, hit.line_number),
+                description="Complex conditional statement found",
+                complexity_score=7.0,
+                potential_benefit="Extract condition logic into well-named functions",
+            )
+            for hits in scan.hits.values()
+            for hit in hits
+        ]
+        return opportunities, bool(scan.capped)
 
-        complex_patterns = [
-            "if .* and .* and .* and",  # Long AND chains
-            "if .* or .* or .* or",  # Long OR chains
+    def _naming_issues(self, hits: List[Any]) -> List[CodeQualityIssue]:
+        """Naming convention violations."""
+        return [
+            CodeQualityIssue(
+                issue_type="Naming Convention",
+                severity="medium",
+                file_path=hit.file_path,
+                line_number=hit.line_number,
+                description="Function name not in snake_case",
+                suggestion="Use snake_case for function names in Python",
+            )
+            for hit in hits
         ]
 
-        for pattern in complex_patterns:
-            try:
-                results = await self._search_root(
-                    root_path,
-                    query=pattern,
-                    search_type="regex",
-                    language="python",
-                    max_results=20,
-                )
-
-                for result in results:
-                    opportunities.append(
-                        RefactoringOpportunity(
-                            opportunity_type="Complex Condition",
-                            file_path=result.file_path,
-                            line_range=(result.line_number, result.line_number),
-                            description="Complex conditional statement found",
-                            complexity_score=7.0,
-                            potential_benefit="Extract condition logic into well-named functions",
-                        )
-                    )
-
-            except Exception:
-                continue
-
-        return opportunities
-
-    async def _check_naming_conventions(self, root_path: str) -> List[CodeQualityIssue]:
-        """Check for naming convention violations"""
-        issues = []
-
-        camel_case_functions = await self._search_root(
-            root_path,
-            query="def [a-z][a-zA-Z]*[A-Z]",
-            search_type="regex",
-            language="python",
-            max_results=50,
-        )
-
-        for result in camel_case_functions:
-            issues.append(
-                CodeQualityIssue(
-                    issue_type="Naming Convention",
-                    severity="medium",
-                    file_path=result.file_path,
-                    line_number=result.line_number,
-                    description="Function name not in snake_case",
-                    suggestion="Use snake_case for function names in Python",
-                )
+    def _documentation_issues(self, hits: List[Any]) -> List[CodeQualityIssue]:
+        """Functions without a docstring."""
+        return [
+            CodeQualityIssue(
+                issue_type="Missing Documentation",
+                severity="low",
+                file_path=hit.file_path,
+                line_number=hit.line_number,
+                description="Function missing docstring",
+                suggestion="Add docstring following Google style guide",
             )
-
-        return issues
-
-    async def _check_documentation_consistency(self, root_path: str) -> List[CodeQualityIssue]:
-        """Check for missing or inconsistent documentation"""
-        issues = []
-
-        functions_without_docs = await self._search_root(
-            root_path,
-            query="def \\w+\\([^)]*\\):\\s*$",
-            search_type="regex",
-            language="python",
-            max_results=50,
-        )
-
-        for result in functions_without_docs:
-            issues.append(
-                CodeQualityIssue(
-                    issue_type="Missing Documentation",
-                    severity="low",
-                    file_path=result.file_path,
-                    line_number=result.line_number,
-                    description="Function missing docstring",
-                    suggestion="Add docstring following Google style guide",
-                )
-            )
-
-        return issues
+            for hit in hits
+        ]
 
     def _generate_recommendations(self, analysis_report: Dict[str, Any]) -> List[str]:
         """Generate actionable recommendations based on analysis"""
@@ -734,7 +597,7 @@ class DevelopmentSpeedupAgent:
 
         # Import recommendations
         import_analysis = analysis_report.get("import_analysis", {})
-        unused_imports = len(import_analysis.get("potential_unused_imports", []))
+        unused_imports = import_analysis.get("total_potential_unused_imports", 0)
         if unused_imports > 0:
             recommendations.append(f"📦 Remove {unused_imports} potentially unused imports")
 
@@ -814,15 +677,16 @@ async def analyze_codebase(root_path: str) -> Dict[str, Any]:
     return await agent.analyze_codebase_comprehensive(root_path)
 
 
-async def find_duplicates(root_path: str) -> Dict[str, Any]:
+async def find_duplicates(root_path: str, min_lines: int | None = None) -> Dict[str, Any]:
     """
     Convenience function for duplicate code detection.
 
     Args:
         root_path: Root directory to analyze
+        min_lines: Smallest duplicate block for this call
 
     Returns:
         Duplicate code analysis results
     """
     agent = get_development_speedup_agent()
-    return await agent.find_duplicate_code(root_path)
+    return await agent.find_duplicate_code(root_path, min_lines)

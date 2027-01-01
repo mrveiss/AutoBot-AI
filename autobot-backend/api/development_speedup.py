@@ -42,6 +42,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.security.path_http import require_project_path
 
 router = APIRouter(dependencies=[Depends(check_admin_permission)])
 logger = get_logger(__name__)
@@ -77,10 +78,8 @@ async def analyze_codebase_endpoint(request: DevelopmentSpeedupAnalysisRequest):
     # Issue #336: Dispatch table lookup replaces elif chain
     handler = ANALYSIS_TYPE_HANDLERS.get(request.analysis_type)
     if handler is None:  # validated outside the try: a 400 must not become a 500
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid analysis_type. Must be one of: {VALID_ANALYSIS_TYPES}",
-        )
+        raise HTTPException(status_code=400, detail=f"Invalid analysis_type. Must be one of: {VALID_ANALYSIS_TYPES}")
+    request.root_path = require_project_path(request.root_path)
     try:
         logger.info("Starting %s analysis: %s", request.analysis_type, request.root_path)
 
@@ -138,19 +137,11 @@ async def find_duplicates_endpoint(
     This endpoint specifically focuses on duplicate code detection
     and provides detailed analysis of code duplication.
     """
+    path = require_project_path(path)
     try:
         logger.info("Finding duplicates in: %s", path)
 
-        # Temporarily adjust minimum lines threshold
-        agent = get_dev_speedup_agent()
-        original_threshold = agent.min_duplicate_lines
-        agent.min_duplicate_lines = min_lines
-
-        try:
-            result = await find_duplicates(path)
-        finally:
-            # Restore original threshold
-            agent.min_duplicate_lines = original_threshold
+        result = await find_duplicates(path, min_lines)
 
         return JSONResponse(
             status_code=200,
@@ -183,6 +174,7 @@ async def analyze_patterns_endpoint(
 
     Identifies common code patterns, anti-patterns, and suggests improvements.
     """
+    path = require_project_path(path)
     try:
         logger.info("Analyzing patterns in: %s", path)
 
@@ -228,6 +220,7 @@ async def analyze_imports_endpoint(
     Provides insights into import usage, dependency patterns,
     and optimization opportunities.
     """
+    path = require_project_path(path)
     try:
         logger.info("Analyzing imports in: %s", path)
 
@@ -264,6 +257,7 @@ async def detect_dead_code_endpoint(path: str = Query(..., description="Root pat
 
     Identifies code that may be unreachable or no longer used.
     """
+    path = require_project_path(path)
     try:
         logger.info("Detecting dead code in: %s", path)
 
@@ -299,6 +293,7 @@ async def find_refactoring_opportunities_endpoint(
 
     Identifies functions and code blocks that would benefit from refactoring.
     """
+    path = require_project_path(path)
     try:
         logger.info("Finding refactoring opportunities in: %s", path)
 
@@ -353,6 +348,7 @@ async def analyze_quality_endpoint(
             status_code=400,
             detail=f"Invalid severity. Must be one of: {sorted(_VALID_SEVERITIES)}",
         )
+    path = require_project_path(path)
     try:
         logger.info("Analyzing code quality in: %s", path)
 
@@ -382,13 +378,20 @@ async def analyze_quality_endpoint(
 
 def _build_recommendation_metrics(result: dict) -> dict:
     """Helper for get_recommendations_endpoint. Ref: #1088."""
-    return {
+    imports = result.get("import_analysis", {})
+    metrics = {
         "duplicate_savings": (result.get("duplicate_code", {}).get("potential_savings", {}).get("lines_of_code", 0)),
         "technical_debt_items": (result.get("code_patterns", {}).get("high_priority_issues", 0)),
-        "unused_imports": len(result.get("import_analysis", {}).get("potential_unused_imports", [])),
+        "unused_imports": imports.get(
+            "total_potential_unused_imports", len(imports.get("potential_unused_imports", []))
+        ),
         "refactoring_opportunities": (result.get("refactoring_opportunities", {}).get("total_opportunities", 0)),
         "quality_issues": result.get("quality_issues", {}).get("total_issues", 0),
     }
+    capped = [name for name, section in result.items() if isinstance(section, dict) and section.get("capped")]
+    if capped:  # the counts of these sections, and so the health score, are floors
+        metrics["capped_sections"] = capped
+    return metrics
 
 
 def _calculate_health_score(result: dict, metrics: dict) -> int:
@@ -416,6 +419,7 @@ async def get_recommendations_endpoint(path: str = Query(..., description="Root 
     Performs a quick analysis and provides prioritized recommendations
     for improving the codebase.
     """
+    path = require_project_path(path)
     try:
         logger.info("Generating recommendations for: %s", path)
 
@@ -516,10 +520,7 @@ async def get_analysis_examples():
                 "comprehensive_analysis": {
                     "description": "Full codebase analysis with all insights",
                     "endpoint": "/api/development_speedup/analyze",
-                    "parameters": {
-                        "root_path": "/path/to/project",
-                        "analysis_type": "comprehensive",
-                    },
+                    "parameters": {"root_path": "/path/to/project", "analysis_type": "comprehensive"},
                     "use_case": ("Get complete overview of codebase health and improvement opportunities"),
                 },
                 "duplicate_detection": {
@@ -589,12 +590,7 @@ async def get_history():
     actions returns an empty list.
     """
     redis_client = get_redis_client(async_client=False)
-    raw = await asyncio.to_thread(
-        redis_client.lrange,
-        DEV_SPEEDUP_HISTORY_KEY,
-        0,
-        DEV_SPEEDUP_HISTORY_LIMIT - 1,
-    )
+    raw = await asyncio.to_thread(redis_client.lrange, DEV_SPEEDUP_HISTORY_KEY, 0, DEV_SPEEDUP_HISTORY_LIMIT - 1)
     actions = []
     for entry in raw or []:
         try:

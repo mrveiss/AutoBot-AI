@@ -21,6 +21,7 @@ import pytest
 
 from agents.base_agent_types import AgentRequest
 from agents.npu_code_search_agent import NPUCodeSearchAgent, NpuCodeSearchResult, SearchStats
+from agents.npu_code_search_scan import ScanPattern, scan_patterns
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -138,12 +139,9 @@ async def test_fallback_word_matching_marks_npu_not_used():
     """_fallback_word_matching must set npu_acceleration_used=False."""
     agent = _make_agent(npu_available=True)
     agent.stats.npu_acceleration_used = True  # pretend it was set earlier
+    agent.redis_async_client = _AsyncView(_FakeRedis())  # no indexed files
 
-    with patch(
-        "agents.npu_code_search_agent.asyncio.to_thread",
-        new=AsyncMock(return_value=[]),  # no indexed files
-    ):
-        results = await agent._fallback_word_matching("auth", None, 10, "src")
+    results = await agent._fallback_word_matching("auth", None, 10, "src")
 
     assert results == []
     # Issue #3290: word-matching path must mark NPU as NOT used
@@ -302,6 +300,9 @@ class _AsyncView:
     async def scard(self, key):
         return self.fake.scard(key)
 
+    async def mget(self, keys):
+        return [self.fake.get(key) for key in keys]
+
 
 def _two_roots(tmp_path):
     """Two roots holding the SAME relative path `pkg/mod.py` with different content."""
@@ -316,6 +317,7 @@ def _two_roots(tmp_path):
 
 async def _index_both_roots(agent, roots):
     agent.redis_client = _FakeRedis()
+    agent.redis_async_client = _AsyncView(agent.redis_client)
     agent._generate_and_store_embeddings = AsyncMock(return_value=0)
     identity = lambda path, allowed_roots=None: path  # noqa: E731 - tmp_path is outside the project roots
     with patch("agents.npu_code_search_agent.validate_path", identity):
@@ -351,9 +353,10 @@ async def test_search_is_limited_to_one_source(tmp_path):
 
     with patch("agents.npu_code_search_agent.validate_path", identity):
         assert await agent._search_exact("only_in_b", None, 10, "src-a") == []
-        assert await agent._search_regex("only_in_b", None, 10, "src-a") == []
+        only_b = {"b": ScanPattern(re.compile("only_in_b")), "a": ScanPattern(re.compile("only_in_a"))}
+        scanned = await scan_patterns(agent, "src-a", only_b)
         assert await agent._fallback_word_matching("only_in_b", None, 10, "src-a") == []
-        assert len(await agent._search_regex("only_in_a", None, 10, "src-a")) == 1
+        assert scanned.hits["b"] == [] and len(scanned.hits["a"]) == 1
 
 
 @pytest.mark.asyncio
