@@ -357,7 +357,7 @@ _SHARED_INCLUDE_LINE = re.compile(r"^-c\s+\S*constraints/shared\.txt", re.M)
 def _requirement_texts() -> dict[str, str]:
     """Every tracked requirements file outside the test fixtures, by repo-relative path."""
     patterns = (":(glob)**/requirements*.txt", ":(glob)**/requirements*/*.txt")
-    paths = tracked_paths(_REPO_ROOT, *patterns, exclude=("repo_tests",))
+    paths = tracked_paths(_REPO_ROOT, *patterns, exclude=("repo_tests/*",))
     return {path: (_REPO_ROOT / path).read_text(encoding="utf-8") for path in paths}
 
 
