@@ -23,6 +23,7 @@ from pathlib import Path
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import kill_and_reap
 
+from .collection_retirement import purge_if_source_deleted
 from .indexing_executor import (
     _SUBPROCESS_HARD_TIMEOUT,
     _SUBPROCESS_PROGRESS_TIMEOUT,
@@ -295,6 +296,7 @@ async def _supervise_subprocess(
         await _handle_subprocess_crash(
             task_id, returncode, mark_task_failed_fn, save_task_fn, source_id=source_id, kill_reason=kill_reason
         )
+        await purge_if_source_deleted(source_id)  # #24541: a killed worker could not do this itself
     else:
         logger.info("[Task %s] Subprocess completed successfully (rc=0)", task_id)
         await _record_terminal_if_done(task_id, source_id)
