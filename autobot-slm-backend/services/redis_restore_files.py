@@ -23,10 +23,39 @@ class RestoreFiles:
     data_file: str
     token: str
     saved_at: str = ""  # when Redis was asked for the save before the stop
+    append_only: str = ""  # the folder of the append-only data; empty when Redis keeps none (#24386)
 
     @property
     def directory(self) -> str:
         return str(PurePosixPath(self.data_file).parent)
+
+    @property
+    def data_name(self) -> str:
+        return PurePosixPath(self.data_file).name
+
+    @property
+    def workdir(self) -> str:
+        """Where the append-only data is made from the backup."""
+        return f"{self.directory}/slm-restore-{self.token}"
+
+    @property
+    def made(self) -> str:
+        """The append-only folder made from the backup, until it takes the live one's place."""
+        return f"{self.workdir}/{PurePosixPath(self.append_only).name}"
+
+    @property
+    def append_only_previous(self) -> str:
+        """The append-only data Redis had before."""
+        return f"{self.append_only}.before-restore-{self.token}"
+
+    def append_only_set_aside(self, attempt: int) -> str:
+        """`set_aside`, for the append-only folder."""
+        return f"{self.append_only}.failed-restore-{self.token}-{attempt}"
+
+    @property
+    def kept(self) -> list[str]:
+        """What a restore that worked leaves of the data Redis had before."""
+        return [self.previous, self.append_only_previous] if self.append_only else [self.previous]
 
     @property
     def staged(self) -> str:
@@ -50,6 +79,8 @@ class RestoreFiles:
     @property
     def as_of(self) -> str:
         """How recent the previous data is."""
+        if self.append_only:
+            return f"its append-only files hold every change up to the stop, its data file those up to {self.saved_at}"
         return f"all of it up to {self.saved_at}; later changes only if Redis saved them when it stopped"
 
 
@@ -70,9 +101,16 @@ def swap_command(files: RestoreFiles) -> str:
     The second name comes first and the rename replaces the file in one step, so there is no moment without one.
     """
     staged, data_file = shlex.quote(files.staged), shlex.quote(files.data_file)
-    return (
+    line = (
         f"sudo test -e {staged} && sudo ln -T -- {data_file} {shlex.quote(files.previous)} && "
         f"sudo mv -f -T -- {staged} {data_file}"
+    )
+    if not files.append_only:
+        return line
+    made, live = shlex.quote(files.made), shlex.quote(files.append_only)
+    return (
+        f"sudo test -d {made} && sudo test -d {live} && {line} && "
+        f"sudo mv -T -- {live} {shlex.quote(files.append_only_previous)} && sudo mv -T -- {made} {live}"
     )
 
 
@@ -106,6 +144,20 @@ def put_back_command(files: RestoreFiles, attempt: int) -> str:
         f"sudo ln -T -- {previous} {data_file}; }}; }} && "
         f"{{ sudo test -e {previous} || sudo ln -T -- {data_file} {previous} || sudo test -e {unused}; }} && "
         f"sudo test -e {data_file}"
+        f"{_put_back_append_only(files, attempt)}"
+    )
+
+
+def _put_back_append_only(files: RestoreFiles, attempt: int) -> str:
+    """The same for the append-only folder, which has one name at a time: it was moved, so it is moved back."""
+    if not files.append_only:
+        return ""
+    live, previous = shlex.quote(files.append_only), shlex.quote(files.append_only_previous)
+    aside = shlex.quote(files.append_only_set_aside(attempt))
+    return (
+        f" && {{ sudo test ! -e {previous} || {{ sudo test -e {previous} && "
+        f"{{ sudo test ! -e {live} || sudo mv -T -- {live} {aside}; }} && sudo mv -T -- {previous} {live}; }}; }} && "
+        f"sudo test -d {live}"
     )
 
 
@@ -123,9 +175,20 @@ def what_is_left(files: RestoreFiles, left: list[str] | None) -> str:
         files.unused: "the copy of the backup, never used",
         files.previous: f"the data Redis had before ({files.as_of})",
     }
+    if files.append_only:
+        holds[files.append_only_previous] = "the append-only files Redis had before"
+        holds[files.workdir] = "the restore's working folder, with the copy of the backup and what was made from it"
     unsure = (
         "what was in the data file's place: the restored data, or data Redis wrote during the restore, so compare it "
         "before you remove it"
     )
-    named = [f"{path} holds {holds.get(path, unsure)}" for path in left]
+    aside = (
+        "what was in the append-only folder's place: the restored data, with whatever was written to it during the "
+        "restore, so compare it before you remove it"
+    )
+    aside_start = f"{files.append_only}.failed-restore-" if files.append_only else None
+    named = [
+        f"{path} holds {holds.get(path, aside if aside_start and path.startswith(aside_start) else unsure)}"
+        for path in left
+    ]
     return f". Left on the node: {'. '.join(named)}" if named else ""

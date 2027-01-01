@@ -15,8 +15,11 @@ That data is the save made right before the stop. Redis may save once more when 
 without save rules, or with a full disk, it does not, so nothing here counts on it and every
 answer says as of when the data is.
 
-The data Redis had stays on the node under ``<data file>.before-restore-<token>`` after a
-restore that worked. Nothing here or elsewhere in the SLM removes it: the operator does.
+A Redis that keeps an append-only file loads that and not the data file, so for it the append-only data is made from
+the backup before the stop (redis_restore_aof.py), and its folder is exchanged along with the data file (#24386).
+
+The data Redis had stays on the node under ``<data file>.before-restore-<token>`` (the append-only folder under the
+same ending) after a restore that worked. Nothing here or elsewhere in the SLM removes it: the operator does.
 
 Others can start Redis while it is meant to be off: a person, a playbook, the SLM's own restart
 of failed services, or systemd, for a unit that wants Redis. They can't be kept away, so after
@@ -46,6 +49,7 @@ from services.backup_checksum import backup_file_checksum
 from services.backup_file import BACKUP_NOT_ON_SERVER, BACKUP_UNREADABLE, file_on_server
 from services.backup_ssh import COMMAND_TIMED_OUT, run_command, scp_upload_command, ssh_base_command, systemctl_redis
 from services.redis_cli_auth import config_get_values, redis_cli_auth
+from services.redis_restore_aof import AppendOnlyPlan, build_append_only, read_append_only_plan, restored_mark_problem
 from services.redis_restore_files import (
     RestoreFiles,
     files_in_listing,
@@ -116,8 +120,9 @@ async def restore_redis_backup(backup: "Backup", node: "Node", storage_dir: Path
         try:
             ssh = _SshTarget(node.ip_address, effective_ssh_user(node.ssh_user), effective_ssh_port(node.ssh_port))
             checksum, note = await _checked_backup_file(backup, storage_dir)
-            files = await _files_of_running_redis(ssh)
+            files, plan = await _files_of_running_redis(ssh)
             await _stage(ssh, files, backup.backup_path, checksum)
+            held = await _make_append_only(ssh, files, plan, backup.backup_path) if plan else ""
             files = await _ready_to_stop(ssh, files, agreed)
         except _RestoreRefused as refusal:
             return False, f"{refusal}. Redis was not stopped and its data is unchanged"
@@ -125,7 +130,7 @@ async def restore_redis_backup(backup: "Backup", node: "Node", storage_dir: Path
             logger.exception("Restore of backup %s failed before Redis was stopped", backup.backup_id)
             return False, "Restore operation failed. Redis was not stopped and its data is unchanged"
         success, message = await _switch_over(ssh, files)
-        return success, f"{message}{note}"
+        return success, f"{message}{held if success else ''}{note}"
 
 
 # --- before the stop ---------------------------------------------------------
@@ -169,23 +174,41 @@ async def _where_redis_keeps_data(ssh: _SshTarget, *more: str) -> Tuple[str, str
     return data_file, values.get("appendonly", ""), [line.strip() for line in output.splitlines()]
 
 
-async def _files_of_running_redis(ssh: _SshTarget) -> RestoreFiles:
-    """Ask Redis where it keeps its data; refuses when it does not say, or would not keep what a dump holds."""
+async def _files_of_running_redis(ssh: _SshTarget) -> Tuple[RestoreFiles, AppendOnlyPlan | None]:
+    """Ask Redis where it keeps its data; refuses when it does not say, or would not keep what a dump holds.
+
+    The plan is there when Redis keeps an append-only file.
+    """
     data_file, appendonly, lines = await _where_redis_keeps_data(ssh, "INFO replication")
     if not data_file:
         raise _RestoreRefused("Redis on the node did not say where it keeps its data")
-    if appendonly != "no":
-        raise _RestoreRefused(
-            "Redis on the node keeps an append-only file. At a start it loads that file and not the restored one, "
-            "so the restore would change nothing"
-        )
+    if appendonly not in ("yes", "no"):
+        raise _RestoreRefused("Redis on the node did not say whether it keeps an append-only file")
     if "role:master" not in lines:
         raise _RestoreRefused(
             "Redis on the node is a replica, or did not say that it is none. A replica takes the data of its master "
             "again after a start, so the restore would change nothing: restore on the master"
         )
     token = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:12]}"
-    return RestoreFiles(data_file=data_file, token=token)
+    files = RestoreFiles(data_file=data_file, token=token)
+    if appendonly == "no":
+        return files, None
+    plan, reason = await read_append_only_plan(ssh, functools.partial(_ask_redis, ssh))
+    if plan is None:
+        raise _RestoreRefused(f"Redis on the node keeps an append-only file. {reason}")
+    return replace(files, append_only=f"{files.directory}/{plan.folder_name}"), plan
+
+
+async def _make_append_only(ssh: _SshTarget, files: RestoreFiles, plan: AppendOnlyPlan, backup_path: str) -> str:
+    """Make the append-only data from the staged backup; a remark for the answer. Leaves no copy behind if not."""
+    try:
+        keys, reason = await build_append_only(ssh, files, plan, backup_path, RESTORE_STEP_TIMEOUT_S)
+        if reason:
+            raise _RestoreRefused(f"The append-only data could not be made from the backup. {reason}")
+    except BaseException:
+        await _remove_own_copy(ssh, files.staged, tree=files.workdir)
+        raise
+    return f". The backup held {keys} keys"
 
 
 async def _stage(ssh: _SshTarget, files: RestoreFiles, backup_path: str, checksum: str) -> None:
@@ -228,16 +251,18 @@ async def _ready_to_stop(ssh: _SshTarget, files: RestoreFiles, agreed: contextli
         except ServiceActionRefused as refused:
             raise _RestoreRefused(f"Redis may not be restarted now: {refused.operator_message}") from None
     except BaseException:
-        await _remove_own_copy(ssh, files.staged)
+        await _remove_own_copy(ssh, files.staged, tree=files.workdir if files.append_only else None)
         raise
     return replace(files, saved_at=saved_at)
 
 
-async def _remove_own_copy(ssh: _SshTarget, *paths: str, directory: str | None = None) -> None:
+async def _remove_own_copy(ssh: _SshTarget, *paths: str, directory: str | None = None, tree: str | None = None) -> None:
     """Best-effort removal of copies this restore made; the stored backup they came from is untouched."""
     command = f"sudo rm -f -- {' '.join(shlex.quote(path) for path in paths)}"
     if directory:
         command += f"; if test -d {shlex.quote(directory)}; then rmdir -- {shlex.quote(directory)}; fi"
+    if tree:  # the working folder, which only this restore wrote into
+        command += f" && sudo rm -rf -- {shlex.quote(tree)}"
     try:
         ok, output = await ssh.run(command)
     except Exception as exc:  # the restore's own outcome must not be lost to its cleanup
@@ -267,7 +292,7 @@ class _Outcome:
         if self.restored:
             said = f"Restore completed. Redis status: {self.detail}"
         else:
-            said = self._after_the_way_back()
+            said = f"{self._after_the_way_back()}{self._append_only_whereabouts()}"
         return f"{said}{what_is_left(self.files, self.left)}"
 
     def _after_the_way_back(self) -> str:
@@ -307,6 +332,20 @@ class _Outcome:
             f"{files.previous} or, if that file does not exist, still in {files.data_file} ({files.as_of})"
         )
 
+    def _append_only_whereabouts(self) -> str:
+        """Where the previous append-only files are, unless Redis is known to run on them or there are none."""
+        files = self.files
+        if not files.append_only or self.confirmed:
+            return ""
+        if self.in_place:
+            return f". Its append-only files were in their place in {files.append_only}"
+        if self.left is not None and files.append_only_previous in self.left:
+            return f". Its append-only files are in {files.append_only_previous}"
+        return (
+            f". Its append-only files are in {files.append_only_previous} or, if that folder does not exist, in "
+            f"{files.append_only}"
+        )
+
     def _kept_in(self) -> str:
         """Where the previous data is beyond the reach of Redis, as far as the node listed it."""
         files = self.files
@@ -328,8 +367,13 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
         ok, status = await _start_and_verify_redis(ssh)
         if not ok:
             raise _StepFailed(status)
-        if elsewhere := await _data_elsewhere(ssh, files, "restored data"):
+        elsewhere = await _data_elsewhere(ssh, files, "restored data")
+        if not elsewhere and files.append_only:
+            elsewhere = await restored_mark_problem(functools.partial(_ask_redis, ssh), files.token)
+        if elsewhere:
             raise _StepFailed(f"Redis was started, but {elsewhere}")
+        if files.append_only:
+            await _remove_own_copy(ssh, tree=files.workdir)
     except BaseException as exc:
         if not isinstance(exc, (_StepFailed, asyncio.CancelledError)):
             logger.exception("Restore failed after Redis was asked to stop")
@@ -340,7 +384,7 @@ async def _switch_over(ssh: _SshTarget, files: RestoreFiles) -> Tuple[bool, str]
             raise
         return False, f"{reason}. {outcome}"
     logger.info("Restore completed on %s", ssh.host)
-    return True, _Outcome(files, [files.previous], _RUNNING, status.strip(), restored=True).text()
+    return True, _Outcome(files, files.kept, _RUNNING, status.strip(), restored=True).text()
 
 
 async def _stop_redis_for_restore(ssh: _SshTarget) -> None:
@@ -399,7 +443,9 @@ async def _data_elsewhere(ssh: _SshTarget, files: RestoreFiles, data: str) -> st
     data_file, appendonly, lines = await _where_redis_keeps_data(ssh, "INFO replication")
     if not data_file or not appendonly or not any(line.startswith("role:") for line in lines):
         raise _StepFailed("Redis did not say after its start where it keeps its data, or whether it is a replica")
-    if appendonly != "no":
+    if files.append_only and appendonly != "yes":
+        return f"it did not load the {data} from its append-only files: since its start it keeps none"
+    if not files.append_only and appendonly != "no":
         return (
             f"it did not load the {data}: since its start it uses an append-only file, and its next save may replace "
             f"{files.data_file}"
@@ -482,7 +528,8 @@ class _WayBack:
         """Ask the node for what is not known yet. The files that served the way back go once Redis runs."""
         files, state = self.files, _RUNNING
         if self.confirmed:
-            await _remove_own_copy(self.ssh, files.staged, files.unused, files.previous)
+            tree = files.workdir if files.append_only else None
+            await _remove_own_copy(self.ssh, files.staged, files.unused, files.previous, tree=tree)
         elif not self.elsewhere:
             state = await _unit_state(self.ssh)
         ok, listing = await self.ssh.run(f"sudo ls -- {shlex.quote(files.directory)}")

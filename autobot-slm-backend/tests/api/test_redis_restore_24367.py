@@ -183,7 +183,7 @@ async def test_a_copy_that_is_cut_off_never_becomes_the_data_file(node, stored):
 
 @pytest.mark.parametrize(
     ("setting", "text"),
-    [({"appendonly": "yes"}, "append-only"), ({"role": "slave"}, "replica"), ({"memory": None}, "did not")],
+    [({"appendonly": ""}, "append-only"), ({"role": "slave"}, "replica"), ({"memory": None}, "did not")],
 )
 async def test_a_redis_that_would_not_keep_the_data_or_does_not_answer_is_left_alone(node, stored, setting, text):
     for name, value in setting.items():
