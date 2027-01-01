@@ -31,9 +31,9 @@
 #     re-export shim over it (#12647), and both committed api.ts files carry
 #     those component schemas. Editing one field there changes both.
 #   * autobot_shared/openapi_schema.normalize_pattern_anchors is applied to the
-#     spec by scripts/audit_api_wiring.py (used by BOTH dump modes in this
-#     workflow) and by autobot-slm-backend/scripts/dump_openapi.py. It rewrites
-#     the published schema, so a change to it changes both outputs.
+#     spec by scripts/audit_api_wiring.py (used by BOTH dumps the recipe
+#     runs). It rewrites the published schema, so a change to it changes both
+#     outputs.
 #
 # So a change confined to autobot_shared/ could alter either generated api.ts
 # while this workflow computed "nothing to verify" and self-skipped — and

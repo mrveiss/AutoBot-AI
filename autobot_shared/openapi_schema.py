@@ -106,9 +106,8 @@ def strip_prose(node: Any) -> Any:
     """Drop string-valued ``description`` and ``summary`` keywords from an OpenAPI spec (#22742).
 
     Applied only to the dumps that ``openapi-typescript`` reads (``dump_openapi`` and ``dump_slm_openapi`` in
-    ``scripts/audit_api_wiring.py``, and ``autobot-slm-backend/scripts/dump_openapi.py``; #22745), never to the
-    live ``/openapi.json``. Property, path and schema names, ``default``/``example`` data and every non-prose
-    keyword are left untouched.
+    ``scripts/audit_api_wiring.py``; #22745), never to the live ``/openapi.json``. Property, path and schema names,
+    ``default``/``example`` data and every non-prose keyword are left untouched.
     """
     if isinstance(node, list):
         return [strip_prose(item) for item in node]
@@ -162,8 +161,8 @@ def pattern_defects(spec: Any) -> list[str]:
 def publishable_spec(spec: Any) -> Any:
     """*spec* as every codegen dump publishes it: anchors normalised, prose stripped, patterns checked.
 
-    The one composition all three dump paths use (``dump_openapi`` and ``dump_slm_openapi`` in
-    ``scripts/audit_api_wiring.py``, ``autobot-slm-backend/scripts/dump_openapi.py``). The spec is no longer
+    The one composition both codegen dumps use (``dump_openapi`` and ``dump_slm_openapi`` in
+    ``scripts/audit_api_wiring.py``). The spec is no longer
     committed (#22745), so the dump is where its patterns are judged: a defect refuses the dump, and the
     generated-types gate that dumps on every PR fails with it.
     """

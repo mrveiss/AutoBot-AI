@@ -37,8 +37,8 @@ import pytest
 from autobot_shared.openapi_schema import normalize_pattern_anchors, pattern_defects, publishable_spec
 
 _REPO = Path(__file__).resolve().parents[2]
-#: The three codegen dump paths; the spec they write is git-ignored (#22745), so the dump is the guard.
-_DUMP_PATHS = ("autobot-slm-backend/scripts/dump_openapi.py", "scripts/audit_api_wiring.py")
+#: The one dumper (#22926); the spec it writes is git-ignored (#22745), so the dump is the guard.
+_DUMPER = "scripts/audit_api_wiring.py"
 
 
 def test_trailing_rust_anchor_becomes_dollar():
@@ -131,21 +131,13 @@ def test_a_clean_spec_is_published_with_its_patterns_intact():
     assert pattern_defects(spec) == []
 
 
-def test_both_dump_paths_normalize():
-    """CI regenerates via audit_api_wiring.py and diffs against dump_openapi.py output.
+def test_both_apps_are_dumped_through_publishable_spec():
+    """A dump that skips normalisation publishes `\\z`, and CI then reports the generated types as stale.
 
-    If only one normalises, every PR touching the SLM backend is reported as
-    having stale generated types — which is exactly how this was found.
+    The dumper has one dump per app (dump_openapi, dump_slm_openapi).
     """
-    counts = {
-        script: (_REPO / script).read_text(encoding="utf-8").count("publishable_spec(app.openapi())")
-        for script in _DUMP_PATHS
-    }
-    # dump_openapi.py dumps the SLM app; audit_api_wiring.py dumps both apps (dump_openapi, dump_slm_openapi).
-    assert counts == {"autobot-slm-backend/scripts/dump_openapi.py": 1, "scripts/audit_api_wiring.py": 2}, (
-        f"every codegen dump must publish through publishable_spec, so all three produce byte-identical, "
-        f"pattern-checked specs (#22745): {counts}"
-    )
+    count = (_REPO / _DUMPER).read_text(encoding="utf-8").count("publishable_spec(app.openapi())")
+    assert count == 2, f"both codegen dumps must publish through publishable_spec (#22745): {count}"
 
 
 def test_rust_anchor_is_genuinely_unusable_in_python():

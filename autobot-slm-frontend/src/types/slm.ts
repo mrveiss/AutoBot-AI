@@ -15,7 +15,7 @@ import type { components } from './generated/api'
  * (autobot-slm-backend/models/database.py). Do not hand-declare this union;
  * it drifted to 11 hand-invented values ('registered', 'healthy',
  * 'unhealthy') that the backend has never emitted before #12662 fixed it.
- * Re-run `npm run gen:types:openapi && npm run gen:types` after a backend
+ * Re-run `npm run gen:types` after a backend
  * enum change — `verify-generated-types-slm` (CI) fails if this drifts.
  */
 export type NodeStatus = components['schemas']['NodeStatus']

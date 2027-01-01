@@ -53,7 +53,7 @@ def _readable_env_files(candidates: tuple[str, ...] = _ENV_FILE_CANDIDATES) -> t
     ``PermissionError`` on one that exists and is unreadable. Because
     ``Settings()`` is instantiated at import time (below), that turns any
     unprivileged import of this module into a hard crash — which is what made
-    ``scripts/dump_openapi.py`` and ``audit_api_wiring.py --dump-slm-openapi``
+    ``audit_api_wiring.py --dump-slm-openapi``
     unrunnable except as root (#13089).
 
     CI never saw it: the file does not exist on runners, so dotenv skipped it.

@@ -308,7 +308,7 @@ def test_dump_slm_openapi_omits_websocket_paths_on_request(tmp_path, monkeypatch
 
 
 def test_dump_slm_openapi_writes_the_file_the_slm_frontend_generates_from(tmp_path, monkeypatch):
-    """Key order decides the order of api.ts: sorted, indent 2, one newline, as scripts/dump_openapi.py (#21050)."""
+    """Key order decides the order of api.ts: sorted, indent 2, one newline (#21050)."""
     app = type("App", (), {"routes": [], "openapi": lambda self: {"paths": {"/api/b": {}, "/api/a": {}}}})()
     monkeypatch.setitem(sys.modules, "main", type("Main", (), {"app": app}))
     monkeypatch.setattr(sys, "path", list(sys.path))

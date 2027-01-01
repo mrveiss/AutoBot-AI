@@ -75,8 +75,7 @@ from pathlib import Path
 # `autobot_shared` lives at the REPO root, one level above the backend root, so a
 # backend-root-only path raised ModuleNotFoundError and aborted the [PRE-FLIGHT]
 # unshallow task -- failing every code-sync run (#17452). Backend root precedes the
-# repo root for the same reason dump_openapi.py gives: the backend package must win
-# over any repo-root shim of the same name.
+# repo root: the backend package must win over any repo-root shim of the same name.
 _SCRIPT = Path(__file__).resolve()
 for _path in (str(_SCRIPT.parents[2]), str(_SCRIPT.parents[1])):
     if _path in sys.path:

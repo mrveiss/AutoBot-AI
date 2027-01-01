@@ -49,8 +49,6 @@ ALLOWLIST: dict[str, str] = {
     "autobot-slm-backend/ansible/inventory/dynamic/generate_inventory.py::_ROOT": (
         "ANSIBLE-INTERPRETER: runs under Ansible's own interpreter without autobot_shared (#1086)"
     ),
-    "autobot-slm-backend/scripts/dump_openapi.py::_BACKEND_ROOT": _BOOTSTRAP,
-    "autobot-slm-backend/scripts/dump_openapi.py::_REPO_ROOT": _BOOTSTRAP,
     "autobot_shared/python_floor.py::_REPO_ROOT": (
         "FLOOR-CHECK: runs first from autobot_shared/__init__ and must work on an interpreter too old to "
         "import autobot_shared.paths (#20903)"

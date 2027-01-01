@@ -71,7 +71,7 @@ def _run_blocks(path: str) -> str:
 def test_ci_calls_the_script_and_carries_no_copy(path: str, calls: list[str]) -> None:
     runs = _run_blocks(path)
     assert _RUNS.findall(runs) == calls, path
-    for copy in ("audit_api_wiring.py", "npx ", "dump_openapi.py", "-o src/types/generated/api.ts"):
+    for copy in ("audit_api_wiring.py", "npx ", "-o src/types/generated/api.ts"):
         assert copy not in runs, f"{path} runs its own copy of the recipe: {copy!r}"
 
 
