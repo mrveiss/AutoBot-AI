@@ -15,7 +15,7 @@ from starlette.requests import ClientDisconnect
 from api.voice import _framed_audio_chunks
 from api.voice import router as voice_router
 from api.voice_failures import SPEECH_UNAVAILABLE_CODE, with_first_chunk
-from auth_middleware import get_current_user
+from auth_middleware import check_admin_permission, get_current_user
 from services.tts_client import UNKNOWN_VOICE_DETAIL, TTSClient, TTSVoiceNotFound, TTSWorkerUnavailable
 from services.tts_stream_framing import STREAM_VOICE_NOT_FOUND_CODE, TTSStreamFailed, read_stream_frames
 from testkit.tts_worker_template import render_template
@@ -28,7 +28,7 @@ def _app() -> FastAPI:
     """The voice routes, with the caller let in."""
     app = FastAPI()
     app.include_router(voice_router, prefix="/api/voice")
-    app.dependency_overrides[voice_router.dependencies[0].dependency] = lambda: True
+    app.dependency_overrides[check_admin_permission] = lambda: True
     app.dependency_overrides[get_current_user] = lambda: {"role": "admin"}
     app.state.security_layer = types.SimpleNamespace(check_permission=lambda *_a: True, audit_log=lambda *_a: None)
     return app
