@@ -60,8 +60,24 @@ def _refusal(plan: WorkflowPlan, asked: ExecutionStrategy, topological_sort: Cal
     return None
 
 
+def _safe_choice(plan: WorkflowPlan, planned: ExecutionStrategy, topological_sort: Callable) -> ExecutionStrategy:
+    """The planner's strategy, unless that one would run this plan out of order too."""
+    return ExecutionStrategy.SEQUENTIAL if _refusal(plan, planned, topological_sort) else planned
+
+
+def _gives_up_sequence(plan: WorkflowPlan, planned: ExecutionStrategy, asked: ExecutionStrategy) -> bool:
+    """A planned one-after-another run with nothing declared, replaced by another strategy.
+
+    What the person gives up: later tasks no longer wait for the earlier ones, get
+    their results as context, or stop when a required one fails.
+    """
+    sequence = planned == ExecutionStrategy.SEQUENTIAL and len(plan.tasks) > 1
+    declared = any(t.dependencies for t in plan.tasks) or any(plan.dependencies_graph.values())
+    return sequence and asked != ExecutionStrategy.SEQUENTIAL and not declared
+
+
 def apply_requested_strategy(plan: WorkflowPlan, topological_sort: Callable) -> None:
-    """Set ``plan.strategy`` to the requested one, or keep the planner's and say why.
+    """Set ``plan.strategy`` to the requested one where no task would run too early, and report it.
 
     Judged again for every plan that runs, so a re-plan with other dependencies
     cannot inherit a strategy that only suited the plan before it.
@@ -74,14 +90,18 @@ def apply_requested_strategy(plan: WorkflowPlan, topological_sort: Callable) -> 
         return
     asked = ExecutionStrategy(requested)
     planned = ExecutionStrategy(plan.metadata.setdefault("planned_strategy", plan.strategy.value))
-    reason = None if asked == planned else _refusal(plan, asked, topological_sort)
-    plan.strategy = planned if reason else asked
     if unreadable:
         reason = None if asked == ExecutionStrategy.SEQUENTIAL else "dependencies_not_understood"
         plan.strategy = ExecutionStrategy.SEQUENTIAL
-    plan.metadata["strategy_request"] = {"asked": asked.value, "used": plan.strategy.value, "reason": reason}
+    else:
+        reason = _refusal(plan, asked, topological_sort)
+        plan.strategy = _safe_choice(plan, planned, topological_sort) if reason else asked
+    report = {"asked": asked.value, "used": plan.strategy.value, "reason": reason}
+    if not reason and not unreadable and _gives_up_sequence(plan, planned, asked):
+        report["gives_up"] = "planned_sequence"
+    plan.metadata["strategy_request"] = report
     if reason:
-        logger.info("Plan %s keeps strategy %s, not %s: %s", plan.plan_id, planned.value, asked.value, reason)
+        logger.info("Plan %s runs %s, not %s: %s", plan.plan_id, plan.strategy.value, asked.value, reason)
 
 
 def with_strategy_report(result: Dict[str, Any], plan: WorkflowPlan) -> Dict[str, Any]:
@@ -89,3 +109,15 @@ def with_strategy_report(result: Dict[str, Any], plan: WorkflowPlan) -> Dict[str
     if "strategy_request" in plan.metadata:
         result["strategy_request"] = plan.metadata["strategy_request"]
     return result
+
+
+class StrategyRequestJudge:
+    """The orchestrator's way to the rule, for a plan that is shown before it runs (#24544)."""
+
+    _strategy_planner: Any
+
+    def judge_requested_strategy(self, plan: WorkflowPlan, requested: str | None) -> Dict[str, Any]:
+        """Apply the rule execution applies and return its report; the request stays on the plan."""
+        plan.metadata["requested_strategy"] = requested
+        apply_requested_strategy(plan, self._strategy_planner.topological_sort_tasks)
+        return with_strategy_report({}, plan)

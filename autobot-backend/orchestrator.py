@@ -74,7 +74,7 @@ from orchestration.causal_error_analyzer import (  # noqa: F401 (GH #6816)
     CausalErrorAnalyzer,
 )
 from orchestration.causal_validator import CausalValidator  # noqa: F401 (GH #6816)
-from orchestration.execution_strategies import with_strategy_report
+from orchestration.execution_strategies import StrategyRequestJudge, with_strategy_report
 from orchestration.orchestrator_config import OrchestratorConfig
 from orchestration.orchestrator_legacy_api import _DeprecatedRequestMixin
 from orchestration.orchestrator_prompts import build_planning_prompt
@@ -126,7 +126,7 @@ class OrchestrationMode(Enum):
     SEQUENTIAL = "sequential"
 
 
-class Orchestrator(_DeprecatedRequestMixin):
+class Orchestrator(_DeprecatedRequestMixin, StrategyRequestJudge):
     """
     Orchestrator for AutoBot — single conductor.
 
@@ -1025,9 +1025,7 @@ class Orchestrator(_DeprecatedRequestMixin):
             return False
 
 
-# ============================================================================
-# Module-level helpers
-# ============================================================================
+# ---------------------------------------------- module-level helpers
 
 
 async def create_and_execute_workflow(

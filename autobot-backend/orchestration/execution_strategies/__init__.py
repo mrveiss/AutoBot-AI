@@ -31,7 +31,7 @@ from ._adaptive import AdaptiveStrategy
 from ._collaborative import CollaborativeStrategy
 from ._parallel import ParallelStrategy
 from ._pipeline import PipelineStrategy
-from ._requested import apply_requested_strategy, with_strategy_report
+from ._requested import StrategyRequestJudge, apply_requested_strategy, with_strategy_report
 from ._sequential import SequentialStrategy
 
 logger = get_logger(__name__)
@@ -82,7 +82,10 @@ class ExecutionStrategyHandler:
         apply_requested_strategy(plan, self._deps.topological_sort_tasks)
         limit = plan.metadata.get("max_parallel_tasks")
         if limit and limit < self.max_parallel_tasks:
-            return await self._for_one_run(limit).execute_by_strategy(plan)
+            return await self._for_one_run(limit)._run_strategy(plan)
+        return await self._run_strategy(plan)
+
+    async def _run_strategy(self, plan: WorkflowPlan) -> Dict[str, Any]:
         handler = self._strategies.get(plan.strategy, self._strategies[ExecutionStrategy.ADAPTIVE])
         return await handler.execute(plan)
 
@@ -105,4 +108,4 @@ class ExecutionStrategyHandler:
         )
 
 
-__all__ = ["ExecutionStrategyHandler", "with_strategy_report"]
+__all__ = ["ExecutionStrategyHandler", "StrategyRequestJudge", "with_strategy_report"]

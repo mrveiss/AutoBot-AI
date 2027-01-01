@@ -184,15 +184,16 @@ async def create_workflow_plan(
     try:
         logger.info("Creating workflow plan for: %s", request.goal)
 
-        # Create plan
+        # Create the plan, and judge a named strategy as a run would (#24544)
         plan = await orchestrator.create_workflow_plan(request.goal, _with_identity(request.context, current_user))
+        judged = orchestrator.judge_requested_strategy(plan, request.strategy)
 
         # Convert to serializable format
         plan_dict = {
             "plan_id": plan.plan_id,
             "goal": plan.goal,
             "strategy": plan.strategy.value,
-            "estimated_duration": plan.estimated_duration,
+            "estimated_duration": plan.estimated_total_duration_seconds,
             "tasks": [
                 {
                     "task_id": task.task_id,
@@ -206,6 +207,7 @@ async def create_workflow_plan(
             ],
             "success_criteria": plan.success_criteria,
             "resource_requirements": plan.resource_requirements,
+            **judged,
         }
 
         return JSONResponse(
@@ -344,7 +346,7 @@ async def get_active_workflows(
                     "goal": plan.goal,
                     "strategy": plan.strategy.value,
                     "task_count": len(plan.tasks),
-                    "estimated_duration": plan.estimated_duration,
+                    "estimated_duration": plan.estimated_total_duration_seconds,
                 }
             )
 

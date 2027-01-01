@@ -85,8 +85,9 @@ def _other(strategy):
     return ExecutionStrategy.PARALLEL if strategy == ExecutionStrategy.SEQUENTIAL else ExecutionStrategy.SEQUENTIAL
 
 
-def _report(asked, used, reason=None):
-    return {"asked": asked.value, "used": used.value, "reason": reason}
+def _report(asked, used, reason=None, gives_up=None):
+    report = {"asked": asked.value, "used": used.value, "reason": reason}
+    return {**report, "gives_up": gives_up} if gives_up else report
 
 
 @pytest.mark.parametrize("asked", list(ExecutionStrategy))
@@ -97,7 +98,8 @@ async def test_without_dependencies_every_strategy_is_followed(asked):
     await _handler(log).execute_by_strategy(plan)
 
     assert plan.strategy == asked
-    assert plan.metadata["strategy_request"] == _report(asked, asked)
+    given_up = None if asked == ExecutionStrategy.SEQUENTIAL else "planned_sequence"
+    assert plan.metadata["strategy_request"] == _report(asked, asked, gives_up=given_up)
     assert log.peak() == (3 if asked in _SIDE_BY_SIDE else 1)
 
 
@@ -168,6 +170,61 @@ async def test_a_fallback_plan_is_asked_for_the_same_strategy():
     await runner._attempt_failure_recovery(plan, RuntimeError("x"), {}, 0)
 
     assert runner.execute_workflow.await_args.args[0].metadata["requested_strategy"] == "parallel"
+
+
+@pytest.mark.parametrize(
+    "asked, planned, used",
+    [
+        (ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.SEQUENTIAL),
+        (ExecutionStrategy.PIPELINE, ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.SEQUENTIAL),
+        (ExecutionStrategy.COLLABORATIVE, ExecutionStrategy.PARALLEL, ExecutionStrategy.PARALLEL),
+    ],
+    ids=["asked-is-the-unsafe-planned", "both-unsafe", "planned-is-safe"],
+)
+def test_a_refusal_never_falls_back_to_a_strategy_that_is_unsafe_itself(asked, planned, used):
+    optional = asked == ExecutionStrategy.PIPELINE
+    plan = _plan([_task("a", optional=optional), _task("b", needs=["a"])], planned, asked)
+
+    apply_requested_strategy(plan, _PLANNER.topological_sort_tasks)
+
+    assert plan.strategy == used
+    assert plan.metadata["strategy_request"]["reason"] is not None
+
+
+@pytest.mark.parametrize("asked", [ExecutionStrategy.PARALLEL, ExecutionStrategy.SEQUENTIAL])
+def test_dependencies_that_were_not_understood_run_one_at_a_time(asked):
+    plan = _plan([_task("a"), _task("b")], ExecutionStrategy.PARALLEL, asked)
+    plan.metadata["unreadable_dependencies"] = ["task 2: 'x'"]
+
+    apply_requested_strategy(plan, _PLANNER.topological_sort_tasks)
+
+    reason = None if asked == ExecutionStrategy.SEQUENTIAL else "dependencies_not_understood"
+    assert plan.strategy == ExecutionStrategy.SEQUENTIAL
+    assert plan.metadata["strategy_request"] == _report(asked, ExecutionStrategy.SEQUENTIAL, reason)
+
+
+async def test_a_lower_limit_does_not_judge_the_strategy_twice(monkeypatch):
+    judged = MagicMock()
+    monkeypatch.setattr("orchestration.execution_strategies.apply_requested_strategy", judged)
+    plan = _plan([_task("a"), _task("b")], ExecutionStrategy.PARALLEL)
+    plan.metadata["max_parallel_tasks"] = 1
+    log = _Log()
+
+    await _handler(log).execute_by_strategy(plan)
+
+    assert judged.call_count == 1 and log.peak() == 1
+
+
+async def test_the_built_in_fallback_plan_keeps_its_order_when_asked_to_run_side_by_side():
+    planner = StrategyPlanner(agent_capabilities={})
+    planner._bind_skill_to_task = AsyncMock()
+    plan = await planner.build_workflow_plan("g", planner.create_fallback_plan("g"))
+    plan.metadata["requested_strategy"] = "parallel"
+    log = _Log()
+
+    await _handler(log).execute_by_strategy(plan)
+
+    assert log.peak() == 1 and plan.tasks[1].dependencies == [plan.tasks[0].task_id]
 
 
 async def test_a_run_without_a_requested_strategy_is_the_planners():

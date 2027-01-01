@@ -325,6 +325,7 @@ class StrategyPlanner:
             "strategy": "sequential",
             "tasks": [
                 {
+                    "id": "classify",
                     "agent": "classification_agent",
                     "action": "classify_request",
                     "inputs": {"message": goal},
@@ -335,7 +336,7 @@ class StrategyPlanner:
                     "agent": "orchestrator",
                     "action": "process_goal",
                     "inputs": {"goal": goal},
-                    "dependencies": [],
+                    "dependencies": ["classify"],
                     "priority": 5,
                 },
             ],
