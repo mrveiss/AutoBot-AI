@@ -219,8 +219,8 @@ System Logs → Background Monitor → Redis Storage → MCP Resources
 
 ### Manual Testing
 ```bash
-# Test Redis connection, with the settings the service uses (install.sh writes them to redis.env)
-./test-mcp-tracker.sh
+# Test Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 
 # Test service
 systemctl status autobot-mcp-tracker.service
@@ -238,8 +238,8 @@ systemctl status autobot-mcp-tracker.service
 # Check logs
 journalctl -u autobot-mcp-tracker.service -f
 
-# Check Redis connection, with the settings the service uses
-./test-mcp-tracker.sh
+# Check Redis connection (from the tracker directory; works for either installation, starts nothing)
+bash check-redis.sh
 ```
 
 **Claude Desktop not seeing MCP server**

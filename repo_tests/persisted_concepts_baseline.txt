@@ -92,10 +92,6 @@ process autobot-backend/content_reach/_url_guard.py:_robots_cache
 process autobot-backend/content_reach/registry.py:ContentSourceRegistry._chains
 process autobot-backend/content_reach/registry.py:ContentSourceRegistry._probe_cache
 process autobot-backend/dependencies.py:DependencyCache._cache
-process autobot-backend/dependency_container.py:AsyncServiceContainer._initialized_services
-process autobot-backend/dependency_container.py:AsyncServiceContainer._instances
-process autobot-backend/dependency_container.py:AsyncServiceContainer._services
-process autobot-backend/dependency_container.py:AsyncServiceContainer._shutdown_hooks
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.session_clients
 process autobot-backend/desktop_streaming_manager.py:DesktopStreamingManager.websocket_clients
 process autobot-backend/enterprise_feature_manager.py:EnterpriseFeatureManager.features
