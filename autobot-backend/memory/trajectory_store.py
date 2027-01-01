@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from autobot_shared.env_utils import env_flag, env_float, env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.single_flight import SingleFlight
 from memory.deleted_chat_writes import undone_if_chat_deleted
 from memory.trajectory_sessions import chat_session_of, delete_session_rows
 
@@ -288,7 +289,7 @@ class TrajectoryStore:
 
     def __init__(self) -> None:
         self._collection = None
-        self._init_lock = asyncio.Lock()
+        self._collection_flight: SingleFlight[None, Any] = SingleFlight()
         self._delete_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
@@ -299,18 +300,18 @@ class TrajectoryStore:
         """Lazily create/open the ``trajectories`` ChromaDB collection."""
         if self._collection is not None:
             return self._collection
-        async with self._init_lock:
-            if self._collection is not None:
-                return self._collection
-            from utils.async_chromadb_client import get_async_chromadb_client
+        return await self._collection_flight.run(None, self._open_collection)
 
-            client = await get_async_chromadb_client()
-            self._collection = await client.get_or_create_collection(
-                name=_COLLECTION_NAME,
-                metadata={"hnsw:space": "cosine"},
-            )
-            logger.info("TrajectoryStore: collection '%s' ready", _COLLECTION_NAME)
-            return self._collection
+    async def _open_collection(self):
+        from utils.async_chromadb_client import get_async_chromadb_client
+
+        client = await get_async_chromadb_client()
+        self._collection = await client.get_or_create_collection(
+            name=_COLLECTION_NAME,
+            metadata={"hnsw:space": "cosine"},
+        )
+        logger.info("TrajectoryStore: collection '%s' ready", _COLLECTION_NAME)
+        return self._collection
 
     # ------------------------------------------------------------------
     # Public API: write path

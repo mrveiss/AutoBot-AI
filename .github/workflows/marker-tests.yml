@@ -49,11 +49,11 @@
 #         worker on :8083 over real HTTP. Both now skip, naming the absent
 #         service, via `autobot_shared.live_service_probe`.
 #       * 2 failures — the two knowledge-base tests. NOT an infrastructure gap:
-#         the Redis below is healthy, but `autobot-backend/conftest.py` replaces
-#         `autobot_shared.redis_client` with a socket-free stand-in for every
-#         backend item, markers included, so `get_redis_client()` returns None
-#         whatever Redis is running. Tracked as #14932; they skip on that
-#         structural condition until it lands, then run for real.
+#         `autobot-backend/conftest.py` replaced `autobot_shared.redis_client`
+#         with a socket-free stand-in for every backend item. Since #14932 an
+#         `integration` or `distributed` item gets the real client in this run,
+#         which sets AUTOBOT_LIVE_TESTS. The two still skip: that conftest also
+#         stubs chromadb (#MVA-1119), which a knowledge base needs.
 #       * 1 failure — `performance_benchmarks_test.py` asserted absolute process
 #         RSS under 500 MB. A worker sits at ~1.6 GB from imports alone before
 #         the first benchmark, so the budget was spent before the test started.
@@ -301,6 +301,9 @@ jobs:
           cp .github/actions/setup-python-suite/ci-config.yaml config/config.yaml
 
       - name: Run marked tests — backend, shared, tts-worker, repo_tests
+        env:
+          # #14932: lets backend `integration` / `distributed` tests reach the Redis service above.
+          AUTOBOT_LIVE_TESTS: '1'
         run: |
           echo "Selecting: $MARKER_EXPRESSION"
           # Exit 5 is pytest's "no tests collected". Tolerated here ONLY so the
