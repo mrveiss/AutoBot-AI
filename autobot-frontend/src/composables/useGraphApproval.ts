@@ -17,6 +17,7 @@
 
 import { getApiBase } from '@/config/ssot-config'
 import { useChatController } from '@/models/controllers'
+import { NOT_WAITING_STATUS } from '@/models/controllers/stallQuestions'
 import { useChatStore, type ChatMessage } from '@/stores/useChatStore'
 import { useNotificationBus } from '@/composables/useNotificationBus'
 import i18n from '@/i18n'
@@ -140,6 +141,7 @@ export function useStallAnswer() {
 
 export function useApprovalRouting(terminalApprove: TerminalApprove) {
   const store = useChatStore()
+  const controller = useChatController()
   const { showToast } = useNotificationBus()
   const postResume = useResumePost()
 
@@ -147,6 +149,16 @@ export function useApprovalRouting(terminalApprove: TerminalApprove) {
     store.currentMessages.find(
       (msg) => msg.metadata?.terminal_session_id === sessionId && msg.metadata?.requires_approval === true
     )
+
+  /**
+   * The chat waits on another request, so this card can never be accepted: it is closed, and the open chat's
+   * messages are loaded so that the waiting request shows. Another chat loads its own when it is opened.
+   */
+  async function closeNotWaiting(message: ChatMessage, cardChat: string, comment: unknown): Promise<void> {
+    store.updateMessageMetadata(message.id, { approval_status: NOT_WAITING_STATUS, approval_comment: comment }, cardChat)
+    showToast(i18n.global.t('chat.interface.approvalNotWaiting'), 'warning', 5000) // nothing was decided
+    if (store.currentSessionId === cardChat) await controller.loadChatMessages(cardChat)
+  }
 
   async function resumeGraph(message: ChatMessage, approved: boolean, comment?: string): Promise<void> {
     const before = message.metadata as Record<string, unknown> | undefined
@@ -165,13 +177,11 @@ export function useApprovalRouting(terminalApprove: TerminalApprove) {
         showToast(i18n.global.t('chat.interface.approvalAlreadyHandled'), 'info', 3000)
         return
       }
+      if (error instanceof ResumeRejectedError && error.code === NOT_WAITING_CODE)
+        return closeNotWaiting(message, cardChat, previous.approval_comment)
       // The graph is still waiting: give the person the controls back so the decision can be retried (#21022).
       store.updateMessageMetadata(message.id, previous, cardChat)
       store.setPendingApproval(wasPending, cardChat)
-      if (error instanceof ResumeRejectedError && error.code === NOT_WAITING_CODE) {
-        showToast(i18n.global.t('chat.interface.approvalNotWaiting'), 'warning', 5000) // nothing was decided
-        return
-      }
       throw error
     }
   }

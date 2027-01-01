@@ -41,6 +41,13 @@ describe('ChatMessageApproval', () => {
     expect(w.text()).toContain('because')
   })
 
+  it('a card that is no longer the waiting one says so and offers no answer (#23903)', () => {
+    const w = render({ ...pending, calls: [{ tool: 'crm' }], approval_status: 'not_waiting' })
+    expect(w.get('.approval-confirmed').classes()).toContain('approval-not-waiting')
+    expect(w.text()).toContain(en.chat.interface.approvalNotWaiting)
+    expect(w.findAll('button')).toHaveLength(0)
+  })
+
   it('lists every call of a three-call graph approval before approving (#23376)', () => {
     const calls = [
       { tool: 'browser_click', params: { role: 'button', name: 'Save' } },

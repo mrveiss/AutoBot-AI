@@ -101,3 +101,36 @@ describe('an unanswered question survives a history poll (#21022)', () => {
     expect(store.sessions.find((s) => s.id === sessionId)!.messages).toHaveLength(3)
   })
 })
+
+const approval = (cardId: string, extra: Record<string, unknown> = {}) =>
+  ({
+    id: `approval-${cardId}`,
+    type: 'command_approval_request',
+    content: 'Command approval required',
+    metadata: { card_id: cardId, requires_approval: true, calls: [{ tool: 'crm' }], ...extra },
+  }) as never
+
+describe('an approval card that is not the waiting one (#23903)', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    useChatStore().createNewSession()
+  })
+
+  const statusOf = (card: unknown) => (card as { metadata?: { approval_status?: string } }).metadata?.approval_status
+
+  it('stays closed when the history holds it, and the waiting card stays open', () => {
+    const local = [approval('old', { approval_status: 'not_waiting' })]
+    const merged = keepUnansweredQuestions(local, [approval('old'), approval('new')])
+    expect(merged.map(statusOf)).toEqual(['not_waiting', undefined])
+  })
+
+  it('is replaced by the waiting card although both read the same', async () => {
+    const store = useChatStore()
+    const session = store.sessions.find((s) => s.id === store.currentSessionId)!
+    session.messages = [approval('old', { approval_status: 'not_waiting' })]
+    vi.spyOn(chatRepository, 'getChatMessages').mockResolvedValue([approval('new')] as never)
+    await new ChatController().loadChatMessages(session.id)
+    const shown = store.sessions.find((s) => s.id === session.id)!.messages
+    expect(shown.map((m) => m.metadata?.card_id)).toEqual(['new'])
+  })
+})

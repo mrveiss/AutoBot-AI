@@ -680,6 +680,7 @@ export class ChatController {
           const lastExisting = held[held.length - 1]
           const lastNew = messages[messages.length - 1]
           const hasChanges = held.length !== messages.length || lastExisting?.content !== lastNew?.content
+            || lastExisting?.metadata?.card_id !== lastNew?.metadata?.card_id // two approval cards can read the same
 
           if (hasChanges) {
             logger.debug(`Updating messages (${held.length} -> ${messages.length})`)

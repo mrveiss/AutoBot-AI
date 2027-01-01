@@ -6,11 +6,15 @@
 /**
  * A stalled chat turn's question (#21022) waits for the person while the graph is paused. A poll of the backend
  * history must not replace it: the graph would stay paused with no control left to answer it.
+ * An approval card the server said is not the waiting one stays closed across a load in the same way (#23903).
  */
 
 type Card = { type?: string; metadata?: Record<string, unknown> | undefined }
 
 const QUESTION_TYPE = 'human_question'
+
+/** `approval_status` of an approval card that is no longer the one the chat waits on. */
+export const NOT_WAITING_STATUS = 'not_waiting'
 
 function questionId(card: Card): string | undefined {
   const id = card.type === QUESTION_TYPE ? card.metadata?.question_id : undefined
@@ -31,6 +35,18 @@ function withLocalAnswer<L extends Card>(card: L, answered: ReadonlyMap<string, 
   return { ...card, metadata: { ...card.metadata, answered: done, answer_text: text } } as L
 }
 
+/** *loaded* with the approval cards *local* knows are not the waiting one still closed; the history cannot say so. */
+function keepClosedApprovals<L extends Card>(local: readonly Card[], loaded: L[]): L[] {
+  const closed = local.filter((card) => card.metadata?.approval_status === NOT_WAITING_STATUS)
+  const ids = new Set(closed.map((card) => card.metadata?.card_id).filter((id) => id !== undefined))
+  if (ids.size === 0) return loaded
+  return loaded.map((card) =>
+    ids.has(card.metadata?.card_id)
+      ? ({ ...card, metadata: { ...card.metadata, approval_status: NOT_WAITING_STATUS } } as L)
+      : card
+  )
+}
+
 /**
  * *loaded* history plus every unanswered question card of *local* that it does not already hold (by question id).
  * A loaded card the person has already answered locally stays answered: a history response that started before the
@@ -43,7 +59,8 @@ export function keepUnansweredQuestions<L extends Card>(local: readonly Card[], 
     const id = questionId(card)
     if (id !== undefined && card.metadata?.answered === true) answered.set(id, card)
   }
-  const merged = answered.size ? loaded.map((card) => withLocalAnswer(card, answered)) : loaded
+  const history = keepClosedApprovals(local, loaded)
+  const merged = answered.size ? history.map((card) => withLocalAnswer(card, answered)) : history
   const missing = local.filter((card) => {
     if (!isUnansweredQuestion(card)) return false
     const id = questionId(card)

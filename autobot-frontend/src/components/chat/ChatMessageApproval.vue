@@ -1,5 +1,5 @@
 <template>
-  <!-- Decided: auto-approved (info), approved (success) or denied (error) -->
+  <!-- Closed: auto-approved or no longer the waiting one (info), approved (success) or denied (error) -->
   <div v-if="confirmed" class="approval-card approval-confirmed" :class="`approval-${statusClass}`">
     <div class="approval-header">
       <Icon :name="confirmed.icon" />
@@ -156,6 +156,7 @@ import { BaseAlert, BaseBadge, BaseButton, ownValue } from '@autobot/ui'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { isGraphApproval } from '@/composables/useGraphApproval'
+import { NOT_WAITING_STATUS } from '@/models/controllers/stallQuestions'
 import { useMessageApproval } from '@/composables/chat/useMessageApprovalContext'
 import { riskBadgeVariant } from '@/utils/riskLevel'
 import type { ChatMessage } from '@/stores/useChatStore'
@@ -190,6 +191,7 @@ const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: s
   pre_approved: { icon: 'shield-check', title: 'chat.approval.autoApproved', commentLabel: 'chat.approval.reason' },
   approved: { icon: 'check-circle', title: 'chat.approval.commandApproved', commentLabel: 'chat.approval.comment' },
   denied: { icon: 'times-circle', title: 'chat.approval.commandDenied', commentLabel: 'chat.approval.reason' },
+  [NOT_WAITING_STATUS]: { icon: 'info-circle', title: 'chat.interface.approvalNotWaiting', commentLabel: 'chat.approval.comment' },
 }
 
 const meta = computed(() => (props.message.metadata ?? {}) as ApprovalMeta)
@@ -229,7 +231,8 @@ function submitComment() {
   background: color-mix(in srgb, var(--approval-accent) 8%, var(--aui-color-surface-raised));
   color: var(--aui-color-text);
 }
-.approval-pre-approved { --approval-accent: var(--aui-color-info); --approval-text: var(--aui-color-info-text); }
+.approval-pre-approved,
+.approval-not-waiting { --approval-accent: var(--aui-color-info); --approval-text: var(--aui-color-info-text); }
 .approval-approved { --approval-accent: var(--aui-color-success); --approval-text: var(--aui-color-success-text); }
 .approval-denied { --approval-accent: var(--aui-color-error); --approval-text: var(--aui-color-error-text); }
 

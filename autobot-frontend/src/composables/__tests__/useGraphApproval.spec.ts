@@ -16,6 +16,7 @@ type Card = { id: string; metadata: Record<string, unknown> }
 
 const fetchWithAuth = vi.fn()
 const handleStreamingResponse = vi.fn()
+const loadChatMessages = vi.fn()
 const fakeStore = {
   currentSessionId: 'chat-1',
   currentMessages: [] as Card[],
@@ -31,7 +32,11 @@ const fakeStore = {
 
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: (...args: unknown[]) => fetchWithAuth(...args) }))
 vi.mock('@/models/controllers', () => ({
-  useChatController: () => ({ handleStreamingResponse, withActiveStream: (_id: string, run: () => Promise<unknown>) => run() }),
+  useChatController: () => ({
+    handleStreamingResponse,
+    loadChatMessages,
+    withActiveStream: (_id: string, run: () => Promise<unknown>) => run(),
+  }),
 }))
 vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ error: vi.fn(), warn: vi.fn(), debug: vi.fn() }) }))
 const showToast = vi.fn()
@@ -181,17 +186,36 @@ describe('an answer names the card it answers', () => {
     expect(fakeStore.currentMessages[0].metadata.approval_status).toBeUndefined()
   })
 
-  it('says a card is no longer the waiting one and leaves it undecided', async () => {
+  const notWaiting = {
+    ok: false,
+    status: 409,
+    json: async () => ({ detail: { code: 'not_the_waiting_request' } }),
+  }
+
+  it('closes a card that is no longer the waiting one and loads the messages, so the waiting one shows', async () => {
     fakeStore.currentMessages = [card('m1', 'approval-old')]
-    fetchWithAuth.mockResolvedValue({
-      ok: false,
-      status: 409,
-      json: async () => ({ detail: { code: 'not_the_waiting_request' } }),
-    })
-    await expect(useApprovalRouting(vi.fn())('term-1', true, undefined, undefined, undefined, 'm1')).resolves.toBeUndefined()
-    expect(fakeStore.currentMessages[0].metadata.approval_status).toBeUndefined()
+    fetchWithAuth.mockResolvedValue(notWaiting)
+    loadChatMessages.mockReset()
+    await expect(
+      useApprovalRouting(vi.fn())('term-1', true, 'go', undefined, undefined, 'm1')
+    ).resolves.toBeUndefined()
+    expect(fakeStore.currentMessages[0].metadata.approval_status).toBe('not_waiting')
+    expect(fakeStore.currentMessages[0].metadata.approval_comment).toBeUndefined() // nothing was decided
     expect(showToast).toHaveBeenCalledWith('chat.interface.approvalNotWaiting', 'warning', 5000)
-    expect(fakeStore.setPendingApproval.mock.calls).toEqual([[false, 'chat-1'], [true, 'chat-1']])
+    expect(loadChatMessages.mock.calls).toEqual([['chat-1']])
+    // A pending flag left on would make the load skip itself.
+    expect(fakeStore.setPendingApproval.mock.calls).toEqual([[false, 'chat-1']])
+  })
+
+  it('does not load the messages of a chat the person has left', async () => {
+    fakeStore.currentMessages = [card('m1', 'approval-old')]
+    fakeStore.currentSessionId = 'chat-2'
+    fetchWithAuth.mockResolvedValue(notWaiting)
+    loadChatMessages.mockReset()
+    await useApprovalRouting(vi.fn())('term-1', true, undefined, undefined, undefined, 'm1')
+    fakeStore.currentSessionId = 'chat-1'
+    expect(fakeStore.currentMessages[0].metadata.approval_status).toBe('not_waiting')
+    expect(loadChatMessages).not.toHaveBeenCalled()
   })
 })
 
