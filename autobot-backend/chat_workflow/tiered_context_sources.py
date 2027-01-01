@@ -19,13 +19,19 @@ have made an unscoped cross-tenant read out of a rendering fix.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
-from module_connections import CHAT_GOAL_SERVICE, CHAT_MEMBERSHIP_SERVICE, CHAT_WORK_ITEM_SERVICE, connections
+from autobot_shared.logging_once import log_once, rearm_once
+from autobot_shared.security.failure_description import describe_failure
+from chat_workflow.session_work_item import SessionWorkItemBinding, turn_binding
+from module_connections import CHAT_GOAL_SERVICE, CHAT_MEMBERSHIP_SERVICE, connections
 
 logger = get_logger(__name__)
+
+_LOOKUP_FAILED = "goal_ancestry_lookup_failed"
 
 
 async def resolve_memory_graph() -> Any | None:
@@ -66,32 +72,27 @@ def resolve_owner_scope(principal: Any) -> Any | None:
         return None
 
 
-async def resolve_goal_ancestry(session_id: str) -> list | None:
-    """Return the root-first goal ancestry chain for a session, or None (#13687).
+async def resolve_goal_ancestry(binding: SessionWorkItemBinding) -> list | None:
+    """Return the root-first goal ancestry chain for the turn's binding, or None (#13687).
 
     Both the work item **and** the company come from the server-side session
     binding (:class:`chat_workflow.session_work_item.SessionWorkItemService`),
     which the bind endpoint wrote only after verifying the caller owns the
-    session and the work item belongs to their company.
+    session and the work item belongs to their company. It was read once, at the
+    start of the turn (#13803).
 
-    Nothing here is taken from the request context. That is deliberate: the
-    context bag is client-supplied, and ``session.metadata["company_id"]`` is
-    assigned from it at ``chat_workflow/manager.py:3331``, so neither can serve
-    as a tenant scope.
+    Nothing here is taken from the request context bag's own values, nor from
+    ``session.metadata["company_id"]``: neither can serve as a tenant scope.
 
     A turn with no binding is the common case and must cost **no** DB round-trip,
     which is why the falsy check precedes the session factory. Returns None on
     any failure so a goal-lookup error leaves L4 silent rather than failing the
-    turn.
+    turn; a continuing failure is logged once until a lookup works again.
     """
-    work_item_id = None
+    work_item_id, company_id = binding.work_item_id, binding.company_id
+    if not work_item_id or not company_id:
+        return None
     try:
-        from chat_workflow.session_work_item import SessionWorkItemService
-
-        binding = await SessionWorkItemService().get_binding(session_id)
-        work_item_id, company_id = binding.work_item_id, binding.company_id
-        if not work_item_id or not company_id:
-            return None
         # Reject a malformed id before the membership round-trip (#13729): a
         # client-shaped mistake should not cost a query.
         if not _is_uuid(work_item_id):
@@ -99,10 +100,13 @@ async def resolve_goal_ancestry(session_id: str) -> list | None:
             return None
         if not await _authorisation_still_holds(company_id, binding.user_id):
             return None
-        return await _query_goal_ancestry(str(work_item_id), company_id)
+        chain = await _query_goal_ancestry(str(work_item_id), company_id)
     except Exception as exc:
-        logger.warning("Goal ancestry lookup failed for work item %s: %s", work_item_id, exc)
+        message = "Goal ancestry lookup failed for work item %s: %s"
+        log_once(logger, logging.WARNING, _LOOKUP_FAILED, message, work_item_id, describe_failure(exc))
         return None
+    rearm_once(logger.name, _LOOKUP_FAILED)
+    return chain
 
 
 def _is_uuid(value: str) -> bool:
@@ -154,42 +158,39 @@ async def _authorisation_still_holds(company_id: str, user_id: str | None) -> bo
 
 
 async def _query_goal_ancestry(work_item_id: str, company_id: str | None) -> list | None:
-    """Resolve work item -> goal_id -> ancestry chain, scoped to *company_id*.
+    """The goal chain of *work_item_id*'s goal, scoped to *company_id*.
 
-    Split out to keep both functions inside the 30-line limit; the work item and
-    goal services come from whatever module offers them (#23842). ``user_management``
+    Split out to keep both functions inside the 30-line limit; the goal service
+    comes from whatever module offers it (#23842). ``user_management``
     (``database`` and ``platform_admin``, which imports it) stays lazy for the
     same reason: ``database`` pulls in ``config_manager`` and the DB pool settings,
     and no other import in this module loads them at import time.
     """
     if not _is_uuid(work_item_id):
         # A malformed id is a client-shaped problem, not a system failure —
-        # debug, not a per-turn warning. Also checked by the caller, before the
+        # debug, not a warning. Also checked by the caller, before the
         # membership round-trip; kept here for any direct caller.
         logger.debug("Ignoring malformed work_item_id for goal ancestry: %r", work_item_id)
         return None
 
-    work_items = connections.provider(CHAT_WORK_ITEM_SERVICE)
     goals = connections.provider(CHAT_GOAL_SERVICE)
-    if work_items is None or goals is None:
+    if goals is None:
         return None
 
     from user_management.database import get_async_session_factory
 
     factory = get_async_session_factory()
     async with factory() as session:
-        work_item = await work_items().get(session, work_item_id, company_id=company_id)
-        goal_id = getattr(work_item, "goal_id", None) if work_item else None
-        if not goal_id:
-            return None
-        chain = await goals().get_goal_ancestry_for_work_item(session, goal_id, company_id=company_id)
+        chain = await goals().get_goal_ancestry_of_work_item(session, work_item_id, company_id=company_id)
         return chain or None
 
 
 __all__ = ["resolve_goal_ancestry", "resolve_memory_graph"]
 
 
-async def build_tiered_context(session: Any, message: str, model_name: str, principal: Any) -> str:
+async def build_tiered_context(
+    session: Any, message: str, model_name: str, principal: Any, context: dict | None = None
+) -> str:
     """Render the tiered L0-L4 context for one turn (moved out of ``llm_handler`` in #18825).
 
     #13686: the memory graph was read off an object that never had it, so L2 returned "" on
@@ -215,7 +216,7 @@ async def build_tiered_context(session: Any, message: str, model_name: str, prin
         # L3 keeps its retrieval path for callers that have no separate RAG stage; at this call
         # site the main path owns retrieval, so L3 correctly stays silent.
         knowledge_service=None,
-        goal_ancestry=await resolve_goal_ancestry(session.session_id),
+        goal_ancestry=await resolve_goal_ancestry(turn_binding(context)),
     )
 
 
@@ -226,7 +227,9 @@ def _turn_user_principal(principal: Any):
     return None if principal is SYSTEM_SCOPE else principal
 
 
-async def append_memory_context(system_prompt: str, session: Any, message: str, model_name: str, principal: Any) -> str:
+async def append_memory_context(
+    system_prompt: str, session: Any, message: str, model_name: str, principal: Any, context: dict | None = None
+) -> str:
     """Append the memory context after the stable system prompt; any failure leaves it unchanged.
 
     The block is re-ranked against the clock every turn, so it goes last: a prefix cache
@@ -240,7 +243,7 @@ async def append_memory_context(system_prompt: str, session: Any, message: str, 
         from chat_history.layers import TIERED_CONTEXT_ENABLED
 
         if TIERED_CONTEXT_ENABLED:
-            prefix = await build_tiered_context(session, message, model_name, principal)
+            prefix = await build_tiered_context(session, message, model_name, principal, context)
         else:
             # Issue #3787: legacy always-loaded compact memory summary.
             from memory.essential_story import EssentialStoryGenerator

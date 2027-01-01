@@ -28,6 +28,7 @@ from autobot_shared.ai_lines import (
 )
 from chat_workflow import approval_baseline, attachment_floor
 from chat_workflow.models import LLMIterationContext
+from chat_workflow.session_work_item import SessionWorkItemBinding
 from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, ai_line_world, arun_guard, hold_kind
 
 _CALL = {"name": "crm", "params": {"action": "read"}}
@@ -217,7 +218,10 @@ def test_session_governance_stamps_the_floor_from_the_record(world, monkeypatch)
     asyncio.run(attachment_floor.mark_chat("chat-1"))
     with (
         patch("chat_workflow.session_role.SessionRoleService.get_role", AsyncMock(return_value=None)),
-        patch("chat_workflow.session_work_item.SessionWorkItemService.get_work_item", AsyncMock(return_value=None)),
+        patch(
+            "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
+            AsyncMock(return_value=SessionWorkItemBinding()),
+        ),
     ):
         merged = asyncio.run(apply_session_governance("chat-1", {ATTACHMENT_CHAT_KEY: False}, "user", {}))
     assert merged[ATTACHMENT_CHAT_KEY] is True

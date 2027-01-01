@@ -31,7 +31,7 @@ class TestClientSuppliedValueIsNeverTrusted:
     def test_a_server_binding_overrides_a_client_value(self):
         context = {"work_item_id": "attacker-chosen", "other": "kept"}
 
-        result = apply_work_item(context, WORK_ITEM)
+        result = apply_work_item(context, SessionWorkItemBinding(WORK_ITEM, ALICE_CO, ALICE))
 
         assert result["work_item_id"] == WORK_ITEM
         assert result["other"] == "kept"
@@ -44,13 +44,13 @@ class TestClientSuppliedValueIsNeverTrusted:
         """
         context = {"work_item_id": "attacker-chosen", "other": "kept"}
 
-        result = apply_work_item(context, None)
+        result = apply_work_item(context, SessionWorkItemBinding())
 
         assert "work_item_id" not in result
         assert result["other"] == "kept"
 
     def test_absent_context_stays_absent(self):
-        assert apply_work_item(None, None) is None
+        assert apply_work_item(None, SessionWorkItemBinding()) is None
 
 
 class TestBindingCarriesItsVerifiedCompany:
@@ -105,13 +105,8 @@ class TestGoalAncestryIsCompanyScoped:
         from chat_workflow.tiered_context_sources import resolve_goal_ancestry
 
         factory = MagicMock()
-        with patch(
-            "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
-            new_callable=AsyncMock,
-            return_value=SessionWorkItemBinding(),
-        ):
-            with patch("user_management.database.get_async_session_factory", factory):
-                assert await resolve_goal_ancestry("s-1") is None
+        with patch("user_management.database.get_async_session_factory", factory):
+            assert await resolve_goal_ancestry(SessionWorkItemBinding()) is None
 
         factory.assert_not_called()
 
@@ -119,26 +114,18 @@ class TestGoalAncestryIsCompanyScoped:
     async def test_a_malformed_work_item_id_is_not_a_per_turn_warning(self):
         from chat_workflow.tiered_context_sources import resolve_goal_ancestry
 
-        with patch(
-            "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
-            new_callable=AsyncMock,
-            return_value=SessionWorkItemBinding("not-a-uuid", ALICE_CO, ALICE),
-        ):
-            with patch("chat_workflow.tiered_context_sources.logger") as log:
-                assert await resolve_goal_ancestry("s-1") is None
+        with patch("chat_workflow.tiered_context_sources.logger") as log:
+            assert await resolve_goal_ancestry(SessionWorkItemBinding("not-a-uuid", ALICE_CO, ALICE)) is None
 
         assert not log.warning.called, "a client-shaped id is a debug, not a warning"
 
     @pytest.mark.asyncio
     async def test_the_company_from_the_binding_scopes_both_lookups(self):
-        """The scope must reach the work-item fetch AND the goal walk."""
+        """The scope must reach the one lookup of the work item and its goal walk."""
         from chat_workflow.tiered_context_sources import resolve_goal_ancestry
 
-        work_item = MagicMock()
-        work_item.goal_id = "44444444-4444-4444-4444-444444444444"
-        wi_svc, goal_svc = MagicMock(), MagicMock()
-        wi_svc.get = AsyncMock(return_value=work_item)
-        goal_svc.get_goal_ancestry_for_work_item = AsyncMock(return_value=[{"title": "Ship", "level": "vision"}])
+        goal_svc = MagicMock()
+        goal_svc.get_goal_ancestry_of_work_item = AsyncMock(return_value=[{"title": "Ship", "level": "vision"}])
 
         session_cm = MagicMock()
         session_cm.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -146,31 +133,22 @@ class TestGoalAncestryIsCompanyScoped:
 
         modules = {
             "llc.services.goal": MagicMock(GoalService=MagicMock(return_value=goal_svc)),
-            "llc.services.accessors": MagicMock(get_work_item_service=MagicMock(return_value=wi_svc)),
             "user_management.database": MagicMock(
                 get_async_session_factory=MagicMock(return_value=MagicMock(return_value=session_cm))
             ),
         }
+        # Authorisation has its own tests below; this one is about scope reaching the lookup.
         with patch.dict("sys.modules", modules):
-            with (
-                patch(
-                    "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
-                    new_callable=AsyncMock,
-                    return_value=SessionWorkItemBinding(WORK_ITEM, ALICE_CO, ALICE),
-                ),
-                # Authorisation has its own tests below; this one is about scope
-                # reaching both lookups.
-                patch(
-                    "chat_workflow.tiered_context_sources._authorisation_still_holds",
-                    new_callable=AsyncMock,
-                    return_value=True,
-                ),
+            with patch(
+                "chat_workflow.tiered_context_sources._authorisation_still_holds",
+                new_callable=AsyncMock,
+                return_value=True,
             ):
-                result = await resolve_goal_ancestry("s-1")
+                result = await resolve_goal_ancestry(SessionWorkItemBinding(WORK_ITEM, ALICE_CO, ALICE))
 
         assert result == [{"title": "Ship", "level": "vision"}]
-        assert wi_svc.get.await_args.kwargs["company_id"] == ALICE_CO
-        assert goal_svc.get_goal_ancestry_for_work_item.await_args.kwargs["company_id"] == ALICE_CO
+        assert goal_svc.get_goal_ancestry_of_work_item.await_args.args[1] == WORK_ITEM
+        assert goal_svc.get_goal_ancestry_of_work_item.await_args.kwargs["company_id"] == ALICE_CO
 
 
 class TestBindingAuthorisationIsRecheckedPerTurn:
@@ -180,14 +158,6 @@ class TestBindingAuthorisationIsRecheckedPerTurn:
     binding when membership changed, so a user removed from a company kept
     receiving its goal chain for up to ``SESSION_WORK_ITEM_TTL_SECONDS``.
     """
-
-    @staticmethod
-    def _bound(work_item=WORK_ITEM, company=ALICE_CO, user=ALICE):
-        return patch(
-            "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
-            new_callable=AsyncMock,
-            return_value=SessionWorkItemBinding(work_item, company, user),
-        )
 
     @staticmethod
     def _membership(is_member: bool, is_admin: bool = False):
@@ -222,9 +192,9 @@ class TestBindingAuthorisationIsRecheckedPerTurn:
 
         modules, admin, svc = self._membership(is_member=False)
         query = AsyncMock(return_value=[{"title": "Ship"}])
-        with self._bound(), modules, admin:
+        with modules, admin:
             with patch("chat_workflow.tiered_context_sources._query_goal_ancestry", query):
-                assert await resolve_goal_ancestry("s-1") is None
+                assert await resolve_goal_ancestry(SessionWorkItemBinding(WORK_ITEM, ALICE_CO, ALICE)) is None
 
         svc.is_member.assert_awaited_once()
         query.assert_not_awaited(), "the goal walk ran despite revoked membership"
@@ -235,9 +205,11 @@ class TestBindingAuthorisationIsRecheckedPerTurn:
 
         modules, admin, _svc = self._membership(is_member=True)
         query = AsyncMock(return_value=[{"title": "Ship"}])
-        with self._bound(), modules, admin:
+        with modules, admin:
             with patch("chat_workflow.tiered_context_sources._query_goal_ancestry", query):
-                assert await resolve_goal_ancestry("s-1") == [{"title": "Ship"}]
+                assert await resolve_goal_ancestry(SessionWorkItemBinding(WORK_ITEM, ALICE_CO, ALICE)) == [
+                    {"title": "Ship"}
+                ]
 
     @pytest.mark.asyncio
     async def test_a_platform_admin_keeps_access_without_membership(self):
@@ -246,9 +218,11 @@ class TestBindingAuthorisationIsRecheckedPerTurn:
 
         modules, admin, _svc = self._membership(is_member=False, is_admin=True)
         query = AsyncMock(return_value=[{"title": "Ship"}])
-        with self._bound(), modules, admin:
+        with modules, admin:
             with patch("chat_workflow.tiered_context_sources._query_goal_ancestry", query):
-                assert await resolve_goal_ancestry("s-1") == [{"title": "Ship"}]
+                assert await resolve_goal_ancestry(SessionWorkItemBinding(WORK_ITEM, ALICE_CO, ALICE)) == [
+                    {"title": "Ship"}
+                ]
 
     @pytest.mark.asyncio
     async def test_a_binding_written_before_13729_is_refused(self):
@@ -256,9 +230,8 @@ class TestBindingAuthorisationIsRecheckedPerTurn:
         from chat_workflow.tiered_context_sources import resolve_goal_ancestry
 
         query = AsyncMock()
-        with self._bound(user=None):
-            with patch("chat_workflow.tiered_context_sources._query_goal_ancestry", query):
-                assert await resolve_goal_ancestry("s-1") is None
+        with patch("chat_workflow.tiered_context_sources._query_goal_ancestry", query):
+            assert await resolve_goal_ancestry(SessionWorkItemBinding(WORK_ITEM, ALICE_CO, None)) is None
 
         query.assert_not_awaited()
 
@@ -268,8 +241,7 @@ class TestBindingAuthorisationIsRecheckedPerTurn:
         from chat_workflow.tiered_context_sources import resolve_goal_ancestry
 
         recheck = AsyncMock(return_value=True)
-        with self._bound(work_item="not-a-uuid"):
-            with patch("chat_workflow.tiered_context_sources._authorisation_still_holds", recheck):
-                assert await resolve_goal_ancestry("s-1") is None
+        with patch("chat_workflow.tiered_context_sources._authorisation_still_holds", recheck):
+            assert await resolve_goal_ancestry(SessionWorkItemBinding("not-a-uuid", ALICE_CO, ALICE)) is None
 
         recheck.assert_not_awaited()

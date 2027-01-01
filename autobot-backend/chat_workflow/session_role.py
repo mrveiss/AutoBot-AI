@@ -322,7 +322,8 @@ async def apply_session_governance(
     context = apply_auth_role(context, auth_role, scope)  # scope: #18430, the AI lines' verified principal
     context = apply_role(context, await svc.get_role(session_id))
     # #13704: a server-set work-item binding overrides any client-supplied work_item_id (#13687).
-    context = apply_work_item(context, await SessionWorkItemService().get_work_item(session_id))
+    # #13803: the turn's one read of the binding; the prompt's goal ancestry takes it from the context.
+    context = apply_work_item(context, await SessionWorkItemService().get_binding(session_id))
     context = await stamp_attachment_floor(context, session_id)
     session_categories: "List[str] | None" = []
     if CHAT_APPROVAL_GATE_ENABLED:

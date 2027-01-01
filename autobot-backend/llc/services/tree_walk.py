@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import CTE, select
+from sqlalchemy import CTE, ColumnElement, select
 from sqlalchemy.orm import InstrumentedAttribute
 
 
-def walk_up(id_column: InstrumentedAttribute, parent_column: InstrumentedAttribute, start_id: uuid.UUID) -> CTE:
-    """``(id, parent_id)`` of *start_id* and of every stored row above it."""
+def walk_up(
+    id_column: InstrumentedAttribute, parent_column: InstrumentedAttribute, start_id: uuid.UUID | ColumnElement
+) -> CTE:
+    """``(id, parent_id)`` of *start_id* (an id, or a scalar subquery of one) and of every stored row above it."""
     walk = (
         select(id_column.label("id"), parent_column.label("parent_id"))
         .where(id_column == start_id)

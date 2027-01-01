@@ -4,7 +4,6 @@
   "chat.tool_dispatch": "llc.agent_tools:dispatch_llc_tool",
   "chat.tool_error": "llc.agent_tools:LLCToolError",
   "chat.membership_service": "llc.services.membership_service:MembershipService",
-  "chat.work_item_service": "llc.services.accessors:get_work_item_service",
   "chat.goal_service": "llc.services.goal:GoalService",
   "company.member_check": "llc.services.authz:is_company_member",
   "company.member_companies": "llc.services.successor:companies_in_join_order",

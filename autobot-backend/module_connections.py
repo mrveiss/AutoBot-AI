@@ -22,7 +22,6 @@ CHAT_TOOL_DISPATCH = "chat.tool_dispatch"
 CHAT_TOOL_ERROR = "chat.tool_error"
 #: The goal chain of the work item a chat session is bound to.
 CHAT_MEMBERSHIP_SERVICE = "chat.membership_service"
-CHAT_WORK_ITEM_SERVICE = "chat.work_item_service"
 CHAT_GOAL_SERVICE = "chat.goal_service"
 #: Companies: membership check, a user's companies in join order, a successor, and the stored AI line.
 COMPANY_MEMBER_CHECK = "company.member_check"

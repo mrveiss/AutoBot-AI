@@ -9,7 +9,7 @@ import uuid
 from typing import Any, Callable, Coroutine, Dict, List, Optional
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -19,10 +19,12 @@ from autobot_shared.logging_manager import get_logger
 
 from ..company_scope import belongs_to_company
 from ..models.goal import GoalLevel, GoalStatus, LLCGoal
+from ..models.work_item import LLCWorkItem
 from .actor import resolve_actor
 from .base import LLCServiceBase
 from .delete_guard import lock_row, refuse_not_empty
-from .tree_walk import walk_down
+from .goal_lineage_cache import forget_lineages_after_commit, lineages
+from .tree_walk import walk_down, walk_up
 
 logger = get_logger(__name__)
 
@@ -92,6 +94,11 @@ def _start(make_coro: Callable[[], Coroutine[Any, Any, None]], name: str) -> Non
         logger.error("No running event loop after commit - %s was not scheduled", name)
         return
     fire_and_forget(make_coro(), name=name)
+
+
+def _chain_nodes(lineage: List[LLCGoal]) -> List[dict]:
+    """A nearest-first lineage as root-first plain dicts."""
+    return [{"id": str(g.id), "title": g.title, "level": g.level, "status": g.status} for g in reversed(lineage)]
 
 
 class GoalService(LLCServiceBase):
@@ -236,6 +243,7 @@ class GoalService(LLCServiceBase):
                 else:
                     setattr(goal, key, value)
         await session.flush()
+        forget_lineages_after_commit(session)  # #13803: a title, status or parent may be in a cached chain
         # #12322: `updated_at` (onupdate) is populated inline by the UPDATE's
         # RETURNING clause because Base sets ``eager_defaults=True`` — so it is
         # never left expired after flush() and the router's sync
@@ -263,44 +271,48 @@ class GoalService(LLCServiceBase):
         if result.rowcount == 0:
             return False
 
+        forget_lineages_after_commit(session)
         # Fix #4: Remove the goal's ChromaDB entry after commit
         self._schedule_post_commit_chromadb_delete(session, company_id, [str(goal_id)])
         return True
 
     # ----------------------------------------------------------- Traversal
 
-    async def get_ancestors(self, session: AsyncSession, goal_id: uuid.UUID, *, company_id: str) -> List[LLCGoal]:
-        """Walk parent chain from goal_id up to the root (exclusive of goal_id).
+    async def _lineage(
+        self, session: AsyncSession, start: "uuid.UUID | ColumnElement", company_id: str
+    ) -> List[LLCGoal]:
+        """The goal *start* names and the goals above it, nearest first, read in one statement (#13803).
 
-        #13704: the walk **stops** at the first
-        ancestor owned by another company rather than continuing through it.
-        Scoping only the leaf is not enough — a cross-company parent edge makes
-        the chain itself the leak, and such an edge was creatable until the
+        #13704: the walk **stops** at the first goal owned by another company rather than
+        continuing through it. Scoping only the leaf is not enough — a cross-company parent
+        edge makes the chain itself the leak, and such an edge was creatable until the
         guard added to :meth:`create` in the same change.
         """
+        above = walk_up(LLCGoal.id, LLCGoal.parent_goal_id, start)
+        is_start = (LLCGoal.id == start).label("is_start")
+        rows = (await session.execute(select(LLCGoal, is_start).where(LLCGoal.id.in_(select(above.c.id))))).all()
+        by_id = {goal.id: goal for goal, _ in rows}
+        current: Optional[LLCGoal] = next((goal for goal, first in rows if first), None)
+        lineage: List[LLCGoal] = []
+        visited: set = set()
+        while current is not None:
+            if current.id in visited:
+                logger.warning("Cycle detected in goal ancestry at %s", current.id)
+                break
+            visited.add(current.id)
+            if not belongs_to_company(current, company_id):
+                logger.warning("Goal ancestry stops at %s: it belongs to another company (#13704)", current.id)
+                break
+            lineage.append(current)
+            current = by_id.get(current.parent_goal_id)
+        return lineage
+
+    async def get_ancestors(self, session: AsyncSession, goal_id: uuid.UUID, *, company_id: str) -> List[LLCGoal]:
+        """The parent chain of goal_id, root first (exclusive of goal_id), own company only (#13704)."""
         # #15930, #15989: *company_id* is the STARTING GOAL's own company, not always the caller's org: a platform
         # admin may hold a goal of another company, and passing their org stopped the walk at step one.
-        ancestors: List[LLCGoal] = []
-        current_id: Optional[uuid.UUID] = goal_id
-        visited: set = set()
-        while current_id is not None:
-            if current_id in visited:
-                logger.warning("Cycle detected in goal ancestry at %s", current_id)
-                break
-            visited.add(current_id)
-            goal = await self.get(session, current_id)
-            if goal is None:
-                break
-            if not belongs_to_company(goal, company_id):
-                logger.warning(
-                    "Stopping goal ancestry walk at %s: ancestor belongs to another company (#13704)",
-                    current_id,
-                )
-                break
-            if current_id != goal_id:
-                ancestors.append(goal)
-            current_id = goal.parent_goal_id
-        return list(reversed(ancestors))
+        lineage = await self._lineage(session, goal_id, company_id)
+        return list(reversed(lineage[1:]))
 
     async def get_goal_ancestry_for_work_item(
         self,
@@ -321,26 +333,25 @@ class GoalService(LLCServiceBase):
         already established by its own entry point. A goal belonging to another
         company yields ``[]``, indistinguishable from "no such goal".
         """
-        goal = await self.get(session, goal_id)
-        if goal is None:
-            return []
-        if not belongs_to_company(goal, company_id):
-            logger.warning(
-                "Refusing cross-company goal ancestry: goal=%s belongs to another company (#13704)",
-                goal_id,
-            )
-            return []
-        ancestors = await self.get_ancestors(session, goal_id, company_id=company_id)
-        chain = ancestors + [goal]
-        return [
-            {
-                "id": str(g.id),
-                "title": g.title,
-                "level": g.level,
-                "status": g.status,
-            }
-            for g in chain
-        ]
+        return _chain_nodes(await self._lineage(session, goal_id, company_id))
+
+    async def get_goal_ancestry_of_work_item(
+        self, session: AsyncSession, work_item_id: str, *, company_id: str
+    ) -> List[dict]:
+        """:meth:`get_goal_ancestry_for_work_item` for the goal *work_item_id* names (#13803).
+
+        The work item and its chain are one statement, cached per ``(work item, company)``. Another
+        company's work item is ``[]``, as a missing one is. A failed read is not cached.
+        """
+        item, company = uuid.UUID(str(work_item_id)), uuid.UUID(str(company_id))
+        key = (str(item), str(company))
+        cached = lineages.get(key)
+        if cached is None:
+            own = LLCWorkItem.company_id == company
+            start = select(LLCWorkItem.goal_id).where(LLCWorkItem.id == item, own).scalar_subquery()
+            cached = _chain_nodes(await self._lineage(session, start, company_id))
+            lineages[key] = cached
+        return [dict(node) for node in cached]
 
     async def get_subtree(self, session: AsyncSession, goal_id: uuid.UUID) -> List[LLCGoal]:
         """Return all descendants of goal_id (BFS, inclusive of goal_id)."""

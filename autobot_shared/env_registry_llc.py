@@ -25,6 +25,20 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 # them regardless of which one was added most recently.
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_LLC_GOAL_LINEAGE_TTL_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "Seconds the goal chain of a chat session's work item is reused between turns "
+            "(llc/services/goal_lineage_cache.py). A goal change or relink in the same process drops it "
+            "at once; one made elsewhere shows after this time. 0 reads it every turn."
+        ),
+        component="orchestrator",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LLC_H2A_BRIEF_CACHE_TTL",
         type=int,
         default=86400,

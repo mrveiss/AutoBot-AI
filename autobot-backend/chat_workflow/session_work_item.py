@@ -37,6 +37,9 @@ SESSION_WORK_ITEM_TTL_SECONDS: int = env_int("AUTOBOT_SESSION_WORK_ITEM_TTL_SECO
 
 _KEY = "autobot:session:{session_id}:work_item"
 
+#: Where the turn's context carries the binding read at its start (#13803). Server-written only.
+SESSION_BINDING_CONTEXT_KEY = "verified_work_item_binding"
+
 
 class SessionWorkItemBinding(NamedTuple):
     """What the bind endpoint authorised, as stored (#13729).
@@ -52,22 +55,27 @@ class SessionWorkItemBinding(NamedTuple):
     user_id: Optional[str] = None
 
 
-def apply_work_item(context: "dict | None", work_item_id: Optional[str]) -> "dict | None":
-    """Overlay a trusted *work_item_id* onto *context* (#13704).
+def apply_work_item(context: "dict | None", binding: SessionWorkItemBinding) -> "dict | None":
+    """Overlay the trusted *binding* onto *context* (#13704).
 
     A server-set binding overrides any client-supplied ``work_item_id``, so a
     caller cannot select which work item's goal chain is read on their behalf.
-    ``None`` returns *context* unchanged — and unchanged means the client's own
-    value is **removed**, not preserved, because an unbound session must not be
+    An unbound session keeps neither that nor the binding key: the client's own
+    values are **removed**, not preserved, because an unbound session must not be
     able to name a work item at all.
     """
-    if not work_item_id:
-        if context and "work_item_id" in context:
-            trimmed = {k: v for k, v in context.items() if k != "work_item_id"}
-            logger.debug("session_work_item.reject client-supplied work_item_id on unbound session")
-            return trimmed
-        return context
-    return {**(context or {}), "work_item_id": work_item_id}
+    if binding.work_item_id:
+        return {**(context or {}), "work_item_id": binding.work_item_id, SESSION_BINDING_CONTEXT_KEY: binding._asdict()}
+    client_keys = {"work_item_id", SESSION_BINDING_CONTEXT_KEY}
+    if context and client_keys & context.keys():
+        logger.debug("session_work_item.reject client-supplied work_item_id on unbound session")
+        return {k: v for k, v in context.items() if k not in client_keys}
+    return context
+
+
+def turn_binding(context: "dict | None") -> SessionWorkItemBinding:
+    """The binding :func:`apply_work_item` put on this turn's context, or an all-``None`` one (#13803)."""
+    return SessionWorkItemBinding(**((context or {}).get(SESSION_BINDING_CONTEXT_KEY) or {}))
 
 
 class SessionWorkItemService(AsyncRedisClientMixin):
@@ -146,8 +154,10 @@ class SessionWorkItemService(AsyncRedisClientMixin):
 
 
 __all__ = [
+    "SESSION_BINDING_CONTEXT_KEY",
     "SESSION_WORK_ITEM_TTL_SECONDS",
     "SessionWorkItemBinding",
     "SessionWorkItemService",
     "apply_work_item",
+    "turn_binding",
 ]

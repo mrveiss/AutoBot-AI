@@ -685,7 +685,6 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         Issue MVA-1992: lightweight_mode bypasses RAG/memory for trivial queries.
         Issue #11585: session.metadata["model_override"] (per-request/per-conversation
         choice) takes priority over the global config default.
-        #13687/#13704: L4's goal ancestry comes from the server-side session binding, never from this context.
         """
         selected_model = await self._select_turn_model(session)
         ollama_endpoint = await self._resolve_ollama_endpoint(selected_model)
@@ -696,7 +695,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         )
         principal = turn_kb_principal(context)  # who this turn reads as; never the shared session's (#23822)
         system_prompt = await self._build_system_prompt(
-            session, message, language, selected_model, lightweight_mode, principal
+            session, message, language, selected_model, lightweight_mode, principal, context
         )
         conversation_context = self._build_conversation_context(session, await prompt_summary(session))
         knowledge_context, citations = await self._retrieve_prompt_knowledge(
@@ -743,19 +742,20 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         selected_model: str,
         lightweight_mode: bool,
         principal: Any,
+        context: Optional[Dict[str, Any]] = None,
     ) -> str:
         """System prompt: the stable hashed text first, then the volatile memory context (#17278)."""
         company_id = getattr(principal, "company_id", None)  # SYSTEM_SCOPE (no verified user) has none
         system_prompt = self._get_system_prompt(language=language, company_id=company_id)
-        # #17278: the stable text (hook-rewritten, hashed for drift) leads; volatile memory follows it.
         system_prompt = await _emit_system_prompt_ready(system_prompt, session)
         record_session_prefix(session, language, company_id, bool(self._get_compose_tool_prompt()), system_prompt)
-        # Issue #5066: tiered L0-L4 context (#13689 on, #13866 off; docs/research/tiered-context-ab-13689.md). Off,
-        # the EssentialStory path is used. Issue MVA-1992: skip memory graph lookup when lightweight_mode=True.
+        # #5066 tiered L0-L4 context (#13689 on, #13866 off); off: EssentialStory. MVA-1992: not in lightweight mode.
         if not lightweight_mode:
             from chat_workflow import tiered_context_sources as tcs
 
-            system_prompt = await tcs.append_memory_context(system_prompt, session, message, selected_model, principal)
+            system_prompt = await tcs.append_memory_context(
+                system_prompt, session, message, selected_model, principal, context
+            )
         system_prompt = apply_topic_guidance(system_prompt, message, session)  # volatile: after the stable prefix
         return system_prompt
 

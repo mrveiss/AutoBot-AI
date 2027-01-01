@@ -21,6 +21,7 @@ from ..models.goal import LLCGoal
 from ..models.sprint import LLCSprint
 from ..models.work_item import LLCWorkItem
 from .delete_guard import load_in_org
+from .goal_lineage_cache import forget_lineages_after_commit
 
 
 async def require_company_sprint(session: AsyncSession, company_id: object, sprint_id: object) -> uuid.UUID:
@@ -65,3 +66,5 @@ async def check_changed_references(session: AsyncSession, item: LLCWorkItem, fie
         fields["sprint_id"] = await require_company_sprint(session, item.company_id, fields["sprint_id"])
     if fields.get("goal_id"):
         fields["goal_id"] = await require_company_goal(session, item.company_id, fields["goal_id"])
+    if "goal_id" in fields:  # #13803: a relink or unlink makes the cached chain wrong
+        forget_lineages_after_commit(session, (str(item.id), str(item.company_id)))

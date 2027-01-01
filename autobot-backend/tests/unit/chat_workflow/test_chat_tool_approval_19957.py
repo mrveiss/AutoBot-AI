@@ -17,6 +17,7 @@ import pytest
 
 from chat_workflow.approval_binding import bind_decision
 from chat_workflow.session_role import approval_gate_enabled
+from chat_workflow.session_work_item import SessionWorkItemBinding
 from tests.unit.chat_workflow.test_ai_line_support import VERIFIED_COMPANY, ai_line_world, arun_guard
 
 CLICK = {"name": "click", "params": {"selector": "#buy"}}
@@ -192,7 +193,10 @@ async def _governed(context, read=None, relaxed=None):
         patch(
             "chat_workflow.session_role.SessionRoleService.read_approval_categories", read or AsyncMock(return_value=[])
         ),
-        patch("chat_workflow.session_work_item.SessionWorkItemService.get_work_item", AsyncMock(return_value=None)),
+        patch(
+            "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
+            AsyncMock(return_value=SessionWorkItemBinding()),
+        ),
         patch("chat_workflow.attachment_floor.stamp_attachment_floor", AsyncMock(side_effect=lambda c, _s: c)),
         ai_line_world(slm_relaxed=relaxed),
     ):

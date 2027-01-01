@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.ai_lines import VERIFIED_USER_KEY
-from chat_workflow.session_work_item import SessionWorkItemBinding
+from chat_workflow.session_work_item import SessionWorkItemBinding, apply_work_item
 
 
 def _handler_with_tiered_context_on():
@@ -48,7 +48,7 @@ def _tiered_context_on():
     return patch("chat_history.layers.TIERED_CONTEXT_ENABLED", True)
 
 
-async def _capture_system_prompt(handler, session, message):
+async def _capture_system_prompt(handler, session, message, binding=SessionWorkItemBinding()):
     """Run _prepare_llm_request_params under the flag and return the system prompt."""
     with _tiered_context_on(), patch("chat_workflow.llm_handler._emit_before_prompt_build", new_callable=AsyncMock):
         with patch(
@@ -70,7 +70,8 @@ async def _capture_system_prompt(handler, session, message):
                         session,
                         message,
                         use_knowledge=False,
-                        context={VERIFIED_USER_KEY: "user-a"},  # #18825: L2 reads only within this turn's user
+                        # #18825: L2 reads only within this turn's user. #13803: the turn's binding rides the context.
+                        context=apply_work_item({VERIFIED_USER_KEY: "user-a"}, binding),
                     )
     return params["system_prompt"]
 
@@ -156,29 +157,24 @@ class TestL4RendersInPromptViaTheBinding:
             "utils.resource_factory.ResourceFactory.get_initialized_chat_history_manager",
             return_value=None,
         ):
-            # The binding is what the bind endpoint writes; everything downstream
-            # is the real path.
-            with patch(
-                "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
-                new_callable=AsyncMock,
-                return_value=SessionWorkItemBinding("33333333-3333-3333-3333-333333333333", "company-a", "user-a"),
+            # The binding is what the turn read at its start; everything downstream is the real path.
+            bound = SessionWorkItemBinding("33333333-3333-3333-3333-333333333333", "company-a", "user-a")
+            # #13729: the per-turn membership re-check has its own tests in
+            # session_work_item_test.py; here it is a seam so this test stays
+            # about what reaches the prompt.
+            with (
+                patch(
+                    "chat_workflow.tiered_context_sources._authorisation_still_holds",
+                    new_callable=AsyncMock,
+                    return_value=True,
+                ),
+                patch(
+                    "chat_workflow.tiered_context_sources._query_goal_ancestry",
+                    new_callable=AsyncMock,
+                    return_value=chain,
+                ),
             ):
-                # #13729: the per-turn membership re-check has its own tests in
-                # session_work_item_test.py; here it is a seam so this test stays
-                # about what reaches the prompt.
-                with (
-                    patch(
-                        "chat_workflow.tiered_context_sources._authorisation_still_holds",
-                        new_callable=AsyncMock,
-                        return_value=True,
-                    ),
-                    patch(
-                        "chat_workflow.tiered_context_sources._query_goal_ancestry",
-                        new_callable=AsyncMock,
-                        return_value=chain,
-                    ),
-                ):
-                    prompt = await _capture_system_prompt(handler, _session(), "what is the status")
+                prompt = await _capture_system_prompt(handler, _session(), "what is the status", bound)
 
         assert "## Goal Ancestry" in prompt
         assert "Wake the context stack" in prompt
@@ -191,11 +187,6 @@ class TestL4RendersInPromptViaTheBinding:
             "utils.resource_factory.ResourceFactory.get_initialized_chat_history_manager",
             return_value=None,
         ):
-            with patch(
-                "chat_workflow.session_work_item.SessionWorkItemService.get_binding",
-                new_callable=AsyncMock,
-                return_value=SessionWorkItemBinding(),
-            ):
-                prompt = await _capture_system_prompt(handler, _session(), "what is the status")
+            prompt = await _capture_system_prompt(handler, _session(), "what is the status")
 
         assert "## Goal Ancestry" not in prompt
