@@ -11,6 +11,7 @@
 - name: "Host memory | Read /proc/meminfo (#24498)"
   ansible.builtin.slurp:
     src: /proc/meminfo
+  become: false  # world-readable
   register: _host_meminfo
   failed_when: false
 
