@@ -435,7 +435,7 @@ def test_the_pre_push_hook_prints_its_interpreter_exactly_once(tmp_path: Path, h
         _wrapper(tmp_path / "refusing" / name, "exit 1\n")
     path = f"{tmp_path / 'refusing'}:{_no_python_path(tmp_path)}"
     script = f'set -uo pipefail; . "{_ROOT / _RESOLVER}"; _PY_ROOT="$1"\n{_pre_push_resolution()}\n'
-    done = subprocess.run(  # nosec B603 B607
+    done = subprocess.run(  # nosec B603 B607  # the script is this test's own, no outside input
         ["bash", "-c", script + 'printf %s "$PYTEST_PYTHON"', "x", str(root)],
         capture_output=True,
         text=True,
