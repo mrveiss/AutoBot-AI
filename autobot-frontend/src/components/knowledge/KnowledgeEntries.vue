@@ -82,7 +82,7 @@
       :can-save="dialog.canSaveEdit.value"
       :may-share="share.mayShare.value"
       :access-unread="share.accessUnread.value"
-      @share="share.isOpen.value = true"
+      @share="share.open"
       @retry-access="share.load"
       @edit="dialog.currentEntry.value && dialog.editEntry(dialog.currentEntry.value)"
       @cancel="dialog.cancelEdit"
@@ -100,6 +100,7 @@
       :visibility="share.access.value.visibility"
       :saving="share.saving.value"
       :save-failed="share.saveFailed.value"
+      :state-unknown="share.accessUnread.value"
       @close="share.isOpen.value = false"
       @save="share.save"
     />

@@ -106,7 +106,7 @@
         <BaseButton
           v-if="addable"
           @click="saveChanges"
-          :disabled="saving || !hasChanges"
+          :disabled="saving || !unsettled"
         >
           <Icon v-if="saving" name="spinner" class="animate-spin" />
           <Icon v-else name="save" />
@@ -157,8 +157,10 @@ interface Props {
   visibility?: string
   /** The parent is writing the change to the server. */
   saving?: boolean
-  /** The last write was refused or failed; the list shows what the server holds. */
+  /** The last write was refused or failed, so it may have been applied in part. */
   saveFailed?: boolean
+  /** What the server holds could not be read; the lists are the last ones that were. */
+  stateUnknown?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -167,6 +169,7 @@ const props = withDefaults(defineProps<Props>(), {
   visibility: 'private',
   saving: false,
   saveFailed: false,
+  stateUnknown: false,
 })
 
 // Emits
@@ -194,6 +197,8 @@ const entityCache = new Map<string, ShareEntity>()
 /** Only who is listed counts: a name that arrives later is no change. */
 const listKey = (list: ShareEntity[]) => list.map((a) => `${a.type}:${a.id}`).sort().join()
 const hasChanges = computed(() => listKey(currentAccess.value) !== listKey(originalAccess.value))
+/** Equal lists say nothing when the server may hold something else: Save stays and closing asks. */
+const unsettled = computed(() => hasChanges.value || props.saveFailed || props.stateUnknown)
 
 // Naming someone changes nothing on a wider entry (`share_fact`, #24137).
 const addable = computed(() => ['private', 'shared', 'group'].includes(props.visibility))
@@ -357,7 +362,7 @@ const saveChanges = () => {
 }
 
 const closeDialog = async () => {
-  if (hasChanges.value) {
+  if (unsettled.value || props.saving) {
     if (!(await confirm({ title: t('common.confirm'), message: t('knowledge.share.unsavedConfirm') }))) {
       return
     }

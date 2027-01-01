@@ -62,16 +62,28 @@ export function useKnowledgeShare(factId: () => string | null) {
     } catch (error) {
       logger.error('Failed to read who may see the entry:', error)
       if (!request.isCurrent(mine)) return
-      // After a failed save the dialog and its message stay, on what was last read.
-      if (!saveFailed.value) access.value = null
+      // An open dialog stays, with its message, on what was last read; `open` reads again.
+      if (!isOpen.value) access.value = null
       accessUnread.value = true
     }
+  }
+
+  /** After a failed save or read the lists may be old, so they are read again before the dialog shows. */
+  async function open(): Promise<void> {
+    const id = factId()
+    if (saveFailed.value || accessUnread.value) {
+      saveFailed.value = false
+      await load()
+      if (accessUnread.value || factId() !== id) return
+    }
+    isOpen.value = true
   }
 
   async function save(users: string[], groups: string[]): Promise<void> {
     if (!access.value || saving.value) return
     const mine = writes.begin()
     saving.value = true
+    saveFailed.value = false
     // An earlier write may have been applied in part: compare with what the server holds now.
     if (accessUnread.value) await load()
     let failed = accessUnread.value
@@ -99,5 +111,5 @@ export function useKnowledgeShare(factId: () => string | null) {
     void load()
   })
 
-  return { access, accessUnread, mayShare, isOpen, saving, saveFailed, load, save }
+  return { access, accessUnread, mayShare, isOpen, saving, saveFailed, load, open, save }
 }
