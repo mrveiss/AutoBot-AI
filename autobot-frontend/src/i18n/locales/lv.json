@@ -193,6 +193,7 @@
       "filesCopiedKept": "Nokopēti, bet oriģināls palika: {files}.",
       "deleteFailed": "Neizdevās izdzēst dažas tērzēšanas sarunas",
       "sharedSuccess": "Tērzēšana veiksmīgi kopīgota",
+      "sharedSearchBehind": "Kopīgotās zināšanas ir saglabātas, bet meklēšana vēl nav atjaunināta.",
       "showFallbackChip": "Rādīt rezerves atzīmi"
     },
     "interface": {

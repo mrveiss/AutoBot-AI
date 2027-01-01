@@ -187,6 +187,7 @@
       "filesCopiedKept": "Copiés, mais l'original est resté : {files}.",
       "deleteFailed": "Échec de la suppression de certaines discussions",
       "sharedSuccess": "Chat partagé avec succès",
+      "sharedSearchBehind": "Les connaissances partagées sont enregistrées, mais la recherche n'est pas encore à jour.",
       "showFallbackChip": "Afficher le badge de secours"
     },
     "interface": {

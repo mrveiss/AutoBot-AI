@@ -190,6 +190,7 @@
       "filesCopiedKept": "Skopiowane, ale oryginał pozostał: {files}.",
       "deleteFailed": "Nie udało się usunąć niektórych czatów",
       "sharedSuccess": "Czat został udostępniony",
+      "sharedSearchBehind": "Udostępniona wiedza została zapisana, ale wyszukiwanie nie zostało jeszcze zaktualizowane.",
       "showFallbackChip": "Pokaż odznakę awaryjną"
     },
     "interface": {

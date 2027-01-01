@@ -191,6 +191,7 @@
       "filesCopiedKept": "Copiados, pero el original permanece: {files}.",
       "deleteFailed": "No se pudieron eliminar algunos chats",
       "sharedSuccess": "Chat compartido exitosamente",
+      "sharedSearchBehind": "El conocimiento compartido está guardado, pero la búsqueda aún no se ha actualizado.",
       "showFallbackChip": "Mostrar insignia de reserva"
     },
     "interface": {

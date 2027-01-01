@@ -146,6 +146,13 @@ describe('rename and share', () => {
       en.chat.sidebar.sharedSuccess.replace('{count}', '1'),
       'success',
     )
+    expect(h.showToast).not.toHaveBeenCalledWith(en.chat.sidebar.sharedSearchBehind, 'warning')
+  })
+
+  it('warns when the shared knowledge is saved and search is behind (#24338)', () => {
+    const api = setup()
+    api.handleShareComplete({ shared_with: ['x'], facts_shared: { search_stale: ['f1'] } })
+    expect(h.showToast).toHaveBeenCalledWith(en.chat.sidebar.sharedSearchBehind, 'warning')
   })
 })
 

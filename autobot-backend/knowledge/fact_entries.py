@@ -18,6 +18,7 @@ from typing import Any, Dict
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.ownership_index import index_ownership
+from knowledge.vector_metadata_sync import SEARCH_BEHIND
 
 
 async def write_fact_entries(
@@ -76,8 +77,25 @@ async def add_missing_projection(kb: Any, fact_id: str, content: str, metadata: 
     await write_fact_entries(kb, fact_id, metadata, stored_content or content, only_missing=True)
 
 
-async def save_fact_change(kb: Any, fact_id: str, metadata: Dict[str, Any]) -> None:
-    """Merge *metadata* into the fact through ``update_fact``, leaving ``updated_at``; raises when not saved."""
+def is_saved(result: Dict[str, Any]) -> bool:
+    """Whether ``update_fact``'s *result* says the change is saved, if with search left behind (``search_stale``)."""
+    return result.get("status") == "success" or bool(result.get("search_stale"))
+
+
+def with_search_note(answer: Dict[str, Any], behind: Any) -> Dict[str, Any]:
+    """*answer*, saying also that search is not updated when *behind* is true or names anything."""
+    if behind:
+        answer["search_stale"] = True
+        answer["message"] = " ".join(filter(None, [answer.get("message"), SEARCH_BEHIND]))
+    return answer
+
+
+async def save_fact_change(kb: Any, fact_id: str, metadata: Dict[str, Any]) -> bool:
+    """Merge *metadata* into the fact through ``update_fact``, leaving ``updated_at``; raises when not saved.
+
+    ``True`` when it is saved and search is not updated.
+    """
     result = await kb.update_fact(fact_id, metadata=metadata, touch=False)
-    if result.get("status") != "success":
+    if not is_saved(result):
         raise ValueError("Fact %s not found or not saved" % fact_id)
+    return result.get("status") != "success"

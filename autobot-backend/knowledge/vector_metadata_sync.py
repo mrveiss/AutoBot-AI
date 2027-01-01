@@ -51,6 +51,16 @@ def stale_access(written: bool, fact_id: str, update: Dict[str, Any]) -> Optiona
     return {"status": "error", "message": _STALE_MESSAGE, "fact_id": fact_id, "search_stale": True}
 
 
+#: Said with ``search_stale`` when a change is saved and what search reads could not be brought up to date.
+SEARCH_BEHIND = "Saved; search has not been updated yet."
+
+
+def saved_but_behind(fact_id: str, update: Dict[str, Any]) -> Dict[str, Any]:
+    """``update_fact``'s answer when a step after the save failed: :func:`stale_access`'s, where access was sent."""
+    behind = {"status": "error", "message": SEARCH_BEHIND, "fact_id": fact_id, "search_stale": True}
+    return stale_access(False, fact_id, update) or behind
+
+
 async def carry_update_to_vectors(
     kb: Any, fact_id: str, content: Optional[str], metadata: Dict[str, Any], update: Optional[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:

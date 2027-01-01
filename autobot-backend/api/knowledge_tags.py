@@ -114,7 +114,7 @@ async def add_tags_to_fact(
     # Call add_tags method
     result = await kb.add_tags_to_fact(fact_id=fact_id, tags=request.tags)
 
-    if result.get("success"):
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,
@@ -169,7 +169,7 @@ async def remove_tags_from_fact(
     # Call remove_tags method
     result = await kb.remove_tags_from_fact(fact_id=fact_id, tags=request.tags)
 
-    if result.get("success"):
+    if result.get("status") == "success":
         return {
             "status": "success",
             "fact_id": fact_id,

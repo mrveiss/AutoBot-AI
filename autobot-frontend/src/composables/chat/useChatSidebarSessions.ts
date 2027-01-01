@@ -134,6 +134,9 @@ export function useChatSidebarSessions() {
     shareTargetSessionId.value = null
     const sharedWith = (result?.shared_with as string[]) || []
     showToast(t('chat.sidebar.sharedSuccess', { count: sharedWith.length }), 'success')
+    // #24338: the knowledge shared with the chat is saved, but search has not caught up with it
+    const facts = result?.facts_shared as { search_stale?: boolean } | null | undefined
+    if (facts?.search_stale) showToast(t('chat.sidebar.sharedSearchBehind'), 'warning')
   }
 
   // Delete, with the file-stats and knowledge-fact preview (Issue #547)

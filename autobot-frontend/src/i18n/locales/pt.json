@@ -191,6 +191,7 @@
       "filesCopiedKept": "Copiados, mas o original permaneceu: {files}.",
       "deleteFailed": "Falha ao excluir alguns bate-papos",
       "sharedSuccess": "Bate-papo compartilhado com sucesso",
+      "sharedSearchBehind": "O conhecimento partilhado está guardado, mas a pesquisa ainda não foi atualizada.",
       "showFallbackChip": "Mostrar selo de reserva"
     },
     "interface": {

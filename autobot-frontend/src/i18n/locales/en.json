@@ -310,6 +310,7 @@
       "assignCompany": "Assign",
       "assignedSuccess": "Chat assigned to {company}",
       "assignFailed": "Could not assign the chat to a company",
+      "sharedSearchBehind": "The shared knowledge is saved, but search has not been updated yet.",
       "showFallbackChip": "Show fallback badge",
       "selectChats": "Select chats",
       "sessionActions": "Chat actions",

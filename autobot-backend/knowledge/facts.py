@@ -44,7 +44,7 @@ from knowledge.organization_write import own_organization
 from knowledge.ownership_index import ownership_changed, reindex_ownership
 from knowledge.quarantine import QuarantineAuditFailed, apply_quarantine, require_audit_actor, without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
-from knowledge.vector_metadata_sync import carry_update_to_vectors
+from knowledge.vector_metadata_sync import carry_update_to_vectors, saved_but_behind
 from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata, reserved_category_error
 
@@ -1039,17 +1039,16 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             ):
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             await write_fact_hash(self.redis_client, fact_key, decoded, current_metadata, keep_text=content is None)
-            await sync_fact_quarantine(self.redis(), fact_id)  # #21957, #21990: from the stored metadata
-            if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
-                await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
-
-            new_content = None if content is None else decoded["content"]
-            try:
+            try:  # the row and the hash hold the change now: what fails from here leaves it saved
+                await sync_fact_quarantine(self.redis(), fact_id)  # #21957, #21990: from the stored metadata
+                if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
+                    await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
+                new_content = None if content is None else decoded["content"]
                 if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
                     return stale
             except Exception as e:
-                logger.error("Fact %s is saved, its vectors were not updated: %s", fact_id, e)
-                return {"status": "error", "message": "Knowledge operation failed", "fact_id": fact_id, "saved": True}
+                logger.error("Fact %s is saved, search was not updated: %s", fact_id, e)
+                return saved_but_behind(fact_id, metadata or {})
 
             return {"status": "success", "fact_id": fact_id, "action": "updated"}
 

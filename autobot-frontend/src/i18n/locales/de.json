@@ -186,6 +186,7 @@
       "filesCopiedKept": "Kopiert, aber das Original ist geblieben: {files}.",
       "deleteFailed": "Einige Chats konnten nicht gelöscht werden",
       "sharedSuccess": "Chat erfolgreich geteilt",
+      "sharedSearchBehind": "Das geteilte Wissen ist gespeichert, aber die Suche wurde noch nicht aktualisiert.",
       "showFallbackChip": "Fallback-Badge anzeigen"
     },
     "interface": {

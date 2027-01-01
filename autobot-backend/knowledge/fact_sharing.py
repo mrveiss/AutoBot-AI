@@ -20,7 +20,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.fact_entries import save_fact_change
+from knowledge.fact_entries import save_fact_change, with_search_note
 
 logger = get_logger(__name__)
 
@@ -49,21 +49,21 @@ class FactSharingMixin:
         """
         shared_count = 0
         errors = []
+        behind = []
 
         for fact_id in fact_ids:
             try:
-                await self._share_single_fact(fact_id, shared_with, shared_by)
+                if await self._share_single_fact(fact_id, shared_with, shared_by):
+                    behind.append(fact_id)
                 shared_count += 1
             except Exception as e:
                 logger.error("Failed to share fact %s: %s", fact_id, e)
                 errors.append({"fact_id": fact_id, "error": "Fact sharing failed"})
 
-        return {
-            "shared_count": shared_count,
-            "errors": errors,
-        }
+        answer = {"shared_count": shared_count, "errors": errors}
+        return with_search_note(answer, behind)
 
-    async def _share_single_fact(self, fact_id: str, shared_with: List[str], shared_by: str) -> None:
+    async def _share_single_fact(self, fact_id: str, shared_with: List[str], shared_by: str) -> bool:
         """Share a single fact with users. Helper for share_facts (#689).
         #16709: routes through the canonical share_fact() index, not a second one
         that never set visibility=SHARED."""
@@ -83,7 +83,7 @@ class FactSharingMixin:
         metadata["shared_by"] = shared_by
         metadata["shared_at"] = datetime.now(tz=timezone.utc).isoformat()
 
-        await save_fact_change(self, fact_id, metadata)  # the row first (#24338); raises once the fact is deleted
+        return await save_fact_change(self, fact_id, metadata)  # the row first (#24338); raises when not saved
 
     async def get_shared_facts(self, user_id: str) -> List[Dict[str, Any]]:
         """Get all facts shared with a user (#689).
