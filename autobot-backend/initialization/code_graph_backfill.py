@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from pathlib import Path
 from typing import Any
 
 from api.codebase_analytics.index_dedup import claim_run, graph_key, release_run, start_keepalive
@@ -34,10 +33,10 @@ logger = get_logger(__name__)
 async def sources_missing_a_graph() -> list[Any]:
     """The registered sources with a checkout on disk and no completed build record in the code graph."""
     from api.codebase_analytics.code_graph_queries import graphed_source_ids
-    from api.codebase_analytics.source_storage import list_sources
+    from api.codebase_analytics.source_storage import sources_with_checkout
 
     graphed = await graphed_source_ids(complete_only=True)
-    return [s for s in await list_sources() if s.id not in graphed and s.clone_path and Path(s.clone_path).is_dir()]
+    return [s for s in await sources_with_checkout() if s.id not in graphed]
 
 
 async def _index_claimed(source: Any, task_id: str) -> bool | None:

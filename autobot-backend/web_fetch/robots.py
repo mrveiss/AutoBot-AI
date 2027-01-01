@@ -13,12 +13,13 @@ TTL: 1 hour (hardcoded per robots.txt staleness expectations).
 
 from __future__ import annotations
 
-import asyncio
+import functools
 import urllib.robotparser
 from urllib.parse import urlparse
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_config import config as _ssot_config
 
 logger = get_logger(__name__)
@@ -78,7 +79,7 @@ class RobotsCache:
     def __init__(self, redis_client=None) -> None:
         self._redis = redis_client
         self._local: dict[str, urllib.robotparser.RobotFileParser] = {}
-        self._lock = asyncio.Lock()
+        self._loads: SingleFlight[str, urllib.robotparser.RobotFileParser] = SingleFlight()  # one per domain
 
     async def is_allowed(self, url: str, user_agent: str = _USER_AGENT) -> bool:
         """Return True if user_agent is allowed to fetch url per robots.txt.
@@ -94,17 +95,21 @@ class RobotsCache:
         return parser.can_fetch(user_agent, url)
 
     async def _get_parser(self, domain: str) -> urllib.robotparser.RobotFileParser:
-        """Return cached parser for domain, fetching and caching if needed."""
-        async with self._lock:
-            if domain in self._local:
-                return self._local[domain]
-            text = await self._load_from_redis(domain)
-            if text is None:
-                text = await _fetch_robots_text(domain)
-                await self._save_to_redis(domain, text)
-            parser = _parse_robots(text, domain)
-            self._local[domain] = parser
+        """Return cached parser for domain; concurrent misses of a domain share one load."""
+        parser = self._local.get(domain)
+        if parser is not None:
             return parser
+        return await self._loads.run(domain, functools.partial(self._load_parser, domain))
+
+    async def _load_parser(self, domain: str) -> urllib.robotparser.RobotFileParser:
+        """Read from Redis or the site, parse and cache."""
+        text = await self._load_from_redis(domain)
+        if text is None:
+            text = await _fetch_robots_text(domain)
+            await self._save_to_redis(domain, text)
+        parser = _parse_robots(text, domain)
+        self._local[domain] = parser
+        return parser
 
     async def _load_from_redis(self, domain: str) -> str | None:
         """Return cached robots.txt text from Redis, or None on miss."""

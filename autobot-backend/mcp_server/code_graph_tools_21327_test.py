@@ -147,7 +147,7 @@ async def test_lists_are_capped_and_the_cut_is_reported():
 
 
 def _source(owner, access=SourceAccess.PRIVATE):
-    return SimpleNamespace(owner_id=owner, access=access, shared_with=[])
+    return SimpleNamespace(clone_path=None, owner_id=owner, access=access, shared_with=[])
 
 
 @pytest.mark.asyncio

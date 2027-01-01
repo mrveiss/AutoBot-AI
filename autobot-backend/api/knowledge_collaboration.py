@@ -35,7 +35,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams, apply_pagination
 from autobot_shared.redis_utils import decode_redis_value
 from knowledge.acl_epoch import bump_acl_epoch
-from knowledge.organization_write import require_writable_organization
+from knowledge.organization_write import require_own_teams, require_writable_organization
 from knowledge.ownership import VisibilityLevel
 from knowledge.search_filters import (
     authorize_fact_write,
@@ -43,8 +43,10 @@ from knowledge.search_filters import (
     extract_user_context_from_request,
     fact_not_found,
     parse_fact_metadata,
+    request_user_context,
     require_fact_owner,
 )
+from knowledge.utils import compared_team_id
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -63,10 +65,11 @@ router = APIRouter(prefix="/knowledge/collaboration", tags=["knowledge-collabora
 
 
 async def _fetch_facts_from_redis(
-    fact_ids: List[str], kb, current_user: Dict, include_title_only: bool = False
+    fact_ids: List[str], kb, current_user: Dict, include_title_only: bool = False, context: tuple | None = None
 ) -> List[Dict]:
     """The stored facts, each checked again on the record that is returned (#1088, #16654)."""
     facts = []
+    context = context or await request_user_context(current_user)  # once per request (#24137)
     for fact_id in fact_ids:
         fact_data = await kb.redis().hgetall(f"fact:{fact_id}")
         if fact_data:
@@ -77,7 +80,7 @@ async def _fetch_facts_from_redis(
             metadata_raw = decode_redis_value(metadata_raw)
 
             metadata = parse_fact_metadata(fact_id, metadata_raw) if metadata_raw else {}
-            if not await can_read_fact(kb.ownership_manager, fact_id, metadata, current_user):
+            if not await can_read_fact(kb.ownership_manager, fact_id, metadata, current_user, context=context):
                 continue  # it changed since the list was made
 
             entry: Dict = {
@@ -90,6 +93,14 @@ async def _fetch_facts_from_redis(
                 entry["visibility"] = metadata.get("visibility", VisibilityLevel.PRIVATE)
             facts.append(entry)
     return facts
+
+
+async def _title_page(indexed: List[str], kb, current_user: Dict, context: tuple, pagination) -> Dict:
+    """The page of *indexed* the caller may read, titles only, under one look-up of the caller (#24137)."""
+    readable = await readable_fact_ids(kb, indexed, current_user, stored_only=True, context=context)
+    page = apply_pagination(readable, pagination)
+    facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True, context=context)
+    return {"facts": facts, "count": len(facts)}
 
 
 async def _fetch_and_verify_owner(fact_id: str, kb, current_user) -> Dict:
@@ -221,12 +232,12 @@ async def get_knowledge_by_scope(
         manager = kb.ownership_manager
         is_admin = is_admin_role(current_user.get("role"))  # an admin reads any fact filed under these scopes
         list_facts = manager.get_indexed_facts if is_admin else manager.get_all_accessible_facts
-        fact_ids = await list_facts(*extract_user_context_from_request(current_user))
+        context = await request_user_context(current_user)
+        fact_ids = await list_facts(*context)
         if scope or is_admin:  # an index may name a fact whose record is gone
             fact_ids = await manager.filter_stored_facts(fact_ids, scope)
-
         page = apply_pagination(fact_ids, pagination)
-        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=False)
+        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=False, context=context)
 
         return {"facts": facts, "count": len(facts), "total": len(fact_ids)}
 
@@ -271,10 +282,9 @@ async def get_organization_knowledge(
         raise HTTPException(status_code=403, detail="Not authorized to access this organization's knowledge")
 
     try:
+        context = await request_user_context(current_user)
         indexed = await kb.ownership_manager.get_organization_facts(organization_id=organization_id)
-        page = apply_pagination(await readable_fact_ids(kb, indexed, current_user, stored_only=True), pagination)
-        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True)
-        return {"facts": facts, "count": len(facts)}
+        return await _title_page(indexed, kb, current_user, context, pagination)
 
     except HTTPException:
         raise
@@ -314,15 +324,14 @@ async def get_group_knowledge(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     # Verify user is a member of the group
-    _, _, user_group_ids = extract_user_context_from_request(current_user)
-    if group_id not in user_group_ids:
+    context = await request_user_context(current_user)
+    group_id = compared_team_id(group_id)
+    if group_id not in context[2]:
         raise HTTPException(status_code=403, detail="Not authorized to access this group's knowledge")
 
     try:
         indexed = await kb.ownership_manager.get_group_facts(group_id=group_id)
-        page = apply_pagination(await readable_fact_ids(kb, indexed, current_user, stored_only=True), pagination)
-        facts = await _fetch_facts_from_redis(page, kb, current_user, include_title_only=True)
-        return {"facts": facts, "count": len(facts)}
+        return await _title_page(indexed, kb, current_user, context, pagination)
 
     except HTTPException:
         raise
@@ -368,8 +377,9 @@ async def share_knowledge(
         raise HTTPException(status_code=503, detail="Knowledge base not available")
 
     try:
-        user_id, _, _ = extract_user_context_from_request(current_user)
+        _, user_org_id, _ = extract_user_context_from_request(current_user)
         metadata = await _authorize_share_write(fact_id, kb, current_user)
+        await require_own_teams(share_request.group_ids, user_org_id)
 
         updated_metadata = await kb.ownership_manager.share_fact(
             fact_id=fact_id,
@@ -500,9 +510,11 @@ async def update_knowledge_permissions(
         # Fetch metadata and verify the caller is the owner
         user_id, user_org_id, _ = extract_user_context_from_request(current_user)
         metadata = await _fetch_and_verify_owner(fact_id, kb, current_user)
+        await require_own_teams(permissions_request.group_ids, user_org_id)
 
         # Apply visibility changes, and the org-level and admin-only guards, to metadata dict
         old_visibility = metadata.get("visibility")
+        await kb.ownership_manager.drop_lists_not_in_force(fact_id, metadata)  # by the previous visibility
         metadata = _apply_visibility_to_metadata(metadata, permissions_request, user_org_id, current_user.get("role"))
         await require_writable_organization(current_user, metadata["organization_id"])  # #24050
         await _write_fact_metadata(kb, fact_id, metadata)

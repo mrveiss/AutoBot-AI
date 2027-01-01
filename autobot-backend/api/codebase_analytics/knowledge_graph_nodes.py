@@ -22,6 +22,7 @@ from api.codebase_analytics.code_graph_queries import graphed_source_ids
 from api.codebase_analytics.endpoints.dependencies import DEPENDENCIES_TASK_PREFIX
 from api.codebase_analytics.endpoints.shared import caller_owner_id
 from api.codebase_analytics.source_models import CodeSource, SourceStatus
+from api.codebase_analytics.source_paths import holds_foreign_clone
 from api.codebase_analytics.source_storage import RegistryUnavailable, list_sources
 from api.source_scope import cached_task_result
 from autobot_shared.logging_manager import get_logger
@@ -49,7 +50,8 @@ async def _indexed_ids() -> set[str]:
 
 async def indexed_codebases(user: Dict[str, Any] | None) -> List[CodeSource]:
     """Indexed sources the caller may see, the sources with a persisted code graph first (#20513, #21010)."""
-    visible = [s for s in await list_sources(caller_owner_id(user)) if s.status == SourceStatus.READY]
+    ready = [s for s in await list_sources(caller_owner_id(user)) if s.status == SourceStatus.READY]
+    visible = [s for s in ready if not holds_foreign_clone(s)]
     return order_codebases(visible, await _indexed_ids()) if visible else []
 
 

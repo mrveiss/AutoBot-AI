@@ -8,11 +8,12 @@
  * Provides reactive state and methods for code evolution mining and analysis.
  */
 
-import { saveBlob } from '@autobot/ui'
+import { requireOk, saveBlob } from '@autobot/ui'
 import { isoDateStamp } from '@/utils/formatHelpers'
 import { ref, computed, isRef, type ComputedRef } from 'vue'
 import ApiClient from '@/utils/ApiClient'
 import { useLoadingState } from '@/composables/useLoadingState'
+import { useNotificationBus } from '@/composables/useNotificationBus'
 import { createLogger } from '@/utils/debugUtils'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { getApiBase } from '@/config/ssot-config'
@@ -85,6 +86,7 @@ export interface EvolutionSummary {
 }
 
 export function useEvolution(sourceId?: string | ComputedRef<string | undefined>) {
+  const { showToast } = useNotificationBus()
   const { isLoading: loading, wrap } = useLoadingState()
   const error = ref<string | null>(null)
 
@@ -269,9 +271,9 @@ export function useEvolution(sourceId?: string | ComputedRef<string | undefined>
       if (end_date) params.end_date = end_date
 
       const qs = new URLSearchParams(withSourceId(params)).toString()
-      const response = await ApiClient.rawRequest(
+      const response = await requireOk(await ApiClient.rawRequest(
         `${getApiBase()}/evolution/export?${qs}`
-      )
+      ))
 
       let blob: Blob
       if (format === 'csv') {
@@ -283,7 +285,8 @@ export function useEvolution(sourceId?: string | ComputedRef<string | undefined>
       saveBlob(blob, `evolution_data_${isoDateStamp()}.${format}`)
       logger.info('Evolution data exported as', format)
     } catch (e: unknown) {
-      error.value = extractApiErrorMessage(e, i18n.global.t('analytics.evolution.errors.exportFailed'))
+      // A toast, not `error`: the charts show `error` in place of the data they already loaded (#24278).
+      showToast(extractApiErrorMessage(e, i18n.global.t('analytics.evolution.errors.exportFailed')), 'error')
       logger.error('Export failed:', e)
     }
   }

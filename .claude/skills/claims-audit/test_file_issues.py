@@ -14,10 +14,12 @@ import pytest
 # Import the module under test. Resolved by pytest.ini's `pythonpath`, not by a
 # sys.path insert here -- see the note beside that entry (#14986).
 from file_issues import (
+    _SEARCH_LIMIT,
     DuplicateSearchFailed,
     check_duplicate_issue,
     create_issue_body,
     file_issue,
+    issue_title,
     load_inventory,
     main,
     process_broken_claims,
@@ -109,23 +111,55 @@ class TestCheckDuplicateIssue:
                 [
                     {
                         "url": "https://github.com/mrveiss/AutoBot-AI/issues/1234",
-                        "title": "discovery(docs): Test Capability not verified",
+                        "title": "discovery(docs): Some claim text not verified",
                     }
                 ]
             ),
             returncode=0,
         )
 
-        result = check_duplicate_issue("Test Capability", "Some claim text", _REPO)
+        result = check_duplicate_issue(issue_title("Some claim text"), _REPO)
         assert result == "https://github.com/mrveiss/AutoBot-AI/issues/1234"
         mock_run.assert_called_once()
+        argv = mock_run.call_args.args[0]
+        assert argv[argv.index("--state") + 1] == "all"
+
+    @patch("subprocess.run")
+    def test_an_issue_that_only_names_the_capability_is_not_a_duplicate(self, mock_run):
+        """Linking someone else's issue would hide the claim from every later run."""
+        found = [{"url": "https://github.com/example/other/issues/7", "title": "discovery: Some claim text is slow"}]
+        mock_run.return_value = MagicMock(stdout=json.dumps(found), returncode=0)
+
+        assert check_duplicate_issue(issue_title("Some claim text"), _REPO) is None
+
+    @patch("subprocess.run")
+    def test_an_issue_filed_earlier_is_found_again(self, mock_run):
+        """The claim is longer than the title keeps, so searching for its full text would miss the issue."""
+        source = {"file": "README.md", "line": 3}
+        claim = {"capability": "Test Capability", "claim": "A long claim. " * 20, "source": source}
+        url = "https://github.com/example/other/issues/8"
+        mock_run.side_effect = [MagicMock(stdout="[]"), MagicMock(stdout=url)]
+        assert file_issue(claim, _REPO) == url
+        create = mock_run.call_args.args[0]
+        filed = [{"url": url, "title": create[create.index("--title") + 1]}]
+
+        mock_run.side_effect = [MagicMock(stdout=json.dumps(filed))]
+        assert file_issue(claim, _REPO) == url
+
+    @patch("subprocess.run")
+    def test_a_full_page_without_a_match_is_not_an_answer(self, mock_run):
+        found = [{"url": "u", "title": f"discovery(docs): other {n} not verified"} for n in range(_SEARCH_LIMIT)]
+        mock_run.return_value = MagicMock(stdout=json.dumps(found), returncode=0)
+
+        with pytest.raises(DuplicateSearchFailed):
+            check_duplicate_issue(issue_title("Some claim text"), _REPO)
 
     @patch("subprocess.run")
     def test_check_duplicate_not_found(self, mock_run):
         """Test when no duplicate is found."""
         mock_run.return_value = MagicMock(stdout=json.dumps([]), returncode=0)
 
-        result = check_duplicate_issue("Test Capability", "Some claim text", _REPO)
+        result = check_duplicate_issue(issue_title("Some claim text"), _REPO)
         assert result is None
 
     @patch("subprocess.run")
@@ -134,7 +168,7 @@ class TestCheckDuplicateIssue:
         mock_run.side_effect = subprocess.CalledProcessError(1, ["gh"])
 
         with pytest.raises(DuplicateSearchFailed):
-            check_duplicate_issue("Test Capability", "Some claim text", _REPO)
+            check_duplicate_issue(issue_title("Some claim text"), _REPO)
         claim = {"capability": "Test Capability", "claim": "Some claim text"}
         assert file_issue(claim, _REPO) is None
         assert all("create" not in call.args[0] for call in mock_run.call_args_list)
