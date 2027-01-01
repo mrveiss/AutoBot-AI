@@ -33,13 +33,16 @@ from services.approval_execution import (
 )
 from services.approval_lifecycle import (
     APPROVAL_TRANSITIONS,
+    add_decision_comment,
     add_pending_approval,
     approval_unexpired_clause,
     claim_approval_transition,
     is_approval_expired,
     reopen_approval_for_review,
+    require_same_content,
 )
 from services.approval_record_fields import record_fields
+from services.approval_version import SeenContent
 
 logger = get_logger(__name__)
 SYSTEM_OF_RECORD = system_of_record("approval")
@@ -125,6 +128,7 @@ class ApprovalGateService:
         *,
         author_type: str,
         decider_id: uuid.UUID | None = None,
+        content_version: str | None = None,
     ) -> Approval:
         """Approve a pending approval gate, then run whatever it proposed (#17038/#17043).
 
@@ -133,15 +137,12 @@ class ApprovalGateService:
 
         A decider the action refuses raises here and the approval stays pending (#18978). The transition then
         commits first; ``run_post_approval_actions`` cannot fail the approval decision, only what happens after it.
+
+        ``content_version`` is what the decider read; the review and the claim are about that content (#23882).
         """
+        seen = await self._seen(approval_id, content_version)
         await self._review_decider(approval_id, decider_id)
-        approval = await self._transition(
-            approval_id,
-            ApprovalStatus.APPROVED,
-            decided_by,
-            comment,
-            author_type,
-        )
+        approval = await self._transition(approval_id, ApprovalStatus.APPROVED, decided_by, comment, author_type, seen)
         set_verified_decider(approval, decider_id)
         await run_post_approval_actions(approval, self.session)
         return approval
@@ -153,15 +154,11 @@ class ApprovalGateService:
         comment: str | None = None,
         *,
         author_type: str,
+        content_version: str | None = None,
     ) -> Approval:
         """Reject a pending approval gate."""
-        return await self._transition(
-            approval_id,
-            ApprovalStatus.REJECTED,
-            decided_by,
-            comment,
-            author_type,
-        )
+        seen = await self._seen(approval_id, content_version)
+        return await self._transition(approval_id, ApprovalStatus.REJECTED, decided_by, comment, author_type, seen)
 
     async def request_revision(
         self,
@@ -170,14 +167,12 @@ class ApprovalGateService:
         comment: str | None = None,
         *,
         author_type: str,
+        content_version: str | None = None,
     ) -> Approval:
         """Request revision on a pending approval gate."""
+        seen = await self._seen(approval_id, content_version)
         return await self._transition(
-            approval_id,
-            ApprovalStatus.REVISION_REQUESTED,
-            decided_by,
-            comment,
-            author_type,
+            approval_id, ApprovalStatus.REVISION_REQUESTED, decided_by, comment, author_type, seen
         )
 
     async def resubmit(
@@ -422,10 +417,13 @@ class ApprovalGateService:
 
     # -- Internal helpers ----------------------------------------------
 
-    async def _get_or_raise(
-        self,
-        approval_id: uuid.UUID,
-    ) -> Approval:
+    async def _seen(self, approval_id: uuid.UUID, version: str | None) -> SeenContent:
+        """The content this decision is about, read now; refuses a *version* that names other content."""
+        approval = await self._get_or_raise(approval_id, fresh=True)
+        require_same_content(approval, version)
+        return SeenContent.of(approval, named=version is not None)
+
+    async def _get_or_raise(self, approval_id: uuid.UUID, *, fresh: bool = False) -> Approval:
         """Load an unscoped approval with relationships, or raise ValueError.
 
         Excludes a company-scoped row for the same reason as ``get`` above --
@@ -439,6 +437,7 @@ class ApprovalGateService:
                 selectinload(Approval.task_links),
             )
             .where(Approval.id == approval_id, Approval.company_id.is_(None))
+            .execution_options(populate_existing=fresh)
         )
         result = await self.session.execute(stmt)
         approval = result.scalar_one_or_none()
@@ -453,10 +452,12 @@ class ApprovalGateService:
         decided_by: str | None,
         *,
         unexpired_only: bool = False,
+        seen: SeenContent | None = None,
     ) -> bool:
         """The shared atomic transition, on the unscoped queue; resume runs only for the winner."""
         return await claim_approval_transition(
-            self.session, approval_id, new_status, decided_by, scope=None, unexpired_only=unexpired_only
+            *(self.session, approval_id, new_status, decided_by),
+            **{"scope": None, "unexpired_only": unexpired_only, "seen": seen},
         )
 
     async def withdraw(self, approval_id: uuid.UUID, by: str = "system") -> bool:
@@ -507,6 +508,7 @@ class ApprovalGateService:
         decided_by: str,
         comment: str | None,
         author_type: str,
+        seen: SeenContent,
     ) -> Approval:
         """Perform a status transition atomically; resume the source only for the winning caller."""
         current = await self._get_or_raise(approval_id)
@@ -515,14 +517,11 @@ class ApprovalGateService:
             if prior_status == ApprovalStatus.PENDING.value:
                 await self._expire_if_pending(approval_id)
             raise ValueError(f"Cannot transition: approval {approval_id} expired")
-        if not await self._claim(approval_id, new_status, decided_by, unexpired_only=True):
+        if not await self._claim(approval_id, new_status, decided_by, unexpired_only=True, seen=seen):
             await self.session.rollback()
+            require_same_content(await self._get_or_raise(approval_id, fresh=True), seen.version)
             raise ValueError(f"Cannot transition from {prior_status} to {new_status.value}")
-        if comment:
-            # author_type is the verified caller's, never a literal (#17056).
-            self.session.add(
-                ApprovalComment(approval_id=approval_id, author=decided_by, author_type=author_type, body=comment)
-            )
+        add_decision_comment(self.session, approval_id, decided_by, author_type, comment)
         await self.session.commit()
         approval = await self._reload(approval_id)
         await self._notify(f"approval_{new_status.value}", approval)

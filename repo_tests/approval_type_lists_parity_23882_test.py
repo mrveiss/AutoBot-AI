@@ -53,3 +53,8 @@ def _page_list(name: str) -> set[str]:
 def test_types_that_run_on_approval_match() -> None:
     hooks = _value_of(_tree("llc/services/approval_hooks.py"), "_ON_APPROVED")
     assert _page_list("TYPES_RUN_ON_APPROVAL") == _members(hooks.keys)
+
+
+def test_destructive_types_match() -> None:
+    declared = _value_of(_tree("models/approval.py"), "DESTRUCTIVE_APPROVAL_TYPES")
+    assert _page_list("DESTRUCTIVE_APPROVAL_TYPES") == _members(declared.elts)

@@ -144,7 +144,13 @@ def _request(client):
 
 
 def _decide(client, approval_id, decision="approved"):
-    return client.post(f"/api/llc/approvals/{approval_id}/decide", json={"decision": decision})
+    listed = client.get(f"/api/llc/approvals?company_id={COMPANY}").json()
+    rows = listed if isinstance(listed, list) else []
+    # A decided row is no longer listed; any version then reaches the "already decided" answer.
+    version = next((r["content_version"] for r in rows if r["id"] == approval_id), "not-listed")
+    return client.post(
+        f"/api/llc/approvals/{approval_id}/decide", json={"decision": decision, "content_version": version}
+    )
 
 
 @pytest.mark.asyncio

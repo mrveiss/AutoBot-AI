@@ -30,6 +30,7 @@ from sqlalchemy.sql import literal
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalComment, ApprovalStatus
 from services.approval_record_fields import payload_hash_of
+from services.approval_version import ApprovalContentChanged, SeenContent, content_version
 
 #: Valid state transitions: source -> {allowed targets}
 APPROVAL_TRANSITIONS = {
@@ -57,11 +58,21 @@ def record_approval_transition(
     """Append the history of one status change; *actor* is the verified caller, never a request value.
 
     Authored by ``system``, so it never reads as something a person wrote. The approval-gates reads
-    return it with a platform approval. No route returns the comments of a company approval, so
-    there it is stored history only.
+    return it with a platform approval, and the company decide answer with a company one.
     """
     body = f"{TRANSITION_NOTE_PREFIX}{old} -> {new} by {actor}.{note}"
     session.add(ApprovalComment(approval_id=approval_id, author="system", author_type="system", body=body))
+
+
+def add_decision_comment(
+    session: AsyncSession, approval_id: uuid.UUID, author: str, author_type: str, body: str | None
+) -> None:
+    """Store what the decider wrote, in the decision's own transaction; nothing for an empty *body*.
+
+    *author* and *author_type* are the verified caller's, never a request value (#17056).
+    """
+    if body:
+        session.add(ApprovalComment(approval_id=approval_id, author=author, author_type=author_type, body=body))
 
 
 class ApprovalTransitionRefused(ValueError):
@@ -71,6 +82,14 @@ class ApprovalTransitionRefused(ValueError):
 def is_approval_expired(approval: Approval) -> bool:
     """Whether the row's ``expires_at`` has passed, whether or not a sweeper has marked it yet."""
     return approval.expires_at is not None and approval.expires_at <= now_utc()
+
+
+def require_same_content(approval: Approval, version: str | None) -> None:
+    """Refuse a decision that names another *version* than the still-decidable row has (#23882)."""
+    if version is None or approval.status not in APPROVAL_TRANSITIONS or is_approval_expired(approval):
+        return  # nothing named, or nothing left to decide: the transition gives its own error
+    if version != content_version(approval):
+        raise ApprovalContentChanged(approval)
 
 
 def approval_unexpired_clause():
@@ -99,6 +118,12 @@ async def add_pending_approval(session: AsyncSession, **columns: Any) -> Approva
     return approval
 
 
+def _claimable_from(new_status: ApprovalStatus, seen: SeenContent | None) -> list[str]:
+    """The statuses a claim may start from; only the one that was shown, when the decider named it."""
+    allowed = [src for src, targets in APPROVAL_TRANSITIONS.items() if new_status.value in targets]
+    return [s for s in allowed if seen is None or seen.from_status in (None, s)]
+
+
 async def claim_approval_transition(
     session: AsyncSession,
     approval_id: uuid.UUID,
@@ -107,16 +132,17 @@ async def claim_approval_transition(
     *,
     scope: uuid.UUID | None,
     unexpired_only: bool,
+    seen: SeenContent | None = None,
 ) -> bool:
     """Atomically move a row to *new_status*; True only for the caller that won (#18413).
 
     One conditional UPDATE per allowed source status, so two concurrent decisions cannot both pass,
     and the one that matches says which status the row left. A row that moved from one allowed
     status to another between those UPDATEs matches none of them. Its status is then read under a
-    row lock and claimed from there.
+    row lock and claimed from there. With *seen*, only a row that still has that content matches (#23882).
     """
-    allowed_from = [src for src, targets in APPROVAL_TRANSITIONS.items() if new_status.value in targets]
-    conditions = [Approval.id == approval_id, approval_scope_clause(scope)]
+    allowed_from = _claimable_from(new_status, seen)
+    conditions = [Approval.id == approval_id, approval_scope_clause(scope), *(seen.clauses if seen else ())]
     if unexpired_only:
         conditions.append(approval_unexpired_clause())
     values = {"status": new_status.value, "decided_by_user": decided_by, "decided_at": now_utc()}

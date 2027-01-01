@@ -79,7 +79,7 @@ def world(monkeypatch):
 
 
 def _post(world):
-    return world.client.post(f"/approval-gates/{_ID}/approve", json={})
+    return world.client.post(f"/approval-gates/{_ID}/approve", json={"content_version": "read"})
 
 
 def test_an_admin_approves_the_credential_deletion(world) -> None:

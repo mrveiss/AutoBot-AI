@@ -38,7 +38,7 @@ import llc.api.approvals as llc_api
 from api.user_management.human_decider import HUMAN_DECISION_REQUIRED, classify_author_type
 from autobot_shared.auth.interactive_principal import LOGIN_TOKEN_TYPE, is_interactive_human, is_login_token
 from llc.deps import get_session as llc_get_session
-from models.approval import ApprovalType
+from models.approval import DESTRUCTIVE_APPROVAL_TYPES
 from tests.security._credential_harness import (
     ASYNC_ROUTE_EXPECTED,
     CALLER,
@@ -193,10 +193,11 @@ def _decide(harness, kind: str, body: dict | None = None):
     return harness.client.post(f"/api/llc/approvals/{uuid.uuid4()}/decide", json=payload, headers=credentials()[kind])
 
 
-def _gate(harness, kind: str, action: str):
+def _gate(harness, kind: str, action: str, **body):
     harness.configure(kind)
+    payload = {"comment": None, **body}
     return harness.client.post(
-        f"/api/approval-gates/{uuid.uuid4()}/{action}", json={"comment": None}, headers=credentials()[kind]
+        f"/api/approval-gates/{uuid.uuid4()}/{action}", json=payload, headers=credentials()[kind]
     )
 
 
@@ -263,18 +264,12 @@ def test_approval_gate_refuses_a_non_interactive_credential(harness, kind, actio
     getattr(harness.gates.return_value, _GATE_ACTIONS[action]).assert_not_awaited()
 
 
-#: Every approval type a destructive, data-cleanup or credential proposal is filed as (#17043). Cleanup and
-#: credential proposals have no type of their own: each proposer files ``destructive_action``, unscoped or
-#: company-scoped, and disposing of a project files ``project_disposal``.
-_DESTRUCTIVE_TYPES = (ApprovalType.DESTRUCTIVE_ACTION.value, ApprovalType.PROJECT_DISPOSAL.value)
-
-
 def _file_rows_as(harness, approval_type: str) -> None:
     for row in harness.rows:
         row.approval_type = approval_type
 
 
-@pytest.mark.parametrize("approval_type", _DESTRUCTIVE_TYPES)
+@pytest.mark.parametrize("approval_type", DESTRUCTIVE_APPROVAL_TYPES)
 @pytest.mark.parametrize("kind", sorted(_LLC_EXPECTED))
 def test_llc_decision_refuses_each_destructive_type(harness, kind, approval_type):
     _file_rows_as(harness, approval_type)
@@ -286,7 +281,7 @@ def test_llc_decision_refuses_each_destructive_type(harness, kind, approval_type
     harness.decide.assert_not_awaited()
 
 
-@pytest.mark.parametrize("approval_type", _DESTRUCTIVE_TYPES)
+@pytest.mark.parametrize("approval_type", DESTRUCTIVE_APPROVAL_TYPES)
 @pytest.mark.parametrize("kind", sorted(ASYNC_ROUTE_EXPECTED))
 def test_approval_gate_refuses_each_destructive_type(harness, kind, approval_type):
     _file_rows_as(harness, approval_type)
@@ -297,12 +292,13 @@ def test_approval_gate_refuses_each_destructive_type(harness, kind, approval_typ
         getattr(harness.gates.return_value, method).assert_not_awaited()
 
 
-@pytest.mark.parametrize("approval_type", _DESTRUCTIVE_TYPES)
+@pytest.mark.parametrize("approval_type", DESTRUCTIVE_APPROVAL_TYPES)
 def test_a_person_can_decide_each_destructive_type(harness, approval_type):
     """The positive control: the refusals above come from the credential, not from the type."""
     _file_rows_as(harness, approval_type)
 
-    for response in (_decide(harness, "login_jwt"), _gate(harness, "login_jwt", "approve")):
+    llc = _decide(harness, "login_jwt", {"decision": "approved", "content_version": "read"})
+    for response in (llc, _gate(harness, "login_jwt", "approve", content_version="read")):
         assert response.status_code == 200, response.text
 
 

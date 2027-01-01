@@ -23,15 +23,18 @@ from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from autobot_shared.redis_client import get_async_redis_client
 from models.approval import Approval
 from services.approval_lifecycle import (
     ApprovalTransitionRefused,
+    add_decision_comment,
     add_pending_approval,
     decide_locked_approval,
     lock_approval_for_decision,
     pending_approval_clauses,
+    require_same_content,
 )
 
 from ..company_scope import belongs_to_company
@@ -158,6 +161,9 @@ class ApprovalService(LLCServiceBase):
         approval_id: uuid.UUID,
         decision: ApprovalStatus,
         decided_by: uuid.UUID,
+        content_version: Optional[str] = None,
+        note: Optional[str] = None,
+        author_type: Optional[str] = None,
     ) -> Approval:
         """Record an approve or reject decision.
 
@@ -166,6 +172,8 @@ class ApprovalService(LLCServiceBase):
             approval_id: ID of the pending approval.
             decision: Must be ``APPROVED`` or ``REJECTED``.
             decided_by: Agent ID making the decision.
+            content_version: What the decider read; checked on the locked row (#23882).
+            note: What the decider wrote, stored as their comment; *author_type* is the verified caller's.
 
         Returns:
             Updated ``Approval`` row.
@@ -181,9 +189,13 @@ class ApprovalService(LLCServiceBase):
         if decision not in (ApprovalStatus.APPROVED, ApprovalStatus.REJECTED):
             raise ApprovalStateError(f"Decision must be APPROVED or REJECTED, got {decision.value!r}")
 
+        if note and not author_type:
+            raise ValueError("a decision note needs the author type of the verified caller")
+
         approval = await lock_approval_for_decision(session, approval_id)
         if approval is None:
             raise ApprovalNotFoundError(f"Approval {approval_id} not found")
+        require_same_content(approval, content_version)  # on the locked row, which the four eyes then judge
         try:
             # PENDING only: a company approval has no revision round, so no other status is decidable here.
             await decide_locked_approval(
@@ -191,6 +203,7 @@ class ApprovalService(LLCServiceBase):
             )
         except ApprovalTransitionRefused:
             raise ApprovalStateError(f"Approval {approval_id} is already in state {approval.status!r}") from None
+        add_decision_comment(session, approval.id, str(decided_by), author_type, note)
         # Same transaction as the status change: a hook that raises leaves the approval pending.
         self_approval = await review_decider(session, approval, decision, decided_by)  # four eyes (#8214)
         applied = await run_post_decision_hook(session, approval, decision, decided_by)
@@ -276,6 +289,7 @@ class ApprovalService(LLCServiceBase):
             List of ``Approval`` rows with status=PENDING, ordered oldest-first.
         """
         stmt = select(Approval).where(*pending_approval_clauses(company_id)).order_by(Approval.created_at)
+        stmt = stmt.options(selectinload(Approval.comments))
         if gate_type is not None:
             stmt = stmt.where(Approval.approval_type == gate_type.value)
 
