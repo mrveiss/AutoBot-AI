@@ -71,8 +71,35 @@ class FakeWebSocket {
 const refusedVoice = { ok: false, status: 403, text: async () => '{"detail":{"code":"voice.not_offered"}}' }
 const unavailable = { ok: false, status: 503 }
 
-const posted = (): unknown[] =>
-  vi.mocked(fetchWithAuth).mock.calls.map(([, init]) => (init!.body as FormData).get('voice_id'))
+const field = (name: string): unknown[] =>
+  vi.mocked(fetchWithAuth).mock.calls.map(([, init]) => (init!.body as FormData).get(name))
+const posted = (): unknown[] => field('voice_id')
+
+const audio = {
+  ok: true,
+  headers: { get: () => null },
+  blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(4) }),
+}
+
+/** Plays every buffer to its end at once. */
+class FakeAudioContext {
+  currentTime = 0
+  destination = {}
+  state = 'running'
+  resume = () => Promise.resolve()
+  decodeAudioData = () => Promise.resolve({ duration: 1 })
+  createBufferSource = () => {
+    const source = {
+      buffer: null as unknown,
+      onended: null as (() => void) | null,
+      connect() {},
+      stop() {},
+      start: () => queueMicrotask(() => source.onended?.()),
+    }
+    return source
+  }
+  createGain = () => ({ gain: { value: 1 }, connect() {} })
+}
 
 describe('useVoiceOutput — what the server does not offer this person', () => {
   beforeEach(() => {
@@ -112,6 +139,46 @@ describe('useVoiceOutput — what the server does not offer this person', () => 
     expect(selectedVoiceId.value).toBe('')
     await speakStreaming('again')
     expect(socket.sent[1].voice_id).toBe('')
+  })
+
+  it('says a "speak" that cannot be sent in the voice it was asked in', async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValue(unavailable as unknown as Response)
+    const sending = useVoiceOutput().sendVoiceFrame({ type: 'speak', text: 'hello', voice_id: 'own00001' })
+    selectedVoiceId.value = 'other001'
+    FakeWebSocket.made[0].onclose?.({ code: 1006 })
+    await sending
+
+    await vi.waitFor(() => expect(posted()).toEqual(['own00001']))
+  })
+
+  it('records nothing for a refusal that arrives after another sign-in', async () => {
+    token = 'ended-before-close'
+    const { speakStreaming } = useVoiceOutput()
+    await speakStreaming('one')
+
+    token = 'present-after-close'
+    FakeWebSocket.made[0].onclose?.({ code: 4003 })
+    await speakStreaming('two')
+
+    expect(FakeWebSocket.made[1].sent).toHaveLength(1)
+    expect(fetchWithAuth).not.toHaveBeenCalled() // what the ended sign-in asked for is not said to another
+    expect(notifySpeechNotPermitted).not.toHaveBeenCalled()
+  })
+
+  it('keeps what the present sign-in asked for on a connection refused to an ended one', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    vi.mocked(fetchWithAuth).mockResolvedValue(audio as unknown as Response)
+    token = 'ended-before-ask'
+    const { speakStreaming } = useVoiceOutput()
+    await speakStreaming('one')
+
+    token = 'present-before-close'
+    await speakStreaming('two')
+    FakeWebSocket.made[0].onclose?.({ code: 4003 })
+
+    await vi.waitFor(() => expect(field('text')).toEqual(['two']))
+    expect(notifySpeechNotPermitted).not.toHaveBeenCalled()
+    expect(notifySpeechUnavailable).not.toHaveBeenCalled()
   })
 
   it('does not close the audio of another sentence on the end of one that never started', () => {
