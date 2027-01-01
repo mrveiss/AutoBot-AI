@@ -3929,6 +3929,11 @@
         "builtin": "integrado"
       },
       "manageSources": "Gestionar fuentes"
+    },
+    "onboarding": {
+      "applying": "Aplicando…",
+      "applyPreset": "Aplicar preajuste",
+      "skillsRefused": "Se aplicó el preajuste, pero estas habilidades no se activaron:"
     }
   },
   "auth": {

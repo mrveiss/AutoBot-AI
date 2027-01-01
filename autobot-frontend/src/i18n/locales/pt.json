@@ -3134,6 +3134,11 @@
         "builtin": "integrado"
       },
       "manageSources": "Gerenciar fontes"
+    },
+    "onboarding": {
+      "applying": "A aplicar…",
+      "applyPreset": "Aplicar predefinição",
+      "skillsRefused": "A predefinição foi aplicada, mas estas competências não foram ativadas:"
     }
   },
   "auth": {

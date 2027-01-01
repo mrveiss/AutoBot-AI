@@ -3990,6 +3990,11 @@
         "builtin": "integriert"
       },
       "manageSources": "Quellen verwalten"
+    },
+    "onboarding": {
+      "applying": "Wird angewendet…",
+      "applyPreset": "Voreinstellung anwenden",
+      "skillsRefused": "Ihre Voreinstellung wurde angewendet, aber diese Skills wurden nicht aktiviert:"
     }
   },
   "auth": {

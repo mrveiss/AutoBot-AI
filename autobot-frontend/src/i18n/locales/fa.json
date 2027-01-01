@@ -939,6 +939,11 @@
         "builtin": "داخلی"
       },
       "manageSources": "مدیریت منابع"
+    },
+    "onboarding": {
+      "applying": "در حال اعمال…",
+      "applyPreset": "اعمال پیش‌تنظیم",
+      "skillsRefused": "پیش‌تنظیم شما اعمال شد، اما این مهارت‌ها فعال نشدند:"
     }
   },
   "settings": {

@@ -3116,6 +3116,11 @@
         "builtin": "iebūvēts"
       },
       "manageSources": "Pārvaldīt avotus"
+    },
+    "onboarding": {
+      "applying": "Lieto…",
+      "applyPreset": "Lietot sagatavi",
+      "skillsRefused": "Sagatave tika lietota, taču šīs prasmes netika iespējotas:"
     }
   },
   "auth": {

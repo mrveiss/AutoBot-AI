@@ -15,12 +15,11 @@ OnboardingWizard.vue — First-run UX wizard (Issue #5061)
 import { BaseButton } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
+import PresetApplyResult, { type ApplyResult } from '@/components/onboarding/PresetApplyResult.vue'
 
 const logger = createLogger('OnboardingWizard')
-const router = useRouter()
 const api = useApiClient()
 
 // ---------------------------------------------------------------------------
@@ -75,7 +74,7 @@ interface Preset {
 const doctorReport = ref<DoctorReport | null>(null)
 const presets = ref<Preset[]>([])
 const selectedPreset = ref<string | null>(null)
-const applyResult = ref<Record<string, unknown> | null>(null)
+const applyResult = ref<ApplyResult | null>(null)
 
 // ---------------------------------------------------------------------------
 // Computed helpers
@@ -159,11 +158,11 @@ async function applyPreset() {
   loading.value = true
   error.value = null
   try {
-    const response = await api.post<{ data: Record<string, unknown> }>('/api/onboarding/apply', {
+    const response = await api.post<{ data: ApplyResult }>('/api/onboarding/apply', {
       preset_name: selectedPreset.value,
       overrides: {},
     })
-    applyResult.value = (response as { data: Record<string, unknown> }).data
+    applyResult.value = (response as { data: ApplyResult }).data
     logger.info('Preset applied', applyResult.value)
     // #6452: clear router-guard cache so next navigation re-checks status
     // and sees preset_applied=true (then caches that).
@@ -197,10 +196,6 @@ async function handleApply() {
   if (!error.value) {
     step.value = 4 // success state
   }
-}
-
-function goToChat() {
-  router.push('/chat')
 }
 
 // ---------------------------------------------------------------------------
@@ -238,16 +233,7 @@ onMounted(async () => {
     </div>
 
     <!-- Success state -->
-    <div v-if="step === 4" class="wizard-card success-card">
-      <Icon name="check-circle" class="text-green-400 text-5xl mb-4" />
-      <h2 class="text-xl font-semibold text-autobot-text-primary mb-2">You're all set!</h2>
-      <p class="text-autobot-text-muted mb-6">
-        Your preset has been applied. Head to Chat to start using AutoBot.
-      </p>
-      <BaseButton @click="goToChat">
-        <Icon name="comments" class="mr-2" />Open Chat
-      </BaseButton>
-    </div>
+    <PresetApplyResult v-if="step === 4" class="wizard-card" :result="applyResult" />
 
     <!-- Wizard steps -->
     <template v-else>
@@ -545,14 +531,6 @@ onMounted(async () => {
   padding: 2rem;
   width: 100%;
   max-width: 680px;
-}
-
-.success-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 3rem;
 }
 
 .wizard-step-title {

@@ -939,6 +939,11 @@
         "builtin": "بلٹ ان"
       },
       "manageSources": "ذرائع کا نظم"
+    },
+    "onboarding": {
+      "applying": "لاگو ہو رہا ہے…",
+      "applyPreset": "پری سیٹ لاگو کریں",
+      "skillsRefused": "آپ کا پری سیٹ لاگو ہو گیا، لیکن یہ مہارتیں فعال نہیں ہوئیں:"
     }
   },
   "settings": {

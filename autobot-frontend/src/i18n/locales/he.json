@@ -939,6 +939,11 @@
         "builtin": "מובנה"
       },
       "manageSources": "נהל מקורות"
+    },
+    "onboarding": {
+      "applying": "מחיל…",
+      "applyPreset": "החלת התבנית",
+      "skillsRefused": "התבנית הוחלה, אך המיומנויות הבאות לא הופעלו:"
     }
   },
   "settings": {

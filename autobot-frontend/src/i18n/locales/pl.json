@@ -3126,6 +3126,11 @@
         "builtin": "wbudowany"
       },
       "manageSources": "Zarządzaj źródłami"
+    },
+    "onboarding": {
+      "applying": "Stosowanie…",
+      "applyPreset": "Zastosuj zestaw ustawień",
+      "skillsRefused": "Zestaw ustawień został zastosowany, ale te umiejętności nie zostały włączone:"
     }
   },
   "auth": {

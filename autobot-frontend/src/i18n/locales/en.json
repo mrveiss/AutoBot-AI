@@ -7262,7 +7262,8 @@
     },
     "onboarding": {
       "applying": "Applying…",
-      "applyPreset": "Apply Preset"
+      "applyPreset": "Apply Preset",
+      "skillsRefused": "Your preset was applied, but these skills were not enabled:"
     },
     "usage": {
       "unknownUser": "(unknown)"

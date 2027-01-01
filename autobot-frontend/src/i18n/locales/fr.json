@@ -3480,6 +3480,11 @@
         "builtin": "intégré"
       },
       "manageSources": "Gérer les sources"
+    },
+    "onboarding": {
+      "applying": "Application en cours…",
+      "applyPreset": "Appliquer le préréglage",
+      "skillsRefused": "Votre préréglage a été appliqué, mais ces compétences n’ont pas été activées :"
     }
   },
   "auth": {
