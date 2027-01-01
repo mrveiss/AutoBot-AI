@@ -23,6 +23,8 @@ const startWorkflow = vi.fn()
 const createWorkflowFromTemplate = vi.fn()
 const showToast = vi.fn()
 const executingWorkflow = ref(false)
+const loading = ref(false)
+const loadError = ref<string | null>(null)
 
 vi.mock('vue-router', () => ({
   useRoute: () => route,
@@ -33,7 +35,7 @@ vi.mock('@/composables/useWorkflowBuilder', async () => {
   const { ref: r, computed: c } = await import('vue')
   return {
     useWorkflowBuilder: () => new Proxy({
-      loading: r(false), executingWorkflow, loadingCapabilities: r(false), error: r(null),
+      loading, executingWorkflow, loadingCapabilities: r(false), error: loadError,
       activeWorkflows: r([]), completedWorkflows: r([]), currentWorkflow,
       stepsAwaitingApproval: c(() => currentWorkflow.value?.steps.filter((s) => s.status === 'waiting_approval') ?? []),
       pendingApproval: r(null), orchestrationStatus: r(null), executionStrategies: r([]), agentCapabilities: r([]),
@@ -62,9 +64,11 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     route.params.section = 'canvas'
     currentWorkflow.value = null
     executingWorkflow.value = false
+    loading.value = false
+    loadError.value = null
     createWorkflowFromTemplate.mockResolvedValue('wf-new')
     getWorkflowStatus.mockImplementation(async () => { currentWorkflow.value = SAVED; return SAVED })
-    startWorkflow.mockImplementation(async () => { currentWorkflow.value = STARTED; return true })
+    startWorkflow.mockImplementation(async () => { currentWorkflow.value = STARTED; return 'confirmed' })
   })
 
   it('selects the saved workflow after a canvas save', async () => {
@@ -101,7 +105,7 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
 
   it('a failed start shows the start-failed error and no success toast', async () => {
     route.params.section = 'runner'
-    startWorkflow.mockResolvedValue(false)
+    startWorkflow.mockResolvedValue('failed')
     const w = runner()
     w.findComponent({ name: 'WorkflowRunner' }).vm.$emit('start-workflow', 'wf-1')
     await flushPromises()
@@ -141,7 +145,7 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
       executingWorkflow.value = true
       await new Promise((r) => setTimeout(r, 0))
       executingWorkflow.value = false
-      return true
+      return 'confirmed'
     })
     const w = runner()
     const r = w.findComponent({ name: 'WorkflowRunner' })
@@ -149,5 +153,21 @@ describe('WorkflowBuilderView runner start (#21043)', () => {
     r.vm.$emit('start-workflow', 'wf-1')
     await flushPromises()
     expect(startWorkflow).toHaveBeenCalledTimes(1)
+  })
+
+  // #21142: outside the runner tab the cards sit above the loading / error / content switch.
+  it.each([
+    ['waiting', false, null, '.content-body'],
+    ['loading', true, null, '.loading-container'],
+    ['error', false, 'services down', '.error-container'],
+  ] as const)('shows the approval card in the %s state', async (_state, isLoading, failure, region) => {
+    route.params.section = 'overview'
+    currentWorkflow.value = STARTED
+    loading.value = isLoading
+    loadError.value = failure
+    const w = runner()
+    await flushPromises()
+    expect(w.find(region).exists()).toBe(true)
+    expect(w.get('[data-testid="step-approval-list"]').findAllComponents(StepApprovalCard)).toHaveLength(1)
   })
 })

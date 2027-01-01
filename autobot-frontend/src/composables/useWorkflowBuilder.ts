@@ -932,19 +932,19 @@ export function useWorkflowBuilder() {
     });
   }
 
-  /** Start workflow execution */
-  async function startWorkflow(workflowId: string): Promise<boolean> {
+  /** Start workflow execution. 'unconfirmed': accepted, but its own status read does not show it started. */
+  async function startWorkflow(workflowId: string): Promise<'confirmed' | 'unconfirmed' | 'failed'> {
     errors.value = [];
     return wrapExecuting(async () => {
       const response = await apiClient.startWorkflow(workflowId);
       if (response.success) {
         logger.info('Workflow started:', workflowId);
-        await getWorkflowStatus(workflowId);
-        return true;
+        const status = await getWorkflowStatus(workflowId).catch(() => null);
+        return status?.started_at ? 'confirmed' : 'unconfirmed';
       } else {
         errors.value = [...errors.value, response.error || 'Failed to start workflow'];
         logger.error('Workflow start failed:', response.error);
-        return false;
+        return 'failed';
       }
     });
   }

@@ -543,7 +543,7 @@
           <WorkflowRunner
             :workflows="activeWorkflows"
             :current-workflow="currentWorkflow"
-            :loading="executingWorkflow"
+            :loading="executingWorkflow" :accepted-starts="acceptedStarts"
             @start-workflow="handleStartWorkflow"
             @pause-workflow="handlePauseWorkflow"
             @resume-workflow="handleResumeWorkflow"
@@ -551,7 +551,7 @@
             :approve-step="handleApproveStep"
             :skip-step="handleSkipStep"
             @select-workflow="selectWorkflow"
-            @refresh="loadActiveWorkflows"
+            @refresh="handleRefresh"
           />
         </section>
 
@@ -807,10 +807,10 @@ const {
   connectWebSocket,
   disconnectWebSocket,
 } = useWorkflowBuilder();
-const { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRestored } = useRunnerSelection({
+const { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRefresh, handleRestored, acceptedStarts } = useRunnerSelection({
   t, showToast, navigateToRunner: () => navigateTo('runner'),
   activeWorkflows, currentWorkflow, executingWorkflow, startWorkflow, getWorkflowStatus,
-  companyAgrees: () => companyAgrees(), reload: refreshAll,
+  companyAgrees: () => companyAgrees(), reload: refreshAll, reloadActive: () => loadActiveWorkflows(),
 });
 const companyAgrees = (): boolean => companyContextAgrees(String(route.params.companyId ?? '')) || (showToast(t('workflow.builder.companySwitching'), 'warning'), false); // #21520: Save/Start wait for the route to follow the sidebar
 

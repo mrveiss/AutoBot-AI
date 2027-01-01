@@ -113,4 +113,27 @@ describe('OrgChart attachment controls follow the server owner/admin check (#206
     expect(wrapper.find('[data-testid="org-standing-unavailable"]').exists()).toBe(true)
     for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
   })
+
+  it('keeps every control hidden while the standing request is pending, then shows them to an owner (#21143)', async () => {
+    let answer: (value: unknown) => void = () => {}
+    const pending = new Promise((r) => { answer = r })
+    respond(() => pending)
+    const wrapper = await canvasWrapper()
+    // The canvas has drawn the nodes the buttons sit on; only the standing is outstanding.
+    expect(wrapper.find('[data-testid="org-view-canvas"]').exists()).toBe(true)
+    for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    answer(member('owner'))
+    await flushPromises()
+    for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(true)
+  })
+
+  it('offers a retry on the standing notice that brings the controls back (#21143)', async () => {
+    respond(() => Promise.reject(new Error('HTTP 503')))
+    const wrapper = await canvasWrapper()
+    respond(member('owner'))
+    await wrapper.get('[data-testid="org-standing-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="org-standing-unavailable"]').exists()).toBe(false)
+    for (const id of CONTROLS) expect(wrapper.find(`[data-testid="${id}"]`).exists()).toBe(true)
+  })
 })

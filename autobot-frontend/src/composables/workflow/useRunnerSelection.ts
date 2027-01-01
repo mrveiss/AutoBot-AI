@@ -9,10 +9,13 @@
  * second Start while one is in flight is ignored. The calls themselves stay in `useWorkflowBuilder`;
  * this only decides what the user is told.
  */
-import type { Ref } from 'vue';
+import { reactive, type Ref } from 'vue';
 import type { ActiveWorkflow } from '@/composables/useWorkflowBuilder';
 
 type Toast = (message: string, type: 'success' | 'error' | 'warning' | 'info') => unknown;
+
+/** What a start came to, read from the started workflow itself, whatever is selected by then. */
+export type StartOutcome = 'confirmed' | 'unconfirmed' | 'failed';
 
 export interface RunnerSelectionDeps {
   t: (key: string) => string;
@@ -21,7 +24,7 @@ export interface RunnerSelectionDeps {
   activeWorkflows: Ref<ActiveWorkflow[]>;
   currentWorkflow: Ref<ActiveWorkflow | null>;
   executingWorkflow: Ref<boolean>;
-  startWorkflow: (workflowId: string) => Promise<boolean>;
+  startWorkflow: (workflowId: string) => Promise<StartOutcome>;
   getWorkflowStatus: (workflowId: string) => Promise<ActiveWorkflow | null>;
   /**
    * False while the selected company and the one whose lists are on screen disagree (#21520): a Start
@@ -31,12 +34,16 @@ export interface RunnerSelectionDeps {
   companyAgrees?: () => boolean;
   /** Reload the workflow lists (the builder's refresh-all). */
   reload?: () => Promise<unknown>;
+  /** Reload only the active list (the runner's own Refresh). */
+  reloadActive?: () => Promise<unknown>;
 }
 
 export function useRunnerSelection(deps: RunnerSelectionDeps) {
   let selectSeq = 0;
   let committed: ActiveWorkflow | null = null;
   let inFlight = 0;
+  // Starts the server accepted. A stale or unread status must not offer Start for one of these again.
+  const acceptedStarts = reactive(new Set<string>());
 
   function selectionFailed(): false {
     deps.showToast(deps.t('workflow.builder.selectFailed'), 'error');
@@ -67,7 +74,8 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
     if (local) deps.currentWorkflow.value = committed = local;
     const fetched = await fetchStatus(workflowId);
     if (mine !== selectSeq) {
-      deps.currentWorkflow.value = committed;
+      // The same workflow already on screen is as new or newer (it may have been started since).
+      if (deps.currentWorkflow.value?.workflow_id !== committed?.workflow_id) deps.currentWorkflow.value = committed;
       return false;
     }
     if (!fetched) return selectionFailed();
@@ -81,26 +89,33 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
     return selectWorkflow(workflowId);
   }
 
-  /** The start answered; the refreshed workflow must show it started, else the user is told. */
-  function startConfirmed(workflowId: string): boolean {
-    const current = deps.currentWorkflow.value;
-    return current?.workflow_id !== workflowId || Boolean(current.started_at);
-  }
-
   async function handleStartWorkflow(workflowId: string): Promise<void> {
-    if (deps.executingWorkflow.value) return;
+    if (deps.executingWorkflow.value || acceptedStarts.has(workflowId)) return;
     if (deps.companyAgrees && !deps.companyAgrees()) return;
-    let started: boolean;
+    let outcome: StartOutcome;
     try {
-      started = await deps.startWorkflow(workflowId);
+      outcome = await deps.startWorkflow(workflowId);
     } catch {
-      // A rejection after the server accepted the start (e.g. an unreadable status) is not a failed start.
+      // No answer to the start itself: it is not known to have failed.
       deps.showToast(deps.t('workflow.builder.startUnconfirmed'), 'warning');
       return;
     }
-    if (!started) deps.showToast(deps.t('workflow.builder.startFailed'), 'error');
-    else if (!startConfirmed(workflowId)) deps.showToast(deps.t('workflow.builder.startUnconfirmed'), 'warning');
-    else deps.showToast(deps.t('workflow.builder.started'), 'success');
+    if (outcome === 'failed') {
+      deps.showToast(deps.t('workflow.builder.startFailed'), 'error');
+      return;
+    }
+    acceptedStarts.add(workflowId);
+    if (outcome === 'confirmed') deps.showToast(deps.t('workflow.builder.started'), 'success');
+    else deps.showToast(deps.t('workflow.builder.startUnconfirmed'), 'warning');
+  }
+
+  /** The runner's Refresh: the active list, and the selected workflow, which is a separate ref. */
+  async function handleRefresh(): Promise<void> {
+    const reloading = deps.reloadActive?.();
+    const shown = deps.currentWorkflow.value?.workflow_id;
+    // Not through `fetchStatus`: a refresh is not a select, and must not hold back `committed`.
+    if (shown && !(await deps.getWorkflowStatus(shown).catch(() => null))) selectionFailed();
+    await reloading;
   }
 
   /**
@@ -119,5 +134,5 @@ export function useRunnerSelection(deps: RunnerSelectionDeps) {
     if ((await reloading) === false) deps.showToast(deps.t('workflow.builder.restoreListsStale'), 'warning');
   }
 
-  return { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRestored };
+  return { selectWorkflow, handleViewWorkflow, handleStartWorkflow, handleRefresh, handleRestored, acceptedStarts };
 }

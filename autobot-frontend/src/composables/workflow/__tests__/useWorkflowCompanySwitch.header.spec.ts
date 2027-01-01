@@ -65,7 +65,7 @@ describe('company switch: lists and X-Organization-Id agree (#21520)', () => {
       reload: async () => (await loaders.loadActive()) && (await loaders.loadCompleted()),
       onDraftDiscarded: vi.fn(),
     })
-    const startWorkflow = vi.fn(async () => true)
+    const startWorkflow = vi.fn(async () => 'confirmed' as const)
     const runner = useRunnerSelection({
       t: (k) => k, showToast: vi.fn(), navigateToRunner: vi.fn(), activeWorkflows: ref([]), currentWorkflow: ref(null),
       executingWorkflow: ref(false), startWorkflow, getWorkflowStatus: vi.fn(),
