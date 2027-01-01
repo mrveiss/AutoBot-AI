@@ -14,6 +14,7 @@ anything.
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -111,6 +112,32 @@ async def _judge_copy(
     if not (original or now):
         return "The copy on the server could not be compared: the node gave no checksum of its file", None
     return "The copy on the server differs from the file on the node (checksum mismatch)", None
+
+
+# --- removing the file -------------------------------------------------------
+
+
+async def remove_server_file(path: Path) -> None:
+    """Remove *path* in a worker thread; a file that can't be removed is logged and left.
+
+    A thread can't be stopped. A cancel is therefore passed on only once the thread has ended, so that a caller
+    that holds the backup (``removing``) keeps holding it for as long as its file is being removed.
+    """
+    # Not to_thread: that is a task, which a shutdown that cancels every task ends while its thread still runs.
+    work = asyncio.get_running_loop().run_in_executor(None, functools.partial(path.unlink, missing_ok=True))
+    cancelled = None
+    while not work.done():
+        try:
+            await asyncio.wait([work])
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    failed = work.exception()
+    if isinstance(failed, OSError):
+        logger.warning("Could not remove backup file %s: %s", path, failed)
+    if cancelled:
+        raise cancelled
+    if failed and not isinstance(failed, OSError):
+        raise failed
 
 
 # --- reading an entry --------------------------------------------------------

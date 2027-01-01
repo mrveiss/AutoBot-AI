@@ -11,6 +11,7 @@ starts, and the service refuses before Redis is touched.
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
 import importlib.util
 import logging
@@ -113,7 +114,10 @@ def _real_restore_route(started: list):
         "uuid": __import__("uuid"),
         "functools": functools,
         "fire_and_forget": None,
-        "backup_jobs": SimpleNamespace(start_restore=lambda *args, **_: started.append(args) or True),
+        "backup_jobs": SimpleNamespace(
+            restore_asked=lambda _: contextlib.nullcontext(True),
+            start_restore=lambda *args, **_: started.append(args) or True,
+        ),
         "_run_restore": lambda *a: _noop(),
         "logger": logging.getLogger("stateful-restore-test"),
         "BackupRestoreResponse": lambda **kw: SimpleNamespace(**kw),

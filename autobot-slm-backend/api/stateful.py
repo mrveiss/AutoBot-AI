@@ -165,35 +165,35 @@ async def restore_backup(
     _: Annotated[dict, Depends(get_current_user)],
 ) -> BackupRestoreResponse:
     """Restore a backup to its original node."""
-    result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
-    backup = result.scalar_one_or_none()
+    with backup_jobs.restore_asked(backup_id) as free:  # before the read: no delete passes between it and the hold
+        if not free:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The backup is being deleted")
+        result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
+        backup = result.scalar_one_or_none()
+        if not backup:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup not found")
 
-    if not backup:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Backup not found")
+        if backup.status != BackupStatus.COMPLETED.value:
+            detail = f"Cannot restore backup in status: {backup.status}"
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
-    if backup.status != BackupStatus.COMPLETED.value:
-        detail = f"Cannot restore backup in status: {backup.status}"
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+        # #19455: refused before the job starts, since the restore stops Redis and replaces its dump.rdb.
+        if not BackupServiceType.is_restorable(backup.service_type):
+            detail = f"A {backup.service_type} backup is restored by the operator, not by this action"
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
-    # #19455: refused before the job starts, since the restore stops Redis and replaces its dump.rdb.
-    if not BackupServiceType.is_restorable(backup.service_type):
-        detail = f"A {backup.service_type} backup is restored by the operator, not by this action"
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+        if reason := await missing_file_reason(backup):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
 
-    if reason := await missing_file_reason(backup):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=reason)
-
-    job_id = str(uuid.uuid4())[:16]
-    job = functools.partial(_run_restore, job_id, backup_id, backup.node_id)
-    if not backup_jobs.start_restore(backup_id, backup.node_id, job, fire_and_forget, job_id):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A Redis backup or restore is already running")
+        job_id = str(uuid.uuid4())[:16]
+        job = functools.partial(_run_restore, job_id, backup_id, backup.node_id)
+        if not backup_jobs.start_restore(backup_id, backup.node_id, job, fire_and_forget, job_id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="A Redis backup or restore is already running"
+            )
 
     logger.info("Restore started: %s from backup %s", job_id, backup_id)
-    return BackupRestoreResponse(
-        success=True,
-        message="Restore job started",
-        job_id=job_id,
-    )
+    return BackupRestoreResponse(success=True, message="Restore job started", job_id=job_id)
 
 
 # =============================================================================

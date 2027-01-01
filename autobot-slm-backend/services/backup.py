@@ -19,7 +19,7 @@ import re
 import shlex
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Iterable, Tuple
+from typing import Dict, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,9 +34,10 @@ from services.backup_file import (
     fail_backup,
     file_on_server,
     record_copied_backup,
+    remove_server_file,
     shown_output,
 )
-from services.backup_jobs import may_still_start, node_has_restore, restore_running
+from services.backup_jobs import may_still_start, node_has_restore, removal_running, removing
 from services.backup_ssh import run_command, scp_download_command, ssh_base_command
 from services.redis_cli_auth import RedisCliAuth, config_get_values, redis_cli_auth
 from services.redis_restore import restore_redis_backup
@@ -98,21 +99,13 @@ BACKUP_STORAGE_DIR = _resolve_backup_storage_dir()
 class BackupService:
     """Manages backup operations for stateful services."""
 
-    def __init__(self):
-        # #13307: best-effort, never fatal. `backup_service` is instantiated at
-        # module import, and the destination moved from the service account's
-        # home directory (always writable) to /var/lib/slm/backups (owned by
-        # root until the slm_manager role creates it). An unguarded mkdir here
-        # raises PermissionError and makes `import services.backup` fail
-        # outright — taking the whole API down on any host where ansible has
-        # not run yet, and in CI. The directory is the role's responsibility;
-        # this is only a convenience for dev, and a failed backup reports the
-        # real reason at the point it actually matters.
-        self._ensure_storage_dir()
-
     @staticmethod
     def _ensure_storage_dir() -> bool:
-        """Create the backup directory if we can. Returns whether it is usable."""
+        """Create the backup directory if we can. Returns whether it is usable.
+
+        Best-effort, never fatal (#13307): the slm_manager role creates the directory, which is root's until then.
+        It is a file call, so run it in a thread; nothing runs it at import.
+        """
         try:
             BACKUP_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
             return True
@@ -369,7 +362,7 @@ class BackupService:
 
         Returns (success, backup_path, error_output).
         """
-        if not self._ensure_storage_dir():
+        if not await asyncio.to_thread(self._ensure_storage_dir):
             return (
                 False,
                 BACKUP_STORAGE_DIR / backup_id,
@@ -416,33 +409,38 @@ class BackupService:
         at a missing file is exactly what a half-finished cleanup leaves behind,
         and refusing to delete it would make the state unrecoverable through the
         API — which is the situation #13307 is about.
+
+        The backup is held from before the first question until file and row are gone (#24427), so no restore of it
+        is accepted meanwhile. A commit that fails leaves the row without its file; deleting it again removes it.
         """
         job_held = may_still_start(backup_id)  # before the read, see services/backup_jobs.py
-        result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
-        backup = result.scalar_one_or_none()
-        if not backup:
-            return False, "Backup not found"
+        with removing(backup_id) as held:
+            if not held:
+                if removal_running(backup_id):
+                    return False, "Backup is already being deleted"
+                return False, "Backup is being restored"  # #24367
 
-        if backup.status == BackupStatus.IN_PROGRESS.value:
-            return False, "Backup is in progress"
-        if job_held and backup.status == BackupStatus.PENDING.value:  # #24267
-            return False, "Backup is about to start"
-        if restore_running(backup_id):  # #24367; asked last, nothing else runs between this and the unlink
-            return False, "Backup is being restored"
+            result = await db.execute(select(Backup).where(Backup.backup_id == backup_id))
+            backup = result.scalar_one_or_none()
+            if not backup:
+                return False, "Backup not found"
+            if backup.status == BackupStatus.IN_PROGRESS.value:
+                return False, "Backup is in progress"
+            if job_held and backup.status == BackupStatus.PENDING.value:  # #24267
+                return False, "Backup is about to start"
 
-        self._unlink_backup_file(backup)
-
-        await db.delete(backup)
-        await db.commit()
+            await self._unlink_backup_file(backup)
+            await db.delete(backup)
+            await db.commit()
         logger.info("Backup %s deleted", backup_id)
         return True, "Backup deleted"
 
-    def _unlink_backup_file(self, backup: Backup) -> None:
+    async def _unlink_backup_file(self, backup: Backup) -> None:
         """Remove a backup's file on the server, if the path it records is one of ours (``file_on_server``).
 
         Entries from before #24375 hold the REMOTE path when the copy to SLM storage failed — for Redis that
         is the live ``/var/lib/redis/dump.rdb`` on the target node, and deleting it would destroy the data the
-        backup exists to protect.
+        backup exists to protect. The caller holds the backup (``removing``).
         """
         if not backup.backup_path:
             return
@@ -455,20 +453,31 @@ class BackupService:
             )
             return
 
-        try:
-            path.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("Could not remove backup file %s: %s", path, exc)
+        await remove_server_file(path)
+
+    async def _prune(self, db: AsyncSession, backup: Backup) -> bool:
+        """Remove one backup that retention selected; False when it is in use or already gone.
+
+        Each has its own commit: one that fails leaves only this row without its file, and the rest untouched.
+        """
+        backup_id = backup.backup_id
+        with removing(backup_id) as held:  # refused while restored (#24367) or deleted: the next run takes it
+            if not held or await db.scalar(select(Backup).where(Backup.backup_id == backup_id)) is None:
+                return False
+            await self._unlink_backup_file(backup)
+            await db.delete(backup)
+            await db.commit()
+        return True
 
     @staticmethod
-    def _with_stored_file(backups: Iterable[Backup]) -> list[Backup]:
-        """Those of *backups* whose file lies in today's storage directory (#24375).
+    def _stored_here(recorded: list[str | None]) -> list[bool]:
+        """Per recorded path, whether its file lies in today's storage directory (#24375). Runs in a thread.
 
         One without a file counts as little as a failed one and is not pruned. A file the server keeps elsewhere
         is from before the storage directory changed: it is neither counted nor removed without being asked.
         """
-        paths = ((backup, Path(backup.backup_path or "")) for backup in backups)
-        return [backup for backup, path in paths if path.is_relative_to(BACKUP_STORAGE_DIR) and path.is_file()]
+        paths = (Path(path or "") for path in recorded)
+        return [path.is_relative_to(BACKUP_STORAGE_DIR) and path.is_file() for path in paths]
 
     async def apply_retention(
         self,
@@ -500,7 +509,9 @@ class BackupService:
             )
             .order_by(Backup.created_at.desc())
         )
-        completed = await asyncio.to_thread(self._with_stored_file, result.scalars().all())
+        rows = result.scalars().all()
+        stored = await asyncio.to_thread(self._stored_here, [row.backup_path for row in rows])
+        completed = [row for row, here in zip(rows, stored) if here]
 
         doomed = {b.backup_id: b for b in completed[keep_count:]} if keep_count > 0 else {}
 
@@ -515,16 +526,9 @@ class BackupService:
                 if created < cutoff:
                     doomed[backup.backup_id] = backup
 
-        removed = []
-        for backup in doomed.values():
-            if restore_running(backup.backup_id):  # #24367: the next run takes it, if it is still due
-                continue
-            self._unlink_backup_file(backup)
-            await db.delete(backup)
-            removed.append(backup.backup_id)
+        removed = [backup_id for backup_id, backup in doomed.items() if await self._prune(db, backup)]
 
         if removed:
-            await db.commit()
             logger.info(
                 "Retention pruned %d backup(s) for node=%s service=%s (keep=%d, max_age_days=%d)",
                 len(removed),

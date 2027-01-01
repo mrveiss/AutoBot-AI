@@ -12,12 +12,17 @@ the set of tasks. The SLM runs as one uvicorn process (no ``--workers``).
 A restore is held in the same set, by the backup it reads and by the node it writes to: the one keeps the file
 from being removed, the other keeps a second restore away. A Redis backup holds its node as well. The two must not
 overlap: the backup would save the restored data, which may be taken out again, and pass for one of the node's own.
+
+A backup that is being removed is held as well (#24427), so that no restore of it is accepted while its file goes.
+The restore route holds its own question from before it reads the row, and a removal is refused meanwhile: a delete
+can neither start nor finish between what the route saw and the restore's hold.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+import contextlib
+from collections.abc import Callable, Coroutine, Iterator
 from typing import TYPE_CHECKING
 
 from status_enums import BackupServiceType
@@ -30,8 +35,10 @@ if TYPE_CHECKING:
 #: How the task of a restore is named; its job id follows.
 _RESTORE_TASK = "restore:"
 _BACKUP_ON = "backup-on"
-#: Backup ids, the two holds of each restore (:func:`_restore_holds`), and (``_BACKUP_ON``, node, backup id).
-_held: set[str | tuple[str, str, str]] = set()
+_RESTORE_ASKED = "restore-asked"
+#: Backup ids, the two holds of each restore (:func:`_restore_holds`), one per backup being removed,
+#: (``_BACKUP_ON``, node, backup id), and (``_RESTORE_ASKED``, backup id, one object per question).
+_held: set[str | tuple] = set()
 
 
 def _restore_holds(backup_id: str, node_id: str) -> tuple[str, str]:
@@ -51,6 +58,49 @@ def may_still_start(backup_id: str) -> bool:
 def restore_running(backup_id: str) -> bool:
     """Whether a restore of *backup_id* is under way, or about to start."""
     return f"restore-of:{backup_id}" in _held
+
+
+def removal_running(backup_id: str) -> bool:
+    """Whether *backup_id* is being removed, by a delete or by retention."""
+    return f"removal-of:{backup_id}" in _held
+
+
+def _restore_asked_for(backup_id: str) -> bool:
+    return any(hold[:2] == (_RESTORE_ASKED, backup_id) for hold in _held)
+
+
+@contextlib.contextmanager
+def removing(backup_id: str) -> Iterator[bool]:
+    """Hold *backup_id* for its removal. False, and nothing held, while it is being removed or restored.
+
+    No await between the question and the hold. Leave the block only when file and row are gone, or will stay.
+    """
+    if removal_running(backup_id) or restore_running(backup_id) or _restore_asked_for(backup_id):
+        yield False
+        return
+    hold = f"removal-of:{backup_id}"
+    _held.add(hold)
+    try:
+        yield True
+    finally:
+        _held.discard(hold)
+
+
+@contextlib.contextmanager
+def restore_asked(backup_id: str) -> Iterator[bool]:
+    """Hold off a removal while a restore of *backup_id* is looked at; False while one is running already.
+
+    Enter BEFORE reading the row. Several questions about one backup may be held at once.
+    """
+    if removal_running(backup_id):
+        yield False
+        return
+    hold = (_RESTORE_ASKED, backup_id, object())
+    _held.add(hold)
+    try:
+        yield True
+    finally:
+        _held.discard(hold)
 
 
 def node_has_restore(node_id: str) -> bool:
@@ -79,12 +129,13 @@ def _start_held(
 def start_restore(
     backup_id: str, node_id: str, job: Callable[[], Coroutine], start: Callable[..., asyncio.Future], job_id: str
 ) -> bool:
-    """Hand a restore to *start*; False, and nothing started, while the node has one, or a Redis backup, already.
+    """Hand a restore to *start*; False, and nothing started, while the node has one, or a Redis backup, already,
+    or while the backup is being removed.
 
     Not a coroutine on purpose: nothing else runs between the question and the hold.
     """
     holds = _restore_holds(backup_id, node_id)
-    if not _held.isdisjoint(holds) or _node_has_backup(node_id):
+    if removal_running(backup_id) or not _held.isdisjoint(holds) or _node_has_backup(node_id):
         return False
     _held.update(holds)
     try:

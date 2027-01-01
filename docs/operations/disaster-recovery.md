@@ -455,6 +455,10 @@ deleted. This holds only while the SLM runs as one process, as its unit starts i
 `--workers`): each process knows only its own jobs, so a second one would delete a backup the first is about
 to make.
 
+While a backup is being deleted or pruned, a restore of it is refused with "The backup is being deleted", and a second
+delete with "Backup is already being deleted" (#24427). If the database fails after the file was removed, the entry
+stays and says that its file is not on the server; delete it again.
+
 When the SLM starts, it marks backups that were in progress or pending as failed, with the reason: their job ended with
 the old process (#24368). Nothing is deleted. Such a backup can be deleted like any other failed one.
 
