@@ -151,6 +151,11 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         1,
         "#18417 — a dedup name index, not a work claim: SETNX adopts a pre-index entity so a name maps to one entity.",
     ),
+    "autobot-backend/services/knowledge/sync_queue.py": (
+        1,
+        "#24245 -- the 'index it once more' note of a document, not a claim: a late write sets it with `nx` so it "
+        "never replaces the note of an edit. No holder, no expiry, nobody is refused anything.",
+    ),
     "autobot-backend/events/channel_stream.py": (
         1,
         "#14815 — a watermark, not a lock: SETNX keeps the LOWEST broken event id for a channel.",
@@ -198,13 +203,10 @@ _ALLOWED: dict[str, tuple[int, str]] = {
         "#18764 -- a guarded save, not a lock: the script writes a task's record unless the saved one is already "
         "finished, and gives it a lifetime. Nothing is acquired, held or released, and it names no owner.",
     ),
-    "autobot-backend/api/codebase_analytics/index_dedup.py": (
+    "autobot_shared/coordination/claim_fencing.py": (
         3,
-        "#22435, tracked fork until #23236 -- one index run per source across workers: the run claim "
-        "acquired with its last-owner mark (one script), its renew-or-revive script, and the holderless "
-        "admission mark. work_claims has no "
-        "fencing record that outlives a claim and no guarded write in the analytics database, so a lapsed run "
-        "could not be told from a superseded one.",
+        "#23236 -- THE claim registry, its fenced claims: acquire with the last-owner record (one script), "
+        "renew-or-revive, and the holderless mark, placed in the database of the writer each family guards.",
     ),
     "autobot_shared/coordination/work_claims_lua.py": (
         2,
@@ -429,6 +431,14 @@ def test_the_registry_itself_is_found_by_the_scan() -> None:
         "the claim registry's own Lua acquire is no longer matched; the Lua arm has regressed and "
         "this guard is now blind to the module it exists to protect"
     )
+
+
+def test_the_fenced_claims_are_counted_as_part_of_the_registry() -> None:
+    """#23236: the index claims' primitives live in the registry, and the module that used them holds none."""
+    files = [site.split(":", 1)[0] for site in _scan()]
+
+    assert files.count("autobot_shared/coordination/claim_fencing.py") == 3
+    assert "autobot-backend/api/codebase_analytics/index_dedup.py" not in files
 
 
 def test_the_documented_exception_is_found_by_the_scan() -> None:

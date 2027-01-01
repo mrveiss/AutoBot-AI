@@ -13,7 +13,6 @@ import time
 import pytest
 import redis
 
-from autobot_shared.redis_client import get_redis_client
 from config import config_manager
 
 # This module is a manual end-to-end script, not a unit test: every function
@@ -38,6 +37,9 @@ def test_worker_capabilities():
 
     try:
         # Connect to Redis using centralized utility
+        # Imported here so a marked run gets the real client, not the name bound at collection (#14932).
+        from autobot_shared.redis_client import get_redis_client
+
         client = get_redis_client()
         if client is None:
             print("❌ Could not get Redis client from centralized utility")  # noqa: print  # noqa: print
@@ -85,6 +87,9 @@ def test_command_approval():
 
     try:
         # Connect to Redis using centralized utility
+        # Imported here so a marked run gets the real client, not the name bound at collection (#14932).
+        from autobot_shared.redis_client import get_redis_client
+
         client = get_redis_client()
         if client is None:
             print("❌ Could not get Redis client from centralized utility")  # noqa: print  # noqa: print
@@ -126,6 +131,9 @@ def test_redis_connection():
     redis_port = redis_config.get("port", 6379)
 
     try:
+        # Imported here so a marked run gets the real client, not the name bound at collection (#14932).
+        from autobot_shared.redis_client import get_redis_client
+
         client = get_redis_client()
         if client is None:
             print("❌ Could not get Redis client from centralized utility")  # noqa: print  # noqa: print

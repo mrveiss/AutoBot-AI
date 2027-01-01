@@ -28,15 +28,14 @@ from contextvars import ContextVar
 from typing import Any
 
 from api.codebase_analytics.index_dedup import (
-    OWNER_GUARD_LUA,
+    INDEX_CLAIMS,
     claim_redis,
     holds_local_claim,
-    inflight_key,
-    owner_keys,
     run_ownership,
     source_key,
 )
 from autobot_shared.async_compat import finish_through_cancel
+from autobot_shared.coordination import claim_fencing
 from autobot_shared.env_registry_analytics import (
     CODEBASE_CACHE_DELETE_CHUNK_DEFAULT,
     CODEBASE_CACHE_DELETE_CHUNK_MAX,
@@ -64,15 +63,6 @@ INFLIGHT_MAX_S = env_int_clamped(
     INDEX_WRITE_INFLIGHT_MAX_DEFAULT_S,
     max(INDEX_WRITE_INFLIGHT_MAX_MIN_S, INFLIGHT_TTL_S),
 )
-# KEYS (after the owner guard's K) = the source's in-flight set; ARGV (A) = member, TTL in ms. Scores are expiry
-# times on Redis's own clock, so workers need no shared clock.
-_MARK_BODY = """
-local t = redis.call('time')
-redis.call('zadd', K[1], t[1] * 1000 + math.floor(t[2] / 1000) + A[2], A[1])
-redis.call('pexpire', K[1], A[2])
-return 1
-"""
-_MARK_UNGUARDED = "local K, A = KEYS, ARGV\n" + _MARK_BODY  # a renewal: the write is in flight whoever owns the claim
 
 
 class IndexLeaseLost(Exception):
@@ -113,6 +103,11 @@ def bind_run(source_id: str | None, root_path: str | None, task_id: str) -> RunF
     return fence
 
 
+def bound_run() -> RunFence | None:
+    """The run this context is fenced as, or None outside an indexing run."""
+    return _current.get()
+
+
 async def ensure_lease() -> None:
     """The write boundary's check: a no-op outside an indexing run, ``IndexLeaseLost`` once the claim is lost."""
     if (fence := _current.get()) is not None:
@@ -129,10 +124,9 @@ async def fenced_eval(redis_client, body: str, keys: list[str], args: list | Non
     """
     fence, args = _current.get(), list(args or [])
     if fence is None:
-        script, claim_keys, owner = "local K, A = KEYS, ARGV\n" + body, [], []
+        call = claim_fencing.unguarded_call(body, keys, args)
     else:
-        script, claim_keys, owner = OWNER_GUARD_LUA + body, owner_keys(fence.key), [fence.task_id]
-    call = (script, len(claim_keys) + len(keys), *claim_keys, *keys, *owner, *args)
+        call = claim_fencing.guarded_call(INDEX_CLAIMS, fence.key, fence.task_id, body, keys, args)
     result = await asyncio.to_thread(redis_client.eval, *call) if sync_client else await redis_client.eval(*call)
     if fence is not None and result is None:
         raise IndexLeaseLost(fence.key)
@@ -162,12 +156,13 @@ async def fenced_set(redis_client, name: str, value: str, *, sync_client: bool =
 class InflightWrite:
     """Async context manager around ONE ChromaDB mutation of a run that holds the claim on ``key``.
 
-    Entering marks the write in flight in the same script as the ownership check (``OWNER_GUARD_LUA``), so either
-    the run still owns the source and the mark exists before the write starts, or ``lost`` is raised and nothing
-    is written. The mark is renewed while the write runs and removed when it settles; ``claim_run`` refuses a new
-    claim while any mark is live, so a replacement cannot start before this write has landed (or its process died,
-    when the mark lapses with it). Renewal stops after ``INFLIGHT_MAX_S`` so a hung write cannot refuse the source for
-    ever: a write still running past that may land after a replacement claims (accepted residual, warned about).
+    Entering marks the write in flight in the same script as the ownership check
+    (``claim_fencing.mark_inflight``), so either the run still owns the source and the mark exists before the write
+    starts, or ``lost`` is raised and nothing is written. The mark is renewed while the write runs and removed when
+    it settles; ``claim_run`` refuses a new claim while any mark is live, so a replacement cannot start before this
+    write has landed (or its process died, when the mark lapses with it). Renewal stops after ``INFLIGHT_MAX_S`` so
+    a hung write cannot refuse the source for ever: a write still running past that may land after a replacement
+    claims (accepted residual, warned about).
     With no Redis the claim is process-local and there is nothing shared to mark.
     """
 
@@ -184,7 +179,7 @@ class InflightWrite:
         if self._redis is None:
             raise self._refuse("Redis is unavailable, ownership cannot be confirmed", confirmed=False)
         try:
-            marked = await self._redis.eval(OWNER_GUARD_LUA + _MARK_BODY, 3, *owner_keys(self.key), *self._mark_args())
+            marked = await claim_fencing.mark_inflight(self._redis, INDEX_CLAIMS, *self._mark_args())
         except Exception as exc:
             raise self._refuse(f"the write could not be marked ({exc})", confirmed=False) from exc
         if marked is None:
@@ -193,7 +188,7 @@ class InflightWrite:
         return self
 
     def _mark_args(self) -> tuple:
-        return (inflight_key(self.key), self.task_id, self._member, INFLIGHT_TTL_S * 1000)
+        return (self.key, self.task_id, self._member, INFLIGHT_TTL_S * 1000)
 
     def _refuse(self, reason: str, *, confirmed: bool = True) -> Exception:
         """The error that stops the write: a confirmed rejection is ``lost``; an unanswered Redis is distinct."""
@@ -208,7 +203,7 @@ class InflightWrite:
         The cap is checked after each sleep, so a hung write's mark lives at most about
         ``INFLIGHT_MAX_S + INFLIGHT_TTL_S / 3 + INFLIGHT_TTL_S`` (plus one renewal's Redis latency) before it lapses.
         """
-        key, member, ttl, started = inflight_key(self.key), self._member, INFLIGHT_TTL_S * 1000, time.monotonic()
+        member, ttl, started = self._member, INFLIGHT_TTL_S * 1000, time.monotonic()
         while True:
             await asyncio.sleep(INFLIGHT_TTL_S / 3)
             if (age := time.monotonic() - started) >= INFLIGHT_MAX_S:
@@ -219,7 +214,7 @@ class InflightWrite:
                 )  # fmt: skip
                 return
             try:
-                await self._redis.eval(_MARK_UNGUARDED, 1, key, member, ttl)
+                await claim_fencing.renew_inflight(self._redis, INDEX_CLAIMS, self.key, member, ttl)
             except Exception as exc:
                 logger.warning("Renewing the in-flight mark of task %s on %s failed: %s", self.task_id, self.key, exc)
 
@@ -233,7 +228,7 @@ class InflightWrite:
         self._renewer.cancel()
         await asyncio.gather(self._renewer, return_exceptions=True)
         try:
-            await self._redis.zrem(inflight_key(self.key), self._member)
+            await claim_fencing.drop_inflight(self._redis, INDEX_CLAIMS, self.key, self._member)
         except Exception as exc:
             logger.warning(
                 "Removing the in-flight mark of task %s on %s failed (it lapses in %ss): %s",

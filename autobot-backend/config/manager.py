@@ -38,7 +38,7 @@ from config.async_ops import AsyncOperationsMixin
 from config.file_watcher import FileWatcherMixin
 from config.loader import config_layer_failures, load_configuration
 from config.manager_stub import guard_reentry
-from config.model_config import ModelConfigMixin
+from config.model_config import ModelConfigMixin, default_ollama_url  # noqa: F401 -- re-exported
 from config.service_config import ServiceConfigMixin
 from config.settings import ConfigSettings
 from config.sync_ops import SyncOperationsMixin

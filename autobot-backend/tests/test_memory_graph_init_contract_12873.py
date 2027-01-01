@@ -24,13 +24,12 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from autobot_memory_graph.core import AutoBotMemoryGraphCore as AutoBotMemoryGraph
+from autobot_shared.single_flight import SingleFlight
 
 
 def _graph():
     g = AutoBotMemoryGraph.__new__(AutoBotMemoryGraph)
-    import asyncio
-
-    g._lock = asyncio.Lock()
+    g._init_flight = SingleFlight()
     g._initialized = False
     g.redis_client = None
     return g
