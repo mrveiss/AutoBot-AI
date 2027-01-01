@@ -181,17 +181,19 @@ export default {
       const prefs = usePreferences();
       logger.debug('User preferences system initialized');
 
-      // Cross-device language sync: load stored language from backend after login (#1675)
+      // Cross-device language and appearance: read the account after sign-in (#1675, #24362)
       let handledSignIns = 0
       watch(
-        () => userStore.isAuthenticated,
-        async (authenticated) => {
-          if (authenticated) {
+        [() => userStore.isAuthenticated, () => userStore.currentUser?.username],
+        async ([authenticated, username]) => {
+          if (!authenticated) prefs.leaveAccount()
+          else {
             // A login() since the last pass is a fresh sign-in; anything else is a
             // session restore, which keeps the device's mode and variant (#18240).
             const freshSignIn = userStore.signInCount > handledSignIns;
             handledSignIns = userStore.signInCount;
-            await prefs.loadLanguageFromBackend();
+            // The username is what both sign-in and session restore report.
+            if (username) await prefs.loadLanguageFromAccount(username, { freshSignIn });
             // Cross-device appearance sync: pull stored theme/accent/density (#8988)
             await prefs.loadAppearanceFromBackend({ freshSignIn });
           }

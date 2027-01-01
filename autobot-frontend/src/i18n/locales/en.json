@@ -1103,7 +1103,7 @@
     "languageDesc": "Choose your preferred language for the interface and AI responses",
     "languageTitle": "Language Preferences",
     "languageSelect": "Interface Language",
-    "languageHint": "Select your preferred language. The interface will switch immediately if translations are available. AI responses will also use this language.",
+    "languageHint": "Select your preferred language. The interface switches immediately, and the choice is kept with your account. It does not set the language the assistant answers in.",
     "languageChanged": "Language updated successfully",
     "languageChangeFailed": "Failed to update language",
     "webResearch": {
