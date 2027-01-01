@@ -283,76 +283,76 @@ export type ExpandQueryResponse = components['schemas']['ExpandQueryResponse']
 
 // --- knowledge/schemas/maintenance.py -----------------------------------------
 
-/** `PUT /knowledge_base/facts/{id}` response. */
+/** `PUT /knowledge-maintenance/fact/{fact_id}` response. */
 export type UpdateFactResponse = components['schemas']['UpdateFactResponse']
 
-/** `DELETE /knowledge_base/facts/{id}` response. */
+/** `DELETE /knowledge-maintenance/fact/{fact_id}` response. */
 export type DeleteFactResponse = components['schemas']['DeleteFactResponse']
 
-/** `POST /knowledge_base/export` response. */
+/** `POST /knowledge-maintenance/export` response. */
 export type ExportKnowledgeResponse = components['schemas']['ExportKnowledgeResponse']
 
-/** `POST /knowledge_base/import` response. */
+/** `POST /knowledge-maintenance/import` response. */
 export type ImportKnowledgeResponse = components['schemas']['ImportKnowledgeResponse']
 
-/** `POST /knowledge_base/cleanup` response. */
+/** `POST /knowledge-maintenance/cleanup` response. */
 export type CleanupKnowledgeBaseResponse = components['schemas']['CleanupKnowledgeBaseResponse']
 
-/** `POST /knowledge_base/deduplicate` response. */
+/** `POST /knowledge-maintenance/deduplicate` response. */
 export type DeduplicateFactsResponse = components['schemas']['DeduplicateFactsResponse']
 
-/** `POST /knowledge_base/find_duplicates` response. */
+/** `POST /knowledge-maintenance/deduplicate/advanced` response. */
 export type FindDuplicatesResponse = components['schemas']['FindDuplicatesResponse']
 
-/** `GET /knowledge_base/orphaned_facts` response. */
+/** `GET /knowledge-maintenance/orphans` response. */
 export type FindOrphanedFactsResponse = components['schemas']['FindOrphanedFactsResponse']
 
-/** `DELETE /knowledge_base/orphaned_facts` response. */
+/** `DELETE /knowledge-maintenance/orphans` response. */
 export type CleanupOrphanedFactsResponse = components['schemas']['CleanupOrphanedFactsResponse']
 
-/** `GET /knowledge_base/session_orphans` response. */
+/** `GET /knowledge-maintenance/session-orphans` response. */
 export type FindSessionOrphansResponse = components['schemas']['FindSessionOrphansResponse']
 
-/** `DELETE /knowledge_base/session_orphans` response. */
+/** `DELETE /knowledge-maintenance/session-orphans` response. */
 export type CleanupSessionOrphansResponse = components['schemas']['CleanupSessionOrphansResponse']
 
-/** `POST /knowledge_base/backup` response. */
+/** `POST /knowledge-maintenance/backup` response. */
 export type CreateBackupResponse = components['schemas']['CreateBackupResponse']
 
-/** `GET /knowledge_base/backups` response. */
+/** `GET /knowledge-maintenance/backups` response. */
 export type ListBackupsResponse = components['schemas']['ListBackupsResponse']
 
-/** `POST /knowledge_base/restore` response. */
+/** `POST /knowledge-maintenance/restore` response. */
 export type RestoreBackupResponse = components['schemas']['RestoreBackupResponse']
 
-/** `DELETE /knowledge_base/backup/{id}` response. */
+/** `DELETE /knowledge-maintenance/backup` response. */
 export type DeleteBackupResponse = components['schemas']['DeleteBackupResponse']
 
-/** `POST /knowledge_base/bulk_category_update` response. */
+/** `POST /knowledge-maintenance/bulk/category` response. */
 export type BulkCategoryUpdateResponse = components['schemas']['BulkCategoryUpdateResponse']
 
-/** `DELETE /knowledge_base/facts/bulk` response. */
+/** `DELETE /knowledge-maintenance/bulk` response. */
 export type BulkDeleteResponse = components['schemas']['BulkDeleteResponse']
 
-/** `POST /knowledge_base/scan_host_changes` response. */
+/** `POST /knowledge-maintenance/scan_host_changes` response. */
 export type ScanHostChangesResponse = components['schemas']['ScanHostChangesResponse']
 
-/** `POST /knowledge_base/scan_unimported_files` response. */
+/** `POST /knowledge-maintenance/import/scan` response. */
 export type ScanUnimportedFilesResponse = components['schemas']['ScanUnimportedFilesResponse']
 
-/** `GET /knowledge_base/data_quality` response. */
+/** `GET /knowledge-maintenance/quality` response. */
 export type DataQualityMetricsResponse = components['schemas']['DataQualityMetricsResponse']
 
-/** `GET /knowledge_base/health_dashboard` response. */
+/** `GET /knowledge-maintenance/health/dashboard` response. */
 export type HealthDashboardResponse = components['schemas']['HealthDashboardResponse']
 
-/** `POST /knowledge_base/lint/start` response. */
+/** `POST /knowledge-maintenance/lint` response. */
 export type StartLintResponse = components['schemas']['StartLintResponse']
 
-/** `GET /knowledge_base/lint/report` response. */
+/** `GET /knowledge-maintenance/lint/report` response. */
 export type GetLintReportResponse = components['schemas']['GetLintReportResponse']
 
-/** `GET /knowledge_base/synthesis_log` response. */
+/** `GET /knowledge-maintenance/synthesis/log` response. */
 export type SynthesisLogResponse = components['schemas']['SynthesisLogResponse']
 
 // --- knowledge/schemas/population.py ------------------------------------------

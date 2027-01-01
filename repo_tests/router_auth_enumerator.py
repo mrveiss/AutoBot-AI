@@ -373,10 +373,9 @@ def classify(root: Path, alias: str, module: str, vocabulary: set[str], seen: fr
         elif ungated:
             # Mounts AND registers its own routes. RECORDED, NOT COLLAPSED into this
             # module's verdict, and the distinction is deliberate: `api/knowledge.py`
-            # gates its own 40 routes and mounts six sub-routers, two of which
-            # (`knowledge_vectorization`, `knowledge_maintenance`, 37 routes between
-            # them) `core_routers.py` never registers -- so the sweep has never
-            # examined them. Reporting the PARENT ungated would put a well-gated
+            # gates its own routes and mounts sub-routers, some of which
+            # (`knowledge_vectorization` among them) `core_routers.py` never
+            # registers -- so the sweep has never examined them. Reporting the PARENT ungated would put a well-gated
             # module on a list that means "no gate of any detectable kind", and would
             # still not say which mount is open.
             #

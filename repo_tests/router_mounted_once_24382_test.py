@@ -31,25 +31,8 @@ from autobot_shared.api_routing.mount_graph import APP_ROOT, MountGraph
 _BACKEND = "autobot-backend"
 _SLM = "autobot-slm-backend"
 
-#: Router -> why it is still mounted twice (#24397). Shrinks only: an entry that is no longer doubled fails.
-_SERVED_AT_TWO_ADDRESSES = (
-    "registry and api.knowledge mount it under different prefixes; which callers use which is not yet mapped"
-)
-KNOWN_TWICE = {
-    _BACKEND: {
-        "api.knowledge_ai_stack:router": _SERVED_AT_TWO_ADDRESSES,
-        "api.knowledge_debug:router": _SERVED_AT_TWO_ADDRESSES,
-        "api.knowledge_maintenance:router": _SERVED_AT_TWO_ADDRESSES,
-        "api.terminal_tools:router": (
-            "served at /api/... by the registry and at /api/terminal/terminal/... by api.terminal; "
-            "both carry the router's own gate (#15084); removing one changes served addresses"
-        ),
-        "services.knowledge_sync_service:router": (
-            "the second mount is register_sync_service_routes(app), which nothing calls"
-        ),
-    },
-    _SLM: {},
-}
+#: Router -> why it is still mounted twice. Empty since #24397. Shrinks only: an entry no longer doubled fails.
+KNOWN_TWICE: dict[str, dict[str, str]] = {_BACKEND: {}, _SLM: {}}
 
 #: Mounts reachable from the app root, below which the reader has stopped reading the program.
 _FLOORS = {_BACKEND: 300, _SLM: 55}

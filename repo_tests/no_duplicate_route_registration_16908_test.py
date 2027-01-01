@@ -311,3 +311,28 @@ def test_the_full_app_order_has_one_named_handler_per_path(method: str, path: st
     routes, _ = _read(_ROOT)[_BACKEND]
     sites = [r.site for r in routes if (r.method, r.path) == (method, path)]
     assert len(sites) == 1 and sites[0].endswith(handler), (method, path, sites)
+
+
+# -- the five routers that were mounted twice answer at one address each (#24397) -------------------------
+
+_ONE_ADDRESS = [
+    (
+        "api.knowledge_ai_stack",
+        "GET",
+        "/api/knowledge_base/health/status",
+        "/api/knowledge_base/ai-stack/health/status",
+    ),
+    ("api.knowledge_debug", "POST", "/api/knowledge_base/rebuild_index", "/api/knowledge_base/debug/rebuild_index"),
+    ("api.knowledge_maintenance", "POST", "/api/knowledge-maintenance/export", "/api/knowledge_base/export"),
+    ("api.terminal_tools", "POST", "/api/install-tool", "/api/terminal/terminal/install-tool"),
+    ("services.knowledge_sync_service", "GET", "/api/knowledge/sync/status", "/knowledge/sync/status"),
+]
+
+
+@pytest.mark.parametrize(("module", "method", "served", "dropped"), _ONE_ADDRESS)
+def test_a_formerly_doubled_router_answers_at_one_address(module: str, method: str, served: str, dropped: str) -> None:
+    routes, _ = _read(_ROOT)[_BACKEND]
+    handlers = {_handler(r.site) for r in routes if (r.method, r.path) == (method, served)}
+    assert any(handler.startswith(f"{module}.") for handler in handlers), f"{method} {served}: {handlers}"
+    assert not handlers_with_two_paths(routes, module)
+    assert not [r for r in routes if (r.method, r.path) == (method, dropped)], f"{method} {dropped} is still served"

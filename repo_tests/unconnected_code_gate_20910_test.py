@@ -293,9 +293,10 @@ def test_a_router_mounted_twice_is_judged_at_every_mount_20910() -> None:
 
 
 def test_the_real_nested_mount_of_a_registry_router_is_seen_20910() -> None:
-    """knowledge_debug.py is mounted by the registry AND `include_router`ed under /debug by knowledge.py."""
-    prefixes = _state(repo_root())[1].registry_prefixes("autobot-backend")["autobot-backend/api/knowledge_debug.py"]
-    assert {"/knowledge_base", "/knowledge_base/debug"} <= set(prefixes), prefixes
+    """knowledge_boards.py is in no registry; api/knowledge.py, mounted at /knowledge_base, includes it."""
+    registry = _state(repo_root())[1].registry_prefixes("autobot-backend")
+    assert set(registry["autobot-backend/api/knowledge_boards.py"]) == {"/knowledge_base"}
+    assert set(registry["autobot-backend/api/knowledge_debug.py"]) == {"/knowledge_base"}  # one mount (#24397)
 
 
 def test_an_analytics_sub_router_is_judged_where_the_screens_call_it_24382() -> None:
