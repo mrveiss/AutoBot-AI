@@ -144,6 +144,7 @@ class AuditAction(str, Enum):
     PASSWORD_RESET = "password.reset"  # nosec B105  # pragma: allowlist secret -- an action name
     SSO_LINK = "sso.link"
     SSO_UNLINK = "sso.unlink"
+    SSO_CONFIG_RESEAL = "sso.config_reseal"  # #20744: one provider field re-sealed under the current root key
     USER_ACTIVATE = "user.activate"
     USER_DEACTIVATE = "user.deactivate"
     USER_PLATFORM_ADMIN_CHANGE = "user.platform_admin_change"  # #20670: the platform-admin flag was granted or revoked

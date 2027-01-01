@@ -440,7 +440,7 @@ def _reseal_recorder(actor_id: str | None, approval_id: uuid.UUID):
             await create_audit_log(
                 audit_db,
                 category="security",
-                action="reseal_sso_config",
+                action="sso.config_reseal",
                 user_id=actor_id,
                 resource_type="sso_provider",
                 resource_id=str(provider_id),
