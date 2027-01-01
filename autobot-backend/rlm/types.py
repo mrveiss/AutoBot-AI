@@ -21,7 +21,7 @@ from autobot_shared.env_utils import env_int
 from autobot_shared.ssot_config import DEFAULT_LLM_MODEL
 from autobot_shared.ssot_constants import AgentThresholds
 from autobot_shared.time_utils import now_utc
-from llm_shared.quality_judgment import QualityAssessment
+from llm_shared.quality_judgment import QualityAssessment, QualityVerdict
 
 #: Milliseconds the evaluator LLM call may take (#21845). Env-backed: a bound written as a bare literal cannot be
 #: changed without a deploy, and a slow local model needs more than a fast one.
@@ -41,14 +41,14 @@ class ReflectionVerdict(Enum):
     INDETERMINATE = auto()
 
 
-#: The judges' ``recommendation`` string for each reflection verdict (#16133):
-#: one vocabulary, two spellings. ``INDETERMINATE`` has no recommendation --
+#: The shared verdict for each reflection verdict (#16133). ``ReflectionVerdict`` is what the
+#: loop does next; its name is what the history stores. ``INDETERMINATE`` has no recommendation --
 #: nothing was judged -- and the judges' error judgment is a REJECT with zero
 #: confidence, which is deliberately not the same thing.
-VERDICT_RECOMMENDATION: Dict[ReflectionVerdict, str] = {
-    ReflectionVerdict.ACCEPT: "APPROVE",
-    ReflectionVerdict.REFINE: "REVISE",
-    ReflectionVerdict.FAIL: "REJECT",
+VERDICT_RECOMMENDATION: Dict[ReflectionVerdict, QualityVerdict] = {
+    ReflectionVerdict.ACCEPT: QualityVerdict.APPROVE,
+    ReflectionVerdict.REFINE: QualityVerdict.REVISE,
+    ReflectionVerdict.FAIL: QualityVerdict.REJECT,
 }
 
 
@@ -80,6 +80,7 @@ class ReflectionResult:
             critique=self.critique,
             hint=self.refinement_hint,
             threshold=threshold,
+            verdict=VERDICT_RECOMMENDATION.get(self.verdict),
         )
 
     def to_dict(self) -> Dict[str, Any]:

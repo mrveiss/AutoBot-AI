@@ -14,7 +14,8 @@ thresholds; what they share lives here:
 
 * :func:`judge_validated` -- the single call that returns a schema-valid
   reply as a plain dict.
-* :class:`QualityAssessment` -- the common (score, critique, hint, threshold
+* :class:`QualityVerdict` and :data:`SCORE_SCHEMA` -- the one verdict vocabulary and the one score scale.
+* :class:`QualityAssessment` -- the common (score, critique, hint, verdict, threshold
   outcome) view both result types project onto. It is a *view*: the serialized
   ``ReflectionResult`` / ``JudgmentResult`` shapes are unchanged.
 * :func:`finite_score` / :func:`clamp_score` / :func:`meets_threshold` -- the score
@@ -23,9 +24,28 @@ thresholds; what they share lives here:
 
 import math
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any, Dict
 
 from llm_shared.validated_llm import Completer, Schema, complete_validated
+
+#: The one scale every judge scores on, and its JSON Schema form.
+SCORE_MIN = 0.0
+SCORE_MAX = 1.0
+SCORE_SCHEMA: Dict[str, Any] = {"type": "number", "minimum": SCORE_MIN, "maximum": SCORE_MAX}
+
+
+class QualityVerdict(str, Enum):
+    """What a judge says about an output; the values are the strings already stored in judgment results."""
+
+    APPROVE = "APPROVE"
+    REJECT = "REJECT"
+    CONDITIONAL = "CONDITIONAL"
+    REVISE = "REVISE"
+
+
+#: The verdicts that let a gated action go ahead.
+APPROVING_VERDICTS = frozenset({QualityVerdict.APPROVE.value, QualityVerdict.CONDITIONAL.value})
 
 
 async def judge_validated(
@@ -55,8 +75,8 @@ def finite_score(score: float) -> float:
 
 
 def clamp_score(score: float) -> float:
-    """Clamp a judge-supplied score into 0.0-1.0; a non-finite score raises ``ValueError``."""
-    return max(0.0, min(1.0, finite_score(score)))
+    """Clamp a judge-supplied score into the scale; a non-finite score raises ``ValueError``."""
+    return max(SCORE_MIN, min(SCORE_MAX, finite_score(score)))
 
 
 def meets_threshold(score: float, threshold: float) -> bool:
@@ -66,12 +86,14 @@ def meets_threshold(score: float, threshold: float) -> bool:
 
 @dataclass(frozen=True)
 class QualityAssessment:
-    """Common view of an LLM quality judgment: score, critique, threshold outcome."""
+    """Common view of an LLM quality judgment: score, critique, verdict, threshold outcome."""
 
     score: float | None
     critique: str = ""
     hint: str = ""
     threshold: float | None = None
+    #: ``None`` when nothing was judged, or the stored word is not one of the vocabulary.
+    verdict: QualityVerdict | None = None
 
     @property
     def passed(self) -> bool | None:

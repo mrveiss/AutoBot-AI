@@ -14,7 +14,7 @@ Issue #1373: Initial RLM prototype.
 """
 
 from autobot_shared.logging_manager import get_logger
-from llm_shared.quality_judgment import clamp_score, judge_validated, meets_threshold
+from llm_shared.quality_judgment import SCORE_SCHEMA, clamp_score, judge_validated, meets_threshold
 from llm_shared.validated_llm import Completer
 from rlm.types import ReflectionResult, ReflectionVerdict, RLMConfig
 
@@ -60,7 +60,7 @@ the next attempt should focus on, empty when the score is high).
 _EVAL_SCHEMA: dict = {
     "type": "object",
     "properties": {
-        "score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "score": SCORE_SCHEMA,
         "critique": {"type": "string"},
         "hint": {"type": "string"},
     },

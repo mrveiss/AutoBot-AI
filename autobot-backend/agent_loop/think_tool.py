@@ -27,7 +27,7 @@ from typing import Any
 from agent_loop.types import ThinkCategory, ThinkResult
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import DEFAULT_LLM_MODEL
-from llm_shared.quality_judgment import clamp_score, judge_validated
+from llm_shared.quality_judgment import SCORE_SCHEMA, clamp_score, judge_validated
 from llm_shared.validated_llm import schema_repr
 
 logger = get_logger(__name__)
@@ -158,7 +158,7 @@ Provide your causal reasoning and conclusion.
 _REFLECTION_SCHEMA: dict = {
     "type": "object",
     "properties": {
-        "score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "score": SCORE_SCHEMA,
         "critique": {"type": "string"},
     },
     "required": ["score"],

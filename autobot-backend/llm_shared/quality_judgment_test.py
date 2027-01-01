@@ -13,8 +13,16 @@ import json
 import pytest
 
 from judges import BaseLLMJudge, JudgmentConfidence, JudgmentDimension
-from llm_shared.quality_judgment import QualityAssessment, clamp_score, finite_score, meets_threshold
-from rlm.evaluator import ResponseQualityEvaluator
+from llm_shared.quality_judgment import (
+    APPROVING_VERDICTS,
+    SCORE_SCHEMA,
+    QualityAssessment,
+    QualityVerdict,
+    clamp_score,
+    finite_score,
+    meets_threshold,
+)
+from rlm.evaluator import _EVAL_SCHEMA, ResponseQualityEvaluator
 from rlm.types import VERDICT_RECOMMENDATION, ReflectionVerdict, RLMConfig
 
 
@@ -149,3 +157,35 @@ async def test_judges_plane_non_finite_score_becomes_the_error_judgment():
     bad = dict(_JUDGMENT, overall_score=float("nan"))
     result = await _FakeJudge(bad).make_judgment("s", [JudgmentDimension.QUALITY], {})
     assert result.llm_model_used == "error" and result.recommendation == "REJECT"
+
+
+@pytest.mark.asyncio
+async def test_both_planes_carry_the_one_verdict_vocabulary():
+    reflection = await _FakeEvaluator({"score": 0.4}).evaluate("q", "a")
+    judgment = await _FakeJudge(_JUDGMENT).make_judgment("s", [JudgmentDimension.QUALITY], {})
+    assert reflection.assessment().verdict is QualityVerdict.REVISE
+    assert judgment.assessment().verdict is QualityVerdict.REVISE
+    assert (reflection.to_dict()["verdict"], judgment.recommendation) == ("REFINE", "REVISE")  # stored words
+
+
+@pytest.mark.asyncio
+async def test_an_unread_evaluation_and_an_unknown_stored_word_have_no_verdict():
+    failed = await _FakeEvaluator({"critique": "no score"}).evaluate("q", "a")
+    judgment = await _FakeJudge(_JUDGMENT).make_judgment("s", [JudgmentDimension.QUALITY], {})
+    judgment.recommendation = "ESCALATE"
+    assert failed.assessment().verdict is None
+    assert judgment.assessment().verdict is None
+
+
+def test_every_judge_scores_on_the_one_scale():
+    from judges import JUDGMENT_SCHEMA, RECOMMENDATIONS
+
+    criteria = JUDGMENT_SCHEMA["properties"]["criterion_scores"]["items"]["properties"]
+    for schema in (
+        JUDGMENT_SCHEMA["properties"]["overall_score"],
+        criteria["score"],
+        _EVAL_SCHEMA["properties"]["score"],
+    ):
+        assert schema is SCORE_SCHEMA
+    assert RECOMMENDATIONS == ("APPROVE", "REJECT", "CONDITIONAL", "REVISE")
+    assert APPROVING_VERDICTS == {"APPROVE", "CONDITIONAL"}

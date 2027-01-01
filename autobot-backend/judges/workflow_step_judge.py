@@ -10,17 +10,15 @@ This judge evaluates workflow steps before execution to ensure quality, safety, 
 """
 
 import json
-from typing import Any, Dict, FrozenSet, List
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from constants import WorkflowThresholds
+from llm_shared.quality_judgment import APPROVING_VERDICTS
 
 from . import ERROR_MODEL_SENTINEL, BaseLLMJudge, JudgmentDimension, JudgmentResult
 
 logger = get_logger(__name__)
-
-# Issue #380: Module-level frozenset for approval recommendations
-_APPROVAL_RECOMMENDATIONS: FrozenSet[str] = frozenset({"APPROVE", "CONDITIONAL"})
 
 
 class WorkflowStepJudge(BaseLLMJudge):
@@ -324,7 +322,7 @@ Focus on being thorough but practical - the goal is to ensure safe, effective wo
             if quality_violation:
                 return quality_violation
 
-            if judgment.recommendation in _APPROVAL_RECOMMENDATIONS:
+            if judgment.recommendation in APPROVING_VERDICTS:
                 return True, f"Approved: {judgment.reasoning[:100]}..."
             return False, judgment.reasoning
 

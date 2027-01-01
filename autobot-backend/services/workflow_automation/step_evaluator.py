@@ -8,23 +8,19 @@ Workflow Step Evaluator Module
 LLM judge integration for evaluating workflow steps.
 """
 
-from typing import Set
-
 from autobot_shared.logging_manager import get_logger
 from judges import (
     DEGRADATION_EVALUATION_ERROR,
     DEGRADATION_JUDGE_UNAVAILABLE,
     ERROR_MODEL_SENTINEL,
 )
+from llm_shared.quality_judgment import APPROVING_VERDICTS
 from monitoring.prometheus_metrics import get_metrics_manager
 from type_defs.common import Metadata
 
 from .models import ActiveWorkflow, WorkflowStep, WorkflowStepStatus
 
 logger = get_logger(__name__)
-
-# Performance optimization: O(1) lookup for approval recommendations (Issue #326)
-APPROVAL_RECOMMENDATIONS: Set[str] = {"APPROVE", "CONDITIONAL"}
 
 
 class WorkflowStepEvaluator:
@@ -314,8 +310,8 @@ class WorkflowStepEvaluator:
             if judge_error:
                 return judge_error
 
-            should_approve_workflow = workflow_judgment.recommendation in APPROVAL_RECOMMENDATIONS
-            should_approve_security = security_judgment.recommendation in APPROVAL_RECOMMENDATIONS
+            should_approve_workflow = workflow_judgment.recommendation in APPROVING_VERDICTS
+            should_approve_security = security_judgment.recommendation in APPROVING_VERDICTS
             workflow_safety = self._extract_safety_score(workflow_judgment)
             security_safety = self._extract_safety_score(security_judgment)
             min_safety = min(workflow_safety, security_safety)

@@ -24,7 +24,13 @@ from typing import Any, Dict, List
 from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from llm_shared.json_utils import extract_json_object as _extract_json_object  # Issue #11520
-from llm_shared.quality_judgment import QualityAssessment, finite_score, judge_validated
+from llm_shared.quality_judgment import (
+    SCORE_SCHEMA,
+    QualityAssessment,
+    QualityVerdict,
+    finite_score,
+    judge_validated,
+)
 from llm_shared.types import LLMType
 from llm_shared.validated_llm import Completer, validate_against
 
@@ -75,10 +81,10 @@ DEGRADATION_JUDGE_UNAVAILABLE = "judge_unavailable"
 DEGRADATION_EVALUATION_ERROR = "evaluation_error"
 
 
-#: Recommendations a judgment may return. ``step_evaluator.APPROVAL_RECOMMENDATIONS``
-#: reads these values, so the enum in the schema is what keeps a judge from
+#: Recommendations a judgment may return, from the one verdict vocabulary. The approval gates
+#: read these values, so the enum in the schema is what keeps a judge from
 #: inventing a fifth one that the gate would silently treat as "not approved".
-RECOMMENDATIONS = ("APPROVE", "REJECT", "CONDITIONAL", "REVISE")
+RECOMMENDATIONS = tuple(verdict.value for verdict in QualityVerdict)
 
 #: JSON Schema every judgment reply must satisfy (#17307).
 #: Before this, ``_parse_llm_response`` indexed ``overall_score``,
@@ -91,7 +97,7 @@ RECOMMENDATIONS = ("APPROVE", "REJECT", "CONDITIONAL", "REVISE")
 JUDGMENT_SCHEMA: Dict[str, Any] = {
     "type": "object",
     "properties": {
-        "overall_score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+        "overall_score": SCORE_SCHEMA,
         "recommendation": {"type": "string", "enum": list(RECOMMENDATIONS)},
         "confidence": {"type": "string", "enum": [c.value for c in JudgmentConfidence]},
         "reasoning": {"type": "string"},
@@ -101,7 +107,7 @@ JUDGMENT_SCHEMA: Dict[str, Any] = {
                 "type": "object",
                 "properties": {
                     "dimension": {"type": "string", "enum": [d.value for d in JudgmentDimension]},
-                    "score": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+                    "score": SCORE_SCHEMA,
                     "confidence": {"type": "string", "enum": [c.value for c in JudgmentConfidence]},
                     "reasoning": {"type": "string"},
                     "evidence": {"type": "array", "items": {"type": "string"}},
@@ -158,6 +164,7 @@ class JudgmentResult:
             critique=self.reasoning,
             hint="; ".join(self.improvement_suggestions),
             threshold=threshold,
+            verdict=QualityVerdict(self.recommendation) if self.recommendation in RECOMMENDATIONS else None,
         )
 
 

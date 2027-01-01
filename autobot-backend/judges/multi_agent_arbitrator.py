@@ -10,17 +10,15 @@ resolving conflicts, and selecting optimal agent responses in multi-agent scenar
 """
 
 import json
-from typing import Any, Dict, FrozenSet, List
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from constants import AgentThresholds
+from llm_shared.quality_judgment import APPROVING_VERDICTS
 
 from . import BaseLLMJudge, JudgmentDimension, JudgmentResult
 
 logger = get_logger(__name__)
-
-# Issue #380: Module-level frozenset for approval recommendations
-_APPROVAL_RECOMMENDATIONS: FrozenSet[str] = frozenset({"APPROVE", "CONDITIONAL"})
 
 # Issue #398: Module-level constant for arbitration criteria documentation
 _ARBITRATION_CRITERIA_TEMPLATE = """
@@ -525,7 +523,7 @@ AGENT RESPONSES:
 
     def _simple_majority_consensus(self, evaluations: List[Dict]) -> Dict[str, Any]:
         """Simple majority based on recommendation approvals"""
-        approved_responses = [e for e in evaluations if e["evaluation"].recommendation in _APPROVAL_RECOMMENDATIONS]
+        approved_responses = [e for e in evaluations if e["evaluation"].recommendation in APPROVING_VERDICTS]
 
         if approved_responses:
             best_evaluation = max(approved_responses, key=lambda x: x["evaluation"].overall_score)
