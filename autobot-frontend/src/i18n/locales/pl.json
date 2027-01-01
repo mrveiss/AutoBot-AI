@@ -5383,7 +5383,9 @@
       "named": "{id} (przedstawia się jako: {name})"
     },
     "inbox": {
-      "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}). Starszych tu nie ma."
+      "truncated": "Wczytano tylko najnowsze oczekujące zatwierdzenia (limit: {limit}). Starszych tu nie ma.",
+      "loadFailed": "Nie udało się wczytać tego, co czeka na Twoją decyzję.",
+      "blocked": "Ta lista może być nieaktualna. Decyzje są zablokowane, dopóki nie uda się jej ponownie wczytać."
     }
   }
 }

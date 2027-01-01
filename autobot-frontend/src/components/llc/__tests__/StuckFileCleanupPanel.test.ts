@@ -64,6 +64,17 @@ beforeEach(() => {
   )
 })
 
+/** The proposal is still listed and neither button can be used, with the reason named to assistive technology. */
+function expectBlocked(wrapper: Awaited<ReturnType<typeof mountPanel>>) {
+  const buttons = wrapper.findAll('[data-testid="removal-proposals"] li button').slice(0, 2)
+  expect(buttons).toHaveLength(2)
+  for (const button of buttons) {
+    expect(button.attributes('disabled')).toBeDefined()
+    expect(button.attributes('aria-describedby')).toBe('removal-blocked-reason')
+  }
+  expect(wrapper.get('#removal-blocked-reason').text()).toBe(en.approvals.inbox.blocked)
+}
+
 describe('StuckFileCleanupPanel (#20234)', () => {
   it('lists only destructive-action proposals and approves one through the existing route', async () => {
     const wrapper = await mountPanel()
@@ -174,14 +185,14 @@ describe('StuckFileCleanupPanel removal proposals past one page (#20487)', () =>
     expect(wrapper.get('[data-testid="removals-truncated"]').text()).toContain('5000')
   })
 
-  it('leaves no old proposal and no stuck list when the reload after a decision fails', async () => {
+  it('blocks the proposals and drops the stuck list when the reload after a decision fails', async () => {
     const wrapper = await mountPanel()
     await wrapper.get('[data-testid="approval-details-toggle"]').trigger('click')
     get.mockRejectedValue(new HttpError(500, 'boom'))
     await wrapper.findAll('[data-testid="removal-proposals"] li button')[0].trigger('click')
     await flushPromises()
     expect(post).toHaveBeenCalledWith('/api/approval-gates/a1/approve', {})
-    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
+    expectBlocked(wrapper)
     expect(wrapper.find('[data-testid="stuck-files"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
   })
@@ -280,7 +291,7 @@ describe('StuckFileCleanupPanel on the shared approvals store (#20988)', () => {
     expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
   })
 
-  it('offers no decision on rows from an earlier read when a live re-read fails', async () => {
+  it('blocks the rows of an earlier read when a live re-read fails, until one succeeds', async () => {
     const wrapper = await mountPanel()
     expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(true)
     serve(() => {
@@ -288,8 +299,15 @@ describe('StuckFileCleanupPanel on the shared approvals store (#20988)', () => {
     })
     live.handler!({ event_type: 'approval_approved' })
     await flushPromises()
-    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
+    expectBlocked(wrapper)
+    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(false) // the waiting list says it
+
+    serve(() => PROPOSALS)
+    live.handler!({ event_type: 'approval_pending' })
+    await flushPromises()
+    expect(wrapper.find('#removal-blocked-reason').exists()).toBe(false)
+    const reject = wrapper.findAll('[data-testid="removal-proposals"] li button')[1]
+    expect(reject.attributes('disabled')).toBeUndefined()
   })
 
   it('offers nothing old while a retry of a failed status read is still out', async () => {
@@ -299,13 +317,16 @@ describe('StuckFileCleanupPanel on the shared approvals store (#20988)', () => {
     await flushPromises()
     get.mockReturnValue(new Promise(() => {}))
     await wrapper.find('[data-testid="load-error"] button').trigger('click')
-    expect(wrapper.find('[data-testid="removal-proposals"]').exists()).toBe(false)
+    expectBlocked(wrapper)
   })
 
-  it('says so when the pending list cannot be read', async () => {
+  it('says once that the pending list cannot be read, beside the waiting-for-you list', async () => {
     get.mockImplementation((url: string) =>
       url.includes('/approval-gates/pending') ? Promise.reject(new HttpError(500, 'boom')) : Promise.resolve(STATUS))
-    const wrapper = await mountPanel()
-    expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true)
+    const both = { components: { Panel, WaitingForYou }, template: '<div><WaitingForYou /><Panel /></div>' }
+    const page = mount(both, { global: { plugins: [i18n] } })
+    await flushPromises()
+    expect(page.findAll('[role="alert"]')).toHaveLength(1)
+    expect(page.get('[data-testid="waiting-load-error"]').text()).toContain(en.approvals.inbox.loadFailed)
   })
 })

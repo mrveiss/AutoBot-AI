@@ -5403,7 +5403,9 @@
       "named": "{id} (dēvē sevi: {name})"
     },
     "inbox": {
-      "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}). Vecāki šeit nav uzskaitīti."
+      "truncated": "Ielasīti tikai jaunākie gaidošie apstiprinājumi (ierobežojums: {limit}). Vecāki šeit nav uzskaitīti.",
+      "loadFailed": "Neizdevās ielādēt to, kas gaida jūsu lēmumu.",
+      "blocked": "Šis saraksts var būt novecojis. Lēmumi ir bloķēti, līdz to izdodas nolasīt atkārtoti."
     }
   }
 }

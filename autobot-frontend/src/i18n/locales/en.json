@@ -7500,7 +7500,9 @@
     "inbox": {
       "waitingForYou": "Waiting for you",
       "skipStep": "Skip step",
-      "truncated": "Only the newest {limit} pending approvals were read. Older ones are not listed here."
+      "truncated": "Only the newest {limit} pending approvals were read. Older ones are not listed here.",
+      "loadFailed": "Could not load what is waiting for you.",
+      "blocked": "This list may be out of date. Decisions are blocked until it can be read again."
     },
     "version": {
       "changed": "This request changed after you opened it. Read it again, then decide.",

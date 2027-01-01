@@ -149,3 +149,45 @@ describe('WaitingForYou approval versions (#23882)', () => {
     expect(post).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('WaitingForYou when the list cannot be read (#20487)', () => {
+  const down = () => get.mockRejectedValue(new HttpError(500, 'boom'))
+  const button = (wrapper: Awaited<ReturnType<typeof show>>['wrapper'], label: string) =>
+    wrapper.findAll('button').find((b) => b.text() === label)!
+
+  it('says so on a failed first read and offers to try again, instead of an empty page', async () => {
+    down()
+    const { wrapper } = await show()
+    const alert = wrapper.get('[data-testid="waiting-load-error"]')
+    expect(alert.text()).toContain(en.approvals.inbox.loadFailed)
+    expect(alert.text()).toContain(en.common.retry)
+    expect(wrapper.find('#waiting-blocked-reason').exists()).toBe(false)
+  })
+
+  it('keeps the rows readable after a failed re-read and blocks both decisions, naming why', async () => {
+    const { wrapper, store } = await show()
+    down()
+    await store.load()
+    await flushPromises()
+    expect(wrapper.text()).toContain('first text')
+    for (const label of [en.approvals.envelope.approve, en.approvals.envelope.reject]) {
+      expect(button(wrapper, label).attributes('disabled')).toBeDefined()
+      expect(button(wrapper, label).attributes('aria-describedby')).toBe('waiting-blocked-reason')
+    }
+    expect(wrapper.get('#waiting-blocked-reason').text()).toBe(en.approvals.inbox.blocked)
+  })
+
+  it('brings everything back once trying again succeeds', async () => {
+    const { wrapper, store } = await show()
+    down()
+    await store.load()
+    await flushPromises()
+    get.mockResolvedValue([ROW])
+    await button(wrapper, en.common.retry).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="waiting-load-error"]').exists()).toBe(false)
+    expect(wrapper.find('#waiting-blocked-reason').exists()).toBe(false)
+    expect(button(wrapper, en.approvals.envelope.approve).attributes('disabled')).toBeUndefined()
+    expect(button(wrapper, en.approvals.envelope.reject).attributes('disabled')).toBeUndefined()
+  })
+})

@@ -3,7 +3,7 @@
 <!-- Author: mrveiss -->
 <template>
   <div v-if="isAdmin || loadFailed">
-    <BaseAlert v-if="loadFailed" variant="error" class="mb-3" data-testid="load-error" :message="$t('llc.approvals.stuckCleanup.loadError')">
+    <BaseAlert v-if="statusFailed" variant="error" class="mb-3" data-testid="load-error" :message="$t('llc.approvals.stuckCleanup.loadError')">
       <template #actions>
         <BaseButton size="sm" @click="load">{{ $t('common.retry') }}</BaseButton>
       </template>
@@ -37,15 +37,16 @@
     <section v-if="isAdmin && pending.length > 0" class="p-3 mb-3 border rounded-md" data-testid="removal-proposals">
       <p class="font-semibold">{{ $t('llc.approvals.removals.title', { count: pending.length }) }}</p>
       <p class="text-sm text-secondary mb-2">{{ $t('llc.approvals.removals.hint') }}</p>
+      <p v-if="loadFailed" id="removal-blocked-reason" class="text-sm text-secondary mb-2">{{ $t('approvals.inbox.blocked') }}</p>
       <ul>
         <li v-for="item in pending" :id="`removal-card-${item.id}`" :key="item.id" data-approval-card tabindex="-1" class="flex flex-wrap items-center gap-3 py-1">
           <ApprovalChangedNotice v-if="versions.changed(item)" class="w-full" :fields="versions.changedFields(item)" @read="details.read(item)" />
           <span class="font-mono">{{ item.title }}</span>
           <span class="flex-1 text-secondary">{{ item.description }}</span>
-          <BaseButton size="sm" :disabled="store.deciding.has(item.id) || versions.changed(item) || !details.wasOpened(item.id)" :aria-describedby="details.wasOpened(item.id) ? undefined : `removal-reason-${item.id}`" @click="decide(item.id, 'approve')">
+          <BaseButton size="sm" :disabled="loadFailed || store.deciding.has(item.id) || versions.changed(item) || !details.wasOpened(item.id)" :aria-describedby="loadFailed ? 'removal-blocked-reason' : details.wasOpened(item.id) ? undefined : `removal-reason-${item.id}`" @click="decide(item.id, 'approve')">
             {{ $t('llc.approvals.removals.approve') }}
           </BaseButton>
-          <BaseButton size="sm" :disabled="store.deciding.has(item.id) || versions.changed(item)" @click="decide(item.id, 'reject')">
+          <BaseButton size="sm" :disabled="loadFailed || store.deciding.has(item.id) || versions.changed(item)" :aria-describedby="loadFailed ? 'removal-blocked-reason' : undefined" @click="decide(item.id, 'reject')">
             {{ $t('llc.approvals.removals.reject') }}
           </BaseButton>
           <ApprovalDetails
@@ -113,10 +114,8 @@ const isAdmin = ref(false)
 const statusFailed = ref(false)
 const status = ref<CleanupStatus | null>(null)
 const loadFailed = computed(() => statusFailed.value || (isAdmin.value && store.loadFailed))
-// After a failed read nothing from an earlier one is offered for a decision: it may be decided already.
-const pending = computed(() =>
-  loadFailed.value ? [] : store.pending.filter((row) => row.approval_type === 'destructive_action'),
-)
+// After a failed read the rows stay readable and none can be decided: they may be decided already.
+const pending = computed(() => store.pending.filter((row) => row.approval_type === 'destructive_action'))
 const resetting = ref(new Set<string>())
 
 const versions = useApprovalVersions(() => pending.value)

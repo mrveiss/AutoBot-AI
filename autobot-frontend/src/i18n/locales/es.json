@@ -6547,7 +6547,9 @@
       "named": "{id} (se identifica como: {name})"
     },
     "inbox": {
-      "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes. Las anteriores no aparecen aquí."
+      "truncated": "Solo se han leído las {limit} aprobaciones pendientes más recientes. Las anteriores no aparecen aquí.",
+      "loadFailed": "No se pudo cargar lo que espera su decisión.",
+      "blocked": "Puede que esta lista no esté al día. Las decisiones están bloqueadas hasta que pueda leerse de nuevo."
     }
   }
 }

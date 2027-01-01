@@ -6036,7 +6036,9 @@
       "named": "{id} (se présente comme : {name})"
     },
     "inbox": {
-      "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues. Les plus anciennes ne sont pas listées ici."
+      "truncated": "Seules les {limit} approbations en attente les plus récentes ont été lues. Les plus anciennes ne sont pas listées ici.",
+      "loadFailed": "Impossible de charger ce qui attend votre décision.",
+      "blocked": "Cette liste n’est peut-être plus à jour. Les décisions sont bloquées jusqu’à ce qu’elle puisse être relue."
     }
   }
 }

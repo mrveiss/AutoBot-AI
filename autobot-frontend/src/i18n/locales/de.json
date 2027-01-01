@@ -6538,7 +6538,9 @@
       "named": "{id} (nennt sich: {name})"
     },
     "inbox": {
-      "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen. Ältere sind hier nicht aufgeführt."
+      "truncated": "Nur die neuesten {limit} offenen Genehmigungen wurden gelesen. Ältere sind hier nicht aufgeführt.",
+      "loadFailed": "Was auf Sie wartet, konnte nicht geladen werden.",
+      "blocked": "Diese Liste ist möglicherweise veraltet. Entscheidungen sind gesperrt, bis sie wieder gelesen werden kann."
     }
   }
 }

@@ -7,9 +7,10 @@
   every approval surface shares. Removal proposals (destructive_action) stay with the cleanup
   panel, which shows them with the files they concern. A decision names the version that was read, and
   a row that changed on screen waits until the person says they have read it (#23882).
+  After a failed read the rows stay readable and none can be decided until a read succeeds (#20487).
 -->
 <script setup lang="ts">
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, BaseButton } from '@autobot/ui'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ApprovalChangedNotice from '@/components/approvals/ApprovalChangedNotice.vue'
@@ -44,8 +45,16 @@ function command(row: (typeof rows.value)[number]): string | null {
 </script>
 
 <template>
-  <section v-if="rows.length > 0 || store.truncated" class="space-y-3 mb-6" data-testid="waiting-for-you">
+  <section v-if="rows.length > 0 || store.truncated || store.loadFailed" class="space-y-3 mb-6" data-testid="waiting-for-you">
     <h3 class="text-lg font-semibold text-autobot-text-primary">{{ t('approvals.inbox.waitingForYou') }}</h3>
+    <BaseAlert v-if="store.loadFailed" variant="error" :message="t('approvals.inbox.loadFailed')" data-testid="waiting-load-error">
+      <template #actions>
+        <BaseButton size="sm" @click="store.load()">{{ t('common.retry') }}</BaseButton>
+      </template>
+    </BaseAlert>
+    <p v-if="store.loadFailed && rows.length > 0" id="waiting-blocked-reason" class="text-sm text-autobot-text-secondary">
+      {{ t('approvals.inbox.blocked') }}
+    </p>
     <BaseAlert v-if="reloadNeeded" variant="warning" :message="t('approvals.version.reload')" data-testid="approval-reload" />
     <BaseAlert
       v-if="store.truncated"
@@ -61,6 +70,7 @@ function command(row: (typeof rows.value)[number]): string | null {
       :deciding="store.deciding.has(row.id) || versions.changed(row)"
       :approve-blocked="approveBlocked(row)"
       :approve-describedby="`waiting-reason-${row.id}`"
+      :blocked-describedby="store.loadFailed ? 'waiting-blocked-reason' : undefined"
       :id="`waiting-card-${row.id}`"
       data-approval-card
       tabindex="-1"
