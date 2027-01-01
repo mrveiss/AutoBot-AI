@@ -280,16 +280,14 @@ function handleKeydown(event: KeyboardEvent): void {
  * keyed by the authenticated user's ID so the retrieval learner can
  * personalise future search results for each user independently.
  */
-async function _emitAnnotationFeedback(
-  card: SourceCard,
-  decision: 'accepted' | 'rejected',
-): Promise<void> {
+type Verdict = 'accepted' | 'rejected'
+async function _emitAnnotationFeedback(card: SourceCard, decision: Verdict, asked = query.value) {
   const userId = userStore.currentUser?.id ?? null
   try {
     await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/knowledge_base/rag-feedback`, {
       source_url: card.url,
       title: card.title,
-      query: query.value,
+      query: asked,
       decision,
       user_id: userId,
     })
@@ -301,7 +299,8 @@ async function _emitAnnotationFeedback(
 const { acceptIntoKnowledge } = useAcceptResearchSource(() => selectedBoardId.value)
 
 async function acceptSource(card: SourceCard): Promise<void> {
-  if (await acceptIntoKnowledge(card)) await _emitAnnotationFeedback(card, 'accepted')
+  const asked = query.value // the box may be edited while the page is being stored
+  if (await acceptIntoKnowledge(card)) await _emitAnnotationFeedback(card, 'accepted', asked)
 }
 
 async function rejectSource(card: SourceCard): Promise<void> {

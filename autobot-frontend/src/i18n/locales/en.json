@@ -4617,6 +4617,7 @@
       "acceptTooLarge": "The source wasn't added: the page is larger than {max} MB.",
       "acceptUnsupported": "The source wasn't added: the address holds neither a web page nor text.",
       "acceptPartial": "Only {stored} of {total} parts are stored. Accept again to store the rest.",
+      "acceptUnconfirmed": "The result could not be confirmed. Look in the knowledge base before trying again.",
       "browserConnected": "Browser connected",
       "browserDisconnected": "Browser disconnected",
       "btnResearch": "Research",

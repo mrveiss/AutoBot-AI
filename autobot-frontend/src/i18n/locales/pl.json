@@ -2636,7 +2636,8 @@
       "acceptForbidden": "Nie masz uprawnień do dodawania do bazy wiedzy.",
       "acceptTooLarge": "Nie dodano źródła: strona jest większa niż {max} MB.",
       "acceptUnsupported": "Nie dodano źródła: pod adresem nie ma ani strony internetowej, ani tekstu.",
-      "acceptPartial": "Zapisano tylko {stored} z {total} części. Zaakceptuj ponownie, aby zapisać resztę."
+      "acceptPartial": "Zapisano tylko {stored} z {total} części. Zaakceptuj ponownie, aby zapisać resztę.",
+      "acceptUnconfirmed": "Nie udało się potwierdzić wyniku. Przed ponowną próbą sprawdź bazę wiedzy."
     },
     "scopeSelector": {
       "label": "Zakres Wiedzy",

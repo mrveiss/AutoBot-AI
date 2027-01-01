@@ -266,14 +266,14 @@ async def _open_hop_session(
 async def _send_hop(
     session: aiohttp.ClientSession, method: str, url: str, headers: dict | None, body: dict | None, ssl: Any
 ) -> aiohttp.ClientResponse:
-    """Issue ONE hop with redirects disabled; the session is closed if the request itself fails."""
+    """Issue ONE hop with redirects disabled; the session is closed if the request fails or is cancelled."""
     try:
         # SSRF mitigated: _open_hop_session ran the real resolve_safe_ip guard on THIS hop's URL and
         # pinned the resolved public IP (defeats DNS-rebind); redirects are disabled so every hop is
         # re-validated rather than followed by aiohttp. py/full-ssrf here is a false positive; inline
         # codeql[...] comments do NOT dismiss alerts (#12307); see .github/codeql/codeql-config.yml.
         return await session.request(method, url, headers=headers, allow_redirects=False, ssl=ssl, **(body or {}))
-    except Exception:
+    except BaseException:  # a caller's time limit ends the request in CancelledError
         await session.close()
         raise
 

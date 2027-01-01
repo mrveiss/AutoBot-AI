@@ -17,6 +17,7 @@ import aiohttp
 from fastapi import HTTPException
 
 from autobot_shared.http_body import read_limited
+from autobot_shared.secret_redaction import redact_url_credentials
 from autobot_shared.ssot_config import config
 from knowledge.upload_rejections import UploadRejection, UploadRejectionCode
 from web_fetch.cache import WEB_FETCH_MAX_BYTES
@@ -42,6 +43,12 @@ async def _read_final_hop(url: str, seconds: float) -> "tuple[int, bytes, bool, 
     async with pinned_request_with_redirects("GET", url, timeout=timeout, hop_check=_web_addresses_only) as response:
         raw, longer = await read_limited(response, WEB_FETCH_MAX_BYTES)
         return response.status, raw, longer, response.headers.get("Content-Type", "")
+
+
+def shown_title(title: str) -> str:
+    """*title* as it may be stored and answered: one that is an address has its credentials masked."""
+    is_address = "://" in title and not any(c.isspace() for c in title)
+    return redact_url_credentials(title) if is_address else title
 
 
 async def fetch_page(url: str) -> "tuple[str, str, BodyKind]":

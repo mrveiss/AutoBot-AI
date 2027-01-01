@@ -457,7 +457,7 @@ Upload a document file to the knowledge base.
 Add content from a URL. Needs an administrator. The page is fetched by the server (public addresses only;
 up to five redirects are followed, and each address on the way is checked); a web page, plain text or JSON is
 taken, up to `AUTOBOT_WEB_FETCH_MAX_BYTES` (10 MB unless set). The entry keeps the address sent, not the one a
-redirect ended at.
+redirect ended at. Without a `title` the page's own is used; a title that is an address has its credentials masked.
 
 **Headers:** `Authorization: Bearer <token>`
 

@@ -3,14 +3,17 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Author: mrveiss -->
 <script setup lang="ts">
-/** One found source of KnowledgeResearchPanel, with Accept and Reject (#1256, #18745). */
+/** One found source of KnowledgeResearchPanel, with Reject and, for administrators, Accept (#1256, #18745). */
 import { computed } from 'vue'
 import { BaseAlert, BaseBadge, BaseButton, BaseCard } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import { useUserStore } from '@/stores/useUserStore'
 import type { SourceCard } from './knowledgeResearchTypes'
 
 const props = defineProps<{ card: SourceCard }>()
 defineEmits<{ accept: []; reject: [] }>()
+// Accept adds to the knowledge base, which the server allows administrators only.
+const userStore = useUserStore()
 
 const scoreVariant = computed(() => {
   const score = props.card.score ?? 0
@@ -56,6 +59,7 @@ const decision = computed(() => {
 
         <div v-if="!card.decision" class="flex gap-2">
           <BaseButton
+            v-if="userStore.isAdmin"
             variant="success"
             size="xs"
             data-testid="accept"

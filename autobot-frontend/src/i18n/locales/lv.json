@@ -2618,7 +2618,8 @@
       "acceptForbidden": "Jums nav atļaujas pievienot zināšanu bāzei.",
       "acceptTooLarge": "Avots netika pievienots: lapa ir lielāka par {max} MB.",
       "acceptUnsupported": "Avots netika pievienots: adresē nav ne tīmekļa lapas, ne teksta.",
-      "acceptPartial": "Saglabātas tikai {stored} no {total} daļām. Pieņemiet vēlreiz, lai saglabātu pārējās."
+      "acceptPartial": "Saglabātas tikai {stored} no {total} daļām. Pieņemiet vēlreiz, lai saglabātu pārējās.",
+      "acceptUnconfirmed": "Rezultātu neizdevās apstiprināt. Pirms mēģināt vēlreiz, pārbaudiet zināšanu bāzi."
     },
     "scopeSelector": {
       "label": "Zināšanu Apjoms",

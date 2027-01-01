@@ -47,8 +47,11 @@ AutoBot fetches the page itself and stores its text, not the summary shown on th
 - The card says **Accepted** only once the page is stored.
 - **Already in the knowledge base** means the same page with the same title was there before.
 - If the page cannot be added, the card says why and stays open, so you can try again or reject it.
+- If no answer comes, the card says that the result could not be confirmed. The page may still have been
+  stored, so look in the knowledge base before you try again.
+- A page stored only in part is reported with how much is there, and the card stays open.
 
-Adding needs an administrator. Pages over 10 MB (unless configured otherwise), files other than web pages,
+Only administrators see **Accept**, because adding needs one. Pages over 10 MB (unless configured otherwise), files other than web pages,
 text or JSON, and addresses that are not public are refused. Redirects are followed (up to five), as long as
 each one leads to a public web address.
 

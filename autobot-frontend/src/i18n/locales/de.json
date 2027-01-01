@@ -3498,7 +3498,8 @@
       "acceptForbidden": "Sie dürfen nichts zur Wissensdatenbank hinzufügen.",
       "acceptTooLarge": "Die Quelle wurde nicht hinzugefügt: Die Seite ist größer als {max} MB.",
       "acceptUnsupported": "Die Quelle wurde nicht hinzugefügt: Unter der Adresse liegt weder eine Webseite noch Text.",
-      "acceptPartial": "Nur {stored} von {total} Teilen sind gespeichert. Akzeptieren Sie erneut, um den Rest zu speichern."
+      "acceptPartial": "Nur {stored} von {total} Teilen sind gespeichert. Akzeptieren Sie erneut, um den Rest zu speichern.",
+      "acceptUnconfirmed": "Das Ergebnis konnte nicht bestätigt werden. Sehen Sie in der Wissensdatenbank nach, bevor Sie es erneut versuchen."
     },
     "scopeSelector": {
       "label": "Wissensbereich",

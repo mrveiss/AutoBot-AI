@@ -3408,7 +3408,8 @@
       "acceptForbidden": "No tienes permiso para añadir a la base de conocimiento.",
       "acceptTooLarge": "No se añadió la fuente: la página supera los {max} MB.",
       "acceptUnsupported": "No se añadió la fuente: la dirección no contiene una página web ni texto.",
-      "acceptPartial": "Solo se han guardado {stored} de {total} partes. Vuelve a aceptar para guardar el resto."
+      "acceptPartial": "Solo se han guardado {stored} de {total} partes. Vuelve a aceptar para guardar el resto.",
+      "acceptUnconfirmed": "No se pudo confirmar el resultado. Revise la base de conocimientos antes de volver a intentarlo."
     },
     "scopeSelector": {
       "label": "Alcance del Conocimiento",

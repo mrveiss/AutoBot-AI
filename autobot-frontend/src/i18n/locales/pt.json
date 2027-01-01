@@ -2638,7 +2638,8 @@
       "acceptForbidden": "Não tem permissão para adicionar à base de conhecimento.",
       "acceptTooLarge": "A fonte não foi adicionada: a página tem mais de {max} MB.",
       "acceptUnsupported": "A fonte não foi adicionada: o endereço não contém uma página web nem texto.",
-      "acceptPartial": "Apenas {stored} de {total} partes estão guardadas. Aceite novamente para guardar o resto."
+      "acceptPartial": "Apenas {stored} de {total} partes estão guardadas. Aceite novamente para guardar o resto.",
+      "acceptUnconfirmed": "Não foi possível confirmar o resultado. Verifique a base de conhecimento antes de tentar novamente."
     },
     "scopeSelector": {
       "label": "Escopo do Conhecimento",

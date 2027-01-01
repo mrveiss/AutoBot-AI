@@ -60,7 +60,7 @@ from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
 from api.knowledge_upload_limit import router as upload_limit_router
-from api.knowledge_url_page import fetch_page
+from api.knowledge_url_page import fetch_page, shown_title
 from api.queued_transcription import QUEUED_RESPONSES, queued_knowledge_link, queued_knowledge_upload
 from api.schemas_knowledge import (
     AddFactsRequest,
@@ -81,7 +81,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import require_principal_id
 from autobot_shared.redis_utils import decode_redis_value
-from autobot_shared.secret_redaction import redact_content
+from autobot_shared.secret_redaction import redact_content, redact_url_credentials
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
@@ -849,10 +849,11 @@ async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, s
         content, extracted_title = _sanitize_html_content(body)  # safe HTML parser, not regex (#549)
     else:  # text and JSON are kept as they are, not parsed as a page
         _, extracted_title, content = page_from_body(body, content_type, IngestProfile.DOCUMENT, url)
-    content = await storable_page_text(content, url, fallback_title or extracted_title)
+    title = shown_title(fallback_title or extracted_title)
+    content = await storable_page_text(content, url, title)
     if content is None:
         raise HTTPException(status_code=400, detail="Not stored: the page has no text or failed the content check")
-    return content, fallback_title or extracted_title or url
+    return content, title or shown_title(url)
 
 
 @router.post("/url", response_model=AddUrlResponse)
@@ -882,9 +883,8 @@ async def add_url_to_knowledge(
         autobot_kb_degradation_total.labels(endpoint="url_add", reason="kb_uninit").inc()
         raise InternalError("Knowledge base not initialized")
 
-    logger.info("Fetching content from URL: %s", request.url)
+    logger.info("Fetching content from URL: %s", redact_url_credentials(request.url))
 
-    # SSRF validation + fetch are fetch_page's, through _fetch_and_extract_url (#6533)
     content, title = await _fetch_and_extract_url(request.url, request.title or "")
 
     url_metadata: dict = {

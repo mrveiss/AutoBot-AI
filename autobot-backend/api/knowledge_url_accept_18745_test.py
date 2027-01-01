@@ -88,8 +88,8 @@ def _world(answer, **more):
             yield kb
 
 
-async def _accept(url: str = URL):
-    request = AddUrlRequest(url=url, title="Relay notes", tags=["web-research"])
+async def _accept(url: str = URL, title: str = "Relay notes"):
+    request = AddUrlRequest(url=url, title=title, tags=["web-research"])
     return await mod.add_url_to_knowledge(admin_check=True, request=request, req=SimpleNamespace(app=None, client=None))
 
 
@@ -108,6 +108,26 @@ async def test_the_fetched_page_is_stored_with_its_title_and_address() -> None:
         "url",
     )
     assert (metadata["owner_id"], answer.status) == ("alice", "success")
+
+
+@pytest.mark.asyncio
+async def test_without_a_title_the_pages_own_title_is_used() -> None:
+    with _world(_response(200, PAGE)) as kb:
+        answer = await _accept(title="")
+
+    assert (answer.title, kb.rows[answer.document_id]["metadata"]["title"]) == ("Relay", "Relay")
+
+
+@pytest.mark.asyncio
+async def test_a_title_that_is_an_address_loses_its_credentials() -> None:
+    secret = "x" * 12
+    address = f"https://reader:{secret}@example.com/article"
+    with _world(_response(200, PAGE)) as kb:
+        answer = await _accept(title=address)
+
+    row = kb.rows[answer.document_id]
+    assert "example.com" in answer.title
+    assert secret not in answer.title + row["metadata"]["title"] + row["content"]
 
 
 @pytest.mark.asyncio

@@ -2988,7 +2988,8 @@
       "acceptForbidden": "Vous n'êtes pas autorisé à ajouter à la base de connaissances.",
       "acceptTooLarge": "La source n'a pas été ajoutée : la page dépasse {max} Mo.",
       "acceptUnsupported": "La source n'a pas été ajoutée : l'adresse ne contient ni page web ni texte.",
-      "acceptPartial": "Seules {stored} parties sur {total} sont enregistrées. Acceptez à nouveau pour enregistrer le reste."
+      "acceptPartial": "Seules {stored} parties sur {total} sont enregistrées. Acceptez à nouveau pour enregistrer le reste.",
+      "acceptUnconfirmed": "Le résultat n'a pas pu être confirmé. Consultez la base de connaissances avant de réessayer."
     },
     "scopeSelector": {
       "label": "Portée des Connaissances",
