@@ -31,6 +31,9 @@ class _DictRedis:
     def hset(self, key, mapping):
         self.hashes.setdefault(key, {}).update(mapping)
 
+    def hsetnx(self, key, field, value):
+        self.hashes.setdefault(key, {}).setdefault(field, value)
+
     def hgetall(self, key):
         return dict(self.hashes.get(key, {}))
 

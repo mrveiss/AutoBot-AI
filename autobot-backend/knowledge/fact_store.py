@@ -109,8 +109,13 @@ _SOURCE_OBSERVATIONS = {
 }
 
 
-async def update_fact(fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None) -> bool:
+async def update_fact(
+    fact_id: str, content: str | None, metadata: Dict[str, Any], *, hash_content: str | None = None
+) -> bool:
     """Update an existing row. ``False`` when no such fact is recorded.
+
+    With *content* ``None`` the row keeps its content and content_hash: a caller that changes only metadata has no
+    text of its own to write, and what it read may be behind the row (#24338).
 
     When the update moves the fact's ``file_path``, the four source-liveness
     observations are reset (#17615 review). They are statements about the document
@@ -130,7 +135,10 @@ async def update_fact(fact_id: str, content: str, metadata: Dict[str, Any], *, h
         if row is None:
             return False
         locator_before = (row.metadata_json or {}).get(_LOCATOR_KEY)
-        for column, value in _row_values(content, metadata, hash_content=hash_content).items():
+        values = _row_values(row.content if content is None else content, metadata, hash_content=hash_content)
+        if content is None:
+            del values["content"], values["content_hash"]
+        for column, value in values.items():
             setattr(row, column, value)
         if (row.metadata_json or {}).get(_LOCATOR_KEY) != locator_before:
             for column, value in _SOURCE_OBSERVATIONS.items():

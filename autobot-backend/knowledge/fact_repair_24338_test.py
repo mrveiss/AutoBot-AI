@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import fakeredis
 import fakeredis.aioredis
@@ -187,6 +187,27 @@ async def test_a_count_made_while_the_rebuild_counts_is_not_written_over(rows) -
     await repair_fact_projections(kb)
 
     assert kb.redis_client.hget("kb:stats", "total_facts") == b"3"
+
+
+async def test_counters_that_cannot_be_read_are_not_corrected(rows) -> None:
+    kb = _KB()
+    kb.redis_client.hset("kb:stats", mapping={"total_facts": 2, "total_vectors": 2})
+    kb._aio.hgetall = AsyncMock(side_effect=ConnectionError("down"))
+
+    report = await repair_fact_projections(kb)
+
+    assert (report["status"], report["counters"]) == ("incomplete", "unchecked")
+    assert kb.redis_client.hmget("kb:stats", ["total_facts", "total_vectors"]) == [b"2", b"2"]
+
+
+async def test_a_counter_that_is_no_whole_number_is_set_to_the_count(rows) -> None:
+    kb = _KB()
+    kb.redis_client.hset("kb:stats", mapping={"total_facts": "2.0", "total_vectors": 2})
+
+    report = await repair_fact_projections(kb)
+
+    assert report["counters"] == "corrected"
+    assert kb.redis_client.hget("kb:stats", "total_facts") == b"2"
 
 
 async def test_a_counter_does_not_go_below_zero() -> None:

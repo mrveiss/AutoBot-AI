@@ -222,11 +222,10 @@ class ExternalConnectorAdapter(AbstractConnector):
                 continue
             if self._selected_streams and name not in self._selected_streams:
                 continue
-            name = self._without_credentials(name)  # it goes to the screen
             sources.append(
                 SourceInfo(
-                    source_id="stream:%s" % name,
-                    name=name,
+                    source_id="stream:%s" % name,  # the ids hold the stream's own name, or they name no stream
+                    name=self._without_credentials(name),  # it goes to the screen
                     path=name,
                     content_type="application/json",
                     size_bytes=0,

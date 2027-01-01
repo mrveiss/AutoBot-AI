@@ -23,6 +23,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
 from knowledge.fact_delete import FACT_NOT_FOUND
+from knowledge.ownership_index import without_ownership
 
 if TYPE_CHECKING:
     import redis
@@ -215,11 +216,14 @@ class VersioningMixin:
         # as a new version -- a local-only redaction left that second write raw.
         target_version["content"] = redact_content(target_version["content"])
         # #24338: through update_fact, so the row holds the revert too, and search is embedded again.
+        # Who owns and sees the fact stays as it is now: an old version must not bring back a share since withdrawn.
         result = await self.update_fact(
-            fact_id, content=target_version["content"], metadata=dict(target_version.get("metadata") or {})
+            fact_id, content=target_version["content"], metadata=without_ownership(target_version.get("metadata"))
         )
         if result.get("status") != "success":
-            raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
+            if not (result.get("saved") or result.get("search_stale")):
+                raise RuntimeError("the reverted version of fact %s was not saved" % fact_id)
+            target_version["search_stale"] = True
         return True
 
     async def revert_to_version(self, fact_id: str, version: int, created_by: str = None) -> Dict[str, Any]:
@@ -246,11 +250,16 @@ class VersioningMixin:
             )
 
             logger.info("Reverted fact %s to version %d", fact_id, version)
+            stale = bool(target_version.get("search_stale"))
+            message = f"Successfully reverted to version {version}"
+            if stale:
+                message = f"Reverted to version {version} and saved; search has not been updated"
             return {
                 "status": "success",
                 "fact_id": fact_id,
                 "reverted_to": version,
-                "message": f"Successfully reverted to version {version}",
+                "search_stale": stale,
+                "message": message,
             }
 
         except Exception as e:

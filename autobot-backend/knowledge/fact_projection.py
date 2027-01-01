@@ -356,7 +356,13 @@ class FactProjectionMixin:
         return None
 
     async def _durable_update_or_adopt(
-        self, fact_id: str, content: str, metadata: Dict[str, Any], *, hash_content: str | None = None
+        self,
+        fact_id: str,
+        content: str,
+        metadata: Dict[str, Any],
+        *,
+        hash_content: str | None = None,
+        keep_content: bool = False,
     ) -> bool:
         """Update the row, or write one if this fact predates it. ``False`` if deleted.
 
@@ -369,11 +375,13 @@ class FactProjectionMixin:
         Args:
             hash_content: raw, pre-redaction content for the durable content_hash
                 column (#13708 round 4) -- see fact_store._row_values for why.
+            keep_content: *content* is what the caller read, not a new text: an existing row keeps its own.
         """
         # Lazy: see the module docstring on why fact_store is not imported at module scope.
         from knowledge import fact_store
 
-        if await fact_store.update_fact(fact_id, content, metadata, hash_content=hash_content):
+        row_content = None if keep_content else content
+        if await fact_store.update_fact(fact_id, row_content, metadata, hash_content=hash_content):
             return True
         if not await asyncio.to_thread(self.redis_client.exists, "fact:%s" % fact_id):
             return False

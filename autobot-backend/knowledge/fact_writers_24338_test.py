@@ -113,3 +113,46 @@ async def test_a_row_written_before_the_delete_looks_fills_the_old_hash(row, mon
     assert (await kb.delete_fact("f1"))["status"] == "success"
 
     assert kb.redis_client.hmget("fact:f1", ["content", "category_id"]) == [b"newer", b"c1"]
+
+
+async def test_a_tag_over_a_store_in_flight_puts_no_old_text_back(row, monkeypatch) -> None:
+    """The store has written its row and, before the tag writes the hash, its hash too."""
+    kb = _KB()
+    row.content, row.content_hash = "newer", "the-hash-of-the-raw-newer"
+
+    async def _the_store_lands(_fact_id: str) -> None:
+        kb.redis_client.hset("fact:f1", "content", "newer")
+
+    monkeypatch.setattr("knowledge.fact_store._note_for_embedding_switch", _the_store_lands)
+
+    await kb.add_tags_to_fact("f1", ["new"])
+
+    assert (row.content, row.content_hash) == ("newer", "the-hash-of-the-raw-newer")
+    assert kb.redis_client.hget("fact:f1", "content") == b"newer"
+
+
+async def test_a_revert_keeps_who_may_see_the_fact(row) -> None:
+    kb = _KB()
+    then = {"title": "then", "owner_id": "u9", "visibility": "shared", "shared_with": ["u2"]}
+
+    await kb._apply_version_to_fact("f1", {"content": "an earlier text", "metadata": then})
+
+    assert {key: row.metadata_json.get(key) for key in ("owner_id", "visibility", "shared_with")} == {
+        "owner_id": "u1",
+        "visibility": "private",
+        "shared_with": None,
+    }
+
+
+async def test_a_revert_whose_vectors_failed_says_it_is_saved(row) -> None:
+    kb = _KB()
+    kb.vector_store = MagicMock()
+    kb._revectorize_fact = AsyncMock(side_effect=ConnectionError("down"))
+    kb.get_version = AsyncMock(return_value={"status": "success", "version": {"content": "an earlier text"}})
+    kb.create_version = AsyncMock()
+
+    answer = await kb.revert_to_version("f1", 1)
+
+    assert (answer["status"], answer["search_stale"], row.content) == ("success", True, "an earlier text")
+    assert "saved" in answer["message"]
+    kb.create_version.assert_awaited_once()

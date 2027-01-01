@@ -43,6 +43,20 @@ async def write_fact_entries(
         await asyncio.to_thread(kb.redis_client.sadd, "user:facts:%s" % owner_id, fact_id)
 
 
+async def write_fact_hash(
+    redis_client: Any, key: str, decoded: Dict[str, Any], metadata: Dict[str, Any], *, keep_text: bool
+) -> None:
+    """Write an updated fact's hash. With *keep_text* its text and time are only filled in where missing.
+
+    What was read may by now be behind a store of the same fact, and putting it back would undo that (#24338).
+    """
+    text = {"content": decoded["content"], "timestamp": decoded.get("timestamp", "")}
+    mapping = {"metadata": json.dumps(metadata), **({} if keep_text else text)}
+    await asyncio.to_thread(redis_client.hset, key, mapping=mapping)
+    for field, value in text.items() if keep_text else ():
+        await asyncio.to_thread(redis_client.hsetnx, key, field, value)
+
+
 async def add_missing_projection(kb: Any, fact_id: str, content: str, metadata: Dict[str, Any]) -> None:
     """Add what Redis lacks of the fact in this row; the text, metadata and time of its hash stay as they are.
 

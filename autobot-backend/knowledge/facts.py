@@ -25,7 +25,7 @@ from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_content_hash import FactContentHashMixin
 from knowledge.fact_delete import FACT_NOT_FOUND, FactDeleteMixin, delete_fact_vector
-from knowledge.fact_entries import write_fact_entries
+from knowledge.fact_entries import write_fact_entries, write_fact_hash
 from knowledge.fact_projection import FactProjectionMixin
 from knowledge.fact_redis_codec import (  # noqa: F401 -- names stay patchable here
     _apply_usage_fields,
@@ -1031,25 +1031,25 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             merge_update_metadata(current_metadata, metadata, touch=touch)
             # #15663: durable row first, then projection — an update that only reached Redis is one a restart undoes.
             if not await self._durable_update_or_adopt(
-                fact_id, decoded["content"], current_metadata, hash_content=raw_new_content
+                fact_id,
+                decoded["content"],
+                current_metadata,
+                hash_content=raw_new_content,
+                keep_content=content is None,
             ):
                 return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
-            await asyncio.to_thread(
-                self.redis_client.hset,
-                fact_key,
-                mapping={
-                    "content": decoded["content"],
-                    "metadata": json.dumps(current_metadata),
-                    "timestamp": decoded.get("timestamp", ""),
-                },
-            )
+            await write_fact_hash(self.redis_client, fact_key, decoded, current_metadata, keep_text=content is None)
             await sync_fact_quarantine(self.redis(), fact_id)  # #21957, #21990: from the stored metadata
             if ownership_changed(previous, current_metadata) and getattr(self, "ownership_manager", None):
                 await reindex_ownership(self.ownership_manager, fact_id, previous, current_metadata)
 
             new_content = None if content is None else decoded["content"]
-            if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
-                return stale
+            try:
+                if stale := await carry_update_to_vectors(self, fact_id, new_content, current_metadata, metadata):
+                    return stale
+            except Exception as e:
+                logger.error("Fact %s is saved, its vectors were not updated: %s", fact_id, e)
+                return {"status": "error", "message": "Knowledge operation failed", "fact_id": fact_id, "saved": True}
 
             return {"status": "success", "fact_id": fact_id, "action": "updated"}
 
