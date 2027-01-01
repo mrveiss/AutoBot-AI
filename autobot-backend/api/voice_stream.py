@@ -20,7 +20,7 @@ Protocol (JSON messages):
     {"type": "ping"}
   The connection asks the same right and offers the same voices as the routes (api/voice_access.py, #24385):
   without the right it is closed with 4003, and a frame naming a voice that is not offered is answered with an
-  error "voice.not_offered" and is not spoken.
+  error "voice.not_offered" and its "tts_end", and is not spoken.
   "speak" and "speak_sentence" may carry "sentence_id" (a string, at most 64 characters); every answer about
   that sentence carries it back, a refusal included.
 
@@ -332,6 +332,7 @@ async def _asks_offered_voice(msg: dict, ws: WebSocket, ctx: dict) -> bool:
         return False
     refusal = {"type": "error", "code": VOICE_NOT_OFFERED_CODE, "message": "That voice is not available"}
     await _send_json(ws, {**refusal, **_sentence_ref(msg)})
+    await _send_json(ws, {"type": "tts_end", **_sentence_ref(msg)})  # a page opened before this waits for it
     return False
 
 

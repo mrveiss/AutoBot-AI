@@ -104,6 +104,9 @@ def test_a_role_without_the_right_is_closed(role, fixture_wav) -> None:
 def test_a_frame_is_spoken_only_in_an_offered_voice(kind, role, voice_id, spoken, fixture_wav) -> None:
     with _connection(role, fixture_wav) as (socket, tts, _):
         answer = _say(socket, voice_id, kind)
+        if not spoken:  # an open older page waits for the end before it goes on with the replies behind it
+            socket.send_json({"type": "ping"})  # so a missing end fails here and does not hang
+            assert socket.receive_json() == {"type": "tts_end", "sentence_id": "s1"}
     assert tts.stream_or_synthesize.call_count == (1 if spoken else 0)
     if spoken:
         assert answer["type"] == "tts_audio" and base64.b64decode(answer["data"])
