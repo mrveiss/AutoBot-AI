@@ -10,6 +10,7 @@ Replaced: who the request names, the audit writers, the rate limit and the store
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import string
 from functools import partial
@@ -22,6 +23,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from api import chat as chat_api
+from api import chat_streaming
 from api import secrets as secrets_api
 from api import secrets_audit
 from api.chat_streaming import attach_scope
@@ -318,11 +320,23 @@ async def test_a_chat_route_passes_the_command_as_typed(chat_routes, world, hist
 
 @pytest.mark.parametrize("route", ["message", "direct"])
 async def test_no_log_line_of_a_chat_route_carries_the_value(chat_routes, caplog, route):
-    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger=chat_streaming.logger.name)  # the logger's own level is INFO
     value = _scan_changes()
 
     await _send(route, f"/secrets add t token {value}")
 
-    assert value not in caplog.text
+    assert value[:8] not in caplog.text  # a prefix: the line is cut at 50 characters
     if route == "message":
         assert "/secrets add **********"[:50] in caplog.text
+
+
+async def test_a_turn_cancelled_during_the_command_still_leaves_its_masked_line(monkeypatch):
+    monkeypatch.setattr(SecretsCommand, "execute", AsyncMock(side_effect=asyncio.CancelledError))
+    persist = AsyncMock()
+    stand_in = SimpleNamespace(_persist_user_message=persist)
+    stream = ChatWorkflowManager.process_message_stream(stand_in, "chat-1", f"/secrets add db password {_VALUE}")
+
+    with pytest.raises(asyncio.CancelledError):
+        await anext(stream)
+
+    assert persist.await_args.args == ("chat-1", "/secrets add **********")

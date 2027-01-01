@@ -12,9 +12,11 @@ message or the request body's ``context`` is read for it.
 
 from __future__ import annotations
 
+import asyncio
 from typing import List
 
 from async_chat_workflow import WorkflowMessage
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from slash_command_handler import SlashCommandResult, get_slash_command_handler
 from slash_secrets_command import SecretsCommand, masked_chat_text, secrets_command_args
@@ -61,7 +63,11 @@ async def secrets_turn(manager, session_id: str, message: str, auth_scope: dict 
     """The whole turn of a ``/secrets`` command, as the caller in *auth_scope* (none: refused)."""
     request = (auth_scope or {}).get(HTTP_REQUEST_SCOPE_KEY)
     command = SecretsCommand(secrets_command_args(message), session_id, request)
-    result = await command.execute()  # first: only then is it known whether the typed name is a secret's
-    await manager._persist_user_message(session_id, masked_chat_text(message, command.named_secret))
+    try:
+        result = await command.execute()  # first: only then is it known whether the typed name is a secret's
+    finally:  # also when the client goes away mid-command, as the store may have changed by then
+        line = masked_chat_text(message, command.named_secret)
+        write = fire_and_forget(manager._persist_user_message(session_id, line), name="secrets-command-history")
+        await asyncio.shield(write)  # a cancelled turn leaves the write running
     async for item in _reply(session_id, result, []):
         yield item
