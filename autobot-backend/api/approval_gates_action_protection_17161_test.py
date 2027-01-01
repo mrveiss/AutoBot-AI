@@ -25,6 +25,7 @@ from services.knowledge.collection_space_stamp_action import register_stamp_acti
 from services.legacy_transcript_disposal_action import register_disposal_action
 from services.oauth_bundle_strip_action import register_strip_action
 from services.orphan_storage_cleanup_action import register_cleanup_action
+from testkit.approval_chain import approval_chain  # noqa: F401 -- fixture
 
 _PERSON = {
     "username": "pat",
@@ -50,11 +51,9 @@ def _jsonb_as_json(element, compiler, **kw):
 
 
 @pytest.fixture
-def executed(monkeypatch) -> AsyncMock:
+def executed(approval_chain, monkeypatch) -> AsyncMock:  # noqa: F811
     """The five real registrations in an emptied registry; the returned mock stands in for the deletion."""
     for name, empty in (
-        ("_REGISTRY", {}),
-        ("_PROPOSERS", {}),
         ("_SERVER_ONLY", set()),
         ("_ADMIN_ONLY", set()),
         ("_DECISION_REVIEWS", {}),
@@ -69,7 +68,6 @@ def executed(monkeypatch) -> AsyncMock:
     for context in _ADMIN_DECIDES:
         monkeypatch.setitem(approval_execution._REGISTRY, context["action"], handler)
     monkeypatch.setattr(approval_execution, "_publish_completion", AsyncMock())
-    monkeypatch.setattr(ApprovalGateService, "_notify", AsyncMock())
     monkeypatch.setattr(route, "requester_names", AsyncMock(return_value={}))
     monkeypatch.setattr("api.approval_gates_approver.audit_log", AsyncMock(return_value=True))
     monkeypatch.setattr(_ADMINS, AsyncMock(return_value={uuid.UUID(_ADMIN["user_id"])}))  # one administrator
