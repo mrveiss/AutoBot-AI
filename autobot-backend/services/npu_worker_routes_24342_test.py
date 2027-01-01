@@ -7,21 +7,22 @@
 The real client runs against the Windows worker's routes and against the container worker's server.
 """
 
-import importlib.util
 import inspect
 import re
-import sys
-from unittest.mock import MagicMock
 
 import pytest
 
 from autobot_shared.npu import integration
-from autobot_shared.paths import project_root
 from npu_integration import NPUWorkerClient
-from testkit.npu_worker_http import LetterManager, WorkerHttp, windows_worker, windows_worker_modules
+from testkit.npu_worker_http import (
+    LetterManager,
+    WorkerHttp,
+    container_worker,
+    windows_worker,
+    windows_worker_modules,
+)
 
 _MODEL = "nomic-embed-text"
-_CONTAINER = project_root() / "autobot-infrastructure" / "autobot-npu-worker" / "docker"
 _NOT_TAKEN = {404, 405, 422}
 
 
@@ -73,7 +74,7 @@ async def test_the_windows_worker_takes_every_request(_in_the_windows_worker):
     _check_paths(http)
     assert list(answers["models"]["loaded_models"]) == []
     assert answers["load"] == {"status": "success", "model_id": _MODEL, "mock": False}
-    assert answers["batch"] == {"success": True, "embeddings": [[1.0, 1.0, 0.1]], "mock": False}
+    assert answers["batch"] == {"success": True, "embeddings": [[1.0, 1.0, 0.1]], "mock": False, "cache_hit": False}
     # It generates no text, and says so
     assert [answers[name]["success"] for name in ("inference", "text", "knowledge")] == [False, False, False]
 
@@ -97,24 +98,12 @@ async def test_an_unsigned_load_is_refused(_in_the_windows_worker):
     assert worker.loaded_models == {}
 
 
-def _load(monkeypatch, name: str, filename: str):
-    spec = importlib.util.spec_from_file_location(name, _CONTAINER / filename)
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, name, module)
-    spec.loader.exec_module(module)
-    return module
-
-
 async def test_the_container_worker_takes_every_request(monkeypatch, tmp_path):
-    monkeypatch.setitem(sys.modules, "structlog", MagicMock())  # the image's logger; the server configures it
-    manager = _load(monkeypatch, "npu_model_manager", "npu_model_manager.py")
-    monkeypatch.setattr(manager, "OPENVINO_AVAILABLE", False)  # stand-in models, no device
-    server = _load(monkeypatch, "npu_inference_server_24342", "npu_inference_server.py")
-    monkeypatch.setattr(server, "model_manager", manager.NPUModelManager(model_cache_dir=str(tmp_path)))
+    server, _ = container_worker(monkeypatch, tmp_path)
     client, http = _client(server.app)
 
     answers = await _every_call(client)
 
     _check_paths(http)
     assert {status for _, _, status in http.calls} == {200}
-    assert answers["batch"] == {"success": False, "error": "The worker returned no embedding"}
+    assert answers["batch"] == {"success": False, "error": "The worker returned no embedding", "unsupported": True}

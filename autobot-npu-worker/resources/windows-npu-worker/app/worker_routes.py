@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 from api_schemas import NPUTaskRequest, NPUTaskResponse, WorkerModelLoadRequest
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from inference_threads import STOPPING, WorkerStopping
 from worker_caller_auth import INSTANCE, MAIN_HOST_ONLY
 from worker_settings import DEFAULT_PORT, DEFAULT_SEMANTIC_SEARCH_TOP_K, SUPPORTED_MODELS, config
 
@@ -241,6 +242,8 @@ class WorkerRoutesMixin:
                 result=result,
                 processing_time_ms=processing_time,
             )
+        except WorkerStopping as e:
+            raise HTTPException(status_code=503, detail=STOPPING) from e
         except Exception as e:
             logger.error(f"Inference failed for task {task_id}: {e}")
             raise HTTPException(status_code=500, detail="Inference failed") from e
@@ -278,6 +281,8 @@ class WorkerRoutesMixin:
                 "real_inference": real_inference,
                 "cache_utilized": use_cache,
             }
+        except WorkerStopping as e:
+            raise HTTPException(status_code=503, detail=STOPPING) from e
         except Exception as e:
             logger.error(f"Embedding generation failed: {e}")
             raise HTTPException(status_code=500, detail="Embedding generation failed") from e
@@ -313,6 +318,8 @@ class WorkerRoutesMixin:
                 "processing_time_ms": processing_time,
                 "device": device,
             }
+        except WorkerStopping as e:
+            raise HTTPException(status_code=503, detail=STOPPING) from e
         except Exception as e:
             logger.error(f"Semantic search failed: {e}")
             raise HTTPException(status_code=500, detail="Semantic search failed")

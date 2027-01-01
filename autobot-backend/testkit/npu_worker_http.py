@@ -8,14 +8,20 @@ No socket is opened: requests go into the app in this process.
 """
 
 import asyncio
+import importlib.util
+import sys
 import time
 from functools import cache
+from unittest.mock import MagicMock
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI
 
+from autobot_shared.paths import project_root
 from testkit.npu_worker_app import WorkerApp
+
+_CONTAINER = project_root() / "autobot-infrastructure" / "autobot-npu-worker" / "docker"
 
 
 class _Answer:
@@ -108,3 +114,21 @@ class LetterManager:
 
     def generate_embedding(self, text: str, _model_name: str) -> list[float]:
         return [float(text.count("a")), float(text.count("b")), 0.1]
+
+
+def _load_from_container(monkeypatch, name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, _CONTAINER / filename)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def container_worker(monkeypatch, cache_dir):
+    """The container worker's server with its model manager, without a device: ``(server, manager module)``."""
+    monkeypatch.setitem(sys.modules, "structlog", MagicMock())  # the image's logger; the server configures it
+    manager = _load_from_container(monkeypatch, "npu_model_manager", "npu_model_manager.py")
+    monkeypatch.setattr(manager, "OPENVINO_AVAILABLE", False)  # stand-in models
+    server = _load_from_container(monkeypatch, "npu_inference_server_24342", "npu_inference_server.py")
+    monkeypatch.setattr(server, "model_manager", manager.NPUModelManager(model_cache_dir=str(cache_dir)))
+    return server, manager

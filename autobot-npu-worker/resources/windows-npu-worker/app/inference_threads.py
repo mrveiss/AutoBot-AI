@@ -19,7 +19,11 @@ import weakref
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
-_STOPPING = "The worker is shutting down; the model call was not run"
+STOPPING = "The worker is shutting down; the model call was not run"
+
+
+class WorkerStopping(RuntimeError):
+    """The shutdown kept a model call from running."""
 
 
 def _free(lock: asyncio.Lock, done: asyncio.Future) -> None:
@@ -43,13 +47,13 @@ class InferenceThreads:
 
         The lock is given back by the thread's end, not by the caller's: a cancelled request leaves its thread
         running, and the model stays taken until that thread is done. A call that the shutdown kept from running
-        raises ``RuntimeError``.
+        raises :class:`WorkerStopping`.
         """
         lock = self._model_locks.setdefault(model_name, asyncio.Lock())
         await lock.acquire()
         try:
             if self._closing:
-                raise RuntimeError(_STOPPING)
+                raise WorkerStopping(STOPPING)
             future = asyncio.get_running_loop().run_in_executor(self._executor, work, *args)
         except BaseException:
             lock.release()
@@ -60,7 +64,7 @@ class InferenceThreads:
         except asyncio.CancelledError:
             if not future.cancelled():  # the caller was cancelled, not the queued call
                 raise
-            raise RuntimeError(_STOPPING) from None
+            raise WorkerStopping(STOPPING) from None
 
     async def close(self) -> None:
         """Wait for the calls that run; the ones still queued are dropped."""

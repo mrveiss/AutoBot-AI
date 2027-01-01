@@ -50,13 +50,21 @@ def prompt_for(task_type: str, data: Dict[str, Any]) -> Tuple[str, int] | None:
 
 
 async def embed_texts(run_inference: RunInference, data: Dict[str, Any]) -> Dict[str, Any]:
-    """One vector for each of ``data["texts"]``; ``mock`` unless the worker says every one of them is real."""
-    embeddings, mock = [], False
+    """One vector for each of ``data["texts"]``.
+
+    ``mock`` unless the worker says every one of them is real; ``cache_hit`` when any came from its cache. A worker
+    that answers without an error and without a ``result`` makes no vectors: ``unsupported``.
+    """
+    embeddings, mock, cache_hit = [], False, False
     for text in data.get("texts", []):
         answer = await run_inference(model_id=data.get("model_id", "default"), input_text=text, task_type=EMBED)
-        result = answer.get("result") or {}
-        if not result.get("embedding"):
-            return {"success": False, "error": answer.get("error") or "The worker returned no embedding"}
+        result = answer.get("result")
+        if not (result and result.get("embedding")):
+            failed = {"success": False, "error": answer.get("error") or "The worker returned no embedding"}
+            if result is None and not answer.get("error"):
+                failed["unsupported"] = True
+            return failed
         embeddings.append(result["embedding"])
         mock = mock or result.get("mock") is not False
-    return {"success": True, "embeddings": embeddings, "mock": mock}
+        cache_hit = cache_hit or bool(result.get("cache_hit"))
+    return {"success": True, "embeddings": embeddings, "mock": mock, "cache_hit": cache_hit}

@@ -994,6 +994,8 @@ class NPUWorkerManager(AsyncInitializable):
 
         # Remove from registry
         del self._workers[worker_id]
+        self._unprobed.pop(worker_id, None)
+        self._pulse_failure_counts.pop(worker_id, None)
 
         # Close and remove client
         if worker_id in self._worker_clients:

@@ -177,7 +177,9 @@ Utilization, temperature and power are not in the answer, because the worker can
 device could only be assumed. `npu_available` is true for a GPU too; `npu_present` says whether an NPU was listed.
 An answer about embeddings names the device that made the vectors, cached ones included, and `null` when they do not
 share one. `optimized_for_npu` is true only for a model whose session is on the NPU. A semantic search answers
-`mock: true` when the query's or a document's vector was made up. In `/device-info`, `default_openvino_device` is the default of the
+`mock: true`: the `semantic_search` task on
+`/inference` when the query's or a document's vector was made up, `/search/semantic` when the query's was (the caller
+sends that route the document vectors). In `/device-info`, `default_openvino_device` is the default of the
 device selection; a session can be on another one, which `selected_device` and the model entries name.
 
 Tokenizing and inference run in threads, so `/health` answers while a model works. One call runs per model at a time,

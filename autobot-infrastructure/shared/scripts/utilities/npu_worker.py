@@ -385,7 +385,7 @@ class NPUWorker:
         """The queue the outcome belongs to, and the outcome as it is published."""
         try:
             task = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):  # RecursionError: nested too deeply to be read
             task = None
         if not isinstance(task, dict):
             logger.error("❌ A queued task is not a JSON object")

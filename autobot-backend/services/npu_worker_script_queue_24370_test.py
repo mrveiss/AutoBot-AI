@@ -117,7 +117,9 @@ async def test_a_completed_task_has_one_outcome_and_leaves_the_processing_queue(
 
 
 @pytest.mark.parametrize(
-    "unreadable", [b"not json", b"[1]", b'{"task_id": "\xff"}'], ids=["no-json", "no-object", "no-utf-8"]
+    "unreadable",
+    [b"not json", b"[1]", b'{"task_id": "\xff"}', b"[" * 100_000],
+    ids=["no-json", "no-object", "no-utf-8", "nested-too-deeply"],
 )
 async def test_a_task_that_cannot_be_parsed_is_published_as_failed_and_counted(unreadable):
     redis = _redis()

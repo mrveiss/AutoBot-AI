@@ -298,3 +298,23 @@ def test_the_limit_is_the_workers_setting(monkeypatch, configured, expected):
     monkeypatch.setattr(settings, "config", {"performance": {"max_concurrent_tasks": configured}})
 
     assert settings.get_max_concurrent_tasks() == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "request_body"),
+    [
+        ("/inference", {"task_type": "embedding_generation", "model_name": _MODEL, "input_data": {"text": "a"}}),
+        ("/embedding/generate", ["a"]),
+        ("/search/semantic?query_text=a", {"document_embeddings": [[1.0, 1.0]], "document_metadata": [{}]}),
+    ],
+    ids=["inference", "embeddings", "search"],
+)
+async def test_a_request_during_the_shutdown_is_told_so(monkeypatch, tmp_path, path, request_body):
+    _runtime(monkeypatch, [])
+    worker = _Worker(await _loaded_manager(tmp_path))
+    await worker.inference_threads.close()
+
+    async with _client(worker) as client:
+        answer = await client.post(path, json=request_body)
+
+    assert (answer.status_code, answer.json()["detail"]) == (503, _WORKER["inference_threads"].STOPPING)

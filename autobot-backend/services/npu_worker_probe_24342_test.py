@@ -7,14 +7,23 @@
 The manager's real probe and the real client run against the worker's real routes.
 """
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import numpy
 import pytest
 
 from models.npu_models import NPUWorkerDefinition, NPUWorkerStatus, WorkerStatus
 from npu_integration import NPUWorkerClient
+from services import npu_worker_manager, npu_worker_probe
 from services.npu_worker_manager import NPUWorkerManager
-from testkit.npu_worker_http import LetterManager, WorkerHttp, windows_worker, windows_worker_modules
+from testkit.npu_worker_http import (
+    LetterManager,
+    WorkerHttp,
+    container_worker,
+    windows_worker,
+    windows_worker_modules,
+)
 
 _ID = "w1"
 _URL = "http://worker"
@@ -121,3 +130,104 @@ async def test_the_next_health_check_keeps_the_note_until_a_probe_runs():
     await manager._pulse_check_worker(_ID)
     await manager._check_worker_health(_ID)
     assert manager.stored[-1].error_message is None
+
+
+async def test_a_model_that_breaks_after_a_pass_fails_the_next_probe():
+    worker = await _loaded(LetterManager())
+    manager, http = _manager(worker)
+    await manager._pulse_check_worker(_ID)
+    assert manager._pulse_failure_counts == {}
+
+    worker._model_manager = _BrokenManager()
+    await manager._pulse_check_worker(_ID)
+
+    assert http.calls[-1] == ("POST", "/inference", 500)
+    assert manager._pulse_failure_counts == {_ID: 1}
+
+
+async def test_an_answer_from_the_cache_is_no_pass(monkeypatch):
+    monkeypatch.setattr(npu_worker_probe, "uuid4", lambda: SimpleNamespace(hex="same"))  # so the text repeats
+    manager, _ = _manager(await _loaded(LetterManager()))
+    await manager._pulse_check_worker(_ID)
+    manager._pulse_failure_counts[_ID] = 2
+
+    await manager._pulse_check_worker(_ID)
+
+    assert manager.stored[-1].error_message == f"Not probed: the answer of {_MODEL} came from the worker's cache"
+    assert manager._pulse_failure_counts == {_ID: 2}  # neither added to nor cleared
+
+
+@pytest.mark.parametrize("also_embedding", [False, True], ids=["chat-only", "chat-and-embedding"])
+async def test_the_windows_worker_is_never_asked_for_text(also_embedding):
+    worker = windows_worker(LetterManager())
+    await worker.load_and_optimize_model("llama3.2:1b-instruct-q4_K_M")
+    if also_embedding:
+        await worker.load_and_optimize_model(_MODEL)
+    manager, http = _manager(worker)
+
+    for _ in range(8):  # the model is picked at random
+        await manager._pulse_check_worker(_ID)
+
+    assert manager._pulse_failure_counts == {}
+    assert all(status == 200 for _, _, status in http.calls)
+    assert [body["model_id"] for body in http.bodies] == ([_MODEL] * 8 if also_embedding else [])
+
+
+class _Compiled:
+    """A compiled container model: its output is numbers."""
+
+    def create_infer_request(self):
+        tensor = SimpleNamespace(data=numpy.array([0.1, 0.2]))
+        return SimpleNamespace(infer=lambda _inputs: None, get_output_tensor=lambda _index: tensor)
+
+
+class _Failing:
+    def create_infer_request(self):
+        raise RuntimeError("device lost")
+
+
+async def _container(monkeypatch, tmp_path, model_id: str, compiled):
+    server, module = container_worker(monkeypatch, tmp_path)
+    monkeypatch.setattr(module, "np", numpy, raising=False)
+    await server.model_manager.load_model(model_id, {})
+    server.model_manager.loaded_models[model_id]["compiled_model"] = compiled
+    return _manager(server)
+
+
+@pytest.mark.parametrize("compiled", [None, _Compiled()], ids=["stand-in", "compiled"])
+@pytest.mark.parametrize(
+    ("model_id", "why"),
+    [
+        (_MODEL, f"the worker returns no vectors for {_MODEL}"),
+        ("llama3", "the answer of llama3 holds no generated text"),
+    ],
+    ids=["embedding-model", "chat-model"],
+)
+async def test_an_answering_container_worker_is_not_probed(monkeypatch, tmp_path, model_id, why, compiled):
+    manager, http = await _container(monkeypatch, tmp_path, model_id, compiled)
+
+    await manager._pulse_check_worker(_ID)
+
+    assert http.calls[-1] == ("POST", "/inference", 200)
+    assert manager.stored[-1].error_message == f"Not probed: {why}"
+    assert manager._pulse_failure_counts == {}
+
+
+@pytest.mark.parametrize("model_id", [_MODEL, "llama3"])
+async def test_a_container_model_that_cannot_run_counts_as_a_failure(monkeypatch, tmp_path, model_id):
+    manager, _ = await _container(monkeypatch, tmp_path, model_id, _Failing())
+
+    await manager._pulse_check_worker(_ID)
+
+    assert manager._pulse_failure_counts == {_ID: 1}
+
+
+async def test_a_removed_worker_leaves_no_note_and_no_count(monkeypatch):
+    monkeypatch.setattr(npu_worker_manager, "publish_event", AsyncMock())
+    manager, _ = _manager(windows_worker())
+    manager.redis_client, manager._save_workers_to_config = None, AsyncMock()
+    manager._unprobed[_ID], manager._pulse_failure_counts[_ID] = "Not probed: x", 2
+
+    await manager.remove_worker(_ID)
+
+    assert (manager._unprobed, manager._pulse_failure_counts) == ({}, {})
