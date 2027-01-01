@@ -11,7 +11,10 @@ import { ref } from 'vue'
 const fetchVoices = vi.fn()
 let token = 'first'
 
-vi.mock('@autobot/ui', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
+vi.mock('@autobot/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast: vi.fn() }),
+}))
 vi.mock('@/composables/useVoiceProfiles', () => ({ useVoiceProfiles: () => ({ voices: ref([]), fetchVoices }) }))
 vi.mock('@/utils/buildAuthenticatedWsUrl', () => ({ buildAuthenticatedWsSubprotocols: () => ['bearer', token] }))
 vi.mock('@/utils/debugUtils', () => ({
