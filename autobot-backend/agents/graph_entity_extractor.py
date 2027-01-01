@@ -61,6 +61,7 @@ from typing import Any, Dict, List, Set, Tuple
 from agents.graph_entity_writer import create_entities_in_graph
 from agents.knowledge_extraction_agent import KnowledgeExtractionAgent
 from autobot_memory_graph import AutoBotMemoryGraph
+from autobot_memory_graph.held_writes import held_write
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_llm_logger
 from models.atomic_fact import AtomicFact, FactType, TemporalType
@@ -186,9 +187,8 @@ class GraphEntityExtractor:
         self.confidence_threshold = confidence_threshold
         self.enable_relationship_inference = enable_relationship_inference
 
-        # Fact type → graph entity type. Every value is in ENTITY_TYPES, or create_entity
-        # refuses it (#13840). The vocabulary names no kind of statement, so all but an
-        # instruction are CONTEXT.
+        # Fact type → graph entity type; create_entity refuses a type outside ENTITY_TYPES
+        # (#13840). The vocabulary names no kind of statement, so most are CONTEXT.
         self.fact_to_entity_mapping = {
             FactType.FACT: "CONTEXT",
             FactType.INSTRUCTION: "TASK",
@@ -227,8 +227,6 @@ class GraphEntityExtractor:
     ) -> None:
         """
         Execute the main extraction pipeline steps.
-
-        Issue #620.
         """
         # Step 1: Combine messages into text for extraction
         combined_text = self._combine_messages(messages)
@@ -249,6 +247,7 @@ class GraphEntityExtractor:
         # Step 4: Process relationships
         await self._process_relationships(entity_candidates, high_confidence_facts, created_entities, result)
 
+    @held_write
     @error_boundary(
         component="graph_entity_extractor",
         function="extract_and_populate",
@@ -264,7 +263,7 @@ class GraphEntityExtractor:
         """
         Extract entities from conversation and populate graph.
 
-        Issue #620: Refactored with extracted pipeline helper.
+        Held (#13840): stores nothing, calls no model and returns None (held_writes).
 
         Args:
             conversation_id: Unique conversation identifier

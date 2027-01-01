@@ -249,7 +249,11 @@ class TestUpdateGraphTaskWritesUnderTheSessionOwner:
         import tasks.memory_tasks as mt
 
         graph = self._graph()
-        with patch("autobot_memory_graph.AutoBotMemoryGraph", return_value=graph):
+        writer = mt._write_turn_graph.__wrapped__  # below the held point (#13840)
+        with (
+            patch("autobot_memory_graph.AutoBotMemoryGraph", return_value=graph),
+            patch.object(mt, "_write_turn_graph", writer),
+        ):
             await mt._async_update_graph("s1", [{"name": "N", "type": "t", "properties": {}}], [], ALICE_ID, "org-1")
 
         owner = graph.get_or_create_entity.await_args.kwargs["owner"]

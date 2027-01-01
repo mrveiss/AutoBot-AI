@@ -30,6 +30,7 @@ from autobot_memory_graph.owner_scope import OwnerScope
 from models.atomic_fact import AtomicFact, FactType, TemporalType
 
 _OWNER = OwnerScope.for_user("user-a")  # #18825: extraction is stamped with the requesting principal
+_EXTRACT = GraphEntityExtractor.extract_and_populate.__wrapped__  # the pipeline below the held point (#13840)
 
 # ============================================================================
 # Fixtures
@@ -148,7 +149,7 @@ async def test_extract_and_populate_basic(entity_extractor, mock_extraction_agen
         {"role": "assistant", "content": "Fixed by increasing timeout to 30s"},
     ]
 
-    result = await entity_extractor.extract_and_populate(conversation_id="test-123", messages=messages, owner=_OWNER)
+    result = await _EXTRACT(entity_extractor, conversation_id="test-123", messages=messages, owner=_OWNER)
 
     # Verify extraction agent was called (composition)
     mock_extraction_agent.extract_facts_from_text.assert_called_once()
@@ -172,7 +173,7 @@ async def test_extract_and_populate_with_relationships(entity_extractor, mock_me
         {"role": "assistant", "content": "Fixed timeout, added caching feature"},
     ]
 
-    result = await entity_extractor.extract_and_populate(conversation_id="test-456", messages=messages, owner=_OWNER)
+    result = await _EXTRACT(entity_extractor, conversation_id="test-456", messages=messages, owner=_OWNER)
 
     # Verify relationships were created
     if result.entities_created > 1:
@@ -182,7 +183,7 @@ async def test_extract_and_populate_with_relationships(entity_extractor, mock_me
 @pytest.mark.asyncio
 async def test_extract_and_populate_empty_messages(entity_extractor):
     """Test handling of empty message list."""
-    result = await entity_extractor.extract_and_populate(conversation_id="test-empty", messages=[], owner=_OWNER)
+    result = await _EXTRACT(entity_extractor, conversation_id="test-empty", messages=[], owner=_OWNER)
 
     # Should return early with no entities
     assert result.entities_created == 0
@@ -210,9 +211,7 @@ async def test_extract_and_populate_confidence_threshold(entity_extractor, mock_
 
     messages = [{"role": "user", "content": "test"}]
 
-    result = await entity_extractor.extract_and_populate(
-        conversation_id="test-threshold", messages=messages, owner=_OWNER
-    )
+    result = await _EXTRACT(entity_extractor, conversation_id="test-threshold", messages=messages, owner=_OWNER)
 
     # Should filter out low-confidence facts
     assert result.facts_analyzed == 1
@@ -545,7 +544,7 @@ async def test_extract_and_populate_handles_extraction_error(entity_extractor, m
 
     messages = [{"role": "user", "content": "test"}]
 
-    result = await entity_extractor.extract_and_populate(conversation_id="test-error", messages=messages, owner=_OWNER)
+    result = await _EXTRACT(entity_extractor, conversation_id="test-error", messages=messages, owner=_OWNER)
 
     # Verify graceful error handling
     assert len(result.errors) > 0

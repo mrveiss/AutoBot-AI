@@ -152,9 +152,13 @@ class TestAsyncUpdateGraph:
 
     @staticmethod
     async def _run(graph, entities, relations):
-        with patch("autobot_memory_graph.AutoBotMemoryGraph", return_value=graph):
-            import tasks.memory_tasks as mt
+        import tasks.memory_tasks as mt
 
+        writer = mt._write_turn_graph.__wrapped__  # below the held point (#13840)
+        with (
+            patch("autobot_memory_graph.AutoBotMemoryGraph", return_value=graph),
+            patch.object(mt, "_write_turn_graph", writer),
+        ):
             return await mt._async_update_graph("sess-1", entities, relations, "user-1")  # #18825: owner required
 
     @pytest.mark.asyncio

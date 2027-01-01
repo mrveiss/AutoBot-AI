@@ -25,6 +25,7 @@ Design decisions:
 
 import asyncio
 
+from autobot_memory_graph.held_writes import HELD_CONDITION, held_write
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.worker_loop import run_in_worker_loop
@@ -159,11 +160,20 @@ async def _async_update_graph(
     """Write entities and relations into AutoBotMemoryGraph under the session owner's scope (#18825).
 
     Raises ``OwnerScopeRequired`` when ``user_id`` is missing: no owner, no write.
+    The write is held (#13840): what a turn gave must go with its chat first.
     """
-    from autobot_memory_graph import AutoBotMemoryGraph
     from autobot_memory_graph.owner_scope import OwnerScope
 
     owner = OwnerScope.for_user(user_id, org_id)  # fails closed before any connection is opened
+    held = {"status": "held", "reason": HELD_CONDITION, "entities_written": 0, "relations_written": 0}
+    return await _write_turn_graph(session_id, entities, relations, owner) or held
+
+
+@held_write
+async def _write_turn_graph(session_id: str, entities: list, relations: list, owner) -> dict:
+    """One turn's entities and relations, with what failed counted."""
+    from autobot_memory_graph import AutoBotMemoryGraph
+
     graph = AutoBotMemoryGraph()
     await graph.initialize()
 
@@ -360,7 +370,8 @@ def update_graph_task(
 
     Returns:
         Dict with ``status``, ``entities_written``, ``relations_written``.
-        ``status == "rejected"`` (nothing written, no retry) when ``user_id`` is missing.
+        ``status == "rejected"`` (nothing written, no retry) when ``user_id`` is missing,
+        ``"held"`` (nothing written) while the write is off (#13840).
     """
     from autobot_memory_graph.owner_scope import OwnerScopeRequired
 

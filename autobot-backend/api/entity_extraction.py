@@ -39,6 +39,7 @@ from api.schemas_knowledge import (
     ExtractionMessage,
 )
 from auth_middleware import get_current_user
+from autobot_memory_graph.held_writes import HELD_CONDITION
 from autobot_memory_graph.owner_scope import OwnerScope, OwnerScopeRequired
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
@@ -123,6 +124,26 @@ def _log_extraction_result(request_id: str, result: ExtractionResult) -> None:
     )
 
 
+def _held_result(conversation_id: str) -> ExtractionResult:
+    """The answer while extraction is held: nothing analyzed, nothing stored, and why (#13840)."""
+    reason = f"Entity extraction is off (#13840): {HELD_CONDITION}"
+    return ExtractionResult(conversation_id=conversation_id, errors=[reason])
+
+
+def _result_content(result: ExtractionResult, request_id: str) -> dict:
+    """One conversation's answer."""
+    return {
+        "success": len(result.errors) == 0,
+        "conversation_id": result.conversation_id,
+        "facts_analyzed": result.facts_analyzed,
+        "entities_created": result.entities_created,
+        "relations_created": result.relations_created,
+        "processing_time": result.processing_time,
+        "errors": result.errors,
+        "request_id": request_id,
+    }
+
+
 def _build_extraction_response(result: ExtractionResult, request_id: str) -> JSONResponse:
     """
     Build JSONResponse from extraction result.
@@ -138,16 +159,7 @@ def _build_extraction_response(result: ExtractionResult, request_id: str) -> JSO
     """
     return JSONResponse(
         status_code=200,
-        content={
-            "success": len(result.errors) == 0,
-            "conversation_id": result.conversation_id,
-            "facts_analyzed": result.facts_analyzed,
-            "entities_created": result.entities_created,
-            "relations_created": result.relations_created,
-            "processing_time": result.processing_time,
-            "errors": result.errors,
-            "request_id": request_id,
-        },
+        content=_result_content(result, request_id),
         media_type="application/json; charset=utf-8",
     )
 
@@ -189,13 +201,13 @@ async def extract_entities(
         # Convert Pydantic messages to dict format (Issue #665: uses helper)
         messages_dict = _prepare_extraction_messages(extraction_request.messages)
 
-        # Execute entity extraction
+        # Execute entity extraction; None while it is held (#13840)
         result: ExtractionResult = await extractor.extract_and_populate(
             conversation_id=extraction_request.conversation_id,
             messages=messages_dict,
             session_metadata=extraction_request.session_metadata,
             owner=owner,
-        )
+        ) or _held_result(extraction_request.conversation_id)
 
         # Log completion (Issue #665: uses helper)
         _log_extraction_result(request_id, result)
@@ -283,19 +295,10 @@ def _process_extraction_results(results: List, batch_request: "BatchExtractionRe
                     "request_id": request_id,
                 }
             )
+        elif result is None:  # held (#13840): not a success
+            failed_results.append(_result_content(_held_result(conv_id), request_id))
         else:
-            successful_results.append(
-                {
-                    "success": len(result.errors) == 0,
-                    "conversation_id": result.conversation_id,
-                    "facts_analyzed": result.facts_analyzed,
-                    "entities_created": result.entities_created,
-                    "relations_created": result.relations_created,
-                    "processing_time": result.processing_time,
-                    "errors": result.errors,
-                    "request_id": request_id,
-                }
-            )
+            successful_results.append(_result_content(result, request_id))
 
     return successful_results, failed_results
 

@@ -5,9 +5,10 @@
 """Automatic memory-graph writes that are switched off (#13840).
 
 These entries stay off until each is found by its exact id and is removed together with its chat, user or
-secret. Held: the conversation entry (create and append), the user, the chat session, the secret and the
-session activity, each marked :func:`held_write`, and the initializer's conversation migration, marked
-:func:`held_migration`. No setting turns one on. The change that meets that condition removes the decorator.
+secret. Held: the conversation entry (create and append), the user, the chat session, the secret, the
+session activity, the extraction from a conversation and the memory task's write from a turn, each marked
+:func:`held_write`, and the initializer's conversation migration, marked :func:`held_migration`. No setting
+turns one on. The change that meets that condition removes the decorator.
 """
 
 import functools
