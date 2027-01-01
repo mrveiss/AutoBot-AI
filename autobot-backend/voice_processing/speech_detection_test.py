@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
+from autobot_shared.logging_once import reset_log_once
 from voice_processing import speech_detection, speech_recognition
 from voice_processing.models import AudioInput, SpeechRecognitionResult
 from voice_processing.providers.generic_provider import GenericProvider
@@ -234,7 +235,7 @@ async def test_a_missing_package_is_warned_about_once(monkeypatch, caplog):
     engine = SpeechRecognitionEngine.__new__(SpeechRecognitionEngine)
     monkeypatch.setattr(speech_detection, "_model", None)
     monkeypatch.setitem(sys.modules, "silero_vad", None)
-    speech_recognition._warn_detection_package_missing.cache_clear()
+    reset_log_once(speech_recognition.logger)
     for _request in range(3):
         assert await engine._detect_speech_segments(_audio(_silence(1.0))) == SpeechDetection(UNAVAILABLE)
     assert len(_warnings(caplog)) == 1

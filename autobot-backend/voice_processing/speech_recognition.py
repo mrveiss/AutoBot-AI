@@ -10,7 +10,7 @@ Extracted from voice_processing_system.py as part of Issue #381 god class refact
 """
 
 import asyncio
-import functools
+import logging
 import time
 from typing import Any, Dict, List, Optional
 
@@ -20,6 +20,7 @@ from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.env_registry import env
 from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_constants import VoiceRecognitionConfig
 from constants.speech_constants import GOOGLE_WEB_SPEECH_URL
 from memory import TaskPriority  # canonical enum (#10626)
@@ -40,12 +41,6 @@ logger = get_logger(__name__)
 
 #: The language a voice command is heard in when the caller names none; the status probe asks about it (#23678).
 DEFAULT_COMMAND_LANGUAGE = "en"
-
-
-@functools.cache
-def _warn_detection_package_missing(reason: str) -> None:
-    """Warn once per process: every later request would say the same (#16807)."""
-    logger.warning("%s; not repeated by this process", reason, exc_info=True)
 
 
 class SpeechRecognitionEngine:
@@ -446,7 +441,8 @@ class SpeechRecognitionEngine:
         try:
             return await detect_speech(audio_input, audio)
         except SpeechDetectionUnavailable as e:
-            _warn_detection_package_missing(str(e))
+            # Once per process: every later request would say the same (#16807).
+            log_once(logger, logging.WARNING, "no-detection", "%s; not repeated by this process", e, exc_info=True)
         except asyncio.TimeoutError:
             logger.warning("Speech detection did not answer in time (audio_id=%s)", audio_input.audio_id)
         except Exception:  # the model runtime raises its own exception types
