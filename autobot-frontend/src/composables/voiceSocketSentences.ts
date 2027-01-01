@@ -58,7 +58,7 @@ export function sentenceEnded(id: unknown): void {
   if (at >= 0) _awaited.splice(at, 1)
 }
 
-/** Whether audio carrying *id* is still waited for. Without an id (an older server) it cannot be told: play it. */
+/** Whether a frame carrying *id* is still waited for. Without an id (an older server) it cannot be told: take it. */
 export function wantsAudio(id: unknown): boolean {
   return id === undefined || _at(id) >= 0
 }

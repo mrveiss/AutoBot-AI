@@ -831,12 +831,11 @@ def _delete_voice_profile(voice_id: str) -> None:
             logger.info("Delete of voice %s refused: held by %d render(s)", voice_id, _voice_leases[voice_id])
             raise HTTPException(409, detail={"code": VOICE_IN_USE_CODE, "message": "Voice is in use by a synthesis"})
         sf_path = VOICES_DIR / f"{voice_id}.safetensors"
-        if sf_path.exists():
-            sf_path.unlink()
         del meta["voices"][voice_id]
-        _save_metadata(meta)
+        _save_metadata(meta)  # before the file goes: a write that fails leaves the voice whole
         with _cache_lock:
             _voice_cache.pop(voice_id, None)
+        sf_path.unlink(missing_ok=True)
 
 
 @app.delete("/voices/{voice_id}")

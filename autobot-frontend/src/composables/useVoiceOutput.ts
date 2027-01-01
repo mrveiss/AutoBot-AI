@@ -465,9 +465,9 @@ function _scheduleBuffer(ctx: AudioContext, audioBuffer: AudioBuffer): void {
     _activeChunkCount--
     if (_activeChunkCount <= 0) {
       _activeChunkCount = 0
-      // Not idle if the NEXT sentence is already buffering: clearing here fires watch(isSpeaking)
-      // in useVoiceConversation, which reopens the mic in the gap between sentences (#12460).
-      if (!_preroll.holding) isSpeaking.value = false
+      // Not idle while a whole WAV waits behind or the NEXT sentence buffers: clearing then fires watch(isSpeaking) in
+      // useVoiceConversation, which reopens the mic over it, or in the gap between sentences (#12460).
+      if (!_preroll.holding && !_currentSource) isSpeaking.value = false
     }
   }
 
@@ -667,7 +667,7 @@ async function _playAudioChunkFromBase64(base64Data: string): Promise<void> {
   } catch (e) {
     logger.error('playAudioChunk error:', e)
     if (stopSeq === _stopSeq) notifySpeechUnavailable() // #13299: a lost chunk is said, as over HTTP
-    if (_activeChunkCount <= 0) isSpeaking.value = false
+    if (_activeChunkCount <= 0 && !_currentSource) isSpeaking.value = false
   }
 }
 
@@ -750,12 +750,13 @@ function _connectTtsWs(): Promise<WebSocket> {
         logger.warn('Voice WS message parse error:', e)
         return
       }
+      if (msg.type !== 'error' && !wantsAudio(msg.sentence_id)) return // late, of a stopped or replaced sentence
       // Internal: audio playback owned here.
       if (msg.type === 'tts_start') {
         // #12460: the utterance's text sizes its pre-roll before any audio exists.
         _beginUtterance(typeof msg.text === 'string' ? msg.text : '')
         sentenceStarted(msg.sentence_id)
-      } else if (msg.type === 'tts_audio' && msg.data && wantsAudio(msg.sentence_id)) {
+      } else if (msg.type === 'tts_audio' && msg.data) {
         socketAudio(_playAudioChunkFromBase64(msg.data))
       } else if (msg.type === 'tts_end') {
         // #12460: the backend sends tts_end even on a mid-stream failure, so this
