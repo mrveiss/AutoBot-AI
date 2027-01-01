@@ -19,7 +19,7 @@ DOC_PATTERNS = [
     "*.md",  # Any markdown files in root
 ]
 
-# Files to exclude (e.g., test results, node_modules).
+# Files to exclude. The indexer, the docs watcher and the populate script read this one list (#19342).
 EXCLUDE_PATTERNS = [
     "**/node_modules/**",
     "**/venv/**",
@@ -28,6 +28,16 @@ EXCLUDE_PATTERNS = [
     "**/.pytest_cache/**",
     "**/system-state.md",  # generated run state, not documentation
     "**/.*",  # any hidden path segment: the docs sync's `.~tmp~` staging dir, dotfiles (#20968)
+    "**/*_old.*",
+    "**/*_backup.*",
+    "**/*.tmp",
+    "**/*.bak",
+    "**/*.log",
+    "**/archives/**",
+    "**/reports/finished/**",
+    "**/changelog/**",
+    "**/feature-records/**",
+    "**/_index.md",
 ]
 
 

@@ -90,7 +90,6 @@ from services.knowledge.doc_indexer import (  # noqa: E402 — after sys.modules
     _load_hash_cache,
     _normalize_path,
     _save_hash_cache,
-    _should_exclude,
     get_doc_indexer_service,
 )
 from tests.fixtures import read_text_async, write_text_async  # noqa: E402
@@ -232,25 +231,6 @@ class TestHashCache:
         with patch(f"{_MODULE}.HASH_CACHE_FILE", nested):
             _save_hash_cache({"k": "v"})
         assert nested.exists()
-
-
-class TestShouldExclude:
-    """Tests for _should_exclude()."""
-
-    def test_excludes_backup_file(self) -> None:
-        assert _should_exclude("/docs/guide_backup.md")
-
-    def test_excludes_tmp_file(self) -> None:
-        assert _should_exclude("/docs/guide.tmp")
-
-    def test_excludes_archives_path(self) -> None:
-        assert _should_exclude("/docs/archives/old.md")
-
-    def test_does_not_exclude_normal_md(self) -> None:
-        assert not _should_exclude("/docs/features/authentication.md")
-
-    def test_excludes_log_file(self) -> None:
-        assert _should_exclude("/logs/debug.log")
 
 
 # ---------------------------------------------------------------------------

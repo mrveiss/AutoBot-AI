@@ -139,7 +139,7 @@ def _validate_path_security(path: str, project_root: str) -> JSONResponse | None
 
 # #14015: module level so the route decorator can clear it. A route bound
 # BELOW its own internal budget converts a slow success into a guaranteed 504.
-ANALYSIS_TIMEOUT = 180  # 3 minute timeout for git operations
+OWNERSHIP_ANALYSIS_TIMEOUT = 180  # 3 minute timeout for git operations
 
 
 async def _run_ownership_analysis(analyzer, path: str, pattern_list: list, days: int):
@@ -158,14 +158,14 @@ async def _run_ownership_analysis(analyzer, path: str, pattern_list: list, days:
     try:
         coro = analyzer.analyze_ownership(path, pattern_list, days)
         if asyncio.iscoroutine(coro):
-            return await asyncio.wait_for(coro, timeout=ANALYSIS_TIMEOUT)
+            return await asyncio.wait_for(coro, timeout=OWNERSHIP_ANALYSIS_TIMEOUT)
         else:
             return await asyncio.wait_for(
                 asyncio.get_running_loop().run_in_executor(None, lambda: coro),
-                timeout=ANALYSIS_TIMEOUT,
+                timeout=OWNERSHIP_ANALYSIS_TIMEOUT,
             )
     except asyncio.TimeoutError:
-        logger.warning("Ownership analysis timed out after %d seconds", ANALYSIS_TIMEOUT)
+        logger.warning("Ownership analysis timed out after %d seconds", OWNERSHIP_ANALYSIS_TIMEOUT)
         return None
 
 
@@ -325,7 +325,7 @@ async def _cache_ownership_result(result: dict, source_id: str) -> None:
 
 
 @router.get("/analysis")
-@bounded(ANALYSIS_TIMEOUT + ROUTE_DEADLINE_GRACE)
+@bounded(OWNERSHIP_ANALYSIS_TIMEOUT + ROUTE_DEADLINE_GRACE)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_ownership_analysis",
@@ -373,7 +373,7 @@ async def get_ownership_analysis(
             return JSONResponse(
                 {
                     "status": "partial",
-                    "message": f"Analysis timed out after {ANALYSIS_TIMEOUT}s. Try with fewer patterns.",
+                    "message": f"Analysis timed out after {OWNERSHIP_ANALYSIS_TIMEOUT}s. Try with fewer patterns.",
                     "summary": {},
                 }
             )
@@ -394,7 +394,7 @@ async def get_ownership_analysis(
 
 
 @router.get("/expertise")
-@bounded(ANALYSIS_TIMEOUT + ROUTE_DEADLINE_GRACE)
+@bounded(OWNERSHIP_ANALYSIS_TIMEOUT + ROUTE_DEADLINE_GRACE)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_expertise_scores",
@@ -453,7 +453,7 @@ async def get_expertise_scores(
 
 
 @router.get("/knowledge-gaps")
-@bounded(ANALYSIS_TIMEOUT + ROUTE_DEADLINE_GRACE)
+@bounded(OWNERSHIP_ANALYSIS_TIMEOUT + ROUTE_DEADLINE_GRACE)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_knowledge_gaps",

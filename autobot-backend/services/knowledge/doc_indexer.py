@@ -16,7 +16,6 @@ import asyncio
 import hashlib
 import json
 import os
-import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -122,18 +121,6 @@ TIER_3_DIRS_EXTRA = [
     "docs/developer",
 ]
 
-EXCLUDE_PATTERNS = [
-    r".*_old\.",
-    r".*_backup\.",
-    r".*\.tmp$",
-    r".*\.bak$",
-    r".*\.log$",
-    r".*/archives/.*",
-    r".*/reports/finished/.*",
-    r".*/(changelog|feature-records)/.*",
-    r".*/_index\.md$",
-]
-
 # ============================================================================
 # DATA CLASSES
 # ============================================================================
@@ -156,14 +143,6 @@ class IndexResult:
 # ============================================================================
 
 
-def _should_exclude(file_path: str) -> bool:
-    """Check if file should be excluded from indexing."""
-    for pattern in EXCLUDE_PATTERNS:
-        if re.match(pattern, file_path):
-            return True
-    return False
-
-
 def _discover_files(root_dir: Path, tier: int | None = None) -> List[Tuple[str, int]]:
     """Discover markdown files to index by tier; only files in the canonical doc set qualify (#20063)."""
     found: dict[str, int] = {}
@@ -181,8 +160,7 @@ def _discover_files(root_dir: Path, tier: int | None = None) -> List[Tuple[str, 
         if tier is None or tier == number:
             for dir_rel in dirs:
                 for md_file in (root_dir / dir_rel).rglob("*.md"):
-                    if not _should_exclude(str(md_file)):
-                        add(md_file, number)
+                    add(md_file, number)
 
     return list(found.items())
 

@@ -30,6 +30,7 @@ from typing import Any, Dict, List
 
 import httpx
 
+from autobot_shared.fleet_constants import BOT_USER_AGENT
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
@@ -292,7 +293,7 @@ class NOAASource(OSINTSource):
             await assert_egress_policy(self._URL)
             resp = await client.get(
                 self._URL,
-                headers={"Accept": "application/json", "User-Agent": "AutoBot/1.0"},
+                headers={"Accept": "application/json", "User-Agent": BOT_USER_AGENT},
                 timeout=20.0,
                 follow_redirects=False,
             )

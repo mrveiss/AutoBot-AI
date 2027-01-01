@@ -45,15 +45,13 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from repo_tests.ansible_inventory_scope import inventory_globals  # noqa: E402
 
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT  # noqa: E402
-from tools.lint._scan_helpers import enforce_reach  # noqa: E402
+from tools.lint._scan_helpers import ANSIBLE_SKIP_DIRS, enforce_reach  # noqa: E402
 
 # The deploy syncs the repo to this prefix, so what follows it is a repo path.
 _DEPLOYED_SRC_PREFIX = f"{FLEET_INSTALL_ROOT}/src/"
 
 # Keys whose value is a path to a file the repo is expected to provide.
 _FILE_KEYS = ("requirements", "src", "chdir", "creates")
-
-_EXCLUDE_DIRS = (".worktrees", ".git", "node_modules", "__pycache__")
 
 # The value is one unbroken token, except that a ``{{ name }}`` reference may
 # contain spaces inside its braces. A plain ``\S+`` stops at the first space and
@@ -84,14 +82,14 @@ def _ansible_files(root: pathlib.Path) -> list[pathlib.Path]:
     """Every playbook and task file, excluding worktrees and vendored trees.
 
     Exclusions are matched against the path **relative to root**: the checkout
-    itself may live under a directory named in ``_EXCLUDE_DIRS`` (a git worktree
+    itself may live under a directory named in ``ANSIBLE_SKIP_DIRS`` (a git worktree
     at ``.worktrees/<branch>/`` is the normal case here), and matching the
     absolute path would silently exclude the entire repository.
     """
     found = []
     for path in root.rglob("*.y*ml"):
         rel_parts = path.relative_to(root).parts
-        if any(part in _EXCLUDE_DIRS for part in rel_parts):
+        if any(part in ANSIBLE_SKIP_DIRS for part in rel_parts):
             continue
         if "ansible" in rel_parts:
             found.append(path)
@@ -122,7 +120,7 @@ def inventory_vars(root: pathlib.Path) -> dict[str, str]:
     flat: dict[str, str] = {}
     for path in sorted(root.rglob("inventory/group_vars/all.y*ml")):
         rel = path.relative_to(root)
-        if any(part in _EXCLUDE_DIRS for part in rel.parts):
+        if any(part in ANSIBLE_SKIP_DIRS for part in rel.parts):
             continue
         try:
             document = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -274,7 +272,7 @@ def _inventory_paths(root: pathlib.Path) -> list[pathlib.Path]:
     for pattern in ("inventory/*.y*ml", "inventory*.y*ml", "inventory*.ini"):
         for path in root.rglob(pattern):
             rel_parts = path.relative_to(root).parts
-            if any(part in _EXCLUDE_DIRS for part in rel_parts):
+            if any(part in ANSIBLE_SKIP_DIRS for part in rel_parts):
                 continue
             seen[path] = None
     return sorted(seen)

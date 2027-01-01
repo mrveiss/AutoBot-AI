@@ -21,7 +21,7 @@ from autobot_shared.ssot_config import PortConfig, TimeoutConfig  # noqa: E402
 # Sibling helper module: the importing script may have been loaded by file path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from env_files_config import load_config  # noqa: E402
+from env_files_config import NATIVE_OVERLAYS, load_config  # noqa: E402
 
 #: Frontend API timeout in ms, from the SSOT field default (#17856 row 6).
 #: complete.yaml's http.standard is seconds as a float, and appending "000" to
@@ -498,7 +498,6 @@ def generate_docker_production_env(config):
 
 
 #: Native overlays on .env.base (#18555): written holding only what differs from the base.
-NATIVE_OVERLAYS = {".env.localhost", ".env.native-vm", ".env.network"}
 
 
 def strip_base_keys(content: str, base_text: str) -> str:

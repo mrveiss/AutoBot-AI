@@ -48,12 +48,12 @@ from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from code_intelligence.python_files import discover_files
 from constants.path_constants import PATH
-from utils.file_categorization import HTML_EXTENSIONS
+from utils.file_categorization import CONFIG_EXTENSIONS, HTML_EXTENSIONS  # noqa: F401 - one set, kept here (#19342)
 
 logger = get_logger(__name__)
 
 # Configuration via environment variables
-DEFAULT_CACHE_TTL = int(config.file_cache_ttl_seconds)  # 5 minutes
+FILE_LIST_CACHE_TTL = int(config.file_cache_ttl_seconds)  # 5 minutes
 DEFAULT_ROOT_PATH = PATH.PROJECT_ROOT
 
 # File extension sets for different categories
@@ -62,7 +62,6 @@ TYPESCRIPT_EXTENSIONS: FrozenSet[str] = frozenset({".ts", ".tsx"})
 JAVASCRIPT_EXTENSIONS: FrozenSet[str] = frozenset({".js", ".jsx", ".mjs"})
 VUE_EXTENSIONS: FrozenSet[str] = frozenset({".vue"})
 CSS_EXTENSIONS: FrozenSet[str] = frozenset({".css", ".scss", ".sass", ".less"})
-CONFIG_EXTENSIONS: FrozenSet[str] = frozenset({".json", ".yaml", ".yml", ".toml", ".ini"})
 SHELL_EXTENSIONS: FrozenSet[str] = frozenset({".sh", ".bash", ".zsh"})
 
 FRONTEND_EXTENSIONS: FrozenSet[str] = (
@@ -147,7 +146,7 @@ class FileListCache:
 
     def __init__(
         self,
-        ttl: int = DEFAULT_CACHE_TTL,
+        ttl: int = FILE_LIST_CACHE_TTL,
         root_path: Path | None = None,
     ):
         """Initialize cache."""

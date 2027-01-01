@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from services.slm_policy import fetch_slm_policy_json
 
-POLICY_SETTING_KEY = "llc.findings_policy"
+FINDINGS_POLICY_SETTING_KEY = "llc.findings_policy"
 
 _VALID_SEVERITIES = frozenset({"high", "medium", "low"})
 
@@ -22,7 +22,7 @@ class FindingsPolicy:
 
 async def _fetch_policy_json() -> dict | None:
     """GET the findings policy setting from the SLM settings API; None on any failure."""
-    return await fetch_slm_policy_json(POLICY_SETTING_KEY)
+    return await fetch_slm_policy_json(FINDINGS_POLICY_SETTING_KEY)
 
 
 async def get_findings_policy() -> FindingsPolicy:

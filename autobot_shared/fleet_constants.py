@@ -35,3 +35,9 @@ FLEET_AGENT_DIR = f"{FLEET_INSTALL_ROOT}/autobot-slm-agent"
 #: ``unhealthy_threshold`` decides when a silent node is marked unhealthy; Ansible's
 #: ``slm_heartbeat_interval`` role default mirrors it.
 DEFAULT_HEARTBEAT_INTERVAL = 30
+
+#: AutoBot's bot identity on outbound requests; a component appends its suffix (#19342).
+BOT_USER_AGENT = "AutoBot/1.0"
+
+#: Seconds a run waits for a user to decide or answer (#19342).
+USER_DECISION_WAIT_SECONDS = 300

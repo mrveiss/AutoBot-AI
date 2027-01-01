@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from services.slm_policy import fetch_slm_policy_json
 
-POLICY_SETTING_KEY = "llc.project_disposal_policy"
+DISPOSAL_POLICY_SETTING_KEY = "llc.project_disposal_policy"
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,7 @@ class DisposalPolicy:
 
 async def _fetch_policy_json() -> dict | None:
     """GET the disposal policy setting from the SLM settings API; None on any failure."""
-    return await fetch_slm_policy_json(POLICY_SETTING_KEY)
+    return await fetch_slm_policy_json(DISPOSAL_POLICY_SETTING_KEY)
 
 
 async def get_disposal_policy() -> DisposalPolicy:

@@ -17,6 +17,7 @@ import functools
 import urllib.robotparser
 from urllib.parse import urlparse
 
+from autobot_shared.fleet_constants import BOT_USER_AGENT
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.robots_text import read_robots_text
@@ -26,7 +27,7 @@ from autobot_shared.ssot_config import config as _ssot_config
 logger = get_logger(__name__)
 
 _ROBOTS_CACHE_TTL = 3600  # 1 hour, per robots.txt staleness expectations
-_USER_AGENT = "AutoBot/1.0"
+_USER_AGENT = BOT_USER_AGENT
 
 
 def _robots_cache_key(domain: str) -> str:

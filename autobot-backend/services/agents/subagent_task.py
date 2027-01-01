@@ -19,6 +19,9 @@ from uuid import uuid4
 from autobot_shared.status_enums import TaskPriority  # #7504 consolidation
 from autobot_shared.status_enums import TaskStatus  # #6973 consolidation
 
+#: Seconds one subagent run may take (#19342).
+SUBAGENT_RUN_TIMEOUT_SECONDS = 300
+
 
 @dataclass
 class SubagentTask:
@@ -28,7 +31,7 @@ class SubagentTask:
     goal: str = ""
     context: Dict[str, Any] = field(default_factory=dict)
     constraints: Dict[str, Any] = field(default_factory=dict)
-    timeout_seconds: int = 300
+    timeout_seconds: int = SUBAGENT_RUN_TIMEOUT_SECONDS
     priority: TaskPriority = TaskPriority.NORMAL
     parent_task_id: str | None = None
     depth: int = 0  # Recursion depth (max 2)
@@ -58,7 +61,7 @@ class SubagentTask:
             goal=data.get("goal", ""),
             context=data.get("context", {}),
             constraints=data.get("constraints", {}),
-            timeout_seconds=data.get("timeout_seconds", 300),
+            timeout_seconds=data.get("timeout_seconds", SUBAGENT_RUN_TIMEOUT_SECONDS),
             priority=TaskPriority(data.get("priority", "normal")),
             parent_task_id=data.get("parent_task_id"),
             depth=data.get("depth", 0),

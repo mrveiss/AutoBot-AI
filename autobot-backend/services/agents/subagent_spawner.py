@@ -21,6 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from constants.ttl_constants import TTL_1_HOUR
 
 from .subagent_task import (
+    SUBAGENT_RUN_TIMEOUT_SECONDS,
     SubagentConflictResolution,
     SubagentTask,
     SubagentTaskResult,
@@ -33,7 +34,6 @@ logger = get_logger(__name__)
 # Constants
 MAX_SUBAGENTS_PER_PARENT = 5
 MAX_SUBAGENT_DEPTH = 2
-DEFAULT_TIMEOUT_SECONDS = 300
 
 
 class SubagentSpawner:
@@ -89,7 +89,7 @@ class SubagentSpawner:
                 goal=task_dict.get("goal", ""),
                 context=task_dict.get("context", {}),
                 constraints=task_dict.get("constraints", {}),
-                timeout_seconds=task_dict.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
+                timeout_seconds=task_dict.get("timeout_seconds", SUBAGENT_RUN_TIMEOUT_SECONDS),
                 priority=TaskPriority(task_dict.get("priority", TaskPriority.NORMAL.value)),
                 parent_task_id=parent_task_id,
                 depth=parent_depth + 1,

@@ -39,6 +39,7 @@ import asyncio
 import time
 from urllib.parse import urlparse
 
+from autobot_shared.fleet_constants import BOT_USER_AGENT
 from autobot_shared.http_body import read_limited
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
@@ -96,7 +97,7 @@ _CIRCUIT_THRESHOLD = 3
 _CIRCUIT_COOLDOWN = 60.0
 
 _JINA_BASE_URL = config.feature.third_party_reader_base_url
-_USER_AGENT = "AutoBot/1.0 (web-fetch)"
+_USER_AGENT = f"{BOT_USER_AGENT} (web-fetch)"
 
 
 def _resolve_max_redirects() -> int:

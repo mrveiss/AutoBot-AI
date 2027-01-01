@@ -27,7 +27,7 @@ except ImportError:
 
 logger = get_logger(__name__)
 
-_DEFAULT_POOL_SIZE = 2
+DEFAULT_POOL_SIZE = 3
 _ACQUIRE_TIMEOUT = 5.0  # seconds before falling back to cold start
 
 
@@ -44,7 +44,7 @@ class WarmContainerPool:
         self,
         docker_client: "docker.DockerClient",
         image: str,
-        pool_size: int = _DEFAULT_POOL_SIZE,
+        pool_size: int = DEFAULT_POOL_SIZE,
         container_kwargs: Dict[str, Any] | None = None,
         network_reason: str | None = None,
         writable_root_reason: str | None = None,
@@ -313,7 +313,7 @@ class ContainerPoolRegistry:
     def __init__(
         self,
         docker_client: "docker.DockerClient",
-        pool_size: int = _DEFAULT_POOL_SIZE,
+        pool_size: int = DEFAULT_POOL_SIZE,
         default_container_kwargs: Dict[str, Any] | None = None,
         network_reason: str | None = None,
         writable_root_reason: str | None = None,

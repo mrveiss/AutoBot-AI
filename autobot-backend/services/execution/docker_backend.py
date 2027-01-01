@@ -42,7 +42,7 @@ from services.execution.base_backend import (
     ExecutionStatus,
     ExecutionTask,
 )
-from services.execution.container_pool import ContainerPoolRegistry
+from services.execution.container_pool import DEFAULT_POOL_SIZE, ContainerPoolRegistry
 from services.execution.env_sanitizer import safe_task_env
 from services.execution.snapshot_index import (
     SnapshotIndex,
@@ -53,7 +53,6 @@ from services.execution.snapshot_index import (
 
 logger = get_logger(__name__)
 
-_DEFAULT_POOL_SIZE = 3
 
 _SYSTEM_CALLER = "__system__"
 
@@ -109,7 +108,7 @@ class DockerBackend(ExecutionBackend):
         if use_pool is None:
             use_pool = env_flag("AUTOBOT_DOCKER_USE_POOL")
         if pool_size is None:
-            pool_size = env_int("AUTOBOT_DOCKER_POOL_SIZE", _DEFAULT_POOL_SIZE)
+            pool_size = env_int("AUTOBOT_DOCKER_POOL_SIZE", DEFAULT_POOL_SIZE)
 
         self._use_pool = use_pool
         self._pool_size = pool_size

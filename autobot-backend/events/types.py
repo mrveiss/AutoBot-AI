@@ -26,6 +26,7 @@ from datetime import datetime
 from enum import Enum, auto
 from typing import Any
 
+from autobot_shared.fleet_constants import USER_DECISION_WAIT_SECONDS
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 
@@ -614,9 +615,8 @@ def create_system_event(
 class ApprovalContent:
     """Content schema for APPROVAL_REQUIRED events.
 
-    Emitted by the agent loop before executing sensitive operations to request
-    explicit user authorization.  The ``approval_id`` (== ``correlation_id`` of
-    the corresponding AgentEvent) is used to match the APPROVAL_RESPONSE.
+    Emitted by the agent loop before sensitive operations, to ask the user.  The ``approval_id``
+    (the ``correlation_id`` of the AgentEvent) is used to match the APPROVAL_RESPONSE.
     """
 
     approval_id: str  # Stable ID shared with the APPROVAL_RESPONSE
@@ -624,7 +624,7 @@ class ApprovalContent:
     arguments: dict  # Tool arguments (sanitized, no secrets)
     reason: str  # Human-readable explanation of why approval is needed
     risk_level: str = "high"  # low | medium | high | critical
-    timeout_seconds: int = 300  # How long to wait before treating as denied
+    timeout_seconds: int = USER_DECISION_WAIT_SECONDS  # How long to wait before treating as denied
     deadline_ts: float = 0.0  # Unix epoch seconds when approval expires (Issue #5024)
 
     def to_dict(self) -> dict:
@@ -646,7 +646,7 @@ class ApprovalContent:
             arguments=data.get("arguments", {}),
             reason=data.get("reason", ""),
             risk_level=data.get("risk_level", "high"),
-            timeout_seconds=data.get("timeout_seconds", 300),
+            timeout_seconds=data.get("timeout_seconds", USER_DECISION_WAIT_SECONDS),
             deadline_ts=data.get("deadline_ts", 0.0),
         )
 
@@ -685,7 +685,7 @@ def create_approval_required_event(
     arguments: dict,
     reason: str,
     risk_level: str = "high",
-    timeout_seconds: int = 300,
+    timeout_seconds: int = USER_DECISION_WAIT_SECONDS,
     task_id: str | None = None,
 ) -> AgentEvent:
     """Helper to create an APPROVAL_REQUIRED event (Issue #4092)."""
@@ -797,7 +797,7 @@ class HumanQuestionContent:
             question_id=data["question_id"],
             question=data.get("question", ""),
             choices=data.get("choices"),
-            timeout_seconds=data.get("timeout_seconds", 300),
+            timeout_seconds=data.get("timeout_seconds", USER_DECISION_WAIT_SECONDS),
             deadline_ts=data.get("deadline_ts", 0.0),
         )
 

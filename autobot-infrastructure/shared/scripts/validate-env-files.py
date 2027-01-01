@@ -17,8 +17,7 @@ from typing import Any, Dict, List
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
-
-from env_files_config import load_config  # noqa: E402
+from env_files_config import NATIVE_OVERLAYS, load_config  # noqa: E402
 
 # #19232: the one .env reader -- this file kept its own copy (no quote or inline-comment handling).
 from autobot_shared.env_file import EnvFileUnreadable, parse_env_file  # noqa: E402
@@ -190,7 +189,6 @@ def check_legacy_compatibility(env_vars: Dict[str, str]) -> List[str]:
 
 
 #: Native overlays on .env.base (#18555): each holds only what differs from the base.
-NATIVE_OVERLAYS = {".env.localhost", ".env.native-vm", ".env.network", ".env.network-template"}
 
 
 def effective_env_vars(file_path: Path) -> Dict[str, str]:

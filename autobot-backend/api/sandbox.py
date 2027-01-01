@@ -73,7 +73,7 @@ async def execute_command(
         config = SandboxConfig(
             security_level=security_level,
             execution_mode=SandboxExecutionMode(request.execution_mode),
-            timeout=request.timeout,
+            **_asked_timeout(request),
             enable_network=request.enable_network,
             environment=request.environment,
         )
@@ -130,7 +130,7 @@ async def execute_script(
         config = SandboxConfig(
             security_level=security_level,
             execution_mode=SandboxExecutionMode.SCRIPT,
-            timeout=request.timeout,
+            **_asked_timeout(request),
             enable_network=request.enable_network,
             environment=request.environment,
         )
@@ -220,6 +220,11 @@ async def execute_batch(
             status_code=500,
             error_code="SANDBOX_ERROR",
         )
+
+
+def _asked_timeout(request) -> dict:
+    """The caller's own timeout; without one the configured sandbox timeout stands (#19342)."""
+    return {"timeout": request.timeout} if "timeout" in request.model_fields_set else {}
 
 
 def _validate_security_level(security_level_str: str) -> SandboxSecurityLevel:

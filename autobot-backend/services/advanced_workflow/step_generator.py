@@ -21,7 +21,7 @@ from .models import SmartWorkflowStep, WorkflowIntent
 logger = get_logger(__name__)
 
 # Issue #380: Module-level tuple for high-risk command patterns
-_HIGH_RISK_PATTERNS = (
+_CONFIRMATION_PATTERNS = (
     "rm ",
     "delete",
     "drop",
@@ -180,7 +180,7 @@ class StepGenerator:
 
     def _step_requires_confirmation(self, command: str) -> bool:
         """Determine if step requires user confirmation (Issue #380: use module constant)"""
-        return any(pattern in command.lower() for pattern in _HIGH_RISK_PATTERNS)
+        return any(pattern in command.lower() for pattern in _CONFIRMATION_PATTERNS)
 
     async def _add_intelligent_bookends(
         self, steps: List[SmartWorkflowStep], intent_analysis: Metadata

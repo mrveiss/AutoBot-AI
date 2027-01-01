@@ -71,7 +71,7 @@ from user_management.database import get_async_session_factory
 
 logger = get_logger(__name__)
 
-REQUESTER_PREFIX = "ai-line"
+ENFORCEMENT_REQUESTER_PREFIX = "ai-line"
 
 #: The tool name a shell command carries in the tool-effect catalogue.
 TERMINAL_TOOL = "execute_command"
@@ -271,7 +271,7 @@ async def _report(
             f"ai_line.{verdict.outcome.value}",
             result="success",
             user_id=(
-                str(user_id) if user_id else f"{REQUESTER_PREFIX}:{requested_by}"
+                str(user_id) if user_id else f"{ENFORCEMENT_REQUESTER_PREFIX}:{requested_by}"
             ),  # one bucket per session (#18844)
             session_id=requested_by,
             resource=verdict.resolution.key,

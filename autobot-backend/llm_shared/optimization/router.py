@@ -18,6 +18,7 @@ from typing import Any, Dict, Set
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import model_config
 from constants.ttl_constants import TTL_5_MINUTES
 
 from ..types import ProviderType
@@ -68,7 +69,7 @@ class OptimizationConfig:
     connection_pool_size: int = 100
     batch_window_ms: int = 50
     max_batch_size: int = 10
-    retry_max_attempts: int = 3
+    retry_max_attempts: int = model_config.MAX_RETRIES  # LLM retry budget (#19730)
 
     # Prompt compression
     prompt_compression_enabled: bool = True

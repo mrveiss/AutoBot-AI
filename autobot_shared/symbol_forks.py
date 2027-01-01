@@ -16,12 +16,20 @@ This module is the pure half: no argparse, no baseline, no printing, no
 repo-root global. Everything takes the ``root`` it reads from. The boundary
 (population, predicate, blind spots) is documented in ``check_symbol_forks``,
 which keeps the CLI, the baseline and the ratchet.
+
+The same sweep also collects module-level constants (#19342): a public
+``UPPER_CASE`` name assigned a literal value, where two files state different
+values. Its baseline is ``repo_tests/constant_fork_baseline.json``. It does not
+see underscore names, class attributes, values that are expressions (an
+environment read, an alias, a call other than ``set``/``frozenset``/``tuple``/``list``),
+or a copy that states the same value.
 """
 
 from __future__ import annotations
 
 import ast
 import json
+import re
 import subprocess  # nosec B404  # git plumbing, fixed argv, no shell
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -100,6 +108,8 @@ class ForkScan:
     clusters: dict[str, ForkCluster]
     parsed: int
     listed: int
+    #: name -> {path: value} for constants two files give different literal values (#19342).
+    constants: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def fork_is_test_file(path: Path) -> bool:
@@ -181,16 +191,69 @@ def fork_binds_shared(node: ast.ClassDef, targets: dict[str, str]) -> bool:
 _BINDINGS = {ast.FunctionDef: "function", ast.AsyncFunctionDef: "function", ast.ClassDef: "class"}
 
 
+_CONSTANT_NAME = re.compile(r"^[A-Z][A-Z0-9_]+$")
+_CONSTANT_CONTAINERS = {"set": set, "frozenset": frozenset, "tuple": tuple, "list": list}
+
+
+def _fork_literal(node: ast.expr) -> object:
+    """The value *node* states outright, also through ``frozenset(...)``; raises if it is not literal."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) == 1 and not node.keywords:
+        if node.func.id in _CONSTANT_CONTAINERS:
+            return _CONSTANT_CONTAINERS[node.func.id](_fork_literal(node.args[0]))
+    return ast.literal_eval(node)
+
+
+def _fork_spelling(value: object) -> str:
+    """One spelling per value: set or key order, list against tuple and ``300`` against ``300.0`` are equal."""
+    if isinstance(value, dict):
+        return "{%s}" % ",".join(sorted(f"{_fork_spelling(k)}:{_fork_spelling(v)}" for k, v in value.items()))
+    if isinstance(value, (set, frozenset)):
+        return "{%s}" % ",".join(sorted(map(_fork_spelling, value)))
+    if isinstance(value, (list, tuple)):
+        return "[%s]" % ",".join(map(_fork_spelling, value))
+    if isinstance(value, float) and value.is_integer():
+        return repr(int(value))
+    return repr(value)
+
+
+def fork_constants_of(tree: ast.Module) -> dict[str, str]:
+    """Module-level ``UPPER_CASE`` names of *tree* that are assigned a literal, with its spelling."""
+    found: dict[str, str] = {}
+    for node in tree.body:
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        names = [t.id for t in targets if isinstance(t, ast.Name) and _CONSTANT_NAME.match(t.id)]
+        if not names:
+            continue
+        try:
+            spelled = _fork_spelling(_fork_literal(node.value))
+        except (ValueError, TypeError):
+            continue  # an expression, not a literal: outside the stated boundary
+        found.update(dict.fromkeys(names, spelled))
+    return found
+
+
+def _fork_read_tree(path: Path, root: Path) -> "ast.Module | None":
+    """The parsed tree of ``root/path``; ``None`` if it could not be read."""
+    try:
+        return ast.parse((root / path).read_text(encoding="utf-8"))
+    except (SyntaxError, OSError, ValueError):
+        return None
+
+
 def fork_definitions_in(path: Path, root: Path) -> "list[tuple[str, ForkDefinition]] | None":
     """Module-level class/def bindings of ``root/path``; ``None`` if unreadable.
 
     ``None`` is "could not read this file", a different fact from ``[]`` ("read
     it and it defines nothing"): the reach count below counts successful parses.
     """
-    try:
-        tree = ast.parse((root / path).read_text(encoding="utf-8"))
-    except (SyntaxError, OSError, ValueError):
-        return None
+    tree = _fork_read_tree(path, root)
+    return None if tree is None else _fork_definitions_of(path, tree)
+
+
+def _fork_definitions_of(path: Path, tree: ast.Module) -> "list[tuple[str, ForkDefinition]]":
+    """The class/def bindings of one parsed file."""
     targets = _fork_import_targets(tree)
     found = []
     for node in tree.body:
@@ -213,24 +276,28 @@ def fork_find_clusters(paths: list[Path], root: Path) -> ForkScan:
     what git listed would clear even if every parse failed.
     """
     by_name: dict[str, list[ForkDefinition]] = defaultdict(list)
+    values: dict[str, dict[str, str]] = defaultdict(dict)
     parsed = 0
     for path in paths:
         if not fork_in_population(path):
             continue
-        found = fork_definitions_in(path, root)
-        if found is None:
+        tree = _fork_read_tree(path, root)
+        if tree is None:
             continue
         parsed += 1
-        for name, definition in found:
+        for name, definition in _fork_definitions_of(path, tree):
             if definition.binds_shared:
                 continue
             by_name[name].append(definition)
+        for name, value in fork_constants_of(tree).items():
+            values[name][str(path)] = value
     clusters = {
         name: ForkCluster(name, sorted(defs, key=lambda d: (d.path, d.lineno)))
         for name, defs in by_name.items()
         if len({d.path for d in defs}) > 1
     }
-    return ForkScan(clusters=clusters, parsed=parsed, listed=len(paths))
+    constants = {name: by_path for name, by_path in values.items() if len(set(by_path.values())) > 1}
+    return ForkScan(clusters=clusters, parsed=parsed, listed=len(paths), constants=constants)
 
 
 def fork_tracked_python_files(root: Path, roots: tuple[str, ...] = FORK_ROOTS) -> list[Path]:

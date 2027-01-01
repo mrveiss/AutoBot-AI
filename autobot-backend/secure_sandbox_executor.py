@@ -15,7 +15,7 @@ import os
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Tuple
 
@@ -80,7 +80,7 @@ class SandboxConfig:
 
     security_level: SandboxSecurityLevel = SandboxSecurityLevel.HIGH
     execution_mode: SandboxExecutionMode = SandboxExecutionMode.COMMAND
-    timeout: int = 300  # 5 minutes default
+    timeout: int = field(default_factory=lambda: int(_ssot_config.timeout.sandbox))  # AUTOBOT_SANDBOX_TIMEOUT
     memory_limit: str = "512m"
     cpu_limit: float = 1.0
     enable_monitoring: bool = True

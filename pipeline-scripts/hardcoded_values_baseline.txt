@@ -205,7 +205,6 @@
 1|other|autobot-backend/events/__init__.py|"user"
 1|other|autobot-backend/events/stream_manager.py|"user"
 2|other|autobot-backend/events/types.py|"user"
-2|other|autobot-backend/events/types.py|300
 2|other|autobot-backend/integrations/cloud_integration.py|https://cloudresourcemanager.googleapis.com/v1/
 1|other|autobot-backend/integrations/cloud_integration.py|https://compute.googleapis.com/compute/v1/projects/
 4|other|autobot-backend/integrations/cloud_integration.py|https://management.azure.com/subscriptions/
@@ -367,7 +366,6 @@
 1|other|autobot-backend/services/advanced_workflow/intent_analyzer.py|"user"
 1|other|autobot-backend/services/agent_registry_service.py|100
 1|other|autobot-backend/services/agents/subagent_spawner.py|30
-1|other|autobot-backend/services/agents/subagent_task.py|300
 2|other|autobot-backend/services/ai_stack_client.py|10
 1|other|autobot-backend/services/approval_gate_service.py|50
 2|other|autobot-backend/services/audit/audit.py|100
