@@ -7,7 +7,7 @@ import { createLogger } from '@/utils/debugUtils';
 import { getApiBase, getBackendUrl } from '@/config/ssot-config';
 import { getRequestCompanyId } from '@/utils/orgContext';
 import { readStoredAuthToken } from '@/utils/authToken';
-import { forgetRejectedSession } from '@/utils/rejectedSession';
+import { leaveRejectedSession } from '@/utils/rejectedSession';
 import { CircuitBreakerError, runWithCircuitBreaker } from '@/utils/apiCircuitBreaker';
 import { monitorApiCall } from '@/utils/apiCallMonitor';
 
@@ -241,16 +241,7 @@ export class ApiClient extends ApiClientBase<RequestOptions, paths> {
       return;
     }
     logger.warn('401 Unauthorized, clearing auth:', endpoint);
-    forgetRejectedSession();
-    if (
-      typeof window !== 'undefined' &&
-      !window.location.pathname.includes('/login')
-    ) {
-      const redirect = encodeURIComponent(
-        window.location.pathname
-      );
-      window.location.href = `/login?redirect=${redirect}`;
-    }
+    leaveRejectedSession();
   }
 
   // Inject the selected company as org/tenant context (#10750 A5), only where orgContext.isCompanySurface says

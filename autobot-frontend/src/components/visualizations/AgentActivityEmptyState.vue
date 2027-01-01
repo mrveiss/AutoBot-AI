@@ -8,7 +8,7 @@
   <EmptyState :description="$t(messageKey)" compact>
     <template #icon><Icon :name="failure ? 'exclamation-triangle' : 'pause-circle'" size="xl" /></template>
     <template v-if="failure === 'session'" #actions>
-      <RouterLink v-slot="{ href, navigate }" to="/login" custom>
+      <RouterLink v-slot="{ href, navigate }" :to="here" custom>
         <a :href="href" class="text-sm font-medium underline" @click="signIn(navigate, $event)">
           {{ $t('visualizations.agentActivity.signIn') }}
         </a>
@@ -19,9 +19,10 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import { EmptyState } from '@autobot/ui'
 import Icon from '@/components/ui/Icon.vue'
+import { loginRoute } from '@/router/redirectTarget'
 import { useUserStore } from '@/stores/useUserStore'
 import type { AgentLoadFailure } from '@/composables/visualizations/useAgentActivityData'
 
@@ -33,6 +34,9 @@ const MESSAGE_KEYS: Record<AgentLoadFailure, string> = {
   network: 'visualizations.agentActivity.offline',
   other: 'visualizations.agentActivity.loadError',
 }
+const route = useRoute()
+// The page being looked at, however it was reached: a visit that `/` led here comes back here too.
+const here = computed(() => loginRoute({ fullPath: route.fullPath, redirectedFrom: undefined }))
 const messageKey = computed(() => (props.failure ? MESSAGE_KEYS[props.failure] : 'visualizations.agentActivity.noAgents'))
 
 /** The router sends a person who counts as signed in from the login page to the home page, so the session ends first. */

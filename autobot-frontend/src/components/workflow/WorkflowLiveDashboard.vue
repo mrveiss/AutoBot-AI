@@ -348,7 +348,7 @@ function onWorkflowEvent(event: LiveEvent): void {
     emit('refresh');
     return;
   }
-  if (PROGRESS_EVENT_TYPES.has(event.event_type)) {
+  if (PROGRESS_EVENT_TYPES.has(event.event_type) || event.event_type.startsWith('approval_')) { // a parked step's approval
     logger.info('Received workflow progress event:', event.event_type);
     // The event type rides along in the payload: a started step and a
     // completed one carry the same fields and are told apart only by which

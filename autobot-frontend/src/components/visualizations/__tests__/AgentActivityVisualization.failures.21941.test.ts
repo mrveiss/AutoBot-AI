@@ -26,7 +26,7 @@ let router: ReturnType<typeof createRouter>
 /** A router with the rule of the real one: the login page is for people who are signed out. */
 function routerWithLogin() {
   const page = { template: '<p />' }
-  const routes = ['/', '/login'].map((path) => ({ path, component: page }))
+  const routes = [{ path: '/', component: page }, { path: '/agents', component: page }, { path: '/login', name: 'login', component: page }]
   const made = createRouter({ history: createMemoryHistory(), routes })
   made.beforeEach((to) => (to.path === '/login' && useUserStore().isAuthenticated ? '/' : true))
   return made
@@ -100,10 +100,12 @@ describe('Agent Activity Monitor, when the agents could not be read', () => {
   it('leads to the login page although the store still counts the person as signed in', async () => {
     const user = useUserStore()
     user.login({ id: 'u', username: 'u', displayName: 'U', role: 'user' } as UserProfile, { token: 't' })
+    await router.push('/agents')
     await render(new HttpError(401, 'Unauthorized'))
-    await widget.get('a[href="/login"]').trigger('click')
+    await widget.get('a[href^="/login"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/agents') // the page the widget is on (#14080)
   })
 
   it('says that the service is unavailable and tries again, each time after a longer pause', async () => {

@@ -41,6 +41,7 @@ import { preferencesRoutes } from './preferencesRoutes'
 import { slmRedirectRoutes } from './slmRedirectRoutes'
 import { adminRoutes, resolveAdminPermissionRedirect } from './adminRoutes'
 import { userToolRoutes } from './userToolRoutes'
+import { loginRoute, safeReturnTarget } from './redirectTarget'
 
 const logger = createLogger('Router');
 
@@ -1077,8 +1078,7 @@ router.beforeEach(async (to, from) => {
         })
       }
 
-      // Redirect to login (no redirect param -- clean URL)
-      return { name: 'login' }
+      return loginRoute(to)
     }
 
     // /admin section permission (#19833): table-derived, fails closed
@@ -1109,8 +1109,8 @@ router.beforeEach(async (to, from) => {
 
     // If user is authenticated and trying to access login page, redirect to home. An expired session ends below.
     if (to.name === 'login' && userStore.isAuthenticated && !userStore.isTokenExpired()) {
-      logger.debug('User already authenticated, redirecting to home')
-      return { path: '/home' }
+      logger.debug('User already authenticated, leaving the login page')
+      return safeReturnTarget(to.query.redirect, router) ?? { path: '/home' }
     }
 
     // Onboarding redirect (#6452) — first-login users with no preset applied get
@@ -1156,7 +1156,7 @@ router.beforeEach(async (to, from) => {
 
       // If the route requires auth, redirect to login
       if (requiresAuth) {
-        return { name: 'login' }
+        return loginRoute(to)
       }
     }
 

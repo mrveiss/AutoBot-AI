@@ -93,7 +93,8 @@ import type { Role } from '@/types/_generated/workflow'
 import { DEFAULT_ROLE } from '@/constants/roles'
 import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { safeReturnTarget } from '@/router/redirectTarget'
 
 const { t } = useI18n()
 const logger = createLogger('LoginForm')
@@ -117,6 +118,7 @@ interface LoginResponse {
 }
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 
 // Reactive state
@@ -187,6 +189,11 @@ function validatePassword() {
   return true
 }
 
+/** The page the person was on when their session ended (#14080), else chat. */
+function afterSignIn(): string {
+  return safeReturnTarget(route.query.redirect, router) ?? '/chat'
+}
+
 // Authentication handler
 async function handleLogin() {
   // Clear previous errors
@@ -245,8 +252,7 @@ async function handleLogin() {
       credentials.username = ''
       credentials.password = ''
 
-      // Redirect to intended route or chat
-      await router.push('/chat')
+      await router.replace(afterSignIn())
 
     } else {
       loginError.value = response.message || t('auth.login.loginFailed')
@@ -274,9 +280,9 @@ async function handleLogin() {
 
 // Check authentication status on mount
 onMounted(async () => {
-  // If already authenticated, redirect to chat
+  // Already signed in, here or in another tab: go on
   if (userStore.isAuthenticated) {
-    await router.push('/chat')
+    await router.replace(afterSignIn())
     return
   }
 
@@ -284,7 +290,7 @@ onMounted(async () => {
   userStore.initializeFromStorage()
 
   if (userStore.isAuthenticated) {
-    await router.push('/chat')
+    await router.replace(afterSignIn())
   }
 })
 </script>
