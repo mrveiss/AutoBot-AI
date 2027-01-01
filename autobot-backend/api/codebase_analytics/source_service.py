@@ -112,6 +112,8 @@ async def drain_source_cleanups() -> None:
 
 
 async def _clean_up_after_delete(source_id: str, source_name: str) -> None:
+    # #24541: again, now the record is gone: an index run may have written since the first purge.
+    await _purge_source_index(source_id)
     await _purge_source_graph(source_id, source_name)
     await _propose_run_record_removal(source_id, source_name)
 
