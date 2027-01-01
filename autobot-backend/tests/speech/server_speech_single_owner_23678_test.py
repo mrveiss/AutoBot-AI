@@ -219,6 +219,12 @@ def test_a_host_without_a_speech_driver_answers_not_available(failure):
     library.init.assert_called_once_with()
 
 
+def test_the_media_requirements_declare_the_offline_engine():
+    """#24150: the driver tests stand pyttsx3 in, so only this one reads that an install brings it."""
+    declared = (Path(__file__).resolve().parents[2] / "requirements-media.txt").read_text(encoding="utf-8")
+    assert [line for line in declared.splitlines() if line.split("#")[0].strip().startswith("pyttsx3")]
+
+
 def test_the_voice_processing_engine_uses_the_shared_offline_engine():
     shared = MagicMock()
     with patch("voice_processing.tts_engine.get_offline_speech_engine", return_value=shared):
@@ -298,6 +304,13 @@ def test_float_samples_are_written_as_sixteen_bit_pcm(tmp_path):
     write_wav(_input(np.full(100, 0.5, dtype=np.float32)), path)
     with wave.open(path, "rb") as wav:
         assert (wav.getframerate(), wav.getsampwidth(), wav.getnframes()) == (16000, 2, 100)
+
+
+def test_refused_samples_leave_no_file(tmp_path):
+    path = tmp_path / "a.wav"
+    with pytest.raises(ValueError):
+        write_wav(_input(np.array([1, 2], dtype=np.int16)), str(path))
+    assert not path.exists()
 
 
 def test_without_the_speech_library_the_registry_text_is_still_filtered_and_reported():

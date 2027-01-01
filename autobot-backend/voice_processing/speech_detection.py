@@ -8,33 +8,29 @@ The model ships inside the ``silero-vad`` package (MIT, version in ``constraints
 downloaded at run time. It only times speech: which provider transcribes is not decided here, and audio never
 leaves the host.
 
-Scans run one at a time on a thread of their own, so a caller that waits holds no thread of the default pool.
+Scans run one at a time on a thread of their own, so a caller that waits holds no thread of the default pool. The
+wait has a limit: a scan still queued then never starts, and one already running finishes unread, because a thread
+cannot be stopped.
 """
 
 import asyncio
 import contextlib
-import io
-import wave
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List
+from typing import Any, Dict, Iterator, List, Optional
 
 import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
-from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_unit_interval
 from autobot_shared.ssot_constants import VoiceRecognitionConfig
-from media.audio.decode import decode_audio_bytes
-from media.audio.wav_reader import open_wav
 from voice_processing.models import AudioInput
+from voice_processing.speech_audio import SpeechAudio, stated_seconds
 
 #: Speech probability at or above which the model calls a frame speech.
 SPEECH_THRESHOLD = env_unit_interval("AUTOBOT_VAD_SPEECH_THRESHOLD", 0.5)
-
-_WAV_MAGIC = (b"RIFF", b"RF64")
 
 #: What became of a detection: the audio was scanned, deliberately not scanned, or could not be scanned.
 RAN, SKIPPED, UNAVAILABLE = "ran", "skipped", "unavailable"
@@ -57,31 +53,6 @@ class SpeechDetection:
 
 class SpeechDetectionUnavailable(RuntimeError):
     """The speech detection package is not installed on this host."""
-
-
-def wav_bytes(audio_input: AudioInput) -> bytes:
-    """*audio_input* as a WAV file: a WAV upload as it is, otherwise PCM bytes or float samples."""
-    data = audio_input.audio_data
-    if isinstance(data, bytes) and data[:4] in _WAV_MAGIC:
-        return data
-    channels, width = 1, 2
-    if isinstance(data, np.ndarray):
-        if not np.issubdtype(data.dtype, np.floating) or not np.isfinite(data).all():
-            raise ValueError("Audio samples must be finite floating point numbers")
-        channels = data.shape[1] if data.ndim == 2 else 1
-        data = (np.clip(data, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
-    elif isinstance(data, bytes):
-        channels = max(1, audio_input.channels)
-        width = audio_input.metadata.get("sample_width", 2)
-    else:
-        raise ValueError(f"Unsupported audio data type: {type(data)}")
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as out:
-        out.setnchannels(channels)
-        out.setsampwidth(width)
-        out.setframerate(audio_input.sample_rate)
-        out.writeframes(data)
-    return buffer.getvalue()
 
 
 def _load_model():
@@ -119,25 +90,8 @@ def _speech_timestamps(samples: np.ndarray) -> List[Dict[str, int]]:
     )
 
 
-def _over_the_scan_limit(data: bytes) -> bool:
-    """Whether the WAV *data* is longer than ``AUTOBOT_VAD_MAX_SECONDS``, read from its header."""
-    try:
-        with open_wav(io.BytesIO(data)) as wav:
-            return wav_duration_seconds(wav, file_bytes=len(data)) > env("AUTOBOT_VAD_MAX_SECONDS")
-    except (wave.Error, EOFError):
-        return False  # unreadable: decoding it raises, with the reason
-
-
-def _scan(audio_input: AudioInput) -> SpeechDetection:
-    """Decode *audio_input* and find its speech, in seconds. BLOCKING; runs on the scanner thread."""
-    if len(audio_input.audio_data) == 0:
-        return SpeechDetection(RAN)
-    data = wav_bytes(audio_input)
-    if _over_the_scan_limit(data):
-        return SpeechDetection(SKIPPED)
-    samples = np.ascontiguousarray(decode_audio_bytes(data), dtype=np.float32)
-    if samples.size == 0:
-        return SpeechDetection(RAN)
+def _scan(samples: np.ndarray) -> SpeechDetection:
+    """The speech in *samples*, in seconds. BLOCKING; runs on the scanner thread."""
     segments = [
         {
             "start_time": found["start"] / STT_SAMPLE_RATE,
@@ -159,12 +113,18 @@ def timed_by_caller() -> Iterator[None]:
         _TIMED_BY_CALLER.reset(token)
 
 
-async def detect_speech(audio_input: AudioInput) -> SpeechDetection:
+async def detect_speech(audio_input: AudioInput, audio: Optional[SpeechAudio] = None) -> SpeechDetection:
     """Where the speech is in *audio_input*; a scan that finds none has no segments.
 
-    Raises :class:`SpeechDetectionUnavailable` without the package, and ``ValueError`` or ``wave.Error`` for audio
-    that cannot be read.
+    *audio* is the recording's shared decoding, when the caller has one. Audio longer than
+    ``AUTOBOT_VAD_MAX_SECONDS`` is skipped before any work on it. Raises :class:`SpeechDetectionUnavailable`
+    without the package, ``asyncio.TimeoutError`` after ``AUTOBOT_VAD_WAIT_SECONDS``, and ``ValueError`` or
+    ``wave.Error`` for audio that cannot be read.
     """
-    if _TIMED_BY_CALLER.get():
+    if _TIMED_BY_CALLER.get() or stated_seconds(audio_input) > env("AUTOBOT_VAD_MAX_SECONDS"):
         return SpeechDetection(SKIPPED)
-    return await asyncio.get_running_loop().run_in_executor(_scanner, _scan, audio_input)
+    samples = await (audio or SpeechAudio(audio_input)).samples()
+    if samples.size == 0:
+        return SpeechDetection(RAN)
+    scan = asyncio.get_running_loop().run_in_executor(_scanner, _scan, samples)
+    return await asyncio.wait_for(scan, env("AUTOBOT_VAD_WAIT_SECONDS"))

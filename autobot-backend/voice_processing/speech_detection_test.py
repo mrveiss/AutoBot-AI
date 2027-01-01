@@ -26,6 +26,7 @@ from voice_processing import speech_detection, speech_recognition
 from voice_processing.models import AudioInput, SpeechRecognitionResult
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.registry_recognition import RegistryRecognitionEngine
+from voice_processing.speech_audio import wav_bytes
 from voice_processing.speech_detection import (
     RAN,
     SKIPPED,
@@ -33,7 +34,6 @@ from voice_processing.speech_detection import (
     SpeechDetection,
     SpeechDetectionUnavailable,
     detect_speech,
-    wav_bytes,
 )
 from voice_processing.speech_recognition import SpeechRecognitionEngine
 from voice_processing.types import SpeechQuality
@@ -57,6 +57,11 @@ def _audio(data, *, rate: int = RATE, channels: int = 1, metadata: dict | None =
 
 def _silence(seconds: float) -> np.ndarray:
     return np.zeros(int(RATE * seconds), dtype=np.float32)
+
+
+def _audible(seconds: float) -> np.ndarray:
+    """A level well above the silence floor, so that the words heard in it are kept."""
+    return np.full(int(RATE * seconds), 0.05, dtype=np.float32)
 
 
 @pytest.mark.asyncio
@@ -84,12 +89,20 @@ async def test_empty_audio_does_not_reach_the_model(data):
 
 
 @pytest.mark.asyncio
-async def test_audio_over_the_maximum_is_not_scanned(monkeypatch):
+@pytest.mark.parametrize(
+    "over, within",
+    [(_silence(1.5), _silence(1.0)), (b"\x00" * (RATE * 3), b"\x00" * (RATE * 2))],
+    ids=["float samples", "raw PCM"],
+)
+async def test_audio_over_the_maximum_is_neither_converted_nor_scanned(monkeypatch, over, within):
     monkeypatch.setenv("AUTOBOT_VAD_MAX_SECONDS", "1")
-    with patch(TIMESTAMPS, side_effect=AssertionError("model called")):
-        assert await detect_speech(_audio(_silence(1.5))) == SpeechDetection(SKIPPED)
+    with (
+        patch(TIMESTAMPS, side_effect=AssertionError("model called")),
+        patch("voice_processing.speech_audio.speech_samples", side_effect=AssertionError("decoded")),
+    ):
+        assert await detect_speech(_audio(over)) == SpeechDetection(SKIPPED)
     with patch(TIMESTAMPS, return_value=[]) as model:
-        assert await detect_speech(_audio(_silence(1.0))) == SpeechDetection(RAN)
+        assert await detect_speech(_audio(within)) == SpeechDetection(RAN)
     model.assert_called_once()
 
 
@@ -264,7 +277,7 @@ async def test_a_command_heard_through_a_provider_is_scanned_once(monkeypatch):
     monkeypatch.setattr("voice_processing.providers.get_speech_provider_registry", lambda: registry)
     monkeypatch.setattr(speech_recognition, "get_task_tracker", lambda: types.SimpleNamespace(track_task=_untracked))
     with patch(TIMESTAMPS, return_value=[{"start": 0, "end": RATE}]) as model:
-        result = await _local_engine(RegistryRecognitionEngine).transcribe_audio(_audio(_silence(2.0)))
+        result = await _local_engine(RegistryRecognitionEngine).transcribe_audio(_audio(_audible(2.0)))
     assert result.transcription == "open the settings page"
     assert result.metadata["speech_detection"] == RAN
     assert result.speech_segments == [{"start_time": 0.0, "end_time": 1.0, "type": "speech"}]
@@ -334,10 +347,14 @@ async def test_nothing_queues_between_the_choice_check_and_the_send():
     """With one worker thread, work queued by the check runs before the send unless both are one thread job."""
     pool = ThreadPoolExecutor(max_workers=1)
     asyncio.get_running_loop().set_default_executor(pool)
-    ran_between, seen_at_send = [], []
+    events = []
+
+    def check(_name):
+        events.append("check")
+        pool.submit(events.append, "other work")
 
     def send(*_args):
-        seen_at_send.append(list(ran_between))
+        events.append("send")
         return [{"text": "hi"}]
 
     engine = SpeechRecognitionEngine.__new__(SpeechRecognitionEngine)
@@ -346,7 +363,7 @@ async def test_nothing_queues_between_the_choice_check_and_the_send():
     module = "voice_processing.speech_recognition"
     with (
         patch(f"{module}.assert_egress_policy", new=AsyncMock()),
-        patch(f"{module}.confirm_still_chosen", lambda _name: pool.submit(ran_between.append, "other work")),
+        patch(f"{module}.confirm_still_chosen", check),
     ):
         assert await engine._recognize_audio(object(), "en") == [{"text": "hi"}]
-    assert seen_at_send == [[]]
+    assert events[:2] == ["check", "send"]

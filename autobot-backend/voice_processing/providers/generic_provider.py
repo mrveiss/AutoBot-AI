@@ -26,6 +26,7 @@ from voice_processing.providers import (
     TranscriptSegment,
     failures_as_provider_failed,
 )
+from voice_processing.speech_audio import BARE_WAV_HEADER_BYTES
 from voice_processing.speech_recognition import SpeechRecognitionEngine
 
 logger = get_logger(__name__)
@@ -121,6 +122,9 @@ class GenericProvider(SpeechProvider):
                 # mentions (review on #17887): the shared duration helper never raises.
                 raise ValueError(f"WAV header declares frame rate {sample_rate}")
             frames = wav.readframes(wav.getnframes())
+            if not frames and os.path.getsize(audio_path) > BARE_WAV_HEADER_BYTES:
+                # A streaming placeholder in the header: a failure, never "heard nothing" (#16807).
+                raise ValueError("WAV header states no audio length")
             duration = wav_duration_seconds(wav)
         return AudioInput(
             audio_id=os.path.basename(audio_path),

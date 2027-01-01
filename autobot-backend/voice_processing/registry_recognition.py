@@ -11,17 +11,19 @@ from the registry, so which provider hears the audio is decided by the same rule
 import asyncio
 import os
 import tempfile
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from voice_processing.models import AudioInput
-from voice_processing.speech_detection import timed_by_caller, wav_bytes
+from voice_processing.speech_audio import SpeechAudio, wav_bytes
+from voice_processing.speech_detection import timed_by_caller
 from voice_processing.speech_recognition import DEFAULT_COMMAND_LANGUAGE, SpeechRecognitionEngine
 
 
 def write_wav(audio_input: AudioInput, path: str) -> None:
     """*audio_input* written to *path* as a WAV file (:func:`wav_bytes`)."""
+    data = wav_bytes(audio_input)  # refused input leaves no file behind
     with open(path, "wb") as fh:
-        fh.write(wav_bytes(audio_input))
+        fh.write(data)
 
 
 class RegistryRecognitionEngine(SpeechRecognitionEngine):
@@ -48,8 +50,13 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
         providers = get_speech_provider_registry().get_all_providers(DEFAULT_COMMAND_LANGUAGE)
         return any(provider.is_external or provider.is_available() for provider in providers)
 
-    async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
-        """The registry's answer for *language*; raises when no provider can run."""
+    async def _perform_speech_recognition(
+        self, audio_input: AudioInput, language: str = "en", audio: Optional[SpeechAudio] = None
+    ) -> Dict[str, Any]:
+        """The registry's answer for *language*; raises when no provider can run.
+
+        A provider takes a file and reads it itself, so the shared decoding *audio* is not used here.
+        """
         # Imported here: the registry's providers import the engine this class extends.
         from voice_processing.providers import registry_init  # noqa: F401 -- registers the providers on import
         from voice_processing.providers import get_speech_provider_registry
