@@ -248,7 +248,7 @@ async def _assignee_names(items: Sequence[Any], session: AsyncSession) -> Dict[T
         agents.where(AgentOrgNode.id.in_([h for (kind, _), h in wanted.items() if kind == agent])),
     )
     return {
-        (r.kind, str(r.id)): resolve_display_name(r.display_name, r.username) if r.kind == user else r.display_name
+        (r.kind, r.id.hex): resolve_display_name(r.display_name, r.username) if r.kind == user else r.display_name
         for r in await session.execute(stmt)
     }
 
@@ -258,7 +258,7 @@ def _assignee_display(item: Any, names: Dict[Tuple[str, str], Optional[str]]) ->
     key = _assignee_key(item)
     if key is None:
         return None
-    name = names.get((key[0], str(key[1])))
+    name = names.get((key[0], str(key[1]).replace("-", "").lower()))  # a new item still holds the client's text
     return {"type": key[0], "id": str(key[1]), "display_name": name, "name": name}
 
 

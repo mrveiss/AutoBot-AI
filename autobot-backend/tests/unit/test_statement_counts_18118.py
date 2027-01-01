@@ -413,3 +413,16 @@ async def test_a_page_of_work_items_reads_names_and_targets_once(database) -> No
     assert counts == [2, 2]
     assert [a["assignee_display"]["name"] for a in answered[:2]] == ["Ada", "Bot"]
     assert [a["relations"][0]["target_title"] for a in answered[:3]] == ["item", "item", None]
+
+
+@pytest.mark.asyncio
+async def test_an_assignee_id_in_the_clients_spelling_still_finds_its_name(database) -> None:
+    _, maker = database
+    person, item = uuid.uuid4(), _work_item(uuid.uuid4())
+    await _store(maker, User(id=person, email="u@example.com", username="ada", display_name="Ada"))
+    item.assignee_type, item.assignee_user_id = "user", person
+    async with maker() as db:
+        names = await work_items._assignee_names([item], db)
+    item.assignee_user_id = str(person).upper()
+
+    assert work_items._assignee_display(item, names)["name"] == "Ada"
