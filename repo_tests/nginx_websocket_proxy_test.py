@@ -108,6 +108,15 @@ class Location:
         return f"location {self.modifier} {self.pattern}".replace("  ", " ")
 
 
+class SlashRedirect(Location):
+    """nginx's own 301 from a path to a proxied ``location <path>/``: no handshake gets past it."""
+
+    proxies = True
+
+    def __init__(self, pattern: str) -> None:
+        super().__init__("301 to", pattern, "", False)
+
+
 def _strip_jinja(text: str) -> str:
     """Drop Jinja markers, keeping the nginx structure they wrap.
 
@@ -170,13 +179,17 @@ def _locations_in(body: str, server_sets_upgrade: bool) -> list[Location]:
 def _select(locations: list[Location], path: str) -> Location | None:
     """Pick the block nginx would use for *path*, following its precedence.
 
-    Exact ``=`` wins; then the longest ``^~`` prefix (which suppresses regex);
+    Exact ``=`` wins; then the 301 nginx sends for a proxied ``location <path>/`` when no location is
+    *path* itself; then the longest ``^~`` prefix (which suppresses regex);
     then regexes in declaration order; then the longest plain prefix.
     """
     for loc in locations:
         if loc.modifier == "=" and loc.pattern == path:
             return loc
-    prefixes = [loc for loc in locations if loc.modifier in ("", "^~") and path.startswith(loc.pattern)]
+    plain = [loc for loc in locations if loc.modifier in ("", "^~")]
+    if all(loc.pattern != path for loc in plain) and any(loc.pattern == f"{path}/" and loc.proxies for loc in plain):
+        return SlashRedirect(f"{path}/")
+    prefixes = [loc for loc in plain if path.startswith(loc.pattern)]
     best = max(prefixes, key=lambda loc: len(loc.pattern), default=None)
     if best is not None and best.modifier == "^~":
         return best
@@ -362,6 +375,14 @@ def test_every_websocket_route_can_be_opened_through_docker(config: str) -> None
 
 
 @pytest.mark.parametrize("config", DOCKER_FULL_STACK)
+def test_docker_upgrades_the_socket_at_the_bare_api_ws_path(config: str) -> None:
+    # Named here: api.websockets is registered as a router object, which _websocket_routes() does not read.
+    assert '@router.websocket("/ws")' in (BACKEND / "api" / "websockets.py").read_text(encoding="utf-8")
+    chosen = _select(_parse_locations(_expand(config)), "/api/ws")
+    assert chosen.proxies and not _absent(chosen, ANY_CONNECTION), f"{config}: /api/ws -> {chosen!r}"
+
+
+@pytest.mark.parametrize("config", DOCKER_FULL_STACK)
 def test_docker_keeps_a_quiet_voice_socket_as_long_as_the_fleet_does(config: str) -> None:
     fleet = _read_timeout(_select(_locations_for(TEMPLATES[0]), VOICE_SOCKET))
     assert _read_timeout(_select(_parse_locations(_expand(config)), VOICE_SOCKET)) == fleet
@@ -398,3 +419,13 @@ def test_contrast_no_general_location_is_a_failure_not_a_pass() -> None:
     assert _planted_gaps("location /ws {\n    proxy_pass http://backend/ws;\n}\n") == [
         "/api/: no general proxy location"
     ]
+
+
+def test_contrast_a_socket_at_a_slash_locations_bare_path_is_redirected_not_upgraded() -> None:
+    slashed = _PLANTED_ROUTES.replace("location /api/ {", "location /api/ws/ {")
+    old = _select(_parse_locations(f"server {{\n{_PLANTED_ROUTES}{slashed}}}\n"), "/api/ws")
+    assert isinstance(old, SlashRedirect) and old.proxies and _absent(old, ANY_CONNECTION)
+
+    exact = _PLANTED_ROUTES.replace("location /api/ {", "location = /api/ws {")
+    fixed = _select(_parse_locations(f"server {{\n{_PLANTED_ROUTES}{slashed}{exact}}}\n"), "/api/ws")
+    assert fixed.modifier == "=" and not _absent(fixed, ANY_CONNECTION)
