@@ -152,7 +152,7 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseBadge, BaseButton } from '@autobot/ui'
+import { BaseAlert, BaseBadge, BaseButton, ownValue } from '@autobot/ui'
 import Icon, { type IconName } from '@/components/ui/Icon.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import { isGraphApproval } from '@/composables/useGraphApproval'
@@ -193,7 +193,7 @@ const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: s
 }
 
 const meta = computed(() => (props.message.metadata ?? {}) as ApprovalMeta)
-const confirmed = computed(() => CONFIRMED[meta.value.approval_status ?? ''])
+const confirmed = computed(() => ownValue(CONFIRMED, meta.value.approval_status, undefined))
 const statusClass = computed(() => (meta.value.approval_status ?? '').replace('_', '-'))
 /** One `tool {params}` line per call, so the human sees every call they approve (#23376). */
 const callLines = computed(() =>

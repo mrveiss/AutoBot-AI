@@ -114,6 +114,61 @@ describe('error words use the readable error colour, not the status fill', () =>
   })
 })
 
+/** *share* of *colour* over *ground*, as `color-mix(in srgb, …)` paints it. */
+function tint(colour: string, ground: string, share: number): string {
+  const [a, b] = [channels(colour), channels(ground)]
+  return `#${a.map((c, i) => Math.round((c * share + b[i] * (1 - share)) * 255).toString(16).padStart(2, '0')).join('')}`
+}
+
+describe('the words of an alert and a badge are readable on their own tint (#24016)', () => {
+  const STATUSES = ['success', 'warning', 'error', 'info']
+  /** The declarations of the rules whose selector ends in *selector*. */
+  const rule = (name: string, selector: string): string =>
+    [...SOURCES[`../${name}.vue`].matchAll(new RegExp(`\\${selector}\\s*\\{([^}]*)\\}`, 'g'))].map((m) => m[1]).join('')
+  /** The share of the status colour in the background of the rule. */
+  const share = (name: string, selector: string): number =>
+    Number(/background-color:\s*color-mix\(in srgb, var\(--aui-\w+-color\) (\d+)%/.exec(rule(name, selector))?.[1]) / 100
+
+  it.each(STATUSES)('%s takes them from its own readable colour', (status) => {
+    // the error rule of the alert is shared with the critical one, which ends its selector
+    const alert = status === 'error' ? '.aui-alert--critical' : `.aui-alert--${status}`
+    expect(rule('BaseAlert', alert)).toContain(`--aui-alert-text: var(--aui-color-${status}-text);`)
+    expect(rule('BaseBadge', `.aui-badge--${status}`)).toContain(`--aui-badge-text: var(--aui-color-${status}-text);`)
+  })
+
+  it('names the error alert in the rule that it shares with the critical one', () => {
+    expect(SOURCES['../BaseAlert.vue']).toMatch(/\.aui-alert--error,\s*\.aui-alert--critical\s*\{\s*--aui-alert-color:/)
+  })
+
+  it('uses them for the words', () => {
+    expect(rule('BaseAlert', '.aui-alert')).toContain('\n  color: var(--aui-alert-text);')
+    expect(rule('BaseBadge', '.aui-badge--subtle')).toContain('\n  color: var(--aui-badge-text);')
+    expect(rule('BaseBadge', '.aui-badge--outline')).toContain('\n  color: var(--aui-badge-text);')
+  })
+
+  describe.each(CASES)('$app, $theme', ({ app, attributes }) => {
+    const resolve = tokenResolver(app, attributes)
+    it.each(STATUSES)('%s', (status) => {
+      const [fill, words] = [`--aui-color-${status}`, `--aui-color-${status}-text`].map(resolve)
+      for (const part of [share('BaseAlert', '.aui-alert'), share('BaseBadge', '.aui-badge--subtle')]) {
+        for (const surface of ['--aui-color-surface', '--aui-color-surface-raised', '--aui-color-surface-sunken']) {
+          expect(contrast(words, tint(fill, resolve(surface), part)), `${part} on ${surface}`).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    })
+
+    it('critical, whose words are mixed with the plain text colour', () => {
+      const mixed = /[^-]color: color-mix\(in srgb, var\(--aui-alert-text\) (\d+)%, var\(--aui-color-text\)\)/
+      const part = Number(mixed.exec(rule('BaseAlert', '.aui-alert--critical'))?.[1]) / 100
+      const words = tint(resolve('--aui-color-error-text'), resolve('--aui-color-text'), part)
+      for (const surface of ['--aui-color-surface', '--aui-color-surface-raised', '--aui-color-surface-sunken']) {
+        const ground = tint(resolve('--aui-color-error'), resolve(surface), share('BaseAlert', '.aui-alert'))
+        expect(contrast(words, ground), surface).toBeGreaterThanOrEqual(4.5)
+      }
+    })
+  })
+})
+
 describe("a native list of the kit keeps its arrow under an app's form reset", () => {
   const withSelect = Object.entries(SOURCES).filter(([, source]) => /<select\b/.test(source))
 
