@@ -11,12 +11,10 @@
 
 import asyncio
 import contextlib
-import io
 import os
 import tempfile
 import threading
 import time
-import wave
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Callable, Iterator
@@ -31,12 +29,13 @@ from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL, is_language_spee
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
 from media.audio import cpu_fallback, model_load, model_use
 from media.audio.container import identify_bytes
-from media.audio.decode import UNDECODABLE_MESSAGE, NotPcmWavError, UndecodableAudioError, decode_audio_bytes
+from media.audio.decode import UNDECODABLE_MESSAGE, UndecodableAudioError
+from media.audio.identification_clip import leading_clip as _leading_clip
+from media.audio.identification_clip import without_speech
 from media.audio.input_length import wav_seconds as _wav_seconds  # noqa: F401  (re-exported)
 from media.audio.mime_suffixes import WHISPER_MIME_SUFFIXES, suffix_for_mime  # noqa: F401  (re-exported)
 from media.audio.model_gate import may_load  # re-exported: callers ask the pipeline (#24187)
 from media.audio.speech_input import WhisperTranscription, pcm_for_model
-from media.audio.wav_reader import open_wav
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
 # pulled torch in at module import time (#22946).
@@ -425,24 +424,23 @@ class LanguageGuess:
     confidence: float
 
 
-#: The guess for a silent clip: no language was heard, so none may be chosen from it (#22302).
+#: The guess for a clip without speech: no language was heard, so none may be chosen from it (#22302).
 NOTHING_HEARD = LanguageGuess(code="", confidence=0.0)
 
 
 def identify_language_path(pipe: Any, path: str) -> LanguageGuess | None:
-    """Whisper's own language identification over the first window of the WAV at *path*. BLOCKING (#22302).
+    """Whisper's own language identification over the WAV's first window from its first sound. BLOCKING (#22302).
 
     The decoder's first step after the start token predicts a language token. A softmax over those tokens
     alone gives each language's probability: the step ``generate`` takes when no language hint is given.
     None when the audio is not a readable PCM WAV, or the model has no language tokens (an English-only model).
+    :data:`NOTHING_HEARD` when there is no speech in the window.
     """
     lang_to_id = getattr(getattr(pipe.model, "generation_config", None), "lang_to_id", None)
-    clip = _leading_clip(path, SHORT_FORM_SECONDS)
+    clip = _leading_clip(path, SHORT_FORM_SECONDS, skip_silence=True)
     if clip is None or not lang_to_id:
         return None
-    from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, peak_window_rms
-
-    if peak_window_rms(clip, STT_SAMPLE_RATE) < SILENCE_RMS_THRESHOLD:
+    if without_speech(clip):
         return NOTHING_HEARD
     return best_language(_first_step_logits(pipe, clip), lang_to_id)
 
@@ -463,11 +461,13 @@ def ranked_languages(logits: Any, lang_to_id: dict) -> list[LanguageGuess]:
 
 
 def language_ranking_path(pipe: Any, path: str) -> list[LanguageGuess]:
-    """Like :func:`identify_language_path`, but every candidate; empty when it cannot run. BLOCKING."""
+    """Every candidate; empty when it cannot run, ``[NOTHING_HEARD]`` without speech. BLOCKING."""
     lang_to_id = getattr(getattr(pipe.model, "generation_config", None), "lang_to_id", None)
     clip = _leading_clip(path, SHORT_FORM_SECONDS)
     if clip is None or not lang_to_id:
         return []
+    if without_speech(clip):
+        return [NOTHING_HEARD]
     return ranked_languages(_first_step_logits(pipe, clip), lang_to_id)
 
 
@@ -514,27 +514,6 @@ def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
             return model(input_features=features, decoder_input_ids=start, use_cache=False).logits
 
     return _on_engine(pipe, len(clip) / STT_SAMPLE_RATE, call)[0, -1].float().cpu().numpy()
-
-
-def _leading_clip(path: str, seconds: float) -> np.ndarray | None:
-    """The first *seconds* of the PCM WAV at *path*, as mono float32 at the model's rate; None if unreadable.
-
-    Only the leading frames are read, so an hour-long recording is never decoded whole to pick its language.
-    """
-    try:
-        with open_wav(path) as source:
-            params = source.getparams()
-            frames = source.readframes(int(params.framerate * seconds))
-    except (wave.Error, EOFError, OSError):
-        return None
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as leading:
-        leading.setparams(params._replace(nframes=0))  # counted as written; the source's may not fit
-        leading.writeframes(frames)
-    try:
-        return decode_audio_bytes(buffer.getvalue())
-    except NotPcmWavError:
-        return None
 
 
 def transcribe_bytes(pipe: Any, audio_bytes: bytes, *, mime: str = "", language: str = "") -> WhisperTranscription:

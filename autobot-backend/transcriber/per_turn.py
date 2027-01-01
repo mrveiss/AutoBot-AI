@@ -15,7 +15,7 @@ from media.audio.input_length import wav_seconds
 from media.audio.pipeline import TranscriptionEngineHung, whisper_engine_hung
 from media.audio.wav_slices import turn_slice
 from transcriber.draft import SINGLE_SPEAKER_LABEL, Draft, DraftSegment, SeparationResult
-from transcriber.turn_language import transcribe_turn_in
+from transcriber.turn_language import NO_SPEECH_DETECTED, transcribe_turn_in
 from transcriber.turns import is_overlapping, join_turns, overlap_regions
 from voice_processing import hallucination_filter
 from voice_processing.providers import (
@@ -168,8 +168,9 @@ async def draft_per_turn(
     session.by_turn = True  # from here a failure ends that provider's part in this recording
     for turn in turns:
         await _transcribe_turn(registry, wav_path, turn, route, session, tally)
-    if tally.failed and not tally.heard:
-        codes = {code for _start, _end, code in tally.unrecognised}
+    # turns without detected speech that were not sent do not fail a run; any other failure does
+    codes = {code for _start, _end, code in tally.unrecognised if code != NO_SPEECH_DETECTED}
+    if codes and not tally.heard:
         code = codes.pop() if len(codes) == 1 else ENGINE_FAILED
         error = TranscriptionUnavailableError(route.recording_route, sorted(set(tally.reasons)), code=code)
         error.unrecognised = tally.unrecognised  # kept in the run's failure reason

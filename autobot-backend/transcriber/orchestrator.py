@@ -83,7 +83,7 @@ class TranscriberOrchestrator:
             raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
         unnamed = detected.source == SOURCE_DEFAULT and await self._external_chosen()
         routing = await self._routing(AUTO_LANGUAGE if unnamed else detected.code)  # a fallback was not stated
-        recorded = None if detected.uncertain or detected.source == SOURCE_DEFAULT else detected.code
+        recorded = None if detected.code == AUTO_LANGUAGE or detected.source == SOURCE_DEFAULT else detected.code
         logger.info(
             "Recording %d: language=%s routed=%s source=%s confidence=%s",
             recording_id,

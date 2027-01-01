@@ -63,10 +63,10 @@ async def chosen_provider() -> Optional[str]:
 
 async def _heard_language(wav_path: str) -> str:
     """The language heard in *wav_path*, "" when it cannot be decided. The audio stays here."""
-    from voice_processing.language_detection import SOURCE_AUDIO, LanguageDetectionService
+    from voice_processing.language_detection import LanguageDetectionService
 
     detected = await LanguageDetectionService().detect(wav_path)
-    if detected is None or detected.source != SOURCE_AUDIO or detected.code == speech.AUTO_LANGUAGE:
+    if detected is None or detected.uncertain:
         return ""
     return detected.code
 

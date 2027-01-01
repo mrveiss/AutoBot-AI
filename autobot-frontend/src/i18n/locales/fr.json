@@ -5641,7 +5641,10 @@
       "noiseTurns": "Prises de parole dont du bruit a été écarté : {count}.",
       "separatedInWindows": "La mémoire disponible ne suffisait pas pour séparer les locuteurs en une seule passe : la séparation a été faite en {parts} parties, puis les voix ont été rapprochées. Vérifiez les noms des locuteurs.",
       "fewerSpeakersThanRequested": "Moins de locuteurs ont été trouvés que les {requested} demandés.",
-      "smallerModel": "Le modèle plus petit {model} a été utilisé car le modèle configuré ne pouvait pas l’être."
+      "smallerModel": "Le modèle plus petit {model} a été utilisé car le modèle configuré ne pouvait pas l’être.",
+      "unrecognisedReason": {
+        "no_speech_detected": "Aucune parole n’a été détectée ; l’audio n’a donc pas été envoyé au fournisseur."
+      }
     },
     "expectedSpeakers": "Nombre de locuteurs attendu (facultatif)",
     "overlap": "Paroles superposées",

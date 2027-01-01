@@ -16,6 +16,7 @@ cannot be stopped.
 import asyncio
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as ScanTimeout
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional
@@ -25,9 +26,12 @@ import numpy as np
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_unit_interval
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import VoiceRecognitionConfig
 from voice_processing.models import AudioInput
 from voice_processing.speech_audio import SpeechAudio, stated_seconds
+
+logger = get_logger(__name__)
 
 #: Speech probability at or above which the model calls a frame speech.
 SPEECH_THRESHOLD = env_unit_interval("AUTOBOT_VAD_SPEECH_THRESHOLD", 0.5)
@@ -101,6 +105,25 @@ def _scan(samples: np.ndarray) -> SpeechDetection:
         for found in _speech_timestamps(samples)
     ]
     return SpeechDetection(RAN, segments)
+
+
+def finds_no_speech(samples: np.ndarray) -> bool:
+    """True only when the detector scanned these 16 kHz mono *samples* and found no speech. BLOCKING (#22302).
+
+    For a caller already on a worker thread. False when it cannot tell: no package, a failed scan, or no
+    answer within ``AUTOBOT_VAD_WAIT_SECONDS``.
+    """
+    scan = _scanner.submit(_scan, np.array(samples, dtype=np.float32))
+    try:
+        return not scan.result(env("AUTOBOT_VAD_WAIT_SECONDS")).segments
+    except SpeechDetectionUnavailable:
+        logger.info("Speech detection is not installed; only the silence floor is applied")
+    except ScanTimeout:
+        scan.cancel()
+        logger.warning("Speech detection did not answer in time; only the silence floor is applied")
+    except Exception as exc:
+        logger.warning("Speech detection failed: %s", type(exc).__name__)
+    return False
 
 
 @contextlib.contextmanager

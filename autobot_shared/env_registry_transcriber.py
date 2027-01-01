@@ -55,7 +55,7 @@ register_env_var(
         type=float,
         default=0.5,
         description=(
-            "Lowest probability at which the language Whisper hears in an upload's first 30 s is used to route "
+            "Lowest probability at which the language Whisper hears in 30 s of an upload is used to route "
             "it. Below it, a language token in the filename decides; with none, Whisper transcribes with no "
             "language hint and detects the language itself (voice_processing/language_detection.py, #22302)."
         ),

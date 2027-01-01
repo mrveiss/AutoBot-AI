@@ -50,6 +50,24 @@ describe('RecordingNotices.vue turns that were not recognised (#24187)', () => {
   })
 })
 
+describe('RecordingNotices.vue in a language without these texts (#22302)', () => {
+  const untranslated = createI18n({
+    legacy: false,
+    locale: 'lv',
+    fallbackLocale: 'en',
+    messages: { en, lv: {} as typeof en },
+    missingWarn: false,
+    fallbackWarn: false,
+  })
+
+  it('shows the true reason in English, not another one', () => {
+    const recording = { unrecognised_turns: [[3, 6, 'no_speech_detected']] } as Recording
+    const text = mount(RecordingNotices, { props: { recording }, global: { plugins: [untranslated] } }).text()
+
+    expect(text).toContain(en.transcriber.notices.unrecognisedReason.no_speech_detected)
+  })
+})
+
 describe('RecordingNotices.vue separation in parts (#23944)', () => {
   const shown = (separation_windows: number | null) =>
     mount(RecordingNotices, {

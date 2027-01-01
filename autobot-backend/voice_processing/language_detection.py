@@ -7,12 +7,12 @@ Language Detection Service
 
 Decides the spoken language of an uploaded recording for speech-provider routing (MVA-2185).
 
-The audio decides (#22302). Whisper's own language identification runs over the first 30 s with the model
-the transcriber already loads. A filename language token only breaks the tie when that guess is below
+The audio decides (#22302). Whisper's own language identification runs over 30 s from the first sound with the
+model the transcriber already loads. A filename language token only breaks the tie when that guess is below
 ``AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE``. Uncertain audio with no token in its name is routed as
 :data:`AUTO_LANGUAGE`, so Whisper transcribes it with no hint instead of a forced default. The default
-language applies only when the audio could not be heard at all. A silent leading clip names no language: the filename
-token decides, else AUTO.
+language applies only when the audio could not be heard at all. Audio without speech names no language: the filename
+token decides, else AUTO. Every decision the audio did not make is marked uncertain.
 """
 
 import os
@@ -73,8 +73,8 @@ class DetectedLanguage:
 
     @property
     def uncertain(self) -> bool:
-        """True when nothing decided the language, so the model's own detection is used."""
-        return self.code == AUTO_LANGUAGE
+        """True when the audio did not decide the language: a filename token, the default, or nothing did."""
+        return self.source != SOURCE_AUDIO or self.code == AUTO_LANGUAGE
 
 
 def _filename_tokens(filename: str) -> set:
@@ -134,9 +134,10 @@ class LanguageDetectionService:
         hint = filename_language(filename_hint or os.path.basename(audio_path))
         detected = decide_language(await self._hear(audio_path), hint)
         logger.info(
-            "Language %s (source=%s, heard=%s p=%s, filename=%s)",
+            "Language %s (source=%s, uncertain=%s, heard=%s p=%s, filename=%s)",
             detected.code,
             detected.source,
+            detected.uncertain,
             detected.guess,
             None if detected.confidence is None else round(detected.confidence, 3),
             hint,

@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 
 from media.audio import pipeline
+from media.audio.identification_clip import leading_clip
 from media.audio.pipeline import NOTHING_HEARD, LanguageGuess, best_language, identify_language_path
 from voice_processing.language_detection import (
     SOURCE_AUDIO,
@@ -45,8 +46,42 @@ def _wav(path, seconds: float, level: int = 0) -> str:
     return str(path)
 
 
+@pytest.fixture(autouse=True)
+def detector():
+    """The speech detector, stubbed: it finds speech unless a test says otherwise. No test loads the model."""
+    with patch("voice_processing.speech_detection.finds_no_speech", return_value=False) as stub:
+        yield stub
+
+
 def _heard(code: str, confidence: float):
     return patch("voice_processing.language_detection._hear_blocking", return_value=LanguageGuess(code, confidence))
+
+
+def _late_sound(path) -> str:
+    """45 s of silence, then 2 s of sound."""
+    with wave.open(str(path), "wb") as out:
+        out.setparams((1, 2, _RATE, 0, "NONE", "not compressed"))
+        out.writeframes(np.concatenate([np.zeros(45 * _RATE, np.int16), np.full(2 * _RATE, 3000, np.int16)]).tobytes())
+    return str(path)
+
+
+def _identify(path: str):
+    """``(guess, what the feature extractor got, torch, model)`` of identification with a stubbed model."""
+    seen = {}
+
+    def features(clip, sampling_rate, return_tensors):
+        seen["samples"], seen["rate"] = len(clip), sampling_rate
+        return types.SimpleNamespace(input_features=MagicMock())
+
+    logits = MagicMock()
+    logits.__getitem__.return_value.float.return_value.cpu.return_value.numpy.return_value = np.array([0.0, 0.0, 9.0])
+    model = MagicMock(return_value=types.SimpleNamespace(logits=logits))
+    model.generation_config.lang_to_id = {"<|en|>": 1, "<|lv|>": 2}
+    model.config.decoder_start_token_id = 50258
+    torch = types.SimpleNamespace(tensor=MagicMock(), no_grad=MagicMock())
+    with patch.object(pipeline, "lazy_torch", return_value=torch):
+        guess = identify_language_path(types.SimpleNamespace(model=model, feature_extractor=features), path)
+    return guess, seen, torch, model
 
 
 class TestDecision:
@@ -59,6 +94,7 @@ class TestDecision:
     def test_below_the_threshold_the_filename_decides(self):
         decided = decide_language(LanguageGuess("en", 0.3), "lv")
         assert (decided.code, decided.source, decided.guess, decided.confidence) == ("lv", SOURCE_FILENAME, "en", 0.3)
+        assert decided.uncertain
 
     def test_uncertain_audio_with_no_filename_token_is_left_to_the_model(self):
         decided = decide_language(LanguageGuess("lv", 0.3), None)
@@ -118,25 +154,15 @@ class TestWhisperLanguageId:
         assert guess.code == "lv" and guess.confidence == pytest.approx(expected)
 
     def test_identification_reads_only_the_leading_window_and_runs_one_decoder_step(self, tmp_path):
-        path = _wav(tmp_path / "long.wav", 40.0, level=3000)
-        seen = {}
-
-        def features(clip, sampling_rate, return_tensors):
-            seen["samples"], seen["rate"] = len(clip), sampling_rate
-            return types.SimpleNamespace(input_features=MagicMock())
-
-        row = np.array([0.0, 0.0, 9.0])
-        logits = MagicMock()
-        logits.__getitem__.return_value.float.return_value.cpu.return_value.numpy.return_value = row
-        model = MagicMock(return_value=types.SimpleNamespace(logits=logits))
-        model.generation_config.lang_to_id = {"<|en|>": 1, "<|lv|>": 2}
-        model.config.decoder_start_token_id = 50258
-        torch = types.SimpleNamespace(tensor=MagicMock(), no_grad=MagicMock())
-        with patch.object(pipeline, "lazy_torch", return_value=torch):
-            guess = identify_language_path(types.SimpleNamespace(model=model, feature_extractor=features), path)
+        guess, seen, torch, model = _identify(_wav(tmp_path / "long.wav", 40.0, level=3000))
         assert seen == {"samples": 30 * _RATE, "rate": _RATE}
         assert guess.code == "lv" and guess.confidence > 0.99
         torch.tensor.assert_called_once_with([[50258]], device=model.device)
+
+    def test_identification_starts_at_the_first_sound_after_a_long_silence(self, tmp_path):
+        guess, seen, _torch, _model = _identify(_late_sound(tmp_path / "late.wav"))
+        assert seen == {"samples": 2 * _RATE, "rate": _RATE}
+        assert guess.code == "lv"
 
     @pytest.mark.parametrize(("hint", "code"), [(None, AUTO_LANGUAGE), ("lv", "lv")])
     def test_a_silent_clip_gets_no_language_from_the_audio(self, tmp_path, hint, code):
@@ -146,6 +172,32 @@ class TestWhisperLanguageId:
         decided = decide_language(guess, hint)
         assert guess == NOTHING_HEARD and not model.called
         assert (decided.code, decided.guess, decided.confidence) == (code, None, None)
+
+    @pytest.mark.parametrize(("hint", "code"), [(None, AUTO_LANGUAGE), ("lv", "lv")])
+    def test_loud_audio_without_speech_gets_no_language_from_the_audio(self, tmp_path, detector, hint, code):
+        detector.return_value = True
+        model = MagicMock()
+        model.generation_config.lang_to_id = {"<|nn|>": 1}
+        guess = identify_language_path(
+            types.SimpleNamespace(model=model), _wav(tmp_path / "noise.wav", 1.0, level=3000)
+        )
+        decided = decide_language(guess, hint)
+        assert guess == NOTHING_HEARD and not model.called
+        assert (decided.code, decided.uncertain) == (code, True)
+
+    def test_a_ranking_says_that_there_was_no_speech(self, tmp_path, detector):
+        detector.return_value = True
+        model = MagicMock()
+        model.generation_config.lang_to_id = {"<|nn|>": 1}
+        path = _wav(tmp_path / "noise.wav", 1.0, level=3000)
+        assert pipeline.language_ranking_path(types.SimpleNamespace(model=model), path) == [NOTHING_HEARD]
+        assert not model.called
+
+    def test_a_long_silent_start_is_not_what_gets_judged(self, tmp_path):
+        path = _late_sound(tmp_path / "late.wav")
+        clip = leading_clip(path, 30.0, skip_silence=True)
+        assert len(clip) == 2 * _RATE and clip[0] > 0.05
+        assert not leading_clip(path, 30.0).any()
 
     def test_an_english_only_model_or_unreadable_audio_gives_no_guess(self, tmp_path):
         english_only = types.SimpleNamespace(model=types.SimpleNamespace(generation_config=None))

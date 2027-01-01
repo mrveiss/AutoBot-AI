@@ -5350,7 +5350,10 @@
       "noiseTurns": "Intervenções das quais foi descartado ruído: {count}.",
       "separatedInWindows": "Não havia memória suficiente para separar os oradores de uma só vez, por isso foi feito em {parts} partes e as vozes foram depois emparelhadas. Verifique os nomes dos oradores.",
       "fewerSpeakersThanRequested": "Foram encontrados menos oradores do que os {requested} pedidos.",
-      "smallerModel": "Foi usado o modelo menor {model} porque o configurado não pôde ser usado."
+      "smallerModel": "Foi usado o modelo menor {model} porque o configurado não pôde ser usado.",
+      "unrecognisedReason": {
+        "no_speech_detected": "Não foi detetada fala, por isso o áudio não foi enviado ao fornecedor."
+      }
     },
     "expectedSpeakers": "Número esperado de falantes (opcional)",
     "overlap": "Fala sobreposta",

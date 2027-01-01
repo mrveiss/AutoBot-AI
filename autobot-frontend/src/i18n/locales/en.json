@@ -11658,6 +11658,7 @@
       "unrecognisedTurns": "Not recognised: {turns}. {reason}",
       "unrecognisedReason": {
         "not_configured": "Speech recognition was not configured.",
+        "no_speech_detected": "No speech was detected, so the audio was not sent to the provider.",
         "language_undecided": "The language could not be identified, so the audio was not sent to the provider.",
         "language_not_supported": "The chosen speech provider does not take this language.",
         "language_not_set": "The chosen speech provider cannot detect the language. Name it, or set voice_interface.stt_language.",
