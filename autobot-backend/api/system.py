@@ -15,6 +15,7 @@ import sys
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from api.schemas_system import (
     ProbeHealthResponse,
@@ -39,6 +40,7 @@ from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_constants import RetryConfig
 from config.manager import get_config_manager
 from constants.model_constants import ModelConstants as ModelConsts
+from prompt_reload import reload_in_all_workers
 
 # Add caching support from unified cache manager (P4 Cache Consolidation)
 from utils.advanced_cache_manager import cache_manager, cache_response
@@ -502,24 +504,13 @@ async def reload_prompts(admin_check: bool = Depends(check_admin_permission)):
     Issue #744: Requires admin authentication.
     """
     logger.info("Reloading prompt templates...")
-
-    # Try to reload prompts if available
-    try:
-        from prompt_manager import prompt_manager
-
-        prompt_manager.reload_prompts()
-        message = "Prompts reloaded successfully"
-    except ImportError:
-        message = "Prompt manager not available"
-    except Exception as e:
-        logger.exception("Unexpected error: %s", e)
-        message = "Prompt reload error"
-
-    return {
-        "status": "success",
-        "message": message,
+    outcome = await reload_in_all_workers()
+    body = {
+        "status": "success" if outcome.ok else "error",
+        "message": outcome.message,
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
+    return body if outcome.ok else JSONResponse(status_code=outcome.status_code, content=body)
 
 
 @router.get("/admin_check", response_model=SystemAdminCheckResponse)

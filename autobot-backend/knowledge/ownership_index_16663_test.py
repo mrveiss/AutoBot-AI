@@ -25,6 +25,7 @@ from knowledge.ownership_index import (
     refuses_platform_wide,
     reindex_ownership,
 )
+from testkit.fake_claim_store import fact_claim_store  # noqa: F401 -- autouse
 
 _SYSTEM_INDEX = "kb:system:facts"
 

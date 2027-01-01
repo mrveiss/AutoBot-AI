@@ -17,9 +17,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import fakeredis
 import pytest
 
 from models.npu_models import NPUWorkerDefinition, NPUWorkerStatus, WorkerStatus
+from services import npu_worker_manager
 from services.npu_worker_manager import NPUWorkerManager
 
 # ---------------------------------------------------------------------------
@@ -41,6 +43,7 @@ def _make_manager(redis_client=None) -> NPUWorkerManager:
     """Construct an NPUWorkerManager with __init__ bypassed for heavy I/O."""
     mgr = NPUWorkerManager.__new__(NPUWorkerManager)
     mgr._workers = {}
+    mgr._unreachable = {}
     mgr._worker_clients = {}
     mgr._health_check_task = None
     mgr._failover_monitor_task = None
@@ -52,7 +55,6 @@ def _make_manager(redis_client=None) -> NPUWorkerManager:
     mgr._load_balancing_config.timeout_seconds = 10
     mgr._worker_failure_counts = {}
     mgr._worker_next_check = {}
-    mgr._pulse_failure_counts = {}
     mgr._pulse_canaries = {
         "default": {
             "match_prefixes": [],
@@ -82,7 +84,8 @@ def _make_manager(redis_client=None) -> NPUWorkerManager:
 
 @pytest.fixture
 def mgr():
-    m = _make_manager()
+    m = _make_manager(redis_client=fakeredis.FakeAsyncRedis())
+    m._get_pool_median_latency = AsyncMock(return_value=None)  # no throttling verdict from timing noise
     cfg = _make_worker_config()
     m._workers[cfg.id] = cfg
     return m
@@ -93,148 +96,81 @@ def online_status():
     return NPUWorkerStatus(id="test-worker-1", status=WorkerStatus.ONLINE)
 
 
-@pytest.fixture
-def degraded_status():
-    return NPUWorkerStatus(
-        id="test-worker-1",
-        status=WorkerStatus.DEGRADED,
-        error_message="Pulse-probe: 3 consecutive failures (last: timeout)",
-    )
-
-
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_pulse_failure_leads_to_degraded(mgr, online_status):
-    """K consecutive failures should mark the worker DEGRADED."""
-    worker_id = "test-worker-1"
-    degrade_k = int(mgr._pulse_defaults["degrade_after_failures"])
+async def _seen(mgr, status: NPUWorkerStatus) -> None:
+    """*status* as the health check stored it."""
+    await mgr._store_worker_status(status.id, status)
 
-    client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
-    client_mock.run_inference = AsyncMock(return_value={"error": "model load failed"})
-    mgr._worker_clients[worker_id] = client_mock
 
-    stored_statuses = []
+async def _shown(mgr) -> WorkerStatus:
+    return (await mgr._get_worker_status("test-worker-1")).status
 
-    async def fake_get_status(wid):
-        if stored_statuses:
-            return stored_statuses[-1]
-        return online_status
 
-    async def fake_store_emit(wid, status, prev):
-        stored_statuses.append(status)
+async def _failures(mgr) -> int:
+    return int(await mgr.redis_client.hget("npu:worker:test-worker-1:probe", "failures") or 0)
 
-    mgr._get_worker_status = fake_get_status
-    mgr._store_and_emit_status = fake_store_emit
 
-    # Accumulate degrade_k failures
-    for _ in range(degrade_k):
-        await mgr._pulse_check_worker(worker_id)
+def _client(**answer) -> AsyncMock:
+    return AsyncMock(
+        check_health=AsyncMock(return_value={"status": "healthy", "loaded_models": ["gemma-3-4b"]}),
+        run_inference=AsyncMock(return_value=answer),
+    )
 
-    assert mgr._pulse_failure_counts[worker_id] == degrade_k
-    last = stored_statuses[-1]
-    assert last.status == WorkerStatus.DEGRADED
+
+@pytest.fixture(autouse=True)
+def _no_events(monkeypatch):
+    monkeypatch.setattr(npu_worker_manager, "publish_event", AsyncMock())
 
 
 @pytest.mark.asyncio
-async def test_pulse_failure_leads_to_unhealthy(mgr, online_status):
-    """M consecutive failures should mark the worker OFFLINE."""
-    worker_id = "test-worker-1"
-    unhealthy_m = int(mgr._pulse_defaults["unhealthy_after_failures"])
+@pytest.mark.parametrize(
+    ("threshold", "state"),
+    [("degrade_after_failures", WorkerStatus.DEGRADED), ("unhealthy_after_failures", WorkerStatus.OFFLINE)],
+)
+async def test_failures_in_a_row_mark_the_worker(mgr, online_status, threshold, state):
+    """K consecutive failures mark the worker DEGRADED, M mark it OFFLINE."""
+    mgr._worker_clients["test-worker-1"] = _client(error="inference failed")
+    await _seen(mgr, online_status)
+    times = int(mgr._pulse_defaults[threshold])
 
-    client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
-    client_mock.run_inference = AsyncMock(return_value={"error": "inference failed"})
-    mgr._worker_clients[worker_id] = client_mock
+    for _ in range(times):
+        await mgr._pulse_check_worker("test-worker-1")
 
-    stored_statuses = []
-
-    async def fake_get_status(wid):
-        if stored_statuses:
-            return stored_statuses[-1]
-        return online_status
-
-    async def fake_store_emit(wid, status, prev):
-        stored_statuses.append(status)
-
-    mgr._get_worker_status = fake_get_status
-    mgr._store_and_emit_status = fake_store_emit
-
-    for _ in range(unhealthy_m):
-        await mgr._pulse_check_worker(worker_id)
-
-    assert mgr._pulse_failure_counts[worker_id] == unhealthy_m
-    last = stored_statuses[-1]
-    assert last.status == WorkerStatus.OFFLINE
+    assert await _failures(mgr) == times
+    assert await _shown(mgr) == state
 
 
 @pytest.mark.asyncio
-async def test_pulse_recovery_from_degraded(mgr, degraded_status):
+async def test_pulse_recovery_from_degraded(mgr, online_status):
     """A successful pulse after DEGRADED should restore the worker to ONLINE."""
-    worker_id = "test-worker-1"
+    client_mock = _client(error="inference failed")
+    mgr._worker_clients["test-worker-1"] = client_mock
+    await _seen(mgr, online_status)
+    for _ in range(int(mgr._pulse_defaults["degrade_after_failures"])):
+        await mgr._pulse_check_worker("test-worker-1")
+    assert await _shown(mgr) == WorkerStatus.DEGRADED
 
-    client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
-    client_mock.run_inference = AsyncMock(return_value={"output": "PULSE_OK"})
-    mgr._worker_clients[worker_id] = client_mock
+    client_mock.run_inference.return_value = {"output": "PULSE_OK"}
+    await mgr._pulse_check_worker("test-worker-1")
 
-    # Seed pre-existing failure count at degrade threshold
-    mgr._pulse_failure_counts[worker_id] = int(mgr._pulse_defaults["degrade_after_failures"])
-
-    stored_statuses = []
-
-    async def fake_get_status(wid):
-        return degraded_status
-
-    async def fake_store_emit(wid, status, prev):
-        stored_statuses.append(status)
-
-    async def fake_store_latency(wid, mid, lat):
-        pass
-
-    async def fake_pool_median(mid):
-        return None
-
-    async def fake_p95(wid, mid):
-        return None
-
-    mgr._get_worker_status = fake_get_status
-    mgr._store_and_emit_status = fake_store_emit
-    mgr._store_pulse_latency = fake_store_latency
-    mgr._get_pool_median_latency = fake_pool_median
-    mgr._get_pulse_p95_latency = fake_p95
-
-    await mgr._pulse_check_worker(worker_id)
-
-    # Failure counter cleared
-    assert worker_id not in mgr._pulse_failure_counts
-    # Status restored to ONLINE
-    assert stored_statuses[-1].status == WorkerStatus.ONLINE
+    assert (await _failures(mgr), await _shown(mgr)) == (0, WorkerStatus.ONLINE)
 
 
 @pytest.mark.asyncio
 async def test_pulse_skips_offline_worker(mgr):
-    """Workers that are already OFFLINE should not be probed."""
-    worker_id = "test-worker-1"
-    offline_status = NPUWorkerStatus(id=worker_id, status=WorkerStatus.OFFLINE)
-
+    """A worker its health check finds OFFLINE is not probed."""
     client_mock = AsyncMock()
-    mgr._worker_clients[worker_id] = client_mock
+    mgr._worker_clients["test-worker-1"] = client_mock
+    await _seen(mgr, NPUWorkerStatus(id="test-worker-1", status=WorkerStatus.OFFLINE))
 
-    async def fake_get_status(wid):
-        return offline_status
+    await mgr._pulse_check_worker("test-worker-1")
 
-    mgr._get_worker_status = fake_get_status
-
-    await mgr._pulse_check_worker(worker_id)
-
-    # No inference should be attempted
     client_mock.run_inference.assert_not_called()
-    client_mock.get_available_models.assert_not_called()
+    client_mock.check_health.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -319,92 +255,33 @@ def test_check_heartbeat_reachability_naive_datetime(mgr):
 
 
 @pytest.mark.asyncio
-async def test_stale_heartbeat_accumulates_failures_toward_degraded(mgr, online_status):
-    """K consecutive stale-heartbeat checks should mark the worker DEGRADED."""
-    worker_id = "test-worker-1"
-    degrade_k = int(mgr._pulse_defaults["degrade_after_failures"])
+async def test_stale_heartbeat_accumulates_failures_toward_degraded(mgr):
+    """K consecutive stale-heartbeat checks mark the worker DEGRADED, without asking the worker."""
     mgr._pulse_defaults["heartbeat_max_silence_seconds"] = 600
-
-    stale_status = _status_with_heartbeat(age_seconds=700)
-    stored_statuses = []
-
-    async def fake_get_status(wid):
-        return stale_status
-
-    async def fake_store_emit(wid, status, prev):
-        stored_statuses.append(status)
-
-    mgr._get_worker_status = fake_get_status
-    mgr._store_and_emit_status = fake_store_emit
+    client_mock = _client(output="PULSE_OK")
+    mgr._worker_clients["test-worker-1"] = client_mock
+    await _seen(mgr, _status_with_heartbeat(age_seconds=700))
+    degrade_k = int(mgr._pulse_defaults["degrade_after_failures"])
 
     for _ in range(degrade_k):
-        await mgr._pulse_check_worker(worker_id)
+        await mgr._pulse_check_worker("test-worker-1")
 
-    assert mgr._pulse_failure_counts[worker_id] == degrade_k
-    assert stored_statuses[-1].status == WorkerStatus.DEGRADED
-
-
-@pytest.mark.asyncio
-async def test_stale_heartbeat_does_not_invoke_inference(mgr):
-    """A stale-heartbeat short-circuit must not call get_available_models or run_inference."""
-    worker_id = "test-worker-1"
-    mgr._pulse_defaults["heartbeat_max_silence_seconds"] = 600
-
-    stale_status = _status_with_heartbeat(age_seconds=700)
-    client_mock = AsyncMock()
-    mgr._worker_clients[worker_id] = client_mock
-
-    async def fake_get_status(wid):
-        return stale_status
-
-    async def fake_store_emit(wid, status, prev):
-        pass
-
-    mgr._get_worker_status = fake_get_status
-    mgr._store_and_emit_status = fake_store_emit
-
-    await mgr._pulse_check_worker(worker_id)
-
-    client_mock.get_available_models.assert_not_called()
+    assert (await _failures(mgr), await _shown(mgr)) == (degrade_k, WorkerStatus.DEGRADED)
+    client_mock.check_health.assert_not_called()
     client_mock.run_inference.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_fresh_heartbeat_proceeds_to_inference(mgr, online_status):
+async def test_fresh_heartbeat_proceeds_to_inference(mgr):
     """A fresh heartbeat should not short-circuit; inference must be attempted."""
-    worker_id = "test-worker-1"
     mgr._pulse_defaults["heartbeat_max_silence_seconds"] = 600
+    client_mock = _client(output="PULSE_OK")
+    mgr._worker_clients["test-worker-1"] = client_mock
+    await _seen(mgr, _status_with_heartbeat(age_seconds=60))
 
-    fresh_status = _status_with_heartbeat(age_seconds=60)
-    client_mock = AsyncMock()
-    client_mock.get_available_models = AsyncMock(return_value={"models": ["gemma-3-4b"]})
-    client_mock.run_inference = AsyncMock(return_value={"output": "PULSE_OK"})
-    mgr._worker_clients[worker_id] = client_mock
+    await mgr._pulse_check_worker("test-worker-1")
 
-    async def fake_get_status(wid):
-        return fresh_status
-
-    async def fake_store_emit(wid, status, prev):
-        pass
-
-    async def fake_store_latency(wid, mid, lat):
-        pass
-
-    async def fake_pool_median(mid):
-        return None
-
-    async def fake_p95(wid, mid):
-        return None
-
-    mgr._get_worker_status = fake_get_status
-    mgr._store_and_emit_status = fake_store_emit
-    mgr._store_pulse_latency = fake_store_latency
-    mgr._get_pool_median_latency = fake_pool_median
-    mgr._get_pulse_p95_latency = fake_p95
-
-    await mgr._pulse_check_worker(worker_id)
-
-    client_mock.get_available_models.assert_called_once()
+    client_mock.check_health.assert_called_once()
     client_mock.run_inference.assert_called_once()
 
 
@@ -458,3 +335,43 @@ async def test_store_worker_metrics_writes_correct_key():
 
     args, _ = redis.setex.call_args
     assert args[0] == "npu:worker:m-worker:metrics"  # stored under the metrics key
+
+
+@pytest.mark.asyncio
+async def test_a_slow_worker_that_answers_is_not_marked(mgr, online_status):
+    """#24384 review: one far slower than the pool's median, as a processor beside accelerators, stays ONLINE."""
+    mgr._get_pool_median_latency = AsyncMock(return_value=0.001)
+    mgr._get_pulse_p95_latency = AsyncMock(return_value=10.0)
+    mgr._worker_clients["test-worker-1"] = _client(output="PULSE_OK")
+    await _seen(mgr, online_status)
+
+    for _ in range(int(mgr._pulse_defaults["unhealthy_after_failures"])):
+        await mgr._pulse_check_worker("test-worker-1")
+
+    assert (await _failures(mgr), await _shown(mgr)) == (0, WorkerStatus.ONLINE)
+
+
+@pytest.mark.asyncio
+async def test_a_busy_worker_is_not_probed_while_it_gets_on_and_is_when_it_stands_still(mgr, online_status):
+    """The probe adds no work to a worker that finishes model calls; one that finishes none is still found."""
+    client = _client(error="no answer")
+
+    def _busy(finished: int) -> dict:
+        return {
+            "status": "healthy",
+            "loaded_models": ["gemma-3-4b"],
+            "model_calls": finished,
+            "measured": {"queue_depth": 3},
+        }
+
+    mgr._worker_clients["test-worker-1"] = client
+    await _seen(mgr, online_status)
+    for finished in (4, 9, 12):
+        client.check_health.return_value = _busy(finished)
+        await mgr._pulse_check_worker("test-worker-1")
+    client.run_inference.assert_not_called()
+
+    await mgr._pulse_check_worker("test-worker-1")  # still 12
+
+    client.run_inference.assert_called_once()
+    assert await _failures(mgr) == 1

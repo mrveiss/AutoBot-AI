@@ -113,7 +113,6 @@ queue:autobot-backend/services/conflict_resolver.py:review_queue:	#10603
 queue:autobot-backend/services/llm_api_key_service.py:llm:usage:stream	#10603
 queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_completed	#10603
 queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_failed	#10603
-queue:autobot-infrastructure/shared/scripts/utilities/npu_worker.py:npu_tasks_processing	#10603
 queue:autobot-slm-backend/monitoring/business_intelligence_dashboard.py:autobot:bi_dashboard:history	#10603
 table:deployment_logs	#10603
 table:host_health	#10603
@@ -905,7 +904,6 @@ route:autobot-backend/api/code_search.py:DELETE /cache	#20973
 route:autobot-backend/api/code_search.py:GET /examples	#20973
 route:autobot-backend/api/code_search.py:GET /search	#20973
 route:autobot-backend/api/code_search.py:GET /status	#20973
-route:autobot-backend/api/code_search.py:POST /index	#20973
 route:autobot-backend/api/code_search.py:POST /search	#20973
 route:autobot-backend/api/coordination.py:GET /claims	#20970
 route:autobot-backend/api/coordination_issue_claims.py:DELETE /{number}	#20970
@@ -921,15 +919,9 @@ route:autobot-backend/api/developer.py:GET /endpoints	#20973
 route:autobot-backend/api/developer.py:GET /system-info	#20973
 route:autobot-backend/api/developer.py:POST /config	#20973
 route:autobot-backend/api/development_speedup.py:GET /analyze	#20973
-route:autobot-backend/api/development_speedup.py:GET /dead-code	#20973
-route:autobot-backend/api/development_speedup.py:GET /duplicates	#20973
 route:autobot-backend/api/development_speedup.py:GET /examples	#20973
-route:autobot-backend/api/development_speedup.py:GET /imports	#20973
-route:autobot-backend/api/development_speedup.py:GET /patterns	#20973
-route:autobot-backend/api/development_speedup.py:GET /quality	#20973
 route:autobot-backend/api/development_speedup.py:GET /recommendations	#20973
 route:autobot-backend/api/development_speedup.py:GET /refactoring	#20973
-route:autobot-backend/api/development_speedup.py:GET /status	#20973
 route:autobot-backend/api/development_speedup.py:POST /analyze	#20973
 route:autobot-backend/api/elevation.py:GET /pending	#20971
 route:autobot-backend/api/embeddings.py:GET /settings	#20975

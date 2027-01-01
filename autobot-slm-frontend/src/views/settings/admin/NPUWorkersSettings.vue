@@ -65,7 +65,6 @@ const workerForm = reactive({
 const showMetrics = ref(false)
 const selectedWorkerMetrics = ref<NPUWorker | null>(null)
 
-
 // Computed
 const healthyWorkers = computed(() =>
   workers.value.filter(w => w.status === 'online').length
@@ -250,7 +249,7 @@ function viewMetrics(worker: NPUWorker): void {
 function getStatusColor(status: string): string {
   switch (status) {
     case 'online': return 'bg-autobot-pill-ok-bg text-autobot-pill-ok-fg'
-    case 'busy': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
+    case 'busy': case 'degraded': return 'bg-autobot-pill-warn-bg text-autobot-pill-warn-fg'
     case 'offline': return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
     case 'error': return 'bg-autobot-pill-bad-bg text-autobot-pill-bad-fg'
     default: return 'bg-autobot-pill-idle-bg text-autobot-pill-idle-fg'
@@ -260,7 +259,7 @@ function getStatusColor(status: string): string {
 function getStatusDot(status: string): string {
   switch (status) {
     case 'online': return 'bg-autobot-dot-ok'
-    case 'busy': return 'bg-autobot-dot-warn'
+    case 'busy': case 'degraded': return 'bg-autobot-dot-warn'
     case 'offline': return 'bg-autobot-dot-idle'
     case 'error': return 'bg-autobot-dot-bad'
     default: return 'bg-autobot-dot-idle'
@@ -458,6 +457,7 @@ onMounted(() => {
                   <span :class="['w-2 h-2 rounded-full', getStatusDot(worker.status)]"></span>
                   {{ worker.status }}
                 </span>
+                <p v-if="worker.message" data-testid="npu-state-message" class="mt-1 max-w-xs text-xs text-autobot-text-secondary">{{ worker.message }}</p>
               </td>
 
               <!-- Load -->

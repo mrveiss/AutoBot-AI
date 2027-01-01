@@ -8,15 +8,33 @@ Split out of ``api/development_speedup.py`` (#16375) so that router stays under 
 size ceiling. The router resolves ``analysis_type`` through ``ANALYSIS_TYPE_HANDLERS``.
 """
 
+import os
 from typing import Any, Awaitable, Callable, Dict
 
+from fastapi import HTTPException
+
 from agents.development_speedup_agent import analyze_codebase, get_development_speedup_agent
+from autobot_shared.security import path_validator
+from autobot_shared.security.path_http import require_project_path
 from autobot_shared.singleton_factory import lazy_singleton
 
 # Type alias for analysis handlers (Issue #336)
 AnalysisHandler = Callable[[str], Awaitable[Any]]
 
 get_dev_speedup_agent = lazy_singleton(get_development_speedup_agent)
+
+
+def require_folder(path: str) -> str:
+    """The folder a request names, checked as a project path; a relative one starts at the project root.
+
+    Left to the validator alone a relative path would be read from the process's working directory (#20973).
+    """
+    if path and not os.path.isabs(path):
+        path = os.path.join(str(path_validator.project_root()), path)
+    checked = require_project_path(path)
+    if not os.path.isdir(checked):
+        raise HTTPException(status_code=400, detail="There is no such folder")
+    return checked
 
 
 # Issue #336: Analysis type handlers extracted from elif chain

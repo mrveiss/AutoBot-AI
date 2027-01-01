@@ -244,13 +244,13 @@ class WorkerStartupMixin:
             available_providers = ort.get_available_providers()
             logger.info(f"Available ONNX Runtime providers: {available_providers}")
 
-            self._detect_npu_provider(available_providers)
+            await asyncio.to_thread(self._detect_npu_provider, available_providers)
 
             # Initialize model manager for real inference (Issue #640)
             if self._use_real_inference:
                 try:
                     self._model_manager = get_model_manager()
-                    device_info = self._model_manager.get_device_info()
+                    device_info = await asyncio.to_thread(self._model_manager.get_device_info)
                     logger.info(f"Model manager initialized: {device_info}")
 
                     if device_info.get("is_gpu") or device_info.get("is_npu"):
