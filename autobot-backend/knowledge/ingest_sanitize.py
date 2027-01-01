@@ -60,7 +60,7 @@ UNSPECIFIED_ROUTE = "unspecified"
 #: can carry Basic-Auth userinfo or a credential-shaped query param
 #: (?api_key=..., &token=...) that redact_content (which only ever sees
 #: *content*, never metadata) cannot reach.
-URL_METADATA_FIELDS: Tuple[str, ...] = ("source", "source_url", "url")
+URL_METADATA_FIELDS: Tuple[str, ...] = ("source", "source_url", "url", "final_url")
 
 
 def redact_url_metadata_fields(metadata: Dict[str, Any]) -> Dict[str, Any]:

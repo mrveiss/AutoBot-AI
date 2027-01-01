@@ -52,8 +52,8 @@ AutoBot fetches the page itself and stores its text, not the summary shown on th
 - A page stored only in part is reported with how much is there, and the card stays open.
 
 Only administrators see **Accept**, because adding needs one. Pages over 10 MB (unless configured otherwise), files other than web pages,
-text or JSON, and addresses that are not public are refused. Redirects are followed (up to five), as long as
-each one leads to a public web address.
+text, XML, feeds or JSON (so no PDF or office files, images, audio, video or archives), and addresses that are not public are refused. Redirects are followed (up to five), as long as
+each one leads to a public web address. The address a page finally came from is recorded.
 
 ## Searching Knowledge
 

@@ -455,9 +455,10 @@ Upload a document file to the knowledge base.
 ### POST /knowledge_base/url
 
 Add content from a URL. Needs an administrator. The page is fetched by the server (public addresses only;
-up to five redirects are followed, and each address on the way is checked); a web page, plain text or JSON is
-taken, up to `AUTOBOT_WEB_FETCH_MAX_BYTES` (10 MB unless set). The entry keeps the address sent, not the one a
-redirect ended at. Without a `title` the page's own is used; a title that is an address has its credentials masked.
+up to five redirects are followed, and each address on the way is checked); a web page, JSON, any `text/*` type,
+XML, RSS or Atom (the last three read as plain text) is taken, up to `AUTOBOT_WEB_FETCH_MAX_BYTES` (10 MB unless
+set). Anything else is refused, among it PDF and office files, images (SVG too), audio, video and archives. The
+address a page finally came from is recorded. Without a `title` the page's own is used; a title that is an address has its credentials masked.
 
 **Headers:** `Authorization: Bearer <token>`
 
@@ -485,7 +486,7 @@ redirect ended at. Without a `title` the page's own is used; a title that is an 
 
 `status` is `duplicate` when the same page with the same title was already stored, and `partial` when only some
 of its parts are stored (`chunks_stored` of `chunks_total`); sending the address again stores the rest. Refusals: `400` (address
-refused, too many redirects, page not reachable, or content check), `413` (too large), `415` (not a page, text or JSON).
+refused, too many redirects, page not reachable, or content check), `413` (too large), `415` (a type that is not taken).
 
 ### POST /knowledge_base/query
 

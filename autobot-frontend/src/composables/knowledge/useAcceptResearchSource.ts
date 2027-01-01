@@ -14,24 +14,23 @@ import { getApiBase } from '@/config/ssot-config'
 import type { StoredParts } from '@/models/repositories/KnowledgeRepository'
 import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import { isRequestTimeout } from '@/utils/errorExtract'
 
 const logger = createLogger('useAcceptResearchSource')
 
 /** The route's limit on a title. */
 const TITLE_MAX_CHARS = 500
 const GLOBAL_BOARD = '__global__'
-/** A proxy gave up on the answer; the server may still be storing the page. */
+/** A proxy gave up on the answer; the server may still be storing the page. As may it when none came at all. */
 const UNANSWERED_STATUSES = [502, 504]
 
 type Translate = ReturnType<typeof useI18n>['t']
 
 /** What the person reads for a refusal. The server's own text is English, so it is only logged. */
 function refusalText(error: unknown, t: Translate): string {
-  if (isRequestTimeout(error) || (isHttpError(error) && UNANSWERED_STATUSES.includes(error.status))) {
+  // A time limit or a dropped connection is not an HttpError: the request may have reached the server.
+  if (!isHttpError(error) || UNANSWERED_STATUSES.includes(error.status)) {
     return t('knowledge.research.acceptUnconfirmed')
   }
-  if (!isHttpError(error)) return t('knowledge.research.acceptFailed')
   const code = error.details?.detail_code
   const params = (error.details?.detail_params ?? {}) as Record<string, number>
   if (error.status === 403) return t('knowledge.research.acceptForbidden')

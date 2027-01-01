@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,6 +23,7 @@ from autobot_shared.api_routing.router_routes import effective_routes
 from autobot_shared.testkit.http_responses import streamed_content
 from knowledge.upload_rejections import UploadRejection
 from testkit.fake_resolver import fake_getaddrinfo
+from tests.conftest import load_real_auth_middleware
 from tests.helpers._storing_kb import StoringFakeKB
 
 URL = "https://example.com/article"
@@ -64,7 +66,9 @@ def _web(answers: dict, asked: list):
 
 @contextmanager
 def _world(answer, **more):
-    """The route over a fake knowledge base and web; the guard itself is the real one.
+    """The route over a fake knowledge base and web; the SSRF guard is the real one.
+
+    The signed-in person and the audit record are stand-ins, and the route's admin check does not run here.
 
     *answer* is what the accepted address says; *more* holds further addresses by full URL.
     """
@@ -182,6 +186,18 @@ async def test_a_redirect_to_a_public_page_is_stored_under_the_accepted_address(
 
 
 @pytest.mark.asyncio
+async def test_the_address_a_page_finally_came_from_is_recorded() -> None:
+    moved = "https://www.example.com/article"
+    with _world(_redirect(moved), **{moved: _response(200, PAGE)}) as kb:
+        answer = await _accept()
+    assert kb.rows[answer.document_id]["metadata"]["final_url"] == moved
+
+    with _world(_response(200, PAGE)) as kb:
+        answer = await _accept()
+    assert "final_url" not in kb.rows[answer.document_id]["metadata"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["http://127.0.0.1/admin", "ftp://example.com/file", "file:///etc/hosts"])
 async def test_a_redirect_the_guard_does_not_allow_is_refused(target) -> None:
     with _world(_redirect(target)) as kb, pytest.raises(HTTPException) as refused:
@@ -246,6 +262,25 @@ async def test_what_is_neither_a_page_nor_text_is_refused() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("content_type", ["application/rss+xml", "text/csv"])
+async def test_a_feed_and_other_text_are_stored_as_text(content_type) -> None:
+    body = b"<rss><channel><title>Relay restarts at three</title></channel></rss>"
+    with _world(_response(200, body, content_type)) as kb:
+        answer = await _accept()
+
+    assert "Relay restarts at three" in kb.rows[answer.document_id]["content"]
+
+
+@pytest.mark.asyncio
+async def test_an_image_that_is_written_in_xml_is_refused() -> None:
+    with _world(_response(200, b"<svg/>", "image/svg+xml")) as kb, pytest.raises(UploadRejection) as refused:
+        await _accept()
+
+    assert (refused.value.status_code, refused.value.detail_code) == (415, "upload.unsupported_type")
+    assert not kb.rows
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "fetched, detail",
     [
@@ -264,6 +299,7 @@ async def test_an_upstream_failure_is_told_without_the_exception_text(fetched, d
 
 
 def test_the_route_needs_an_administrator() -> None:
+    """The route declares ``check_admin_permission``. Here that name is the suite's stand-in, which admits everyone."""
     mounted = [
         m for m in effective_routes(mod.router) if getattr(m.route, "endpoint", None) is mod.add_url_to_knowledge
     ]
@@ -271,13 +307,15 @@ def test_the_route_needs_an_administrator() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_person_who_is_not_an_administrator_is_refused() -> None:
-    with (
-        patch("auth_middleware.admit_opted_in_service", AsyncMock(return_value=None)),
-        patch("services.mcp_admin_access.admin_gate_caller", AsyncMock(return_value={"role": "user"})),
-        patch("auth_rbac.audit_role_denied", MagicMock()),
-        pytest.raises(HTTPException) as refused,
-    ):
-        await check_admin_permission(MagicMock())
+async def test_a_person_who_is_not_an_administrator_is_refused(monkeypatch) -> None:
+    """The real ``check_admin_permission``, from the real ``auth_middleware``; who is signed in is a stand-in."""
+    monkeypatch.setattr("services.mcp_admin_access.admin_gate_caller", AsyncMock(return_value={"role": "user"}))
+    monkeypatch.setattr("auth_rbac.audit_role_denied", MagicMock())
+    real = load_real_auth_middleware()
+    monkeypatch.setitem(sys.modules, "auth_middleware", real)
+    monkeypatch.setattr(real, "admit_opted_in_service", AsyncMock(return_value=None))
+
+    with pytest.raises(HTTPException) as refused:
+        await real.check_admin_permission(MagicMock())
 
     assert refused.value.status_code == 403

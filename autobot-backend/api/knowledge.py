@@ -840,11 +840,11 @@ async def add_facts_to_knowledge(
     )
 
 
-async def _fetch_and_extract_url(url: str, fallback_title: str) -> "tuple[str, str]":
+async def _fetch_and_extract_url(url: str, fallback_title: str, found: "dict | None" = None) -> "tuple[str, str]":
     """Return (content, title) of a page as it may be stored (#6533, #23753); :func:`fetch_page` has the limits."""
     from web_fetch.ingest import storable_page_text
 
-    body, content_type, kind = await fetch_page(url)
+    body, content_type, kind = await fetch_page(url, found)
     if kind is BodyKind.HTML:
         content, extracted_title = _sanitize_html_content(body)  # safe HTML parser, not regex (#549)
     else:  # text and JSON are kept as they are, not parsed as a page
@@ -885,7 +885,8 @@ async def add_url_to_knowledge(
 
     logger.info("Fetching content from URL: %s", redact_url_credentials(request.url))
 
-    content, title = await _fetch_and_extract_url(request.url, request.title or "")
+    found: dict = {}  # final_url, when the page came from another address
+    content, title = await _fetch_and_extract_url(request.url, request.title or "", found)
 
     url_metadata: dict = {
         "title": title,
@@ -894,6 +895,7 @@ async def add_url_to_knowledge(
         "category": request.category,
         "tags": request.tags,
         "type": "url",
+        **found,
     }
     # Issue #3242: attach board_id when provided
     if request.board_id and request.board_id != "__global__":

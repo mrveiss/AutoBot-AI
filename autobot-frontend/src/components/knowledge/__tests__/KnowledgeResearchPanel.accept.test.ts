@@ -103,7 +103,7 @@ describe('KnowledgeResearchPanel — accepting a source (#18745)', () => {
     [new RequestTimeoutError(300000), 'knowledge.research.acceptUnconfirmed'],
     [new HttpError(502), 'knowledge.research.acceptUnconfirmed'],
     [new HttpError(504), 'knowledge.research.acceptUnconfirmed'],
-    [new Error('network'), 'knowledge.research.acceptFailed'],
+    [new TypeError('Failed to fetch'), 'knowledge.research.acceptUnconfirmed'], // the connection dropped
   ])('keeps the card open and shows why when it fails: %s', async (failure, key) => {
     ingestAnswers(() => Promise.reject(failure))
     const wrapper = await panelWithASource(pinia)
