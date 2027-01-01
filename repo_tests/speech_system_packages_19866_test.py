@@ -46,7 +46,7 @@ def _declared() -> list[str]:
 
 
 def test_the_list_holds_what_speech_needs_to_run() -> None:
-    assert _declared() == ["ffmpeg", "libsndfile1", "espeak-ng", "espeak-ng-data"]
+    assert _declared() == ["ffmpeg", "flac", "libsndfile1", "espeak-ng", "espeak-ng-data"]
 
 
 def test_the_role_names_the_list_and_installs_what_it_reads() -> None:

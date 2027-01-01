@@ -360,7 +360,10 @@ class SpeechRecognitionEngine:
             return []
         except (ImportError, sr.RequestError) as e:
             if required:
-                raise ProviderUnavailable("Local recognition is not available: install pocketsphinx") from e
+                raise ProviderUnavailable(
+                    "Local recognition is not available: pocketsphinx is not installed, and the install does not "
+                    "bring it (it has no package for this Python, #24379)"
+                ) from e
             logger.debug("Sphinx backend unavailable: %s", e)
             return []
         return [
