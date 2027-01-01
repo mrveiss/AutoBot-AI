@@ -10,7 +10,7 @@
  */
 
 import { computed } from 'vue'
-import { BaseAlert } from '@autobot/ui'
+import { BaseAlert, BaseSpinner, Icon } from '@autobot/ui'
 import config from '@/config/ssot-config'
 import type { TlsEnableResult, TlsServiceStatus } from './useTlsSettings'
 
@@ -50,12 +50,8 @@ const deployFirst = computed({
       :role="result.success ? 'status' : 'alert'"
     >
       <div class="flex items-start gap-3">
-        <svg v-if="result.success" class="w-5 h-5 text-autobot-success mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
-        <svg v-else class="w-5 h-5 text-autobot-error mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
+        <Icon v-if="result.success" name="check-circle" class="text-autobot-success mt-0.5" />
+        <Icon v-else name="exclamation-circle" class="text-autobot-error mt-0.5" />
         <div>
           <p :class="result.success ? 'text-autobot-success' : 'text-autobot-error'">
             {{ result.message }}
@@ -65,10 +61,8 @@ const deployFirst = computed({
             <pre class="mt-2 text-xs bg-autobot-bg-secondary p-3 rounded-sm border overflow-x-auto max-h-48">{{ result.details }}</pre>
           </details>
         </div>
-        <button @click="emit('dismiss')" class="ml-auto text-autobot-text-tertiary hover:text-autobot-text-secondary" :aria-label="$t('securityView.dismissTLSResult')">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-          </svg>
+        <button @click="emit('dismiss')" class="ml-auto text-autobot-text-tertiary hover:text-autobot-text-secondary flex" :aria-label="$t('securityView.dismissTLSResult')">
+          <Icon name="times" />
         </button>
       </div>
     </div>
@@ -151,13 +145,8 @@ const deployFirst = computed({
             : 'bg-autobot-primary hover:bg-autobot-primary-hover'
         ]"
       >
-        <svg v-if="enabling" class="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24" aria-hidden="true">
-          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-        </svg>
-        <svg v-else class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-        </svg>
+        <BaseSpinner v-if="enabling" size="sm" />
+        <Icon v-else name="lock" />
         {{ enabling ? $t('securityView.enablingTLS') : $t('securityView.enableTlsOnServices', { count: selected.length }, selected.length) }}
       </button>
     </div>

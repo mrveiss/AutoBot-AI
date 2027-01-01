@@ -4,7 +4,7 @@
 
 <script setup lang="ts">
 import { MONITORING_POLL_INTERVAL_MS, usageLevel } from '@/constants/monitoring'
-import { BaseAlert, PollingPausedAlert, createLogger, formatUptime } from '@autobot/ui'
+import { BaseAlert, PollingPausedAlert, createLogger, formatUptime, Icon, type IconName, EmptyState } from '@autobot/ui'
 
 const logger = createLogger('AdminMonitoringView')
 /**
@@ -90,6 +90,11 @@ const healthIcon = computed(() => {
     case 'down': return 'text-autobot-error'
     default: return 'text-autobot-text-secondary'
   }
+})
+
+const healthIconName = computed<IconName>(() => {
+  if (healthStatus.value === 'ok') return 'check-circle'
+  return healthStatus.value === 'degraded' ? 'exclamation-triangle' : 'exclamation-circle'
 })
 
 // /system/health/detailed lists each service as healthy or unhealthy
@@ -207,10 +212,8 @@ onMounted(() => restartRefresh())
     <!-- Header -->
     <div class="flex items-center justify-between mb-6">
       <div class="flex items-center gap-3">
-        <div class="p-2 bg-autobot-pill-warn-bg rounded-lg">
-          <svg class="w-6 h-6 text-autobot-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-          </svg>
+        <div class="p-2 bg-autobot-pill-warn-bg rounded-lg flex">
+          <Icon name="chart-bar" size="lg" class="text-autobot-warning" />
         </div>
         <div>
           <h1 class="text-2xl font-bold text-autobot-text-primary">{{ $t('monitoring.admin.adminMonitoringView.adminMonitoring') }}</h1>
@@ -231,9 +234,7 @@ onMounted(() => restartRefresh())
           :disabled="loading"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 flex items-center gap-2"
         >
-          <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <Icon name="refresh" size="sm" :spin="loading" />
           {{ $t('monitoring.admin.adminMonitoringView.refresh') }}
         </button>
       </div>
@@ -246,11 +247,7 @@ onMounted(() => restartRefresh())
     >
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-3">
-          <svg :class="['w-6 h-6', healthIcon]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path v-if="healthStatus === 'ok'" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            <path v-else-if="healthStatus === 'degraded'" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            <path v-else stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
+          <Icon :name="healthIconName" size="lg" :class="healthIcon" />
           <span class="font-medium capitalize">{{ $t('monitoring.admin.adminMonitoringView.systemStatusValue0', { value0: healthStatus }) }}</span>
         </div>
         <div class="text-sm text-autobot-text-secondary">{{ $t('monitoring.admin.adminMonitoringView.uptimeValue0', { value0: formatUptime(systemHealth.uptime_seconds ?? 0) }) }}</div>
@@ -332,10 +329,8 @@ onMounted(() => restartRefresh())
             <p class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.totalErrors24h') }}</p>
             <p class="text-2xl font-bold text-autobot-text-primary">{{ errorStats?.last_24h || 0 }}</p>
           </div>
-          <div class="p-3 bg-autobot-pill-bad-bg rounded-lg">
-            <svg class="w-6 h-6 text-autobot-pill-bad-fg" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
+          <div class="p-3 bg-autobot-pill-bad-bg rounded-lg flex">
+            <Icon name="exclamation-triangle" size="lg" class="text-autobot-pill-bad-fg" />
           </div>
         </div>
       </div>
@@ -347,19 +342,17 @@ onMounted(() => restartRefresh())
       <div class="lg:col-span-2 bg-autobot-bg-secondary rounded-lg shadow-xs border border-autobot-border">
         <div class="px-6 py-4 border-b border-autobot-border">
           <h2 class="text-lg font-semibold text-autobot-text-primary flex items-center gap-2">
-            <svg class="w-5 h-5 text-autobot-error" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+            <Icon name="exclamation-circle" class="text-autobot-error" />
             {{ $t('monitoring.admin.adminMonitoringView.recentErrors') }}
           </h2>
         </div>
         <div class="p-6">
-          <div v-if="recentErrors.length === 0" class="text-center py-8 text-autobot-text-tertiary">
-            <svg class="w-12 h-12 mx-auto text-autobot-text-tertiary mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            {{ $t('monitoring.admin.adminMonitoringView.noRecentErrors') }}
-          </div>
+          <EmptyState v-if="recentErrors.length === 0">
+            <template #icon><Icon name="check-circle" size="2xl" /></template>
+            <template #description>
+              {{ $t('monitoring.admin.adminMonitoringView.noRecentErrors') }}
+            </template>
+          </EmptyState>
           <div v-else class="space-y-3">
             <div
               v-for="err in recentErrors"

@@ -12,7 +12,7 @@ import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { formatFleetTime } from '@/composables/useTimezone'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PollingPausedAlert, createLogger, saveTextFile } from '@autobot/ui'
+import { PollingPausedAlert, createLogger, saveTextFile, BaseSpinner, Icon } from '@autobot/ui'
 import { throwUnlessLoaded, useDashboardPoller } from '@/composables/useDashboardPoller'
 import { useFigureText } from '@/composables/useFigureText'
 import { useFleetMetrics } from '@/composables/useFleetMetrics'
@@ -93,23 +93,14 @@ onMounted(() => metricsPoller.start(''))
           :disabled="isLoading"
           class="px-4 py-2 text-sm font-medium text-autobot-text-on-primary bg-autobot-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
         >
-          <svg
-            :class="['w-4 h-4', { 'animate-spin': isLoading }]"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <Icon name="refresh" size="sm" :spin="isLoading" />
           {{ $t('monitoring.metricsDetailsView.refresh') }}
         </button>
         <button
           @click="downloadPrometheusMetrics"
           class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-secondary border border-autobot-border-strong rounded-lg hover:bg-autobot-bg-hover flex items-center gap-2"
         >
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
+          <Icon name="download" size="sm" />
           {{ $t('monitoring.metricsDetailsView.exportPrometheus') }}
         </button>
       </div>
@@ -118,9 +109,7 @@ onMounted(() => metricsPoller.start(''))
     <!-- Error Alert -->
     <div v-if="error" class="bg-autobot-error-bg border border-autobot-error-light rounded-lg p-4">
       <div class="flex items-start gap-3">
-        <svg class="w-5 h-5 text-autobot-error mt-0.5" fill="currentColor" viewBox="0 0 20 20">
-          <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
-        </svg>
+        <Icon name="times-circle" class="text-autobot-error mt-0.5" />
         <div class="flex-1">
           <h3 class="text-sm font-medium text-autobot-error">{{ $t('monitoring.metricsDetailsView.errorLoadingMetrics') }}</h3>
           <p class="text-sm text-autobot-error mt-1">{{ error }}</p>
@@ -210,7 +199,7 @@ onMounted(() => metricsPoller.start(''))
     <!-- Loading State -->
     <div v-if="isLoading && !fleetMetrics" class="flex items-center justify-center py-12">
       <div class="text-center">
-        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-autobot-primary mx-auto"></div>
+        <BaseSpinner size="xl" class="text-autobot-primary" />
         <p class="text-autobot-text-tertiary mt-4">{{ $t('monitoring.metricsDetailsView.loadingMetrics') }}</p>
       </div>
     </div>

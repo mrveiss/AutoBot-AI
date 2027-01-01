@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, PollingPausedAlert, createLogger, getEnvPositiveInt } from '@autobot/ui'
+import { BaseAlert, PollingPausedAlert, createLogger, getEnvPositiveInt, BaseSpinner, Icon, EmptyState } from '@autobot/ui'
 
 const logger = createLogger('AgentsTool')
 const REFRESH_INTERVAL_MS = getEnvPositiveInt(import.meta.env, 'VITE_AGENTS_REFRESH_INTERVAL_MS', 30_000)
@@ -152,10 +152,8 @@ onMounted(() => refreshPoller.start(''))
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.totalAgents') }}</p>
             <p class="text-2xl font-bold text-autobot-text-primary">{{ stats.total_agents }}</p>
           </div>
-          <div class="p-3 bg-autobot-pill-info-bg rounded-lg">
-            <svg class="w-6 h-6 text-autobot-text-link" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-            </svg>
+          <div class="p-3 bg-autobot-pill-info-bg rounded-lg flex">
+            <Icon name="users" size="lg" class="text-autobot-text-link" />
           </div>
         </div>
       </div>
@@ -166,10 +164,8 @@ onMounted(() => refreshPoller.start(''))
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.activeAgents') }}</p>
             <p class="text-2xl font-bold text-autobot-success">{{ stats.active_agents }}</p>
           </div>
-          <div class="p-3 bg-autobot-pill-ok-bg rounded-lg">
-            <svg class="w-6 h-6 text-autobot-success" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
+          <div class="p-3 bg-autobot-pill-ok-bg rounded-lg flex">
+            <Icon name="check-circle" size="lg" class="text-autobot-success" />
           </div>
         </div>
       </div>
@@ -180,10 +176,8 @@ onMounted(() => refreshPoller.start(''))
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.tasksCompleted') }}</p>
             <p class="text-2xl font-bold text-autobot-text-primary">{{ formatStat(stats.total_tasks) }}</p>
           </div>
-          <div class="p-3 bg-autobot-illus-2-tint rounded-lg">
-            <svg class="w-6 h-6 text-autobot-text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-            </svg>
+          <div class="p-3 bg-autobot-illus-2-tint rounded-lg flex">
+            <Icon name="clipboard-check" size="lg" class="text-autobot-text-primary" />
           </div>
         </div>
       </div>
@@ -194,10 +188,8 @@ onMounted(() => refreshPoller.start(''))
             <p class="text-sm text-autobot-text-tertiary">{{ $t('tools.admin.agentsTool.successRate') }}</p>
             <p class="text-2xl font-bold text-autobot-text-primary">{{ formatStat(stats.avg_success_rate, '%') }}</p>
           </div>
-          <div class="p-3 bg-autobot-pill-warn-bg rounded-lg">
-            <svg class="w-6 h-6 text-autobot-warning" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-            </svg>
+          <div class="p-3 bg-autobot-pill-warn-bg rounded-lg flex">
+            <Icon name="arrow-trend-up" size="lg" class="text-autobot-warning" />
           </div>
         </div>
       </div>
@@ -243,9 +235,7 @@ onMounted(() => refreshPoller.start(''))
           :disabled="loading"
           class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover transition-colors disabled:opacity-50 flex items-center gap-2"
         >
-          <svg class="w-4 h-4" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-          </svg>
+          <Icon name="refresh" size="sm" :spin="loading" />
           {{ $t('tools.admin.agentsTool.refresh') }}
         </button>
       </div>
@@ -258,19 +248,16 @@ onMounted(() => refreshPoller.start(''))
 
     <!-- Agents Grid -->
     <div v-if="loading && !agents.length" class="text-center py-12">
-      <svg class="animate-spin w-8 h-8 mx-auto text-autobot-primary" fill="none" viewBox="0 0 24 24">
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-      </svg>
+      <BaseSpinner size="lg" class="text-autobot-primary" />
       <p class="mt-4 text-autobot-text-secondary">{{ $t('tools.admin.agentsTool.loadingAgents') }}</p>
     </div>
 
-    <div v-else-if="filteredAgents.length === 0" class="text-center py-12">
-      <svg class="w-12 h-12 mx-auto text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-      </svg>
-      <p class="mt-4 text-autobot-text-secondary">{{ $t('tools.admin.agentsTool.noAgentsFound') }}</p>
-    </div>
+    <EmptyState v-else-if="filteredAgents.length === 0">
+      <template #icon><Icon name="users" size="2xl" /></template>
+      <template #description>
+        {{ $t('tools.admin.agentsTool.noAgentsFound') }}
+      </template>
+    </EmptyState>
 
     <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div
@@ -287,9 +274,7 @@ onMounted(() => refreshPoller.start(''))
           <div class="flex items-center gap-3">
             <div class="relative">
               <div class="w-10 h-10 bg-autobot-primary-bg rounded-lg flex items-center justify-center">
-                <svg class="w-6 h-6 text-autobot-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                </svg>
+                <Icon name="desktop" size="lg" class="text-autobot-primary" />
               </div>
               <div :class="['absolute -bottom-1 -right-1 w-3 h-3 rounded-full border-2 border-white', getStatusDot(agent.status)]"></div>
             </div>

@@ -28,16 +28,7 @@
         :disabled="loading"
         @click="fetchLinks()"
       >
-        <svg
-          class="w-4 h-4"
-          :class="{ 'animate-spin': loading }"
-          fill="none"
-          stroke="currentColor"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-        </svg>
+        <Icon name="refresh" size="sm" :spin="loading" />
         {{ $t('sharedLinksView.refresh') }}
       </button>
     </div>
@@ -48,19 +39,15 @@
       class="flex items-center gap-2 px-4 py-3 mb-4 rounded-lg bg-autobot-error/10 border border-autobot-error/30 text-autobot-error"
       role="alert"
     >
-      <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-      </svg>
+      <Icon name="exclamation-circle" class="flex-shrink-0" />
       <span class="flex-1">{{ error }}</span>
       <button
         type="button"
-        class="p-1 hover:opacity-70"
+        class="p-1 hover:opacity-70 flex"
         :aria-label="$t('sharedLinksView.dismiss')"
         @click="error = null"
       >
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-        </svg>
+        <Icon name="times" size="sm" />
       </button>
     </div>
 
@@ -69,9 +56,7 @@
       v-if="loading && links.length === 0"
       class="flex flex-col items-center gap-3 py-12 text-autobot-text-tertiary"
     >
-      <svg class="w-6 h-6 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-      </svg>
+      <Icon name="refresh" size="lg" spin />
       {{ $t('sharedLinksView.loading') }}
     </div>
 
@@ -80,9 +65,7 @@
       v-else-if="!loading && links.length === 0"
       class="flex flex-col items-center gap-3 py-12 text-autobot-text-tertiary"
     >
-      <svg class="w-8 h-8 opacity-40" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 010 5.656l-3 3a4 4 0 01-5.656-5.656l1.5-1.5m6.328-1.328a4 4 0 010-5.656l3-3a4 4 0 015.656 5.656l-1.5 1.5" />
-      </svg>
+      <Icon name="link" size="xl" class="opacity-40" />
       <p>{{ $t('sharedLinksView.empty') }}</p>
     </div>
 
@@ -113,7 +96,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseTable, type BaseTableColumn, createLogger, createDateFormatter } from '@autobot/ui'
+import { BaseBadge, BaseTable, type BaseTableColumn, createLogger, createDateFormatter, Icon } from '@autobot/ui'
 import { useAutobotApi, type SharedLinkAdminItem } from '@/composables/useAutobotApi'
 
 const logger = createLogger('SharedLinksView')

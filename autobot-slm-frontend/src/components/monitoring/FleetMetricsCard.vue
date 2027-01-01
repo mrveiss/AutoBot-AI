@@ -11,7 +11,7 @@
 import { FLEET_DEGRADED_PERCENT, FLEET_HEALTHY_PERCENT, usageLevel } from '@/constants/monitoring'
 import { computed } from 'vue'
 import type { FleetMetricsDetailed } from '@/composables/useFleetMetrics'
-import { createDateFormatter } from '@autobot/ui'
+import { createDateFormatter, BaseSpinner } from '@autobot/ui'
 
 interface Props {
   metrics: FleetMetricsDetailed | null
@@ -51,7 +51,7 @@ const formatTimestamp = createDateFormatter({ kind: 'time' })
     </div>
 
     <div v-if="loading" class="flex items-center justify-center py-8">
-      <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-autobot-primary"></div>
+      <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
     </div>
 
     <div v-else-if="!metrics" class="text-center py-8 text-autobot-text-tertiary">

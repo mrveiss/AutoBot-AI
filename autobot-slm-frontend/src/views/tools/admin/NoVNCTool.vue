@@ -2,7 +2,7 @@
 // Copyright (c) 2025 mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, createLogger } from '@autobot/ui'
+import { BaseAlert, createLogger, Icon } from '@autobot/ui'
 /**
  * NoVNCTool - noVNC Remote Desktop Viewer
  *
@@ -90,9 +90,7 @@ onMounted(() => fetchDynamicEndpoints())
       <div class="bg-autobot-bg-tertiary border-b border-autobot-border px-4 py-3 flex items-center justify-between">
         <div class="flex items-center gap-4">
           <div class="flex items-center gap-2">
-            <svg class="w-5 h-5 text-autobot-text-link" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-            </svg>
+            <Icon name="desktop" class="text-autobot-text-link" />
             <span class="font-medium text-autobot-text-primary">{{ $t('tools.admin.noVNCTool.noVNCRemoteDesktop') }}</span>
           </div>
 
@@ -111,12 +109,10 @@ onMounted(() => fetchDynamicEndpoints())
           <button
             @click="fetchDynamicEndpoints"
             :disabled="loadingEndpoints || isConnected || loading"
-            class="p-1.5 text-autobot-text-tertiary hover:bg-autobot-bg-active rounded-sm transition-colors disabled:opacity-50"
+            class="p-1.5 text-autobot-text-tertiary hover:bg-autobot-bg-active rounded-sm transition-colors disabled:opacity-50 flex"
             :title="$t('tools.admin.noVNCTool.refreshVNCEndpoints')"
           >
-            <svg class="w-4 h-4" :class="{ 'animate-spin': loadingEndpoints }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
+            <Icon name="refresh" size="sm" :spin="loadingEndpoints" />
           </button>
 
           <div class="flex items-center gap-2">

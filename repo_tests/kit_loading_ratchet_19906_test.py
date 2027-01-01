@@ -52,7 +52,8 @@ PINS = {
     # #23714: -39 (294 -> 255), the empty `<i>` icons moved to Icon, which spins through its `spin` prop
     # #24451: -1, the connection test button of the SLM's API settings spins through Icon
     # #24451: -29, the spinners of the SLM settings pages are BaseSpinner, and four refresh arrows spin through Icon
-    "utility_spin_lines": 225,
+    # #24451: -21, the spinners of more SLM views are BaseSpinner, and their refresh arrows spin through Icon
+    "utility_spin_lines": 204,
 }  # #18244: -6, the Knowledge screen spinners moved to the kit; #20644: the SLM Batch/Vision views left (-4); #22179: the chat stream split (-3); #17566: two SLM spinners folded into one (-2)
 
 

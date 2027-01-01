@@ -8,6 +8,7 @@
  * Issue #896 - SLM Metrics Dashboard
  */
 
+import { BaseSpinner } from '@autobot/ui'
 import { usageLevel } from '@/constants/monitoring'
 import { ref, computed } from 'vue'
 import type { NodeMetricsDetailed } from '@/composables/useFleetMetrics'
@@ -85,7 +86,7 @@ function getSortIcon(key: SortKey): string {
     </div>
 
     <div v-if="loading" class="flex items-center justify-center py-12">
-      <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-autobot-primary"></div>
+      <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
     </div>
 
     <div v-else-if="!nodes || nodes.length === 0" class="text-center py-12 text-autobot-text-tertiary">

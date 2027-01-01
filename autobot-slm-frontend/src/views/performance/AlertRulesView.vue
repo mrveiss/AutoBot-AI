@@ -14,7 +14,7 @@ import { ref, onMounted } from 'vue'
 import { usePerformanceMonitoring } from '@/composables/usePerformanceMonitoring'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 import type { AlertRule } from '@/composables/usePerformanceMonitoring'
-import { BaseAlert, BaseModal } from '@autobot/ui'
+import { BaseAlert, BaseModal, Icon } from '@autobot/ui'
 
 const {
   alertRules,
@@ -231,9 +231,7 @@ async function handleDelete(): Promise<void> {
         @click="openCreateModal"
         class="flex items-center gap-2 px-4 py-2 text-sm font-medium text-autobot-text-on-primary bg-autobot-primary rounded-lg hover:bg-autobot-primary-hover transition-colors"
       >
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-        </svg>
+        <Icon name="plus" size="sm" />
         {{ $t('performance.alertRulesView.createRule') }}
       </button>
     </div>

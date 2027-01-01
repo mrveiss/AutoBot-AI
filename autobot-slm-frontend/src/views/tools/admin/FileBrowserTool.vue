@@ -3,7 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
-import { BaseAlert, formatFileSize } from '@autobot/ui'
+import { BaseAlert, formatFileSize, BaseSpinner, Icon, type IconName, EmptyState } from '@autobot/ui'
 /**
  * FileBrowserTool - File Browser Interface
  *
@@ -57,21 +57,21 @@ const breadcrumbs = computed(() => {
 const SIZE_OPTIONS = { decimals: 2, units: ['B', 'KB', 'MB', 'GB', 'TB'] } as const
 
 // Get file icon
-function getFileIcon(entry: FileEntry): string {
+function getFileIcon(entry: FileEntry): IconName {
   if (entry.type === 'directory') {
-    return 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z'
+    return 'folder'
   }
   const ext = entry.name.split('.').pop()?.toLowerCase()
   if (['py', 'js', 'ts', 'vue', 'html', 'css'].includes(ext || '')) {
-    return 'M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4'
+    return 'code'
   }
   if (['json', 'yaml', 'yml', 'toml', 'ini', 'conf'].includes(ext || '')) {
-    return 'M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253'
+    return 'book'
   }
   if (['jpg', 'jpeg', 'png', 'gif', 'svg', 'webp'].includes(ext || '')) {
-    return 'M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z'
+    return 'image'
   }
-  return 'M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z'
+  return 'file'
 }
 
 async function loadDirectory(path: string): Promise<void> {
@@ -186,12 +186,10 @@ onMounted(refresh)
           <button
             @click="goUp"
             :disabled="currentPath === '/'"
-            class="p-2 text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-active rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            class="p-2 text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-active rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex"
             :title="$t('tools.admin.fileBrowserTool.goUp')"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18" />
-            </svg>
+            <Icon name="arrow-up" />
           </button>
 
           <!-- Path Input -->
@@ -215,12 +213,10 @@ onMounted(refresh)
           <button
             @click="refresh"
             :disabled="loading"
-            class="p-2 text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-active rounded-lg transition-colors"
+            class="p-2 text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-active rounded-lg transition-colors flex"
             :title="$t('tools.admin.fileBrowserTool.refresh')"
           >
-            <svg class="w-5 h-5" :class="{ 'animate-spin': loading }" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
+            <Icon name="refresh" :spin="loading" />
           </button>
         </div>
 
@@ -244,10 +240,7 @@ onMounted(refresh)
 
         <!-- Loading -->
         <div v-if="loading && !files.length" class="flex-1 flex items-center justify-center">
-          <svg class="animate-spin w-8 h-8 text-autobot-primary" fill="none" viewBox="0 0 24 24">
-            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
+          <BaseSpinner size="lg" class="text-autobot-primary" :label="$t('settings.admin.configDefaultsSettings.loading')" />
         </div>
 
         <!-- File List -->
@@ -274,9 +267,7 @@ onMounted(refresh)
               >
                 <td class="px-4 py-3 whitespace-nowrap">
                   <div class="flex items-center gap-3">
-                    <svg class="w-5 h-5" :class="entry.type === 'directory' ? 'text-autobot-warning' : 'text-autobot-text-tertiary'" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" :d="getFileIcon(entry)" />
-                    </svg>
+                    <Icon :name="getFileIcon(entry)" :class="entry.type === 'directory' ? 'text-autobot-warning' : 'text-autobot-text-tertiary'" />
                     <span class="text-sm font-medium text-autobot-text-primary">{{ entry.name }}</span>
                   </div>
                 </td>
@@ -294,22 +285,17 @@ onMounted(refresh)
                     <button
                       v-if="entry.type === 'file'"
                       @click.stop="downloadFile(entry)"
-                      class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors"
+                      class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors flex"
                       :title="$t('tools.admin.fileBrowserTool.download')"
                     >
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                      </svg>
+                      <Icon name="download" size="sm" />
                     </button>
                     <button
                       @click.stop="openEntry(entry)"
-                      class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors"
+                      class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors flex"
                       :title="entry.type === 'directory' ? 'Open' : 'View'"
                     >
-                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                      </svg>
+                      <Icon name="eye" size="sm" />
                     </button>
                   </div>
                 </td>
@@ -317,12 +303,12 @@ onMounted(refresh)
             </tbody>
           </table>
 
-          <div v-if="files.length === 0 && !loading" class="p-8 text-center text-autobot-text-tertiary">
-            <svg class="w-12 h-12 mx-auto text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-            </svg>
-            <p class="mt-4">{{ $t('tools.admin.fileBrowserTool.emptyDirectory') }}</p>
-          </div>
+          <EmptyState v-if="files.length === 0 && !loading">
+            <template #icon><Icon name="folder" size="2xl" /></template>
+            <template #description>
+              {{ $t('tools.admin.fileBrowserTool.emptyDirectory') }}
+            </template>
+          </EmptyState>
         </div>
       </div>
 
@@ -331,18 +317,15 @@ onMounted(refresh)
         <!-- Header -->
         <div class="bg-autobot-bg-secondary border-b border-autobot-border px-4 py-3 flex items-center justify-between">
           <div class="flex items-center gap-2">
-            <svg class="w-5 h-5 text-autobot-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-            </svg>
+            <Icon name="file" class="text-autobot-text-tertiary" />
             <span class="font-medium text-autobot-text-primary">{{ selectedFile?.name }}</span>
           </div>
           <button
             @click="closeEditor"
-            class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors"
+            :title="$t('deploymentLogViewer.close')"
+            class="p-1.5 text-autobot-text-tertiary hover:text-autobot-text-secondary transition-colors flex"
           >
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <Icon name="times" />
           </button>
         </div>
 
