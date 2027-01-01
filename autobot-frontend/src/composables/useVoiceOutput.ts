@@ -873,12 +873,11 @@ async function _synthesizeAndPlay(text: string, signal: AbortSignal): Promise<bo
   })
   if (!response.ok) {
     logger.warn('TTS synthesize failed:', response.status)
-    // 503: the service cannot be reached (#24149). 404: no voices (#9999), unless it names one (#19866).
-    // A 404 whose body cannot be read is not known to mean no voices: it throws, and is said as a failure.
+    // 503: unreachable (#24149). 404: no voices (#9999), unless it names one (#19866) or cannot be read.
+    const missing = response.status === 404 ? await response.text().catch(() => null) : null
     if (response.status === 503) notifySpeechUnavailable()
-    else if (response.status === 404 && !(await response.text()).includes('voice.not_found')) {
-      notifyNoVoices()
-    } else return true // failed, and nothing was said
+    else if (missing !== null && !missing.includes('voice.not_found')) notifyNoVoices()
+    else return true // failed, and nothing was said
     return false
   }
   if (response.headers.get(FRAMING_HEADER) === FRAMING_VALUE && response.body) {

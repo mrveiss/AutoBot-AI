@@ -159,7 +159,7 @@ describe('useVoiceOutput — zero-voices UX (#9999)', () => {
     const { speak } = useVoiceOutput()
     await speak('hello', true)
 
-    // #13299: the failure is still said, as unavailable speech and not as missing voices.
+    // Not the no-voices text; but never silence either (#24149).
     expect(mockShowToast).toHaveBeenCalledTimes(1)
     expect(mockShowToast).toHaveBeenCalledWith(i18n.global.t('voice.speechUnavailable'), 'warning')
   })
