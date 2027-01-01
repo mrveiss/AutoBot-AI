@@ -25,6 +25,7 @@ from autobot_shared.status_enums import Severity
 from models.database import Node, NodeEvent, Setting
 from services.auth import get_current_user
 from services.database import get_db
+from services.restore_record import outside_restore_records
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/errors", tags=["errors"])
@@ -534,10 +535,8 @@ async def clear_errors(
     older_than_hours: int | None = Query(None, ge=1),
 ) -> ClearResponse:
     """Clear error history."""
-    query = delete(NodeEvent).where(NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value]))
-
-    if severity:
-        query = delete(NodeEvent).where(NodeEvent.severity == severity)
+    errors = NodeEvent.severity.in_([Severity.ERROR.value, Severity.CRITICAL.value])
+    query = delete(NodeEvent).where(NodeEvent.severity == severity if severity else errors, outside_restore_records())
     if older_than_hours:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=older_than_hours)
         query = query.where(NodeEvent.created_at < cutoff)

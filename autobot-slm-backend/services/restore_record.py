@@ -10,7 +10,8 @@ server. No restore runs without its row.
 
 The row's ``event_id`` starts with ``restore-``, which no other writer gives: an agent's synced event
 (``api/events.py``) names its own type and details, but not its id, so it cannot pass for a restore.
-Its severity stays ``info``, so that clearing alerts or old errors never removes it.
+Its severity stays ``info``, so that clearing alerts or old errors leaves it, and the one clear that takes a
+severity (``POST /errors/clear``) leaves restores out (:func:`outside_restore_records`).
 
 A row still ``running`` whose job is gone is reported as interrupted: at the start by
 :func:`mark_restores_interrupted`, and by :func:`list_restores` when the end could not be written.
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
@@ -66,10 +67,17 @@ class RestoreRecordList(BaseModel):
     restores: list[RestoreRecord]
 
 
+def _is_restore():
+    return and_(NodeEvent.event_type == RESTORE_EVENT_TYPE, NodeEvent.event_id.startswith(_ID_PREFIX))
+
+
+def outside_restore_records():
+    """The condition a clean-up of ``node_events`` adds so that it removes no restore's record (#24387)."""
+    return ~_is_restore()
+
+
 def _restore_rows():
-    return select(NodeEvent).where(
-        NodeEvent.event_type == RESTORE_EVENT_TYPE, NodeEvent.event_id.startswith(_ID_PREFIX)
-    )
+    return select(NodeEvent).where(_is_restore())
 
 
 async def _row(db: AsyncSession, job_id: str) -> NodeEvent | None:
@@ -90,9 +98,11 @@ async def _record_end(job_id: str, state: str, message: str) -> None:
     try:
         async with db_service.session() as db:
             row = await _row(db, job_id)
-            if row is not None:
-                _end(row, state, message)
-                await db.commit()
+            if row is None:
+                logger.error("Restore %s ended as %s and its record is gone: %s", job_id, state, redact_text(message))
+                return
+            _end(row, state, message)
+            await db.commit()
     except Exception:
         logger.exception("Could not record that restore %s ended as %s: %s", job_id, state, redact_text(message))
 
@@ -111,40 +121,51 @@ async def _open_record(db: AsyncSession, job_id: str, backup_id: str, node_id: s
     await db.commit()
 
 
-async def _restore(job_id: str, backup_id: str, node_id: str) -> tuple[str, str] | None:
-    """Run the restore; (state, message), or None when it has no record and so must not run."""
+async def _restore(job_id: str, backup_id: str, node_id: str, ended: list[tuple[str, str]]) -> None:
+    """Run the restore and put (state, message) into *ended*; nothing when it has no record and so must not run.
+
+    A list, not a return value: what the restore did stays known when leaving the session raises or is cancelled.
+    """
     from services.backup import backup_service
     from services.database import db_service
 
     async with db_service.session() as db:
         if await _row(db, job_id) is None:
-            return None
+            return
         node = (await db.execute(select(Node).where(Node.node_id == node_id))).scalar_one_or_none()
         if not node:
-            return FAILED, "The node to restore to is not registered any more"
+            ended.append((FAILED, "The node to restore to is not registered any more"))
+            return
         success, message = await backup_service.execute_restore(db, backup_id, node)
-        return (SUCCEEDED if success else FAILED), message
+        ended.append((SUCCEEDED if success else FAILED, message))
+
+
+async def _finish(job_id: str, state: str, message: str) -> None:
+    """Say in the log how the restore ended, then record it."""
+    log = logger.info if state == SUCCEEDED else logger.error
+    log("Restore %s %s: %s", job_id, state, redact_text(message))
+    await _record_end(job_id, state, message)
 
 
 async def run_restore(job_id: str, backup_id: str, node_id: str, recorded: asyncio.Event) -> None:
     """The restore's job: wait for its record, restore, and record how it ended."""
+    ended: list[tuple[str, str]] = []
     try:
         await recorded.wait()
         logger.info("Running restore %s from backup %s to node %s", job_id, backup_id, node_id)
-        ended = await _restore(job_id, backup_id, node_id)
+        await _restore(job_id, backup_id, node_id, ended)
+        if ended:
+            await _finish(job_id, *ended[0])
+        else:
+            logger.error("Restore %s was not run: it has no record", job_id)
     except asyncio.CancelledError as cancelled:  # the server is stopping; after Redis was stopped it says how it ended
-        await _record_end(job_id, INTERRUPTED, str(cancelled) or _STOPPED)
+        await _finish(job_id, *(ended[0] if ended else (INTERRUPTED, str(cancelled) or _STOPPED)))
         raise
     except Exception:
-        await _record_end(job_id, FAILED, "The restore ended with an error; the SLM's log says why")
+        await _finish(
+            job_id, *(ended[0] if ended else (FAILED, "The restore ended with an error; the SLM's log says why"))
+        )
         raise
-    if ended is None:
-        logger.error("Restore %s was not run: it has no record", job_id)
-        return
-    state, message = ended
-    log = logger.info if state == SUCCEEDED else logger.error
-    log("Restore %s %s: %s", job_id, state, redact_text(message))
-    await _record_end(job_id, state, message)
 
 
 async def start_recorded_restore(db: AsyncSession, backup_id: str, node_id: str, start: Callable) -> str | None:
@@ -163,8 +184,8 @@ async def start_recorded_restore(db: AsyncSession, backup_id: str, node_id: str,
 
 async def _answer(db: AsyncSession, row: NodeEvent) -> RestoreRecord:
     state, message = row.details["state"], row.message
-    if state == RUNNING and not backup_jobs.restore_running(row.details["backup_id"]):
-        await db.refresh(row)  # no job holds the backup any more, so whatever its job wrote is committed by now
+    if state == RUNNING and not backup_jobs.restore_job_running(row.event_id.removeprefix(_ID_PREFIX)):
+        await db.refresh(row)  # its job has ended, so whatever it wrote is committed by now
         state, message = row.details["state"], row.message
         if state == RUNNING:
             state, message = INTERRUPTED, _UNRECORDED
@@ -189,7 +210,7 @@ async def mark_restores_interrupted(db: AsyncSession) -> int:
     """Mark the restores still ``running`` whose job is not in this process as interrupted; how many (#24387)."""
     query = _restore_rows().where(NodeEvent.details["state"].as_string() == RUNNING)
     rows = (await db.execute(query)).scalars().all()
-    orphaned = [row for row in rows if not backup_jobs.restore_running(row.details["backup_id"])]
+    orphaned = [row for row in rows if not backup_jobs.restore_job_running(row.event_id.removeprefix(_ID_PREFIX))]
     for row in orphaned:
         _end(row, INTERRUPTED, _RESTARTED)
     await db.commit()

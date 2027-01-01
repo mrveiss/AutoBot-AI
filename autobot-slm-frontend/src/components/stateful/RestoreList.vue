@@ -8,6 +8,8 @@
 -->
 <template>
   <BaseCard :title="t(`${NS}.title`)" :subtitle="t(`${NS}.subtitle`)" data-testid="restores">
+    <!-- Always there, so that a screen reader hears what is put into it -->
+    <p role="status" aria-live="polite" class="sr-only" data-testid="restores-announcement">{{ announcement }}</p>
     <BaseAlert v-if="error" variant="error" :title="t(`${NS}.unreadable`)" class="mb-4" data-testid="restores-error">
       <p>{{ error }}</p>
       <BaseButton class="mt-3" variant="secondary" size="sm" @click="emit('retry')">{{ t(`${NS}.retry`) }}</BaseButton>
@@ -37,6 +39,7 @@
 </template>
 
 <script setup lang="ts">
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BaseAlert, BaseBadge, BaseButton, BaseCard, BaseSpinner } from '@autobot/ui'
 import type { RestoreRecord } from '@/composables/useBackupRecordsApi'
@@ -45,7 +48,7 @@ import { formatFleetDateTime } from '@/composables/useTimezone'
 const NS = 'backupsView.restores'
 const BADGES = { running: 'info', succeeded: 'success', failed: 'error', interrupted: 'warning' } as const
 
-defineProps<{
+const props = defineProps<{
   restores: RestoreRecord[]
   /** Whether a read has answered at least once; until then there is nothing to call empty. */
   wasRead: boolean
@@ -55,4 +58,34 @@ defineProps<{
 
 const emit = defineEmits<{ retry: [] }>()
 const { t } = useI18n()
+
+const announcement = ref('')
+/** The state of each restore at the last read; null until the first one, which announces nothing. */
+let known: Map<string, RestoreRecord['state']> | null = null
+
+/** Ended since the last read: it ran then, or it is new and has ended already. */
+function hasEnded(restore: RestoreRecord, before: Map<string, RestoreRecord['state']>): boolean {
+  return restore.state !== 'running' && (before.get(restore.job_id) ?? 'running') === 'running'
+}
+
+watch(
+  () => [props.wasRead, props.restores] as const,
+  ([wasRead, restores]) => {
+    if (!wasRead) return
+    const before = known
+    known = new Map(restores.map((restore) => [restore.job_id, restore.state]))
+    const ended = before ? restores.filter((restore) => hasEnded(restore, before)) : []
+    if (ended.length === 0) return
+    announcement.value = ended
+      .map((restore) =>
+        t(`${NS}.announce`, {
+          backup: restore.backup_id,
+          node: props.nodeName(restore.node_id),
+          state: t(`${NS}.state.${restore.state}`),
+        }),
+      )
+      .join(' ')
+  },
+  { immediate: true },
+)
 </script>

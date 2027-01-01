@@ -42,7 +42,8 @@ const showCreateBackupDialog = ref(false)
 const isCreatingBackup = ref(false)
 
 onMounted(async () => {
-  await Promise.all([reload(), fleetStore.fetchNodes()])
+  // A node list that can't be read is kept in the store's `nodesError`, which the dialog shows.
+  await Promise.all([reload(), fleetStore.fetchNodes().catch(() => {})])
 })
 
 // =============================================================================

@@ -462,4 +462,89 @@ describe('BackupsView: actions, and work that ends later (#24267, #24387)', () =
     await settle()
     expect(wrapper.text()).toContain(en.backupsView.restores.empty)
   })
+
+  const announced = (wrapper: Page) => wrapper.get('[data-testid="restores-announcement"]').text()
+
+  it('announces a restore when it ends, and nothing at the first read', async () => {
+    const { state } = server({ restores: [restoreRecord('running', 'Restore is running')] })
+    const wrapper = await openPage()
+    expect(announced(wrapper)).toBe('')
+
+    state.restores = [restoreRecord('failed', 'Redis was not stopped')]
+    await settle(BACKUP_POLL_MS)
+    expect(announced(wrapper)).toBe(
+      `Restore of backup ${COMPLETED_BACKUP.backup_id} to cache-host has ended: ${en.backupsView.restores.state.failed}.`,
+    )
+  })
+
+  it('announces nothing for restores that had ended before the page was opened', async () => {
+    server({ restores: [restoreRecord('succeeded', 'Restore completed')] })
+    expect(announced(await openPage())).toBe('')
+  })
+
+  it('keeps the alert in place while it reads again', async () => {
+    const { state } = server({ backups: [IN_PROGRESS_BACKUP] })
+    const wrapper = await openPage()
+    state.listFails = true
+    await settle(BACKUP_POLL_MS)
+    const alert = wrapper.get('[data-testid="backups-error"]').element
+
+    await settle(BACKUP_POLL_MS)
+    expect(wrapper.get('[data-testid="backups-error"]').element).toBe(alert)
+
+    state.listFails = false
+    await settle(BACKUP_POLL_MS)
+    expect(wrapper.find('[data-testid="backups-error"]').exists()).toBe(false)
+  })
+
+  it('adds no read while one is under way, and shows the slow answer', async () => {
+    const { reads } = server({ backups: [IN_PROGRESS_BACKUP] })
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    let release = (): void => {}
+    let slow = false
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (slow && String(url).includes('/stateful/backups')) {
+        await new Promise<void>((resolve) => (release = resolve))
+        return jsonResponse({ backups: [COMPLETED_BACKUP] })
+      }
+      return answer(url, init)
+    })
+    const wrapper = await openPage()
+    slow = true
+    await settle(BACKUP_POLL_MS)
+    const asked = reads('/stateful/backups')
+
+    await settle(BACKUP_POLL_MS * 2)
+    expect(reads('/stateful/backups')).toBe(asked)
+
+    release()
+    await settle()
+    expect(wrapper.get('tbody').text()).toContain('completed')
+  })
+
+  it('says why the nodes are missing, not that no node has the backend role', async () => {
+    server()
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).includes('/nodes') ? jsonResponse({ detail: 'fleet away' }, 500) : answer(url, init),
+    )
+    await openDialog(await openPage(), 'secrets')
+
+    expect(document.body.textContent).toContain(en.backupsView.nodesUnreadable)
+    expect(document.body.textContent).not.toContain(en.backupsView.noBackendNode)
+    expect(inBody('label[for="create-backup-node"]')).toHaveLength(1)
+    expect(inBody('select#create-backup-node')).toHaveLength(1)
+  })
+
+  it('says that the roles are being read, not that there is no node', async () => {
+    server()
+    const answer = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).includes('secrets-backup-rules') ? new Promise<Response>(() => {}) : answer(url, init),
+    )
+    await openDialog(await openPage(), 'secrets')
+
+    expect(document.body.textContent).toContain(en.backupsView.nodesLoading)
+    expect(document.body.textContent).not.toContain(en.backupsView.noBackendNode)
+  })
 })

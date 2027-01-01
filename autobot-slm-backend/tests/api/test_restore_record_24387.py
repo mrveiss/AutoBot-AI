@@ -30,8 +30,8 @@ _real_orm = importlib.import_module("_real_orm_import")
 _played = importlib.import_module("_redis_restore_node")
 
 _SVC = _real_orm.SLM_ROOT / "services"
-_, redis_restore, backup_service, restore_record, stateful = _real_orm.import_modules_with_real_orm(
-    ("api.stateful",),
+_, redis_restore, backup_service, restore_record, stateful, errors = _real_orm.import_modules_with_real_orm(
+    ("api.stateful", "api.errors"),
     path_loaded={
         "services.service_restart": _SVC / "service_restart.py",
         "services.redis_restore": _SVC / "redis_restore.py",
@@ -247,3 +247,50 @@ async def test_an_event_an_agent_synced_is_not_taken_for_a_restore(sessions):
     await db.commit()
 
     assert await _restores(sessions) == []
+
+
+async def test_a_second_restore_of_a_backup_does_not_make_the_first_look_as_if_it_ran(sessions, node, stored):
+    await _left_running(sessions, "first")
+    node.hang_next_start = True
+    second = await _start_restore(sessions)
+    await eventually(lambda: node.hanging)
+
+    states = {r.job_id: r.state for r in await _restores(sessions)}
+
+    assert states == {second: "running", "first": "interrupted"}
+    await cancel_and_wait(*backup_jobs.running_restores())
+
+
+@pytest.mark.parametrize("leaving", [OSError("connection lost"), asyncio.CancelledError()], ids=["error", "cancel"])
+async def test_the_result_is_kept_when_leaving_the_restores_session_fails(sessions, node, stored, monkeypatch, leaving):
+    database = sys.modules["services.database"].db_service
+    real, entered = database.session, []
+
+    @contextlib.asynccontextmanager
+    async def _session():
+        entered.append(None)
+        first = len(entered) == 1  # the restore's own; the record of its end has the next one
+        async with real() as session:
+            yield session
+        if first:
+            raise leaving
+
+    monkeypatch.setattr(database, "session", _session)
+    await _start_restore(sessions)
+    await _ended()
+
+    [record] = await _restores(sessions)
+
+    assert record.state == "succeeded" and record.message.startswith("Restore completed")
+
+
+async def test_clearing_by_severity_leaves_the_restores(sessions):
+    await _left_running(sessions)
+    db = sessions()
+    db.add(_models.NodeEvent(event_id="other", node_id="n1", event_type="state_change", severity="info", message="x"))
+    await db.commit()
+
+    cleared = await errors.clear_errors(db=sessions(), user={}, severity="info", older_than_hours=None)
+    left = (await sessions().execute(select(_models.NodeEvent.event_id))).scalars().all()
+
+    assert (cleared.deleted_count, left) == (1, ["restore-lost"])

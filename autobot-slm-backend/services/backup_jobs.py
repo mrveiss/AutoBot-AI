@@ -160,6 +160,11 @@ def start_restore(
     return True
 
 
+def restore_job_running(job_id: str) -> bool:
+    """Whether the task of the restore *job_id* is in this process and has not ended (#24387)."""
+    return any(task.get_name() == f"{_RESTORE_TASK}{job_id}" for task in asyncio.all_tasks())
+
+
 def running_restores() -> list[tuple[asyncio.Task, str]]:
     """Each restore's task with the line to log once it has stopped, for ``cancel_and_wait`` at shutdown.
 

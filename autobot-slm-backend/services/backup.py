@@ -238,6 +238,7 @@ class BackupService:
             return False, f"Cannot restore backup in status: {backup.status}"
         if not BackupServiceType.is_restorable(backup.service_type):
             return False, f"A {backup.service_type} backup cannot be restored over Redis"
+        await db.commit()  # the rows are read: no transaction stays open for as long as the restore runs (#24387)
         return await restore_redis_backup(backup, target_node, BACKUP_STORAGE_DIR)
 
     async def verify_backup_integrity(

@@ -16,8 +16,9 @@
   >
     <div class="space-y-4">
       <div>
-        <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('backupsView.node') }}</label>
+        <label for="create-backup-node" class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('backupsView.node') }}</label>
         <select
+          id="create-backup-node"
           v-model="form.node_id"
           class="w-full px-3 py-2 border border-autobot-border-strong rounded-md focus:ring-autobot-primary focus:border-autobot-primary"
         >
@@ -29,8 +30,9 @@
       </div>
 
       <div>
-        <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('backupsView.serviceType') }}</label>
+        <label for="create-backup-service" class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('backupsView.serviceType') }}</label>
         <select
+          id="create-backup-service"
           v-model="form.service_type"
           class="w-full px-3 py-2 border border-autobot-border-strong rounded-md focus:ring-autobot-primary focus:border-autobot-primary"
         >
@@ -38,11 +40,19 @@
         </select>
       </div>
 
+      <BaseAlert v-if="fleetStore.nodesError" variant="error" :title="$t('backupsView.nodesUnreadable')">
+        <p>{{ fleetStore.nodesError }}</p>
+        <BaseButton class="mt-3" variant="secondary" size="sm" @click="loadNodes">{{ $t('backupsView.retry') }}</BaseButton>
+      </BaseAlert>
+      <p v-if="waiting" role="status" class="flex items-center gap-2 text-sm text-autobot-text-secondary">
+        <BaseSpinner size="sm" />{{ $t('backupsView.nodesLoading') }}
+      </p>
+
       <BaseAlert v-if="isSecrets && rulesError" variant="error" :title="$t('backupsView.rulesUnreadable')">
         <p>{{ rulesError }}</p>
         <BaseButton class="mt-3" variant="secondary" size="sm" @click="loadRules">{{ $t('backupsView.retry') }}</BaseButton>
       </BaseAlert>
-      <BaseAlert v-else-if="isSecrets && rules && offered.length === 0" variant="warning" :message="$t('backupsView.noBackendNode')" />
+      <BaseAlert v-else-if="isSecrets && rules && !waiting && !fleetStore.nodesError && offered.length === 0" variant="warning" :message="$t('backupsView.noBackendNode')" />
     </div>
     <template #actions>
       <button
@@ -67,7 +77,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseAlert, BaseButton, BaseModal, httpErrorText } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseModal, BaseSpinner, httpErrorText } from '@autobot/ui'
 import { useBackupRecordsApi, type SecretsBackupRules } from '@/composables/useBackupRecordsApi'
 import { useFleetStore } from '@/stores/fleet'
 import type { BackupRequest } from '@/types/slm'
@@ -93,6 +103,14 @@ const offered = computed(() => {
   return fleetStore.nodeList.filter((node) => node.roles.some((role) => roles.includes(role)))
 })
 const chosen = computed(() => offered.value.some((node) => node.node_id === form.value.node_id))
+
+/** Nodes, or for the secrets store the roles that have it, are still on their way. */
+const waiting = computed(() => fleetStore.isLoading || (isSecrets.value && !rules.value && !rulesError.value))
+
+function loadNodes(): void {
+  // The store keeps the reason in `nodesError`, which the dialog shows.
+  fleetStore.fetchNodes().catch(() => {})
+}
 
 async function loadRules(): Promise<void> {
   rulesError.value = ''
