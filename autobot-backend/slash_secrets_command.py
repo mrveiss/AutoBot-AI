@@ -8,14 +8,14 @@ The commands hold no rule of their own. The caller is the chat request's signed-
 ``check_admin_permission``; each action is then the route function of ``api.secrets`` called with that request, so the
 rate limit, ownership stamp, name rules, audit records and delete rule are the page's. A turn with no request has no
 caller and is refused. No reply carries a secret value, and :func:`masked_chat_text` is the form in which the typed
-command may be stored or logged.
+command may be stored or logged: a word typed where a name goes is kept only when it is a secret's name.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import HTTPException, Request
 
@@ -29,8 +29,8 @@ logger = get_logger(__name__)
 
 _SECRETS_COMMAND = re.compile(r"^\s*/secrets?(?!\S)(?P<args>.*)$", re.IGNORECASE | re.DOTALL)
 _SECRET_TYPES = ("ssh_key", "password", "api_key", "token", "certificate", "database_url", "other")
-#: How many words of each subcommand's arguments (itself included) hold no value; everything after them is masked.
-_PLAIN_WORDS = {"list": 1, "types": 1, "add": 1, "show": 2, "delete": 2, "transfer": 3}
+_SUBCOMMANDS = ("list", "types", "add", "show", "delete", "transfer")
+_TARGETS = ("to-general", "to-chat")
 
 NO_CALLER = "❌ I do not know who is asking, so nothing was read or changed."
 NOT_ADMIN = "❌ Only an administrator can use secrets, as on the Secrets page; nothing was read or changed."
@@ -51,19 +51,39 @@ _FAILED = {
 
 def secrets_command_args(message: str) -> str | None:
     """What follows ``/secrets`` (or ``/secret``), "" when nothing does; None when *message* is another one."""
-    match = _SECRETS_COMMAND.match(message or "")
+    match = _SECRETS_COMMAND.match(message) if isinstance(message, str) else None
     return None if match is None else match.group("args").strip()
 
 
-def masked_chat_text(message: str) -> str:
+def scanned_chat_message(message: str, chat_id: str, scan: Callable[[str, str], str]) -> str:
+    """*message* as a chat route passes it on: a ``/secrets`` command as typed, anything else through *scan*.
+
+    The command's turn goes to no model and stores only :func:`masked_chat_text`, while the scan would alter or refuse
+    the value being saved.
+    """
+    return message if secrets_command_args(message) is not None else scan(message, chat_id)
+
+
+def _plain_words(words: list[str], named: bool) -> int:
+    """How many leading words of a command are not a value; *named* says its name word is a secret's name."""
+    subcommand = words[0].lower()
+    if subcommand not in _SUBCOMMANDS:
+        return 0
+    if not named:
+        return 1
+    if subcommand == "add":
+        return 3 if len(words) > 3 and words[2] in _SECRET_TYPES else 1
+    if subcommand == "transfer":
+        return 3 if len(words) > 2 and words[2] in _TARGETS else 2
+    return 2
+
+
+def masked_chat_text(message: str, named: bool = False) -> str:
     """*message* with whatever a ``/secrets`` command may carry as a value replaced; any other text unchanged."""
     words = (secrets_command_args(message) or "").split()
     if not words:
         return message
-    subcommand = words[0].lower()
-    kept = _PLAIN_WORDS.get(subcommand, 0)
-    if subcommand == "add" and len(words) > 3 and words[2] in _SECRET_TYPES:
-        kept = 3  # add <name> <type>
+    kept = _plain_words(words, named)
     if len(words) <= kept:
         return message
     return " ".join(["/secrets", *words[:kept], REDACTED_PLACEHOLDER])
@@ -105,6 +125,8 @@ class _SecretsAction(Command):
     """One admitted subcommand: ``run`` calls the route functions, ``execute`` words a failure."""
 
     verb = ""
+    #: True once the typed name turned out to be a secret's.
+    named_secret = False
 
     def __init__(self, args: str | None, chat_id: str | None, request: Request):
         self.args = args
@@ -134,11 +156,12 @@ class _SecretsAction(Command):
     async def named(self, name: str) -> tuple[dict | None, SlashCommandResult | None]:
         """The one entry called *name*, else the reply that says why there is none to act on."""
         matches = [entry for entry in await self.listed() if entry.get("name") == name]
+        self.named_secret = bool(matches)
         if len(matches) == 1:
             return matches[0], None
         if matches:
             return None, _reply("❌ Several secrets share this name; use the Secrets page to pick one.")
-        return None, _reply(f"❌ Secret not found: `{name}`")
+        return None, _reply("❌ No secret has that name.")
 
 
 class _ListSecrets(_SecretsAction):
@@ -181,6 +204,7 @@ class _AddSecret(_SecretsAction):
             description="Created via /secrets add command",
         )
         await routes.create_secret(request, self.request, admin_check=True)
+        self.named_secret = True
         scope_text = "chat-scoped 💬" if self.chat_id else "general 🌐"
         return _reply(
             f"## ✅ Secret Created\n\n**Name:** `{name}`\n**Type:** {secret_type}\n**Scope:** {scope_text}\n\n"
@@ -313,6 +337,9 @@ _ACTIONS = {
 class SecretsCommand(Command):
     """``/secrets``: admits the caller once, then runs the subcommand as that request."""
 
+    #: True once the command's name word turned out to be a secret's, for :func:`masked_chat_text`.
+    named_secret = False
+
     def __init__(self, args: str | None, chat_id: str | None = None, request: Request | None = None):
         self.args = args
         self.chat_id = chat_id
@@ -330,4 +357,7 @@ class SecretsCommand(Command):
         action = _ACTIONS.get(subcommand)
         if action is None:
             return _reply("❓ Unknown subcommand. Use `/secrets` for available commands.")
-        return await action(parts[1] if len(parts) > 1 else None, self.chat_id, self.request).execute()
+        running = action(parts[1] if len(parts) > 1 else None, self.chat_id, self.request)
+        result = await running.execute()
+        self.named_secret = running.named_secret
+        return result

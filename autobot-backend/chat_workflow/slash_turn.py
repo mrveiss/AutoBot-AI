@@ -59,8 +59,9 @@ async def handle_slash_command(session_id: str, message: str, workflow_messages:
 
 async def secrets_turn(manager, session_id: str, message: str, auth_scope: dict | None):
     """The whole turn of a ``/secrets`` command, as the caller in *auth_scope* (none: refused)."""
-    await manager._persist_user_message(session_id, masked_chat_text(message))
     request = (auth_scope or {}).get(HTTP_REQUEST_SCOPE_KEY)
-    result = await SecretsCommand(secrets_command_args(message), session_id, request).execute()
+    command = SecretsCommand(secrets_command_args(message), session_id, request)
+    result = await command.execute()  # first: only then is it known whether the typed name is a secret's
+    await manager._persist_user_message(session_id, masked_chat_text(message, command.named_secret))
     async for item in _reply(session_id, result, []):
         yield item

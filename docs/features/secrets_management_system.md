@@ -16,10 +16,10 @@
 
 `/secrets list|add|show|delete|transfer|types` call the Secrets routes' own functions (`autobot-backend/slash_secrets_command.py`, #24470):
 
-- The caller is the person signed in on the chat request, admitted by the same administrator check as the routes. A turn with no such request (for example an ACP or evaluation run) is refused.
-- Rate limit, ownership, name rules, audit records and the delete rule are the routes'. A command that looks a secret up by name also records the list, and refuses when several secrets share the name.
+- The chat and the Secrets page share one implementation: the caller is the person signed in on the chat request, and the administrator check, rate limit, ownership, name rules, audit records and delete rule are the routes'. A turn without such a request is refused.
+- A command that looks a secret up by name also records the list, and asks for the Secrets page when several secrets share the name.
 - No reply shows a value; `show` points to the Secrets page.
-- The chat history and logs keep a typed value masked, and the command does not reach a model, a plugin hook or a graph checkpoint. The browser tab still shows the text as typed until the chat is reloaded.
+- On `POST /chats/{id}/message` and `POST /chat/direct`, a `/secrets` command is taken as typed, answered without a model, and stored and logged with the value masked. The browser keeps its own copy of the typed text.
 
 ## Overview
 

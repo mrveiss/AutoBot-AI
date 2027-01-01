@@ -32,6 +32,7 @@ from api.chat_sessions import list_user_sessions, log_request_context, resolve_c
 from api.chat_sessions import router as sessions_router
 from api.chat_sessions_thinking import effective_thinking
 from api.chat_streaming import (
+    HTTP_REQUEST_SCOPE_KEY,
     SSE_HEADERS,
     _stream_chat_workflow_messages,
     _stream_direct_response,
@@ -102,6 +103,7 @@ from services.ai_stack_client import AIStackError, get_ai_stack_client
 from services.chat_budget_gate import budget_refusal_reply
 from services.llm_default_route import PinnedProviderChat, user_error_text
 from services.llm_service import get_llm_service  # process-wide singleton (#18689)
+from slash_secrets_command import scanned_chat_message
 from type_defs.common import STREAMING_MESSAGE_TYPES, Metadata
 
 # Import reusable chat utilities - Phase 1 Utility Extraction
@@ -1426,7 +1428,7 @@ async def send_chat_message_by_id(
     request_id = generate_request_id()
     log_request_context(request, "send_chat_message_by_id", request_id)
 
-    message = scan_chat_message(_validate_chat_message(request_data), chat_id)  # #16529/#16530
+    message = scanned_chat_message(_validate_chat_message(request_data), chat_id, scan_chat_message)  # #16529/#16530
 
     chat_history_manager = get_chat_history_manager(request)
     chat_workflow_manager = await get_chat_workflow_manager(request)
@@ -1753,16 +1755,13 @@ async def send_direct_chat_response(
     request_id = generate_request_id()
     log_request_context(request, "send_direct_response", request_id)
 
-    # #13982: this endpoint carries approval and denial decisions, so without an
-    # ownership check any authenticated user could resolve another user's pending
-    # command approval — and with remember_choice, persist that decision for
-    # future turns in a chat they do not own.
-    #
-    # `Depends(validate_chat_ownership)` cannot be reused here: it resolves
-    # `chat_id` as a path parameter and this endpoint takes it from the body, so
-    # the dependency would validate a different value than the one used. The
-    # explicit call is the same pattern the session endpoints above use.
-    _, message = await validate_chat_ownership(chat_id, request), scan_chat_message(message, chat_id)  # #16529/#16530
+    # #13982: this endpoint carries approval and denial decisions, so without an ownership check any authenticated
+    # user could resolve another user's pending command approval — and with remember_choice, persist that decision
+    # for future turns in a chat they do not own. `Depends(validate_chat_ownership)` cannot be reused here: it
+    # resolves `chat_id` as a path parameter and this endpoint takes it from the body, so it would validate a
+    # different value than the one used. The explicit call is the pattern the session endpoints above use.
+    await validate_chat_ownership(chat_id, request)
+    message = scanned_chat_message(message, chat_id, scan_chat_message)  # #16529/#16530
 
     chat_workflow_manager = await get_chat_workflow_manager(request)
     _validate_workflow_manager(chat_workflow_manager)
@@ -1776,7 +1775,7 @@ async def send_direct_chat_response(
             request_id,
             # #13821: server-side identity, same as the message endpoint.
             auth_role=(current_user or {}).get("role"),
-            auth_scope={**principal_scope(current_user), "http_request": request},  # #24470
+            auth_scope={**principal_scope(current_user), HTTP_REQUEST_SCOPE_KEY: request},  # #24470
         )
     )
 

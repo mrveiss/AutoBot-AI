@@ -333,7 +333,7 @@ class HelpCommand(Command):
 **Secrets Management:**
   • `/secrets list` - List all accessible secrets
   • `/secrets add <name> <type> <value>` - Add a secret
-  • `/secrets show <name>` - View a secret's value
+  • `/secrets show <name>` - View a secret's details
   • `/secrets delete <name>` - Delete a secret
   • `/secrets transfer <name>` - Transfer to general scope
 

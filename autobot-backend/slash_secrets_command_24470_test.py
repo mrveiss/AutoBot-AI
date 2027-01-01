@@ -10,18 +10,24 @@ Replaced: who the request names, the audit writers, the rate limit and the store
 
 from __future__ import annotations
 
+import logging
+import string
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from cryptography.fernet import Fernet
+from fastapi import HTTPException
 from starlette.requests import Request
 
+from api import chat as chat_api
 from api import secrets as secrets_api
 from api import secrets_audit
 from api.chat_streaming import attach_scope
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.slash_turn import HTTP_REQUEST_SCOPE_KEY
+from security.chat_message_safety import scan_chat_message
 from services.audit.outcome import attempt_unrecorded
 from slash_command_handler import SlashCommandHandler
 from slash_secrets_command import NO_CALLER, NOT_ADMIN, SecretsCommand, masked_chat_text
@@ -190,8 +196,9 @@ async def test_two_secrets_of_one_name_are_not_chosen_between(world, monkeypatch
         (f"/secrets add {_VALUE}", "/secrets add **********"),
         (f"/secrets add db {_VALUE} password", "/secrets add **********"),
         (f"/secrets {_VALUE}", "/secrets **********"),
-        (f"/secrets show db {_VALUE}", "/secrets show db **********"),
-        ("/secrets transfer db to-general", "/secrets transfer db to-general"),
+        (f"/secrets show {_VALUE}", "/secrets show **********"),
+        ("/secrets transfer db to-general", "/secrets transfer **********"),
+        ("/secrets list", "/secrets list"),
         ("add this to my secrets", "add this to my secrets"),
     ],
 )
@@ -231,3 +238,91 @@ async def test_a_chat_turn_with_no_request_is_refused(world, history):
 
     assert replies[0].content == NO_CALLER
     assert _names(world) == {"kept"}
+
+
+@pytest.mark.parametrize(
+    "typed, stored",
+    [
+        ("/secrets show kept", "/secrets show kept"),
+        (f"/secrets show kept {_VALUE}", "/secrets show **********"),
+        (f"/secrets show {_VALUE}", "/secrets show **********"),
+        (f"/secrets delete {_VALUE}", "/secrets delete **********"),
+        (f"/secrets transfer {_VALUE} to-general", "/secrets transfer **********"),
+        ("/secrets transfer kept to-general", "/secrets transfer kept to-general"),
+        (f"/secrets transfer kept {_VALUE}", "/secrets transfer kept **********"),
+        (f"/secrets add bad/name password {_VALUE}", "/secrets add **********"),
+    ],
+)
+async def test_a_word_that_is_no_secrets_name_is_neither_stored_nor_repeated(world, history, typed, stored):
+    text, replies = await _chat_turn(typed, {HTTP_REQUEST_SCOPE_KEY: _request()})
+
+    assert text == stored
+    if _VALUE in typed:
+        assert _VALUE not in replies[0].content
+
+
+def _scan_changes() -> str:
+    """Forty distinct letters and digits: the content scan replaces it with a hash."""
+    return (string.ascii_letters + string.digits)[:40]
+
+
+def _scan_refuses() -> str:
+    """The shape of an API key: the content scan answers it with a 400."""
+    return "sk" + "-" + "a1B2" * 10
+
+
+@pytest.fixture
+def chat_routes(monkeypatch, world, history):
+    """Both chat routes that run commands, over the real workflow stream; returns what each stores as typed."""
+    persist = AsyncMock()
+    stand_in = SimpleNamespace(_persist_user_message=persist)
+    manager = SimpleNamespace(
+        process_message_stream=partial(ChatWorkflowManager.process_message_stream, stand_in),
+    )
+    session = SimpleNamespace(get_session=AsyncMock(return_value={}))
+    monkeypatch.setattr(chat_api, "get_chat_history_manager", lambda _request: session)
+    monkeypatch.setattr(chat_api, "get_chat_workflow_manager", AsyncMock(return_value=manager))
+    monkeypatch.setattr(chat_api, "validate_chat_ownership", AsyncMock(return_value={}))
+    return persist
+
+
+async def _send(route: str, message: str) -> str:
+    if route == "message":
+        response = await chat_api.send_chat_message_by_id(
+            "chat-1", current_user=_ADMIN, request_data={"message": message}, request=_request(), ownership={}
+        )
+    else:
+        response = await chat_api.send_direct_chat_response(
+            current_user=_ADMIN, request=_request(), message=message, chat_id="chat-1", remember_choice=False
+        )
+    return "".join([str(chunk) async for chunk in response.body_iterator])
+
+
+@pytest.mark.parametrize("route", ["message", "direct"])
+@pytest.mark.parametrize("make", [_scan_changes, _scan_refuses], ids=["scan-changes", "scan-refuses"])
+async def test_a_chat_route_passes_the_command_as_typed(chat_routes, world, history, route, make):
+    value = make()
+    typed = f"/secrets add token token {value}"
+    try:  # the control: the scan does not leave this text alone
+        assert scan_chat_message(typed, "chat-1") != typed
+    except HTTPException as refused:
+        assert refused.status_code == 400
+
+    sent = await _send(route, typed)
+
+    added = next(entry for entry in world.manager.list_secrets(chat_id="chat-1") if entry["name"] == "token")
+    assert world.manager.get_secret(added["id"], chat_id="chat-1")["value"] == value
+    assert chat_routes.await_args.args[1] == "/secrets add token token **********"
+    assert value not in sent + history.await_args.kwargs["text"]
+
+
+@pytest.mark.parametrize("route", ["message", "direct"])
+async def test_no_log_line_of_a_chat_route_carries_the_value(chat_routes, caplog, route):
+    caplog.set_level(logging.DEBUG)
+    value = _scan_changes()
+
+    await _send(route, f"/secrets add t token {value}")
+
+    assert value not in caplog.text
+    if route == "message":
+        assert "/secrets add **********"[:50] in caplog.text
