@@ -44,6 +44,12 @@ class _Redis:
         self.values[key] = value
         return True
 
+    async def eval(self, _script, _numkeys, key, expected):  # the one script used here: compare and delete
+        if self.values.get(key) != expected:
+            return 0
+        del self.values[key]
+        return 1
+
     async def sadd(self, *_args):
         return 1
 
@@ -99,7 +105,8 @@ def access(monkeypatch, tmp_path) -> SimpleNamespace:
     monkeypatch.setattr("autobot_shared.redis_client.get_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr("services.feature_flags.get_feature_flags", AsyncMock(return_value=flags))
     monkeypatch.setattr("services.access_control_metrics.get_metrics_service", AsyncMock(return_value=None))
-    monkeypatch.setattr("security.session_posture.resolve_human_user", AsyncMock(return_value=_USER))
+    signed_in = AsyncMock(return_value=_USER)
+    monkeypatch.setattr("security.session_posture.resolve_human_user", signed_in)
     monkeypatch.setattr("security.session_ownership.get_auth_middleware", lambda: middleware)
     monkeypatch.setattr(
         "security.session_ownership.SessionOwnershipValidator.is_shared_with_user",
@@ -108,7 +115,9 @@ def access(monkeypatch, tmp_path) -> SimpleNamespace:
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     monkeypatch.setattr("chat_history.legacy_transcripts.legacy_conversation_transcripts_dir", lambda: legacy)
-    return SimpleNamespace(redis=redis, shared=shared, flags=flags, middleware=middleware, legacy=legacy)
+    return SimpleNamespace(
+        redis=redis, shared=shared, flags=flags, middleware=middleware, legacy=legacy, signed_in=signed_in
+    )
 
 
 class _Workflow:
@@ -358,15 +367,23 @@ def test_a_stored_chat_takes_no_lease(client, chats, monkeypatch, send) -> None:
     lease.assert_not_called()
 
 
-def _assert_refused_and_left_to_its_owner(client, chats, turn, response) -> None:
-    assert response.status_code == 403
+def _assert_refused_and_left_to_its_owner(client, chats, access, turn, send) -> None:
+    for _attempt in ("the refused turn", "the next one"):
+        assert send(client).status_code == 403
     assert chats.owner() == "bob"
     _assert_nothing_used_the_id(turn)
     client.app.state.chat_workflow_manager.asked.assert_not_called()
 
+    bob = {"username": "bob", "user_id": "u-2", "role": "user"}
+    access.signed_in.return_value = bob
+    client.app.dependency_overrides[chat.get_current_user] = lambda: bob
+    assert send(client).status_code == 200
+
 
 @pytest.mark.parametrize("send", [_send_by_id, _direct, lambda client: _post(client, "/api/chat")])
-def test_a_chat_another_user_stores_before_the_lease_is_held_is_refused(client, chats, turn, monkeypatch, send) -> None:
+def test_a_chat_another_user_stores_before_the_lease_is_held_is_refused(
+    client, chats, access, turn, monkeypatch, send
+) -> None:
     @asynccontextmanager
     async def _lease_after_another_writer(session_id, operation):
         _seed(chats, "bob")
@@ -374,10 +391,10 @@ def test_a_chat_another_user_stores_before_the_lease_is_held_is_refused(client, 
 
     monkeypatch.setattr("api.chat_turn_access.session_lease", _lease_after_another_writer)
 
-    _assert_refused_and_left_to_its_owner(client, chats, turn, send(client))
+    _assert_refused_and_left_to_its_owner(client, chats, access, turn, send)
 
 
-def test_a_chat_another_user_stores_right_after_the_check_is_refused(client, chats, turn, monkeypatch) -> None:
+def test_a_chat_another_user_stores_right_after_the_check_is_refused(client, chats, access, turn, monkeypatch) -> None:
     check = chat.validate_chat_ownership
 
     async def _check_then_another_writer(chat_id, request):
@@ -387,7 +404,7 @@ def test_a_chat_another_user_stores_right_after_the_check_is_refused(client, cha
 
     monkeypatch.setattr(chat, "validate_chat_ownership", _check_then_another_writer)
 
-    _assert_refused_and_left_to_its_owner(client, chats, turn, _post(client, "/api/chat"))
+    _assert_refused_and_left_to_its_owner(client, chats, access, turn, lambda c: _post(c, "/api/chat"))
 
 
 @pytest.mark.parametrize("send", [_send_by_id, lambda client: _post(client, "/api/chat")])

@@ -13,20 +13,37 @@ import asyncio
 
 from fastapi import HTTPException, Request
 
+from autobot_shared.logging_manager import get_logger
 from chat_history.legacy_transcripts import legacy_transcript_file
 from chat_history.session_file import chat_is_stored, session_file_exists
 from chat_history.session_lease import session_lease
-from security.session_ownership import build_owner_metadata
+from security.session_owner_claim import release_owner_claim
+from security.session_ownership import SessionOwnershipValidator, build_owner_metadata
 from utils.chat_utils import validate_chat_session_id
+
+logger = get_logger(__name__)
 
 #: The validator's answers under which a chat that is not stored yet is the caller's new chat. A share, an
 #: organisation admin or a violation let through by ``log_only`` does not make the caller its owner.
 _CREATOR_REASONS = frozenset({"legacy_migration", "owner_match", "enforcement_disabled", "auth_disabled"})
 
 
+async def _drop_cached_claim(session_id: str, username: str) -> None:
+    """Remove the ownership cache entry while it still names *username*, so the next check reads the chat file."""
+    from autobot_shared.redis_client import get_redis_client  # noqa: PLC0415
+
+    try:
+        redis = await get_redis_client(async_client=True, database="main")
+    except Exception as exc:  # the refusal stands whether or not the cache answers
+        logger.warning("No cache to drop the claim on session %s... from: %s", session_id[:8], type(exc).__name__)
+        return
+    await release_owner_claim(SessionOwnershipValidator(redis), session_id, username)
+
+
 async def _refuse_unless_recorded_for(manager, session_id: str, username: str) -> None:
     """The refusal for a chat that someone else stored while this turn was being admitted."""
     if await manager.get_session_owner(session_id) != username:
+        await _drop_cached_claim(session_id, username)
         raise HTTPException(status_code=403, detail="You do not have permission to access this conversation")
 
 
