@@ -1340,10 +1340,6 @@
     "languageVoicesActive": "{count} language-specific voice(s) configured",
     "confirmDeleteVoiceTitle": "Delete voice profile",
     "tapToEnableAudio": "Tap anywhere to enable audio playback",
-    "speech": {
-      "url": "a link",
-      "path": "a file path"
-    },
     "errors": {
       "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment.",
       "consentRequired": "Cloning a voice needs the speaker's consent. Confirm it is your own voice, or name the speaker who agreed."

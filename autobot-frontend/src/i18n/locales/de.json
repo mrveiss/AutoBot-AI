@@ -818,10 +818,6 @@
     "heldWordsDropped": "Ihr unvollendeter Satz wurde nicht gesendet: „{words}“",
     "speechNotPermitted": "Ihr Konto darf die Sprachausgabe nicht verwenden.",
     "tapToEnableAudio": "Tippen Sie irgendwo, um die Audiowiedergabe zu aktivieren",
-    "speech": {
-      "url": "ein Link",
-      "path": "ein Dateipfad"
-    },
     "errors": {
       "inUse": "Diese Stimme wird gerade für eine Sprachausgabe verwendet. Versuchen Sie das Löschen gleich noch einmal.",
       "consentRequired": "Zum Klonen einer Stimme ist die Einwilligung der sprechenden Person nötig. Bestätigen Sie, dass es Ihre eigene Stimme ist, oder nennen Sie die Person, die zugestimmt hat."
