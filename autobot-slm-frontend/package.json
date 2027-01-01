@@ -33,7 +33,7 @@
     "prebuild-storybook": "npm run gen:locales",
     "build-storybook": "VITE_API_URL=/slm storybook build",
     "precheck:locales": "npm run gen:locales",
-    "check:locales": "python3 ../autobot-frontend/scripts/check-locale-completeness.py --locales src/locales"
+    "check:locales": "python3 ../autobot-frontend/scripts/check-locale-completeness.py --locales src/locales --allow-missing"
   },
   "dependencies": {
     "@autobot/terminal": "file:../autobot-plugins/terminal",

@@ -3525,7 +3525,7 @@
   "knowledge.promptEditor.title": "Editor de Plantillas de Prompts",
   "knowledge.promptEditor.subtitle": "Ver y editar plantillas de prompts del sistema utilizadas por los agentes de AutoBot",
   "knowledge.promptEditor.searchPlaceholder": "Buscar prompts...",
-  "knowledge.promptEditor.allCategories": "Todas las Categorías",
+  "knowledge.promptEditor.allCategories": "Todas las categorías",
   "knowledge.promptEditor.filterSystem": "Sistema",
   "knowledge.promptEditor.filterAgents": "Agentes",
   "knowledge.promptEditor.filterTemplates": "Plantillas",
@@ -3603,7 +3603,7 @@
   "knowledge.search.traditionalDesc": "Búsqueda rápida por palabras clave en todos los documentos",
   "knowledge.search.ragDesc": "Búsqueda semántica con IA y síntesis",
   "knowledge.search.filterByCategory": "Filtrar por Categoría",
-  "knowledge.search.allCategories": "Todas las Categorías",
+  "knowledge.search.allCategories": "Todas las categorías",
   "knowledge.search.clearCategoryFilter": "Borrar filtro de categoría",
   "knowledge.search.filtering": "Filtrando: {category}",
   "knowledge.search.retry": "Reintentar",
@@ -3655,7 +3655,7 @@
   "knowledge.share.removeAccess": "Eliminar acceso",
   "knowledge.share.cancel": "Cancelar",
   "knowledge.share.saving": "Guardando...",
-  "knowledge.share.saveChanges": "Guardar Cambios",
+  "knowledge.share.saveChanges": "Guardar cambios",
   "knowledge.share.unsavedConfirm": "Tiene cambios sin guardar. ¿Está seguro de que desea cerrar?",
   "knowledge.stats.vectorDbTitle": "Estadísticas de la Base de Datos Vectorial",
   "knowledge.stats.refreshVectorStats": "Actualizar estadísticas vectoriales",
@@ -3678,11 +3678,11 @@
   "knowledge.stats.indexAvailable": "Índice Disponible",
   "knowledge.stats.ragAvailable": "RAG Disponible",
   "knowledge.stats.redisDb": "Base de Datos Redis",
-  "knowledge.stats.indexName": "Nombre del Índice",
+  "knowledge.stats.indexName": "Nombre del índice",
   "knowledge.stats.vectorFramework": "Framework Vectorial",
   "knowledge.stats.embeddingModel": "Modelo de Embedding",
   "knowledge.stats.textSplitter": "Divisor de Texto",
-  "knowledge.stats.lastUpdated": "Última Actualización",
+  "knowledge.stats.lastUpdated": "Última actualización",
   "knowledge.stats.indexedDocuments": "Documentos Indexados",
   "knowledge.stats.documentLifecycle": "Ciclo de Vida del Documento",
   "knowledge.stats.realTimeTracking": "Seguimiento en tiempo real",
@@ -3749,7 +3749,7 @@
   "knowledge.systemKnowledge.populating": "Poblando...",
   "knowledge.systemKnowledge.populateCommands": "Poblar Comandos",
   "knowledge.systemKnowledge.indexAutoBotDocs": "Indexar Docs de AutoBot",
-  "knowledge.systemKnowledge.refreshStats": "Actualizar Estadísticas",
+  "knowledge.systemKnowledge.refreshStats": "Actualizar estadísticas",
   "knowledge.systemKnowledge.success": "Éxito",
   "knowledge.systemKnowledge.aboutTitle": "Acerca del Conocimiento del Sistema",
   "knowledge.systemKnowledge.recentActivity": "Actividad Reciente",
@@ -3896,7 +3896,7 @@
       "tabsLabel": "Secciones de secretos"
     },
     "customDashboard": {
-      "save": "Save"
+      "save": "Guardar cambios"
     },
     "plugins": {
       "install": {
@@ -5194,7 +5194,7 @@
       "workItemStatus": {
         "backlog": "Pendientes",
         "ready": "Listo",
-        "in_progress": "En Progreso",
+        "in_progress": "En progreso",
         "in_review": "En Revisión",
         "done": "Hecho",
         "blocked": "Bloqueado",
@@ -5513,7 +5513,7 @@
   },
   "errorMonitoring": {
     "empty": {
-      "noData": "No data available"
+      "noData": "Sin datos"
     }
   },
   "llcBrowser": {

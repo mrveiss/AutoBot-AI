@@ -899,7 +899,7 @@
   },
   "views": {
     "customDashboard": {
-      "save": "Save"
+      "save": "ذخیره تغییرات"
     },
     "plugins": {
       "install": {
@@ -1340,7 +1340,7 @@
       },
       "status": {
         "active": "فعال",
-        "idle": "بی‌کار",
+        "idle": "بیکار",
         "paused": "متوقف‌شده",
         "error": "خطا",
         "terminated": "خاتمه‌یافته",

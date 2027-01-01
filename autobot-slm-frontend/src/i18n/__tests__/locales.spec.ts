@@ -131,4 +131,15 @@ describe('translation actually resolves', () => {
     expect(rendered).not.toBe('addNodeModal.addNewNode')
     expect(rendered.length).toBeGreaterThan(0)
   })
+
+  it('answers te() true, and picks the plural form, for a key only English has (#17486)', () => {
+    setLocale('he')
+    const he = i18n.global.getLocaleMessage('he') as Record<string, Record<string, unknown>>
+    // Screens guard a lookup with te() before t(): it has to follow the fallback chain too.
+    expect(he.orchestrationView?.serviceCount).toBeUndefined()
+
+    expect(i18n.global.te('orchestrationView.serviceCount')).toBe(true)
+    expect(i18n.global.t('orchestrationView.serviceCount', { count: 1 }, 1)).toBe('1 service')
+    expect(i18n.global.t('orchestrationView.serviceCount', { count: 3 }, 3)).toBe('3 services')
+  })
 })

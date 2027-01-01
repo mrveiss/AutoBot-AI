@@ -5536,7 +5536,7 @@
   },
   "errorMonitoring": {
     "empty": {
-      "noData": "No data available"
+      "noData": "Keine Daten"
     }
   },
   "llcBrowser": {

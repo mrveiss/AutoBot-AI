@@ -4,8 +4,12 @@
 """
 check-locale-completeness.py
 
-Verifies that every key in en.json is present in all non-English locale files.
-Exits 1 if any locale is missing keys; exits 0 if all locales are complete.
+Verifies the KEYS of the non-English locale files against en.json: no key en.json lacks, no
+object where en.json has a string, and (without --allow-missing) every en.json key present.
+It does not measure translation: a key holding the English text passes here. Copies are counted
+by repo_tests/locale_english_copies_test.py (main app), lost translations by
+repo_tests/i18n_untranslated_ratchet_test.py (main app), and the SLM's untranslated share by
+repo_tests/lift_locale_refusals_20199_test.py (#17486).
 
 Usage:
     python3 scripts/check-locale-completeness.py
@@ -88,11 +92,11 @@ def _load(lang: str) -> dict:
 
 
 def main() -> int:
-    """Strict by default (the SLM's generated locales must stay in parity, #14781).
+    """Strict by default: every en.json key must be present.
 
-    ``--allow-missing`` (the main app, #18922): English is the only required language
-    (owner ruling 2026-10-18), so a key only in en.json falls back to English and passes;
-    the untranslated ratchet pins how many there are. Orphans and shape drift still fail.
+    ``--allow-missing`` (both apps' ``check:locales``; #18922, #17486): English is the only
+    required language (owner ruling 2026-10-18), so a key only in en.json falls back to English
+    and passes. Orphans and shape drift still fail.
     """
     allow_missing = "--allow-missing" in sys.argv
     en = _load("en")
@@ -118,9 +122,7 @@ def main() -> int:
         print(f"Fix: {hint}.", file=sys.stderr)  # noqa: print -- a checker's report IS its stdout
         return 1
     if not quiet:
-        tail = (
-            f" ({untranslated} key(s) fall back to English; see scripts/list_untranslated.py)" if untranslated else ""
-        )
+        tail = f" ({untranslated} key(s) fall back to English)" if untranslated else ""
         print(f"All locale files consistent{tail}.")  # noqa: print -- a checker's report IS its stdout
     return 0
 

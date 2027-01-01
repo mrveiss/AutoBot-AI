@@ -5,8 +5,9 @@
 """The locale-completeness gate follows the English-only ruling (#18922).
 
 ``--allow-missing`` (the main app): a key only in en.json falls back to English and passes.
-Stale orphans and object/string shape drift fail in both modes. Strict mode (the SLM's
-generated locales, #14781) still fails on a missing key.
+Stale orphans and object/string shape drift fail in both modes. Strict mode still fails on a
+missing key. The SLM's generated locales omit what cannot be lifted (#17486), so they run with
+``--allow-missing`` too.
 """
 
 from __future__ import annotations
@@ -67,6 +68,6 @@ def test_the_main_app_runs_the_gate_with_allow_missing():
     assert "--allow-missing" in scripts["check:locales"]
 
 
-def test_the_slm_keeps_strict_parity():
+def test_the_slm_runs_the_gate_with_allow_missing():
     scripts = json.loads((repo_root() / "autobot-slm-frontend" / "package.json").read_text(encoding="utf-8"))["scripts"]
-    assert "--allow-missing" not in scripts["check:locales"]
+    assert "--allow-missing" in scripts["check:locales"]

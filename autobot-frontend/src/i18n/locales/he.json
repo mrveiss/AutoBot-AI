@@ -815,7 +815,7 @@
       "otherCompany": "הצ'אט הזה שייך לחברה אחרת ונסגר. עבור לחברה הזו כדי לפתוח אותו."
     },
     "tabs": {
-      "chat": "צ׳אט",
+      "chat": "צ'אט",
       "files": "קבצים",
       "terminal": "טרמינל",
       "browser": "דפדפן",
@@ -899,7 +899,7 @@
   },
   "views": {
     "customDashboard": {
-      "save": "Save"
+      "save": "שמור שינויים"
     },
     "plugins": {
       "install": {

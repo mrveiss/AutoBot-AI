@@ -183,7 +183,7 @@ No code needed: each language is one JSON file, and every language issue is a [g
 2. **Translate** those keys in `autobot-frontend/src/i18n/locales/<lang>.json`. If a key is missing there, copy it from `en.json`. Keep every key name and every `{placeholder}` exactly as written, and don't edit `en.json`.
 3. **Open a PR** titled `i18n(<lang>): translate <section>`, with `Refs #<your language's issue>`. There is no count to update: CI compares your locale file with the base, and only fails if a string that had a translation lost it.
 
-The SLM console reuses these translations automatically (`scripts/lift_locale_translations.py`). Never edit its locale files by hand.
+The SLM console reuses these translations automatically (`scripts/lift_locale_translations.py`): where your translations of the same English text agree, it takes them; where they disagree, it shows English. Never edit its locale files by hand.
 
 ---
 

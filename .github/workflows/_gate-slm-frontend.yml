@@ -137,13 +137,10 @@ jobs:
         if: inputs.slm_frontend == 'true'
         run: npm run check:i18n
 
-      # #14781: the console now ships all 11 locales. Two things can rot: a key
-      # present in one locale and not the others (vue-i18n then falls back
-      # silently, so the gap is invisible until someone reads that language),
-      # and a hand-edited locale drifting from what the lifting rule produces.
-      # The first is `check:locales`; the second is gone now that the files are generated (#22744),
-      # so a hand-edit has nothing to drift from. The generation is a script in the repo, not a
-      # one-off someone ran.
+      # #14781: the console ships all 11 locales. A generated locale omits what the generator
+      # cannot lift (#17486), so `check:locales` asks only for no key en.json lacks and no shape
+      # drift; how many strings fall back to English is ratcheted in
+      # repo_tests/lift_locale_refusals_20199_test.py. The files are generated (#22744), so a hand-edit has nothing to drift from.
       - name: Locale parity
         if: inputs.slm_frontend == 'true'
         run: npm run check:locales

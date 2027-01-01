@@ -3209,7 +3209,7 @@
   "knowledge.share.removeAccess": "Supprimer l'accès",
   "knowledge.share.cancel": "Annuler",
   "knowledge.share.saving": "Enregistrement...",
-  "knowledge.share.saveChanges": "Enregistrer les Modifications",
+  "knowledge.share.saveChanges": "Enregistrer les modifications",
   "knowledge.share.unsavedConfirm": "Vous avez des modifications non enregistrées. Êtes-vous sûr de vouloir fermer ?",
   "knowledge.stats.vectorDbTitle": "Statistiques de la Base de Données Vectorielle",
   "knowledge.stats.refreshVectorStats": "Actualiser les statistiques vectorielles",
@@ -3232,11 +3232,11 @@
   "knowledge.stats.indexAvailable": "Index Disponible",
   "knowledge.stats.ragAvailable": "RAG Disponible",
   "knowledge.stats.redisDb": "Base de Données Redis",
-  "knowledge.stats.indexName": "Nom de l'Index",
+  "knowledge.stats.indexName": "Nom de l'index",
   "knowledge.stats.vectorFramework": "Framework Vectoriel",
   "knowledge.stats.embeddingModel": "Modèle d'Embedding",
   "knowledge.stats.textSplitter": "Séparateur de Texte",
-  "knowledge.stats.lastUpdated": "Dernière Mise à Jour",
+  "knowledge.stats.lastUpdated": "Dernière mise à jour",
   "knowledge.stats.indexedDocuments": "Documents Indexés",
   "knowledge.stats.documentLifecycle": "Cycle de Vie du Document",
   "knowledge.stats.realTimeTracking": "Suivi en temps réel",
@@ -3303,7 +3303,7 @@
   "knowledge.systemKnowledge.populating": "Remplissage...",
   "knowledge.systemKnowledge.populateCommands": "Remplir les Commandes",
   "knowledge.systemKnowledge.indexAutoBotDocs": "Indexer les Docs AutoBot",
-  "knowledge.systemKnowledge.refreshStats": "Actualiser les Statistiques",
+  "knowledge.systemKnowledge.refreshStats": "Actualiser les statistiques",
   "knowledge.systemKnowledge.success": "Succès",
   "knowledge.systemKnowledge.error": "Erreur",
   "knowledge.systemKnowledge.aboutTitle": "À Propos de la Connaissance Système",
@@ -3448,7 +3448,7 @@
       "tabsLabel": "Sections des secrets"
     },
     "customDashboard": {
-      "save": "Save"
+      "save": "Enregistrer les modifications"
     },
     "plugins": {
       "install": {
@@ -4146,7 +4146,7 @@
   "reasoningTrace": {
     "title": "Trace de raisonnement",
     "toggleLabel": "Basculer le panneau de trace de raisonnement",
-    "success": "Succes",
+    "success": "Succès",
     "error": "Erreur"
   },
   "commands": {
@@ -4709,7 +4709,7 @@
       },
       "workItemStatus": {
         "ready": "Prêt",
-        "in_progress": "En Cours",
+        "in_progress": "En cours",
         "in_review": "En Révision",
         "done": "Terminé",
         "blocked": "Bloqué",
@@ -5022,7 +5022,7 @@
   },
   "errorMonitoring": {
     "empty": {
-      "noData": "No data available"
+      "noData": "Aucune donnée"
     }
   },
   "llcBrowser": {

@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest'
 
 const bundles = import.meta.glob('./*.json', { eager: true, import: 'default' }) as Record<
   string,
-  { orchestrationView: Record<string, string> }
+  { orchestrationView?: Record<string, string> }
 >
 
 /** What each locale held before the fix: its own translation of "Overview" (#17487). */
@@ -32,7 +32,7 @@ const OLD_OVERVIEW: Record<string, string> = {
 
 describe('orchestrationView.tabInfrastructure (#17487)', () => {
   it('reads "Infrastructure" in English', () => {
-    expect(bundles['./en.json'].orchestrationView.tabInfrastructure).toBe('Infrastructure')
+    expect(bundles['./en.json'].orchestrationView?.tabInfrastructure).toBe('Infrastructure')
   })
 
   it('every locale bundle has a recorded old value, so none escapes the check', () => {
@@ -40,7 +40,10 @@ describe('orchestrationView.tabInfrastructure (#17487)', () => {
   })
 
   it.each(Object.keys(OLD_OVERVIEW))('%s no longer carries its own "Overview" wording', (file) => {
-    const v = bundles[file].orchestrationView.tabInfrastructure
+    // A generated locale omits what it cannot lift (#17486); the app then renders the English value.
+    const v =
+      bundles[file].orchestrationView?.tabInfrastructure ??
+      bundles['./en.json'].orchestrationView?.tabInfrastructure
     expect(v).toBeTruthy()
     expect(v).not.toBe(OLD_OVERVIEW[file])
   })

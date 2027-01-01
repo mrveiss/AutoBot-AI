@@ -97,6 +97,11 @@ const i18n = createI18n<[LocaleBundle], string>({
   legacy: true,
   locale: resolveInitialLocale(),
   fallbackLocale: 'en',
+  // A generated locale omits every string the generator cannot lift (#17486), so falling back to
+  // English is the designed path, not a fault: warning on it would log once per such key. A key
+  // absent from en.json too is caught at build time by `npm run check:i18n`.
+  silentTranslationWarn: true,
+  silentFallbackWarn: true,
   messages,
 })
 
