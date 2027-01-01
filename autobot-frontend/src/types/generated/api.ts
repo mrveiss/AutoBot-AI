@@ -53206,6 +53206,8 @@ export interface components {
             /** Success */
             success: boolean;
             memory_cleanup?: components["schemas"]["MemoryCleanupResult"] | null;
+            /** Notice */
+            notice?: string | null;
         } & {
             [key: string]: unknown;
         };

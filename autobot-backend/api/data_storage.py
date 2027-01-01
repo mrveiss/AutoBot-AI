@@ -32,6 +32,7 @@ from api.data_storage_categories import (
     is_protected_dir,
 )
 from api.data_storage_cleanup_audit import Removal, audited_cleanup
+from api.schemas_chat_memory import DataStorageDeleteConversationResponse
 from api.schemas_system import (
     CleanupResult,
     StorageCategory,
@@ -42,7 +43,6 @@ from api.schemas_workflows import (
     DataStorageCategoryDetailResponse,
     DataStorageConversationsSummaryResponse,
     DataStorageDatabasesResponse,
-    DataStorageDeleteConversationResponse,
     DataStorageOldBackupsResponse,
 )
 from auth_middleware import check_admin_permission
@@ -483,9 +483,11 @@ async def delete_conversation(
         )
         if not files_deleted and not errors and not attachments:
             raise HTTPException(status_code=404, detail=f"Conversation not found: {conversation_id}")
-        notice = kept_facts_notice(memory_cleanup)
-        if notice and CHAT_KEPT not in errors:  # the notice says the chat was deleted; not a plain success
+        # The notice says the chat was deleted, so it is not given for a chat that is still there.
+        notice = None if CHAT_KEPT in errors else kept_facts_notice(memory_cleanup)
+        if notice and memory_cleanup["graph_facts_error"]:  # facts may remain by failure: not a success
             errors.append(notice)
+            notice = None
 
         return {
             "conversation_id": conversation_id,
@@ -493,6 +495,7 @@ async def delete_conversation(
             "errors": errors,
             "success": len(errors) == 0,
             "memory_cleanup": memory_cleanup,
+            "notice": notice,
         }
 
     except (HTTPException, SessionLeaseError):

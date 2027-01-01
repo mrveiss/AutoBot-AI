@@ -207,3 +207,34 @@ async def test_a_chat_still_stored_is_not_also_reported_as_deleted(world, graph,
     assert result["memory_cleanup"]["graph_facts_kept"] == 1
     assert CHAT_KEPT in result["errors"]
     assert not [error for error in result["errors"] if "was deleted" in error]
+
+
+@pytest.mark.asyncio
+async def test_the_data_storage_route_says_kept_entries_in_a_notice_not_as_an_error(world, graph):
+    await _chat(world, SID)
+    await _extract(OTHER, "Shared")
+    await _extract(SID, "Shared")
+
+    result = await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert (result["success"], result["errors"]) == (True, [])
+    assert "were kept (1)" in result["notice"]
+
+
+@pytest.mark.asyncio
+async def test_the_data_storage_route_keeps_a_graph_failure_in_the_errors(world, graph, monkeypatch):
+    await _chat(world, SID)
+    real, calls = graph.forget_chat, []
+
+    async def fails_the_second_time(*args):
+        calls.append(args)
+        if len(calls) > 1:
+            raise ConnectionError("graph store down")
+        return await real(*args)
+
+    monkeypatch.setattr(graph, "forget_chat", fails_the_second_time)
+
+    result = await data_storage.delete_conversation(SID, MagicMock(), None)
+
+    assert result["success"] is False and result["notice"] is None
+    assert [error for error in result["errors"] if "may remain" in error]
