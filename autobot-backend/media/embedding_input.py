@@ -34,7 +34,7 @@ def _file_bytes(content: str | bytes | None) -> bytes:
     """The bytes of a file given as bytes or as base64 text."""
     if isinstance(content, str):
         return decode_base64_media(content)
-    if isinstance(content, bytes):
+    if isinstance(content, bytes) and content:
         return content
     raise ValueError("No media content")
 

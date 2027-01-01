@@ -26,8 +26,8 @@ def accelerator(monkeypatch):
     return built
 
 
-def _embed_on(content, modality: str, device: str = "GPU"):
-    return module.accelerated_embedding_generation(content, modality, module.HardwareDevice[device])
+def _embed_on(content, modality: str, device: str | None = "GPU"):
+    return module.accelerated_embedding_generation(content, modality, module.HardwareDevice[device] if device else None)
 
 
 @pytest.mark.asyncio
@@ -51,14 +51,17 @@ async def test_an_internal_failure_is_an_error(accelerator, monkeypatch) -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("device", ["NPU", None])
 @pytest.mark.parametrize("modality", ["image", "audio"])
-async def test_media_asked_of_the_npu_runs_on_the_gpu(accelerator, monkeypatch, modality) -> None:
+async def test_media_runs_on_the_gpu_whether_the_npu_is_asked_for_or_no_device(
+    accelerator, monkeypatch, modality, device
+) -> None:
     monkeypatch.setattr(module, "embedding_image", AsyncMock(return_value=object()))
     monkeypatch.setattr(module, "embedding_samples", AsyncMock(return_value=np.zeros(4)))
     accelerator._generate_image_embedding = MagicMock(return_value=np.array([1.0, 2.0]))
     accelerator._generate_audio_embedding = MagicMock(return_value=np.array([1.0, 2.0]))
 
-    embedding = await _embed_on(b"file", modality, "NPU")
+    embedding = await _embed_on(b"file", modality, device)
 
     assert embedding.tolist() == [1.0, 2.0]
     assert accelerator._process_on_npu.await_count == 0

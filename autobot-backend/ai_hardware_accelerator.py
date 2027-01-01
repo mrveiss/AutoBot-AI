@@ -371,7 +371,7 @@ class AIHardwareAccelerator:
         input_data = task.input_data
 
         if task_type == "embedding_generation":
-            text_length = len(input_data.get("text", ""))
+            text_length = len(input_data.get("text") or "")  # None for image and audio (#24529)
             return self._classify_by_threshold(
                 text_length,
                 HardwareAcceleratorConfig.TEXT_LIGHTWEIGHT_LENGTH,
@@ -732,7 +732,9 @@ class AIHardwareAccelerator:
         torch = _get_torch()
 
         modality = input_data.get("modality", "text")
-        content = input_data.get("content") or input_data.get("text", "")
+        content = input_data.get("content")
+        if content is None:  # not `or`: an array of samples has no truth value
+            content = input_data.get("text", "")
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # Dispatch table for modality handlers (Issue #315). Failures are raised: no stand-in vector (#24529)
