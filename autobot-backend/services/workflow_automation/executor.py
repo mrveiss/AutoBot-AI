@@ -611,18 +611,18 @@ class WorkflowExecutor:
         current_step.status = WorkflowStepStatus.COMPLETED
         current_step.execution_result = result
         current_step.completed_at = datetime.now(tz=timezone.utc)
-        self.live.announce(workflow, "workflow_step_completed", current_step)
-
-        # Issue #2601: Store result so later vision steps can reference it.
-        workflow.step_results[step_id] = result
-
-        self._record_step_metric("completed", current_step.step_type)
-
-        # Issue #1380: Record step completion in state machine
-        await self._sm_record_step(workflow, step_id)
-
-        workflow.current_step_index += 1
         try:
+            self.live.announce(workflow, "workflow_step_completed", current_step)
+
+            # Issue #2601: Store result so later vision steps can reference it.
+            workflow.step_results[step_id] = result
+
+            self._record_step_metric("completed", current_step.step_type)
+
+            # Issue #1380: Record step completion in state machine
+            await self._sm_record_step(workflow, step_id)
+
+            workflow.current_step_index += 1
             await asyncio.sleep(TimingConstants.SERVICE_STARTUP_DELAY)
             await self.process_next_step(workflow, workflows)
         except Exception:

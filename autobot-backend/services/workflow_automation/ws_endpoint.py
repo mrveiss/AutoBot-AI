@@ -64,13 +64,19 @@ async def _control(websocket: WebSocket, manager, message: dict, user: dict) -> 
         return
     if not may_control(manager, workflow_id, user):
         logger.warning("Refused %s: %s on workflow %s", user.get("username"), action, workflow_id)
-        await websocket.send_json(
-            {
-                "type": "automation_control_refused",
-                "workflow_id": workflow_id,
-                "action": action,
-                "reason": "not_admin_or_owner",
-            }
-        )
+        await _refuse(websocket, workflow_id, action, "not_admin_or_owner")
         return
-    await manager.handle_workflow_control(WorkflowControlRequest(workflow_id=workflow_id, action=action))
+    try:
+        await manager.handle_workflow_control(WorkflowControlRequest(workflow_id=workflow_id, action=action))
+    except Exception:
+        # A stale or failed control is this message's failure, not the socket's: the notices go on (#24505).
+        # Nothing here reads or writes the socket, so no disconnect is caught.
+        logger.exception("Control %s on workflow %s failed", action, workflow_id)
+        await _refuse(websocket, workflow_id, action, "failed")
+
+
+async def _refuse(websocket: WebSocket, workflow_id: str, action: str, reason: str) -> None:
+    """Tell the sender its control did not happen; *reason* is a fixed code, never an error text."""
+    await websocket.send_json(
+        {"type": "automation_control_refused", "workflow_id": workflow_id, "action": action, "reason": reason}
+    )

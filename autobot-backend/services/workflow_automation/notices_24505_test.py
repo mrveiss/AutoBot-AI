@@ -10,16 +10,18 @@ claims it. The confirmation frame asserted here is the one
 """
 
 import asyncio
+import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from starlette.websockets import WebSocketState
+from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from . import executor as executor_module
-from . import live_progress, messaging
+from . import live_progress, messaging, ws_endpoint
 from .manager import WorkflowAutomationManager
-from .models import ActiveWorkflow, WorkflowStep, WorkflowStepStatus
+from .models import ActiveWorkflow, StepNotAwaitingApproval, WorkflowStep, WorkflowStepStatus
 
 BOUND_SECONDS = 20
 SESSION = "session_1"
@@ -74,6 +76,12 @@ async def _delivered(manager, socket):
     async with asyncio.timeout(BOUND_SECONDS):
         await manager.messenger.drain()
     return socket.frames
+
+
+async def _until(condition):
+    async with asyncio.timeout(BOUND_SECONDS):
+        while not condition():
+            await asyncio.sleep(0)
 
 
 CONFIRMATION = {
@@ -166,9 +174,11 @@ async def test_a_socket_that_stops_reading_does_not_hold_the_run(manager):
     async def _hang(_frame):
         await release.wait()
 
-    _claim(manager, ALICE, _Socket(send=_hang))
+    socket = _Socket(send=AsyncMock(side_effect=_hang))
+    _claim(manager, ALICE, socket)
     workflow = _workflow()
     await _park(manager, workflow)  # bounded: returns while the send is still pending
+    await _until(lambda: socket.send_json.await_count)
 
     assert workflow.steps[0].status == WorkflowStepStatus.WAITING_APPROVAL
     release.set()
@@ -178,10 +188,96 @@ async def test_a_socket_whose_send_fails_is_released_and_the_run_goes_on(manager
     socket = _claim(manager, ALICE, _Socket(send=AsyncMock(side_effect=ConnectionError("gone"))))
     workflow = _workflow()
     await _park(manager, workflow)
-    async with asyncio.timeout(BOUND_SECONDS):
-        while not socket.close.await_count:
-            await asyncio.sleep(0)
+    await _until(lambda: socket.close.await_count)
 
     assert workflow.steps[0].status == WorkflowStepStatus.WAITING_APPROVAL
     assert SESSION not in manager.messenger.terminal_sessions
     assert manager.messenger.session_principals == {}
+
+
+PAUSED = {"type": "workflow_paused", "workflow_id": "wf-1"}
+
+
+async def test_claiming_again_retires_the_old_socket_and_its_sender(manager):
+    manager.active_workflows["wf-1"] = _workflow()
+    old = _claim(manager, ALICE)
+    assert await manager.messenger.send_message(SESSION, PAUSED) is True
+    assert await _delivered(manager, old) == [PAUSED]
+    old_sender = manager.messenger._senders[SESSION][1]
+
+    new = _claim(manager, ALICE)
+    assert old_sender.closed is True
+    manager.messenger.release_session(SESSION, old)  # the old socket's disconnect arrives late
+    await manager.messenger._drop(SESSION, old)  # and so does a failure of its send
+
+    assert manager.messenger.terminal_sessions[SESSION] is new
+    assert await manager.messenger.send_message(SESSION, PAUSED) is True
+    assert await _delivered(manager, new) == [PAUSED]
+    assert old.frames == [PAUSED]
+
+
+async def test_a_full_queue_drops_the_slot(manager, monkeypatch):
+    monkeypatch.setattr("events.client_sender.CLIENT_QUEUE_MAX", 1)
+    manager.active_workflows["wf-1"] = _workflow()
+    socket = _claim(manager, ALICE)
+
+    # No await yields to the writer between these, so the second finds the queue full.
+    assert await manager.messenger.send_message(SESSION, PAUSED) is True
+    assert await manager.messenger.send_message(SESSION, PAUSED) is False
+    await _until(lambda: socket.close.await_count)
+
+    assert SESSION not in manager.messenger.terminal_sessions
+    assert manager.messenger.session_principals == {}
+
+
+class _ClientSocket(_Socket):
+    """A socket as ``serve_workflow_socket`` uses it: what the client sends is put in ``incoming``."""
+
+    def __init__(self):
+        super().__init__()
+        self.incoming = asyncio.Queue()
+
+    async def receive_text(self):
+        item = await self.incoming.get()
+        if isinstance(item, Exception):
+            raise item
+        return json.dumps(item)
+
+
+@asynccontextmanager
+async def _served(manager, monkeypatch):
+    """The endpoint's loop over a signed-in socket; leaving the block disconnects the client."""
+    monkeypatch.setattr(ws_endpoint, "open_authenticated_ws", AsyncMock(return_value=ALICE))
+    socket = _ClientSocket()
+    serving = asyncio.create_task(ws_endpoint.serve_workflow_socket(socket, SESSION, manager))
+    await _until(lambda: SESSION in manager.messenger.terminal_sessions)
+    yield socket
+    socket.incoming.put_nowait(WebSocketDisconnect(code=1000))
+    async with asyncio.timeout(BOUND_SECONDS):
+        await serving
+    assert SESSION not in manager.messenger.terminal_sessions
+
+
+async def test_a_socket_served_by_the_endpoint_receives_the_notice(manager, monkeypatch):
+    async with _served(manager, monkeypatch) as socket:
+        await _park(manager, _workflow())
+        assert await _delivered(manager, socket) == [CONFIRMATION]
+
+
+@pytest.mark.parametrize("error", [StepNotAwaitingApproval(OUTPUT), RuntimeError(OUTPUT)], ids=["stale", "advance"])
+async def test_a_failing_control_is_answered_and_the_socket_stays(manager, monkeypatch, error):
+    manager.active_workflows["wf-1"] = _workflow()
+    control = AsyncMock(side_effect=[error, True])
+    monkeypatch.setattr(manager, "handle_workflow_control", control)
+    message = {"type": "automation_control", "workflow_id": "wf-1", "action": "approve_step"}
+
+    async with _served(manager, monkeypatch) as socket:
+        socket.incoming.put_nowait(message)
+        socket.incoming.put_nowait(message)
+        await _until(lambda: control.await_count == 2)  # the loop read on past the failure
+
+        assert socket.frames == [
+            {"type": "automation_control_refused", "workflow_id": "wf-1", "action": "approve_step", "reason": "failed"}
+        ]
+        assert await manager.messenger.send_message(SESSION, PAUSED) is True
+        assert (await _delivered(manager, socket))[-1] == PAUSED
