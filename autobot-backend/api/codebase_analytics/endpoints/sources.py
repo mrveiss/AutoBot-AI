@@ -56,9 +56,9 @@ router = APIRouter()
 async def _resolve_token(credential_id: str) -> str | None:
     """Return the decrypted token value for a credential ID, or None."""
     try:
-        from api.secrets import secrets_manager
+        from api.secrets import get_secrets_manager
 
-        secret = await asyncio.to_thread(secrets_manager.get_secret, credential_id)
+        secret = await asyncio.to_thread(get_secrets_manager().get_secret, credential_id)
         return secret["value"] if secret else None
     except Exception as exc:
         # #14126: returning None sent the caller to _build_clone_url, which

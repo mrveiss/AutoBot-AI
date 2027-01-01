@@ -189,7 +189,7 @@ def _bulk_client(manager, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    monkeypatch.setattr(secrets_module, "secrets_manager", manager)
+    monkeypatch.setattr(secrets_module, "get_secrets_manager", lambda: manager)
     monkeypatch.setattr(secrets_module, "audit_secret_op", AsyncMock())
     monkeypatch.setattr(secrets_module, "check_rate_limit", AsyncMock())
     app = FastAPI()

@@ -64,7 +64,7 @@ def test_the_main_route_answers_the_status_and_records_the_outcome(
     key, client_and_vault, monkeypatch
 ) -> None:  # noqa: F811
     client, _vault = client_and_vault()
-    secrets_module.secrets_manager.delete_secret.side_effect = _failure(key)
+    secrets_module.get_secrets_manager().delete_secret.side_effect = _failure(key)
     ops = _main_trail(monkeypatch)
 
     response = client.delete(f"/api/secrets/{_SECRET_ID}")

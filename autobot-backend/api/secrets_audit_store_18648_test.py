@@ -76,8 +76,9 @@ def client():
         patch("api.secrets._mirror_llm_provider_key", AsyncMock(return_value=None)),
         patch("api.secrets.audit_record", MagicMock()),
         patch("api.secrets.load_imported_json_secret", AsyncMock(return_value=None)),
-        patch("api.secrets.secrets_manager") as manager,
+        patch("api.secrets.get_secrets_manager", return_value=MagicMock()) as manager_getter,
     ):
+        manager = manager_getter.return_value
         manager.mock_attrs = manager
         with TestClient(app, raise_server_exceptions=False) as test_client:
             test_client.manager = manager

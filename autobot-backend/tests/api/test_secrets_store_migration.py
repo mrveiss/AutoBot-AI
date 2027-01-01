@@ -43,11 +43,9 @@ def _no_stray_secrets_artifacts():
     """Clean up any secrets-store file this test session causes to be
     (re-)provisioned at the *real* canonical location (#14081 review).
 
-    ``api.secrets`` provisions a module-level ``SecretsManager`` singleton
-    at import time (pre-existing design, tracked separately as #14116),
-    which auto-generates a real encryption key the first time the module is
-    imported and no key file exists yet. Importing it here (to reach the
-    real, unmocked class) can be that first import in an isolated test run.
+    A test that initializes a real manager (``ensure_initialized``, or any
+    method that touches the store) mints a real encryption key when no key
+    file exists yet.
     Removes only files that did not exist before this test and were created
     during it -- never touches a real, pre-existing store.
     """
@@ -134,7 +132,7 @@ class TestMigrationRunsAtStartupNotImport:
         This is the reproduction that must fail against the pre-fix
         constructor: give it a legacy store to migrate and a canonical
         directory, then merely *construct* ``SecretsManager()`` -- exactly
-        what ``secrets_manager = SecretsManager()`` does at import time --
+        what ``get_secrets_manager()`` does on first use --
         without calling any method on it. Nothing must be read, moved, or
         written.
         """
@@ -164,14 +162,12 @@ class TestMigrationRunsAtStartupNotImport:
         assert (legacy_data_dir / "secrets.key").exists(), "construction moved the legacy store"
 
     def test_importing_api_secrets_module_touches_no_disk(self, tmp_path, monkeypatch):
-        """The literal regression: importing the module alone -- what
-        ``secrets_manager = SecretsManager()`` running at import time means
-        in practice -- must not migrate or generate key material.
+        """The literal regression: importing the module alone must not
+        migrate or generate key material, and builds no manager (#14116).
 
-        ``reload`` re-runs every module-level statement, including
-        ``secrets_manager = SecretsManager()``, exactly reproducing what a
-        fresh process import does -- without needing to stub ``ssot_config``
-        (construction no longer reads it at all; that is the fix).
+        ``reload`` re-runs every module-level statement, exactly reproducing
+        what a fresh process import does, without needing to stub
+        ``ssot_config``.
         """
         import importlib
 
@@ -192,8 +188,28 @@ class TestMigrationRunsAtStartupNotImport:
         new_canonical_files = (
             {p.name for p in canonical_dir.iterdir()} - pre_existing_canonical if canonical_dir.exists() else set()
         )
+        assert secrets_api.get_secrets_manager.peek() is None, "importing api.secrets built the manager"
         assert new_canonical_files == set(), "importing api.secrets wrote to the canonical data dir"
         assert (legacy_data_dir / "secrets.key").exists(), "importing api.secrets moved the legacy store"
+
+    def test_getting_the_manager_builds_one_instance_and_touches_no_disk(self, tmp_path, monkeypatch):
+        """#14116: built on first use, shared afterwards, dropped by ``reset()``."""
+        import api.secrets as secrets_api
+
+        class _StubConfig:
+            class path:
+                data_path = tmp_path / "canonical"
+
+        monkeypatch.setattr(secrets_api, "ssot_config", _StubConfig())
+        secrets_api.get_secrets_manager.reset()
+        try:
+            first = secrets_api.get_secrets_manager()
+            assert secrets_api.get_secrets_manager() is first
+            secrets_api.get_secrets_manager.reset()
+            assert secrets_api.get_secrets_manager() is not first
+            assert not _StubConfig.path.data_path.exists(), "getting the manager wrote to disk"
+        finally:
+            secrets_api.get_secrets_manager.reset()
 
     def test_ensure_initialized_is_idempotent(self, tmp_path, monkeypatch):
         """Safe to call twice: the second call is a no-op, not a re-migration."""
